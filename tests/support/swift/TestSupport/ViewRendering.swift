@@ -51,13 +51,24 @@ package struct ViewRendering: Equatable, Sendable {
     }
 
     @MainActor package func image(of view: some View, size: CGSize? = nil) throws(CaptureError) -> NSImage {
-        if let size { _ = try rasterDimensions(for: CGRect(origin: .zero, size: size)) }
+        let proposal = try size.map { size throws(CaptureError) in
+            let bounds = CGRect(origin: .zero, size: size)
+            return (size: ProposedViewSize(size), dimensions: try rasterDimensions(for: bounds))
+        }
         let renderer = ImageRenderer(content: configured(view, size: size))
-        if let size { renderer.proposedSize = ProposedViewSize(size) }
+        renderer.proposedSize = proposal?.size ?? .unspecified
         var result: Result<NSImage, CaptureError> = .failure(.swiftUIContentUnavailable)
         appearance.performAsCurrentDrawingAppearance {
-            renderer.render(rasterizationScale: scale) { size, draw in
-                result = Result(catching: { () throws(CaptureError) in try image(in: CGRect(origin: .zero, size: size), drawing: draw) })
+            renderer.render(rasterizationScale: scale) { renderedSize, draw in
+                let bounds = CGRect(origin: .zero, size: renderedSize)
+                result = Result { () throws(CaptureError) in
+                    let dimensions =
+                        switch proposal {
+                        case let value? where size == renderedSize: value.dimensions
+                        default: try rasterDimensions(for: bounds)
+                        }
+                    return try image(in: bounds, dimensions: dimensions, drawing: draw)
+                }
             }
         }
         return try result.get()
@@ -66,7 +77,7 @@ package struct ViewRendering: Equatable, Sendable {
     @MainActor package func image(of host: NSView) throws(CaptureError) -> NSImage {
         host.layoutSubtreeIfNeeded()
         let bounds = host.bounds
-        return try image(in: bounds) { context in
+        return try image(in: bounds, dimensions: rasterDimensions(for: bounds)) { context in
             host.effectiveAppearance.performAsCurrentDrawingAppearance {
                 host.displayIgnoringOpacity(bounds, in: NSGraphicsContext(cgContext: context, flipped: false))
             }
@@ -76,36 +87,45 @@ package struct ViewRendering: Equatable, Sendable {
     private func rasterDimensions(for bounds: CGRect) throws(CaptureError) -> (width: Int, height: Int, bytesPerRow: Int) {
         let bytesPerPixel = MemoryLayout<UInt32>.stride
         let size = bounds.size
-        guard size.width > 0, size.height > 0,
-            let width = Int(exactly: (size.width * scale).rounded(.up)), width > 0,
-            let height = Int(exactly: (size.height * scale).rounded(.up)), height > 0,
-            width <= Int.max / bytesPerPixel / height
-        else { throw .invalidBounds(bounds, scale: scale) }
-        return (width, height, width * bytesPerPixel)
+        let width = Int(exactly: (size.width * scale).rounded(.up))
+        let height = Int(exactly: (size.height * scale).rounded(.up))
+        return switch (width, height) {
+        case let (columns?, rows?) where columns > 0 && rows > 0 && columns <= Int.max / bytesPerPixel / rows: (columns, rows, columns * bytesPerPixel)
+        default: throw .invalidBounds(bounds, scale: scale)
+        }
     }
 
-    private func image(in bounds: CGRect, drawing: (CGContext) -> Void) throws(CaptureError) -> NSImage {
-        let (width, height, bytesPerRow) = try rasterDimensions(for: bounds)
+    private func image(in bounds: CGRect, dimensions: (width: Int, height: Int, bytesPerRow: Int), drawing: (CGContext) -> Void) throws(CaptureError) -> NSImage {
+        let (width, height, bytesPerRow) = dimensions
         let scaleX = CGFloat(width) / bounds.width
         let scaleY = CGFloat(height) / bounds.height
-        guard (bounds.minX * scaleX).isFinite, (bounds.minY * scaleY).isFinite, (bounds.maxX * scaleX).isFinite, (bounds.maxY * scaleY).isFinite else {
-            throw .invalidBounds(bounds, scale: scale)
-        }
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = unsafe CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)
-            )
-        else { throw .bitmapUnavailable }
+        let finiteEdges = (bounds.minX * scaleX).isFinite && (bounds.minY * scaleY).isFinite && (bounds.maxX * scaleX).isFinite && (bounds.maxY * scaleY).isFinite
+        let context =
+            switch (finiteEdges, CGColorSpace(name: CGColorSpace.sRGB)) {
+            case (true, let colorSpace?):
+                switch unsafe CGContext(
+                    data: nil, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: bytesPerRow, space: colorSpace,
+                    bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)
+                ) {
+                case let bitmap?: bitmap
+                case nil: throw .bitmapUnavailable
+                }
+            case (true, nil): throw .bitmapUnavailable
+            case (false, _): throw .invalidBounds(bounds, scale: scale)
+            }
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.scaleBy(x: scaleX, y: scaleY)
         context.translateBy(x: -bounds.minX, y: -bounds.minY)
         drawing(context)
-        guard let raster = context.makeImage() else { throw .bitmapUnavailable }
-        let bitmap = NSBitmapImageRep(cgImage: raster)
-        bitmap.size = bounds.size
-        let image = NSImage(size: bounds.size)
-        image.addRepresentation(bitmap)
-        return image
+        switch context.makeImage() {
+        case let raster?:
+            let bitmap = NSBitmapImageRep(cgImage: raster)
+            bitmap.size = bounds.size
+            let image = NSImage(size: bounds.size)
+            image.addRepresentation(bitmap)
+            return image
+        case nil: throw .bitmapUnavailable
+        }
     }
 
     private func configured(_ view: some View, size: CGSize?) -> some View {

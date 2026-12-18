@@ -6,20 +6,20 @@
 
 #import <Metal/MTLBuffer.h>
 
+#include <concepts>
+#include <cstddef>
 #include <span>
-#include <type_traits>
 
 namespace test::metal {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Element>
-    requires std::is_trivially_copyable_v<Element>
-auto buffer_span(id<MTLBuffer> _Nonnull buffer) noexcept -> std::span<Element> {
-    const auto contents = buffer.storageMode == MTLStorageModeShared ? static_cast<Element*>(buffer.contents) : nullptr;
-    const auto size = buffer.length;
+    requires(std::same_as<Element, std::byte> || std::same_as<Element, const std::byte>)
+auto buffer_span(id<MTLBuffer> _Nullable buffer [[clang::lifetimebound]]) noexcept -> std::span<Element> {
+    const auto contents = buffer != nil && buffer.storageMode == MTLStorageModeShared ? static_cast<Element*>(buffer.contents) : nullptr;
 #pragma clang unsafe_buffer_usage begin
-    return contents != nullptr && size % sizeof(Element) == 0U ? std::span<Element>{contents, size / sizeof(Element)} : std::span<Element>{};
+    return contents != nullptr ? std::span<Element>{contents, buffer.length} : std::span<Element>{};
 #pragma clang unsafe_buffer_usage end
 }
 

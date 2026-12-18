@@ -147,12 +147,12 @@ internal sealed unsafe class DisplayList {
     private static readonly rhino_scalar s_whole = new() { constant = 1d };
 
     private readonly OrderedDictionary<Key, (Bound Bound, uint First, BoundComponents Codec)> _bounds = [];
-    private readonly Dictionary<StateEdit, uint> _edits = [with(ReferenceEqualityComparer.Instance)];
+    private readonly OrderedDictionary<StateEdit, uint> _edits = [with(ReferenceEqualityComparer.Instance)];
     private readonly Dictionary<Scalar, rhino_scalar> _programs = [with(ReferenceEqualityComparer.Instance)];
     private readonly List<(WidgetPart Part, uint Style, uint Readout, uint Label, uint Candidate)> _laid = [];
     private readonly Dictionary<object, uint> _indices = [with(ReferenceEqualityComparer.Instance)];
     private readonly OrderedDictionary<(WidgetStyleSheet Sheet, WidgetStyle Own, WidgetRole Role, Option<uint> Series), WidgetStyle> _requests = [];
-    private readonly OrderedDictionary<CommonObject, (nint Pointer, Option<uint> Crc)> _crossings = [with(ReferenceEqualityComparer.Instance)];
+    private readonly OrderedDictionary<CommonObject, (nint Pointer, Option<uint> Crc, Option<RailShape> Rail)> _crossings = [with(ReferenceEqualityComparer.Instance)];
     private readonly Dictionary<string, rhino_range> _strings = [with(StringComparer.Ordinal)];
     private readonly Dictionary<ReadoutFormat, uint> _formatted = [];
     private readonly Dictionary<Rail, uint> _railed = [with(ReferenceEqualityComparer.Instance)];
@@ -184,7 +184,7 @@ internal sealed unsafe class DisplayList {
         => toSeq(_laid)
             .Choose(static row => Optional(row.Part.Input as PartInput.Carry)).Find(carry => ReferenceEquals(carry.Drop, edit)).Map(static carry => carry.Onto);
 
-    public Option<StateEdit> Edit(uint index) => toSeq(_edits).Find(row => row.Value == index).Map(static row => row.Key);
+    public Option<StateEdit> Edit(uint index) => index < _edits.Count ? Some(_edits.GetAt((int)index).Key) : None;
 
     // --- [LOWERING]
 
@@ -359,7 +359,8 @@ internal sealed unsafe class DisplayList {
         rhino_presence_flags stated, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
         _parts.Add(toSeq(_laid), laid => Lowered(laid, environment, image) with {
             flags = (laid.Part.Enabled ? rhino_part_flags.none : rhino_part_flags.disabled)
-                | (!widget.Menus.IsEmpty && laid.Part.Role == WidgetRole.Tile ? rhino_part_flags.menu : rhino_part_flags.none)
+                | (!widget.Menus.IsEmpty && (laid.Part.Role == WidgetRole.Tile || laid.Part is { Input: PartInput.Passive, Click.IsSome: true })
+                    ? rhino_part_flags.menu : rhino_part_flags.none)
                 | (laid.Part.Input is PartInput.Hold { Transverse.IsSome: true } ? rhino_part_flags.transverse : rhino_part_flags.none),
         });
         (rhino_style Shown, rhino_style Alternate)[] styles = [.. _requests.Values.Select(request => Style(request, environment))];
@@ -561,9 +562,11 @@ internal sealed unsafe class DisplayList {
 
     private uint Lowered(Rail rail)
         => _railed.TryGetValue(rail, out uint at) ? at
-        : _railed[rail] = _rails.Add(rail.Shape.Match(
-                Left: curve => new rhino_rail { geometry = Crossed(curve) },
-                Right: path => new rhino_rail { places = Lowered(path.Through, Lowered), degree = path.Degree })
+        : _railed[rail] = _rails.Add((rail.Shape switch {
+                RailShape.Geometry { Curve: var curve } => new rhino_rail { geometry = Crossed(curve) },
+                RailShape.Path { Value: var path } => new rhino_rail { places = Lowered(path.Through, Lowered), degree = path.Degree },
+                RailShape.Circular or RailShape.Stationed => new rhino_rail { geometry = Crossed(rail.Fixed(), Some(rail.Shape)) },
+            })
             with {
             from = Lowered(rail.From),
             to = Lowered(rail.To),
@@ -612,7 +615,7 @@ internal sealed unsafe class DisplayList {
                     geometry = Crossed(shape.Value), texture = shape.Texture.Map(Lowered).IfNone(default(rhino_range)),
                     display = shape.Display, feature_angle = shape.FeatureAngle,
                     lighting = shape.Material.Map(static material => material.Lit ? rhino_preview_lighting.shaded : rhino_preview_lighting.unlit).IfNone(rhino_preview_lighting.automatic),
-                    gloss = shape.Material.Map(static material => material.Gloss).IfNone(0f),
+                    gloss = shape.Material.Map(static material => (float)material.Gloss).IfNone(0f),
                 } },
             }],
             Primitive.Field field => [new rhino_primitive {
@@ -726,8 +729,8 @@ internal sealed unsafe class DisplayList {
         };
         return inset switch {
             Primitive.Inset.Model model when model.Viewport.Exists(static id => id == Guid.Empty) || model.Mode.Exists(static id => id == Guid.Empty)
-                || model.CameraPlane.Exists(static plane => !plane.IsValid) || (model.CameraPlane.IsSome && model.Fit.IsSome)
-                || model.Section.Exists(static plane => !plane.IsValid) || model.Sections.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
+                || model.Camera.Oriented.Exists(static plane => !plane.IsValid)
+                || model.Sections.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
                 || model.Layers.Exists(static layer => layer.Mode.Exists(static id => id == Guid.Empty) || layer.Objects.Exists(static id => id == Guid.Empty))
                 || !model.PreviewGeometry.ForAll(IsInsetGeometry) || !model.Layers.ForAll(static layer => layer.PreviewGeometry.ForAll(IsInsetGeometry))
                 => Failing(Fault.Of(RhinoReason.Invalid, model), frame),
@@ -736,16 +739,16 @@ internal sealed unsafe class DisplayList {
                 mode = model.Mode.IfNone(Guid.Empty),
                 objects = _objects.Add(model.Objects.AsSpan()),
                 geometry = _insetGeometry.Add(model.PreviewGeometry, Crossed),
-                camera_axes = Lowered(model.CameraPlane.ToSeq().Bind(static plane => Seq((Point3d)plane.XAxis, (Point3d)plane.YAxis)), At),
+                camera_axes = Lowered(model.Camera.Oriented.ToSeq().Bind(static plane => Seq((Point3d)plane.XAxis, (Point3d)plane.YAxis)), At),
                 layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty || !layer.PreviewGeometry.IsEmpty), layer => new rhino_inset_layer {
                     objects = _objects.Add(layer.Objects.AsSpan()),
                     geometry = _insetGeometry.Add(layer.PreviewGeometry, Crossed),
                     mode = layer.Mode.IfNone(Guid.Empty),
                     ink = layer.Ink.Map(ink => Colors(ink, environment, floor: 0d, opaque: true).Shown).IfNone(default(rhino_color)),
                 }),
-                section = Lowered((model.Section.ToSeq() + model.Sections).Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), At),
-                edge = Lowered(model.Fit.ToSeq(), fit => Lowered(fit.Edge)),
-                minimum = model.Fit.Map(fit => Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
+                section = Lowered(model.Sections.Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), At),
+                edge = Lowered(model.Camera.Fit.ToSeq(), fit => Lowered(fit.Edge)),
+                minimum = model.Camera.Fit.Map(fit => Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
                 image = model.Annotations.Map(image).IfNone(default(rhino_handle)),
                 flags = (model.Annotations.IsSome ? rhino_inset_flags.annotations : default)
                     | (model.Selection ? rhino_inset_flags.selection : default),
@@ -962,12 +965,14 @@ internal sealed unsafe class DisplayList {
 
     // --- [GEOMETRY]
 
-    private uint Crossed(GeometryBase geometry) {
+    private uint Crossed(GeometryBase geometry) => Crossed(geometry, None);
+
+    private uint Crossed(GeometryBase geometry, Option<RailShape> rail) {
         int at = _crossings.IndexOf(geometry);
         _ = at >= 0 || _crossings.TryAdd(geometry, (Interop.NativeGeometryConstPointer(geometry), geometry.DataCRC(0u) switch {
             var crc when crc is not 0u || geometry.DataCRC(1u) is not 1u => Some(crc),
             _ => None,
-        }));
+        }, rail));
         return (uint)(at >= 0 ? at : _crossings.Count - 1);
     }
 
@@ -975,12 +980,15 @@ internal sealed unsafe class DisplayList {
 
     public bool Shaped(DisplayList other)
         => _laid.Count == other._laid.Count
+        && _bounds.Keys.SequenceEqual(other._bounds.Keys)
         && _crossings.Count == other._crossings.Count
         && Pool.Equal(in _header, in other._header)
         && Shapes.Zip(other.Shapes).All(static pair => pair.First.Same(pair.Second))
-        && _crossings.Zip(other._crossings).All(static pair => ReferenceEquals(pair.First.Key, pair.Second.Key)
-            && pair.First.Value.Crc.IsSome && pair.First.Value.Crc == pair.Second.Value.Crc)
-        && _laid.Zip(other._laid).All(static pair => pair.First.Part.SharesTarget(pair.Second.Part));
+        && _crossings.Zip(other._crossings).All(static pair => SameGeometry(pair.First, pair.Second))
+        && _laid.Zip(other._laid).All(static pair => (pair.First.Part, pair.Second.Part) switch {
+            ({ Input: PartInput.Hold } first, { Input: PartInput.Hold } second) => first.HoverKey == second.HoverKey,
+            (var first, var second) => first.SharesTarget(second),
+        });
 
     public rhino_status Add(rhino_session* session, rhino_display_callbacks callbacks, rhino_handle* list) {
         rhino_display_list rows = Headed(None);
@@ -1002,13 +1010,16 @@ internal sealed unsafe class DisplayList {
 
     private rhino_display_list Headed(Option<DisplayList> prior) {
         _geometries.Rewritten([.. _crossings.Select((crossing, at) => prior.Exists(held => at < held._crossings.Count
-            && ReferenceEquals(held._crossings.GetAt(at).Key, crossing.Key)
-            && crossing.Value.Crc.IsSome
-            && held._crossings.GetAt(at).Value.Crc == crossing.Value.Crc) ? 0 : crossing.Value.Pointer)]);
+            && SameGeometry(crossing, held._crossings.GetAt(at))) ? 0 : crossing.Value.Pointer)]);
         rhino_display_list rows = _header;
         System.Array.ConvertAll(All, static pool => pool.Native).CopyTo(rows.pools);
         return rows;
     }
+
+    private static bool SameGeometry(KeyValuePair<CommonObject, (nint Pointer, Option<uint> Crc, Option<RailShape> Rail)> left,
+        KeyValuePair<CommonObject, (nint Pointer, Option<uint> Crc, Option<RailShape> Rail)> right)
+        => left.Value.Crc.IsSome && left.Value.Crc == right.Value.Crc
+            && (ReferenceEquals(left.Key, right.Key) || (left.Value.Rail.IsSome && left.Value.Rail == right.Value.Rail));
 
     public static rhino_status SetValues(rhino_session* session, rhino_handle list, ReadOnlySpan<double> values, rhino_transition transition) {
         fixed (double* data = values)
@@ -1061,15 +1072,15 @@ internal sealed unsafe class DisplayList {
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open<TState>(
         WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined,
-        Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.FrameKey, bool>> readiness) where TState : notnull
+        Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.FrameKey, bool>> readiness, IO<Unit> retire) where TState : notnull
         => Scopes.Serialized<(ShownWidget Shown, IO<Unit> Refreshed)>(serialize =>
                 from scope in IO.env
-                from peer in IO.lift(() => new WidgetPeer<TState>(source, document, defined, pictures, readiness, serialize, scope))
+                from peer in IO.lift(() => new WidgetPeer<TState>(source, document, defined, pictures, readiness, retire, serialize, scope))
                 from shown in peer.Added
                 from attached in peer.Attached
                 from watched in peer.Watched
                 from themed in peer.Themed
-                select ((shown, peer.Refreshed), unitIO));
+                select ((shown, peer.Refreshed), peer.Closed));
 
     public DisplayList Cleared() {
         System.Array.ForEach(All, static pool => pool.Clear());

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <span>
 
 #include "bench/trace.hpp"
@@ -41,9 +42,14 @@ public:
 
     auto recording() const noexcept -> bool { return (state_.load(std::memory_order_relaxed) & accepting) != 0U; }
 
-    auto enter() noexcept -> bool {
+    auto interval() const noexcept -> std::uint64_t {
+        const auto held = state_.load(std::memory_order_relaxed);
+        return (held & accepting) != 0U ? held & ~writers : 0U;
+    }
+
+    auto enter(std::optional<std::uint64_t> requested = std::nullopt) noexcept -> bool {
         auto held = state_.load(std::memory_order_relaxed);
-        const auto interval = held & ~writers;
+        const auto interval = requested.value_or(held & ~writers);
         while ((interval & accepting) != 0U && (held & ~writers) == interval && (held & writers) != writers) {
             if (state_.compare_exchange_weak(held, held + 1U, std::memory_order_acquire, std::memory_order_relaxed)) {
                 return true;
@@ -212,6 +218,13 @@ static_assert(std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<std
 bench::Allocation_event::Allocation_event() noexcept
     : admitted_{ledger.admission.enter()} {}
 
+#if defined(__linux__) && defined(BENCH_COUNTING_VARIABLE)
+bench::Allocation_event::Allocation_event(std::uint64_t interval) noexcept
+    : admitted_{ledger.admission.enter(interval)} {}
+
+auto bench::Allocation_event::interval() noexcept -> std::uint64_t { return ledger.admission.interval(); }
+#endif
+
 bench::Allocation_event::~Allocation_event() {
     if (admitted_) {
         ledger.admission.leave();
@@ -239,14 +252,16 @@ auto bench::Allocation_event::moved(std::size_t taken, std::size_t released, con
     }
 }
 
-extern "C" void bench_contended() noexcept {
-    if (const bench::Allocation_event event; event) {
+auto bench::Allocation_event::contended() const noexcept -> void {
+    if (admitted_) {
         ledger.contention.fetch_add(1U, std::memory_order_relaxed);
     }
 }
 
+extern "C" void bench_contended() noexcept { bench::Allocation_event{}.contended(); }
+
 #if defined(BENCH_COUNTING_VARIABLE) && (defined(__APPLE__) || defined(__linux__))
-extern "C" void bench_register_interposer(std::uintptr_t anchor) noexcept { bench::interposer_anchor.store(anchor, std::memory_order_release); }
+extern "C" void bench_register_interposer(const void* marker) noexcept { bench::interposer_marker.store(marker, std::memory_order_release); }
 #endif
 
 // --- [READING] -------------------------------------------------------------------------
@@ -257,6 +272,9 @@ extern "C" void bench_ledger_clear() noexcept {
     const std::lock_guard held{ledger.control};
     ledger.stop();
     ledger.sites.clear();
+#if defined(__APPLE__) && defined(BENCH_COUNTING_VARIABLE)
+    bench::clear_trace();
+#endif
 }
 
 extern "C" void bench_ledger_start() noexcept {
@@ -278,12 +296,12 @@ extern "C" auto bench_ledger_read() noexcept -> bench_reading {
     const std::lock_guard held{ledger.control};
     const auto total = [](const auto& counter) static noexcept { return static_cast<double>(counter.load(std::memory_order_relaxed)); };
     auto reading = bench::traced_events();
-    reading.alloc_count = total(ledger.count);
-    reading.alloc_bytes = total(ledger.bytes);
-    reading.live_bytes = total(ledger.live);
+    reading.alloc_count += total(ledger.count);
+    reading.alloc_bytes += total(ledger.bytes);
+    reading.live_bytes += total(ledger.live);
     const auto peak = static_cast<std::uint64_t>(ledger.peak.load(std::memory_order_relaxed));
     const auto base = static_cast<std::uint64_t>(ledger.base);
-    reading.peak_bytes = static_cast<double>(peak - base);
+    reading.peak_bytes += static_cast<double>(peak - base);
     reading.lock_contention += total(ledger.contention);
     return reading;
 }

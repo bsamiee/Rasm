@@ -112,6 +112,8 @@ public sealed record StripTile(double Width, Readout Label) {
 }
 
 public sealed record StripArtwork(PhysicalAxis Axis, Vector2d Size, Vector2d Inset, double Gap, Func<Vector2d, Vector2d, Seq<Primitive>> Draw) {
+    public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
+
     internal (Vector2d Label, Seq<Primitive> Art) Placed(Vector2d center, Vector2d room) {
         Vector2d inner = new(double.Max(0d, room.X - 2d * Inset.X), double.Max(0d, room.Y - 2d * Inset.Y));
         Vector2d size = new(double.Min(Size.X, inner.X), double.Min(Size.Y, inner.Y));
@@ -160,19 +162,21 @@ public sealed record Handle(WidgetPart Grip) {
         return (from moved in drawn.Placed(ScalarScope.Still)
                 from back in moved.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, moved)
                 let at = back * Center(shape)
-                from held in Interned.Of((Shape: shape, Placed: Transform.Translation(Point3d.Origin - at) * back), static key => Moved(key.Shape, key.Placed))
-                    .ToFin(Fault.Of(RhinoReason.Declined, shape.ObjectType))
+                from ink in shape is Point
+                    ? Fin.Succ<Primitive>(new Primitive.Path(ScalarPoint.Origin))
+                    : Moved(shape, Transform.Translation(Point3d.Origin - at) * back)
+                        .Map<Primitive>(static held => new Primitive.Geometry(held)).ToFin(Fault.Of(RhinoReason.Declined, shape.ObjectType))
                 select this with {
                     Grip = drawn with {
                         Frame = new PartFrame.Model(new Plane(at, Vector3d.XAxis, Vector3d.YAxis)),
-                        Primitives = [shape is Point ? new Primitive.Path(ScalarPoint.Origin) : new Primitive.Geometry(held)],
+                        Primitives = [ink],
                     },
                 }).IfFail(this);
     }
 
     private static Option<GeometryBase> Moved(GeometryBase shape, Transform placed) {
         GeometryBase held = shape.Duplicate();
-        return held.Transform(placed) ? Some(held) : None;
+        return held.Transform(placed) ? Some(held) : fun(held.Dispose)().Return(Option<GeometryBase>.None);
     }
 
     private static Point3d Center(GeometryBase shape)
@@ -257,13 +261,12 @@ public sealed record Handle(WidgetPart Grip) {
         => (Appearance, primitive) switch {
             (HandlePaint.Ramp ramp, Primitive.Path { Closed: false, Through.Count: > 1 } path) =>
                 path with { Fill = new Gradient(path.Through[0], path.Through[path.Through.Count - 1], GradientType.Linear, ramp.Stops) },
-            (HandlePaint.Ramp ramp, Primitive.Ruler ruler) => ruler with {
-                Stroke = ruler.Rail.Shape.Match(
-                    Left: curve => new Gradient(curve.PointAtStart, curve.PointAtEnd, GradientType.Linear, ramp.Stops),
-                    Right: path => new Gradient(path.Through[0], path.Through[path.Through.Count - 1], GradientType.Linear, ramp.Stops)),
-            },
+            (HandlePaint.Ramp ramp, Primitive.Ruler ruler) => Ramped(ruler, ruler.Rail.Ends, ramp.Stops),
             _ => primitive,
         };
+
+    private static Primitive.Ruler Ramped(Primitive.Ruler ruler, (ScalarPoint Start, ScalarPoint End) ends, Seq<GradientStop> stops)
+        => ruler with { Stroke = new Gradient(ends.Start, ends.End, GradientType.Linear, stops) };
 
     private WidgetStyle Painted(Option<WidgetReveal> reveal = default)
         => new() {
@@ -555,7 +558,7 @@ public static class Handles {
             Widget pagesWidget = last is 0 ? Widget.Empty :
                 Page(-1, "↑", LocalText.Of("Previous rows").Local, corner.X + padding.X + toggle / 2d)
                 + Page(1, "↓", LocalText.Of("Next rows").Local, corner.X + width - padding.X - toggle / 2d);
-            return shown.IsEmpty ? Widget.Empty : new Widget((background with { Style = background.Style.Combine(style), Scroll = wheel, Rank = int.MaxValue }).Cons(dividers)) {
+            return shown.IsEmpty ? Widget.Empty : new Widget((background with { Style = background.Style.Combine(style), Scroll = wheel, Click = Some(dismiss), Rank = int.MaxValue }).Cons(dividers)) {
                 Menus = [(viewport.Id, new System.Drawing.RectangleF((float)(clippedLeft * dpi), (float)(clippedTop * dpi), (float)(width * dpi), (float)(height * dpi)), dismiss)],
             } + Monoid.combine(choices.Map(static tile => (Widget)tile.Placed + tile.Choice.Preview(
                 new Scalar.StateWeight(tile.Placed.Grip, WidgetStyleState.Hover, WidgetStyleState.Focused, WidgetStyleState.Pressed)).While(tile.Active)))
@@ -607,9 +610,9 @@ public static class Handles {
         WidgetStyle surface = member.Highlight.IsSome ? style with { States = style.States.Map(ink => ink with { Fill = clear }) } : style;
         WidgetStyle focus = surface.States.Find(WidgetStyleState.Focused).IfNone(WidgetStyle.Empty) with { Width = Some<Scalar>(0d) };
         WidgetPart tile = plate with {
-            Input = member.Input,
+            Input = member.Input is PartInput.Press press ? press with { Key = member.Key | press.Key } : member.Input,
             Role = WidgetRole.Tile,
-            HoverInstance = member.Key,
+            HoverInstance = member.Input is PartInput.Press ? None : member.Key,
             Scroll = scroll,
             Style = plate.Style.Combine(surface with { States = surface.States.AddOrUpdate(WidgetStyleState.Focused, focus) }) with { Width = plate.Style.Width },
             Tooltip = member.Help.Map(help => help.Written(format, ScalarScope.Still)).Filter(static help => help.Length > 0),
@@ -618,9 +621,9 @@ public static class Handles {
         double bottom = center.Y - size.Y / 2d;
         Seq<Primitive> underline = member.UnderlineInset.Filter(inset => size.X > 2d * inset).Map<Primitive>(inset =>
             new Primitive.Path(new Point3d(center.X - size.X / 2d + inset, bottom, 0d), new Point3d(center.X + size.X / 2d - inset, bottom, 0d))).ToSeq();
-        Seq<Primitive> marks = art + underline;
         WidgetStyle Clear(WidgetStyle ink) => ink with { Fill = clear, HaloWidth = 0d, Shadow = None };
         WidgetStyle Text(WidgetStyle ink) => Clear(ink) with { Width = Some<Scalar>(0d) };
+        WidgetStyle Linework(WidgetStyle ink) => Clear(ink) with { States = ink.States.Map(Clear) };
         Option<WidgetPart> highlight = member.Highlight.Map(ink => {
             Scalar rising = new Scalar.StateWeight(tile, WidgetStyleState.Hover, WidgetStyleState.Focused, WidgetStyleState.Pressed).Max(0d).Min(1d);
             Scalar top = bottom + size.Y * (rising > 0d).Choose(rising, 1d);
@@ -638,8 +641,11 @@ public static class Handles {
                 new WidgetPart(new Primitive.Label(member.Label, new Point3d(label.X, label.Y, 0d)) { Priority = 10 }) {
                     Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Style = Text(style) with { States = style.States.Map(Text) },
                 },
-                .. marks.Head.Map(_ => new WidgetPart(marks) {
-                    Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Style = Clear(style) with { States = style.States.Map(Clear) },
+                .. art.Head.Map(_ => new WidgetPart(art) {
+                    Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Style = Linework(style.Combine(member.Artwork.Map(static row => row.Style).IfNone(WidgetStyle.Empty))),
+                }).ToSeq(),
+                .. underline.Head.Map(_ => new WidgetPart(underline) {
+                    Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Style = Linework(style) with { Width = Some<Scalar>(1.35d) },
                 }).ToSeq(),
             ],
         };

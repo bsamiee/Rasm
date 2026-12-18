@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
@@ -22,9 +23,10 @@ internal sealed record PaneTree {
     // --- [STATE]
 
     private readonly LayoutPass _pass;
-    private readonly Lazy<Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSize Size, SKRect Frame, SKRect Clip)>> _pictured;
+    private readonly Lazy<Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSize Footprint, FootprintPolicy Policy, ImageFit Fit, SKRect Frame, SKRect Clip)>> _pictured;
     private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
     private readonly Lazy<(HashMap<Seq<Key>, Scroller> Scrollers, HashMap<Seq<Key>, SKPoint> Shifts)> _scrolling;
+    private readonly Lazy<SpatialIndex<PlacedNode>> _spatial;
 
     internal PaneTree(Key pane, Tier tier, LayoutPass pass, LayoutNode layout, HashMap<Seq<Key>, LayoutNode> index, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments,
         Option<Slot<OutlineKey, Outline>> outlines = default) {
@@ -45,7 +47,7 @@ internal sealed record PaneTree {
 
     internal HashMap<Seq<Key>, float> Offsets {
         get;
-        [MemberNotNull(nameof(_hosting), nameof(_pictured), nameof(_scrolling), nameof(Places))]
+        [MemberNotNull(nameof(_hosting), nameof(_pictured), nameof(_scrolling), nameof(_spatial), nameof(Places))]
         private init {
             field = value;
             Places = new Placements(Index, value, Window);
@@ -53,12 +55,35 @@ internal sealed record PaneTree {
             _scrolling = new(() => (toHashMap(Bearing(NodeTrait.Scrolling).Choose(layout => ScrollerAt(layout.Path).Map(scroller => (layout.Path, scroller)))),
                 toHashMap(Bearing(NodeTrait.Shifting).Bind(parent => parent.Children.Map(child => (child.Path, Shift: Shift(parent, child))))
                     .Filter(static held => !held.Shift.IsEmpty))));
-            _pictured = new(() => Index.Values.ToSeq().Choose(layout =>
+            _pictured = new(() => Bearing(NodeTrait.LivePicture).Choose(layout =>
                 from live in layout.View.Case<LivePicture>()
                 from at in At(layout.Path)
-                select (layout.Path, live.Picture, layout.Frame.Size, at.Place.Transform.MapRect(at.Frame), at.Place.Transform.MapRect(at.Place.Clip))).Strict());
+                let footprint = live.EffectiveFootprint.IfNone(() => AncestorFootprint(layout.Path, layout.Frame.Size))
+                select (layout.Path, live.Picture, footprint, live.EffectivePolicy, live.Rules.Fit,
+                    at.Place.Transform.MapRect(at.Frame), at.Place.Transform.MapRect(at.Place.Clip))).Strict());
+            _spatial = new(BuildSpatial);
         }
     }
+
+    private SKSize AncestorFootprint(Seq<Key> path, SKSize fallback)
+        => path.Inits.Rev().Tail.Choose(prefix =>
+            from ancestor in Index.Find(prefix)
+            from envelope in ancestor.View switch {
+                LivePicture live => live.EffectiveFootprint,
+                View.Image image => image.Rules.Footprint,
+                _ => Option<SKSize>.None,
+            }
+            where ancestor.Frame is { Width: > 0f, Height: > 0f }
+            select new SKSize(
+                fallback.Width * (envelope.Width / ancestor.Frame.Width),
+                fallback.Height * (envelope.Height / ancestor.Frame.Height))).Head.IfNone(fallback);
+
+    private SpatialIndex<PlacedNode> BuildSpatial() => !Layout.Visible || Index.Count <= 24
+        ? SpatialIndex<PlacedNode>.Empty
+        : SpatialIndex.Of(toSeq(SuperEnumerable.TraverseDepthFirst(new PlacedNode(Layout, NodePlace.Root(Layout, Window)),
+            parent => parent.Layout.PaintOrder.Filter(static child => child.Visible)
+                .Map(child => new PlacedNode(child, parent.Place.Within(parent.Layout, child, Offsets)))))
+            .Map(static placed => (placed.Place.Transform.MapRect(NodePlace.Absolute(placed.Layout.Touch, placed.Place.Origin)), placed)));
 
     // --- [DERIVED]
 
@@ -76,7 +101,9 @@ internal sealed record PaneTree {
     internal Seq<BackdropShape> Backdrops => _hosting.Value.Backdrops;
     internal HashMap<Key, (SKRect Frame, SKRect Clip)> Placed => _hosting.Value.Placed;
     internal Seq<(SKRect Reach, SKRect Bounds)> Sampling => _hosting.Value.Sampling;
-    internal Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSize Size, SKRect Frame, SKRect Clip)> Pictured => _pictured.Value;
+    internal Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSize Footprint, FootprintPolicy Policy, ImageFit Fit, SKRect Frame, SKRect Clip)> Pictured => _pictured.Value;
+
+    internal SpatialIndex<PlacedNode> Spatial => _spatial.Value;
 
     internal HashMap<Seq<Key>, Scroller> Scrollers => _scrolling.Value.Scrollers;
 
@@ -137,17 +164,46 @@ internal sealed record PaneTree {
             new Damage((was.ToSeq() + now.ToSeq()).Choose(laid => Damage.Reached(this, plot, laid))));
     }
 
-    internal PaneTree Sampled(HashMap<Seq<Key>, SKRect> frames) {
-        HashSet<Seq<Key>> paths = toHashSet(toSeq(frames.Keys).Bind(static path => path.Inits));
+    internal PaneTree Sampled(HashMap<Seq<Key>, SKRect> frames) => Sampled(frames, [], [], [], []);
+
+    internal PaneTree Sampled(
+        HashMap<Seq<Key>, SKRect> frames,
+        HashMap<Seq<Key>, SKMatrix> transforms,
+        HashMap<Seq<Key>, Fraction> opacities,
+        HashMap<Seq<Key>, PlotPlane> planes,
+        HashMap<Seq<Key>, Figure> figures) {
+        HashSet<Seq<Key>> paths = toHashSet(
+            (toSeq(frames.Keys) + toSeq(transforms.Keys) + toSeq(opacities.Keys) + toSeq(planes.Keys) + toSeq(figures.Keys))
+            .Bind(static path => path.Inits));
+        if (paths.IsEmpty) return this;
         LayoutNode root = Drawn(Layout).Cornered();
-        return new PaneTree(Pane, Tier, _pass, root,
+        return ReferenceEquals(root, Layout) ? this : new PaneTree(Pane, Tier, _pass, root,
             toHashMap(root.Preorder.Map(static node => (node.Path, node))),
             Offsets, Fragments, Some(Outlines));
 
-        LayoutNode Drawn(LayoutNode node)
-            => paths.Contains(node.Path) ? WithChildren(frames.Find(node.Path).Map(frame => frame.Size != node.Frame.Size
-                ? Layouts.Framed(_pass, node, frame)
-                : node with { Frame = frame }).IfNone(node), Drawn) : node;
+        LayoutNode Drawn(LayoutNode node) {
+            if (!paths.Contains(node.Path)) return node;
+            LayoutNode current = node;
+
+            if (planes.Find(node.Path).Case is PlotPlane plane && current.View is View.Plotted plotted && plotted.Plane != plane)
+                current = Layouts.Framed(_pass, current with { View = plotted with { Plane = plane } }, current.Frame);
+
+            if (frames.Find(node.Path).Case is SKRect frame && frame != current.Frame)
+                current = frame.Size != current.Frame.Size
+                    ? Layouts.Framed(_pass, current, frame)
+                    : current with { Frame = frame };
+
+            if (transforms.Find(node.Path).Case is SKMatrix transform)
+                current = current with { View = current.View with { Style = current.View.Style with { Transform = Some(transform) } } };
+
+            if (opacities.Find(node.Path).Case is Fraction alpha)
+                current = current with { View = current.View with { Style = current.View.Style with { Opacity = alpha } } };
+
+            if (figures.Find(node.Path).Case is Figure figure && current.View is View.Mark mark)
+                current = current with { View = mark with { Figure = figure } };
+
+            return WithChildren(current, Drawn);
+        }
     }
 
     internal static LayoutNode WithChildren(LayoutNode node, Func<LayoutNode, LayoutNode> draw) {
@@ -251,18 +307,43 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
     internal static Fin<Reconciliation> Of(Option<PaneTree> prior, PaneContent content, Cascade root, SKSize size, LayoutPass pass,
         HashMap<Seq<Key>, Fin<ImageSource>> pictures) {
         LayoutNode arranged = Layouts.Arrange(pass, root, content.Pane, content.Content, size);
-        HashSet<Seq<Key>> paths = toHashSet(toSeq(pictures.Keys).Filter(path => path.Head == Some(content.Pane)).Bind(static path => path.Inits));
-        return Layouts.Unique(Pictured(arranged).Cornered(), pass.Prior).Map(main => prior
+        LayoutNode resolved = arranged.HasTrait(NodeTrait.LivePicture) ? Pictured(arranged, None).Cornered() : arranged;
+        return Layouts.Unique(resolved, pass.Prior).Map(main => prior
             .Filter(tree => tree.Tier == content.Tier && ReferenceEquals(tree.Layout, main)).Map(Unchanged)
             .IfNone(() => Laid(prior, content, pass, main)));
 
-        LayoutNode Pictured(LayoutNode node)
-            => !paths.Contains(node.Path) ? node
-                : (from live in node.View.Case<LivePicture>()
-                   from shown in pictures.Find(node.Path)
-                   select shown == live.Shown ? node : Layouts.Framed(pass,
-                       Layouts.Built(pass, node.Cascade, node.Path, live with { Shown = shown }, pass.Prior.Find(node.Path)), node.Frame))
-                .IfNone(() => PaneTree.WithChildren(node, Pictured));
+        LayoutNode Pictured(LayoutNode node, Option<(SKSize Frame, SKSize Envelope)> ancestorEnvelope) {
+            if (!node.HasTrait(NodeTrait.LivePicture)) return node;
+            Option<(SKSize Frame, SKSize Envelope)> nextEnvelope = node.View switch {
+                LivePicture live when live.EffectiveFootprint.Case is SKSize fp && node.Frame is { Width: > 0f, Height: > 0f } => Some((node.Frame.Size, fp)),
+                View.Image image when image.Rules.Footprint.Case is SKSize fp && node.Frame is { Width: > 0f, Height: > 0f } => Some((node.Frame.Size, fp)),
+                _ => ancestorEnvelope,
+            };
+            return node.View.Case<LivePicture>().Map(live => {
+                Option<Fin<ImageSource>> shown = pictures.Find(node.Path) | live.Shown;
+                Option<LivePicture> priorLive = pass.Prior.Find(node.Path).Bind(static held => held.View.Case<LivePicture>());
+                bool sameFamily = priorLive.Exists(was => Equals(was.EffectiveFamily, live.EffectiveFamily));
+                Option<ImageSource> previous = priorLive.Filter(_ => sameFamily).Bind(static was => was.ReadyImage);
+                bool switchedFamily = priorLive.Exists(was => !Equals(was.EffectiveFamily, live.EffectiveFamily) && (was.ReadyImage.IsSome || was.AwaitingReplacement));
+                bool hasReady = shown.Exists(static result => result.IsSucc);
+                bool awaiting = !hasReady && (switchedFamily || (sameFamily && priorLive.Exists(static was => was.AwaitingReplacement)));
+                bool replaced = hasReady && (switchedFamily || (sameFamily && priorLive.Exists(static was => was.AwaitingReplacement)));
+                Option<SKSize> propagated = live.EffectiveFootprint
+                    | ancestorEnvelope.Map(env => new SKSize(
+                        node.Frame.Width * (env.Envelope.Width / env.Frame.Width),
+                        node.Frame.Height * (env.Envelope.Height / env.Frame.Height)));
+                LivePicture updated = live with {
+                    Shown = shown,
+                    Previous = previous,
+                    Replaced = replaced,
+                    AwaitingReplacement = awaiting,
+                    Footprint = propagated,
+                };
+                return updated == live
+                    ? node
+                    : Layouts.Framed(pass, Layouts.Built(pass, node.Cascade, node.Path, updated, pass.Prior.Find(node.Path)), node.Frame);
+            }).IfNone(() => PaneTree.WithChildren(node, child => Pictured(child, nextEnvelope)));
+        }
     }
 
     internal static Reconciliation Unchanged(PaneTree tree) => new(tree, Damage.Empty);
@@ -270,7 +351,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
     private static Reconciliation Laid(Option<PaneTree> prior, PaneContent content, LayoutPass pass, LayoutNode main) {
         SKRect window = SKRect.Create(main.Frame.Size);
         SKRect was = prior.Map(static held => held.Window).IfNone(window);
-        HashMap<Seq<Key>, float> offsets = prior.Map(static held => held.Offsets).IfNone([]);
+        HashMap<Seq<Key>, float> offsets = Scroller.Anchored(prior.Map(static held => held.Layout), main, prior.Map(static held => held.Offsets).IfNone([]));
         WalkState walked = Matched(prior.Map(static held => held.Layout).ToSeq(), [main], layout => NodePlace.Root(layout, was), layout => NodePlace.Root(layout, window),
             new WalkState(offsets, prior.Exists(held => !held.Layout.Cascade.Theme.Equals(main.Cascade.Theme)),
                 Covered: false, prior.Map(static held => held.Index).IfNone([]), []));
@@ -307,7 +388,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
             (true, true) => state.Damaged(Reaching()),
             (false, true) => Inside(state.Damaged(Reaching()) with { Covered = true }) with { Covered = state.Covered },
             (false, false) => Inside((before.Corners != after.Corners || !before.Style.Equals(after.Style)
-                || (before.Children.IsEmpty && after.Children.IsEmpty && !before.View.Equals(after.View))) switch {
+                || (before.Children.IsEmpty && after.Children.IsEmpty && !Layouts.VisuallySame(before.View, after.View))) switch {
                     true => state.Damaged([Damage.Painted(before, was), Damage.Painted(after, now)]),
                     false => state,
                 }),
@@ -345,10 +426,23 @@ internal sealed record Damage(Seq<SKRect> Areas) : Monoid<Damage> {
 
     internal Damage Sampled(PaneTree tree) => new(Areas + tree.Sampling.Filter(glass => Areas.Exists(rect => rect.IntersectsWith(glass.Reach))).Map(static glass => glass.Bounds));
 
-    internal static Option<SKRect> Extents(LayoutNode layout, NodePlace place)
-        => Some(SKRect.Intersect(NodePlace.Absolute(layout.SubtreeBounds, place.Origin), place.Clip)).Filter(static reach => !reach.IsEmpty).Map(place.Transform.MapRect);
+    internal static Option<SKRect> Extents(LayoutNode layout, NodePlace place) {
+        SKRect expanded = Filter.Expand(layout.Style.Filters, NodePlace.Absolute(layout.SubtreeBounds, place.Origin));
+        SKRect clipped = SKRect.Intersect(expanded, place.Clip);
+        if (clipped.IsEmpty) return None;
+        SKRect mapped = place.Transform.MapRect(clipped);
+        (float fx, float fy) = Filter.Outset(layout.Style.Filters, place.Transform);
+        return Some(fx > 0f || fy > 0f ? SKRect.Inflate(mapped, fx, fy) : mapped);
+    }
 
-    internal static SKRect Painted(LayoutNode layout, NodePlace place) => place.Transform.MapRect(SKRect.Intersect(NodePlace.Absolute(layout.Painted, place.Origin), place.Clip));
+    internal static SKRect Painted(LayoutNode layout, NodePlace place) {
+        SKRect expanded = Filter.Expand(layout.Style.Filters, NodePlace.Absolute(layout.Painted, place.Origin));
+        SKRect clipped = SKRect.Intersect(expanded, place.Clip);
+        if (clipped.IsEmpty) return SKRect.Empty;
+        SKRect mapped = place.Transform.MapRect(clipped);
+        (float fx, float fy) = Filter.Outset(layout.Style.Filters, place.Transform);
+        return fx > 0f || fy > 0f ? SKRect.Inflate(mapped, fx, fy) : mapped;
+    }
 
     internal static Option<SKRect> Reached(PaneTree tree, Seq<Key> plot, LayoutNode fragment) => tree.At(plot).Bind(held => Extents(fragment, held.Place.Within(held.Layout, fragment, tree.Offsets)));
 }

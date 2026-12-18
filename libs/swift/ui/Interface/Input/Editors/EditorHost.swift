@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import Color
+private import Containers
 public import Foundation
 public import SwiftUI
 internal import os
@@ -149,6 +150,9 @@ internal import os
 
 @MainActor final class EditorScrollView: NSScrollView {
     var motionScale = MotionScale.standard
+    var isRightToLeft = false {
+        didSet { (oldValue == isRightToLeft ? nil : self)?.tile() }
+    }
     var leadingGutterView: NSView? {
         didSet {
             switch oldValue {
@@ -193,16 +197,19 @@ internal import os
         switch leadingGutterView {
         case let gutter?:
             let width = min(bounds.width, max(0, gutter.fittingSize.width))
-            gutter.frame = NSRect(x: bounds.minX, y: bounds.minY, width: width, height: bounds.height)
-            contentView.frame = NSRect(x: bounds.minX + width, y: bounds.minY, width: max(0, bounds.width - width), height: bounds.height)
+            let contentWidth = max(0, bounds.width - width)
+            let (gutterX, contentX): (CGFloat, CGFloat) = isRightToLeft ? (bounds.maxX - width, bounds.minX) : (bounds.minX, bounds.minX + width)
+            gutter.frame = NSRect(x: gutterX, y: bounds.minY, width: width, height: bounds.height)
+            contentView.frame = NSRect(x: contentX, y: bounds.minY, width: contentWidth, height: bounds.height)
             switch verticalScroller {
             case let scroller? where !scroller.isHidden:
-                scroller.frame = NSRect(x: max(bounds.minX + width, bounds.maxX - scroller.frame.width), y: bounds.minY, width: scroller.frame.width, height: bounds.height)
+                let scrollerX = isRightToLeft ? bounds.minX : max(contentX, bounds.maxX - scroller.frame.width)
+                scroller.frame = NSRect(x: scrollerX, y: bounds.minY, width: scroller.frame.width, height: bounds.height)
             default: break
             }
             switch horizontalScroller {
             case let scroller? where !scroller.isHidden:
-                scroller.frame = NSRect(x: bounds.minX + width, y: bounds.maxY - scroller.frame.height, width: max(0, bounds.width - width), height: scroller.frame.height)
+                scroller.frame = NSRect(x: contentX, y: bounds.maxY - scroller.frame.height, width: contentWidth, height: scroller.frame.height)
             default: break
             }
         case nil: break
@@ -277,9 +284,10 @@ internal import os
 
     private struct MountedPresentation {
         let host: EditorHost
-        var version: DocumentVersion
+        var version: EditorDocumentVersion
         let appearance: EditorHost.Appearance
         let configuration: CodeEditorConfiguration
+        let layoutDirection: LayoutDirection
         let metrics: EditorMetrics
         let fontContext: Font.Context?
         let find: FindQuery.Presentation?
@@ -288,11 +296,6 @@ internal import os
     private enum Invalidation: CaseIterable { case appearance, configuration, text, analysis, selection, typing, layout, rendering, gutterWidth, gutter }
 
     private enum Synchronization { case presentation, nativeEdit }
-
-    private struct DocumentVersion: Equatable {
-        let id: UUID
-        var revision: Int
-    }
 
     private enum Phase {
         case unmounted
@@ -303,16 +306,32 @@ internal import os
         case publishingEdit
     }
 
+    private struct EditEnvelope {
+        var start: Int
+        var oldEnd: Int
+        var newEnd: Int
+
+        mutating func merge(range: NSRange, delta: Int) {
+            let preDeltaUpper = max(newEnd, range.upperBound - delta)
+            start = min(start, range.location)
+            oldEnd += preDeltaUpper - newEnd
+            newEnd = preDeltaUpper + delta
+        }
+    }
+
     private enum NativeEdit {
         case clean
         case proposed(EditorSourceEdit)
-        case uncommitted(EditorSourceEdit?)
+        case uncommitted(proposed: EditorSourceEdit?, envelope: EditEnvelope, editCount: Int)
 
-        var processingCharacters: Self {
+        func recording(range: NSRange, delta: Int) -> Self {
+            let initial = EditEnvelope(start: range.location, oldEnd: range.location + max(0, range.length - delta), newEnd: range.upperBound)
             switch self {
-            case .clean: .uncommitted(nil)
-            case .proposed(let edit): .uncommitted(edit)
-            case .uncommitted: self
+            case .clean: return .uncommitted(proposed: nil, envelope: initial, editCount: 1)
+            case .proposed(let edit): return .uncommitted(proposed: edit, envelope: initial, editCount: 1)
+            case .uncommitted(let proposed, var envelope, let count):
+                envelope.merge(range: range, delta: delta)
+                return .uncommitted(proposed: proposed, envelope: envelope, editCount: count + 1)
             }
         }
     }
@@ -321,6 +340,7 @@ internal import os
     private var pendingEditor: EditorHost?
     private var updatePhase: Phase?
     private var nativeEdit = NativeEdit.clean
+    private var lastPublishedTransaction: (version: EditorDocumentVersion, id: UUID)?
     private var editor: EditorHost? { mounted?.host }
 
     private var phase: Phase {
@@ -334,13 +354,13 @@ internal import os
         } ?? .unmounted
     }
 
-    private struct HighlightRequest: Equatable {
-        let version: DocumentVersion
+    private struct HighlightRequest: Hashable, Sendable {
+        let version: EditorDocumentVersion
         let provider: UUID
     }
 
-    private enum Highlight {
-        enum Layout { case pending, applied }
+    private enum Highlight: Sendable {
+        enum Layout: Sendable { case pending, applied }
 
         case code(CodeSyntaxSnapshot)
         case markdown(MarkdownSourceRendering, Layout)
@@ -349,6 +369,20 @@ internal import os
             switch self {
             case .code(let syntax): syntax.renderingSpans
             case .markdown(let markdown, _): markdown.syntax?.renderingSpans ?? []
+            }
+        }
+
+        func shifted(replacing range: NSRange, delta: Int, documentLength: Int) -> Self {
+            switch self {
+            case .code(let syntax): .code(CodeSyntaxSnapshot(source: syntax.source, spans: syntax.renderingSpans.shifted(replacing: range, delta: delta, documentLength: documentLength)))
+            case .markdown(let markdown, let layout): .markdown(markdown.shifted(replacing: range, delta: delta, documentLength: documentLength), layout)
+            }
+        }
+
+        func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
+            switch self {
+            case .code(let syntax): .code(CodeSyntaxSnapshot(source: syntax.source, spans: syntax.renderingSpans.shifted(by: edit, documentLength: documentLength)))
+            case .markdown(let markdown, let layout): .markdown(markdown.shifted(by: edit, documentLength: documentLength), layout)
             }
         }
     }
@@ -360,6 +394,7 @@ internal import os
     private var highlightKey: HighlightRequest?
     private var highlightTask: Task<Void, Never>?
     private var highlight: Highlight?
+    private var highlightCache = BoundedCache<HighlightRequest, Highlight>(capacity: 16)
     private var pendingRendering = RangeSet<Int>()
     private var pendingRestoration: CGPoint?
     private var configuration: CodeEditorConfiguration { mounted?.configuration ?? CodeEditorConfiguration() }
@@ -417,7 +452,7 @@ internal import os
         gutterView.textView = textView
         gutterView.unfold = { [weak controller = self] range in
             switch controller?.phase {
-            case .ready(let current) where current.version.revision == current.host.document.revision:
+            case .ready(let current) where current.version == current.host.document.version:
                 current.host.session.unfold(range)
                 controller?.sync(current.host)
             default: break
@@ -470,6 +505,8 @@ internal import os
         pendingEditor = nil
         (textView.hasMarkedText() ? textView : nil)?.unmarkText()
         clearHighlight()
+        highlightCache.removeAll()
+        lastPublishedTransaction = nil
         scrollView.attachToken(nil)
         saveScroll()
         editor?.session.hasActiveInput = false
@@ -497,15 +534,16 @@ internal import os
         let previous = mounted
         let ownerChanged = previous?.host.session !== requested.session
         let modeChanged = previous?.host.mode != requested.mode
-        let version = DocumentVersion(id: incoming.id, revision: presentation.revision)
-        let storageChanged = previous?.version != version
+        let version = incoming.version
+        let sameTransaction = lastPublishedTransaction.map { $0.version == version && incoming.lastDelta?.transactionID == $0.id } ?? false
+        let storageChanged = previous?.version != version && !sameTransaction
         let textChanged = storageChanged || synchronization == .nativeEdit
         let foldChanged = nativeFolds != presentation.position.folds
         let desired = requested.configuration
         let nextConfiguration = CodeEditorConfiguration(
             showsLineNumbers: desired.showsLineNumbers, wrapsLines: desired.wrapsLines, highlightsCurrentLine: desired.highlightsCurrentLine, isEditable: desired.isEditable && requested.isEnabled,
             tabWidth: desired.tabWidth, fontSize: desired.fontSize, writingDirection: desired.writingDirection)
-        let configChanged = configuration != nextConfiguration
+        let configChanged = configuration != nextConfiguration || previous?.layoutDirection != requested.layoutDirection
         let metricsChanged = previous?.metrics != requested.editorMetrics
         let currentAppearance = requested.appearance
         let themeChanged = previous?.appearance != currentAppearance
@@ -517,11 +555,13 @@ internal import os
         let find = findChanged ? requested.findQuery?.presentation(in: incoming.content.string, selections: presentation.position.selections) : previous?.find
         let ranges = presentation.position.selections.map { NSValue(range: $0) }
         let selectionChanged = textView.selectedRanges != ranges || textView.selectionAffinity != presentation.position.affinity
-        let parked = requested.renderActivity == .paused || (requested.windowState.windowNumber != 0 && requested.windowState.isOccluded)
+        let isOccluded = requested.windowObserver.map { observer in observer.windowNumber != 0 && observer.isOccluded } ?? false
+        let parked = requested.renderActivity == .paused || isOccluded
         let parkingChanged = parking.isParked != parked
         let parkingFlush = parking.setParked(parked)
         let configure = themeChanged || typographyChanged || ownerChanged || modeChanged || textView.isRichText != incoming.content.isAttributed
         let gutterChanged = gutterView.diffMarkers != requested.diffMarkers || requested.breakpoints != nil || metricsChanged
+        let fullRenderingInvalidation = previous?.find != find || foldChanged || modeChanged || themeChanged || parkingChanged || parkingFlush.flushRestyle || ownerChanged
         let invalidations = Invalidation.allCases.filter { invalidation in
             switch invalidation {
             case .appearance: themeChanged
@@ -531,7 +571,7 @@ internal import os
             case .selection: selectionChanged || storageChanged
             case .typing: selectionChanged || storageChanged || configure || previous?.host.presentation.position.typing != presentation.position.typing
             case .layout: foldChanged || typographyChanged || modeChanged || ownerChanged
-            case .rendering: textChanged || previous?.find != find || foldChanged || modeChanged || themeChanged || parkingChanged || parkingFlush.flushRestyle
+            case .rendering: textChanged || fullRenderingInvalidation
             case .gutterWidth: synchronization == .nativeEdit || metricsChanged
             case .gutter: textChanged || selectionChanged || themeChanged || configChanged || foldChanged || parkingFlush.flushGutter || gutterChanged
             }
@@ -547,7 +587,8 @@ internal import os
         pendingEditor = nil
         updatePhase = .applyingPresentation
         mounted = MountedPresentation(
-            host: requested, version: version, appearance: currentAppearance, configuration: nextConfiguration, metrics: requested.editorMetrics, fontContext: nextFontContext, find: find)
+            host: requested, version: version, appearance: currentAppearance, configuration: nextConfiguration, layoutDirection: requested.layoutDirection, metrics: requested.editorMetrics,
+            fontContext: nextFontContext, find: find)
         nativeEdit = .clean
 
         scrollView.motionScale = requested.theme.motion
@@ -559,24 +600,38 @@ internal import os
         gutterView.breakpoints = requested.breakpoints
         gutterView.canToggleBreakpoints = requested.isEnabled
         gutterView.diffMarkers = requested.diffMarkers
-        textView.setAccessibilityCustomActions(
-            (requested.isEnabled ? requested.breakpoints : nil).map { _ in
-                [
-                    NSAccessibilityCustomAction(name: String(localized: "Toggle Breakpoint", bundle: .module, locale: requested.locale)) { [weak controller = self] in
-                        controller.map { controller in
-                            let line = controller.gutterView.lineIndex.lineIndex(atUTF16Offset: controller.textView.selectedRange().location)
-                            return controller.gutterView.toggleBreakpoint(atLine: line)
-                        } ?? false
-                    }
-                ]
-            })
+        let breakpointAction: NSAccessibilityCustomAction? =
+            requested.isEnabled && requested.breakpoints != nil
+            ? NSAccessibilityCustomAction(name: String(localized: "Toggle Breakpoint", bundle: .module, locale: requested.locale)) { [weak controller = self] in
+                controller.map { controller in
+                    let line = controller.gutterView.lineIndex.lineIndex(atUTF16Offset: controller.textView.selectedRange().location)
+                    return controller.gutterView.toggleBreakpoint(atLine: line)
+                } ?? false
+            } : nil
+        let foldActions: [NSAccessibilityCustomAction] =
+            incoming.content.isAttributed
+            ? []
+            : [
+                NSAccessibilityCustomAction(name: String(localized: "Toggle Fold", bundle: .module, locale: requested.locale)) { [weak controller = self] in
+                    controller?.perform(.toggleFold) ?? false
+                }
+            ]
+                + (presentation.position.folds.isEmpty
+                    ? []
+                    : [
+                        NSAccessibilityCustomAction(name: String(localized: "Unfold All", bundle: .module, locale: requested.locale)) { [weak controller = self] in
+                            controller?.perform(.unfoldAll) ?? false
+                        }
+                    ])
+        let actions = (breakpointAction.map { [$0] } ?? []) + foldActions
+        textView.setAccessibilityCustomActions(actions.isEmpty ? nil : actions)
         nativeFolds = presentation.position.folds
         gutterView.folds = presentation.position.folds
         invalidations.forEach { invalidation in
             switch invalidation {
             case .appearance: gutterView.resolvedTheme = currentAppearance.resolved
             case .configuration: applyConfiguration()
-            case .text: replaceText(incoming.content)
+            case .text: syncTextStorage(for: incoming, from: previous?.version)
             case .analysis: requestHighlight(for: incoming, mode: requested.mode)
             case .selection: textView.setSelectedRanges(ranges, affinity: presentation.position.affinity, stillSelecting: false)
             case .typing: syncTypingAttributes(presentation.position.typing)
@@ -585,7 +640,10 @@ internal import os
                 let insertion = find?.active.flatMap { $0.length == 0 ? $0.location : nil }
                 let color = gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[.activeFindMatch].cgColor) }
                 textView.findInsertionPoint = insertion.flatMap { location in color.map { (location, $0) } }
-                invalidateSyntax()
+                switch fullRenderingInvalidation {
+                case true: invalidateSyntax()
+                case false: flushPendingRenderingInViewport()
+                }
                 refreshMarkdownLayout()
             case .gutterWidth: refreshGutterWidth()
             case .gutter:
@@ -629,19 +687,26 @@ internal import os
             textView.insertionPointColor = foreground
             textView.selectedTextAttributes = [.backgroundColor: NSColor(cgColor: theme[.selection].cgColor) ?? .selectedTextBackgroundColor]
 
+            let environmentDirection = mounted?.layoutDirection ?? .leftToRight
+            let effectiveDirection = configuration.writingDirection ?? environmentDirection
+            let isRTL = effectiveDirection == .rightToLeft
             let paragraph = NSMutableParagraphStyle()
             paragraph.baseWritingDirection =
                 switch configuration.writingDirection {
                 case .leftToRight: .leftToRight
                 case .rightToLeft: .rightToLeft
-                default: .natural
+                case nil: environmentDirection == .rightToLeft ? .rightToLeft : .natural
+                @unknown default: .natural
                 }
             paragraph.defaultTabInterval = (" " as NSString).size(withAttributes: [.font: font]).width * CGFloat(configuration.tabWidth)
             paragraph.tabStops = []
+            textView.baseWritingDirection = paragraph.baseWritingDirection
             textView.defaultParagraphStyle = paragraph
             textView.typingAttributes = [.font: font, .foregroundColor: foreground, .paragraphStyle: paragraph]
 
             gutterView.font = NSFont.monospacedDigitSystemFont(ofSize: max(10, configuration.fontSize - 1), weight: .regular)
+            gutterView.isRightToLeft = isRTL
+            scrollView.isRightToLeft = isRTL
             let wraps = configuration.wrapsLines
             textView.isHorizontallyResizable = !wraps
             textView.autoresizingMask = wraps ? [.width] : []
@@ -653,7 +718,43 @@ internal import os
         }
     }
 
-    private func replaceText(_ content: EditorDocument.Content) {
+    private func syncTextStorage(for document: EditorDocument, from previousVersion: EditorDocumentVersion?) {
+        switch (documentStorage, document.lastDelta, previousVersion) {
+        case (let storage?, let delta?, let previous?) where delta.from == previous && delta.to == document.version && delta.from.isSameLineage(as: delta.to):
+            let attributed: AttributedString? =
+                switch document.content {
+                case .attributed(let text): text
+                case .source: nil
+                }
+            let applied: Bool =
+                switch textView.textLayoutManager {
+                case nil: delta.edit.applyingIncrementally(to: storage, attributed: attributed, attributedRanges: delta.attributedRanges)
+                case .some:
+                    {
+                        var succeeded = false
+                        contentStorage.performEditingTransaction {
+                            succeeded = delta.edit.applyingIncrementally(to: storage, attributed: attributed, attributedRanges: delta.attributedRanges)
+                        }
+                        return succeeded
+                    }()
+                }
+            switch applied {
+            case true:
+                gutterView.lineIndex = document.lineIndex
+                highlight = highlight?.shifted(by: delta.edit, documentLength: gutterView.lineIndex.utf16Length)
+                pendingRendering.insert(contentsOf: delta.lineEdit.affectedUTF16Range)
+                refreshGutterWidth()
+            case false:
+                clearHighlight()
+                replaceText(document.content, lineIndex: document.lineIndex)
+            }
+        default:
+            clearHighlight()
+            replaceText(document.content, lineIndex: document.lineIndex)
+        }
+    }
+
+    private func replaceText(_ content: EditorDocument.Content, lineIndex: CodeLineIndex) {
         switch documentStorage {
         case let storage?:
             let replacement =
@@ -661,11 +762,12 @@ internal import os
                 case .source(let string): NSAttributedString(string: string)
                 case .attributed(let text): NSAttributedString(text)
                 }
-            gutterView.lineIndex = CodeLineIndex(text: replacement.string)
+            gutterView.lineIndex = lineIndex
             switch textView.textLayoutManager {
             case nil: storage.setAttributedString(replacement)
             case .some: contentStorage.performEditingTransaction { storage.setAttributedString(replacement) }
             }
+            pendingRendering = RangeSet(0..<gutterView.lineIndex.utf16Length)
             refreshGutterWidth()
         case nil: break
         }
@@ -736,31 +838,68 @@ internal import os
     }
 
     private func requestHighlight(for document: EditorDocument, mode: EditorHost.Mode) {
-        let version = DocumentVersion(id: document.id, revision: document.revision)
+        let version = document.version
         let request = parking.isParked ? nil : mode.provider.map { HighlightRequest(version: version, provider: $0) }
         switch request {
         case highlightKey: break
-        case nil: clearHighlight()
+        case nil:
+            highlightTask?.cancel()
+            highlightTask = nil
+            highlightKey = nil
+            switch mode.provider {
+            case nil: highlight = nil
+            case .some: break
+            }
         case let key?:
-            clearHighlight()
-            highlightKey = key
-            let source = document.content.string
-            highlightTask = Task { [weak self] in
-                let result: Highlight? =
-                    switch mode {
-                    case .code(let provider): await provider?.render(source).flatMap { snapshot in snapshot.matches(source) ? .code(snapshot) : nil }
-                    case .markdown(let configuration): .markdown(await MarkdownSourceRendering.render(source, configuration: configuration), .pending)
+            highlightTask?.cancel()
+            highlightTask = nil
+            let sameLineage = highlightKey.map { $0.version.isSameLineage(as: key.version) && $0.provider == key.provider } ?? false
+            switch highlightCache.touch(key) {
+            case let cached?:
+                highlightKey = key
+                highlight = cached
+                invalidateSyntax()
+                refreshMarkdownLayout()
+            case nil:
+                switch sameLineage {
+                case true: break
+                case false: highlight = nil
+                }
+                highlightKey = key
+                let source = document.content.string
+                highlightTask = Task { [weak self] in
+                    let result: Highlight? =
+                        switch mode {
+                        case .code(let provider): await provider?.render(source).flatMap { snapshot in snapshot.matches(source) ? .code(snapshot) : nil }
+                        case .markdown(let configuration): .markdown(await MarkdownSourceRendering.render(source, configuration: configuration), .pending)
+                        }
+                    switch self {
+                    case let controller?
+                    where !Task.isCancelled && controller.highlightKey == key && controller.mounted?.version == key.version && controller.editor?.document.version == key.version:
+                        controller.highlightTask = nil
+                        controller.highlight = result
+                        switch result {
+                        case let resolved?: controller.highlightCache[key] = resolved
+                        case nil: break
+                        }
+                        controller.invalidateSyntax()
+                        controller.refreshMarkdownLayout()
+                    case .some, nil: break
                     }
-                switch self {
-                case let controller?
-                where !Task.isCancelled && controller.highlightKey == key && controller.mounted?.version == key.version && controller.editor?.document.revision == key.version.revision:
-                    controller.highlightTask = nil
-                    controller.highlight = result
-                    controller.invalidateSyntax()
-                    controller.refreshMarkdownLayout()
-                case .some, nil: break
                 }
             }
+        }
+    }
+
+    private func flushPendingRenderingInViewport() {
+        switch !pendingRendering.isEmpty && !isEditingTransaction && parking.requestRestyle() ? textView.textLayoutManager?.textViewportLayoutController : nil {
+        case let controller?:
+            switch controller.viewportRange {
+            case let range?: invalidatePendingRendering(in: range)
+            case nil: break
+            }
+            textView.needsDisplay = true
+        case nil: break
         }
     }
 
@@ -814,8 +953,8 @@ internal import os
             pendingRendering.remove(contentsOf: visible)
             layoutManager.setRenderingAttributes([:], for: fragment.rangeInElement)
             switch phase {
-            case .nativeInput, .pendingEdit, .unmounted: break
-            case .ready, .applyingPresentation, .publishingEdit:
+            case .nativeInput, .unmounted: break
+            case .ready, .pendingEdit, .applyingPresentation, .publishingEdit:
                 let spans = highlight?.spans ?? []
                 let start = spans.partitioningIndex { span in span.range.upperBound > visible.lowerBound }
                 spans[start...].prefix { span in span.range.location < visible.upperBound }.forEach { span in
@@ -872,11 +1011,11 @@ internal import os
             let length = gutterView.lineIndex.utf16Length
             switch (nativeEdit, replacementStrings) {
             case (.clean, let replacements?), (.proposed, let replacements?):
-                let ranges = ranges.map(\.rangeValue)
+                let pairs = zip(ranges.map(\.rangeValue), replacements).sorted { lhs, rhs in lhs.0.location < rhs.0.location }
                 let valid =
-                    ranges.count == replacements.count && ranges.allSatisfy { range in (0...length).contains(range.location) && (0...length - range.location).contains(range.length) }
-                    && ranges.adjacentPairs().allSatisfy { left, right in left.upperBound <= right.location }
-                let edit = valid ? EditorSourceEdit(zip(ranges, replacements).map { range, replacement in .init(range: range, text: replacement) }) : nil
+                    ranges.count == replacements.count && pairs.allSatisfy { range, _ in (0...length).contains(range.location) && (0...length - range.location).contains(range.length) }
+                    && pairs.adjacentPairs().allSatisfy { left, right in left.0.upperBound <= right.0.location }
+                let edit = valid ? EditorSourceEdit(pairs.map { range, replacement in .init(range: range, text: replacement) }) : nil
                 nativeEdit = edit.map(NativeEdit.proposed) ?? .clean
             default: break
             }
@@ -889,12 +1028,16 @@ internal import os
         switch (phase, editedMask.intersection(.editedCharacters)) {
         case (.ready, .editedCharacters), (.nativeInput, .editedCharacters), (.pendingEdit, .editedCharacters):
             pendingRestoration = nil
-            gutterView.lineIndex.update(text: storage.string as NSString, editedRange: range)
-            nativeEdit = nativeEdit.processingCharacters
-            let moved = nativeFolds.translated(by: delta, replacing: NSRange(location: range.location, length: range.length - delta))
+            let lineEdit = gutterView.lineIndex.update(text: storage.string as NSString, editedRange: range, changeInLength: delta)
+            nativeEdit = nativeEdit.recording(range: range, delta: delta)
+            let replaced = NSRange(location: range.location, length: max(0, range.length - delta))
+            let moved = nativeFolds.translated(by: delta, replacing: replaced)
             nativeFolds = gutterView.lineIndex.completeLineFolds(moved)
-            clearHighlight()
-            pendingRendering = RangeSet(0..<gutterView.lineIndex.utf16Length)
+            highlightTask?.cancel()
+            highlightTask = nil
+            highlightKey = nil
+            highlight = highlight?.shifted(replacing: replaced, delta: delta, documentLength: gutterView.lineIndex.utf16Length)
+            pendingRendering.insert(contentsOf: lineEdit.affectedUTF16Range)
         default: break
         }
     }
@@ -908,27 +1051,41 @@ internal import os
             let document = current.document
             let changes = exchange(&nativeEdit, with: .clean)
             updatePhase = .publishingEdit
-            switch document.revision {
-            case installation.version.revision:
+            switch document.version {
+            case installation.version:
                 let content: EditorDocument.Content =
                     switch document.content {
                     case .source: .source(textView.string)
                     case .attributed: .attributed(documentStorage.map { AttributedString($0) } ?? AttributedString(textView.string))
                     }
+                let storageText = (documentStorage?.string ?? textView.string) as NSString
                 let edit: EditorSourceEdit? =
                     switch changes {
-                    case .uncommitted(let proposed?): proposed.applying(to: document.content.string).utf8.elementsEqual(content.string.utf8) ? proposed : nil
-                    default: nil
+                    case .uncommitted(let proposed?, let envelope, let editCount)
+                    where editCount > 1 && proposed.changeCount == editCount && proposed.totalUTF16Delta == envelope.newEnd - envelope.oldEnd && proposed.matchesInsertedSlices(in: storageText):
+                        proposed
+                    case .uncommitted(_, let envelope, _):
+                        envelope.start >= 0 && envelope.oldEnd >= envelope.start && envelope.newEnd >= envelope.start && envelope.newEnd <= storageText.length
+                            ? EditorSourceEdit([.init(range: NSRange(envelope.start..<envelope.oldEnd), text: storageText.substring(with: NSRange(envelope.start..<envelope.newEnd)))]) : nil
+                    case .clean, .proposed: nil
                     }
                 let ranges = textView.selectedRanges.map(\.rangeValue)
                 let folds = edit.map { edit in gutterView.lineIndex.completeLineFolds(edit.translate(current.session.folds)) } ?? nativeFolds
                 let position = EditorSession.Position(selections: ranges, folds: folds, typing: current.session.position.typing, affinity: textView.selectionAffinity)
-                document.commit(content, selection: position.selecting(ranges, in: content.string), in: current.session, at: installation.version.revision, edit: edit)
-                mounted?.version.revision = document.revision
+                let transactionID = UUID()
+                document.commit(
+                    content, selection: position.selecting(ranges, in: content.string), in: current.session, at: installation.version.revision, version: installation.version,
+                    transactionID: transactionID, edit: edit)
+                switch document.version != installation.version {
+                case true:
+                    lastPublishedTransaction = (document.version, transactionID)
+                    mounted?.version = document.version
+                case false: break
+                }
                 let synchronization: Synchronization =
                     switch changes {
                     case .uncommitted: .nativeEdit
-                    case .clean, .proposed: document.revision == installation.version.revision ? .presentation : .nativeEdit
+                    case .clean, .proposed: document.version == installation.version ? .presentation : .nativeEdit
                     }
                 switch (synchronization, pendingEditor) {
                 case (.presentation, nil):
@@ -954,8 +1111,8 @@ internal import os
         switch phase {
         case .ready(let installation):
             let current = installation.host
-            switch current.document.revision {
-            case installation.version.revision:
+            switch current.document.version {
+            case installation.version:
                 current.session.position = current.session.position.selecting(textView.selectedRanges.map(\.rangeValue), in: current.document.content.string, affinity: textView.selectionAffinity)
                 reportSelection()
             default: break
@@ -976,8 +1133,14 @@ internal import os
     }
 
     private func perform(_ command: CodeEditingCommand) -> Bool {
+        let mutatesText: Bool =
+            switch command {
+            case .moveLinesUp, .moveLinesDown, .indentLines, .outdentLines: true
+            case .toggleFold, .unfoldAll: false
+            }
         switch phase {
-        case .ready(let installation) where configuration.isEditable && !installation.host.document.content.isAttributed && installation.version.revision == installation.host.document.revision:
+        case .ready(let installation)
+        where (!mutatesText || configuration.isEditable) && !installation.host.document.content.isAttributed && installation.version == installation.host.document.version:
             let current = installation.host
             current.session.perform(command, tabWidth: configuration.tabWidth)
             mount(current)
@@ -1103,12 +1266,13 @@ struct EditorHost: NSViewRepresentable {
     @Environment(\.theme) var theme
     @Environment(\.editorMetrics) var editorMetrics
     @Environment(\.locale) var locale
+    @Environment(\.layoutDirection) var layoutDirection
     @Environment(\.syntaxTheme) var syntaxTheme
     @Environment(\.colorScheme) var colorScheme
-    @Environment(\.colorSchemeContrast) var contrast
+    @Environment(\.effectiveColorSchemeContrast) var contrast
     @Environment(\.resolvedFocusModality) var focusModality
     @Environment(\.renderActivity) var renderActivity
-    @Environment(\.windowState) var windowState
+    @Environment(\.windowObserver) var windowObserver
     @Environment(\.isEnabled) var isEnabled
     @Environment(\.fontResolutionContext) var fontContext
 

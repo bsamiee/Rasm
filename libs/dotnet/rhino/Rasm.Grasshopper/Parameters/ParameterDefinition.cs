@@ -6,7 +6,7 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Parameters;
 
@@ -29,11 +29,7 @@ public sealed record ParameterDefinition<T>(Guid Id) : ObjectDefinition(Id) wher
     internal bool HandlesCollection => !ReferenceEquals(Collected, s_identity);
 
     internal override Fin<Type> Host<TMarker>()
-        => toSeq(Modifiers.GroupBy(static modifier => modifier.Key)).Filter(static group => group.Skip(1).Any())
-            .Map(static group => (Error)Fault.Of(RhinoReason.Repeated, group.Key)).Strict() switch {
-                { IsEmpty: true } => typeof(ParameterHost<TMarker, T>),
-                var errors => Error.Many(errors),
-            };
+        => Conversions.Unique(Modifiers, static modifier => modifier.Key).Map(static _ => typeof(ParameterHost<TMarker, T>));
 }
 
 public sealed record Picking<T>(IO<Option<Pear<T>>> One) where T : notnull {
@@ -47,8 +43,14 @@ public sealed record Picking<T>(IO<Option<Pear<T>>> One) where T : notnull {
             .Map(items => Conversions.Present(!items.IsEmpty, items).Map(static pears => Garden.TreeFromPears(pears))));
 }
 
-public sealed record ParameterModifier<T>(GrasshopperIO.Name Key, Nomen Nomen, IIcon Icon, Func<Tree<T>, IO<Tree<T>>> Apply) where T : notnull;
+public sealed record ParameterModifier<T>(GrasshopperIO.Name Key, Nomen Nomen, IIcon Icon, Func<Tree<T>, IO<Tree<T>>> Apply) where T : notnull {
+    public Option<Eto.Drawing.Color> Colour { get; init; }
+}
 
 public sealed record PinDefinition<T>(Guid Id, T Fallback) : ObjectDefinition(Id) where T : notnull {
+    public Option<string> Code { get; init; }
+    public Seq<Preset<T>> Presets { get; init; }
+    public Option<Func<Parameter<T>, Control>> Control { get; init; }
+
     internal override Fin<Type> Host<TMarker>() => typeof(PinHost<TMarker, T>);
 }

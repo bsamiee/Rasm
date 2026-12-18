@@ -2,6 +2,7 @@ using System.Drawing;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
@@ -77,25 +78,28 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     // --- [HOSTING]
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open(WidgetSource<TState>.State source,
-        RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, WidgetNeeds needs)
-        => from first in defined
+        RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, WidgetNeeds needs, IO<Unit> retire)
+        => Scopes.Serialized<(ShownWidget Shown, IO<Unit> Refreshed)>(serialize =>
+           from first in defined
            from presence in source.Presence
            from palette in Paletted
            let host = new OverlayHost<TState>(source, document, defined, first.Widget, presence, palette)
-           from removed in Scopes.Released(host.Removed.Bind(_ => host.Disposed))
+           from removed in Scopes.Released(host.CancelDrag.Ensuring(host.Removed.Ensuring(host.Disposed)))
            from pointed in host.Pointed
+           from escaped in source.Host is WidgetHost.Drawn ? unitIO : HeldKeys.Escaped.Within(_ => host.CancelDrag)
            from added in host.Added
            from drawn in source.Host is WidgetHost.Drawn
                ? unitIO
                : new ViewConduit(
                    new ConduitChannel.Drawn(FrameStage.Overlay, args => host.Draw(args, complete: false)),
                    new ConduitChannel.Drawn(FrameStage.Foreground, args => host.Draw(args, complete: true))).Enable(new Redraw.Overlays())
-           select (new ShownWidget(IO.lift(() => host.Bounds), needs) {
+           select ((new ShownWidget(IO.lift(() => host.Bounds).OnMainThread, needs) {
                Targets = IO.lift(() => host.Shown.Targets(host.Scope)),
+               Defined = IO.lift(() => host.Shown),
                Painted = pipeline => IO.lift(() => host.Paint(pipeline)),
                Pressed = (doc, viewport, at) => host.Hit(viewport, new Point2d(at.X, at.Y), viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d)
                    .Match(Some: hit => host.Run(doc, hit.Part, hit.Surface), None: static () => unitIO),
-           }, host.Refreshed);
+           }, serialize(host.Refreshed >> retire)), unitIO));
 
     private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
         => RhinoTheme.HostPalette.Map(static palette => (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))));
@@ -132,7 +136,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             from removed in IO.lift(() => Unregistered(_group, grips.Map(static row => (UserInterfaceObjectBase)row.Grip)))
             select removed).OnMainThread;
 
-    private IO<Unit> Disposed => Retired(static _ => false);
+    private IO<Unit> Disposed => Retired(static _ => false).OnMainThread;
 
     private IO<Unit> Retired(Func<DisplayImage, bool> kept)
         => from bitmaps in IO.lift(() => _bitmaps.Value)
@@ -150,11 +154,11 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             from installed in _current.SwapIO(_ => Held(_document, held.Widget, presence, palette))
             let images = toHashSet(held.Widget.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Image)).Map(static image => image.Of))
             from retired in Retired(images.Contains)
-            from blurred in when(!presence.Visible || !presence.Enabled, IO.lift(() => Hovered(None))).As()
+            from blurred in when(!presence.Visible || !presence.Enabled, CancelDrag >> IO.lift(() => Hovered(None))).As()
             from placed in _source.Host is WidgetHost.Drawn
                 ? unitIO
                 : (presence is { Visible: true, Enabled: true } && _pressed.Value.IsSome
-                    ? IO.lift(() => _grips.Value.Iter(row => row.Grip.GripLocation = row.Part.Anchor(Scope)))
+                    ? unitIO
                     : (wasInteractive ? Removed : unitIO) >> Added) >> IO.lift(() => _document.Views.Redraw(deferred: true))
             select unit).OnMainThread;
 
@@ -193,9 +197,16 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     }
 
     private IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase)
-        => when(Live(part), phase == EditPhase.Commit
-            ? _source.Together(part.Moved(Scope, to, phase)).Ensuring(_pressed.SwapIO(static _ => None).Map(unit))
-            : _pressed.SwapIO(_ => Some(part)).Bind(_ => _source.Together(part.Moved(Scope, to, phase)))).As();
+        => phase == EditPhase.Commit
+            ? when(Matches(_pressed.Value, part), _source.Together(part.Moved(Scope, to, phase))
+                .Catch(error => CancelDrag >> IO.fail<Unit>(error)).Ensuring(_pressed.SwapIO(static _ => None).Map(unit))).As()
+            : when(Live(part), _pressed.SwapIO(_ => Some(part)).Bind(_ => _source.Together(part.Moved(Scope, to, phase)))).As();
+
+    private IO<Unit> CancelDrag
+        => (from pressed in _pressed.ValueIO
+            from canceled in pressed.Traverse(part => _source.Together(part.Moved(Scope, part.Anchor(Scope), EditPhase.Cancel))).As()
+                .Ensuring(_pressed.SwapIO(static _ => None).Map(unit))
+            select unit).OnMainThread;
 
     // --- [INPUT]
 
@@ -457,7 +468,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         using Rhino.DocObjects.Material material = new() {
             DiffuseColor = shape.Texture.IsSome ? Color.White : Color.FromArgb(color.R, color.G, color.B),
             Transparency = 1d - opacity,
-            Shine = shape.Material.Map(static finish => finish.Gloss * Rhino.DocObjects.Material.MaxShine).IfNone(0d),
+            Shine = shape.Material.Map(static finish => (float)finish.Gloss * Rhino.DocObjects.Material.MaxShine).IfNone(0d),
             DisableLighting = shape.Material.Match(Some: static finish => !finish.Lit, None: () => shape.Texture.IsSome),
         };
         _ = shape.Texture.Exists(material.SetBitmapTexture);
@@ -563,16 +574,16 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private Unit Ruled(DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler, WidgetStyle style, Color stroke, int width, ScalarScope scope)
         => ruler.Drawn.Map(drawn => (From: drawn.From.Value(scope), To: drawn.To.Value(scope)))
             .IfNone(() => (From: ruler.Rail.From.Value(scope), To: ruler.Rail.To.Value(scope))) switch {
-                var (start, end) when double.IsFinite(start) && double.IsFinite(end) => Shares(Samples)
-                    .Map(share => ruler.Rail.At(scope, start + (end - start) * share).Map(frame => moved * frame.Origin))
+                var (start, end) when double.IsFinite(start) && double.IsFinite(end) => ruler.Rail.OnCurve(scope, curve => Shares(Samples)
+                    .Map(share => ruler.Rail.Located(scope, curve, double.Lerp(start, end, share)).Map(frame => moved * frame.Origin))
                     .Traverse(static at => at).As()
-                    .Map(rail => fun(() => pipeline.DrawPolyline(rail, stroke, width))().Return(Ticked(pipeline, moved, ruler, style, stroke, (start, end), rail, scope)))
+                    .Map(rail => fun(() => pipeline.DrawPolyline(rail, stroke, width))().Return(Ticked(pipeline, moved, ruler, style, stroke, (start, end), rail, curve, scope))))
                     .IfFail(unit),
                 _ => unit,
             };
 
     private Unit Ticked(DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler,
-        WidgetStyle style, Color stroke, (double From, double To) span, Seq<Point3d> rail, ScalarScope scope) {
+        WidgetStyle style, Color stroke, (double From, double To) span, Seq<Point3d> rail, Curve curve, ScalarScope scope) {
         bool scaled = pipeline.Viewport.GetWorldToScreenScale(rail[rail.Count / 2], out double pixels) && pixels > 0d;
         double perValue = double.Abs(span.To - span.From) switch {
             > 0d and var values => rail.Zip(rail.Tail, static (first, second) => first.DistanceTo(second)).Sum(static step => step) / values * pixels,
@@ -581,7 +592,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         return scaled
             ? Graduated(ruler, perValue, ruler.TickSpacing * pipeline.DpiScale)
                 .Map(ticks => Marked(pipeline, moved, ruler, ticks, Graduated(ruler, perValue, ruler.Spacing * pipeline.DpiScale), span, pipeline.DpiScale / pixels,
-                    style, stroke, scope))
+                    style, stroke, curve, scope))
                 .IfNone(unit)
             : unit;
     }
@@ -595,10 +606,10 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private Unit Marked(
         DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler, Graduation graduation, Option<Graduation> labels,
-            (double From, double To) span, double perPoint, WidgetStyle style, Color stroke, ScalarScope scope)
+            (double From, double To) span, double perPoint, WidgetStyle style, Color stroke, Curve curve, ScalarScope scope)
         => (graduation.Marks.IsEmpty ? Stepped(graduation.Step, span) : graduation.Marks.Map(mark => mark.Value(scope)))
             .Map(value => (Value: value, Major: labels.Exists(label => Carries(label, value, scope))))
-            .Iter(mark => ignore(ruler.Rail.At(scope, mark.Value).Map(frame => (At: moved * frame.Origin, Across: Across(pipeline, moved, frame))).Map(tick =>
+            .Iter(mark => ignore(ruler.Rail.Located(scope, curve, mark.Value).Map(frame => (At: moved * frame.Origin, Across: Across(pipeline, moved, frame))).Map(tick =>
                 Sided(ruler.Side).Iter(side => fun(() => pipeline.DrawLine(tick.At, tick.At + tick.Across * side * (mark.Major ? ruler.Major : ruler.Minor) * perPoint, stroke))())
                     .Return(mark.Major && ruler.Labeled
                         ? Lettered(pipeline, new Readout(new ReadoutRun.Value(mark.Value, labels.Map(static label => label.Format).IfNone(graduation.Format))).Written(
@@ -746,7 +757,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             (_host, _part) = (host, part);
             ObjectSnapPermitted = drag.Guide.Permits.HasFlag(GuidePermits.ObjectSnap);
             SetSnapPoints(drag.SnapPoints);
-            drag.Motions.Choose(static motion => Optional(motion as Motion.Along)).Head.Bind(along => along.Rail.Shaped(host.Scope).ToOption()).Iter(Constrain);
+            drag.Motions.Choose(static motion => Optional(motion as Motion.Along)).Head
+                .Iter(along => ignore(along.Rail.OnCurve(host.Scope, curve => Fin.Succ(fun(() => Constrain(curve))()))));
         }
 
         protected override void OnDrag(Point3d newLocation, MouseState mouse)

@@ -5,7 +5,6 @@ using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Typography;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Parts;
 
@@ -27,9 +26,9 @@ public closed partial record Part {
         internal Option<Reply> Spanned(Gesture.Press press, HitTarget aim)
             => aim.Owner.Layout.TextNode.Bind(text => {
                 SKPoint origin = aim.Owner.Bounds.Location;
-                int anchor = Caret(text, origin, press.From);
+                int anchor = Hit(text, origin, press.From).Offset;
                 return (Spanning(text) with {
-                    Step = (_, next) => next is Gesture.Press moved ? Some(Ranged(text, press.Clicks, anchor, Caret(text, origin, moved.At))) : None,
+                    Step = (_, next) => next is Gesture.Press moved ? Some(Ranged(text, press.Clicks, anchor, Hit(text, origin, moved.At))) : None,
                 }).Began(press);
             });
 
@@ -40,29 +39,23 @@ public closed partial record Part {
             return new(start, [Tracking<TextSelection>.Observe(identity, Selection.Write)], CursorShape.Text);
         }
 
-        private static TextSelection Ranged(LayoutNode.Text text, int clicks, int anchor, int at)
+        private static TextSelection Ranged(LayoutNode.Text text, int clicks, int anchor, TextHit hit)
             => clicks switch {
-                <= 1 => new TextSelection(text.Written.Content, anchor, at),
-                2 => Worded(text, int.Min(anchor, at), int.Max(anchor, at)),
+                <= 1 => new TextSelection(text.Written.Content, anchor, hit.Offset) { Affinity = hit.Affinity },
+                2 => Worded(text, int.Min(anchor, hit.Offset), int.Max(anchor, hit.Offset)),
                 _ => Whole(text),
             };
 
         private static TextSelection Worded(LayoutNode.Text text, int low, int high) {
-            string content = text.Written.Content;
-            (int start, int end) = text.Typeset.Source.WordBoundaryIndicies
-                .Select(text.Typeset.Source.CodePointToCharacterIndex)
-                .TakeUntil(stop => stop > high)
-                .Aggregate((Start: 0, End: content.Length), (range, stop) => stop <= low
-                    ? (stop, range.End)
-                    : (range.Start, stop > high ? stop : range.End));
-            return new(content, start, end);
+            Seq<int> boundaries = text.Typeset.Source.WordBoundaries;
+            return new(text.Written.Content, boundaries.TakeWhile(stop => stop <= low).Last.IfNone(0),
+                boundaries.Find(stop => stop > high).IfNone(text.Written.Content.Length));
         }
 
         private static TextSelection Whole(LayoutNode.Text text) => new(text.Written.Content, 0, text.Written.Content.Length);
 
-        private static int Caret(LayoutNode.Text text, SKPoint origin, SKPoint at)
-            => text.Typeset.Source.CodePointToCharacterIndex(text.Typeset.HitTest(new SKPoint(at.X
-                - origin.X - text.Origin.X, at.Y - origin.Y - text.Origin.Y)).ClosestCodePointIndex);
+        private static TextHit Hit(LayoutNode.Text text, SKPoint origin, SKPoint at)
+            => text.Typeset.HitTest(at - origin - text.Origin);
     }
 
     public sealed record Enter(Bound<string> Text, TextRules Rules) : Part {
@@ -110,7 +103,7 @@ public closed partial record Part {
                     Entering = new TextSession(aim.Tree.Pane, new Key.Path(aim.Owner.Path), selection, Rules) {
                         Cancelled = Text.Write(EditPhase.Cancel, selection.Text),
                         Bounds = (start, end) => aim.Owner.Layout.TextNode
-                            .Map(text => NodePlace.Absolute(SKRect.Union(text.Typeset.Caret(start), text.Typeset.Caret(end)),
+                            .Map(text => NodePlace.Absolute(text.Typeset.FirstVisualLineBounds(start, end),
                                 aim.Owner.Bounds.Location + text.Origin)).IfNone(aim.Owner.Bounds),
                     },
                 }));

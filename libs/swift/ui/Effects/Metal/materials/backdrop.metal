@@ -10,6 +10,8 @@
 #include "graphics/shading/perceptual.h"
 #include "materials/surface_words.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Backdrop_site {
@@ -46,7 +48,7 @@ static inline auto hex_cell(const float2 point) -> Polygon_cell {
 static inline auto triangle_cell(const float2 point) -> Polygon_cell {
     const float2 axial = float2(point.x - point.y / material_sqrt_three, 2.0F * point.y / material_sqrt_three);
     const float2 id = metal::floor(axial);
-    const float2 phase = metal::fract(axial);
+    const float2 phase = axial - id;
     const bool turned = phase.x + phase.y > 1.0F;
     const float2 center = id + (turned ? 2.0F / 3.0F : 1.0F / 3.0F);
     const float2 local = point - float2(center.x + 0.5F * center.y, 0.5F * material_sqrt_three * center.y);
@@ -92,13 +94,16 @@ struct Girih {
         const float2 join = near + line * metal::clamp(reach, 0.0F, 1.4F * apothem);
         const float2 aligned = cell.local * rotation(cell.turn + 0.5F * wedge_turn);
         const uint parity = as_type<uint>(int(cell.index.x + cell.index.y));
-        const auto distance = [&](const uint edge) {
-            const float2 local = aligned * rotation(float(edge) * wedge_turn);
-            const float reached = metal::fast::length(segment_offset(float2(local.x, metal::abs(local.y)), near, join));
-            return ((parity + edge) & 1U) == 0U ? float2(reached, 1e3F) : float2(1e3F, reached);
+        const metal::float2x2 step_turn = rotation(wedge_turn);
+        const auto nearest = [&](const auto& self, const float2 held, const float2 local, const uint edge) -> float2 {
+            const auto next = [&] {
+                const float reached = metal::fast::length(segment_offset(float2(local.x, metal::abs(local.y)), near, join));
+                const float2 candidate = ((parity + edge) & 1U) == 0U ? float2(reached, 1e3F) : float2(1e3F, reached);
+                return self(self, metal::min(held, candidate), local * step_turn, edge + 1U);
+            };
+            return edge < record.sides ? next() : held;
         };
-        const auto nearest = [&](const auto& self, const float2 held, const uint edge) -> float2 { return edge < record.sides ? self(self, metal::min(held, distance(edge)), edge + 1U) : held; };
-        const float2 lines = nearest(nearest, float2(1e3F), 0U);
+        const float2 lines = nearest(nearest, float2(1e3F), aligned, 0U);
         const float gap = field_stroke(lines.x, record.width + record.gap, band) * record.weave;
         return float2(field_stroke(lines.x, record.width, band), field_stroke(lines.y, record.width, band) * (1.0F - gap));
     }
@@ -188,13 +193,15 @@ struct Threads {
         const float one = gradient_noise(float2(uv.x * 2.6F, 0.33F * record.phase), record.seed);
         const float two = gradient_noise(float2(uv.x * 3.1F, 1.0F + 0.29F * record.phase), branch(record.seed, 2U));
         const float pixel = at.footprint / at.extent.y;
+        const float inv_strands = 1.0F / float(record.strands);
+        const float inv_halo = 1.0F / (record.halo_width * record.width);
         const auto strands = [&](const auto& self, const float4 glow, const uint index) -> float4 {
             const auto next = [&]() -> float4 {
-                const float order = (float(index) + 0.5F) / float(record.strands);
+                const float order = (float(index) + 0.5F) * inv_strands;
                 const float sway = metal::mix(one, two, order) + record.sway * metal::fast::sin(uv.x * 7.0F - record.phase + float(index) * 0.73F);
                 const float d = metal::abs(uv.y - (record.center + (order - 0.5F) * record.spread + record.amplitude * sway));
                 const float4 color = metal::mix(record.lower, record.upper, order);
-                const float light = record.core * field_stroke(d, record.width, pixel) + record.halo * metal::fast::exp(-d / (record.halo_width * record.width));
+                const float light = record.core * field_stroke(d, record.width, pixel) + record.halo * metal::fast::exp(-d * inv_halo);
                 return self(self, glow + premultiply(color) * light, index + 1U);
             };
             return index < record.strands ? next() : glow;
@@ -237,7 +244,7 @@ struct Truchet {
     auto operator()(const Backdrop_site at) const -> float4 {
         const float2 p = at.position / record.cell;
         const float2 tile = metal::floor(p);
-        const float2 pos = metal::fract(p);
+        const float2 pos = p - tile;
         const float4 draw = white(tile, record.seed);
         const bool east = white(tile.y, branch(record.seed, 1U)).x > 0.5F;
         const bool south = white(tile.x, branch(record.seed, 2U)).x > 0.5F;

@@ -93,59 +93,31 @@ struct EffectsOracleTests {
         expectNoDifference(pixel.w, Float(1 - progress))
     }
 
-    @EffectChain private static func composedFour() -> EffectChain {
-        SurfaceFinishEffect.foil(variant: .etched)
-        SurfaceFinishEffect.glitter(flakes: Scatter(spacing: 1 / 64, size: 0.0012))
-        SurfaceFinishEffect.specularSweep(progress: 0.5)
-        BlurEffect.backdrop(radius: 14)
+    @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
+        EffectChain(BlurEffect.backdrop(radius: 14), id: "background")
+        switch withRelief {
+        case true: WarpEffect.embossRelief()
+        case false: EffectChain.buildBlock()
+        }
+        EffectChain(BlurEffect.backdrop(radius: 14), id: "foreground")
     }
 
-    @EffectChain private static func composedTwenty() -> EffectChain {
-        SurfaceFinishEffect.foil()
-        SurfaceFinishEffect.glitter()
-        SurfaceFinishEffect.metallicCoat(preset: .gold)
-        SurfaceFinishEffect.specularSweep(progress: 0.2)
-        LightingEffect.backlitIconTile()
-        WarpEffect.parametricDisplacement()
-        WarpEffect.projectionReproject()
-        WarpEffect.curvedEdgeScroll()
-        ColorGradeEffect.colorMixer()
-        ColorGradeEffect.parametricCurves()
-        FieldEffect.sdfComposer()
-        BlurEffect.gaussian()
-        OpticsEffect.adaptiveSharpen()
-        GlassEffect.enclosureBevel()
-        LiquidDynamicsEffect.waterCaustics()
-        WarpEffect.meshDeform()
-        ColorGradeEffect.vignette()
-        MediaEffect.grain()
-        MediaEffect.dither()
-        ParticleEffect.fluidDust()
-    }
+    @Test func surfaceEffectsKeepTheirIdentityWhenTheMiddleLayerOrTransparencyChanges() {
+        let withoutRelief = Self.layeredBackdrop(withRelief: false)
+        let withRelief = Self.layeredBackdrop(withRelief: true)
+        let backdrops = withoutRelief.resolvedPasses(context: .idle, budget: .full).map(\.id)
+        let layers = withRelief.resolvedPasses(context: .idle, budget: .full)
+        let opaque = withRelief.resolvedPasses(context: EffectContext(reduceTransparency: true), budget: .full)
+        let minimal = withRelief.resolvedPasses(context: .idle, budget: .minimal)
+        let enabled = layers.filter(\.isEnabled).map(\.id)
+        let reduced = opaque.filter(\.isEnabled).map(\.id)
 
-    @Test func surfaceEffectBuilderComposition() {
-        let empty = EffectChain.buildBlock()
-        let emptyOK = empty.passes(context: .idle, budget: .full).isEmpty
-        #expect(emptyOK)
-
-        let four = Self.composedFour()
-        #expect(four.drivers.contains(.clock))
-        #expect(four.degradesOnReduceTransparency)
-        let fourFull = four.passes(context: .idle, budget: .full).count == 4
-        let fourMinimal = four.passes(context: .idle, budget: .minimal).isEmpty
-        #expect(fourFull)
-        #expect(fourMinimal)
-
-        let optionalIncluded = EffectChain.buildOptional(EffectChain.buildExpression(WarpEffect.embossRelief()))
-        let optionalSkipped = EffectChain.buildOptional(nil)
-        let includedOK = optionalIncluded.passes(context: .idle, budget: .full).count == 1
-        let skippedOK = optionalSkipped.passes(context: .idle, budget: .full).isEmpty
-        #expect(includedOK)
-        #expect(skippedOK)
-
-        let twenty = Self.composedTwenty()
-        let twentyOK = twenty.passes(context: .idle, budget: .full).count == 20
-        #expect(twentyOK)
+        #expect(Set(backdrops).count == 2)
+        #expect(enabled.filter { backdrops.contains($0) } == backdrops)
+        #expect(opaque.map(\.id) == layers.map(\.id))
+        #expect(reduced == enabled.filter { !backdrops.contains($0) })
+        #expect(reduced.count == 1)
+        #expect(minimal.filter(\.isEnabled).isEmpty)
     }
 
     @Test(.tags(.metal), .metal4, arguments: [(EffectBudget.full, false, SIMD4<UInt8>(128, 128, 128, 255)), (.full, true, SIMD4(0, 0, 0, 255)), (.minimal, false, SIMD4(0, 255, 0, 255))])

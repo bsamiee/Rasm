@@ -8,6 +8,8 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto swiftui_rect_center(const float4 bounds) -> float2 { return bounds.xy + 0.5F * bounds.zw; }
@@ -16,7 +18,7 @@ static inline auto swiftui_rect_half_size(const float4 bounds) -> float2 { retur
 
 static inline auto swiftui_normalized_uv(const float2 position, const float4 bounds) -> float2 { return (position - bounds.xy) / metal::max(bounds.zw, float2(1e-4F)); }
 
-static inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
+static inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::fast::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
 
 static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> metal_display_encoding {
     const bool wide = red.g > 0.01H;
@@ -42,7 +44,7 @@ static inline auto tapped(const SwiftUI::Layer layer, const float2 position, con
 
 static inline auto dithered_bearing(const float2 position) -> float2 {
     const float turn = 2.0F * ign_dither(position);
-    return float2(metal::cospi(turn), metal::sinpi(turn));
+    return float2(metal::fast::cospi(turn), metal::fast::sinpi(turn));
 }
 
 static inline auto cell_draws(const float2 cell, const uint field) -> float3 { return unit_draws(pcg(uint3(as_type<uint2>(int2(metal::floor(cell))), field))); }

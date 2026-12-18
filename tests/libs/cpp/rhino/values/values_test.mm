@@ -20,6 +20,7 @@
 
 #include "catch2/string_makers.hpp"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
@@ -119,6 +120,36 @@ TEST_CASE("Counted text preserves zeros and terminated arguments reject them wit
     CHECK(rhino::values::terminated_text({.units = units.data(), .count = 1UZ}) == ON_wString{L"a"});
     CHECK(rhino::values::terminated_text({.units = units.data(), .count = 2UZ}) == std::unexpected{rhino::values::Rhino_error::invalid});
     CHECK(rhino::values::terminated_text(text) == std::unexpected{rhino::values::Rhino_error::invalid});
+}
+
+TEST_CASE("UTF-16 rows round-trip Rhino wide text with astral code points and keep empty rows addressable", "[rhino][values]") {
+    rhino::values::Text_rows rows;
+    const ON_wString source{L"a🦏水"};
+    const auto encoded = rows.view(source);
+    const auto units = rhino::values::elements_of(encoded.units, encoded.count);
+    REQUIRE(units.has_value());
+    CHECK_THAT(*units, Catch::Matchers::RangeEquals(std::u16string_view{u"a🦏水"}));
+    CHECK(rhino::values::wide_text(encoded) == source);
+    const auto empty = rows.view(std::wstring_view{});
+    CHECK(empty.units != nullptr);
+    CHECK(empty.count == 0UZ);
+    CHECK(rhino::values::wide_text(empty) == ON_wString{});
+}
+
+TEST_CASE("A lone surrogate from managed text decodes to one replacement character", "[rhino][values]") {
+    constexpr std::array<std::uint16_t, 3> units{u'a', 0xD83DU, u'b'};
+    const auto decoded = rhino::values::wide_text({.units = units.data(), .count = units.size()});
+    REQUIRE(decoded.has_value());
+    CHECK(rhino::values::view_of(*decoded) == L"a\uFFFDb");
+}
+
+TEST_CASE("A refusal thrown inside a boundary reaches the caller as its own status", "[rhino][values]") {
+    const auto refusal = GENERATE(rhino::values::Rhino_error::declined, rhino::values::Rhino_error::out_of_range, rhino::values::Rhino_error::out_of_memory);
+    CAPTURE(refusal);
+    const auto status = rhino::values::boundary([refusal] {
+        return rhino::values::require(std::expected<int, rhino::values::Rhino_error>{std::unexpected{refusal}}.value() == 0, rhino::values::Rhino_error::failed);
+    });
+    CHECK(status == rhino::values::status_of(refusal));
 }
 
 TEST_CASE("Invalid radii and finite nonpositive lengths report different reasons", "[rhino][values]") {

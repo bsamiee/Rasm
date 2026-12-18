@@ -581,7 +581,7 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
     });
 }
 
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, viewport::Displays& drawings, const Selection& selection, Clock::time_point now) -> void {
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void {
     const auto together = [](const Candidate& left, const Candidate& right) static { return left.part == right.part && left.primitive == right.primitive; };
     const auto selected = [&, parts = parts_of(list, selection)](
                               std::span<const Candidate> alike) { return contains(parts, alike.front().part) && is_selected(Reader{list, evaluation, alike.front().part}, selection); };
@@ -596,12 +596,12 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
         const Look look = look_with(reader, as<rhino_ruler>(reader.rows().primitives[first.primitive])->label_style, reader.placement().state, now);
         std::ranges::for_each(ticks | visible_candidates | std::views::filter([&marks](const Candidate& tick) { return tick.run < marks.labels.size(); }), [&](const Candidate& tick) {
             const Mark& mark = marks.labels[tick.run];
-            label(pipeline, *marks.majors->graduations[mark.graduation][mark.major].run, tick.anchor, fade(look, mark.fade), false, drawings);
+            label(pipeline, *marks.majors->graduations[mark.graduation][mark.major].run, tick.anchor, fade(look, mark.fade), false, reader.rows());
         });
     });
     std::ranges::for_each(drawn(Claim::readout) | std::views::join | visible_candidates, [&](const Candidate& candidate) {
         const Look look = readout_look_of(Reader{list, evaluation, candidate.part}, now);
-        label(pipeline, *evaluation.readouts[candidate.part]->run, candidate.anchor, look, list.interaction.focused == candidate.part, drawings);
+        label(pipeline, *evaluation.readouts[candidate.part]->run, candidate.anchor, look, list.interaction.focused == candidate.part, *list.rows);
     });
 }
 

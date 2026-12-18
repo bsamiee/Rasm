@@ -15,14 +15,12 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Documents;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 [Flags]
 public enum IsolatedWires { None = 0, Pins = 1, Inputs = 1 << 1, Outputs = 1 << 2 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record ObjectChange {
+    private const IsolatedWires AllIsolated = IsolatedWires.Pins | IsolatedWires.Inputs | IsolatedWires.Outputs;
+
     public sealed record Removed : ObjectChange;
 
     public sealed record Cleared : ObjectChange;
@@ -72,15 +70,11 @@ public closed record ObjectChange {
 
     public sealed record Chained : ObjectChange;
 
-    // --- [PROPERTIES]
-
     public static Set Setting<TObject, T>(Expression<Func<TObject, T>> property, T value) where TObject : IDocumentObject
         => new(property.Body is MemberExpression { Expression: ParameterExpression receiver, Member: PropertyInfo { CanRead: true, CanWrite: true } member }
             && receiver == property.Parameters[0]
             ? Fin.Succ((typeof(TObject), member, (Action<IDocumentObject>)(owner => member.SetValue(owner, value))))
             : Fault.Of(RhinoReason.Unsupported, property));
-
-    // --- [EDITS]
 
     internal Fin<Unit> Apply(Document document, Seq<IDocumentObject> objects, ActionList actions) {
         Fin<Unit> Each(Func<IDocumentObject, Fin<Unit>> change) => objects.FoldM(unit, (_, item) => change(item)).As();
@@ -100,19 +94,20 @@ public closed record ObjectChange {
                     && objects.ForAll(member => !document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Declined, objects)
                 select unit,
             Cleared => ignore(methods.DeleteObjectData([.. objects], actions)),
-            Activity { Value: var activity } => activity switch {
+            Activity { Value: var activity } => Conversions.Known(activity).Map(known => known switch {
                 ObjectActivity.Enabled => ignore(methods.EnableObjects([.. objects], actions)),
                 ObjectActivity.Disabled => ignore(methods.DisableObjects([.. objects], actions)),
-            },
-            Display { Value: var display } => display switch {
+            }),
+            Display { Value: var display } => Conversions.Known(display).Map(known => known switch {
                 ObjectDisplay.Visible => ignore(methods.ShowObjects([.. objects], actions)),
                 ObjectDisplay.Hidden => ignore(methods.HideObjects([.. objects], actions)),
-            },
+            }),
             Toggled => ignore(methods.ToggleDisplayObjects([.. objects], actions)),
-            Isolated { Connections: var links } => Isolate(objects, links, actions),
+            Isolated { Connections: var links } => Fault.Unless((links & ~AllIsolated) is IsolatedWires.None, RhinoReason.Unsupported, links)
+                .Map(_ => Isolate(objects, links, actions)),
             Coloured { Value: var colour } => ignore(methods.SetColourOverrideObjects([.. objects], colour.ValueUnsafe(), actions)),
-            Grouped { Name: var name, Colour: var colour }
-                => Conversions.Required(methods.GroupObjects([.. objects], name, colour.ToNullable(), actions), subject: name).Map(static _ => unit),
+            Grouped { Name: var name, Colour: var colour } => colour.Traverse(Conversions.Known).As()
+                .Bind(valid => Conversions.Required(methods.GroupObjects([.. objects], name, valid.ToNullable(), actions), subject: name).Map(static _ => unit)),
             Clustered => methods.CanCreateCluster(objects, out string whyNot)
                 ? Conversions.Required(methods.ClusterObjects([.. objects], actions), subject: objects).Map(static _ => unit)
                 : Fault.Of(RhinoReason.Declined, whyNot),
@@ -162,24 +157,20 @@ public closed record ObjectChange {
     private static Unit Isolate(Seq<IDocumentObject> objects, IsolatedWires links, ActionList actions) {
         Seq<IDocumentObject> members = objects + Reachability.From(objects, static current => current.Bind(static member => toSeq(member.ChildrenObjects))).Strict();
         System.Collections.Generic.HashSet<Guid> omit = [.. members.Map(static member => member.InstanceId)];
-        Seq<IPin> pins = links.HasFlag(IsolatedWires.Pins)
+        Seq<IParameter> parameters = links.HasFlag(IsolatedWires.Inputs) || links.HasFlag(IsolatedWires.Outputs)
+            ? members.Choose(static member => Optional(member as IParameter)).Strict()
+            : [];
+        return (links.HasFlag(IsolatedWires.Pins)
             ? toSeq((members.Choose(static member => Optional(member as IPinCushion)).Bind(static cushion => toSeq(cushion.Pins.AboveAndBelow))
                     .Filter(pin => !omit.Contains(pin.InstanceId))
                 + members.Choose(static member => Optional(member as IPin))
                     .Filter(pin => pin.PinningTarget != Guid.Empty && !omit.Contains(pin.PinningTarget)))
                 .DistinctBy(static pin => pin.InstanceId)).Strict()
-            : [];
-        Seq<IParameter> parameters = links.HasFlag(IsolatedWires.Inputs) || links.HasFlag(IsolatedWires.Outputs)
-            ? members.Choose(static member => Optional(member as IParameter)).Strict()
-            : [];
-        _ = pins.Iter(pin => ignore(Pins.Unpin(pin, actions)));
-        _ = links.HasFlag(IsolatedWires.Inputs) ? parameters.Iter(target => ignore(Connections.DisconnectAllInputsExcept(target, omit, actions))) : unit;
-        _ = links.HasFlag(IsolatedWires.Outputs) ? parameters.Iter(source => ignore(Connections.DisconnectAllOutputsExcept(source, omit, actions))) : unit;
-        return unit;
+            : []).Iter(pin => ignore(Pins.Unpin(pin, actions)))
+            .Return(links.HasFlag(IsolatedWires.Inputs) ? parameters : []).Iter(target => ignore(Connections.DisconnectAllInputsExcept(target, omit, actions)))
+            .Return(links.HasFlag(IsolatedWires.Outputs) ? parameters : []).Iter(source => ignore(Connections.DisconnectAllOutputsExcept(source, omit, actions)));
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 [GrasshopperIO.IoId("4f0c5d63-9b1e-4f43-8d0e-2a7c6b5e91d4")]
 internal sealed class GestureAction : ObjectAction {

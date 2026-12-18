@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <stdbit.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 #include "bench/trace.hpp"
@@ -28,21 +29,23 @@ __asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.2.5");
 #error Unsupported glibc mutex ABI
 #endif
 
-[[gnu::constructor]] static void register_interposer(void) { bench_register_interposer((uintptr_t)&register_interposer); }
+static constexpr char interposer_marker = 0;
+
+[[gnu::constructor]] static void register_interposer(void) { bench_register_interposer(&interposer_marker); }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static void record_movement(void* _Nullable taken, size_t released) {
-    if (taken != nullptr || released != 0U) {
+static void record_movement(void* _Nullable taken, size_t released, uint64_t interval) {
+    if (interval != 0U && (taken != nullptr || released != 0U)) {
         int* const error = &errno;
         const int saved = *error;
-        bench_moved(taken != nullptr ? malloc_usable_size(taken) : 0U, released);
+        bench_moved(interval, taken, released);
         *error = saved;
     }
 }
 
 static void* _Nullable allocated(void* _Nullable block) {
-    record_movement(block, 0U);
+    record_movement(block, 0U, block != nullptr ? bench_trace_interval() : 0U);
     return block;
 }
 
@@ -77,23 +80,25 @@ int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t siz
 }
 
 void* _Nullable realloc(void* _Nullable block, size_t size) {
-    const size_t previous = block != nullptr ? malloc_usable_size(block) : 0U;
+    const uint64_t interval = bench_trace_interval();
+    const size_t previous = interval != 0U && block != nullptr ? malloc_usable_size(block) : 0U;
     void* const next = system_realloc(block, size);
-    record_movement(next, next != nullptr || size == 0U ? previous : 0U);
+    record_movement(next, next != nullptr || size == 0U ? previous : 0U, interval);
     return next;
 }
 
 void free(void* _Nullable block) {
     if (block != nullptr) {
-        record_movement(nullptr, malloc_usable_size(block));
+        const uint64_t interval = bench_trace_interval();
+        record_movement(nullptr, interval != 0U ? malloc_usable_size(block) : 0U, interval);
         system_free(block);
     }
 }
 
 int pthread_mutex_lock(pthread_mutex_t* mutex) {
     constexpr unsigned int shared = 1U << 7U;
-    const unsigned int kind = (unsigned int)__atomic_load_n(&mutex->__data.__kind, __ATOMIC_RELAXED);
-    if ((kind & ~shared) > PTHREAD_MUTEX_ADAPTIVE_NP) {
+    const uint64_t interval = bench_trace_interval();
+    if (interval == 0U || ((unsigned int)__atomic_load_n(&mutex->__data.__kind, __ATOMIC_RELAXED) & ~shared) > PTHREAD_MUTEX_ADAPTIVE_NP) {
         return system_mutex_lock(mutex);
     }
     const int status = pthread_mutex_trylock(mutex);
@@ -104,7 +109,7 @@ int pthread_mutex_lock(pthread_mutex_t* mutex) {
     if (acquired == 0) {
         int* const error = &errno;
         const int saved = *error;
-        bench_contended();
+        bench_trace_contended(interval);
         *error = saved;
     }
     return acquired;

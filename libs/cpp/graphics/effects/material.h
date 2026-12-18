@@ -8,6 +8,9 @@
 #endif
 
 #include "../shading/color.h"
+#ifdef __METAL_VERSION__
+#include "../shading/brdf.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

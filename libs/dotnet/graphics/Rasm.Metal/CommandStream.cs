@@ -214,18 +214,11 @@ internal sealed class CommandStream : MPSCommandBuffer {
                     return (toSeq(results) + Drained()).Traverse(static result => result).As().Map(static _ => unit);
                 }));
 
-    private async ValueTask<Fin<Unit>[]> ReadSegmentsAsync(CancellationToken cancellationToken) {
-        if (_segmentOutcomes is not { Reader: var outcomes })
-            return [];
-
-        Fin<Unit>[] ordered = new Fin<Unit>[_committed.Count];
-        for (int remaining = ordered.Length; remaining > 0; remaining--) {
-            (int index, Fin<Unit> outcome) = await outcomes.ReadAsync(cancellationToken).ConfigureAwait(false);
-            ordered[index] = outcome;
-        }
-
-        return ordered;
-    }
+    private ValueTask<Fin<Unit>[]> ReadSegmentsAsync(CancellationToken cancellationToken)
+        => _segmentOutcomes is { Reader: var outcomes }
+            ? outcomes.ReadAllAsync(cancellationToken).Take(_committed.Count).OrderBy(static segment => segment.Index)
+                .Select(static segment => segment.Outcome).ToArrayAsync(cancellationToken)
+            : ValueTask.FromResult<Fin<Unit>[]>([]);
 
     private Seq<Fin<Unit>> Drained() {
         _committed.AsIterable().Iter(static buffer => buffer.Dispose());
@@ -261,8 +254,23 @@ internal sealed class CommandStream : MPSCommandBuffer {
         return unit;
     }
 
+    internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
+        using MTLCommandBufferDescriptor descriptor = new() { ErrorOptions = MTLCommandBufferErrorOption.EncoderExecutionStatus };
+        return Optional(queue.CreateCommandBuffer(descriptor)).ToFin(Fault.Of(MetalReason.Refused, queue.Device.Name));
+    }
+
     internal static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
         => buffer.Status is MTLCommandBufferStatus.Completed
             ? unit
-            : Fault.Of(MetalReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => LanguageExt.Common.Error.New(new NSErrorException(error))));
+            : Optional(buffer.Error).Match(
+                Some: error => Fault.Of(MetalReason.Failed, (buffer.Status, Encoders: Encoders(error)), inner: Some(LanguageExt.Common.Error.New(new NSErrorException(error)))),
+                None: () => Fault.Of(MetalReason.Failed, buffer.Status));
+
+    private static Seq<(string Label, MTLCommandEncoderErrorState State, Seq<string> Signposts)> Encoders(NSError error)
+        => Optional(error.UserInfo[MTLCommandBufferDescriptor.BufferEncoderInfoErrorKey] as NSArray)
+            .Bind(static infos => Optional(NSArray.ArrayFromHandle<IMTLCommandBufferEncoderInfo>(infos.Handle)))
+            .ToSeq().Bind(static infos => toSeq(infos).Choose(static info => Optional(info)))
+            .Filter(static info => info.ErrorState is MTLCommandEncoderErrorState.Faulted or MTLCommandEncoderErrorState.Affected)
+            .Map(static info => (info.Label, info.ErrorState, toSeq(info.DebugSignposts)))
+            .Strict();
 }

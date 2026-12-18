@@ -202,6 +202,11 @@ private struct WorkbenchTabSlot: NSViewRepresentable {
 }
 
 public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Sendable, Content: View>: View {
+    private enum TabControlFocus: Hashable {
+        case tab(UUID)
+        case close(UUID)
+    }
+
     private struct TabSplit {
         let tab: UUID
         let origin: Pane
@@ -228,6 +233,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     @State private var closing: Set<UUID> = []
     @State private var pinned: Set<UUID> = []
     @State private var tabSplits: [Pane: TabSplit] = [:]
+    @FocusState private var focusedTabControl: TabControlFocus?
 
     public init(
         _ layout: Binding<WorkbenchTabLayout<Pane, Document>>, paneTitle: @escaping (Pane) -> LocalizedStringResource, newPane: (@MainActor () -> Pane)? = nil,
@@ -278,7 +284,37 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                             tabButton(tab, in: pane, panel: entries[tab.id]?.containerValues.workbenchPanel, isSelected: group.selected?.id == tab.id, isActivePane: active).id(tab.id)
                         }
                         tabDropTarget(Rectangle().fill(.clear).frame(width: metrics.trailingDropTargetWidth ?? theme.spacing.lg), in: pane, before: nil)
-                    }.padding(.horizontal, metrics.tabBarHorizontalPadding ?? theme.spacing.xs)
+                    }.padding(.horizontal, metrics.tabBarHorizontalPadding ?? theme.spacing.xs).onRovingMoveCommand(axes: .horizontal) { delta in
+                        let ids = group.tabs.map(\.id)
+                        let current: UUID? =
+                            switch focusedTabControl {
+                            case .tab(let id), .close(let id): ids.contains(id) ? id : group.selected?.id
+                            case nil: group.selected?.id
+                            }
+                        let next: UUID? =
+                            switch delta {
+                            case .left: RovingFocus.step(in: ids, current: current, offset: -1)
+                            case .right: RovingFocus.step(in: ids, current: current, offset: 1)
+                            case .home: ids.first
+                            case .end: ids.last
+                            default: nil
+                            }
+                        switch next {
+                        case let target?:
+                            focusedTabControl = .tab(target)
+                            select(target, in: pane)
+                            return true
+                        case nil: return false
+                        }
+                    }.onChange(of: group.tabs.map(\.id)) { previous, current in
+                        switch focusedTabControl {
+                        case .tab(let id) where !current.contains(id) && previous.contains(id):
+                            focusedTabControl = RovingFocus.reconcile(in: current, current: id, previousOrder: previous).map(TabControlFocus.tab)
+                        case .close(let id) where !current.contains(id) && previous.contains(id):
+                            focusedTabControl = RovingFocus.reconcile(in: current, current: id, previousOrder: previous).map(TabControlFocus.tab)
+                        default: break
+                        }
+                    }
                 }.scrollIndicators(.hidden).onChange(of: group.selected?.id, initial: true) { _, selected in
                     switch selected {
                     case let id?: proxy.scrollTo(id)
@@ -325,11 +361,12 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             select(tab.id, in: pane)
         } label: {
             label
-        }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : []).draggable(SplitDropPayload.self) {
-            let token = UUID()
-            drag = (token, tab.id)
-            return SplitDropPayload(id: token)
-        }
+        }.buttonStyle(.plain).focused($focusedTabControl, equals: .tab(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: focusedTabControl == .tab(tab.id), in: tabShape)
+            .accessibilityAddTraits(isSelected ? .isSelected : []).draggable(SplitDropPayload.self) {
+                let token = UUID()
+                drag = (token, tab.id)
+                return SplitDropPayload(id: token)
+            }
         return tabDropTarget(
             HStack(spacing: metrics.tabContentSpacing ?? theme.spacing.sm) {
                 button
@@ -340,7 +377,8 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                         Task { await close(tab.id, panel: panel) }
                     } label: {
                         Image(systemName: "xmark").accessibilityLabel(Text(WorkbenchStrings.closeNamed(String(localized: name))))
-                    }.buttonStyle(.plain).disabled(closing.contains(tab.id))
+                    }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled()
+                        .focusVisibleRing(isFocused: focusedTabControl == .close(tab.id), tier: .pill).disabled(closing.contains(tab.id))
             }.font(theme.typography.caption).foregroundStyle(isTabActive ? theme.colors.primary : theme.colors.secondary).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).padding(
                 .horizontal, metrics.tabHorizontalPadding ?? theme.spacing.sm
             ).padding(.vertical, metrics.tabVerticalPadding ?? theme.spacing.xs).background(

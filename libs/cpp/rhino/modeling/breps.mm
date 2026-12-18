@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/modeling/traversals.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/enumerations.hpp"
@@ -301,14 +302,7 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
                     });
                 });
         };
-        const auto converge = [](this const auto& again, const auto& next, double previous) -> std::expected<void, values::Rhino_error> {
-            const auto pending = next(previous);
-            if (!pending || !*pending) {
-                return pending.transform([](const auto&) static noexcept {});
-            }
-            [[clang::musttail]] return again(next, **pending);
-        };
-        return converge(step, ON_UNSET_POSITIVE_VALUE);
+        return converge(ON_UNSET_POSITIVE_VALUE, step);
     };
 
     const auto upper = rows.size() + staged.m_T.UnsignedCount();

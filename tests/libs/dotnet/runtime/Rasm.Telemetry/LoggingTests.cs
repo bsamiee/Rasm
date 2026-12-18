@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using OpenTelemetry.Resources;
 using Rasm.Testing;
 using Xunit;
 
@@ -20,6 +22,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     [InlineData("LOG_FILES", "-1")]
     [InlineData("LOG_AGE", "1")]
     [InlineData("LOG_LEVEL", "verbose")]
+    [InlineData("LOG_TARGET", "syslog")]
     [InlineData("LOG_FILTER", "Plot.*.Frame*=debug")]
     public void AnInvalidSettingIsReportedOnceAcrossAllLoggingRoots(string key, string value) {
         using ConfigurationManager settings = new() { [key] = value };
@@ -34,11 +37,21 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     [InlineData("LOG_FILES", "1")]
     [InlineData("LOG_AGE", "month")]
     [InlineData("LOG_LEVEL", "warn")]
+    [InlineData("LOG_TARGET", "stderr")]
     [InlineData("LOG_FILTER", "Plot.*=debug")]
     public void AValueAtTheEdgeOfWhatASettingAcceptsIsTakenWithoutARefusal(string key, string value) {
         using ConfigurationManager settings = new() { [key] = value };
 
         Assert.Empty(LogSettings.Read(settings, "plot", ["Plot"]).Rejected);
+    }
+
+    [Fact]
+    public void LogTargetSelectsTypedDestinationWithoutAllocatingAFileWhenStderrIsChosen() {
+        using ConfigurationManager fileSettings = new() { ["LOG_TARGET"] = "file" };
+        using ConfigurationManager stderrSettings = new() { ["LOG_TARGET"] = "stderr" };
+
+        _ = Assert.IsType<LogDestination.File>(LogSettings.Read(fileSettings, "plot", ["Plot"]).Destination);
+        _ = Assert.IsType<LogDestination.StandardError>(LogSettings.Read(stderrSettings, "plot", ["Plot"]).Destination);
     }
 
     [Fact]
@@ -71,6 +84,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         using ConfigurationManager settings = new() { ["OUTPUT_DIR"] = folder.FullName };
         using Activity span = new("publish");
+        span.ActivityTraceFlags = ActivityTraceFlags.Recorded;
         span.Start();
         using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, "plot", ["Plot"]))) {
             ILogger logger = factory.CreateLogger("Plot");
@@ -80,14 +94,39 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", "plot.log"), TestContext.Current.CancellationToken);
         JsonElement row = JsonElement.Parse(Assert.Single(lines));
         JsonElement attributes = row.GetProperty("attributes");
+        Assert.Equal(17, row.GetProperty("severity_number").GetInt32());
         Assert.Equal(span.TraceId.ToHexString(), row.GetProperty("trace_id").GetString());
         Assert.Equal(span.SpanId.ToHexString(), row.GetProperty("span_id").GetString());
+        Assert.Equal("01", row.GetProperty("trace_flags").GetString());
         Assert.Equal("409", attributes.GetProperty("error.type").GetString());
         Assert.Equal("name taken", attributes.GetProperty("error.message").GetString());
         string? details = attributes.GetProperty("exception.stacktrace").GetString();
         Assert.NotNull(details);
         Assert.Contains("disk full", details, StringComparison.Ordinal);
         Assert.Contains("invalid date", details, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DuplicateResourceAttributesResolveLastValueWinsWithoutThrowing() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        using ConfigurationManager settings = new() { ["OUTPUT_DIR"] = folder.FullName, ["LOG_LEVEL"] = "debug" };
+        Resource duplicated = new([
+            new KeyValuePair<string, object>("service.name", "first"),
+            new KeyValuePair<string, object>("service.name", "second"),
+        ]);
+        using Activity span = new("cancel-check");
+        span.IsAllDataRequested = true;
+        _ = span.Start();
+        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, "plot", ["Plot"], resource: duplicated))) {
+            ILogger logger = factory.CreateLogger("Plot");
+            _ = logger.Failed(Errors.Cancelled);
+        }
+
+        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", "plot.log"), TestContext.Current.CancellationToken);
+        JsonElement row = JsonElement.Parse(Assert.Single(lines));
+        Assert.Equal("second", row.GetProperty("resource").GetProperty("service.name").GetString());
+        Assert.Equal(5, row.GetProperty("severity_number").GetInt32());
+        Assert.Equal(ActivityStatusCode.Unset, span.Status);
     }
 
     [Fact]

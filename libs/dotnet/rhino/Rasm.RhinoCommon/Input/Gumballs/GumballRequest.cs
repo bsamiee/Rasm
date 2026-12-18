@@ -35,6 +35,12 @@ public enum GumballMenu {
     AlignView = (int)rhino_gumball_menu_flags.align_view,
 }
 
+public enum GumballDragStyle {
+    Host = (int)rhino_gumball_drag_style.host,
+    Smooth = (int)rhino_gumball_drag_style.smooth,
+    Snappy = (int)rhino_gumball_drag_style.snappy,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record GumballDirections {
@@ -167,6 +173,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     public Option<GumballDirections> Directions { get; init; }
     public Option<Transform> PreTransform { get; init; }
     public GumballMenu Menu { get; init; } = GumballMenu.None;
+    public GumballDragStyle Style { get; init; }
     public bool Whole { get; init; }
     public Option<Func<GumballMove, Widget>> Preview { get; init; }
 
@@ -181,7 +188,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered)
         => (from steps in IO.lift(Snap.Checked)
-            let stepped = Directions.IsSome || Snap.IsConfigured
+            let stepped = Directions.IsSome || Snap.IsConfigured || Style is not GumballDragStyle.Host
             let requiresNative = Whole || stepped || Menu is not GumballMenu.None || Appearance.RequiresNative
             from paired in IO.lift(Fault.Unless(!Whole || (!stepped && Menu is GumballMenu.None), RhinoReason.Invalid, (nameof(Whole), Directions, Snap, Menu)))
             from accepted in IO.lift(Fault.Unless(!requiresNative || asked.Bare, RhinoReason.Unsupported, asked.Text))
@@ -220,10 +227,12 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             canvas.Match(Some: held => Drawn(held, feedback => Send(doc, units, axes, objects, pre, text, feedback, moved, command)),
                 None: () => Send(doc, units, axes, objects, pre, text, default, moved, command))));
 
-    private static unsafe rhino_status Drawn(Canvas canvas, Func<rhino_gumball_preview, rhino_status> drag) {
-        using GCHandle<object> held = new(canvas);
-        return drag(new() { draw = &Painted, context = (void*)GCHandle<object>.ToIntPtr(held) });
-    }
+    private static unsafe rhino_status Drawn(Canvas canvas, Func<rhino_gumball_preview, rhino_status> drag)
+        => Session.Run(Native.Call<rhino_status>(canvas.Shown.Handle, (session, result) => {
+            using GCHandle<object> held = new(new PreviewContext(canvas, (nint)session));
+            *result = drag(new() { update = &Prepared, draw = &Painted, context = (void*)GCHandle<object>.ToIntPtr(held) });
+            return rhino_status.done;
+        })).IfFail(static error => Session.Failed(error).Return(rhino_status.failed));
 
     private unsafe rhino_status Send(RhinoDoc doc, DocumentUnits units, Seq<Option<Vector3d>> axes, Seq<Guid> objects, Transform* placed, rhino_text prompt, rhino_gumball_preview preview, rhino_gumball_drag* moved, rhino_rows command) {
         ReadOnlySpan<Guid> targets = objects.AsSpan();
@@ -245,6 +254,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                 kind = Whole ? rhino_gumball_drag_kind.whole : rhino_gumball_drag_kind.stepped,
                 object_snap = Snap.Objects.Map(static enabled => enabled ? rhino_gumball_object_snap.on : rhino_gumball_object_snap.off)
                     .IfNone(rhino_gumball_object_snap.host),
+                style = (rhino_gumball_drag_style)Style,
                 prefer_geometry = Snap.PreferGeometry,
                 preview = preview,
                 pre_transform = placed,
@@ -255,8 +265,14 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe rhino_status Painted(void* context, rhino_gumball_drag* drag, void* pipeline)
-        => Native.Dispatch<Canvas>(context, canvas => Session.Run(canvas.Draw(*drag, (nint)pipeline)).IfFail(static _ => rhino_status.failed));
+    private static unsafe rhino_status Prepared(void* context, rhino_gumball_drag* drag)
+        => Native.Dispatch<PreviewContext>(context, held => Session.Run(held.Canvas.Update(*drag)).IfFail(static _ => rhino_status.failed));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe rhino_status Painted(void* context, void* pipeline)
+        => GCHandle<object>.FromIntPtr((nint)context).Target is PreviewContext held && held.Canvas.Shown.Handle is { pool: not 0 } handle
+            ? HostNative.rhino_display_list_draw((rhino_session*)held.Session, handle, pipeline)
+            : rhino_status.done;
 
     // --- [MANAGED]
 
@@ -309,6 +325,8 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
 
     // --- [PREVIEW]
 
+    private sealed record PreviewContext(Canvas Canvas, nint Session);
+
     private sealed record Canvas(Atom<Option<GumballMove>> State, ShownWidget Shown, Seq<Option<Vector3d>> Axes) {
         internal static IO<Canvas> Open(RhinoDoc doc, Func<GumballMove, Widget> draw, Seq<Option<Vector3d>> axes)
             => from state in atomIO(Option<GumballMove>.None)
@@ -317,11 +335,10 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                    .Show(new WidgetSource<Atom<Option<GumballMove>>>.State(source, new WidgetHost.Drawn(doc)))
                select new Canvas(state, shown, axes);
 
-        internal IO<rhino_status> Draw(rhino_gumball_drag drag, nint pipeline)
+        internal IO<rhino_status> Update(rhino_gumball_drag drag)
             => from previous in State.ValueIO
                let move = Some(Raised(drag, Axes))
                from pointed in when(previous != move, State.SwapIO(_ => move).Bind(_ => Shown.Refreshed)).As()
-               from drawn in Shown.Draw(Native.Pipeline(pipeline))
                select rhino_status.done;
     }
 }

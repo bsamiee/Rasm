@@ -79,7 +79,7 @@ def pixel_at(image: NDArray[numpy.float32], x: int, y: int, /) -> tuple[float, .
         case (height, width) | (height, width, _) if 0 <= x < width and 0 <= y < height:
             return tuple(map(float, numpy.atleast_1d(image[height - 1 - y, x])))
         case (height, width) | (height, width, _):
-            raise IndexError(f"Pixel ({x}, {y}) is outside an image of size {width} × {height}")
+            raise IndexError(f"Pixel ({x}, {y}) is outside an image of size {width} x {height}")
         case _:
             raise ValueError(f"Expected a 2D image with optional channels, got {image.shape}")
 
@@ -129,9 +129,7 @@ def assert_pixels_close(
         dump = artifacts / f"{slug}-failure.npz"
         try:
             artifacts.mkdir(parents=True, exist_ok=True)
-            numpy.savez_compressed(
-                dump, actual=got, expected=want, diff=diff, worst_index=numpy.asarray(worst, dtype=numpy.int64), outside_tolerance=outside, rtol=rtol, atol=atol
-            )
+            numpy.savez_compressed(dump, actual=got, expected=want, diff=diff, worst_index=numpy.asarray(worst, dtype=numpy.int64), outside_tolerance=outside, rtol=rtol, atol=atol)
         except OSError as error:
             lines.append(f"  could not write evidence to {dump}: {error}")
         else:

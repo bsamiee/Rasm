@@ -33,12 +33,59 @@ public struct LogOutputLine<ID: Hashable & Sendable>: Identifiable, Equatable, S
     }
 }
 
+@MainActor private final class LogOutputCache<ID: Hashable & Sendable> {
+    struct FormatKey: Equatable {
+        let locale: Locale
+        let calendar: Calendar
+        let timeZone: TimeZone
+    }
+
+    struct FilterKey: Equatable {
+        let query: String
+        let locale: Locale
+    }
+
+    private var cachedFormat: (key: FormatKey, style: Date.FormatStyle)?
+    private var cachedFilter: (instance: UUID, key: FilterKey, lines: [LogOutputLine<ID>], matcherEmpty: Bool, matches: [LogOutputLine<ID>]?)?
+
+    func timeFormat(locale: Locale, calendar: Calendar, timeZone: TimeZone) -> Date.FormatStyle {
+        let key = FormatKey(locale: locale, calendar: calendar, timeZone: timeZone)
+        switch cachedFormat {
+        case let hit? where hit.key == key: return hit.style
+        default:
+            let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute().second()
+            cachedFormat = (key, style)
+            return style
+        }
+    }
+
+    func resolve(instance: UUID, lines: [LogOutputLine<ID>], query: String, locale: Locale) -> (isEmpty: Bool, matches: [LogOutputLine<ID>]?) {
+        let key = FilterKey(query: query, locale: locale)
+        switch cachedFilter {
+        case let hit? where hit.key == key && (hit.instance == instance || hit.lines == lines):
+            return (hit.matcherEmpty, hit.matches)
+        case let hit? where hit.key == key && !hit.matcherEmpty && lines.count > hit.lines.count && lines.prefix(hit.lines.count).elementsEqual(hit.lines):
+            let search = SearchMatcher(query, locale: locale)
+            let appended = lines.dropFirst(hit.lines.count).filter { line in search.score(title: line.text) != nil }
+            let combined = (hit.matches ?? []) + appended
+            cachedFilter = (instance, key, lines, false, combined)
+            return (false, combined)
+        default:
+            let search = SearchMatcher(query, locale: locale)
+            let matches = search.isEmpty ? nil : lines.filter { line in search.score(title: line.text) != nil }
+            cachedFilter = (instance, key, lines, search.isEmpty, matches)
+            return (search.isEmpty, matches)
+        }
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct LogOutputView<ID: Hashable & Sendable>: View {
     // --- [STATE]
 
     private let lines: [LogOutputLine<ID>]
+    private let instanceToken = UUID()
     private let title: LocalizedStringResource
     private let maxFittedHeight: CGFloat?
     private let wrapsLines: Bool
@@ -56,6 +103,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @State private var contentHeight: CGFloat?
     @State private var firstVisible: ID?
     @State private var unfilteredTop: ID?
+    @State private var cache = LogOutputCache<ID>()
 
     public init(
         _ lines: [LogOutputLine<ID>], title: LocalizedStringResource? = nil, maxFittedHeight: CGFloat? = PanelMetrics.standard.fallbackHeight, wrapsLines: Bool = true, isExpanded: Binding<Bool>? = nil
@@ -71,11 +119,12 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
 
     public var body: some View {
         let expansion = isExpanded ?? $localExpanded
-        let timeFormat = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute().second()
+        let timeFormat = cache.timeFormat(locale: locale, calendar: calendar, timeZone: timeZone)
         let axes: Axis.Set = wrapsLines ? .vertical : [.vertical, .horizontal]
         let shape = theme.surfaceShape(.control)
-        let search = SearchMatcher(query ?? "", locale: locale)
-        let matches = search.isEmpty ? nil : lines.filter { line in search.score(title: line.text) != nil }
+        let filtered = cache.resolve(instance: instanceToken, lines: lines, query: query ?? "", locale: locale)
+        let isSearchEmpty = filtered.isEmpty
+        let matches = filtered.matches
         let visible = matches ?? lines
         let notice: LocalizedStringResource? =
             switch (lines.first, visible.first) {
@@ -94,7 +143,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                                 Binding(
                                     get: { query ?? "" },
                                     set: { updated in
-                                        switch (search.isEmpty, SearchMatcher(updated, locale: locale).isEmpty) {
+                                        switch (isSearchEmpty, SearchMatcher(updated, locale: locale).isEmpty) {
                                         case (true, false): unfilteredTop = firstVisible
                                         default: break
                                         }
@@ -136,7 +185,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                         case .some: scrollPosition.scrollTo(edge: .bottom)
                         case nil: break
                         }
-                    }.onChange(of: search.isEmpty) { _, isUnfiltered in
+                    }.onChange(of: isSearchEmpty) { _, isUnfiltered in
                         switch (isUnfiltered, followsTail, unfilteredTop) {
                         case (true, true, _): scrollPosition.scrollTo(edge: .bottom)
                         case (true, false, let position?): scrollPosition.scrollTo(id: position, anchor: .top)
@@ -151,7 +200,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                 Spacer(minLength: 0)
                 tally(lines.count).accessibilityLabel(Text("\(lines.count) lines", bundle: .module))
                 Group {
-                    (!followsTail && search.isEmpty)
+                    (!followsTail && isSearchEmpty)
                         ? Button(LocalizedStringResource("Follow output", bundle: .module), systemImage: "arrow.down.to.line") {
                             followsTail = true
                             scrollPosition.scrollTo(edge: .bottom)

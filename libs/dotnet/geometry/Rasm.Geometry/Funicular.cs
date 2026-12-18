@@ -9,34 +9,42 @@ namespace Rasm.Geometry;
 public sealed record Load(Complex At, Complex Force) {
     internal bool IsFinite => Complex.IsFinite(At) && Complex.IsFinite(Force);
 
-    public static Fin<Load> Weight(double measure, Complex centroid, double density) {
-        double weight = measure * density;
-        return guard<Error>(measure >= 0d && density >= 0d && double.IsFinite(weight) && Complex.IsFinite(centroid),
-            () => new GeometryError.Range<(double, Complex, double)>((measure, centroid, density))).ToFin()
-            .Map(_ => new Load(centroid, new Complex(0d, -weight)));
-    }
+    public static Fin<Load> Weight(double measure, Complex centroid, double density)
+        => guard<Error>(measure >= 0d && density >= 0d && double.IsFinite(measure * density) && Complex.IsFinite(centroid),
+                () => new GeometryError.Range<(double, Complex, double)>((measure, centroid, density))).ToFin()
+            .Map(_ => new Load(centroid, new Complex(0d, -measure * density)));
 
     public static Fin<Load> Region(Seq<Complex> outline, double density)
-        => from count in guard<Error>(outline.Count >= 3 && (outline.Count > 3 || outline[0] != outline[^1]),
-               () => new GeometryError.Cardinality<int>(outline.Count)).ToFin()
-           from finite in guard<Error>(outline.ForAll(Complex.IsFinite), () => new GeometryError.Range<Seq<Complex>>(outline)).ToFin()
+        => from shaped in (guard<Error>(outline.Count >= 3 && (outline.Count > 3 || outline[0] != outline[^1]),
+                       () => new GeometryError.Cardinality<int>(outline.Count)).ToFin(),
+                   guard<Error>(outline.ForAll(Complex.IsFinite), () => new GeometryError.Range<Seq<Complex>>(outline)).ToFin())
+               .Apply(static (_, _) => unit).As()
            let origin = outline[0]
-           let ring = outline[^1] == origin ? outline : outline.Add(origin)
-           let local = ring.Map(point => point - origin).Strict()
+           let local = (outline[^1] == origin ? outline : outline.Add(origin)).Map(point => point - origin).Strict()
            from extent in guard<Error>(local.ForAll(Complex.IsFinite), () => new GeometryError.Range<Seq<Complex>>(outline)).ToFin()
            let polygon = GeometryFactory.Default.CreatePolygon([.. local.Map(static point => new Coordinate(point.Real, point.Imaginary))])
            let area = polygon.Area
-           from valid in guard<Error>(area is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<Seq<Complex>>(outline)).ToFin()
-           from simple in guard<Error>(polygon.IsValid, () => new GeometryError.Shape<Seq<Complex>>(outline)).ToFin()
+           from valid in (guard<Error>(area is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<Seq<Complex>>(outline)).ToFin(),
+                   guard<Error>(polygon.IsValid, () => new GeometryError.Shape<Seq<Complex>>(outline)).ToFin())
+               .Apply(static (_, _) => unit).As()
            let center = Centroid.GetCentroid(polygon)
            from load in Weight(area, origin + new Complex(center.X, center.Y), density)
            select load;
+}
 
-    internal static Seq<(Complex Force, double Moment)> Resultants(Seq<Load> loads, (Complex Origin, double Length, double Weight) scale)
-        => loads.Scan((Force: Complex.Zero, Moment: 0d), (sum, load) => {
-            Complex force = load.Force / scale.Weight;
-            return (sum.Force + force, sum.Moment + ((load.At - scale.Origin) / scale.Length).Cross(force));
-        }).Strict();
+internal sealed class Loading(Seq<Load> loads, Complex origin, double length, double weight) {
+    public Seq<Load> Loads { get; } = loads;
+
+    public Complex Origin { get; } = origin;
+
+    public double Length { get; } = length;
+
+    public double Weight { get; } = weight;
+
+    public Seq<(Complex Force, double Moment)> Carried { get; } = loads.Scan((Force: Complex.Zero, Moment: 0d), (sum, load) =>
+        (sum.Force + load.Force / weight, sum.Moment + ((load.At - origin) / length).Cross(load.Force / weight))).Strict();
+
+    public Complex Local(Complex point) => (point - Origin) / Length;
 }
 
 public sealed record Funicular {
@@ -49,37 +57,42 @@ public sealed record Funicular {
     public (Complex At, Complex Force) End => (Vertices[^1], -Forces[^1]);
 
     public static Fin<Funicular> Through(Seq<Load> loads, Complex start, Complex end, double horizontal)
-        => from valid in guard<Error>(loads.ForAll(static load => load.IsFinite), () => new GeometryError.Range<Seq<Load>>(loads)).ToFin()
-           let scale = (Origin: end, Length: 1d, Weight: 1d)
-           from polygon in Carried(loads, Load.Resultants(loads, scale), scale, start, end, horizontal)
-           select polygon;
+        => guard<Error>(loads.ForAll(static load => load.IsFinite), () => new GeometryError.Range<Seq<Load>>(loads)).ToFin()
+            .Bind(_ => Carried(new Loading(loads, end, 1d, 1d), start, end, horizontal));
 
-    internal static Fin<Funicular> Carried(Seq<Load> loads, Seq<(Complex Force, double Moment)> carried, (Complex Origin, double Length, double Weight) scale,
-        Complex start, Complex end, double horizontal)
+    internal static Fin<Funicular> Carried(Loading loading, Complex start, Complex end, double horizontal)
         => from valid in guard<Error>(Complex.IsFinite(start) && Complex.IsFinite(end) && double.IsFinite(horizontal),
-            () => new GeometryError.Range<(Complex, Complex, double)>((start, end, horizontal))).ToFin()
-           let chord = (start - end) / scale.Length
+               () => new GeometryError.Range<(Complex, Complex, double)>((start, end, horizontal))).ToFin()
+           let chord = (start - end) / loading.Length
            from span in guard<Error>(chord.Real is not 0d && Complex.IsFinite(chord), () => new GeometryError.Degenerate<(Complex, Complex)>((start, end))).ToFin()
-           let moment = carried[^1].Moment - ((end - scale.Origin) / scale.Length).Cross(carried[^1].Force)
-           let reaction = new Complex(horizontal / scale.Weight, (chord.Imaginary * (horizontal / scale.Weight) - moment) / chord.Real)
-           let initial = ((start - scale.Origin) / scale.Length).Cross(reaction)
-           from polygon in Balanced(loads, carried, scale, start, end, reaction, initial, allowCollinear: false)
+           let total = loading.Carried[^1]
+           let moment = total.Moment - loading.Local(end).Cross(total.Force)
+           let thrust = horizontal / loading.Weight
+           let reaction = new Complex(thrust, (chord.Imaginary * thrust - moment) / chord.Real)
+           from polygon in Balanced(loading, start, end, reaction, loading.Local(start).Cross(reaction), allowCollinear: false)
            select polygon;
 
-    internal static Fin<Funicular> Balanced(Seq<Load> loads, Seq<(Complex Force, double Moment)> carried, (Complex Origin, double Length, double Weight) scale,
-        Complex start, Complex end, Complex reaction, double moment, bool allowCollinear = true)
+    internal static Fin<Funicular> Balanced(Loading loading, Complex start, Complex end, Complex reaction, double moment, bool allowCollinear = true)
         => from finite in guard<Error>(Complex.IsFinite(start) && Complex.IsFinite(end) && Complex.IsFinite(reaction) && double.IsFinite(moment),
                () => new GeometryError.Range<(Complex, Complex, Complex, double)>((start, end, reaction, moment))).ToFin()
-           let forces = carried.Map(sum => reaction + sum.Force).Strict()
-           from vertices in loads.Map((load, index) => {
-               Complex force = forces[index];
-               Complex along = load.Force == Complex.Zero ? Complex.ImaginaryOne * force : load.Force / Complex.Abs(load.Force);
-               double arm = moment + carried[index].Moment - ((load.At - scale.Origin) / scale.Length).Cross(force);
-               double across = along.Cross(force);
-               Complex vertex = allowCollinear && across is 0d && arm is 0d ? load.At : load.At + along * (arm / across) * scale.Length;
-               return guard<Error>(Complex.IsFinite(vertex), () => new GeometryError.Degenerate<Complex>(vertex, index)).ToFin().Map(_ => vertex);
-           }).Traverse(identity).As()
-           let actual = forces.Map(force => scale.Weight * force).Strict()
+           let forces = loading.Carried.Map(sum => reaction + sum.Force).Strict()
+           from vertices in loading.Loads.Map((load, index) => Kink(loading, load, forces[index], moment + loading.Carried[index].Moment, allowCollinear, index))
+               .Traverse(identity).As()
+           let actual = forces.Map(force => loading.Weight * force).Strict()
            from balanced in guard<Error>(actual.ForAll(Complex.IsFinite), () => new GeometryError.Range<Seq<Complex>>(actual)).ToFin()
            select new Funicular(start.Cons(vertices).Add(end).Strict(), actual);
+
+    private static Fin<Complex> Kink(Loading loading, Load load, Complex force, double moment, bool allowCollinear, int index) {
+        Complex along = Complex.Abs(load.Force) switch {
+            0d => Complex.ImaginaryOne * force,
+            var magnitude => load.Force / magnitude,
+        };
+        double arm = moment - loading.Local(load.At).Cross(force);
+        double across = along.Cross(force);
+        Complex vertex = (allowCollinear, across, arm) switch {
+            (true, 0d, 0d) => load.At,
+            _ => load.At + along * (arm / across) * loading.Length,
+        };
+        return guard<Error>(Complex.IsFinite(vertex), () => new GeometryError.Degenerate<Complex>(vertex, index)).ToFin().Map(_ => vertex);
+    }
 }

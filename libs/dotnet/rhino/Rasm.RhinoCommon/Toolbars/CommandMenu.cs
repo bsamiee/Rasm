@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 using Rhino;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Toolbars;
 
@@ -26,10 +27,11 @@ public sealed record CommandMenu<TAction>(
     public Option<uint> CapturedDocument { get; init; }
 
     public IO<ContextMenu> Create
-        => (from entries in Render(MenuEntry.Projected(Guid.Empty, Groups, "command", includeLinks: true, nestChoices: true))
+        => Scopes.Owned(
+            from entries in Render(MenuEntry.Projected(Guid.Empty, Groups, "command", includeLinks: true, nestChoices: true))
             from menu in use(() => new ContextMenu(entries.Map(static entry => entry.Item)))
             from watching in Follow(menu, entries.Bind(static entry => entry.Bindings).Strict())
-            select menu).BracketFail().OnMainThread;
+            select menu).Map(static held => held.Value).OnMainThread;
 
     public IO<Unit> PopUp(Control owner, Option<Eto.Drawing.PointF> at = default)
         => Scopes.Owned(Create).Bind(menu =>
@@ -98,13 +100,10 @@ public sealed record CommandMenu<TAction>(
                                                    (doc, live) => State(made, live ? item.Run.Read(doc) : Disabled))]),
                MenuEntry<TAction>.Submenu submenu => SubmenuItem(submenu),
            })
-           from linked in IO.lift(() => ignore(built.Map(static entry => entry.Item).Fold(Option<RadioMenuItem>.None, static (controller, item) => item switch {
-               SeparatorMenuItem => None,
-               RadioMenuItem radio => controller.Match(
-                   Some: head => ignore(radio.Controller = head).Return(Some(head)),
-                   None: () => Some(radio)),
-               _ => controller,
-           })))
+           from linked in toSeq(built.Map(static entry => entry.Item).Segment(static item => item is SeparatorMenuItem))
+               .Map(static run => toSeq(run.OfType<RadioMenuItem>()).Strict())
+               .Bind(static radios => radios.Tail.Map(radio => (Radio: radio, Head: radios[0])))
+               .IterM(static held => IO.lift(() => ignore(held.Radio.Controller = held.Head)))
            select built.Strict();
 
     private IO<Rendered> SubmenuItem(MenuEntry<TAction>.Submenu submenu)
@@ -121,23 +120,19 @@ public sealed record CommandMenu<TAction>(
 
     private static IO<Unit> State(MenuItem item, IO<(bool Enabled, Option<bool> Marked)> read)
         => (read | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, item.Text)) >> Disabled))
-            .Bind(state => IO.lift(() => {
-                item.Enabled = state.Enabled;
-                bool marked = state.Marked.IfNone(value: false);
-                ignore(item switch {
-                    RadioMenuItem radio => radio.Checked = marked,
-                    CheckMenuItem check => check.Checked = marked,
-                    _ => marked,
-                });
+            .Bind(state => IO.lift(() => ignore(item.Enabled = state.Enabled)).Bind(_ => item switch {
+                RadioMenuItem radio => IO.lift(() => ignore(radio.Checked = state.Marked.IfNone(value: false))),
+                CheckMenuItem check => IO.lift(() => ignore(check.Checked = state.Marked.IfNone(value: false))),
+                _ => unitIO,
             }));
 
     private static IO<Unit> Decorated(MenuItem item, Presentation presentation)
-        => IO.lift(() => {
-                item.Text = presentation.Text;
-                presentation.Help.Iter(help => item.ToolTip = LocalText.Of(help).Local);
-            }) >> (item is ButtonMenuItem button
-                ? presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.DropDownItem, None, frames => button.Image = frames)).As().Map(unit)
-                : unitIO);
+        => IO.lift(() => ignore(item.Text = presentation.Text))
+            .Bind(_ => presentation.Help.Traverse(help => IO.lift(() => ignore(item.ToolTip = LocalText.Of(help).Local))).As())
+            .Bind(_ => item switch {
+                ButtonMenuItem button => presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.DropDownItem, None, frames => button.Image = frames)).As().Map(unit),
+                _ => unitIO,
+            });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

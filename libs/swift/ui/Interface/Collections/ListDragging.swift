@@ -35,7 +35,7 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
     let allows: (Item, Item.ID?, Item.ID?) -> Bool
     let move: ([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Bool
     @Environment(\.theme) private var theme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.effectiveColorSchemeContrast) private var colorSchemeContrast
     @State private var targeted: Zone?
 
     // --- [DROP]

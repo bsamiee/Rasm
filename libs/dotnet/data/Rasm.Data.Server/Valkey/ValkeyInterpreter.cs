@@ -177,7 +177,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     internal const StoreCapabilities Supported = StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction
         | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument
-        | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.Publish;
+        | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Publish;
 
     protected override StoreCapabilities Capabilities => Supported;
 
@@ -500,7 +500,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     // --- [NOTICES]
 
-    protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix) => connection.Watch(Now, channel, prefix);
+    protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix) => connection.OpenWatch(Now, channel, prefix);
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
         => commands switch {

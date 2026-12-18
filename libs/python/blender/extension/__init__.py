@@ -1,1 +1,1 @@
-"""Extension code over Blender's `bpy` API: commands, data, nodes, rendering, scene content, settings, interface, and files."""
+"""Blender 5.4 host boundary: data, commands, settings, files, scene, interface, nodes, and render."""

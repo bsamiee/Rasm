@@ -6,7 +6,7 @@ public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct SurfaceEffectClock: Sendable {
+struct SurfaceEffectClock: Equatable, Sendable {
     private var elapsed: TimeInterval = 0
     private var resumed: TimeInterval?
     private var reachedBoundary: TimeInterval = 0
@@ -14,22 +14,42 @@ struct SurfaceEffectClock: Sendable {
 
     var isRunning: Bool { resumed != nil }
 
+    var frozenTime: TimeInterval { elapsed }
+
     func time(at timestamp: TimeInterval) -> TimeInterval { elapsed + (resumed.map { max(0, max(timestamp, reachedBoundary) - $0) } ?? 0) }
 
     func timestamp(for elapsed: TimeInterval) -> TimeInterval? { resumed.map { $0 + elapsed - self.elapsed } }
 
     func frameTiming(at timestamp: TimeInterval, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> EffectContext.FrameTiming {
-        let now = max(timestamp, reachedBoundary)
-        let raw = resumed == nil ? 0 : lastSampleTimestamp.map { max(0, now - $0) } ?? 0
-        let step = maximumStep.flatMap { cap in cap.isFinite && cap > 0 ? min(raw, cap) : nil } ?? raw
-        return EffectContext.FrameTiming(presentationTimestamp: now, elapsed: step, nominalInterval: nominalInterval)
+        step(at: timestamp, previousSample: lastSampleTimestamp, maximumStep: maximumStep, nominalInterval: nominalInterval).timing
     }
 
-    mutating func sample(at timestamp: TimeInterval, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
+    func step(at timestamp: TimeInterval, previousSample: TimeInterval?, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> (
+        time: TimeInterval, timing: EffectContext.FrameTiming, nextSample: TimeInterval?
+    ) {
         let now = max(timestamp, reachedBoundary)
-        let timing = frameTiming(at: now, maximumStep: maximumStep, nominalInterval: nominalInterval)
-        lastSampleTimestamp = resumed == nil ? nil : now
-        return (time(at: now), timing)
+        let raw = resumed == nil ? 0 : previousSample.map { max(0, now - $0) } ?? 0
+        let delta = maximumStep.flatMap { cap in cap.isFinite && cap > 0 ? min(raw, cap) : nil } ?? raw
+        let timing = EffectContext.FrameTiming(presentationTimestamp: now, elapsed: delta, nominalInterval: nominalInterval)
+        return (time(at: now), timing, resumed == nil ? nil : now)
+    }
+
+    func nextBoundary(in windows: [Range<Double>], at elapsed: TimeInterval) -> Double? {
+        windows.lazy.compactMap { interval -> Double? in
+            switch elapsed {
+            case ..<interval.lowerBound: interval.lowerBound
+            case interval: interval.upperBound
+            default: nil
+            }
+        }.min()
+    }
+
+    func hasActiveWindow(in windows: [Range<Double>], at elapsed: TimeInterval) -> Bool { windows.contains { $0.contains(elapsed) } }
+
+    mutating func sample(at timestamp: TimeInterval, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
+        let sampled = step(at: timestamp, previousSample: lastSampleTimestamp, maximumStep: maximumStep, nominalInterval: nominalInterval)
+        lastSampleTimestamp = sampled.nextSample
+        return (sampled.time, sampled.timing)
     }
 
     mutating func setRunning(_ running: Bool, at timestamp: TimeInterval) {
@@ -40,6 +60,24 @@ struct SurfaceEffectClock: Sendable {
     }
 
     mutating func reachBoundary(_ timestamp: TimeInterval) { reachedBoundary = max(reachedBoundary, timestamp) }
+}
+
+@MainActor private final class SurfaceEffectFrameCursor {
+    private var lastSampleTimestamp: TimeInterval?
+    private var wasRunning = false
+
+    func sample(clock: SurfaceEffectClock, running: Bool, at timestamp: TimeInterval, nominalInterval: TimeInterval?) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
+        let previous = running && clock.isRunning && wasRunning ? lastSampleTimestamp : nil
+        let sampled = clock.step(at: timestamp, previousSample: previous, nominalInterval: nominalInterval)
+        wasRunning = running && clock.isRunning
+        lastSampleTimestamp = running ? sampled.nextSample : nil
+        return (sampled.time, sampled.timing)
+    }
+
+    func reset() {
+        lastSampleTimestamp = nil
+        wasRunning = false
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,7 +143,6 @@ extension EnvironmentValues {
 
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     var policy = EffectPolicy()
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isEnabled) private var inputEnabled
     @Environment(\.suppressesPointerHover) private var suppressesHover
     @Environment(\.surfaceInteractionChannel) private var inheritedChannel
@@ -116,6 +153,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @State private var hoverLocation: CGPoint?
     @State private var waves: [WarpEffect.RippleWave] = []
     @State private var clock = SurfaceEffectClock()
+    @State private var frameCursor = SurfaceEffectFrameCursor()
     @GestureState private var drag: SurfaceInteraction?
 
     let effect: EffectChain
@@ -125,31 +163,24 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     let ripple: (origin: UnitPoint, onTap: Bool, wave: (CGPoint, TimeInterval) -> WarpEffect.RippleWave)?
 
     func body(content: Content) -> some View {
-        let budget = policy.budget
+        let visible = appeared && policy.scenePhase != .background && policy.isWindowVisible
+        let budget = policy.budget(isVisible: visible)
         let active = isEnabled && budget.permitsShaders
-        let visible = appeared && scenePhase != .background
         let motionAllowed = active && visible && policy.motion.permitsAmbientMotion && !budget.isPaused
-        let elapsed = clock.time(at: CACurrentMediaTime())
         let effect = ripple == nil ? self.effect : EffectChain.buildExpression(WarpEffect.ripple(waves: motionAllowed ? waves : []))
         let rendersEffect = active && (ripple == nil || (motionAllowed && !waves.isEmpty))
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
         let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: surfaceSize, context: colors, budget: budget)
-        let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { $0.contains { $0.contains(elapsed) } } ?? true)
-        let nextBoundary = windows?.lazy.compactMap { interval -> Double? in
-            switch elapsed {
-            case ..<interval.lowerBound: interval.lowerBound
-            case interval: interval.upperBound
-            default: nil
-            }
-        }.min()
-        let wakeup = motionAllowed ? nextBoundary.flatMap(clock.timestamp(for:)) : nil
-        let admitsLocalInput = active && visible && !policy.activity.isPaused && inputEnabled && inheritedChannel == nil
+        let elapsed = clock.isRunning ? clock.time(at: CACurrentMediaTime()) : clock.frozenTime
+        let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { clock.hasActiveWindow(in: $0, at: elapsed) } ?? true)
+        let wakeup = motionAllowed ? windows.flatMap { clock.nextBoundary(in: $0, at: elapsed) }.flatMap(clock.timestamp(for:)) : nil
+        let readsPointer = !requested.isDisjoint(with: [.hover, .drag])
+        let admitsLocalInput = active && visible && !policy.effectiveActivity.isPaused && inputEnabled && inheritedChannel == nil
         let tracksHover = admitsLocalInput && !suppressesHover && requested.contains(.hover)
         let tracksDrag = admitsLocalInput && requested.contains(.drag)
         let hover = (tracksHover ? hoverLocation : nil).map { SurfaceInteraction(phase: .hovered, normalizedLocation: normalized($0)) }
-        let interaction = inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? hover ?? .idle
+        let interaction = readsPointer ? (inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? hover ?? .idle) : .idle
         let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !clockRunning)) { timelineContext in
-            let now = CACurrentMediaTime()
             let nominalInterval: TimeInterval? =
                 switch timelineContext.cadence {
                 case .live: budget.activity.frameInterval
@@ -157,15 +188,23 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                 case .minutes: 60.0
                 @unknown default: budget.activity.frameInterval
                 }
-            let timing = clock.frameTiming(at: now, nominalInterval: nominalInterval)
-            let context = colors.withTime(clock.time(at: now), interaction: interaction, frameTiming: timing)
-            content.modifier(EffectPassModifier(passes: effect.resolvedPasses(context: context, budget: budget), isEnabled: rendersEffect, context: context, clock: clock))
+            let context: EffectContext =
+                switch clockRunning {
+                case true:
+                    {
+                        let sampled = frameCursor.sample(clock: clock, running: true, at: CACurrentMediaTime(), nominalInterval: nominalInterval)
+                        return colors.withTime(sampled.time, interaction: interaction, frameTiming: sampled.timing)
+                    }()
+                case false:
+                    colors.withTime(clock.frozenTime, interaction: interaction, frameTiming: nil)
+                }
+            content.modifier(EffectPassModifier(chain: effect, passes: effect.resolvedPasses(context: context, budget: budget), isEnabled: rendersEffect, context: context, clock: clock))
         }
         return timeline.onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { size in
             surfaceSize = size
-        }.surfaceInteractionDemand(active && !requested.isDisjoint(with: [.hover, .drag])).onPointerSample(isEnabled: tracksHover) { sample in hoverLocation = sample.isInside ? sample.location : nil }
+        }.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in hoverLocation = sample.isInside ? sample.location : nil }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
                     interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
@@ -179,7 +218,12 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                 appeared = false
                 hoverLocation = nil
                 updateClock(running: false)
-            }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: tracksHover) { _, isTracking in hoverLocation = isTracking ? hoverLocation : nil }
+            }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: clockRunning) { _, running in
+                switch running {
+                case true: ()
+                case false: frameCursor.reset()
+                }
+            }.onChange(of: tracksHover) { _, isTracking in hoverLocation = isTracking ? hoverLocation : nil }
             .task(id: wakeup) {
                 switch wakeup {
                 case let wakeup?:
@@ -196,10 +240,16 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             }
     }
 
-    private func normalized(_ location: CGPoint) -> CGPoint { CGPoint(x: location.x / max(surfaceSize.width, 1), y: location.y / max(surfaceSize.height, 1)) }
+    private func normalized(_ location: CGPoint) -> CGPoint {
+        switch surfaceSize.width.isFinite && surfaceSize.height.isFinite && surfaceSize.width > 0 && surfaceSize.height > 0 {
+        case true: CGPoint(x: location.x / surfaceSize.width, y: location.y / surfaceSize.height)
+        case false: CGPoint(x: 0.5, y: 0.5)
+        }
+    }
 
     private func updateClock(running: Bool) {
         clock.setRunning(running, at: CACurrentMediaTime())
+        frameCursor.reset()
         waves = running ? waves : []
     }
 

@@ -1,4 +1,4 @@
-"""OpenImageIO buffers: stored channel depths, integer codings, checked reads, fits, window-keeping resizes, and alpha association.
+"""OpenImageIO buffers: stored channel depths, integer codings, read-only array records, checked reads, fits, window-keeping resizes, and alpha association.
 
 `unassociated` and `associated` round trip keeping color at zero alpha, and `premultiplied` associates straight color.
 """
@@ -8,10 +8,11 @@ from enum import auto, Enum, IntEnum
 from fractions import Fraction
 import functools
 import math
-from typing import Final, Literal, overload
+from typing import Literal, overload
 
-from expression import Ok, option
+from expression import Ok, option, Some
 from expression.collections import seq
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -26,17 +27,18 @@ type IntegerDepth = Literal[Depth.UINT8, Depth.UINT16]
 
 
 class Coding(Enum):
-    """Integer coding of straight display values: nearest codes, or Floyd-Steinberg diffusion of separate color errors in raster order with alpha rounded."""
+    """Integer coding of straight display values: nearest codes, Floyd-Steinberg diffusion of color errors in raster order, or O(1) triangular-PDF blue-noise dithering, each with alpha rounded."""
 
     ROUNDED = auto()
     DIFFUSED = auto()
+    BLUE_NOISE = auto()
 
     def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /) -> Outcome[NDArray[numpy.uint8 | numpy.uint16]]:
         """Returns contiguous integer codes of the same shape, with NaN treated as zero.
 
         Quantization scales samples to float32 code units and rounds ties to even.
         Diffusion adds incoming error before clamping color samples along anti-diagonal wavefronts.
-        Incoming weights sum to at most one, so a half-code margin keeps saturated samples saturated.
+        Blue-noise dithering adds a zero-mean triangular-PDF offset from OpenImageIO's blue-noise tile to strictly interior color samples, preserving exact endpoints.
         """
         integer = numpy.uint8 if depth is Depth.UINT8 else numpy.uint16
         levels = float(numpy.iinfo(integer).max)
@@ -48,6 +50,18 @@ class Coding(Enum):
         numpy.rint(rounded, out=rounded)
         match self:
             case Coding.ROUNDED:
+                return Ok(values.astype(integer))
+            case Coding.BLUE_NOISE:
+                height, width, _ = plane.shape
+                color = values[..., :3]
+                numpy.clip(color, 0.0, 1.0, out=color)
+                interior = (color > 0.0) & (color < 1.0)
+                color *= levels
+                tile = blue_noise_tpdf()
+                dither = tile[numpy.arange(height) % tile.shape[0]][:, numpy.arange(width) % tile.shape[1], : color.shape[2]]
+                color += numpy.where(interior, dither, numpy.float32(0.0))
+                numpy.clip(color, 0.0, levels, out=color)
+                numpy.rint(color, out=color)
                 return Ok(values.astype(integer))
             case Coding.DIFFUSED:
                 height, width, _ = plane.shape
@@ -101,7 +115,33 @@ class Depth(IntEnum):
                 return Ok(plane)
 
 
+# --- [MODELS] ---------------------------------------------------------------------------
+
+
+class Frozen(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Record whose array fields, held directly or in an option, are read-only from construction."""
+
+    def __post_init__(self) -> None:
+        """Marks every array field read-only."""
+        seq.iter(lambda array: array.setflags(write=False))(
+            array for name in self.__struct_fields__ for value in (getattr(self, name),) if isinstance(array := value.some if isinstance(value, Some) else value, numpy.ndarray)
+        )
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [DITHER]
+
+
+@functools.lru_cache(maxsize=1)
+def blue_noise_tpdf() -> NDArray[numpy.float32]:
+    """Returns a cached read-only `(256, 256, 3)` triangular-PDF blue-noise tile on `[-1, 1]` from OpenImageIO."""
+    raw = numpy.asarray(OpenImageIO.ImageBufAlgo.bluenoise_image().get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32)[..., :3]
+    centered = 2.0 * raw - 1.0
+    tile = numpy.copysign(1.0 - numpy.sqrt(numpy.maximum(numpy.float32(0.0), 1.0 - numpy.abs(centered))), centered).astype(numpy.float32)
+    tile.setflags(write=False)
+    return tile
+
 
 # --- [CHECKS]
 
@@ -174,29 +214,84 @@ def rgba(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
 # --- [ASSOCIATION]
 
 
-def _alpha(operation: Callable[[OpenImageIO.ImageBuf], OpenImageIO.ImageBuf], values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-    """Returns contiguous float32 copy of color rows or planes through an alpha operation, unchanged without alpha."""
-    return numpy.asarray(operation(OpenImageIO.ImageBuf(numpy.ascontiguousarray(values).reshape(1, -1, values.shape[-1]))).get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32).reshape(values.shape)
+def unassociated(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+    """Returns a contiguous float32 copy with RGB divided by positive alpha, preserving color at zero alpha and leaving non-alpha arrays unchanged."""
+    out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
+    if out.shape[-1] >= 4:
+        alpha = out[..., 3:4]
+        out[..., :3] /= numpy.where(alpha > 0.0, alpha, numpy.float32(1.0))
+    return out
 
 
-unassociated: Final = functools.partial(_alpha, OpenImageIO.ImageBufAlgo.unpremult)
-associated: Final = functools.partial(_alpha, OpenImageIO.ImageBufAlgo.repremult)
-premultiplied: Final = functools.partial(_alpha, OpenImageIO.ImageBufAlgo.premult)
+def associated(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+    """Returns a contiguous float32 copy with RGB multiplied by positive alpha, preserving color at zero alpha and leaving non-alpha arrays unchanged."""
+    out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
+    if out.shape[-1] >= 4:
+        alpha = out[..., 3:4]
+        out[..., :3] *= numpy.where(alpha > 0.0, alpha, numpy.float32(1.0))
+    return out
+
+
+def premultiplied(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+    """Returns a contiguous float32 copy with RGB multiplied by alpha, zeroing color at zero alpha and leaving non-alpha arrays unchanged."""
+    out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
+    if out.shape[-1] >= 4:
+        out[..., :3] *= out[..., 3:4]
+    return out
 
 
 def applied(operation: PyOpenColorIO.CPUProcessor | Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]], values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-    """Applies OCIO processor or straight-RGB operation to the RGB of associated colors, alpha passing through unchanged."""
-    straight = unassociated(values)
-    color = numpy.ascontiguousarray(straight[..., :3])
+    """Applies an OCIO CPUProcessor or straight-RGB callable to associated colors in at most two working buffers, preserving zero-alpha additive RGB and bit-exact alpha."""
+    out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
+    channels = out.shape[-1]
+    if channels < 4:
+        match operation:
+            case PyOpenColorIO.CPUProcessor():
+                if out.size > 0:
+                    operation.applyRGB(out)
+                return out
+            case _:
+                return numpy.ascontiguousarray(operation(out), dtype=numpy.float32)
+    alpha = values[..., 3]
+    positive = alpha > 0.0
+    has_positive = bool(numpy.any(positive))
+    scale = numpy.where(positive, alpha, numpy.float32(1.0))
+    if has_positive:
+        out[..., :3] /= scale[..., None]
     match operation:
         case PyOpenColorIO.CPUProcessor():
-            operation.applyRGB(color)
-            straight[..., :3] = color
+            if out.size > 0:
+                if channels == 4:
+                    operation.applyRGBA(out)
+                else:
+                    rgba_slice = numpy.ascontiguousarray(out[..., :4])
+                    operation.applyRGBA(rgba_slice)
+                    out[..., :4] = rgba_slice
+            out[..., 3] = alpha
         case _:
-            straight[..., :3] = operation(color)
-    return associated(straight)
+            out[..., :3] = operation(out[..., :3])
+    if has_positive:
+        out[..., :3] *= scale[..., None]
+    return out
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Coded", "Coding", "Depth", "IntegerDepth", "applied", "associated", "checked", "fitted", "located", "pixels", "premultiplied", "rescaled", "resized", "rgba", "unassociated"]
+__all__ = [
+    "Coded",
+    "Coding",
+    "Depth",
+    "Frozen",
+    "IntegerDepth",
+    "applied",
+    "associated",
+    "checked",
+    "fitted",
+    "located",
+    "pixels",
+    "premultiplied",
+    "rescaled",
+    "resized",
+    "rgba",
+    "unassociated",
+]

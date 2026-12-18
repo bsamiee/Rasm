@@ -23,23 +23,36 @@ internal static class QueueChecks {
 
     // --- [CHECKS]
 
+    private static readonly Seq<StandardCheck> s_perView = [StandardCheck.ViewExists, StandardCheck.SizeValid, StandardCheck.OverscanPossible, StandardCheck.Memory];
+    private static readonly Seq<StandardCheck> s_renderer = [StandardCheck.RendererInstalled, StandardCheck.RhinoIdle, StandardCheck.GpuAvailable];
+
     public static IO<RenderFindings> Find(QueuePlan plan, QueueJob job, QueueTarget target, QueueSettings settings, params Seq<StandardCheck> without)
         => Measured(plan, job, target, settings, without).Map(static result => result.Findings);
 
     internal static IO<(RenderFindings Findings, long RequiredBytes)> Measured(
         QueuePlan plan, QueueJob job, QueueTarget target, QueueSettings settings, params Seq<StandardCheck> without)
-        => from found in RenderFindings.Of(plan.Checked, Some(Of(job, target, settings, 0L, without)))
+        => from found in RenderFindings.Of(plan.Checked with { Jobs = [] }, Some(Of(job, target, settings, 0L, without + s_perView + s_renderer))).OnMainThread
+           from renderer in target is QueueTarget.JobFile ? IO.pure(new RenderFindings([])) : RenderFindings.Of(
+               plan.Checked with { Jobs = plan.Checked.Jobs.Take(1) }, Some(Standard(s_renderer, settings, without))).OnMainThread
            let separated = found.Found.Partition(IsMissingAsset)
-           from assets in Assets(plan, job.Entries, separated.First)
-           let remaining = job.Entries.Map((entry, index) => job.Continuation.Bind(progress => progress.Batch.Takes.At(index))
-               .Map(take => take.SkippedAt.IsSome ? 0 : entry.Frames - take.Frames.Count).IfNone(entry.Frames)).Strict()
-           let rows = (separated.Second + assets).Filter(finding => finding.Job.ForAll(index => remaining[index] > 0))
-           let refused = toHashSet(rows.Filter(static finding => finding.Grade is CheckGrade.Refusal).Choose(static finding => finding.Job))
-           from required in target is QueueTarget.JobFile ? IO.pure((Kept: 0L, Delivery: 0L))
-               : QueuePlan.RequiredStorage(plan.Checked.Document, job, settings, refused)
-           from kept in required.Kept > 0 ? KeptSpace(settings, required.Kept).Find(plan.Checked) : IO.pure(Seq<RenderFinding>())
-           from delivery in required.Delivery > 0 ? RenderCheck.Space(settings.DiskReserve, required.Delivery).Find(plan.Checked) : IO.pure(Seq<RenderFinding>())
-           select (new RenderFindings(rows + kept + delivery), long.CreateSaturating((Int128)required.Kept + required.Delivery));
+           from viewed in plan.Entries.MapM(row => Viewed(plan.Checked.Document, row, target, settings, without))
+           let rows = plan.Refusals + viewed.Flatten() + renderer.Found.Map(static finding => finding with { Job = None }) + separated.Second
+           let passing = plan.Without(Refused(rows))
+           from assets in Assets(passing, separated.First)
+           from paths in Paths(passing.Without(Refused(assets)), job)
+           from required in target is QueueTarget.JobFile ? IO.pure((Kept: 0L, Delivery: 0L, Refusals: Seq<RenderFinding>()))
+               : passing.Without(Refused(assets + paths)).RequiredStorage(job, settings)
+           from kept in required.Kept > 0 ? KeptSpace(settings, required.Kept).Find(plan.Checked).OnMainThread : IO.pure(Seq<RenderFinding>())
+           from delivery in required.Delivery > 0 ? RenderCheck.Space(settings.DiskReserve, required.Delivery).Find(plan.Checked).OnMainThread : IO.pure(Seq<RenderFinding>())
+           select (new RenderFindings(rows + assets + paths + required.Refusals + kept + delivery), long.CreateSaturating((Int128)required.Kept + required.Delivery));
+
+    internal static HashSet<int> Refused(Seq<RenderFinding> findings)
+        => toHashSet(findings.Filter(static finding => finding.Grade is CheckGrade.Refusal).Choose(static finding => finding.Job));
+
+    internal static RenderFinding Refusal(RhinoDoc doc, QueuedRender entry, int index, Error error)
+        => new(CheckGrade.Refusal, error) {
+            Job = Some(index), Remedy = Some(TurnOff(doc, entry)),
+        };
 
     public static Seq<RenderCheck> Of(QueueJob job, QueueTarget target, QueueSettings settings, long requiredKeptBytes = 0L, params Seq<StandardCheck> without)
         => [
@@ -50,8 +63,7 @@ internal static class QueueChecks {
                     : [])),
             new RenderCheck(plan => IO.lift(() => Conversions.Present(job.Entries.IsEmpty,
                 new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.NoActiveEntries, plan.Document.Name))).ToSeq()).OnMainThread),
-            Viewed(job),
-            Motion(job),
+            .. Conversions.Present(!without.Contains(StandardCheck.ViewExists), RenderCheck.ViewExists).ToSeq(),
             .. target switch {
                 QueueTarget.Here => Seq(Linked(None)),
                 QueueTarget.JobFile { Folder: var folder } => [Linked(Some(folder)), Roomy(folder)],
@@ -67,10 +79,17 @@ internal static class QueueChecks {
             RenderCheck.Space(settings.DiskReserve, requiredKeptBytes)
                 .Find(plan with { Outputs = [new FileOutput(new OutputFolder.Absolute(folder), new Stem.DocumentName())] })));
 
-    private static RenderCheck Viewed(QueueJob job)
-        => new(plan => RenderCheck.ViewExists.Find(plan).Map(found => found.Map(finding => finding with {
-            Remedy = finding.Job.Bind(index => job.Entries.At(index)).Map(entry => TurnOff(plan.Document, entry)),
-        })));
+    private static IO<Seq<RenderFinding>> Viewed(RhinoDoc doc, QueuePlan.PlannedTake row, QueueTarget target, QueueSettings settings,
+        Seq<StandardCheck> without)
+        => QueuePlan.Capture(from findings in RenderFindings.Of(new RenderPlan(doc, [row.Take.Job], []),
+                   Some(Standard(s_perView, settings, target is QueueTarget.JobFile ? without.Add(StandardCheck.Memory) : without))).OnMainThread
+               from motion in when(!findings.Found.Exists(static finding => finding.Grade is CheckGrade.Refusal), Motion(doc, row.Entry, row.Take.Job.Camera)).As()
+               select findings.Found.Map(finding => finding with { Job = Some(row.Index), Remedy = finding.Remedy || Some(TurnOff(doc, row.Entry)) }))
+            .Map(result => result.Match(Succ: identity,
+                Fail: error => Seq(Refusal(doc, row.Entry, row.Index, error))));
+
+    private static Seq<RenderCheck> Standard(Seq<StandardCheck> included, QueueSettings settings, Seq<StandardCheck> excluded)
+        => RenderCheck.Standard(settings.DiskReserve, without: toSeq(StandardCheck.Items).Filter(check => excluded.Contains(check) || !included.Contains(check)));
 
     private static Remedy TurnOff(RhinoDoc doc, QueuedRender entry)
         => new(DarkroomWords.Write(LocalText.Culture, "Check.TurnOff"),
@@ -78,20 +97,29 @@ internal static class QueueChecks {
                 queue => queue.Entries.Find(held => held.Id == entry.Id).ToFin(Fault.Of(DarkroomReason.Missing, entry.Id))
                     .Map(held => queue.Replaced(held with { Active = false })))));
 
-    private static RenderCheck Motion(QueueJob job)
-        => new(plan => job.Entries.Map((entry, index) => (entry, index))
-            .Filter(static row => row.entry.Series.Exists(static series => series.Moves))
-            .MapM(row => (from opening in row.entry.Camera(plan.Document)
-                          from track in row.entry.Series.Traverse(series => row.entry.Track(plan.Document, series, opening)).As()
-                          from sampled in IO.lift(track.Traverse(static at => (at.Frame(0), at.Frame(at.Count - 1))
-                              .Apply(static (_, _) => unit).As()).As())
-                          select Option<RenderFinding>.None)
-                | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(Some(
-                    new RenderFinding(CheckGrade.Refusal, Error.New(DarkroomWords.Write("Camera.MotionProblem", ("view", row.entry.Label)), error)) {
-                        Job = Some(row.index),
-                        Remedy = Some(TurnOff(plan.Document, row.entry)),
-                    }))))
-            .Map(static results => results.Somes()));
+    private static IO<Unit> Motion(RhinoDoc doc, QueuedRender entry, Option<CameraView> camera)
+        => entry.Series.Filter(static series => series.Moves).Traverse(series =>
+            from opening in camera.Match(Some: IO.pure, None: () => entry.Camera(doc))
+            from track in entry.Track(doc, series, opening)
+            from sampled in IO.lift((track.Frame(0), track.Frame(track.Count - 1)).Apply(static (_, _) => unit).As())
+            select unit).As().Map(unit);
+
+    private static IO<Seq<RenderFinding>> Paths(QueuePlan plan, QueueJob job)
+        => !job.DeliverOnComplete || !job.Output.Overwrite || plan.Formats.IsEmpty ? IO.pure(Seq<RenderFinding>()) :
+           from placed in plan.Entries.Choose(static row => row.Take.Output.Map(output => (Row: row, Output: output)))
+               .MapM(row => QueuePlan.Capture(from place in IO.lift((row.Output.Folder.Of(job.Origin || job.Model), row.Output.Stem.Of(job.Origin || job.Model))
+                       .Apply(static (folder, stem) => (Folder: folder, Stem: stem)).As())
+                   from number in IO.lift(row.Row.Entry.Series.Traverse(_ => SequenceNumber.From(row.Row.Entry.Frames - 1)).As())
+                   let positions = number.Map(static last => Seq(Some(SequenceNumber.MinValue), Some(last)).Distinct()).IfNone(Seq(Option<SequenceNumber>.None))
+                   let names = plan.Formats.Bind(format => positions.Map(position => new OutputName(row.Output.Scope, row.Output.Version, format.Parts, position, format.Extension)))
+                   from files in OutputName.Plan(place.Folder, place.Stem, names, row.Output.Convention, row.Output.Mode)
+                   select files.Map(static file => file.Path)).Map(result => (row.Row, Result: result)))
+           let refused = placed.Choose(row => row.Result.Match(Succ: static _ => Option<RenderFinding>.None,
+               Fail: error => Some(Refusal(plan.Checked.Document, row.Row.Entry, row.Row.Index, error))))
+           let files = placed.Bind(row => row.Result.ToOption().IfNone([]).Map(path => (row.Row, Path: path.To())))
+           select refused + toSeq(files.GroupBy(static row => row.Path, static row => row.Row, StringComparer.OrdinalIgnoreCase)
+               .Where(static group => group.Skip(1).Any())
+               .SelectMany(group => group.Select(row => Refusal(plan.Checked.Document, row.Entry, row.Index, Fault.Of(RhinoReason.Taken, group.Key)))));
 
     // --- [ASSETS]
 
@@ -101,16 +129,14 @@ internal static class QueueChecks {
                 || (finding.Owner.IsSome && (reason == Some(RhinoReason.Unreadable)
                     || (reason == Some(RhinoReason.Mismatched) && fault.Subject is ValueTuple<string, Option<string>>)))))).As().IsEmpty;
 
-    private static IO<Seq<RenderFinding>> Assets(QueuePlan plan, Seq<QueuedRender> entries, Seq<RenderFinding> findings)
-        => findings.IsEmpty ? IO.pure(findings) :
+    private static IO<Seq<RenderFinding>> Assets(QueuePlan plan, Seq<RenderFinding> findings)
+        => findings.IsEmpty || plan.Entries.IsEmpty ? IO.pure(Seq<RenderFinding>()) :
             from objects in Bounds(plan.Checked.Document, findings.Bind(static finding => finding.Objects).Distinct())
-            from cameras in entries.Zip(plan.Batch.Takes).MapM(row =>
-                Cameras(plan.Checked.Document, row.First, row.Second.Job.Camera))
-            let views = cameras.Map(static (views, index) => (Views: views, Index: index)).Strict()
+            from views in plan.Entries.MapM(row => Cameras(plan.Checked.Document, row.Entry, row.Take.Job.Camera).Map(cameras => (Row: row, Cameras: cameras)))
             from name in IO.lift(() => plan.Checked.Document.Name).OnMainThread
             select findings.Map(finding => (Finding: finding, Bounds: finding.Objects.Choose(objects.Find).Strict()))
-                .Bind(asset => views.Filter(row => Visible(row.Views, asset.Bounds))
-                    .Map(row => Missing(plan.Checked.Document, name, entries[row.Index], asset.Finding, row.Index)));
+                .Bind(asset => views.Filter(row => Visible(row.Cameras, asset.Bounds))
+                    .Map(row => Missing(plan.Checked.Document, name, row.Row.Entry, asset.Finding, row.Row.Index)));
 
     public static IO<Seq<Guid>> AffectedViews(RhinoDoc doc, Seq<QueuedRender> entries, Seq<Guid> objects)
         => from bounds in Bounds(doc, objects)
@@ -203,6 +229,10 @@ internal static class QueueChecks {
             select writable + space);
 
     private static IO<Unit> Copied(RhinoDoc doc, OutputFolder folder, string path)
-        => IO.lift(() => folder.Of(Conversions.Present(doc.Path).Bind(static model => FilePath.From(model).ToOption()))).OnMainThread
-            .Bind(target => IO.lift(() => File.Copy(path, Path.Join(Directory.CreateDirectory(target.To()).FullName, Path.GetFileName(path)), overwrite: false)));
+        => from target in IO.lift(() => folder.Of(Conversions.Present(doc.Path).Bind(static model => FilePath.From(model).ToOption()))).OnMainThread
+           from file in IO.lift(FilePath.From(Path.Join(target.To(), Path.GetFileName(path))))
+           from copied in FilePublication.Write(file, written =>
+               use(() => new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous }))
+                   .Bind(input => IO.liftAsync(env => input.CopyToAsync(written, env.Token).ToUnit())).Bracket(), FileWriteMode.CreateNew)
+           select copied;
 }

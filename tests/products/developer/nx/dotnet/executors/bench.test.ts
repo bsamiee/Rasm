@@ -62,14 +62,13 @@ describe('@rasm/nx-dotnet:bench executor', () => {
             caffeinate: '[ "$1" = "-dims" ] || exit 17\nshift\nexec "$@"',
             dotnet: [
                 '[ "$1" = "run" ] && [ "$2" = "--no-build" ] || exit 18',
-                'case " $* " in *" --project "*" --framework net10.0 -- --artifacts "*" --exporters fulljson "*) ;; *) exit 19 ;; esac',
+                'case " $* " in *" --project "*" --framework net10.0 -- --artifacts $ARTIFACTS_DIR --exporters fulljson "*) ;; *) exit 19 ;; esac',
                 'case "$BENCH_PROFILE" in default|smoke|proxy) ;; *) exit 20 ;; esac',
-                'while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done',
-                'mkdir -p "$artifacts/results"',
-                'cp report.json "$artifacts/results/Rhino-report-full.json"',
-                'cp samples.json "$artifacts/results/Rhino-samples-runtime.json"',
-                'cp samples.json "$artifacts/results/Rhino.runtime.json"',
-                '[ -f missing-trace ] || printf trace > "$artifacts/results/Rhino.nettrace"',
+                'mkdir -p "$ARTIFACTS_DIR/results"',
+                'cp report.json "$ARTIFACTS_DIR/results/Rhino-report-full.json"',
+                'cp samples.json "$ARTIFACTS_DIR/results/Rhino-samples-runtime.json"',
+                'cp samples.json "$ARTIFACTS_DIR/results/Rhino.runtime.json"',
+                '[ -f missing-trace ] || printf trace > "$ARTIFACTS_DIR/results/Rhino.nettrace"',
                 'case "$PWD" in "$FIXTURE_HEAD") echo head ;; *) echo base ;; esac >> "$FIXTURE_ORDER"',
             ].join('\n'),
             ...Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, [`case "$1" in store) echo "$FIXTURE_STORE"; exit 0 ;; esac`, `printf '%s|${name} %s\\n' "$PWD" "$*" >> "$FIXTURE_PREPARED"`].join('\n')] as const),
@@ -99,13 +98,13 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const steps = lines(prepared).map((line) => line.split('|'));
 
         expect(order.length).toBeGreaterThan(2);
-        expect({ regression: matchError(/wall_ns/v)(rejected), order, outsideWorkspace: steps.every(([at]) => at !== workspace.root), built: steps.some(([, command]) => /nx run Rhino:build\b/v.test(command ?? '')), compared: Predicate.hasProperty(published(suiteReport), 'comparisons') }).toStrictEqual({
+        expect({ regression: matchError(/wall_ns/v)(rejected), order, outsideWorkspace: steps.every(([at]) => at !== workspace.root), built: steps.some(([, command]) => /nx run Rhino:build\b/v.test(command ?? '')) }).toStrictEqual({
             regression: true,
             order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(),
             outsideWorkspace: true,
             built: true,
-            compared: true,
         });
+        expect(published(suiteReport)).toMatchObject({ comparisons: expect.arrayContaining([expect.objectContaining({ benchmark: KERNEL, metric: 'wall_ns', baselineMedian: 1001, candidateMedian: 1401, status: 'regressed' })]) });
     });
 
     it('refuses a candidate that recorded timings without its runtime trace', async ({ workspace, benchmarks: { folder, task } }) => {

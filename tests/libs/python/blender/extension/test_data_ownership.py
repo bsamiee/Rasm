@@ -6,7 +6,9 @@ import bpy
 from expression import Error, NOTHING, Ok, Some
 import pytest
 
-from rasm.blender.data import Identity, Ownership, Refusal, Saved
+from rasm.blender.data.ids.ownership import Ownership, Saved
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.errors import HostReason
 from rasm.blender_host.plugin import Registered
 from rasm.records import Fault, Outcome, Reason
 from rasm.testing import refused, settled
@@ -141,7 +143,7 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
         built_holder.append(candidate)
         return Ok(candidate)
 
-    refused(worlds.rebuilt(identity, linked_holder, build_colliding), Refusal.TAKEN)
+    refused(worlds.rebuilt(identity, linked_holder, build_colliding), HostReason.TAKEN)
     assert local_blocker.name == "OriginalWorld"
     assert built_holder[0].name == "UniqueBuilt"
 

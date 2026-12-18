@@ -253,6 +253,14 @@ public closed record ImageFile {
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default) => Opened(path, stream => OpenExr.Loaded(stream, path, layer), TiffFiles.Decoded, Decoded);
 
+    public static IO<Seq<ExrPlane>> ExrPlanes(string path)
+        => Opened(path, OpenExr.Planes, WrongFormat<Seq<ExrPlane>>, WrongFormat<Seq<ExrPlane>>);
+
+    public static IO<PixelFrame> ReadPlane(string path, ExrPlane plane, Option<string> channel = default)
+        => Opened(path, stream => OpenExr.Loaded(stream, path, plane, channel), WrongFormat<PixelFrame>, WrongFormat<PixelFrame>);
+
+    private static IO<T> WrongFormat<T>(Stream _, string path) => IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, path));
+
     public static IO<Seq<string>> Layers(string path)
         => Opened(path, OpenExr.Layers, Documents.LayerNames, static (stream, _) =>
             IO.liftAsync(environment => SixLabors.ImageSharp.Image.DetectFormatAsync(stream, environment.Token)).Map(static _ => Seq<string>()));

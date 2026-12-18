@@ -231,7 +231,14 @@ struct PointerHoverResponse {
         let ended = isPressed
         isPressed = false
         rest.reset()
+        dwell?.task.cancel()
+        dwell = nil
         update(nil, at: nil) { machine, dwell in machine.next(on: .disappeared, dwell: dwell) }
+        window = nil
+        input = nil
+        observesInput = false
+        channel?.update(nil, from: source)
+        channel = nil
         (ended ? response.press?.changed : nil)?(false)
     }
 
@@ -265,7 +272,9 @@ struct PointerHoverResponse {
     private func attach(_ lit: Bool) {
         let host = lit ? Self.pointerEvent?.window : nil
         switch (lit, window, host) {
-        case (false, _, _): window = nil
+        case (false, _, _):
+            window = nil
+            observesInput = false
         case (true, nil, let host?):
             window = WindowObservation(for: host) { [weak self, weak host] event, state in
                 switch (event, WindowInputInterruption.classify(event, state: state, window: host)) {

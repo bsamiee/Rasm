@@ -64,32 +64,32 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             .Map(static sent => IO.liftAsync(env => sent.WaitAsync(env.Token)).Map(static count => Some(count)).MapFail(Faulted));
     }
 
-    internal Fin<IO<IO<Source<ChangeNotice>>>> Watch(IO<Instant> now, string channel, Option<string> prefix)
-        => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
-                .liftIO<IO, (Channel<Unit> Resets, ChannelMessageQueue Messages)>(
-                    (from resets in IO.lift(static () => Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) {
-                        SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite,
-                    }))
-                     let restored = new EventHandler<ConnectionFailedEventArgs>((_, _) => ignore(resets.Writer.TryWrite(unit)))
-                     from reconnecting in use(
-                         IO.lift(() => Multiplexer.ConnectionRestored += restored).Map(_ => restored),
-                         held => IO.lift(() => {
-                             Multiplexer.ConnectionRestored -= held;
-                             _ = resets.Writer.TryComplete();
-                         }))
-                     from queue in use(
-                         IO.liftAsync(() => Multiplexer.GetSubscriber().SubscribeAsync(RedisChannel.Literal(_keyPrefix + channel))),
-                         static held => IO.liftAsync(() => held.UnsubscribeAsync().ToUnit()))
-                     from initial in IO.lift(() => ignore(resets.Writer.TryWrite(unit)))
-                     select (resets, queue)).MapFail(Faulted))
-                .Bind(feeds => SourceT.merge(
-                    from _ in Source.lift(feeds.Resets).runSource
-                    from at in now
-                    select new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at),
-                    from message in Source.lift(feeds.Messages).runSource
-                    from at in now
-                    select NoticePayload.Decoded(channel, message.Message.ToString(), at))))
-            .Filter(notice => notice.Matches(prefix))));
+    internal Fin<IO<IO<WatchSubscription>>> OpenWatch(IO<Instant> now, string channel, Option<string> prefix)
+        => WatchSubscription.FromSource(channel, prefix, Listen(now, channel)).Map(IO.pure);
+
+    private IO<Source<ChangeNotice>> Listen(IO<Instant> now, string channel)
+        => (from resets in IO.lift(static () => Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) {
+                SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite,
+            }))
+            let restored = new EventHandler<ConnectionFailedEventArgs>((_, _) => ignore(resets.Writer.TryWrite(unit)))
+            from reconnecting in use(
+                IO.lift(() => Multiplexer.ConnectionRestored += restored).Map(_ => restored),
+                held => IO.lift(() => {
+                    Multiplexer.ConnectionRestored -= held;
+                    _ = resets.Writer.TryComplete();
+                }))
+            from queue in use(
+                IO.liftAsync(() => Multiplexer.GetSubscriber().SubscribeAsync(RedisChannel.Literal(_keyPrefix + channel))),
+                static held => IO.liftAsync(() => held.UnsubscribeAsync().ToUnit()))
+            from initial in IO.lift(() => ignore(resets.Writer.TryWrite(unit)))
+            select new Source<ChangeNotice>(SourceT.merge(
+                from _ in Source.lift(resets).runSource
+                from at in now
+                select new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at),
+                from message in Source.lift(queue).runSource
+                from at in now
+                select NoticePayload.Decoded(channel, message.Message.ToString(), at))))
+            .MapFail(Faulted);
 
     // --- [FAULTS]
 

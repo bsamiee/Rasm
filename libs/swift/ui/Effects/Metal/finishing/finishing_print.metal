@@ -10,6 +10,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler artwork_pixel(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
@@ -35,7 +37,7 @@ static inline auto ink_tone(const float4 ink, const float4 paper, const float co
 
 static inline auto tensor_direction(const float3 tensor) -> float3 {
     const float2 principal(tensor.x - tensor.y, 2.0F * tensor.z);
-    const float strength = metal::length(principal);
+    const float strength = metal::fast::length(principal);
     const float2 orientation = strength > FLT_EPSILON ? principal / strength : float2(1.0F, 0.0F);
     return float3(orientation, metal::saturate(strength / metal::max(tensor.x + tensor.y, FLT_EPSILON)));
 }
@@ -47,7 +49,8 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
 // --- [STRUCTURE_TENSOR]
 
 [[kernel]] void ink_tensor(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], const uint2 id [[thread_position_in_grid]]) {
-    const float2 gradient = central_difference([&](const float2 p) { return straight_luma(source.sample(artwork_pixel, p)); }, texel_center(id), 1.0F);
+    const auto luma = [&](const int2 offset) { return straight_luma(source.read(artwork_nearest, int2(id) + offset)); };
+    const float2 gradient(luma(int2(1, 0)) - luma(int2(-1, 0)), luma(int2(0, 1)) - luma(int2(0, -1)));
     output.write(float4(gradient * gradient, gradient.x * gradient.y, 1.0F), id);
 }
 
@@ -80,7 +83,7 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     constant shader_ink_contours& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float3 form = tensor_direction(tensor.read(id).xyz);
-    const float2 axis = float2(metal::sqrt(metal::saturate(0.5F + 0.5F * form.x)), metal::copysign(metal::sqrt(metal::saturate(0.5F - 0.5F * form.x)), form.y));
+    const float2 axis = float2(metal::fast::sqrt(metal::saturate(0.5F + 0.5F * form.x)), metal::copysign(metal::fast::sqrt(metal::saturate(0.5F - 0.5F * form.x)), form.y));
     const float2 p = texel_center(id);
     const auto shade = [&](const int step) {
         const float offset = 0.5F * float(step) * record.width;
@@ -187,9 +190,10 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     const float2 tide(gradient_noise(field, record.seed), gradient_noise(field, branch(record.seed, 1U)));
     const float2 phase = at + record.bleed * tide;
     const float4 paint = unpremultiply(pigment.sample(artwork_pixel, phase));
-    const float difference = metal::length(central_difference([&](const float2 p) { return straight_luma(pigment.sample(artwork_pixel, p)); }, phase, 1.0F));
+    const float difference = metal::fast::length(central_difference([&](const float2 p) { return straight_luma(pigment.sample(artwork_pixel, p)); }, phase, 1.0F));
     const auto bordered = [&](const auto... step) {
-        const auto label = [&](const int2 offset) { return regions.read(artwork_nearest, int2(metal::floor(phase)) + offset).r; };
+        const int2 base = int2(metal::floor(phase));
+        const auto label = [&](const int2 offset) { return regions.read(artwork_nearest, base + offset).r; };
         const uint own = label(int2(0));
         return (... || (label(step) != own));
     };

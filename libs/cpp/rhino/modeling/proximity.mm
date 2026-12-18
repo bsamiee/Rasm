@@ -37,7 +37,7 @@ auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -
                 return values::as<ON_Curve>(geometry).transform([](const ON_Curve& curve) static { return curve.SharedCurveTree() != nullptr; });
             });
         })
-        .and_then([](bool built) static { return values::require(built, values::Rhino_error::declined); });
+        .and_then([&](bool built) { return values::require(built && !cancellation.requested(), values::Rhino_error::declined); });
 }
 
 // --- [CLOSEST_POINTS]

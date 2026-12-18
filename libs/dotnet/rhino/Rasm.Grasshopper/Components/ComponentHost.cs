@@ -91,7 +91,7 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
     public override BoundingBox DisplayBounds() => Host.Bounds(base.DisplayBounds());
 
     public override void UpdateDisplay(SolutionData result, DisplayRules rules, CancellationToken token)
-        => Host.Cache(result, rules, token, base.UpdateDisplay);
+        => _ = Host.Cache(result, rules, token, base.UpdateDisplay);
 
     protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, base.PopulateDisplay, token);
 
@@ -136,12 +136,11 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
         })
             .ToFin(Fault.Of(RhinoReason.OutOfRange, (side, index)))
             .Bind(port => port.Wire.Parameter(port))
-            .Map(parameter => fun(() => Parameters.AddInput(parameter, index, undo))())
-            .IfFail(static error => Session.Failed(error));
+            .Match(Succ: parameter => fun(() => Parameters.AddInput(parameter, index, undo))(), Fail: static error => Session.Failed(error));
 
     public override void DoRemoveParameter(Side side, int index, ActionList undo)
         => _ = Fault.Unless(CanRemoveParameter(side, index), RhinoReason.OutOfRange, (side, index))
-            .Map(_ => fun(() => base.DoRemoveParameter(side, index, undo))()).IfFail(static error => Session.Failed(error));
+            .Match(Succ: _ => fun(() => base.DoRemoveParameter(side, index, undo))(), Fail: static error => Session.Failed(error));
 
     public override void VariableParameterMaintenance() => _ = ComponentHost.Matched(this, s_ports);
 
@@ -164,7 +163,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
     public override BoundingBox DisplayBounds() => Host.Bounds(base.DisplayBounds());
 
     public override void UpdateDisplay(SolutionData result, DisplayRules rules, CancellationToken token)
-        => Host.Cache(result, rules, token, base.UpdateDisplay);
+        => _ = Host.Cache(result, rules, token, base.UpdateDisplay);
 
     protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, base.PopulateDisplay, token);
 
@@ -178,28 +177,29 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 internal sealed class ComponentHost {
     private const string ShownKey = "Port.Shown";
 
-    private readonly Lock _visibility = new();
-    private HashMap<Name, int> _selections;
-
     internal Component Owner { get; }
     internal PortSet Ports { get; }
     internal HashMap<string, WidgetInstances> Widgets => _widgets.Value;
 
     private readonly ComponentDefinition _definition;
+    private readonly bool _timed;
     private readonly Lazy<HashMap<string, WidgetInstances>> _widgets;
+    private readonly Ref<HashMap<Name, int>> _selections;
     private readonly ConditionalWeakTable<Solution, ComponentRun> _runs = [];
     private readonly Atom<Option<PoseFrame>> _pose = Atom(Option<PoseFrame>.None);
     private readonly Atom<Option<(Document Document, SolutionData Result, DisplayRules Baseline, DisplayRules Rules)>> _widgetRules =
         Atom(Option<(Document, SolutionData, DisplayRules, DisplayRules)>.None);
 
     internal ComponentHost(Component owner, ComponentDefinition definition, PortSet ports) {
-        (Owner, _definition, Ports) = (owner, definition, ports);
+        (Owner, _definition, Ports, _timed) = (owner, definition, ports, definition.Timed);
+        _selections = Ref(Selections(owner));
         _widgets = new(() => toHashMap(ports.Inputs
             .Choose(static port => port.Placement is Placement.Viewport { Widget: var widget } ? Some((Port: port, Widget: widget)) : None)
             .Map((row, display) => (row.Port.Key.ToString(), row.Widget.Shown(owner, row.Port, display, _pose)))));
         _ = (definition with {
             Attached = held => from attached in definition.Attached(held)
                                from cleared in Scopes.Released(_pose.SwapIO(static _ => None).Map(unit))
+                               from chosen in Choosing
                                from shown in WidgetsAttached
                                select unit,
         }).Attach(owner);
@@ -224,76 +224,101 @@ internal sealed class ComponentHost {
 
     private static Func<Port, IParameter, Unit> Modular(Action<Port, IParameter> regular, Action<IParameter, string, Eto.Drawing.Color> shown,
         Action<IParameter, string, Eto.Drawing.Color> hidden)
-        => (port, parameter) => port.Placement is Placement.Optional option
-            ? fun(option.Hidden ? hidden : shown)(parameter, option.Category, option.Colour.IfNone(OpenColor.Gray6))
-            : fun(regular)(port, parameter);
+        => (port, parameter) => port.Placement switch {
+            Placement.Optional option => fun(option.Hidden ? hidden : shown)(parameter, option.Category, option.Colour.IfNone(OpenColor.Gray6)),
+            _ => fun(regular)(port, parameter),
+        };
 
     internal static Unit Added(Component owner, Seq<Port> ports, Func<Port, IParameter, Unit> add)
         => ports.Bind(static port => port.Placement is Placement.Repeated repeat
                 ? toSeq(Enumerable.Range(0, repeat.Minimum)).Map(port.RepeatedItem)
                 : Seq(port))
-            .Iter(port => ignore(port.Wire.Parameter(port).Map(parameter => add(port, parameter))
-                .IfFail(error => Session.Failed(Fault.Of(RhinoReason.Declined, (owner.Nomen.Name, port.Key), inner: error)))));
+            .Iter(port => port.Wire.Parameter(port).Match(
+                Succ: parameter => add(port, parameter),
+                Fail: error => Session.Failed(Fault.Of(RhinoReason.Declined, (owner.Nomen.Name, port.Key), inner: error))));
 
-    internal static Unit Matched(Component owner, PortSet ports) {
-        ComponentParameters parameters = owner.Parameters;
-        _ = Reconciled(ports.Parameters, toSeq(parameters.Inputs).Strict(),
-            (parameter, index) => parameters.AddInput(parameter, index, ActionList.Empty),
-            parameter => parameters.RemoveInput(parameter, ActionList.Empty), parameters.IndexOfInput,
-            resize: owner is not ModularComponent { ModularInputs: not null });
-        return Reconciled(ports.Outputs, toSeq(parameters.Outputs).Strict(),
-            (parameter, index) => parameters.AddOutput(parameter, index, ActionList.Empty),
-            parameter => parameters.RemoveOutput(parameter, ActionList.Empty), parameters.IndexOfOutput,
-            resize: owner is not ModularComponent { ModularOutputs: not null });
-    }
+    internal static Unit Matched(Component owner, PortSet ports)
+        => Seq(
+                Fitted(ports.Parameters, toSeq(owner.Parameters.Inputs).Strict(),
+                    (parameter, index) => owner.Parameters.AddInput(parameter, index, ActionList.Empty),
+                    parameter => owner.Parameters.RemoveInput(parameter, ActionList.Empty), owner.Parameters.IndexOfInput,
+                    resize: owner is not ModularComponent { ModularInputs: not null }),
+                Fitted(ports.Outputs, toSeq(owner.Parameters.Outputs).Strict(),
+                    (parameter, index) => owner.Parameters.AddOutput(parameter, index, ActionList.Empty),
+                    parameter => owner.Parameters.RemoveOutput(parameter, ActionList.Empty), owner.Parameters.IndexOfOutput,
+                    resize: owner is not ModularComponent { ModularOutputs: not null }))
+            .Iter(static fit => ignore(Session.Run(fit)));
 
-    private static Unit Reconciled(Seq<Port> ports, Seq<IParameter> held, Action<IParameter, int> add, Action<IParameter> remove, Func<IParameter, int> locate, bool resize) {
+    private static IO<Unit> Fitted(Seq<Port> ports, Seq<IParameter> held, Action<IParameter, int> add, Action<IParameter> remove, Func<IParameter, int> locate, bool resize)
+        => from planned in IO.lift(() => Planned(ports, held, resize))
+           from removed in IO.lift(() => (resize ? held.Filter(parameter => !planned.Used.Contains(parameter.InstanceId)) : []).Iter(remove))
+           from placed in planned.Plan.Fold(IO.pure(0), (next, row) => next.Bind(index => Placed(row, index, add, locate)))
+           select unit;
+
+    private static Fin<(Set<Guid> Used, Seq<Placing> Plan)> Planned(Seq<Port> ports, Seq<IParameter> held, bool resize) {
         Seq<(IParameter Parameter, Name Key)> existing = held.Map(static parameter => (parameter, Wire.Keyed(parameter))).Strict();
         ILookup<Name, (IParameter Parameter, Name Key)> keys = existing.ToLookup(static row => row.Key);
         ILookup<string, (IParameter Parameter, Name Key)> names = existing.ToLookup(static row => row.Parameter.Nomen.Name, StringComparer.Ordinal);
         ILookup<string, (IParameter Parameter, Name Key)> indexed = existing.Where(static row => row.Key.IsIndexed)
             .ToLookup(static row => row.Key.Label, StringComparer.Ordinal);
         FrozenSet<Name> current = ports.Select(static port => port.Key).ToFrozenSet();
-        (LanguageExt.HashSet<Guid> used, Seq<(Port Port, Option<IParameter> Match)> matches) = ports.Fold(
-            (Used: LanguageExt.HashSet<Guid>.Empty, Matches: Seq<(Port Port, Option<IParameter> Match)>()),
-            (state, port) => {
-                bool Available((IParameter Parameter, Name Key) row) => !state.Used.Contains(row.Parameter.InstanceId) && port.Wire.Fits(row.Parameter)
-                    && (row.Key == port.Key || !current.Contains(row.Key));
-                Seq<(Port Port, Option<IParameter> Match)> rows = port.Placement is Placement.Repeated repeat
-                    ? Repeated(port, repeat, toSeq(indexed[port.Key.Label].Concat(port.Formerly.SelectMany(former => indexed[former.Label]))
-                        .Where(Available).DistinctBy(static row => row.Key.Index)).Strict())
-                    : Seq((port, Optional(keys[port.Key].Concat(port.Formerly.SelectMany(key => keys[key]))
-                        .Concat(names[port.Nomen.Name].Where(static row => row.Key == Name.Empty)).FirstOrDefault(Available).Parameter)));
-                return (rows.Choose(static row => row.Match).Fold(state.Used, static (taken, parameter) => taken.Add(parameter.InstanceId)), state.Matches + rows);
-            });
-        return matches.Traverse(row => row.Match.Match(
-            Some: parameter => Fin.Succ((row.Port, Parameter: (IParameter?)parameter, Insert: false)),
-            None: () => resize ? row.Port.Wire.Parameter(row.Port).Map(parameter => (row.Port, Parameter: (IParameter?)parameter, Insert: true))
-                : Fin.Succ((row.Port, Parameter: (IParameter?)null, Insert: false))))
-            .As().Map(planned => {
-                if (resize) _ = held.Filter(parameter => !used.Contains(parameter.InstanceId)).Iter(remove);
-                return ignore(planned.Fold(0, (index, row) => row.Parameter switch {
-                    null => index,
-                    var parameter when row.Insert => fun(() => {
-                        _ = Optional(row.Port.Placement as Placement.Optional).Iter(option => {
-                            parameter.CustomValues.Set(ModularComponent.__Optional, true);
-                            parameter.CustomValues.Set(ModularComponent.__HideByDefault, option.Hidden);
-                            parameter.CustomValues.Set(ModularComponent.__Category, option.Category);
-                            parameter.CustomValues.Set(ModularComponent.__Colour, option.Colour.IfNone(OpenColor.Gray6));
-                            parameter.CustomValues.Set(ShownKey, !option.Hidden);
-                        });
-                        add(parameter, index);
-                    })().Return(index + 1),
-                    var parameter => fun(() => {
-                        parameter.ModifyNameAndInfo(row.Port.Nomen.Name, row.Port.Nomen.Info);
-                        parameter.FallbackName = row.Port.Code;
-                        parameter.Requirement = row.Port.Requirement;
-                        parameter.AccessVariability = row.Port.Variability;
-                        parameter.CustomValues.Set(Wire.KeyName, row.Port.Key.ToString());
-                        if (parameter is AbstractParameter typed && !AcceptsAccess(row.Port, typed.Access)) typed.OverrideAccess(row.Port.Access, expire: false);
-                    })().Return(locate(parameter) + 1),
-                }));
-            }).IfFail(static error => Session.Failed(error));
+
+        Seq<(Port Port, Option<IParameter> Match)> Candidates(Port port, Func<(IParameter Parameter, Name Key), bool> free)
+            => port.Placement is Placement.Repeated repeat
+                ? Repeated(port, repeat, toSeq(indexed[port.Key.Label].Concat(port.Formerly.SelectMany(former => indexed[former.Label]))
+                    .Where(free).DistinctBy(static row => row.Key.Index)).Strict())
+                : Seq((port, Optional(keys[port.Key].Concat(port.Formerly.SelectMany(key => keys[key]))
+                    .Concat(names[port.Nomen.Name].Where(static row => row.Key == Name.Empty)).FirstOrDefault(free).Parameter)));
+
+        (Set<Guid> Used, Seq<(Port Port, Option<IParameter> Match)> Matches) matched = ports.Fold(
+            (Used: Set<Guid>(), Matches: Seq<(Port Port, Option<IParameter> Match)>()),
+            (state, port) => Claimed(state, Candidates(port, row => !state.Used.Contains(row.Parameter.InstanceId) && port.Wire.Fits(row.Parameter)
+                && (row.Key == port.Key || !current.Contains(row.Key)))));
+        return matched.Matches.Traverse(row => row.Match.Match(
+                Some: parameter => Fin.Succ<Placing>(new Placing.Kept(row.Port, parameter)),
+                None: () => resize
+                    ? row.Port.Wire.Parameter(row.Port).Map(Placing (parameter) => new Placing.Added(row.Port, parameter))
+                    : Fin.Succ<Placing>(new Placing.Absent())))
+            .As().Map(plan => (matched.Used, plan));
+    }
+
+    private static (Set<Guid> Used, Seq<(Port Port, Option<IParameter> Match)> Matches) Claimed(
+        (Set<Guid> Used, Seq<(Port Port, Option<IParameter> Match)> Matches) state, Seq<(Port Port, Option<IParameter> Match)> rows)
+        => (rows.Choose(static row => row.Match).Fold(state.Used, static (taken, parameter) => taken.Add(parameter.InstanceId)), state.Matches + rows);
+
+    private static IO<int> Placed(Placing row, int index, Action<IParameter, int> add, Func<IParameter, int> locate)
+        => row switch {
+            Placing.Absent => IO.pure(index),
+            Placing.Added { Port: var port, Parameter: var parameter } => IO.lift(() => {
+                _ = port.Placement switch {
+                    Placement.Optional option => Optioned(parameter, option),
+                    _ => unit,
+                };
+                add(parameter, index);
+                return index + 1;
+            }),
+            Placing.Kept { Port: var port, Parameter: var parameter } => IO.lift(() => Refreshed(port, parameter).Return(locate(parameter) + 1)),
+        };
+
+    private static Unit Optioned(IParameter parameter, Placement.Optional option) {
+        parameter.CustomValues.Set(ModularComponent.__Optional, true);
+        parameter.CustomValues.Set(ModularComponent.__HideByDefault, option.Hidden);
+        parameter.CustomValues.Set(ModularComponent.__Category, option.Category);
+        parameter.CustomValues.Set(ModularComponent.__Colour, option.Colour.IfNone(OpenColor.Gray6));
+        parameter.CustomValues.Set(ShownKey, !option.Hidden);
+        return unit;
+    }
+
+    private static Unit Refreshed(Port port, IParameter parameter) {
+        parameter.ModifyNameAndInfo(port.Nomen.Name, port.Nomen.Info);
+        parameter.FallbackName = port.Code;
+        parameter.Requirement = port.Requirement;
+        parameter.AccessVariability = port.Variability;
+        parameter.CustomValues.Set(Wire.KeyName, port.Key.ToString());
+        return parameter switch {
+            AbstractParameter typed when !AcceptsAccess(port, typed.Access) => fun(() => typed.OverrideAccess(port.Access, expire: false))(),
+            _ => unit,
+        };
     }
 
     private static Seq<(Port, Option<IParameter>)> Repeated(Port port, Placement.Repeated repeat, Seq<(IParameter Parameter, Name Key)> existing) {
@@ -310,32 +335,34 @@ internal sealed class ComponentHost {
             or (Access.Twig, AccessVariability.ItemsAndTwigs or AccessVariability.TwigsAndTrees or AccessVariability.ItemsAndTwigsAndTrees)
             or (Access.Tree, AccessVariability.ItemsAndTrees or AccessVariability.TwigsAndTrees or AccessVariability.ItemsAndTwigsAndTrees);
 
-    internal ComponentHost Shown(ModularComponent owner) {
-        _ = Seq(owner.ModularInputs, owner.ModularOutputs).Iter(static list => {
-            _ = toSeq(list.OptionalParameters)
-                .Map(parameter => (Index: list.IndexOf(parameter), Parameter: parameter))
-                .Iter(row => (row.Parameter.CustomValues.Get(ShownKey, list.IsVisible(row.Index)) ? (Action<int, ActionList?>)list.Show : list.Hide)(row.Index, null));
-            list.Shown += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, value: true);
-            list.Hidden += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, value: false);
-        });
-        if (!Ports.CaseInputs.IsEmpty) {
-            _selections = Selections(owner);
-            void Choose(object? sender, SolutionIdEventArgs args)
-                => _ = Try.lift(() => Chosen(owner)).Run().IfFail(static error => Session.Failed(error));
+    // --- [CASES]
 
-            if (owner.Document is { } document) document.Solution.SolutionAboutToStart += Choose;
-            owner.DocumentChanged += (_, args) => {
-                if (args.OldDocument is { } prior) prior.Solution.SolutionAboutToStart -= Choose;
-                if (args.NewDocument is { } current) current.Solution.SolutionAboutToStart += Choose;
-            };
-        }
+    internal ComponentHost Shown(ModularComponent owner) => Seq(owner.ModularInputs, owner.ModularOutputs).Iter(static list => Remembered(list)).Return(this);
 
-        return this;
+    private static Unit Remembered(ModularList list) {
+        _ = toSeq(list.OptionalParameters)
+            .Map(parameter => (Index: list.IndexOf(parameter), Parameter: parameter))
+            .Iter(row => Toggled(row.Parameter.CustomValues.Get(ShownKey, list.IsVisible(row.Index)) ? list.Show : list.Hide, row.Index, actions: null));
+        list.Shown += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, value: true);
+        list.Hidden += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, value: false);
+        return unit;
     }
 
-    internal Unit Assigned(ActionList actions) => Owner is ModularComponent owner && !Ports.CaseInputs.IsEmpty ? Chosen(owner, actions) : unit;
+    private static Unit Toggled(Action<int, ActionList?> toggle, int index, ActionList? actions) => fun(toggle)(index, actions);
 
-    private HashMap<Name, int> Selections(ModularComponent owner)
+    private IO<Unit> Choosing
+        => Owner is ModularComponent owner && !Ports.CaseInputs.IsEmpty
+            ? from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
+              from watched in HostEvent.Of<SolutionIdEventArgs>(handler => document.Solution.SolutionAboutToStart += handler,
+                      handler => document.Solution.SolutionAboutToStart -= handler)
+                  .Subscribe(_ => ignore(Session.Run(Choose(owner, None))))
+              select unit
+            : unitIO;
+
+    internal Unit Assigned(ActionList actions)
+        => Owner is ModularComponent owner && !Ports.CaseInputs.IsEmpty ? ignore(Session.Run(Choose(owner, Some(actions)))) : unit;
+
+    private HashMap<Name, int> Selections(Component owner)
         => Ports.CaseChoosers.IsEmpty ? default : toHashMap(toSeq(owner.Parameters.Inputs)
             .Choose(parameter => (Wire.Keyed(parameter), parameter) switch {
                 (var key, IParameter<int> typed and AbstractParameter input) when Ports.CaseChoosers.Contains(key)
@@ -344,25 +371,24 @@ internal sealed class ComponentHost {
                 _ => None,
             }));
 
-    private Unit Chosen(ModularComponent owner, ActionList? group = null) {
-        lock (_visibility) {
-            HashMap<Name, int> choices = Selections(owner);
-            if (choices.Equals(_selections)) return unit;
+    private IO<Unit> Choose(ModularComponent owner, Option<ActionList> group)
+        => from choices in IO.lift(() => Selections(owner))
+           from previous in _selections.Exchange(_ => choices)
+           from revealed in when(!choices.Equals(previous), IO.lift(() => Revealed(owner, previous, choices, group))).As()
+           select unit;
 
-            HashMap<Name, int> previous = _selections;
-            _selections = choices;
-            ModularList inputs = owner.ModularInputs;
-            ActionList actions = group ?? new ActionList();
-            _ = toSeq(inputs.AllParameters).Choose((index, parameter) => Ports.CaseInputs.Find(Wire.Keyed(parameter))
+    private Unit Revealed(ModularComponent owner, HashMap<Name, int> previous, HashMap<Name, int> choices, Option<ActionList> group) {
+        ModularList inputs = owner.ModularInputs;
+        ActionList actions = group.IfNone(static () => new ActionList());
+        _ = toSeq(inputs.AllParameters).Choose((index, parameter) => Ports.CaseInputs.Find(Wire.Keyed(parameter))
                 .Filter(branches => branches.Exists(branch => branch.Exists(row => choices.Find(row.Chooser) != previous.Find(row.Chooser))))
                 .Bind(branches => Visible(branches, choices))
                 .Filter(shown => shown != inputs.IsVisible(index))
                 .Map(shown => (Index: index, Shown: shown)))
-                .Strict().Iter(row => (row.Shown ? (Action<int, ActionList?>)inputs.Show : inputs.Hide)(row.Index, actions));
-            return group is null && actions.Count > 0
-                ? fun(() => owner.AddUndoRecord(actions.ToRecord(new VerbNoun("Choose", owner.Nomen.Name))))()
-                : unit;
-        }
+            .Strict().Iter(row => Toggled(row.Shown ? inputs.Show : inputs.Hide, row.Index, actions));
+        return group.IsNone && actions.Count > 0
+            ? fun(() => owner.AddUndoRecord(actions.ToRecord(new VerbNoun(nameof(Choose), owner.Nomen.Name))))()
+            : unit;
     }
 
     private static Option<bool> Visible(Seq<Seq<(Name Chooser, int Index)>> branches, HashMap<Name, int> choices)
@@ -376,28 +402,30 @@ internal sealed class ComponentHost {
             ? Some<BarItem>(CaseRow(input, typed)) : None).Strict();
 
     private static DropDown<int> CaseRow(AbstractParameter input, IParameter<int> typed) {
-        DropDown<int> choice = new(input.Nomen, chosen => {
-            if (input.Document is { } document && !input.IsDriven() && typed.PersistentData.LeafCount <= 1) {
-                Tree<int> tree = typed.PersistentData;
-                Tree<int> updated = toSeq(tree.EnumerateLeaves()).Head.Map(leaf => tree.WithSite(leaf.Site,
-                    leaf.Pear?.WithItem(chosen) ?? Garden.Pear(chosen))).IfNone(() => Garden.TreeFromList([chosen]));
-                _ = Session.Run(DocumentEdit.Apply(document, ("Choose", input.Nomen.Name), new DocumentEdit.Assign(input, updated)).Map(unit))
-                    .IfFail(static error => Session.Failed(error));
-            }
-        });
+        DropDown<int> choice = new(input.Nomen, chosen => ignore(Session.Run(Optional(input.Document)
+            .Filter(_ => !input.IsDriven() && typed.PersistentData.LeafCount <= 1)
+            .Match(
+                Some: document => DocumentEdit.Apply(document, (nameof(Choose), input.Nomen.Name),
+                    new DocumentEdit.Assign(input, Picked(typed.PersistentData, chosen))).Map(unit),
+                None: static () => unitIO))));
         _ = toSeq(typed.Presets.AllPresets).Iter(preset => choice.AddOption(preset.Value,
             new Nomen(Conversions.Present(preset.Info).IfNone(preset.Name), input.Nomen.Info)));
         _ = toSeq(typed.PersistentData.NonNullItems).Head.Iter(value => ignore(choice.SetValue(value)));
         return choice;
     }
 
+    private static Tree<int> Picked(Tree<int> tree, int chosen)
+        => toSeq(tree.EnumerateLeaves()).Head
+            .Map(leaf => tree.WithSite(leaf.Site, leaf.Pear?.WithItem(chosen) ?? Garden.Pear(chosen)))
+            .IfNone(() => Garden.TreeFromList([chosen]));
+
     // --- [VARIABLE_INPUTS]
 
     internal Seq<(Port Port, Placement.Repeated Repeat, Seq<int> Indices, int Start)> Groups {
         get {
-            Seq<(Name Key, int Index)> inputs = toSeq(Owner.Parameters.Inputs)
-                .Map(static (parameter, index) => (Wire.Keyed(parameter), index)).Strict();
-            ILookup<string, int> indices = inputs.Where(static row => row.Key.IsIndexed)
+            ILookup<string, int> indices = toSeq(Owner.Parameters.Inputs)
+                .Map(static (parameter, index) => (Key: Wire.Keyed(parameter), Index: index))
+                .Where(static row => row.Key.IsIndexed)
                 .ToLookup(static row => row.Key.Label, static row => row.Index, StringComparer.Ordinal);
             Seq<int> starts = toSeq(Ports.Parameters.Map(port => port.Placement is Placement.Repeated ? indices[port.Key.Label].Count() : 1)
                 .Scan(0, static (total, count) => total + count));
@@ -411,69 +439,73 @@ internal sealed class ComponentHost {
         => Groups.Find(group => group.Indices.Count < group.Repeat.Maximum && (group.Indices.IsEmpty
                 ? index == group.Start
                 : group.Indices.Exists(at => index == at || index == at + 1)))
-            .Map(group => {
-                FrozenSet<Name> keys = group.Indices.Select(at => Wire.Keyed(Owner.Parameters.Input(at))).ToFrozenSet();
-                return group.Port.RepeatedItem(Enumerable.Range(0, keys.Count + 1).First(number => !keys.Contains(group.Port.Key.WithIndex(number))));
-            });
+            .Map(group => Vacant(group.Port, group.Indices.Select(at => Wire.Keyed(Owner.Parameters.Input(at))).ToFrozenSet()));
+
+    private static Port Vacant(Port port, FrozenSet<Name> keys)
+        => port.RepeatedItem(Enumerable.Range(0, keys.Count + 1).First(number => !keys.Contains(port.Key.WithIndex(number))));
 
     // --- [SOLVES]
 
     internal SolutionData Compute(Solution solution, CallStack stack, Func<Solution, CallStack, SolutionData> compute, Action<string> label) {
         using EnvIO environment = EnvIO.New(token: solution.Token);
-        Option<PoseFrame> pose = _pose.Value.Filter(sample => sample.Holds(solution.Document));
-        bool bound = Solutions.TryContext(solution, out var context);
-        Option<NativePlayback> native = bound ? None : Animations.NativeFrame(solution.Document);
-        Option<AnimationFrame> frame = Optional(context.Frame) || native.Map(static sample => sample.Frame) || pose.Bind(static sample => Optional(sample.Frame));
-        Option<RhinoDoc> model = Optional(context.Model) || native.Match(
-            Some: static sample => sample.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))),
-            None: () => bound || solution.Mode is SolutionMode.Headless ? None : Optional(RhinoDoc.ActiveDoc));
-        ComponentRun run = new(solution, environment, model) {
-            Frame = pose,
-            Animation = frame,
-        };
-        _runs.Add(solution, run);
+        ComponentRun run = Opened(solution, environment);
+        _runs.AddOrUpdate(solution, run);
         try {
-            SolutionData result = compute(solution, stack);
-            _ = _definition.Phases.Accepting.Iter(accept => ignore(run.Ready = run.Ready.Bind(_ => run.Run(() => accept(solution, result)))));
-            solution.Token.ThrowIfCancellationRequested();
-            _ = run.Ready.Match(
-                Succ: _ => toSeq(run.Published.BagContents).Iter(result.CustomData.Add),
-                Fail: _ => {
-                    result.CustomData.Set(nameof(ComponentRun.Ready), false);
-                    return toSeq(Owner.Parameters.Outputs).Iter(parameter => {
-                        ITree empty = result.Tree(parameter.InstanceId) is { } tree ? tree.WithoutPaths(tree.Paths) : Garden.ITreeEmpty();
-                        result.SetTree(parameter.InstanceId, empty);
-                    });
-                });
-            _ = model.Iter(doc => result.CustomData.Set(nameof(ComponentRun), doc.RuntimeSerialNumber));
-            _ = run.Notices.Iter(result.AddMessage);
-            if (Owner.State.RelevantId == solution.Id)
-                label(run.Ready.IsFail ? string.Empty : string.Join(", ", run.Labels.Value
-                    .OrderBy(static entry => entry.Iteration).Select(static entry => entry.Text).Distinct(StringComparer.Ordinal)));
-            return result;
+            return Settled(solution, run, compute(solution, stack), label);
         }
         finally {
             _ = _runs.Remove(solution);
         }
     }
 
-    internal Unit Ran(IDataAccess access) => WithRun(access.Solution, run => {
+    private ComponentRun Opened(Solution solution, EnvIO environment) {
+        Option<PoseFrame> pose = _pose.Value.Filter(sample => sample.Holds(solution.Document));
+        (Option<AnimationFrame> Frame, Option<RhinoDoc> Model) source = Solutions.TryContext(solution, out var context)
+            ? (Optional(context.Frame), Optional(context.Model))
+            : Animations.NativeFrame(solution.Document).Match(
+                Some: static sample => (Some(sample.Frame), sample.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))),
+                None: () => (Option<AnimationFrame>.None, solution.Mode is SolutionMode.Headless ? Option<RhinoDoc>.None : Optional(RhinoDoc.ActiveDoc)));
+        return new(solution, environment, source.Model, Owner, Ports) {
+            Frame = pose,
+            Animation = source.Frame || pose.Bind(static sample => Optional(sample.Frame)),
+        };
+    }
+
+    private SolutionData Settled(Solution solution, ComponentRun run, SolutionData result, Action<string> label) {
+        _ = _definition.Phases.Accepting.Iter(accept => ignore(run.Step(() => accept(solution, result))));
+        solution.Token.ThrowIfCancellationRequested();
+        _ = run.Ready.Match(Succ: _ => toSeq(run.Published.BagContents).Iter(result.CustomData.Add), Fail: _ => Suppressed(result));
+        _ = run.Document.Iter(model => result.CustomData.Set(nameof(ComponentRun), model.RuntimeSerialNumber));
+        _ = run.Notices.Iter(result.AddMessage);
+        return Owner.State.RelevantId == solution.Id ? fun(label)(run.Caption).Return(result) : result;
+    }
+
+    private Unit Suppressed(SolutionData result) {
+        result.CustomData.Set(nameof(ComponentRun.Ready), false);
+        return toSeq(Owner.Parameters.Outputs).Iter(parameter => result.SetTree(parameter.InstanceId,
+            result.Tree(parameter.InstanceId) is { } tree ? tree.WithoutPaths(tree.Paths) : Garden.ITreeEmpty()));
+    }
+
+    private Option<ComponentRun> Live(Solution solution) => _runs.TryGetValue(solution, out ComponentRun? run) ? Some(run) : None;
+
+    internal Unit Ran(IDataAccess access) => Live(access.Solution).Filter(static run => run.Ready.IsSucc).Iter(run => Single(run, access));
+
+    internal Unit Ran(IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token)
+        => toSeq(iterations).Head.Bind(first => Live(first.Solution)).Filter(static run => run.Ready.IsSucc)
+            .Iter(run => Dispatched(run, iterations, process, token));
+
+    private Unit Single(ComponentRun run, IDataAccess access) {
         using EnvIO environment = EnvIO.New(token: access.Solution.Token);
         return Solved(new Solving(this, run, access, environment, new IterationWrites()));
-    });
-
-    internal Unit Ran(IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token) {
-        if (iterations.Length is 0 || !_runs.TryGetValue(iterations[0].Solution, out ComponentRun? run) || run.Ready.IsFail)
-            return unit;
-
-        Unit Process() => Ports.IsWhole
-            ? Whole(run, iterations)
-            : fun(process)(iterations, token);
-
-        return Owner.Threading is ThreadingState.UiSingleThreaded && (Ports.IsWhole || iterations.Length is 1)
-            ? Eto.Forms.Application.Instance.Invoke(Process)
-            : Process();
     }
+
+    private Unit Dispatched(ComponentRun run, IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token)
+        => Owner.Threading is ThreadingState.UiSingleThreaded && (Ports.IsWhole || iterations.Length is 1)
+            ? Eto.Forms.Application.Instance.Invoke(() => Processed(run, iterations, process, token))
+            : Processed(run, iterations, process, token);
+
+    private Unit Processed(ComponentRun run, IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token)
+        => Ports.IsWhole ? Whole(run, iterations) : fun(process)(iterations, token);
 
     private Unit Whole(ComponentRun run, IDataAccess[] iterations) {
         using EnvIO environment = EnvIO.New(token: iterations[0].Solution.Token);
@@ -491,53 +523,28 @@ internal sealed class ComponentHost {
                     _ => false,
                 }))
             .Map(access => new Solving(this, run, access, environment, writes)).Strict();
-        return peers.Head
-            .Map(head => Solved(new Solving(this, run, head.Access, environment, writes) { Iterations = peers }))
-            .IfNone(unit);
+        return peers.Head.Iter(head => Solved(new Solving(this, run, head.Access, environment, writes) { Iterations = peers }));
     }
 
     private Unit Solved(Solving at)
         => Try.lift(() => Ports.Read(at)).Run().Match(
-            Succ: arguments => Ports.Apply(at, arguments).Match(Succ: _ => at.Commit(), Fail: error => Rejected(at, error, MessageLevel.Error)),
-            Fail: error => Rejected(at, error, MessageLevel.Warning));
-
-    private static Unit Rejected(Solving at, Error error, MessageLevel absent) {
-        if (error.IsCancellation || error.Is(Errors.Cancelled)) at.Access.Solution.Cancel();
-        return SolveNotice.Reported(at.Access, error, absent);
-    }
+            Succ: arguments => Ports.Apply(at, arguments).Match(
+                Succ: _ => at.Commit(),
+                Fail: error => SolveNotice.Reported(at.Access, error, MessageLevel.Error)),
+            Fail: error => SolveNotice.Reported(at.Access, error, MessageLevel.Warning));
 
     // --- [PHASES]
 
-    internal Unit Collecting(Solution solution)
-        => WithRun(solution, run => ignore(run.Ready = run.Run(() => _definition.Phases.Collecting(solution))));
+    internal Unit Collecting(Solution solution) => Live(solution).Iter(run => ignore(run.Step(() => _definition.Phases.Collecting(solution))));
 
-    internal Unit Starting(Solution solution) => WithRun(solution, run => {
-        Seq<(Name Key, int Index)> inputs = toSeq(Owner.Parameters.Inputs)
-            .Map(static (parameter, index) => (Wire.Keyed(parameter), index)).Strict();
-        Seq<(Name Key, int Index)> outputs = toSeq(Owner.Parameters.Outputs)
-            .Map(static (parameter, index) => (Wire.Keyed(parameter), index)).Strict();
-        run.Indices = toHashMap(inputs.Map<((Side, Name), int)>(static row => ((Side.Input, row.Key), row.Index))
-            + outputs.Map<((Side, Name), int)>(static row => ((Side.Output, row.Key), row.Index)));
-        run.Outputs = toHashMap(Ports.Outputs.Choose(port => run.Indices.Find((Side.Output, port.Key)).Map(index => (index, port))));
-        run.Series = toHashMap(toSeq(inputs.Where(static row => row.Key.IsIndexed).GroupBy(static row => row.Key.Label, StringComparer.Ordinal))
-            .Map(static group => (new Name(group.Key), toSeq(group.Select(static row => row.Index)).Strict())));
-        return ignore(run.Ready = run.Ready.Bind(_ => run.Run(() => _definition.Phases.Starting(solution))));
-    });
+    internal Unit Starting(Solution solution) => Live(solution).Iter(run => ignore(run.Step(() => _definition.Phases.Starting(solution))));
 
-    internal Unit Finished(Solution solution, FleetingCustomData data)
-        => WithRun(solution, run => ignore(run.Ready = run.Ready.Bind(_ => run.Run(() => _definition.Phases.Finished(solution, data)))));
+    internal Unit Finished(Solution solution, FleetingCustomData data) => Live(solution).Iter(run => ignore(run.Step(() => _definition.Phases.Finished(solution, data))));
 
-    internal ITree Tree(ITree tree, int index, Solution solution) => WithRun(solution, run => {
-        ITree output = run.OutputPaths.Value.Find(index).Map(tree.WithPaths).IfNone(tree);
-        return run.Outputs.Find(index).Map(port => {
-            Fin<ITree> changed = run.Ready.Bind(_ => run.Run(() => _definition.Phases.Tree(port, output)));
-            run.Ready = changed.Map(unit);
-            return changed.IfFail(output);
-        }).IfNone(output);
-    });
+    internal ITree Tree(ITree tree, int index, Solution solution) => Live(solution).Map(run => Reshaped(run, run.Shaped(index, tree), index)).IfNone(tree);
 
-    private T WithRun<T>(Solution solution, Func<ComponentRun, T> apply)
-        => apply(_runs.GetValue(solution, static _ => throw new InvalidOperationException(nameof(ComponentRun))));
+    private ITree Reshaped(ComponentRun run, ITree output, int index)
+        => run.Outputs.Find(index).Map(port => run.Step(() => _definition.Phases.Tree(port, output)).IfFail(output)).IfNone(output);
 
     // --- [DISPLAY]
 
@@ -551,19 +558,21 @@ internal sealed class ComponentHost {
         => Widgets.IsEmpty || WidgetPreview.Of(Owner, document.Display, Rules(document, result)) is var preview
             && Widgets.Values.All(widget => widget.IsPresented(result, model, preview));
 
-    internal void Cache(SolutionData result, DisplayRules rules, CancellationToken token, Action<SolutionData, DisplayRules, CancellationToken> update) {
-        if (result is null || token.IsCancellationRequested)
-            return;
+    internal Unit Cache(SolutionData result, DisplayRules rules, CancellationToken token, Action<SolutionData, DisplayRules, CancellationToken> update)
+        => Optional(result).Filter(_ => !token.IsCancellationRequested).Iter(held => Updated(held, rules, token, update));
 
-        Document? document = Owner.Document;
-        DisplayRules? baseline = document?.Display.CurrentRuleSet;
+    private Unit Updated(SolutionData result, DisplayRules rules, CancellationToken token, Action<SolutionData, DisplayRules, CancellationToken> update) {
+        Option<(Document Document, DisplayRules Baseline)> prior = Optional(Owner.Document)
+            .Bind(static document => Optional(document.Display.CurrentRuleSet).Map(baseline => (document, baseline)));
         update(result, rules, token);
-        if (!Widgets.IsEmpty && document is not null && baseline is not null && !token.IsCancellationRequested
-            && ReferenceEquals(document, Owner.Document) && ReferenceEquals(result, Owner.State.Data)) {
-            DisplayRules applied = rules ?? DisplayRules.Empty;
-            _ = _widgetRules.Swap(held => ReferenceEquals(applied, baseline) ? None : Some((document, result, baseline, applied)));
-        }
+        return prior.Filter(held => !Widgets.IsEmpty && !token.IsCancellationRequested
+                && ReferenceEquals(held.Document, Owner.Document) && ReferenceEquals(result, Owner.State.Data))
+            .Iter(held => ignore(_widgetRules.Swap(_ => Ruled(held.Document, result, held.Baseline, rules ?? DisplayRules.Empty))));
     }
+
+    private static Option<(Document Document, SolutionData Result, DisplayRules Baseline, DisplayRules Rules)> Ruled(
+        Document document, SolutionData result, DisplayRules baseline, DisplayRules applied)
+        => Conversions.Present(!ReferenceEquals(applied, baseline), (document, result, baseline, applied));
 
     private IO<Unit> WidgetsAttached
         => Widgets.IsEmpty ? unitIO
@@ -609,23 +618,21 @@ internal sealed class ComponentHost {
             var sources => StateSource.Merged(sources),
         };
 
-    internal Unit Displayed(SolutionData result, DisplayBag bag, Action<SolutionData, DisplayBag, CancellationToken> populate, CancellationToken token) {
-        if (result is null || token.IsCancellationRequested || Owner.State.CurrentId != result.Id)
-            return unit;
+    internal Unit Displayed(SolutionData result, DisplayBag bag, Action<SolutionData, DisplayBag, CancellationToken> populate, CancellationToken token)
+        => Optional(result).Filter(held => !token.IsCancellationRequested && Owner.State.CurrentId == held.Id)
+            .Iter(held => Drawn(held, bag, populate, token));
 
+    private Unit Drawn(SolutionData result, DisplayBag bag, Action<SolutionData, DisplayBag, CancellationToken> populate, CancellationToken token) {
         populate(result, bag, token);
         _ = _definition.Display.Filter(_ => !result.CustomData.Get(nameof(ComponentRun.Ready), out bool accepted) || accepted)
             .Iter(display => display(result, bag, token));
-        _ = Ports.HasPreview
-            ? toSeq(result.CustomData.BagContents.OfType<IterationPreview>().OrderBy(static preview => preview.Index))
-                .TakeWhile(_ => !token.IsCancellationRequested).Iter(preview => preview.Draw(bag, token))
-            : unit;
-        return unit;
+        return (Ports.HasPreview ? toSeq(result.CustomData.BagContents.OfType<IterationPreview>().OrderBy(static preview => preview.Index)) : [])
+            .TakeWhile(_ => !token.IsCancellationRequested).Iter(preview => preview.Draw(bag, token));
     }
 
     // --- [ANIMATION]
 
-    internal bool Animates => Owner.Activity is ObjectActivity.Enabled && toSeq(Widgets.Values).Exists(static widget => widget.Animates);
+    internal bool Animates => Owner.Activity is ObjectActivity.Enabled && (_timed || toSeq(Widgets.Values).Exists(static widget => widget.Animates));
 
     private Fin<Seq<Knob>> Knobs(Option<PoseFrame> frame = default)
         => toSeq(Widgets.AsIterable().OrderBy(static row => row.Key, StringComparer.Ordinal))
@@ -644,31 +651,26 @@ internal sealed class ComponentHost {
         return poses.Current;
     }
 
-    internal IObjectState Posed(IObjectState start, IObjectState end, long frame, long total, AnimationFrame? sample = null) {
-        IObjectState Restored() {
-            _ = _pose.Swap(static _ => None);
-            return start;
-        }
-
-        WidgetPose Applied(WidgetPose first, WidgetPose last, Document document) {
-            _ = Fault.Unless(!toSeq(Widgets.Values).Exists(static widget => widget.Held), RhinoReason.Taken, Owner.InstanceId).ThrowIfFail();
-            Animation? native = sample is null ? document.Animations.Running : null;
-            AnimationFrame? timed = native is null ? sample : Animations.StageNative(native, frame);
-            PoseFrame next = new(document, first, last, PoseFrame.At(frame, total), timed) { Native = native };
-            WidgetPose applied = sample is not null ? first
-                : Knobs(next).Map(static knobs => WidgetPose.Of(knobs, static knob => knob.Value)).ThrowIfFail();
-            _ = _pose.Swap(_ => Some(next));
-            return applied;
-        }
-
-        if (total <= 0L && Owner.Document?.Animations.Running is { } running)
-            Animations.RestoreNative(running);
-
-        return total <= 0L ? Restored()
-            : (from document in Optional(Owner.Document)
+    internal IObjectState Posed(IObjectState start, IObjectState end, long frame, long total, AnimationFrame? sample = null)
+        => total > 0L && !ReferenceEquals(start, end)
+            ? (from document in Optional(Owner.Document)
                from first in WidgetPose.Held(start)
                from last in WidgetPose.Held(end)
-               select (IObjectState)Applied(first, last, document)).IfNone(Restored);
+               select Applied(document, first, last, frame, total, sample)).IfNone(() => Released(start))
+            : Restored(start);
+
+    private IObjectState Restored(IObjectState start)
+        => Optional(Owner.Document?.Animations.Running).Iter(Animations.RestoreNative).Return(Released(start));
+
+    private IObjectState Released(IObjectState start) => ignore(_pose.Swap(static _ => None)).Return(start);
+
+    private IObjectState Applied(Document document, WidgetPose first, WidgetPose last, long frame, long total, AnimationFrame? sample) {
+        _ = Fault.Unless(!toSeq(Widgets.Values).Exists(static widget => widget.Held), RhinoReason.Taken, Owner.InstanceId).ThrowIfFail();
+        Animation? native = sample is null ? document.Animations.Running : null;
+        PoseFrame next = new(document, first, last, PoseFrame.At(frame, total), native is null ? sample : Animations.StageNative(native, frame)) { Native = native };
+        WidgetPose applied = sample is null ? Knobs(next).Map(static knobs => WidgetPose.Of(knobs, static knob => knob.Value)).ThrowIfFail() : first;
+        _ = _pose.Swap(_ => Some(next));
+        return applied;
     }
 
     // --- [BAKES]
@@ -681,12 +683,24 @@ internal sealed class ComponentHost {
 
     internal Unit Panelled(InputPanel panel, Action<InputPanel> append) {
         append(panel);
-        _ = toSeq(Ports.Inputs.Where(static port => port.Placement is Placement.Panel)
-            .GroupBy(static port => ((Placement.Panel)port.Placement).Category, StringComparer.Ordinal)).Iter(group => {
-                using IDisposable category = panel.BeginCategory(group.Key);
-                _ = toSeq(group).Choose(port => port.Row(Owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
-            });
+        _ = toSeq(Ports.Inputs.Choose(static port => port.Placement is Placement.Panel { Category: var category } ? Some((Port: port, Category: category)) : None)
+            .GroupBy(static row => row.Category, StringComparer.Ordinal)).Iter(group => Categorized(panel, group));
         using IDisposable custom = panel.BeginCategory(Owner.Nomen.Name);
         return _definition.Panelled(Owner, panel, CaseRows);
+    }
+
+    private Unit Categorized(InputPanel panel, IGrouping<string, (Port Port, string Category)> group) {
+        using IDisposable category = panel.BeginCategory(group.Key);
+        return toSeq(group).Choose(row => row.Port.Row(Owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
+    }
+
+    // --- [PLANS]
+
+    private closed record Placing {
+        internal sealed record Kept(Port Port, IParameter Parameter) : Placing;
+
+        internal sealed record Added(Port Port, IParameter Parameter) : Placing;
+
+        internal sealed record Absent : Placing;
     }
 }

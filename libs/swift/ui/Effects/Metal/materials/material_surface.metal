@@ -3,6 +3,8 @@
 #include "effect.h"
 #include "materials/material_field.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Pattern>
@@ -19,7 +21,7 @@ struct Material_view {
             const Surface_location place{float3((at.position - at.bounds.xy) * scale, 0.0F) + field.finish.origin.xyz, float3(dx * scale, 0.0F), float3(dy * scale, 0.0F)};
             const Surface_material surface = pattern(field, place, straight);
             const float2 slope = float2(metal::dfdx(surface.height), metal::dfdy(surface.height));
-            const float2 span = float2(metal::length(place.dx), metal::length(place.dy));
+            const float2 span = float2(metal::fast::length(place.dx), metal::fast::length(place.dy));
             const float3 normal = height_normal(slope, span);
             const float variance = metal::length_squared(slope / metal::max(span, 1e-6F));
             const float3 lit = pattern_color(pattern, surface, normal, variance, field, straight);

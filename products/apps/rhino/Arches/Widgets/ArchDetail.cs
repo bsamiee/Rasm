@@ -14,12 +14,13 @@ using Rasm.UI.Editing.Quantities;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using SkiaSharp;
 
 namespace Arches.Widgets;
 
 // --- [DRAWING] -------------------------------------------------------------------------
 
-internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
+internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<SKRect> Reserved) {
     private static readonly ColorBinding s_paper = GuideDrawing.Ground.With(new ColorModifier.Mix(GuideDrawing.Ink, 0.065d));
     private static readonly ColorBinding s_ink = GuideDrawing.Ink;
     private static readonly ColorBinding s_active = GuideDrawing.Active;
@@ -44,21 +45,24 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     private static DetailMark.Label Lettered(Point2d at, Readout text, double size = 11d) => new(at, text, s_ink, size);
 
     private Widget Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks,
-        Option<Primitive.Inset.Model> model = default)
-        => widget.Theme.Bind(theme => {
-            using DimensionStyle dimensions = widget.Document.DimStyles.Current;
-            return new Detail(source, radius, title, marks) {
-                Scale = Some(new DetailScale(scale)),
-                Dimensions = DetailDimensionStyle.From(dimensions),
-                AvoidOutlines = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Map(static bay => bay.Contour),
+        Option<Primitive.Inset.Model> model = default) {
+        using DimensionStyle dimensions = widget.Document.DimStyles.Current;
+        return new Detail(source, radius, title, marks) {
+            Slot = new Key.Named(Viewport.Id.ToString("D")).Under(new Key.Named(State.Owner.ToString("D"))),
+            Scale = Some(new DetailScale(scale)),
+            Dimensions = DetailDimensionStyle.From(dimensions),
+            Siting = new DetailSiting {
+                Reserved = Reserved,
+                Outlines = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Map(static bay => bay.Contour),
                 KeepClear = widget.PointerIn(Viewport.Id).ToSeq(),
-                PreferredDirection = new Vector2d(0d, 1d),
-                CaptionPlacement = DetailCaption.Above,
-                Leader = new WidgetStyle { Stroke = Some<WidgetPaint>(Faded(s_ink, 0.55d)), Width = Some<Scalar>(0.85d), Dash = (2d, 3d), HaloWidth = 0d },
-                Paper = Faded(s_paper, model.IsSome ? 0.20d : 0.94d),
-                Model = model,
-            }.In(Viewport, theme).ToOption();
-        }).IfNone(Widget.Empty);
+                Toward = Some(new Vector2d(0d, 1d)),
+            },
+            CaptionPlacement = DetailCaption.Above,
+            Leader = new WidgetStyle { Stroke = Some<WidgetPaint>(Faded(s_ink, 0.55d)), Width = Some<Scalar>(0.85d), Dash = (2d, 3d), HaloWidth = 0d },
+            Paper = Faded(s_paper, model.IsSome ? 0.20d : 0.94d),
+            Model = model,
+        }.In(widget, Viewport).IfFail(Widget.Empty);
+    }
 
     private static bool Active(WidgetState<ArchState> widget, Property<ArchState> property) => widget.Held ? widget.Holds(property) : widget.Hovered.Exists(key => key.Within(property.Key));
 
@@ -71,8 +75,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
 
     // --- [INSPECTION]
 
-    internal static T InViewport<T>(WidgetState<ArchState> widget, Func<RhinoViewport, T> draw, T absent) where T : notnull {
-        Option<Guid> pointed = widget.PointerViewport;
+    internal static T InViewport<T>(WidgetState<ArchState> widget, Func<RhinoViewport, T> draw, T absent, Option<Guid> fixedViewport = default) where T : notnull {
+        Option<Guid> pointed = fixedViewport || widget.PointerViewport;
         using RhinoViewport? activePort = widget.Document.Views.ActiveView?.ActiveViewport;
         Option<RhinoViewport> active = Optional(activePort);
         return pointed.Match(
@@ -81,12 +85,13 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             None: () => active.Map(draw).IfNone(absent));
     }
 
-    public static Widget Inspect(WidgetState<ArchState> widget) => InViewport(widget, viewport => new ArchDetail(widget.Value, viewport).In(widget), Widget.Empty);
+    public static Widget Inspect(WidgetState<ArchState> widget, Seq<SKRect> reserved = default, Option<(int Bay, Standing Solution)> solved = default)
+        => InViewport(widget, viewport => new ArchDetail(widget.Value, viewport, reserved).In(widget, solved), Widget.Empty);
 
-    private Widget In(WidgetState<ArchState> widget)
-        => Short >= 188d && Viewport.GetWorldToScreenScale(State.Arch.Span.Frame.Origin, out double pixels) ? Chosen(widget, pixels) : Widget.Empty;
+    private Widget In(WidgetState<ArchState> widget, Option<(int Bay, Standing Solution)> solved)
+        => Short >= 188d && Viewport.GetWorldToScreenScale(State.Arch.Span.Frame.Origin, out double pixels) ? Chosen(widget, pixels, solved) : Widget.Empty;
 
-    private Widget Chosen(WidgetState<ArchState> widget, double pixels) {
+    private Widget Chosen(WidgetState<ArchState> widget, double pixels, Option<(int Bay, Standing Solution)> solved) {
         bool foreshortened = Foreshortened(pixels);
         bool left = Active(widget, ArchParts.Left.Value);
         bool depth = Active(widget, ArchGuides.Depth);
@@ -105,8 +110,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             _ when plotBed.IsSome => (from picked in plotBed
                                       from bay in State.Arch.Stood.At(picked.Bay)
                                       from section in bay.Section
-                                      from result in Standing.Known(bay)
-                                      from standing in result.ToOption()
+                                      from standing in solved.Filter(result => result.Bay == picked.Bay).Map(static result => result.Solution)
+                                          | Standing.Known(bay).Bind(static result => result.ToOption())
                                       from bed in standing.AtBed(picked.Bed)
                                       select ForceDetail(widget, bay, section, picked.Bay, standing, bed)).IfNone(Widget.Empty),
             (_, true) when Active(widget, ArchGuides.Tilt) => Moved(State.Placed, widget),

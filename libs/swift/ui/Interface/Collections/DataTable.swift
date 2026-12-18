@@ -1,6 +1,46 @@
 internal import Algorithms
+internal import AppKit
+internal import Color
 public import Foundation
 public import SwiftUI
+
+// --- [CACHE] ---------------------------------------------------------------------------
+
+@MainActor private final class DataTableProjectionCache<Row: Identifiable & Sendable> where Row.ID: Sendable {
+    enum DataKey: Equatable {
+        case explicit(AnyHashable)
+        case instance(UUID)
+    }
+
+    struct SortKey: Equatable {
+        let data: DataKey
+        let sortOrder: [KeyPathComparator<Row>]
+    }
+
+    struct Result {
+        let matching: [Row]
+        let eligible: Set<Row.ID>
+    }
+
+    private var cached: (key: SortKey, value: Result)?
+
+    func resolve(
+        key: DataKey, rows: [Row], include: ((Row) -> Bool)?, isSelectable: (Row) -> Bool, sortOrder: [KeyPathComparator<Row>]
+    ) -> Result {
+        let lookup = SortKey(data: key, sortOrder: sortOrder)
+        switch cached {
+        case let hit? where hit.key == lookup: return hit.value
+        default:
+            let uniqueRows = rows.uniqued(on: \.id)
+            let filtered = include.map { uniqueRows.filter($0) } ?? uniqueRows
+            let matching = sortOrder.isEmpty ? filtered : filtered.sorted(using: sortOrder)
+            let eligible = Set(uniqueRows.lazy.filter(isSelectable).map(\.id))
+            let computed = Result(matching: matching, eligible: eligible)
+            cached = (lookup, computed)
+            return computed
+        }
+    }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -8,6 +48,8 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
     // --- [CONFIGURATION]
 
     private let rows: [Row]
+    private let revision: AnyHashable?
+    private let instanceToken = UUID()
     private let include: ((Row) -> Bool)?
     private let isSelectable: (Row) -> Bool
     private let pagination: (page: Binding<Int>, pageSize: Binding<Int>, pageSizes: Set<Int>)?
@@ -20,17 +62,19 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
     @Binding private var selection: Set<Row.ID>
     @Binding private var sortOrder: [KeyPathComparator<Row>]
     @State private var localCustomization = TableColumnCustomization<Row>()
+    @State private var projectionCache = DataTableProjectionCache<Row>()
     @Environment(\.theme) private var theme
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.isEnabled) private var isEnabled
 
     public init(
-        _ rows: [Row], selection: Binding<Set<Row.ID>>, sortOrder: Binding<[KeyPathComparator<Row>]>, onActivate: (@MainActor (Row.ID) -> Void)? = nil, include: ((Row) -> Bool)? = nil,
-        isSelectable: @escaping (Row) -> Bool = { _ in true }, pagination: (page: Binding<Int>, pageSize: Binding<Int>, pageSizes: Set<Int>)? = nil,
+        _ rows: [Row], selection: Binding<Set<Row.ID>>, sortOrder: Binding<[KeyPathComparator<Row>]>, revision: AnyHashable? = nil, onActivate: (@MainActor (Row.ID) -> Void)? = nil,
+        include: ((Row) -> Bool)? = nil, isSelectable: @escaping (Row) -> Bool = { _ in true }, pagination: (page: Binding<Int>, pageSize: Binding<Int>, pageSizes: Set<Int>)? = nil,
         columnCustomization: Binding<TableColumnCustomization<Row>>? = nil, showsBulkSelection: Bool = false, @TableColumnBuilder<Row, KeyPathComparator<Row>> columns: @escaping () -> Columns,
         @ContentBuilder actions: @escaping @MainActor (Set<Row.ID>) -> Actions
     ) {
-        self.rows = rows.uniqued(on: \.id)
+        self.rows = rows
+        self.revision = revision
         _selection = selection
         _sortOrder = sortOrder
         self.onActivate = onActivate
@@ -44,22 +88,23 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
     }
 
     public init(
-        _ rows: [Row], selection: Binding<Set<Row.ID>>, sortOrder: Binding<[KeyPathComparator<Row>]>, onActivate: (@MainActor (Row.ID) -> Void)? = nil, include: ((Row) -> Bool)? = nil,
-        isSelectable: @escaping (Row) -> Bool = { _ in true }, pagination: (page: Binding<Int>, pageSize: Binding<Int>, pageSizes: Set<Int>)? = nil,
+        _ rows: [Row], selection: Binding<Set<Row.ID>>, sortOrder: Binding<[KeyPathComparator<Row>]>, revision: AnyHashable? = nil, onActivate: (@MainActor (Row.ID) -> Void)? = nil,
+        include: ((Row) -> Bool)? = nil, isSelectable: @escaping (Row) -> Bool = { _ in true }, pagination: (page: Binding<Int>, pageSize: Binding<Int>, pageSizes: Set<Int>)? = nil,
         columnCustomization: Binding<TableColumnCustomization<Row>>? = nil, showsBulkSelection: Bool = false, @TableColumnBuilder<Row, KeyPathComparator<Row>> columns: @escaping () -> Columns
     ) where Actions == EmptyView {
         self.init(
-            rows, selection: selection, sortOrder: sortOrder, onActivate: onActivate, include: include, isSelectable: isSelectable, pagination: pagination, columnCustomization: columnCustomization,
-            showsBulkSelection: showsBulkSelection, columns: columns
+            rows, selection: selection, sortOrder: sortOrder, revision: revision, onActivate: onActivate, include: include, isSelectable: isSelectable, pagination: pagination,
+            columnCustomization: columnCustomization, showsBulkSelection: showsBulkSelection, columns: columns
         ) { _ in EmptyView() }
     }
 
     // --- [PRESENTATION]
 
     public var body: some View {
-        let filtered = include.map { rows.filter($0) } ?? rows
-        let matching = sortOrder.isEmpty ? filtered : filtered.sorted(using: sortOrder)
-        let eligible = Set(rows.lazy.filter(isSelectable).map(\.id))
+        let dataKey: DataTableProjectionCache<Row>.DataKey = revision.map(DataTableProjectionCache<Row>.DataKey.explicit) ?? .instance(instanceToken)
+        let projection = projectionCache.resolve(key: dataKey, rows: rows, include: include, isSelectable: isSelectable, sortOrder: sortOrder)
+        let matching = projection.matching
+        let eligible = projection.eligible
         let pager = pagination.map { Pagination(page: $0.page, itemCount: matching.count, pageSize: $0.pageSize, pageSizes: $0.pageSizes) }
         let displayed = matching[pager?.window.itemIndices ?? matching.indices]
         let pageIDs = eligible.intersection(displayed.lazy.map(\.id))
@@ -124,7 +169,9 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
     }
 
     @State private var draft: Draft?
-    @FocusState private var focused: Bool
+    @State private var isEditingFocused = false
+    @State private var isComposing = false
+    @FocusState private var isEditButtonFocused: Bool
 
     private let field: EditableField<ID, Value>
     private let title: Text
@@ -135,6 +182,9 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.fieldValidation) private var fieldValidation
+    @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
 
     private var cell: Cell? { field.value.map { Cell(id: field.id, value: $0) } }
 
@@ -151,6 +201,8 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
     public var body: some View {
         let live = cell
         let active = draft.flatMap { $0.origin == live ? $0 : nil }
+        let bodyFont = theme.typography.body.resolve(in: fontContext).ctFont as NSFont
+        let ink = NSColor(cgColor: theme.colors.resolved(for: colorScheme, contrast: contrast)[isEnabled ? .primary : .disabled].cgColor) ?? .labelColor
         Group {
             switch (live, active) {
             case (_, let edit?):
@@ -167,31 +219,47 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
                     })
                 let feedback = fieldValidation.merging(with: edit.validation).traits
                 HStack(spacing: theme.spacing.xxs) {
-                    TextField(text: text) { title }.textFieldStyle(.plain).focused($focused).onSubmit(commit).submitScope().onKeyPress(.escape) {
-                        let composing = fieldHasMarkedText
-                        draft = composing ? draft : nil
-                        return composing ? .ignored : .handled
-                    }.accessibilityCustomContent(AccessibilityCustomContentKey("Validation"), feedback.caption, importance: .high)
+                    NativeSingleLineField(
+                        text: text, accessibilityLabel: String(localized: "Edit", bundle: .module), font: bodyFont, textColor: ink, isEnabled: isEnabled, initiallyFocused: true,
+                        isFocused: $isEditingFocused, isComposing: $isComposing,
+                        commands: NativeFieldCommands(
+                            onSubmit: { _ in
+                                commit()
+                                return true
+                            },
+                            onCancel: {
+                                draft = nil
+                                return true
+                            })
+                    ).accessibilityLabel(title).accessibilityCustomContent(AccessibilityCustomContentKey("Validation"), feedback.caption, importance: .high)
                     feedback.caption.map { message in Image(systemName: "exclamationmark.circle").foregroundStyle(theme.colors[feedback.role ?? .destructive]).help(message).accessibilityHidden(true) }
-                }.onAppear { focused = true }
+                }
             case (let live?, nil):
                 let text = format(live.value)
                 Button {
                     draft = Draft(origin: live, text: text)
                 } label: {
                     Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.plain).help(Text("Edit", bundle: .module)).accessibilityLabel(title).accessibilityValue(Text(verbatim: text))
+                }.buttonStyle(.plain).focused($isEditButtonFocused).focusEffectDisabled().focusVisibleRing(isFocused: isEditButtonFocused).help(Text("Edit", bundle: .module))
+                    .accessibilityLabel(title).accessibilityValue(Text(verbatim: text))
             case (nil, nil): EmptyView()
             }
-        }.onChange(of: live) { _, latest in draft = draft?.origin == latest ? draft : nil }.onChange(of: isEnabled) { _, enabled in draft = enabled ? draft : nil }.onChange(of: focused) {
-            _, focused in draft = focused ? draft : nil
-        }.onDisappear { draft = nil }
+        }.onChange(of: live) { _, latest in draft = draft?.origin == latest ? draft : nil }.onChange(of: isEnabled) { _, enabled in draft = enabled ? draft : nil }.onChange(of: isEditingFocused) {
+            previous, current in
+            switch (previous, current) {
+            case (true, false): draft = nil
+            default: break
+            }
+        }.onDisappear {
+            draft = nil
+            isComposing = false
+        }
     }
 
     // --- [COMMIT]
 
     private func commit() {
-        switch (draft, isEnabled, fieldHasMarkedText) {
+        switch (draft, isEnabled, isComposing) {
         case (let edit?, true, false) where edit.origin == cell:
             switch edit.change {
             case nil: draft = nil

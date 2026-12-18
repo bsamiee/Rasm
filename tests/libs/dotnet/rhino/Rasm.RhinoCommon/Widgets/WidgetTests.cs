@@ -30,7 +30,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             Assert.True(doc.Objects.Delete(id, quiet: true));
         })));
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0)))) { Clock = TimeProvider.System }
+            from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))))
                 .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
                     Responses = new ObjectResponses<Point3d> {
                         Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
@@ -64,7 +64,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from shown in new WidgetDefinition<Unit>(_ => new Widget(new WidgetPart(new Primitive.Path(new Point3d(-10d, 0d, 0d), new Point3d(10d, 0d, 0d))) {
                 Role = WidgetRole.Line,
                 Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
-            }) { Output = output }) { Clock = TimeProvider.System }
+            }) { Output = output })
                 .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
             from redrawn in IO.lift(view.Redraw)
             from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))
@@ -87,7 +87,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         IO<BoundingBox> measured = new WidgetDefinition<Unit>(static _ => new Widget(new WidgetPart(new Primitive.Sector(Plane.WorldXY, 2d, 0d, Math.PI) {
             Origin = Some<ScalarPoint>(new Point3d(5d, 0d, 0d)),
-        }))) { Clock = TimeProvider.System }.Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) })).Bind(static shown => shown.Bounds);
+        }))).Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) })).Bind(static shown => shown.Bounds);
         BoundingBox bounds = await RhinoHost.RunAsync(native ? RhinoHost.Native(measured) : RhinoHost.Bound(measured));
 
         RhinoHost.PointsClose(new Point3d(3d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
@@ -104,7 +104,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from shown in new WidgetDefinition<Unit>(_ => new WidgetPart(new Primitive.Geometry(box)) {
                 Frame = new PartFrame.Model(plane),
                 Motions = [new Motion.Scale(factor, Plane.WorldXY, Axes.XY)],
-            }) { Clock = TimeProvider.System }.Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
+            }).Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
             from measured in shown.Bounds
             select measured));
         RhinoHost.PointsClose(new Point3d(-1.6d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
@@ -113,7 +113,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
 
     private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(RhinoDoc doc, StateSource<T> source) where T : notnull
         => from current in atomIO(Option<WidgetState<T>>.None)
-           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty)) { Clock = TimeProvider.System }
+           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty))
                .Show(new WidgetSource<T>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
            select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
 

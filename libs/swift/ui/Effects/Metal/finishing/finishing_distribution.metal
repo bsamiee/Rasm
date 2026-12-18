@@ -7,6 +7,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler distribution_edge(metal::coord::pixel, metal::address::clamp_to_edge);
@@ -63,11 +65,20 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
     const short2 nearest = cells.read(id).xy;
     const uint owner = grid[pixel_index(uint2(metal::max(nearest, short2(0))), cells.get_width())];
     const uint weight = owner != UINT_MAX && nearest.x >= 0 ? uint(metal::round(darkness(source.read(id)) * 255.0F)) : 0U;
-    const auto deposited = [&] {
-        device metal::atomic_uint* const moment = sums + owner * 6U;
-        return weighted_sum(moment, weight * id.x) | weighted_sum(moment + 2U, weight * id.y) | weighted_sum(moment + 4U, weight);
+    const uint first_owner = metal::simd_broadcast_first(owner);
+    const bool uniform = metal::simd_all(owner == first_owner);
+    const auto deposit = [&](const uint target, const uint mx, const uint my, const uint w) {
+        device metal::atomic_uint* const moment = sums + target * 6U;
+        return weighted_sum(moment, mx) | weighted_sum(moment + 2U, my) | weighted_sum(moment + 4U, w);
     };
-    static_cast<void>(weight > 0U ? deposited() : 0U);
+    const auto coalesced = [&] {
+        const uint mx = metal::simd_sum(weight * id.x);
+        const uint my = metal::simd_sum(weight * id.y);
+        const uint w = metal::simd_sum(weight);
+        return metal::simd_is_first() && w > 0U ? deposit(first_owner, mx, my, w) : 0U;
+    };
+    const auto scattered = [&] { return weight > 0U ? deposit(owner, weight * id.x, weight * id.y, weight) : 0U; };
+    static_cast<void>(uniform ? coalesced() : scattered());
 }
 
 [[kernel]] void stipple_centroid(device float2* const seeds [[buffer(0)]],
@@ -107,15 +118,15 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
         const uint2 pixel = uint2(metal::max(nearest, short2(0)));
         const uint owner = grid[pixel_index(pixel, cells.get_width())];
         const auto dot = [&] {
-            const float amount = metal::sqrt(darkness(source.read(pixel)));
+            const float amount = metal::fast::sqrt(darkness(source.read(pixel)));
             const float radius = metal::mix(record.radius.x, record.radius.y, amount);
-            const float distance = metal::length(point - seeds[owner]);
+            const float distance = metal::fast::length(point - seeds[owner]);
             return (1.0F - metal::smoothstep(metal::max(0.0F, radius - 0.5F), radius + 0.5F, distance)) * metal::smoothstep(0.0F, 0.12F, amount);
         };
         return owner != UINT_MAX && nearest.x >= 0 ? dot() : 0.0F;
     };
     const int reach = metal::max(1, int(metal::ceil(record.radius.y)));
-    const auto visit = [&](const int2 offset) { return coverage(cells.read(distribution_edge, int2(id), offset).xy); };
+    const auto visit = [&](const int2 offset) { return coverage(cells.read(distribution_edge, int2(id) + offset).xy); };
     const float center = coverage(cells.read(id).xy);
     const float x = metal::max(visit(int2(-reach, 0)), visit(int2(reach, 0)));
     const float y = metal::max(visit(int2(0, -reach)), visit(int2(0, reach)));

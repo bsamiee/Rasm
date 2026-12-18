@@ -119,17 +119,16 @@ internal static class DarkroomCommands {
            from applied in act(run, library, look)
            select applied;
 
-    private static IO<Unit> AppliedLook(CommandRun run, LookLibrary _, Look look) {
-        string name = DarkroomWords.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture);
-        return LookLibrary.Apply(run.Document, look, name);
-    }
+    private static IO<Unit> AppliedLook(CommandRun run, LookLibrary _, Look look)
+        => LookLibrary.Apply(run.Document, look, DarkroomWords.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture));
 
     private static IO<Unit> Kept(CommandRun run)
         => from library in ReadLooks(run.Document)
+           from stack in ReadStack(run.Document)
+           let id = Guid.CreateVersion7()
            from name in Named(run.Document)
            from place in Chosen(run.Document, "Command.Place", library.SavePlaces, static place => DarkroomWords.Place(place, LocalText.Culture))
-           from stack in ReadStack(run.Document)
-           from kept in Edited(run, library, new LookEdit.Saved(new Look.Stack(Guid.CreateVersion7(), name, place, stack)))
+           from kept in Edited(run, library, new LookEdit.Saved(new Look.Stack(id, name, place, stack)))
            select kept;
 
     private static IO<Unit> Imported(CommandRun run)

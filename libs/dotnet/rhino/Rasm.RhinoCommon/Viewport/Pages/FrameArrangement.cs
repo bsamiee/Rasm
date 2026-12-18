@@ -73,17 +73,20 @@ public closed record FrameArrangement {
             _ => field,
         };
 
-    public static Seq<(TItem Item, BoundingBox Cell)> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter = default) {
-        double height = (region.Diagonal.Y - gutter.Y * (rows.Count - 1d)) / rows.Count;
-        return rows.Map((row, r) => {
-            double width = (region.Diagonal.X - gutter.X * (row.Count - 1d)) / row.Count;
-            double top = region.Max.Y - r * (height + gutter.Y);
-            return row.Map((item, c) => {
-                double left = region.Min.X + c * (width + gutter.X);
-                return (Item: item, Cell: new BoundingBox(left, top - height, region.Min.Z, left + width, top, region.Max.Z));
-            });
-        }).Flatten();
-    }
+    public static Seq<(TItem Item, BoundingBox Cell)> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter = default)
+        => rows.IsEmpty ? [] : GridCells(region, rows, gutter, (region.Diagonal.Y - gutter.Y * (rows.Count - 1d)) / rows.Count);
+
+    private static Seq<(TItem Item, BoundingBox Cell)> GridCells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter, double height)
+        => rows.Map((row, index) => row.IsEmpty
+            ? Seq<(TItem, BoundingBox)>()
+            : RowCells(row, region, region.Max.Y - index * (height + gutter.Y),
+                (region.Diagonal.X - gutter.X * (row.Count - 1d)) / row.Count, height, gutter.X)).Flatten();
+
+    private static Seq<(TItem Item, BoundingBox Cell)> RowCells<TItem>(Seq<TItem> row, BoundingBox region, double top, double width, double height, double gutter)
+        => row.Map((item, index) => {
+            double left = region.Min.X + index * (width + gutter);
+            return (Item: item, Cell: new BoundingBox(left, top - height, region.Min.Z, left + width, top, region.Max.Z));
+        });
 
     internal Fin<Unit> Validate(BoundingBox region)
         => Fault.Unless(region.IsValid && region.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, region)

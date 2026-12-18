@@ -71,6 +71,18 @@ const plugin = Plugin({
                                                             technology: 'yak',
                                                             target: { executor: context.executor('install'), options: { name }, dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
                                                         },
+                                                        {
+                                                            verb: 'dev',
+                                                            technology: 'rhino',
+                                                            target: {
+                                                                executor: context.executor('dev'),
+                                                                dependsOn: [buildName],
+                                                                inputs: [{ dependentTasksOutputFiles: '**/*' }],
+                                                                ...(options.source !== undefined && { options: { source: context.resolveOutput(options.source, root, name) } }),
+                                                                parallelism: false,
+                                                                metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` },
+                                                            },
+                                                        },
                                                         ...(released
                                                             ? [
                                                                   context.publish({

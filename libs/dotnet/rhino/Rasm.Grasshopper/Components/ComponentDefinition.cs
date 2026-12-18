@@ -34,6 +34,9 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
             Try.lift(() => PortSet.Of(definition.Solve, definition.Ports, definition.Expansion)).Run()
                 .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
 
+    internal bool Timed
+        => Solve.Method.GetParameters().Any(static parameter => parameter.ParameterType == typeof(AnimationFrame) || parameter.ParameterType == typeof(Option<AnimationFrame>));
+
     internal override (int Inputs, int Outputs) Sides
         => Layout.Map(static ports => (
                 ports.Parameters.Sum(static port => port.Placement is Placement.Repeated repeat ? repeat.Minimum : 1),

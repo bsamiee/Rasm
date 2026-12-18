@@ -249,6 +249,22 @@ def test_join_parity_requirement_detects_kerned_joined_pairs(corpus: Corpus) -> 
     assert abs(breaches[0][1]) == pytest.approx(0.06)
 
 
+@pytest.mark.parametrize(
+    ("text", "visible"),
+    [
+        ("لا", ("uni0644_uni0627",)),
+        ("بلا", ("uni0644_uni0627", "uni0628.init")),
+        ("لَا", ("uni0644_uni0627",)),
+        ("ل\N{ZERO WIDTH NON-JOINER}ا", ("uni0627", "uni0644")),
+    ],
+)
+def test_probe_shapes_lam_alef_across_joining_contexts(text: str, visible: tuple[str, ...]) -> None:
+    data, _, _ = probe_font(3, with_features=True, required=(0x0627, 0x0628, 0x0644))
+    run = Binary(data=data).shaped(text, language="fa")
+    assert tuple(glyph.glyph for glyph in run.placed if glyph.advance > 0) == visible
+    assert ("uni064E" in run.names) == ("\N{ARABIC FATHA}" in text)
+
+
 def test_distinct_requirement_flags_same_script_duplicates_and_allows_cross_script_sharing() -> None:
     """`Distinct` flags identical drawings within one decimal script while allowing Persian and Arabic-Indic scripts to share drawings."""
     shared_cross = draw_ttf({"uni06F0": (400, ((50, 0, 350, 400),)), "uni06F1": (400, ((150, 0, 250, 600),)), "uni0660": (400, ((50, 0, 350, 400),))})
@@ -355,9 +371,9 @@ def test_identity_pairs_a_piece_across_the_fragment_floor_and_finds_a_lost_dot(c
 
 @pytest.fixture(scope="module")
 def spelled() -> tuple[bytes, tuple[str, ...]]:
-    """Returns a probe font and a run of every five consecutive letters it draws, built outside the budgets that read them."""
+    """Returns a probe font and runs covering every letter and medial lam-alef shaping."""
     data, _, codes = probe_font(22, with_features=True)
-    return data, tuple("".join(map(chr, codes[start : start + 5])) for start in range(len(codes)))
+    return data, ("سلام", *("".join(map(chr, codes[start : start + 5])) for start in range(len(codes))))
 
 
 @pytest.mark.parametrize("repeats", _BOUNDED)
@@ -366,4 +382,6 @@ def test_shaped_through_a_warm_binary_stay_bounded_and_keep_nothing(spelled: tup
     data, texts = spelled
     shaped = partial(Binary(data=data).shaped, language="fa")
     expected = tuple(map(shaped, texts))
+    assert expected[0].names == ("uni0645", "uni0644_uni0627", "uni0633.init")
+    assert all(run.names and ".notdef" not in run.names for run in expected)
     assert all(tuple(map(shaped, texts)) == expected for _ in range(repeats))

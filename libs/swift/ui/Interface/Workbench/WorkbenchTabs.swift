@@ -67,7 +67,8 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
             default: self
             }
         let retained = prepared.entries.filter { id, _ in id != tab.id }
-        let offset = anchor.flatMap(retained.index(forKey:)) ?? (!replacingPreview ? nil : anchor.flatMap(entries.index(forKey:))) ?? retained.count
+        let rawOffset = anchor.flatMap(retained.index(forKey:)) ?? (!replacingPreview ? nil : anchor.flatMap(entries.index(forKey:))) ?? retained.count
+        let offset = min(max(0, rawOffset), retained.count)
         let updated = OrderedDictionary(uniqueKeysWithValues: Array(retained.prefix(offset)) + [(tab.id, tab)] + Array(retained.dropFirst(offset)))
         return Self(entries: updated, history: prepared.history).selecting(tab.id)
     }

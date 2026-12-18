@@ -5,6 +5,8 @@ using Arches.Widgets;
 using CsCheck;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
@@ -95,7 +97,8 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     public void NamingALancetForbidsADropRiseThatTheFreeCrownCanReach() {
         Placing stage = ArchPlacement.Type.Written(Placing.First(ArchFamily.Gothic), ArchType.Lancet).ThrowIfFail() with {
             Plane = ArchPlane.CPlane,
-            Ground = Some(new ArchGround(Point3d.Origin, Plane.WorldXY, -Vector3d.ZAxis)),
+            Ground = Some(new ArchGround(Point3d.Origin,
+                new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis }, None)),
         };
         ArchState across = ArchGuides.Span.Written(stage.Begun.ThrowIfFail(), 10d).ThrowIfFail();
         ArchState named = stage.Reached(across).Rising.ToFin().ThrowIfFail();
@@ -144,13 +147,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Scale scale = Assert.IsType<Domain<int>.Measured>(ArchGuides.Count.Domain(state)).Scale;
         Seq<(int Index, Rail Rail, Line Bed)> guides = ArchGuides.JointGuides(state.Arch, section, scale);
         Assert.Equal(2, guides.Count);
-        Assert.All(guides, guide => {
-            using Curve path = guide.Rail.Shape.Swap().ToOption().ToFin().ThrowIfFail();
-            double from = Assert.IsType<Scalar.Constant>(guide.Rail.From).Amount;
-            double to = Assert.IsType<Scalar.Constant>(guide.Rail.To).Amount;
-            double at = (section.Ring.Count - from) / (to - from);
-            RhinoHost.PointsClose(guide.Bed.PointAt(0.5), path.PointAt(path.Domain.ParameterAt(at)), 1e-8);
-        });
+        Assert.All(guides, guide => RhinoHost.PointsClose(guide.Bed.PointAt(0.5), guide.Rail.At(section.Ring.Count).ThrowIfFail().Origin, 1e-8));
     }
 
     [Fact]

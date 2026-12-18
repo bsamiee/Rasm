@@ -11,6 +11,8 @@
 #include "graphics/shading/varying.h"
 #include "surface.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Coverage_place {

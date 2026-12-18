@@ -206,8 +206,21 @@ auto edge_chain_of(const rhino_subd_edge_chain& row) -> std::expected<ON_SubDEdg
         values::elements_of(row.edges, row.count));
 }
 
-auto write_transforms(CRhinoHistory& history, int slot, std::span<const ON_Xform> transforms) -> std::expected<void, values::Rhino_error> {
-    return values::require(history.SetXformValues(slot, static_cast<int>(transforms.size()), transforms.data()), values::Rhino_error::declined);
+template <typename Native, bool (CRhinoHistory::*Set)(int, int, const Native*)>
+auto write_values(CRhinoHistory& history, int slot, std::span<const Native> rows) -> std::expected<void, values::Rhino_error> {
+    return values::require(std::invoke(Set, history, slot, static_cast<int>(rows.size()), rows.data()), values::Rhino_error::declined);
+}
+
+auto write_colors(CRhinoHistory& history, int slot, std::span<const rhino_color> rows) -> std::expected<void, values::Rhino_error> {
+    const auto colors = rows | std::views::transform(values::color_of) | std::ranges::to<std::vector>();
+    return write_values<ON_Color, &CRhinoHistory::SetColorValues>(history, slot, colors);
+}
+
+auto write_strings(CRhinoHistory& history, int slot, std::span<const rhino_text> rows) -> std::expected<void, values::Rhino_error> {
+    return values::traverse(rows, values::terminated_text).and_then([&](const std::vector<ON_wString>& texts) {
+        const auto units = texts | std::views::transform([](const ON_wString& text) static { return text.Array(); }) | std::ranges::to<std::vector<const wchar_t*>>();
+        return write_values<const wchar_t*, &CRhinoHistory::SetStringValues>(history, slot, units);
+    });
 }
 
 auto write_geometries(CRhinoHistory& history, int slot, std::span<const ON_Geometry* const> sources) -> std::expected<void, values::Rhino_error> {
@@ -303,16 +316,14 @@ extern "C" rhino_status rhino_history_values_write(void* record, rhino_history_v
                 return values::visit_enumerator(kind,
                     values::Overloaded{
                         [&](magic_enum::enum_constant<rhino_history_value_kind_geometries>) { return write(write_geometries); },
-                        [&](magic_enum::enum_constant<rhino_history_value_kind_transforms>) { return write(write_transforms); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_transforms>) { return write(write_values<ON_Xform, &CRhinoHistory::SetXformValues>); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_bools>) { return write(write_values<bool, &CRhinoHistory::SetBoolValues>); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_points>) { return write(write_values<ON_3dPoint, &CRhinoHistory::SetPointValues>); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_vectors>) { return write(write_values<ON_3dVector, &CRhinoHistory::SetVectorValues>); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_colors>) { return write(write_colors); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_strings>) { return write(write_strings); },
                         [&](magic_enum::enum_constant<rhino_history_value_kind_poly_edges>) { return write_edges(write_poly_edges); },
-                        [&](magic_enum::enum_constant<rhino_history_value_kind_subd_edge_chains>) { return write_edges(write_subd_edge_chains); },
-                        [](values::One_of<magic_enum::enum_constant<rhino_history_value_kind_bools>,
-                            magic_enum::enum_constant<rhino_history_value_kind_points>,
-                            magic_enum::enum_constant<rhino_history_value_kind_vectors>,
-                            magic_enum::enum_constant<rhino_history_value_kind_colors>,
-                            magic_enum::enum_constant<rhino_history_value_kind_strings>> auto) static -> std::expected<void, values::Rhino_error> {
-                            return std::unexpected{values::Rhino_error::unsupported};
-                        }
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_subd_edge_chains>) { return write_edges(write_subd_edge_chains); }
                     });
             });
         },

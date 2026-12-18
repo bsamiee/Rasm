@@ -78,7 +78,7 @@ public sealed partial class CurvatureFit {
                 .Bind(_ => style.Traverse(static value => Conversions.Known(value)).As()))
             .Bind(_ => AnalysisMode.CurvatureColor.Settings.Read)
             .Bind(state => IO.lift(() => {
-                style.Iter(value => state.Style = value);
+                state.Style = style.IfNone(state.Style);
                 return Calculate(meshes, state);
             })).OnMainThread;
 

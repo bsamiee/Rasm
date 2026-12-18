@@ -82,7 +82,7 @@ internal abstract class Outline : IDisposable {
 
         internal SKPath Path { get; }
 
-        internal override long ApproximateBytes => (long)Path.PointCount * 8L + Path.VerbCount + 192L;
+        internal override long ApproximateBytes => Path.PointCount * 8L + Path.VerbCount + 192L;
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(Path, paint);
 
@@ -134,9 +134,13 @@ internal abstract class Outline : IDisposable {
         };
 
     private static Fin<SKPath> Rimmed(SKPath owned, float by) {
-        using SKPaint rim = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
-        using SKPath? edge = rim.GetFillPath(owned);
-        return Optional(edge).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by))).Bind(stroked => Joined(owned, stroked, by > 0f ? SKPathOp.Union : SKPathOp.Difference));
+        using SKPaint rim = new() {
+            Style = by > 0f ? SKPaintStyle.StrokeAndFill : SKPaintStyle.Stroke,
+            StrokeWidth = 2f * MathF.Abs(by),
+            StrokeJoin = SKStrokeJoin.Round,
+        };
+        return Optional(rim.GetFillPath(owned)).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by)))
+            .Bind(stroked => by > 0f ? stroked : stroked.Using(edge => Joined(owned, edge, SKPathOp.Difference)));
     }
 
     private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op) => Optional(first.Op(second, op)).ToFin(Fault.Of(UIReason.Refused, (op, first.Bounds, second.Bounds)));

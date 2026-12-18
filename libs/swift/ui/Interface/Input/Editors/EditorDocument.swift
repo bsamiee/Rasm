@@ -14,6 +14,29 @@ public enum CodeEditingCommand: Hashable, Sendable {
     case unfoldAll
 }
 
+public struct EditorDocumentVersion: Hashable, Sendable {
+    public let documentID: UUID
+    public let lineage: UInt64
+    public let revision: Int
+
+    public init(documentID: UUID, lineage: UInt64, revision: Int) {
+        self.documentID = documentID
+        self.lineage = lineage
+        self.revision = revision
+    }
+
+    public func isSameLineage(as other: Self) -> Bool { documentID == other.documentID && lineage == other.lineage }
+}
+
+struct EditorDocumentDelta {
+    let from: EditorDocumentVersion
+    let to: EditorDocumentVersion
+    let edit: EditorSourceEdit
+    let lineEdit: CodeLineEdit
+    let transactionID: UUID?
+    let attributedRanges: [NSRange]
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 @Observable @MainActor public final class EditorDocument: Identifiable {
@@ -37,7 +60,7 @@ public enum CodeEditingCommand: Hashable, Sendable {
 
         public static func == (lhs: Self, rhs: Self) -> Bool {
             switch (lhs, rhs) {
-            case (.source(let lhs), .source(let rhs)): lhs.utf16.elementsEqual(rhs.utf16)
+            case (.source(let lhs), .source(let rhs)): lhs.utf16.count == rhs.utf16.count && lhs.utf16.elementsEqual(rhs.utf16)
             case (.attributed(let lhs), .attributed(let rhs)): lhs == rhs && String(lhs.characters).utf16.elementsEqual(String(rhs.characters).utf16)
             default: false
             }
@@ -49,14 +72,19 @@ public enum CodeEditingCommand: Hashable, Sendable {
     public nonisolated let id = UUID()
     public private(set) var content: Content
     public let undoManager = UndoManager()
-    private(set) var revision = 0
+    public private(set) var lineage: UInt64 = 0
+    public private(set) var revision = 0
 
+    @ObservationIgnored private(set) var lineIndex: CodeLineIndex
+    @ObservationIgnored private(set) var lastDelta: EditorDocumentDelta?
     @ObservationIgnored private let sessions = NSHashTable<EditorSession>.weakObjects()
 
+    public var version: EditorDocumentVersion { EditorDocumentVersion(documentID: id, lineage: lineage, revision: revision) }
     var hasActiveInput: Bool { sessions.allObjects.contains(where: \.hasActiveInput) }
 
     public init(_ content: Content) {
         self.content = content
+        lineIndex = CodeLineIndex(text: content.string)
         undoManager.groupsByEvent = false
     }
 
@@ -66,7 +94,10 @@ public enum CodeEditingCommand: Hashable, Sendable {
         default:
             undoManager.removeAllActions()
             self.content = content
+            lineage &+= 1
             revision += 1
+            lineIndex = CodeLineIndex(text: content.string)
+            lastDelta = nil
             sessions.allObjects.forEach { session in session.resetAfterReplacement() }
         }
     }
@@ -80,15 +111,27 @@ public enum CodeEditingCommand: Hashable, Sendable {
         case content(Content, EditorSourceEdit)
     }
 
-    func commit(_ content: Content, selection: EditorSession.Position, in session: EditorSession, at revision: Int, actionName: String? = nil, edit: EditorSourceEdit? = nil) {
-        switch self.revision {
-        case revision where self.content != content: restore(content: content, position: selection, in: session, actionName: actionName, edit: edit)
-        case revision where session.position != selection: session.position = selection
+    func commit(
+        _ content: Content, selection: EditorSession.Position, in session: EditorSession, at revision: Int, version expectedVersion: EditorDocumentVersion? = nil, transactionID: UUID? = nil,
+        actionName: String? = nil, edit: EditorSourceEdit? = nil, attributedRanges: [NSRange] = []
+    ) {
+        let lineageMatches = expectedVersion.map { $0 == version } ?? true
+        switch (self.revision == revision && lineageMatches, edit, attributedRanges.isEmpty) {
+        case (true, let explicit?, _) where !explicit.isEmpty && !self.content.isAttributed && !content.isAttributed:
+            restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: explicit, attributedRanges: attributedRanges)
+        case (true, _, false) where self.content.isAttributed && content.isAttributed:
+            restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: edit ?? EditorSourceEdit([]), attributedRanges: attributedRanges)
+        case (true, _, _) where self.content != content:
+            restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: edit, attributedRanges: attributedRanges)
+        case (true, _, _) where session.position != selection: session.position = selection
         default: break
         }
     }
 
-    private func restore(content: Content, position: EditorSession.Position?, in session: EditorSession?, actionName: String?, edit proposedEdit: EditorSourceEdit?) {
+    private func restore(
+        content: Content, position: EditorSession.Position?, in session: EditorSession?, transactionID: UUID?, actionName: String?, edit proposedEdit: EditorSourceEdit?,
+        attributedRanges: [NSRange]
+    ) {
         let before = self.content.string
         let after = content.string
         let edit = proposedEdit ?? EditorSourceEdit(from: before, to: after)
@@ -99,10 +142,13 @@ public enum CodeEditingCommand: Hashable, Sendable {
             default: .content(self.content, reverse)
             }
         let previous = session?.position
+        let undoAttributedRanges = attributedRanges
         let restorePrevious: @MainActor (EditorDocument) -> Void = { [weak session] document in
             switch inverse {
-            case .source(let edit): document.restore(content: .source(edit.applying(to: document.content.string)), position: previous, in: session, actionName: actionName, edit: edit)
-            case .content(let content, let edit): document.restore(content: content, position: previous, in: session, actionName: actionName, edit: edit)
+            case .source(let edit):
+                document.restore(content: .source(edit.applying(to: document.content.string)), position: previous, in: session, transactionID: nil, actionName: actionName, edit: edit, attributedRanges: [])
+            case .content(let content, let edit):
+                document.restore(content: content, position: previous, in: session, transactionID: nil, actionName: actionName, edit: edit, attributedRanges: undoAttributedRanges)
             }
         }
         let register = { [undoManager] in
@@ -119,14 +165,17 @@ public enum CodeEditingCommand: Hashable, Sendable {
             undoManager.endUndoGrouping()
         default: register()
         }
+        let previousVersion = version
         self.content = content
         revision += 1
+        let lineEdit = lineIndex.apply(edit, to: after as NSString)
+        lastDelta = EditorDocumentDelta(from: previousVersion, to: version, edit: edit, lineEdit: lineEdit, transactionID: transactionID, attributedRanges: attributedRanges)
         let panes = sessions.allObjects
-        let lineIndex = panes.contains { $0 !== session && !$0.folds.isEmpty } ? CodeLineIndex(text: after) : nil
+        let updatedIndex = lineIndex
         panes.forEach { pane in
             switch (pane === session, position) {
             case (true, let position?): pane.position = position
-            default: pane.translate(edit, in: after, lineIndex: lineIndex)
+            default: pane.translate(edit, in: after, lineIndex: pane.folds.isEmpty ? nil : updatedIndex)
             }
         }
     }
@@ -166,8 +215,10 @@ public enum CodeEditingCommand: Hashable, Sendable {
     }
 
     struct Presentation: Equatable {
-        let revision: Int
+        let version: EditorDocumentVersion
         let position: Position
+
+        var revision: Int { version.revision }
     }
 
     // --- [STATE]
@@ -180,7 +231,7 @@ public enum CodeEditingCommand: Hashable, Sendable {
 
     public var selectedRanges: [NSRange] { position.selections }
     var folds: Set<Range<Int>> { position.folds }
-    var presentation: Presentation { Presentation(revision: document.revision, position: position) }
+    var presentation: Presentation { Presentation(version: document.version, position: position) }
 
     public init(document: EditorDocument) {
         self.document = document
@@ -202,8 +253,16 @@ public enum CodeEditingCommand: Hashable, Sendable {
         case revision where !document.hasActiveInput:
             let content = edit.applying(to: document.content)
             let text = content.string
-            let selection = position.translating(edit, in: text, lineIndex: folds.isEmpty ? nil : CodeLineIndex(text: text), selectionStart: selectionStart)
-            document.commit(content, selection: selection, in: self, at: revision, actionName: actionName, edit: edit)
+            let updatedIndex: CodeLineIndex? =
+                folds.isEmpty
+                ? nil
+                : {
+                    var next = document.lineIndex
+                    next.apply(edit, to: text as NSString)
+                    return next
+                }()
+            let selection = position.translating(edit, in: text, lineIndex: updatedIndex, selectionStart: selectionStart)
+            document.commit(content, selection: selection, in: self, at: revision, version: document.version, actionName: actionName, edit: edit)
             return content
         default: return nil
         }
@@ -213,7 +272,7 @@ public enum CodeEditingCommand: Hashable, Sendable {
         switch (document.hasActiveInput, document.content) {
         case (true, _), (_, .attributed): break
         case (false, .source(let text)):
-            let lines = CodeLineIndex(text: text)
+            let lines = document.lineIndex
             switch command {
             case .unfoldAll: position.folds = []
             case .toggleFold:
@@ -239,7 +298,7 @@ public enum CodeEditingCommand: Hashable, Sendable {
                 let changed = lines.moving(lines.covering(selectedRanges), down: command == .moveLinesDown, in: text, selections: selectedRanges, folds: folds)
                 document.commit(
                     .source(changed.text), selection: Position(selections: changed.selections, folds: changed.folds, affinity: position.affinity), in: self, at: document.revision,
-                    actionName: String(localized: "Move Lines", bundle: .module))
+                    version: document.version, actionName: String(localized: "Move Lines", bundle: .module), edit: changed.edit)
             case .indentLines, .outdentLines:
                 let source = text as NSString
                 let width = max(1, tabWidth)
@@ -256,7 +315,7 @@ public enum CodeEditingCommand: Hashable, Sendable {
                 let edit = EditorSourceEdit(replacements)
                 let selection = Position(selections: selectedRanges.map(edit.translate), folds: edit.translate(folds, affinity: .before), affinity: position.affinity)
                 let actionName = command == .indentLines ? String(localized: "Indent Lines", bundle: .module) : String(localized: "Outdent Lines", bundle: .module)
-                document.commit(.source(edit.applying(to: text)), selection: selection, in: self, at: document.revision, actionName: actionName, edit: edit)
+                document.commit(.source(edit.applying(to: text)), selection: selection, in: self, at: document.revision, version: document.version, actionName: actionName, edit: edit)
             }
         }
     }
@@ -279,10 +338,94 @@ struct EditorSourceEdit {
 
     private let changes: [Change]
 
+    var isEmpty: Bool { changes.isEmpty }
+
+    var changeCount: Int { changes.count }
+
+    var totalUTF16Delta: Int { changes.reduce(0) { sum, change in sum + change.inserted.length - change.replacement.range.length } }
+
+    func matchesInsertedSlices(in storage: NSString) -> Bool {
+        changes.allSatisfy { change in
+            change.inserted.location >= 0 && change.inserted.upperBound <= storage.length
+                && storage.substring(with: change.inserted).utf16.elementsEqual(change.replacement.text.utf16)
+        }
+    }
+
     init(_ replacements: [Replacement]) {
         let shifts = replacements.reductions(0) { shift, replacement in shift + replacement.text.utf16.count - replacement.range.length }
         changes = zip(replacements, shifts).map { replacement, shift in
             Change(replacement: replacement, inserted: NSRange(location: replacement.range.location + shift, length: replacement.text.utf16.count))
+        }
+    }
+
+    func localizedGroups(in index: CodeLineIndex) -> [(oldRange: Range<Int>, newRange: Range<Int>, delta: Int)] {
+        changes.reduce(into: [(oldRange: Range<Int>, newRange: Range<Int>, delta: Int)]()) { groups, change in
+            let old = change.replacement.range.lowerBound..<change.replacement.range.upperBound
+            let inserted = change.inserted.lowerBound..<change.inserted.upperBound
+            let delta = inserted.count - old.count
+            switch groups.last {
+            case let last? where index.lineIndex(atUTF16Offset: old.lowerBound) <= index.lineIndex(atUTF16Offset: last.oldRange.upperBound) + 3:
+                groups[groups.count - 1] = (oldRange: last.oldRange.lowerBound..<old.upperBound, newRange: last.newRange.lowerBound..<inserted.upperBound, delta: last.delta + delta)
+            default: groups.append((oldRange: old, newRange: inserted, delta: delta))
+            }
+        }
+    }
+
+    func shiftedUntouchedRange(_ range: NSRange, documentLength: Int) -> NSRange? {
+        let index = changes.partitioningIndex { change in change.replacement.range.upperBound > range.location }
+        let overlaps = index < changes.count && changes[index].replacement.range.location < range.upperBound
+        switch overlaps {
+        case true: return nil
+        case false:
+            let shift = changes.prefix(index).last.map { change in change.inserted.upperBound - change.replacement.range.upperBound } ?? 0
+            let next = NSRange(location: range.location + shift, length: range.length)
+            return next.location >= 0 && next.upperBound <= documentLength ? next : nil
+        }
+    }
+
+    @MainActor func applyingIncrementally(to storage: NSTextStorage, attributed: AttributedString?, attributedRanges: [NSRange]) -> Bool {
+        switch (changes.isEmpty, attributed) {
+        case (false, let attributed?):
+            let valid = changes.allSatisfy { change in change.replacement.range.location >= 0 && change.replacement.range.upperBound <= storage.length }
+            switch valid {
+            case true:
+                changes.reversed().forEach { change in
+                    let slice = Range(change.inserted, in: attributed).map { NSAttributedString(attributed[$0]) } ?? NSAttributedString(string: change.replacement.text)
+                    storage.replaceCharacters(in: change.replacement.range, with: slice)
+                }
+                return true
+            case false: return false
+            }
+        case (false, nil):
+            let valid = changes.allSatisfy { change in change.replacement.range.location >= 0 && change.replacement.range.upperBound <= storage.length }
+            switch valid {
+            case true:
+                changes.reversed().forEach { change in storage.replaceCharacters(in: change.replacement.range, with: change.replacement.text) }
+                return true
+            case false: return false
+            }
+        case (true, let attributed?) where !attributedRanges.isEmpty:
+            let valid = attributedRanges.allSatisfy { range in range.location >= 0 && range.upperBound <= storage.length }
+            switch valid {
+            case true:
+                attributedRanges.filter { $0.length > 0 }.forEach { range in
+                    switch Range(range, in: attributed) {
+                    case let slice?:
+                        attributed[slice].runs.forEach { run in
+                            let subrange = NSRange(run.range, in: attributed)
+                            let local = NSAttributedString(attributed[run.range])
+                            switch local.length > 0 && subrange.upperBound <= storage.length {
+                            case true: storage.setAttributes(unsafe local.attributes(at: 0, effectiveRange: nil), range: subrange)
+                            case false: break
+                            }
+                        }
+                    case nil: break
+                    }
+                }
+                return true
+            case false: return false
+            }
+        case (true, _): return false
         }
     }
 

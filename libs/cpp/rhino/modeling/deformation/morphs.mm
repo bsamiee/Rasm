@@ -195,21 +195,21 @@ auto morph_plane(const ON_SpaceMorph& morph, const ON_Plane& source, double tole
     ON_3dVector dr;
     ON_3dVector ds;
     ON_3dVector dt;
-    if (morph.Ev1Der(source.origin, origin, dr, ds, dt)) {
+    const auto jacobian = [&] {
         const ON_3dVector dx = source.xaxis.x * dr + source.xaxis.y * ds + source.xaxis.z * dt;
         const ON_3dVector dy = source.yaxis.x * dr + source.yaxis.y * ds + source.yaxis.z * dt;
-        return values::present(orthonormal_plane(origin, dx, dy), values::Rhino_error::declined);
-    }
-    origin = morph.MorphPoint(source.origin);
-    const auto sampled = orthonormal_plane(origin, morph.MorphVector(source.origin, source.xaxis), morph.MorphVector(source.origin, source.yaxis));
-    if (sampled) {
-        return *sampled;
-    }
-    const double step = std::max(tolerance, 1.0e-4);
-    const ON_3dPoint tip_x = morph.MorphPoint(source.origin + step * source.xaxis);
-    const ON_3dPoint tip_y = morph.MorphPoint(source.origin + step * source.yaxis);
-    const auto local = tip_x.IsValid() && tip_y.IsValid() ? orthonormal_plane(origin, tip_x - origin, tip_y - origin) : std::nullopt;
-    return values::present(local, values::Rhino_error::declined);
+        return orthonormal_plane(origin, dx, dy);
+    };
+    const auto finite_difference = [&] {
+        origin = morph.MorphPoint(source.origin);
+        return orthonormal_plane(origin, morph.MorphVector(source.origin, source.xaxis), morph.MorphVector(source.origin, source.yaxis)).or_else([&] {
+            const double step = std::max(tolerance, 1.0e-4);
+            const ON_3dPoint tip_x = morph.MorphPoint(source.origin + step * source.xaxis);
+            const ON_3dPoint tip_y = morph.MorphPoint(source.origin + step * source.yaxis);
+            return tip_x.IsValid() && tip_y.IsValid() ? orthonormal_plane(origin, tip_x - origin, tip_y - origin) : std::nullopt;
+        });
+    };
+    return values::present(morph.Ev1Der(source.origin, origin, dr, ds, dt) ? jacobian() : finite_difference(), values::Rhino_error::declined);
 }
 
 // --- [DEFINITIONS]

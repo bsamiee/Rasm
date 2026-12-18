@@ -23,10 +23,7 @@ _RENDER_BOUNDARY = re.compile(
     re.MULTILINE,
 )
 _CANCELLED = re.compile(rf"{_LOG_PREFIX}(?:Rendering was canceled\.|{_PROGRESS_STATUS}Cancelled){_LINE_END}", re.MULTILINE)
-_VIEW_TIMING_START = re.compile(
-    rf"{_LOG_PREFIX}(?:Full path tracing report:|Render Scheduler Summary|(?P<waiting>{_PROGRESS_STATUS}Waiting for render to start)){_LINE_END}",
-    re.MULTILINE,
-)
+_VIEW_TIMING_START = re.compile(rf"{_LOG_PREFIX}(?:Full path tracing report:|Render Scheduler Summary|(?P<waiting>{_PROGRESS_STATUS}Waiting for render to start)){_LINE_END}", re.MULTILINE)
 _VIEW_FINISHED = re.compile(rf"{_LOG_PREFIX}{_PROGRESS_STATUS}Finished{_LINE_END}", re.MULTILINE)
 _AVERAGE = re.compile(rf"{_LOG_PREFIX}{_AVERAGE_LABEL}:[ \t]*({_NUMBER}){_SECONDS_SUFFIX}{_LINE_END}", re.MULTILINE)
 _PATH_TRACING_AVERAGE = re.compile(rf"{_LOG_PREFIX}Path Tracing[ \t]+{_NUMBER}[ \t]+({_NUMBER}){_LINE_END}", re.MULTILINE)
@@ -86,11 +83,11 @@ def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
             render_ns=render_ns,
             render_sample_ns=_sample_time_ns(log_text, view_start, boundary.end()),
             render_peak_bytes=max(
-                (peak_bytes for hit in _DEVICE_PEAK_MIB.finditer(log_text, start, boundary.start()) if (peak_bytes := _scaled_integer(hit.group(1), _BYTES_PER_MEBIBYTE)) is not None),
-                default=None,
+                (peak_bytes for hit in _DEVICE_PEAK_MIB.finditer(log_text, start, boundary.start()) if (peak_bytes := _scaled_integer(hit.group(1), _BYTES_PER_MEBIBYTE)) is not None), default=None
             ),
         )
         for previous, boundary in boundaries
+        if boundary is not None
         if (seconds := boundary.group("seconds")) is not None and (render_ns := _scaled_integer(seconds, _NANOSECONDS_PER_SECOND)) is not None
         if _CANCELLED.search(log_text, start := 0 if previous is None else previous.end(), boundary.start()) is None
         if (view_start := _completed_view_start(log_text, start, boundary.start())) is not None

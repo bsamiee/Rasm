@@ -5,6 +5,7 @@ internal import Effects
 internal import Foundation
 public import Interface
 internal import Pointer
+internal import QuartzCore
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,6 +37,15 @@ private struct CanvasDrag {
     let base: CanvasViewport
     let preview: CanvasViewport
     let anchor: CGPoint?
+    let worldAnchor: CGPoint?
+    let recentVelocity: (vector: CGVector, timestamp: TimeInterval)?
+}
+
+private struct CanvasZoomFlight {
+    let spring: LogZoomSpring
+    let startedAt: TimeInterval
+    let targetViewport: CanvasViewport
+    var applied: CanvasViewport
 }
 
 private struct CanvasInertia {
@@ -129,8 +139,10 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @State private var drag: CanvasDrag?
     @State private var interruptedSources: Set<CanvasGesture.Source> = []
     @State private var inertia: CanvasInertia?
+    @State private var zoomFlight: CanvasZoomFlight?
     @State private var wheel: (mode: CanvasWheelMode, policy: CanvasWheelPolicy)?
     @Environment(\.canvasStyle) private var canvasStyle
+    @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.displayScale) private var displayScale
     @Environment(\.renderActivity) private var renderActivity
@@ -144,6 +156,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private let navigation: CanvasNavigation
     private let requestedWheelPolicy: CanvasWheelPolicy?
     private let shortcuts: CanvasZoomShortcuts
+    private let snapToGrid: Bool
     private let onSelection: ((CGPoint) -> Void)?
     private let onNavigation: (() -> Void)?
     private let background: (CanvasViewport) -> Background
@@ -151,18 +164,19 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     public init(
         viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
-        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), onNavigation: (() -> Void)? = nil,
+        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), snapToGrid: Bool = false, onNavigation: (() -> Void)? = nil,
         onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         self.init(
             viewport: viewport, presentation: .live, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
-            wheelPolicy: wheelPolicy, shortcuts: shortcuts, onNavigation: onNavigation, onSelection: onSelection, background: background, content: content)
+            wheelPolicy: wheelPolicy, shortcuts: shortcuts, snapToGrid: snapToGrid, onNavigation: onNavigation, onSelection: onSelection, background: background, content: content)
     }
 
     init(
         viewport: Binding<CanvasViewport>, presentation: CanvasViewportPresentation, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
-        isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), onNavigation: (() -> Void)? = nil,
-        onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), snapToGrid: Bool = false,
+        onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background,
+        @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         _viewport = viewport
         self.presentation = presentation
@@ -173,6 +187,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         self.navigation = navigation
         requestedWheelPolicy = wheelPolicy
         self.shortcuts = shortcuts
+        self.snapToGrid = snapToGrid
         self.onSelection = onSelection
         self.onNavigation = onNavigation
         self.background = background
@@ -187,6 +202,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private var allowsInertia: Bool { navigable && navigation.contains(.pan) && motionPolicy == .system && !renderActivity.isPaused }
 
+    private var allowsAnimatedZoom: Bool { navigable && navigation.contains(.magnify) && motionPolicy == .system && !renderActivity.isPaused }
+
     private var activeViewport: CanvasViewport { navigable && drag?.origin == viewport ? drag?.preview ?? viewport : viewport }
 
     private var contentViewport: CanvasViewport? {
@@ -197,20 +214,29 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: inertia == nil || !allowsInertia)) { timeline in
+        let animating = (inertia != nil && allowsInertia) || (zoomFlight != nil && allowsAnimatedZoom)
+        TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: !animating)) { timeline in
             let displayed = contentViewport
             let requested = activeViewport
             CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map(content) }.environment(\.canvasPlacementViewport, displayed).environment(\.canvasFit, fit).background {
                 Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
                     .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
                 ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
-            }.simultaneousGesture(transformGesture, isEnabled: navigable && !navigation.isDisjoint(with: [.magnify, .rotate])).onChange(of: timeline.date) { _, date in
-                advanceInertia(at: date.timeIntervalSinceReferenceDate)
+            }.simultaneousGesture(transformGesture, isEnabled: navigable && !navigation.isDisjoint(with: [.magnify, .rotate])).onChange(of: timeline.date) { _, _ in
+                let now = CACurrentMediaTime()
+                advanceInertia(at: now)
+                advanceZoomFlight(at: now)
             }
         }.coordinateSpace(.canvasViewport).layoutDirectionBehavior(.fixed).contentShape(Rectangle()).clipped().onRoutedWheel(handleScroll).focusable(canNavigateWithKeyboard, interactions: .edit)
-            .focused($focused).onKeyPress { handleKey($0) }.accessibilityActions {
+            .focused($focused).onKeyPress { handleKey($0) }.accessibilityValue(Text(Double(viewport.scale), format: .percent)).accessibilityAdjustableAction { direction in
+                switch (canNavigateWithKeyboard && navigation.contains(.magnify), direction) {
+                case (true, .increment): triggerZoomAction(.zoomIn)
+                case (true, .decrement): triggerZoomAction(.zoomOut)
+                default: break
+                }
+            }.accessibilityActions {
                 ForEach(canNavigateWithKeyboard ? CanvasZoomAction.allCases.filter { action in action.isAvailable(in: navigation) && target(for: action) != viewport } : [], id: \.self) { action in
-                    Button(action.controls.title) { navigate(to: target(for: action)) }
+                    Button(action.controls.title) { triggerZoomAction(action) }
                 }
             }.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size, backingScale: displayScale) }.onChange(of: displayScale) { _, scale in
                 resize(to: viewport.viewportSize, backingScale: scale)
@@ -219,6 +245,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 switch inertia {
                 case .some where !allowed: cancelInertia()
                 default: break
+                }
+            }.onChange(of: allowsAnimatedZoom) { _, allowed in
+                switch (allowed, zoomFlight.take()) {
+                case (false, let flight?): viewport = flight.targetViewport
+                case (true, let flight?): zoomFlight = flight
+                case (_, nil): break
                 }
             }.onChange(of: navigable ? navigation : []) { cancelNavigation() }.observeWindow(onEvent: { event, state in
                 switch event {
@@ -235,7 +267,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private var touchPanGesture: some Gesture {
         gesture(DragGesture(coordinateSpace: .canvasViewport, inputKinds: .directTouch), ownership: $touchOwner, source: .touch) { value in
-            .pan(.touch, value.translation, CGVector(dx: value.velocity.width, dy: value.velocity.height), value.time.timeIntervalSinceReferenceDate)
+            .pan(.touch, value.translation, CGVector(dx: value.velocity.width, dy: value.velocity.height), CACurrentMediaTime())
         }
     }
 
@@ -274,7 +306,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func receivePointerDrag(_ transition: Drag.Transition) {
-        let input = transition.sample.map { sample in CanvasGesture.pan(.pointer, sample.translation, sample.velocity, Date.timeIntervalSinceReferenceDate) }
+        let input = transition.sample.map { sample in CanvasGesture.pan(.pointer, sample.translation, sample.velocity, CACurrentMediaTime()) }
         switch (transition.phase, input) {
         case (.pending, _): endGesture(from: .pointer)
         case (.active, let input?): update(input)
@@ -290,16 +322,29 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         switch (navigable && !interruptedSources.contains(input.source), drag) {
         case (true, let current?) where current.source == input.source && current.origin == viewport: drag = tracking(input, from: current)
         case (true, _) where drag == nil || input.source == .transform && drag?.source != .transform:
-            switch drag {
-            case let previous?: _ = interruptedSources.insert(previous.source)
-            case nil: break
+            let starting: CanvasViewport =
+                switch drag {
+                case let previous?:
+                    {
+                        _ = interruptedSources.insert(previous.source)
+                        return previous.preview
+                    }()
+                case nil: viewport
+                }
+            switch starting == viewport {
+            case false: viewport = starting
+            case true: ()
             }
-            let base = viewport.removingRubberBand(rubberBand, within: contentBounds)
+            let base = starting.removingRubberBand(rubberBand, within: contentBounds)
             inertia = nil
+            zoomFlight = nil
             wheel = nil
             focused = canNavigateWithKeyboard
             onNavigation?()
-            drag = tracking(input, from: CanvasDrag(source: input.source, origin: viewport, base: base, preview: viewport, anchor: input.anchor))
+            let initialAnchor = input.anchor.flatMap { $0.isFinite ? $0 : nil }
+            let initialWorldAnchor = initialAnchor.map { $0.applying(base.viewportToWorld) }.flatMap { $0.isFinite ? $0 : nil }
+            let started = CanvasDrag(source: input.source, origin: starting, base: base, preview: starting, anchor: initialAnchor, worldAnchor: initialWorldAnchor, recentVelocity: nil)
+            drag = tracking(input, from: started)
         default: break
         }
     }
@@ -312,14 +357,31 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             case current.origin where navigable:
                 switch input {
                 case .pan(_, _, let velocity, let time) where allowsInertia:
-                    let settled = CanvasInertia(from: current.preview, at: time, velocity: velocity, contentBounds: contentBounds, rubberBand: rubberBand)
+                    let resolvedVelocity = effectiveReleaseVelocity(release: velocity, at: time, recent: current.recentVelocity)
+                    let settled = CanvasInertia(from: current.preview, at: time, velocity: resolvedVelocity, contentBounds: contentBounds, rubberBand: rubberBand)
                     inertia = settled
-                    viewport = settled?.applied ?? current.preview.constrained(to: contentBounds)
-                case .pan, .transform: viewport = input.projected(from: current.base, anchor: current.anchor ?? input.anchor).constrained(to: contentBounds)
+                    let destination = settled?.applied ?? current.preview.constrained(to: contentBounds)
+                    viewport = snapToGrid && settled == nil ? destination.snapped(to: canvasStyle.grid.spacing) : destination
+                case .pan:
+                    let destination = current.preview.constrained(to: contentBounds)
+                    viewport = snapToGrid ? destination.snapped(to: canvasStyle.grid.spacing) : destination
+                case .transform:
+                    let projected = projectTransform(input, from: current)
+                    viewport = projected.constrained(to: contentBounds)
                 }
             default: break
             }
         default: break
+        }
+    }
+
+    private func effectiveReleaseVelocity(release: CGVector, at timestamp: TimeInterval, recent: (vector: CGVector, timestamp: TimeInterval)?) -> CGVector {
+        let validRelease = release.finiteOrZero
+        let releaseSpeed = hypot(validRelease.dx, validRelease.dy)
+        return switch (releaseSpeed > 1, recent) {
+        case (true, _): validRelease
+        case (false, let sample?) where timestamp - sample.timestamp <= 0.08: sample.vector
+        default: validRelease
         }
     }
 
@@ -332,6 +394,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         }
         drag = nil
         cancelInertia()
+        zoomFlight = nil
         wheel = nil
     }
 
@@ -369,26 +432,60 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private func handleKey(_ key: KeyPress) -> KeyPress.Result {
         switch (canNavigateWithKeyboard, key.key, shortcuts.action(for: key)) {
-        case (true, .escape, _) where drag != nil || wheel != nil || inertia != nil:
+        case (true, .escape, _) where drag != nil || wheel != nil || inertia != nil || zoomFlight != nil:
             cancelNavigation()
             return .handled
-        case (true, _, let action?) where action.isAvailable(in: navigation) && drag == nil: return navigate(to: target(for: action)) ? .handled : .ignored
-        case (true, _, _) where navigation.contains(.pan) && drag == nil && key.modifiers.isSubset(of: .numericPad):
+        case (true, _, let action?) where action.isAvailable(in: navigation) && drag == nil:
+            return triggerZoomAction(action) ? .handled : .ignored
+        case (true, .home, _) where drag == nil:
+            let homeTarget =
+                contentBounds.flatMap { viewport.fitted(to: $0, policy: fit) } ?? viewport.centering(on: .zero, scale: 1)
+            return navigate(to: homeTarget.constrained(to: contentBounds)) ? .handled : .ignored
+        case (true, _, _) where navigation.contains(.pan) && drag == nil && key.modifiers.isSubset(of: [.shift, .numericPad]):
+            let multiplier: CGFloat = key.modifiers.contains(.shift) ? 5 : 1
             let line = wheelPolicy.panPointsPerLine
             let translation: CGSize =
                 switch key.key {
-                case .leftArrow: CGSize(width: line.width, height: 0)
-                case .rightArrow: CGSize(width: -line.width, height: 0)
-                case .upArrow: CGSize(width: 0, height: line.height)
-                case .downArrow: CGSize(width: 0, height: -line.height)
+                case .leftArrow: CGSize(width: line.width * multiplier, height: 0)
+                case .rightArrow: CGSize(width: -line.width * multiplier, height: 0)
+                case .upArrow: CGSize(width: 0, height: line.height * multiplier)
+                case .downArrow: CGSize(width: 0, height: -line.height * multiplier)
                 default: .zero
                 }
-            return navigate(to: viewport.translated(by: translation).constrained(to: contentBounds)) ? .handled : .ignored
+            let destination = viewport.translated(by: translation).constrained(to: contentBounds)
+            return navigate(to: snapToGrid ? destination.snapped(to: canvasStyle.grid.spacing) : destination) ? .handled : .ignored
         default: return .ignored
         }
     }
 
-    private func target(for action: CanvasZoomAction) -> CanvasViewport { action.applying(to: viewport, content: contentBounds, fit: fit, step: canvasStyle.zoomStepFactor) }
+    private func target(for action: CanvasZoomAction, anchor: CGPoint? = nil) -> CanvasViewport {
+        action.applying(to: viewport, content: contentBounds, fit: fit, step: canvasStyle.zoomStepFactor, anchor: anchor)
+    }
+
+    @discardableResult private func triggerZoomAction(_ action: CanvasZoomAction, anchor: CGPoint? = nil) -> Bool {
+        let baseViewport = zoomFlight?.targetViewport ?? viewport
+        let destination = action.applying(to: baseViewport, content: contentBounds, fit: fit, step: canvasStyle.zoomStepFactor, anchor: anchor)
+        switch action {
+        case .zoomIn, .zoomOut, .fit where allowsAnimatedZoom && destination != viewport && destination.scale != viewport.scale:
+            let now = CACurrentMediaTime()
+            let inheritedVelocity: Double =
+                switch zoomFlight {
+                case let active?: active.spring.logVelocity(at: max(0, now - active.startedAt))
+                case nil: 0
+                }
+            let zoomAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? viewport.center
+            switch LogZoomSpring(startScale: viewport.scale, targetScale: destination.scale, anchor: zoomAnchor, initialLogVelocity: inheritedVelocity, spring: theme.motion.snappy) {
+            case let spring? where spring.settlingDuration > 0:
+                inertia = nil
+                wheel = nil
+                onNavigation?()
+                zoomFlight = CanvasZoomFlight(spring: spring, startedAt: now, targetViewport: destination, applied: viewport)
+                return true
+            default: return navigate(to: destination)
+            }
+        default: return navigate(to: destination)
+        }
+    }
 
     @discardableResult private func navigate(to target: CanvasViewport) -> Bool {
         switch target {
@@ -402,19 +499,66 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func tracking(_ input: CanvasGesture, from current: CanvasDrag) -> CanvasDrag {
-        let anchor = current.anchor ?? input.anchor
-        let preview = input.projected(from: current.base, anchor: anchor).constrained(to: contentBounds, rubberBand: rubberBand)
-        return CanvasDrag(source: current.source, origin: current.origin, base: current.base, preview: preview, anchor: anchor)
+        let anchor = current.anchor ?? input.anchor.flatMap { $0.isFinite ? $0 : nil }
+        let worldAnchor = current.worldAnchor ?? anchor.map { $0.applying(current.base.viewportToWorld) }.flatMap { $0.isFinite ? $0 : nil }
+        let updated = CanvasDrag(source: current.source, origin: current.origin, base: current.base, preview: current.preview, anchor: anchor, worldAnchor: worldAnchor, recentVelocity: current.recentVelocity)
+        let preview =
+            switch input {
+            case .pan: input.projected(from: current.base, anchor: anchor).constrained(to: contentBounds, rubberBand: rubberBand)
+            case .transform: projectTransform(input, from: updated).constrained(to: contentBounds, rubberBand: rubberBand)
+            }
+        let velocitySample: (vector: CGVector, timestamp: TimeInterval)? =
+            switch input {
+            case .pan(_, _, let velocity, let timestamp):
+                {
+                    let valid = velocity.finiteOrZero
+                    return hypot(valid.dx, valid.dy) > 1 ? (valid, timestamp) : current.recentVelocity
+                }()
+            case .transform: nil
+            }
+        return CanvasDrag(source: current.source, origin: current.origin, base: current.base, preview: preview, anchor: anchor, worldAnchor: worldAnchor, recentVelocity: velocitySample)
+    }
+
+    private func projectTransform(_ input: CanvasGesture, from current: CanvasDrag) -> CanvasViewport {
+        switch input {
+        case .transform(let scaleFactor, let rotationDelta, let liveAnchor):
+            let focalPoint = liveAnchor.flatMap { $0.isFinite ? $0 : nil } ?? current.anchor ?? current.base.center
+            let pinnedWorld = current.worldAnchor ?? focalPoint.applying(current.base.viewportToWorld)
+            let targetScale = min(max(current.base.scale * (scaleFactor > 0 ? scaleFactor : 1), current.base.scaleRange.lowerBound), current.base.scaleRange.upperBound)
+            let targetRotation = current.base.rotation + rotationDelta
+            return current.base.placing(pinnedWorld, at: focalPoint, scale: targetScale, rotation: targetRotation, followsFit: false)
+                ?? input.projected(from: current.base, anchor: focalPoint)
+        case .pan: return input.projected(from: current.base, anchor: current.anchor)
+        }
     }
 
     private func advanceInertia(at timestamp: TimeInterval) {
         switch inertia {
         case var active? where allowsInertia && active.applied == viewport:
             let elapsed = max(0, timestamp - active.startedAt)
-            active.applied = active.viewport(at: elapsed)
+            let next = active.viewport(at: elapsed)
+            active.applied = elapsed >= active.duration && snapToGrid ? next.snapped(to: canvasStyle.grid.spacing) : next
             inertia = elapsed >= active.duration ? nil : active
             viewport = active.applied
-        default: cancelInertia()
+        case .some: cancelInertia()
+        case nil: break
+        }
+    }
+
+    private func advanceZoomFlight(at timestamp: TimeInterval) {
+        switch zoomFlight {
+        case var active? where allowsAnimatedZoom && active.applied == viewport:
+            let elapsed = max(0, timestamp - active.startedAt)
+            let settled = active.spring.isSettled(at: elapsed)
+            let next =
+                settled
+                ? active.targetViewport
+                : viewport.transformed(to: active.spring.scale(at: elapsed), anchoredAt: active.spring.anchor).constrained(to: contentBounds)
+            active.applied = next
+            zoomFlight = settled ? nil : active
+            viewport = next
+        case .some: zoomFlight = nil
+        case nil: break
         }
     }
 
@@ -439,6 +583,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 default: wheel = (ownership, wheelPolicy)
                 }
                 inertia = nil
+                zoomFlight = nil
                 focused = canNavigateWithKeyboard
                 onNavigation?()
                 viewport = proposed
@@ -471,12 +616,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 extension InfiniteCanvas where Background == CanvasDotGrid {
     public init(
         viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
-        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, grid: CanvasGridPolicy? = nil, onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil,
-        @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, grid: CanvasGridPolicy? = nil, snapToGrid: Bool = false, onNavigation: (() -> Void)? = nil,
+        onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         self.init(
             viewport: viewport, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation, wheelPolicy: wheelPolicy,
-            onNavigation: onNavigation, onSelection: onSelection, background: { CanvasDotGrid(viewport: $0, policy: grid) }, content: content)
+            snapToGrid: snapToGrid, onNavigation: onNavigation, onSelection: onSelection, background: { CanvasDotGrid(viewport: $0, policy: grid) }, content: content)
     }
 }
 
@@ -516,7 +661,7 @@ public struct CanvasDotGrid: View {
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     private let viewport: CanvasViewport
     private let requestedPolicy: CanvasGridPolicy?
 
@@ -530,47 +675,179 @@ public struct CanvasDotGrid: View {
     public var body: some View {
         let activePolicy = policy
         let pixels = viewport.showsPixelGrid
-        let step = pixels ? max(CanvasGridPolicy.minimumAllowedSpacing, viewport.scale) : resolvedStep(for: activePolicy)
         let pattern: FieldEffect.GridPattern = pixels ? .grid : activePolicy.pattern
-        let radius = min(activePolicy.diameter, step) / 2
-        let color = activePolicy.color ?? theme.colors.border.color(for: colorScheme, contrast: contrast).swiftUIColor
+        let worldStep = pixels ? CGFloat(1) : resolvedWorldStep(for: activePolicy)
+        let screenStep = worldStep * viewport.scale
+        let radius = min(activePolicy.diameter, screenStep) / 2
+        let baseColor = activePolicy.color ?? theme.colors.border.color(for: colorScheme, contrast: contrast).swiftUIColor
+        let tint = baseColor.opacity(activePolicy.opacity)
 
-        GeometryReader { proxy in
-            let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
-            let inverseRotation = CGAffineTransform(rotationAngle: -viewport.rotation.radians)
-            let unrotated = CGRect(origin: .zero, size: proxy.size).applying(inverseRotation).size
-            let repeatSize: CGSize =
-                switch pattern {
-                case .grid, .dots: CGSize(width: step, height: step)
-                case .checker: CGSize(width: 2 * step, height: 2 * step)
-                case .brick: CGSize(width: step, height: 2 * step)
-                case .hexagon: CGSize(width: 3 * step, height: sqrt(3) * step)
-                case .triangle: CGSize(width: step, height: sqrt(3) * step)
+        SwiftUI.Canvas(opaque: false, rendersAsynchronously: false) { graphics, size in
+            let validViewport = size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 && worldStep.isFinite && worldStep > 0 && screenStep.isFinite && screenStep > 0
+            switch validViewport {
+            case false: ()
+            case true:
+                let drawBounds = CGRect(origin: .zero, size: size)
+                let visibleWorld = viewport.visibleWorldBounds(in: drawBounds, margin: max(screenStep * 2, 16))
+                switch visibleWorld.isNull {
+                case true: ()
+                case false:
+                    Self.drawPattern(
+                        pattern, in: graphics, visibleWorld: visibleWorld, worldStep: worldStep, transform: viewport.worldToViewport, radius: radius, strokeWidth: activePolicy.strokeWidth,
+                        tint: tint)
                 }
-            let original = viewport.offset
-            let anchor = CGPoint(x: original.x - center.x, y: original.y - center.y).applying(inverseRotation)
-            let offset = pattern == .grid ? 0 : step / 2
-            let phaseX = (anchor.x - offset).truncatingRemainder(dividingBy: repeatSize.width)
-            let phaseY = (anchor.y + offset).truncatingRemainder(dividingBy: repeatSize.height)
-            let width = unrotated.width + 2 * repeatSize.width
-            let height = unrotated.height + 2 * repeatSize.height
-            let side = min(width, height)
-            Color.clear.frame(width: width, height: height).surfaceEffect(
-                FieldEffect.patternGrid(
-                    pattern: pattern, spacing: step / side, strokeWidth: activePolicy.strokeWidth / side, dotRadius: radius / side, color: color, opacity: activePolicy.opacity, cellColor: nil,
-                    alternateColor: nil)
-            ).offset(x: phaseX, y: phaseY).rotationEffect(viewport.rotation).position(center)
+            }
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private func resolvedStep(for activePolicy: CanvasGridPolicy) -> CGFloat {
+    private func resolvedWorldStep(for activePolicy: CanvasGridPolicy) -> CGFloat {
         let base = activePolicy.spacing * viewport.scale
         switch base {
         case _ where base.isFinite && base > 0:
             let power = max(0, ceil(log2(activePolicy.minimumSpacing) - log2(base)))
-            let step = base * exp2(power)
-            return step.isFinite ? step : activePolicy.minimumSpacing
-        default: return activePolicy.minimumSpacing
+            let step = activePolicy.spacing * exp2(power)
+            return step.isFinite && step > 0 ? step : activePolicy.spacing
+        default: return activePolicy.spacing
+        }
+    }
+
+    private static func drawPattern(
+        _ pattern: FieldEffect.GridPattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, transform: CGAffineTransform, radius: CGFloat, strokeWidth: CGFloat, tint: Color
+    ) {
+        let maxIndexSpan = 512
+        let rawCols = Int(ceil(visibleWorld.width / worldStep)) + 2
+        let rawRows = Int(ceil(visibleWorld.height / worldStep)) + 2
+        let strideStep = max(1, max(rawCols, rawRows) / maxIndexSpan)
+        let effectiveStep = worldStep * CGFloat(strideStep)
+        let startX = Int(floor(visibleWorld.minX / effectiveStep))
+        let endX = Int(ceil(visibleWorld.maxX / effectiveStep))
+        let startY = Int(floor(visibleWorld.minY / effectiveStep))
+        let endY = Int(ceil(visibleWorld.maxY / effectiveStep))
+
+        switch (startX <= endX && startY <= endY, pattern) {
+        case (false, _): ()
+        case (true, .dots):
+            let diameter = max(0.5, radius * 2)
+            let path = Path { path in
+                (startY...endY).forEach { iy in
+                    let wy = CGFloat(iy) * effectiveStep
+                    (startX...endX).forEach { ix in
+                        let projected = CGPoint(x: CGFloat(ix) * effectiveStep, y: wy).applying(transform)
+                        path.addEllipse(in: CGRect(x: projected.x - radius, y: projected.y - radius, width: diameter, height: diameter))
+                    }
+                }
+            }
+            graphics.fill(path, with: .color(tint))
+        case (true, .grid):
+            let minY = CGFloat(startY) * effectiveStep
+            let maxY = CGFloat(endY) * effectiveStep
+            let minX = CGFloat(startX) * effectiveStep
+            let maxX = CGFloat(endX) * effectiveStep
+            let path = Path { path in
+                (startX...endX).forEach { ix in
+                    let wx = CGFloat(ix) * effectiveStep
+                    path.move(to: CGPoint(x: wx, y: minY).applying(transform))
+                    path.addLine(to: CGPoint(x: wx, y: maxY).applying(transform))
+                }
+                (startY...endY).forEach { iy in
+                    let wy = CGFloat(iy) * effectiveStep
+                    path.move(to: CGPoint(x: minX, y: wy).applying(transform))
+                    path.addLine(to: CGPoint(x: maxX, y: wy).applying(transform))
+                }
+            }
+            graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, strokeWidth))
+        case (true, .checker):
+            let path = Path { path in
+                (startY..<endY).forEach { iy in
+                    let wy = CGFloat(iy) * effectiveStep
+                    (startX..<endX).forEach { ix in
+                        switch (ix + iy).isMultiple(of: 2) {
+                        case true:
+                            let wx = CGFloat(ix) * effectiveStep
+                            let corners = [
+                                CGPoint(x: wx, y: wy), CGPoint(x: wx + effectiveStep, y: wy), CGPoint(x: wx + effectiveStep, y: wy + effectiveStep), CGPoint(x: wx, y: wy + effectiveStep)
+                            ].map { $0.applying(transform) }
+                            path.addLines(corners)
+                            path.closeSubpath()
+                        case false: ()
+                        }
+                    }
+                }
+            }
+            graphics.fill(path, with: .color(tint))
+        case (true, .brick):
+            let minX = CGFloat(startX) * effectiveStep
+            let maxX = CGFloat(endX) * effectiveStep
+            let path = Path { path in
+                (startY...endY).forEach { iy in
+                    let wy = CGFloat(iy) * effectiveStep
+                    path.move(to: CGPoint(x: minX, y: wy).applying(transform))
+                    path.addLine(to: CGPoint(x: maxX, y: wy).applying(transform))
+                    let stagger: CGFloat = iy.isMultiple(of: 2) ? 0 : effectiveStep * 0.5
+                    (startX...endX).forEach { ix in
+                        let wx = CGFloat(ix) * effectiveStep + stagger
+                        path.move(to: CGPoint(x: wx, y: wy).applying(transform))
+                        path.addLine(to: CGPoint(x: wx, y: wy + effectiveStep).applying(transform))
+                    }
+                }
+            }
+            graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, strokeWidth))
+        case (true, .hexagon):
+            let hexH = sqrt(3.0) * effectiveStep
+            let hexW = 1.5 * effectiveStep
+            let cStart = Int(floor(visibleWorld.minX / hexW)) - 1
+            let cEnd = Int(ceil(visibleWorld.maxX / hexW)) + 1
+            let rStart = Int(floor(visibleWorld.minY / hexH)) - 1
+            let rEnd = Int(ceil(visibleWorld.maxY / hexH)) + 1
+            let offsets: [CGPoint] = (0..<6).map { index in
+                let angle = CGFloat(index) * .pi / 3
+                return CGPoint(x: cos(angle) * effectiveStep, y: sin(angle) * effectiveStep)
+            }
+            let path = Path { path in
+                switch cStart <= cEnd && rStart <= rEnd {
+                case false: ()
+                case true:
+                    (rStart...rEnd).forEach { row in
+                        (cStart...cEnd).forEach { col in
+                            let cx = CGFloat(col) * hexW
+                            let cy = CGFloat(row) * hexH + (col.isMultiple(of: 2) ? 0 : hexH * 0.5)
+                            let vertices = offsets.map { CGPoint(x: cx + $0.x, y: cy + $0.y).applying(transform) }
+                            path.addLines(vertices)
+                            path.closeSubpath()
+                        }
+                    }
+                }
+            }
+            graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, strokeWidth))
+        case (true, .triangle):
+            let triH = sqrt(3.0) * 0.5 * effectiveStep
+            let rStart = Int(floor(visibleWorld.minY / triH)) - 1
+            let rEnd = Int(ceil(visibleWorld.maxY / triH)) + 1
+            let cStart = Int(floor(visibleWorld.minX / effectiveStep)) - 1
+            let cEnd = Int(ceil(visibleWorld.maxX / effectiveStep)) + 1
+            let path = Path { path in
+                switch cStart <= cEnd && rStart <= rEnd {
+                case false: ()
+                case true:
+                    (rStart...rEnd).forEach { row in
+                        let y0 = CGFloat(row) * triH
+                        let y1 = y0 + triH
+                        let shift: CGFloat = row.isMultiple(of: 2) ? 0 : effectiveStep * 0.5
+                        let minX = CGFloat(cStart) * effectiveStep + shift
+                        let maxX = CGFloat(cEnd) * effectiveStep + shift
+                        path.move(to: CGPoint(x: minX, y: y0).applying(transform))
+                        path.addLine(to: CGPoint(x: maxX, y: y0).applying(transform))
+                        (cStart...cEnd).forEach { col in
+                            let x0 = CGFloat(col) * effectiveStep + shift
+                            path.move(to: CGPoint(x: x0, y: y0).applying(transform))
+                            path.addLine(to: CGPoint(x: x0 + effectiveStep * 0.5, y: y1).applying(transform))
+                            path.move(to: CGPoint(x: x0, y: y0).applying(transform))
+                            path.addLine(to: CGPoint(x: x0 - effectiveStep * 0.5, y: y1).applying(transform))
+                        }
+                    }
+                }
+            }
+            graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, strokeWidth))
         }
     }
 }

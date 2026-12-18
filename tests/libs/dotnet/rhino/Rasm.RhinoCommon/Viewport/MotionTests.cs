@@ -15,20 +15,26 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     [Fact]
     public void AnOrbitPastHalfATurnTakesTheShortArcWithoutCuttingThroughItsTarget()
-        => ModelGrid.Point.Select(Gen.Int[181, 350], Gen.Int[1, 99]).Sample(static (target, degrees, percent) => {
+        => ModelGrid.Frame.Select(ModelGrid.Size, Gen.Int[181, 350], Gen.Int[1, 99]).Sample(static (frame, radius, degrees, percent) => {
+            Point3d target = frame.Origin;
             double angle = RhinoMath.ToRadians(degrees);
             double share = percent / 100d;
             double arc = (angle - Math.Tau) * share;
-            Vector3d away = new(Math.Sin(angle), 0, Math.Cos(angle));
-            CameraPose start = new(new Plane(target + 10d * Vector3d.ZAxis, Vector3d.XAxis, Vector3d.YAxis),
-                target, new CameraLens.Perspective(Math.PI / 4d));
-            CameraPose end = start with { Frame = new Plane(target + 10d * away, Vector3d.CrossProduct(Vector3d.YAxis, away), Vector3d.YAxis) };
+            Vector3d away = DirectionAt(angle);
+            CameraPose start = new(frame with { Origin = target + radius * frame.ZAxis }, target, new CameraLens.Perspective(Math.PI / 4d));
+            CameraPose end = start with { Frame = new Plane(target + radius * away, Vector3d.CrossProduct(frame.YAxis, away), frame.YAxis) };
 
             CameraPose at = start.Toward(end)(share).ThrowIfFail();
 
-            Point3d expected = target + new Vector3d(10d * Math.Sin(arc), 0d, 10d * Math.Cos(arc));
-            RhinoHost.PointsClose(expected, at.Frame.Origin, s_close.Absolute);
+            RhinoHost.PointsClose(target, at.Target, s_close.Absolute);
+            RhinoHost.PointsClose(target + radius * DirectionAt(arc), at.Frame.Origin, s_close.Absolute);
             Assert.InRange(Vector3d.VectorAngle(at.Frame.ZAxis, at.Frame.Origin - target), 0d, s_close.Angle);
+            Assert.InRange(Vector3d.VectorAngle(frame.YAxis, at.Frame.YAxis), 0d, s_close.Angle);
+
+            Vector3d DirectionAt(double radians) {
+                (double sin, double cos) = double.SinCos(radians);
+                return sin * frame.XAxis + cos * frame.ZAxis;
+            }
         });
 
     [Fact]

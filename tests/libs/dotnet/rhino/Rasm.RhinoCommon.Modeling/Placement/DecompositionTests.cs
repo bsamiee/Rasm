@@ -62,19 +62,27 @@ public sealed class DecompositionTests {
         });
 
     [Fact]
-    public void InterpolatingReflectionsPreservesDistancesAndInterpolatesTranslation()
-        => ModelGrid.Mirror.Select(ModelGrid.Mirror, ModelGrid.Point, ModelGrid.Fraction).Sample(static (start, end, point, fraction) => {
+    public void InterpolatingReflectionsTurnsTheMirrorNormalAndBlendsTranslation()
+        => ModelGrid.Frame.Select(ModelGrid.Point, Gen.Int[1, 89], ModelGrid.Fraction).Sample(static (frame, endPoint, degrees, fraction) => {
+            double angle = RhinoMath.ToRadians(degrees);
+            Vector3d endNormal = NormalAt(angle);
+            Transform start = Transform.Mirror(frame.Origin, frame.ZAxis);
+            Transform end = Transform.Mirror(endPoint, endNormal);
             Decomposition from = Decomposition.Of(start, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition to = Decomposition.Of(end, RhinoMath.ZeroTolerance).ThrowIfFail();
             Transform between = from.Toward(to).Bind(at => at(fraction)).ThrowIfFail();
-            Point3d origin = Point3d.Origin;
-            Point3d startOrigin = start * origin;
-            Point3d endOrigin = end * origin;
-            Point3d movedOrigin = between * origin;
 
-            RhinoHost.PointsClose(startOrigin + fraction * (endOrigin - startOrigin), movedOrigin, RhinoMath.SqrtEpsilon);
-            Assert.Equal(point.DistanceTo(origin), (between * point).DistanceTo(movedOrigin), RhinoMath.SqrtEpsilon);
-            Assert.Equal(-1d, between.Determinant, RhinoMath.SqrtEpsilon);
+            Point3d origin = Point3d.Origin;
+            Vector3d shift = (1d - fraction) * 2d * ((frame.Origin - origin) * frame.ZAxis) * frame.ZAxis
+                + fraction * 2d * ((endPoint - origin) * endNormal) * endNormal;
+            Vector3d normal = NormalAt(fraction * angle);
+            Assert.All<Point3d>([origin, new(Vector3d.XAxis), new(Vector3d.YAxis), new(Vector3d.ZAxis)], point =>
+                RhinoHost.PointsClose(point - 2d * ((point - origin) * normal) * normal + shift, between * point, RhinoMath.SqrtEpsilon));
+
+            Vector3d NormalAt(double radians) {
+                (double sin, double cos) = double.SinCos(radians);
+                return cos * frame.ZAxis + sin * frame.XAxis;
+            }
         });
 
     [Fact]

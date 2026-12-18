@@ -32,10 +32,10 @@ internal static class ArchParts {
             Readout = grip.Readout.Map(readout => {
                 Scalar size = grip.In(WidgetStyleState.Pressed).Max(grip.In(WidgetStyleState.Faulted)).Choose(20d, 17.5d);
                 return new Readout(readout.Runs.Map(run => run is ReadoutRun.Value or ReadoutRun.Field
-                    ? run with { Size = Some(size), Weight = run.Weight | Some(Font.FontWeight.Medium) }
+                    ? run with { Size = Some(size), Weight = run.Weight | Some(Font.FontWeight.Normal) }
                     : run));
             }),
-        }) with { Appearance = new HandlePaint.Paint(GuideDrawing.Ink) { Feedback = (GuideDrawing.Active, GuideDrawing.Fault) } })
+        }) with { Appearance = new HandlePaint.Paint(GuideDrawing.Active) { Feedback = (GuideDrawing.Active, GuideDrawing.Fault) } })
             .Map(handle => ArchGuides.Incremented(state, handle)));
 
     private static Handle<ArchState, T> RingPart<T>(Property<ArchState, T> value, Func<Bound<T>, Arch, RingSection, WidgetState<ArchState>, Seq<Handle>> placed) where T : notnull
@@ -63,14 +63,14 @@ internal static class ArchParts {
         return widget.Hovered.Bind(key => key is Key.Path { Segments: [.., Key.Ordinal { Index: <= int.MaxValue and var index }] }
             && HoveredStone(widget.Hovered).IsNone ? widget.Value.Arch.Ring.Bind(ring => Bed(key, (int)index, ring.Count)) : None);
 
-        Option<int> Bed(Key key, int selected, int count) {
-            if (key.Within(widget.Of(ArchGuides.Foot).Key))
-                return Some(selected == 0 ? 0 : count);
-            if (key.Within(widget.Of(ArchGuides.KeyWidth).Key))
-                return selected > 0 && selected < count ? Some(selected) : None;
-            if (!key.Within(widget.Of(ArchGuides.Count).Key) || count <= 1)
-                return None;
+        Option<int> Bed(Key key, int selected, int count) => key switch {
+            _ when key.Within(widget.Of(ArchGuides.Foot).Key) => Some(selected == 0 ? 0 : count),
+            _ when key.Within(widget.Of(ArchGuides.KeyWidth).Key) => selected > 0 && selected < count ? Some(selected) : None,
+            _ when count > 1 && key.Within(widget.Of(ArchGuides.Count).Key) => Moved(selected, count),
+            _ => None,
+        };
 
+        Option<int> Moved(int selected, int count) {
             int prior = widget.Holds(ArchGuides.Count) ? widget.Value.Placed.Ring.Map(static ring => ring.Count).IfNone(count) : count;
             int carried = selected <= prior / 2 ? selected : count - (prior - selected);
             return Some(int.Clamp(carried, 1, count - 1));
@@ -116,9 +116,14 @@ internal static class ArchParts {
         Handle crown = Handles.Along(rise, ray, factor).Gripped(grip => grip with {
             Rank = 0,
             Style = s_primary.Combine(grip.Style) with { PickboxRadius = 12d },
-            Click = state.Value.Draft.IsNone ? Some(ArchMenu.Toggle(state)) : None,
+            Click = state.Value.Draft.IsNone && state.Value.Primary.ForAll(primary => primary.Owner == state.Value.Owner) ? Some(ArchMenu.Toggle(state)) : None,
             Scroll = state.Value.Type.Lobes.IsSome ? Some<Bound>(state.Of(ArchGuides.Lobes)) : Some<Bound>(state.Of(ArchGuides.Type)),
-            Tooltip = state.Value.Draft.IsSome ? None : Some(state.Value.Type.Lobes.IsSome ? "Click for profiles · Scroll for lobes" : "Click for profiles · Scroll to change type"),
+            Tooltip = state.Value.Draft.IsSome ? None : Some((state.Value.Primary.ForAll(primary => primary.Owner == state.Value.Owner), state.Value.Type.Lobes.IsSome) switch {
+                (true, true) => "Click for profiles · Scroll for lobes",
+                (true, false) => "Click for profiles · Scroll to change type",
+                (false, true) => "Scroll for lobes",
+                (false, false) => "Scroll to change type",
+            }),
         });
         return Construction.Across(state, rise, crown);
     }) with {
@@ -135,7 +140,7 @@ internal static class ArchParts {
 
     private static Handle Footed(Arch arch, WidgetState<ArchState> state, double still, double side) {
         (Property<ArchState, double> span, Property<ArchState, double> heading, Plane plan, Ray3d wallRay, double share) = ArchGuides.FootPlace(state.Value, still, side);
-        Handle placed = arch.Wall.IsSome || arch.Row.Rail.IsSome
+        Handle placed = arch.Wall.IsSome || arch.Row.Rail.IsSome || state.Value.Draft.Exists(static draft => draft.AlongFace)
             ? Handles.Along(state.Of(span), wallRay, share)
             : Handles.Reach(state.Of(span), state.Of(heading), plan, share);
         return placed.Gripped(grip => grip with {
@@ -382,7 +387,6 @@ internal static class ArchParts {
         return handle with {
             Beside = [lift, axes],
             Follows = middle ? section.Ring.Keystone ? "Click to remove the keystone" : "Click to set a keystone" : name + "\n" + hint,
-            Graduations = Graduation.Linear(state.Units),
         };
     }
 
@@ -500,7 +504,7 @@ internal static class ArchParts {
             None: () => Seq(Linework([Outline(bay.Contour)], contour)));
     }).Strict());
 
-    private static Widget Pressure(WidgetState<ArchState> state) {
+    private static Widget Pressure(WidgetState<ArchState> state, bool inspect = false) {
         ArchState current = state.Value;
         bool comparing = state.Held && (state.Holds(ArchGuides.Ring) || state.Holds(ArchGuides.Foot));
         bool approaching = !state.Held && current.Arch.Ring.IsSome && (HoveredStone(state.Hovered).IsSome
@@ -511,9 +515,10 @@ internal static class ArchParts {
             (_, _, true) => [current],
             _ => [],
         };
-        bool diagram = !state.Held && current.Relatives.IsNone && current.Thrust
+        bool diagram = !state.Held && current.Relatives.IsNone && targets.Exists(target => target.Owner == current.Owner && target.Thrust)
             && current.Primary.ForAll(primary => primary.Owner == current.Owner);
-        return Monoid.combine(targets.Map(target => ThrustDrawing.Draw(target, state, diagram, comparing)));
+        return Monoid.combine(targets.Map(target => ThrustDrawing.Draw(target, state, diagram, comparing, inspect)))
+            + (inspect && !diagram ? ArchDetail.Inspect(state) : Widget.Empty);
     }
 
     private static readonly WidgetStyleSheet s_figures = new(HashMap(
@@ -525,28 +530,28 @@ internal static class ArchParts {
         }),
         ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Active), Stroke = Some<WidgetPaint>(GuideDrawing.Active) })));
 
-    private static WidgetDefinition<ArchState> Over(params Seq<Handle<ArchState>> handles) {
-        WidgetDefinition<ArchState> parts = new(handles) { Clock = TimeProvider.System };
+    private static WidgetDefinition<ArchState> Over(Seq<Handle<ArchState>> handles, bool proposed = false) {
+        WidgetDefinition<ArchState> parts = new(handles);
         return parts with { Of = state => {
             Widget outline = state.Value.Draft.Map(held => Drafted(state.Value.Arch, held)).IfNone(() => state.Held
                 ? Contour(state.Value.Placed, s_old) + Monoid.combine(state.Targets.Map(static held => Preview(held.Arch)))
-                : Widget.Empty);
-            Widget menu = !state.Held && state.Value.Draft.IsNone && state.Document.Views.ActiveView is { } view
-                ? ArchMenu.At(state, view.ActiveViewport) : Widget.Empty;
+                : proposed ? Preview(state.Value.Arch) : Widget.Empty);
+            Widget menu = !state.Held && state.Value.Draft.IsNone
+                ? ArchDetail.InViewport(state, viewport => ArchMenu.At(state, viewport), Widget.Empty, state.Value.MenuViewport) : Widget.Empty;
             return state.Value.Relatives.IsSome && !state.Held && !menu.Parts.IsEmpty
-                ? menu + (state.Value.Thrust ? Pressure(state) : Widget.Empty)
-                : outline + parts.Of(state).Styled(s_figures) + menu + Pressure(state)
-                    + (state.Value.Draft.IsNone ? Monoid.combine(state.Targets.Map(Standing.PreparePlaces)) : Widget.Empty)
-                    + (state.Inspecting || state.Held || state.Hovered.IsSome ? ArchDetail.Inspect(state) : Widget.Empty);
+                ? (proposed ? outline : Widget.Empty) + menu + (state.Value.Thrust ? Pressure(state) : Widget.Empty)
+                : outline + parts.Of(state).Styled(s_figures) + menu + Pressure(state, state.Inspecting || state.Held || state.Hovered.IsSome)
+                    + (state.Value is { Draft.IsNone: true, Touched: true } ? Standing.PreparePlaces(state.Value) : Widget.Empty);
         } };
     }
 
     public static WidgetDefinition<ArchState> Definition { get; } = Over(All) with {
-        Commands = ArchMenu.Keys,
         TracksViewport = true,
         Echo = Some<(TimingCurve, Func<ArchState, ArchState, Widget>)>((ArchMotion.Leaving, ArchMotion.Echo)),
         Transforming = Some(ArchMotion.Transforming),
     };
 
-    public static WidgetDefinition<ArchState> Prompted { get; } = Over(s_crown, s_springings) with { TracksViewport = true };
+    public static WidgetDefinition<ArchState> Prompted { get; } = Over([s_crown, s_springings]) with { TracksViewport = true };
+
+    public static WidgetDefinition<ArchState> Review { get; } = Over(All, proposed: true) with { TracksViewport = true };
 }

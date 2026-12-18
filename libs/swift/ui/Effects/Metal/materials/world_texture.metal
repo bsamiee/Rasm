@@ -5,6 +5,8 @@
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto leading_shares(const float3 weight) -> float3 {
@@ -23,7 +25,7 @@ static inline auto hex_tiled(const Tap sample, const Surface_location at, const 
     const float2 uv = at.point.xy;
     const float2 triangle = float2(uv.x - uv.y * (1.0F / material_sqrt_three), uv.y * (2.0F / material_sqrt_three));
     const float2 base = metal::floor(triangle);
-    const float2 phase = metal::fract(triangle);
+    const float2 phase = triangle - base;
     const bool upper = phase.x + phase.y > 1.0F;
     const float3 weights = upper ? float3(phase.x + phase.y - 1.0F, 1.0F - phase.y, 1.0F - phase.x) : float3(1.0F - phase.x - phase.y, phase.x, phase.y);
     const float3 shaped = leading_shares(weights * weights);
@@ -57,12 +59,13 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
         const uint2 limit = uint2(positions.get_width(), positions.get_height()) - 1U;
         const auto neighbor = [&](const uint2 offset) {
             const uint2 ahead = metal::min(limit, pixel + offset);
-            const uint2 back = pixel - metal::min(pixel, offset);
+            const auto fallback = [&] {
+                const uint2 back = pixel - metal::min(pixel, offset);
+                const float4 prior = positions.read(back);
+                return prior.w > 0.0F && ids.read(back).x == object ? position.xyz - prior.xyz : float3(0.0F);
+            };
             const float4 next = positions.read(ahead);
-            const float4 prior = positions.read(back);
-            return metal::any(ahead != pixel) && next.w > 0.0F && ids.read(ahead).x == object ? next.xyz - position.xyz
-                   : prior.w > 0.0F && ids.read(back).x == object                             ? position.xyz - prior.xyz
-                                                                                              : float3(0.0F);
+            return metal::any(ahead != pixel) && next.w > 0.0F && ids.read(ahead).x == object ? next.xyz - position.xyz : fallback();
         };
         const float3 dx = neighbor(uint2(1, 0)) / record.tile;
         const float3 dy = neighbor(uint2(0, 1)) / record.tile;

@@ -71,11 +71,17 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     public DocumentEvent<TArgs> Documented(Func<TArgs, Option<uint>> document) => new(Label, Subscribe, document);
 
-    public Source<TArgs> Feed
-        => new(SourceT.liftIO<IO, Channel<TArgs>>(Scopes.Attached(
-                Scopes.Acquired(IO.lift(static () => Channel.CreateUnbounded<TArgs>()), static channel => IO.lift(() => ignore(channel.Writer.TryComplete())))
-                    .Bind(channel => Subscribe(args => ignore(channel.Writer.TryWrite(args))).Map(_ => channel))))
-            .Bind(static channel => SourceT.lift<IO, TArgs>(channel)));
+    public IO<Source<TArgs>> OpenFeed() => OpenFeedFrom(static () => Channel.CreateUnbounded<TArgs>());
+
+    public IO<Source<TArgs>> OpenFeed(BoundedChannelOptions options) => OpenFeedFrom(() => Channel.CreateBounded<TArgs>(options));
+
+    public Source<TArgs> Feed => new(SourceT.liftIO<IO, Source<TArgs>>(OpenFeed()).Bind(static source => source.runSource));
+
+    public Source<TArgs> FeedOf(BoundedChannelOptions options) => new(SourceT.liftIO<IO, Source<TArgs>>(OpenFeed(options)).Bind(static source => source.runSource));
+
+    private IO<Source<TArgs>> OpenFeedFrom(Func<Channel<TArgs>> create)
+        => Scopes.Attached(Scopes.Acquired(IO.lift(create), static channel => IO.lift(() => ignore(channel.Writer.TryComplete())))
+            .Bind(channel => Subscribe(args => ignore(channel.Writer.TryWrite(args))).Map(_ => Source.lift(channel))));
 }
 
 public record DocumentEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subscribe, Func<TArgs, Option<uint>> Document)
@@ -105,13 +111,10 @@ public sealed record NamedCallback(string Name) {
 
     private const string HandledEntry = "handled";
 
-    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_namedCallbacks")]
-    private static extern ref Dictionary<string, EventHandler<NamedParametersEventArgs>> Registry([UnsafeAccessorType("Rhino.Runtime.HostUtils, RhinoCommon")] object? owner);
-
     public IO<Unit> Register(Func<NamedParametersEventArgs, IO<Unit>> react)
         => Scopes.Acquired(IO.lift(() =>
                 from valid in Fault.Unless(!string.IsNullOrEmpty(Name) && !Name.Contains('\0', StringComparison.Ordinal), RhinoReason.Unqualified, Name)
-                from free in Fault.Unless(!Registry(owner: null).ContainsKey(Name), RhinoReason.Taken, Name)
+                from free in Fault.Unless(Native.NamedCallbacks(owner: null)?.ContainsKey(Name) is not true, RhinoReason.Taken, Name)
                 let handler = new EventHandler<NamedParametersEventArgs>((_, args) => ignore(Session.Run(
                     (IO.lift(() => react(args)).Flatten() >> IO.lift(() => args.Set(HandledEntry, value: true))).OnMainThread, Name)))
                 from registered in Try.lift(() => HostUtils.RegisterNamedCallback(Name, handler)).Run().MapFail(error => Remove(handler).Return(error))
@@ -119,7 +122,7 @@ public sealed record NamedCallback(string Name) {
             handler => IO.lift(() => Remove(handler)).OnMainThread).Map(unit);
 
     private Unit Remove(EventHandler<NamedParametersEventArgs> handler)
-        => ReferenceEquals(Registry(owner: null).GetValueOrDefault(Name), handler) ? fun(() => HostUtils.RemoveNamedCallback(Name))() : unit;
+        => ReferenceEquals(Native.NamedCallbacks(owner: null)?.GetValueOrDefault(Name), handler) ? fun(() => HostUtils.RemoveNamedCallback(Name))() : unit;
 
     public static Option<Unit> Handled(NamedParametersEventArgs args) => Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);
 

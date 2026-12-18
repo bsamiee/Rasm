@@ -72,17 +72,10 @@ internal static partial class RhinoProcess {
 
     private static async partial Task<int> RunAsync(string[] args, string launchDirectory) {
         using CancellationTokenSource cancellation = new();
-        Lock gate = new();
-        Task? forwarding = null;
-        bool active = true;
-        ConsoleCancelEventHandler interrupt = (_, signal) => {
-            lock (gate) {
-                if (!active)
-                    return;
-                signal.Cancel = true;
-                forwarding ??= cancellation.CancelAsync();
-            }
-        };
+        TaskCompletionSource<bool> interrupted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ConsoleCancelEventHandler interrupt = (_, signal) =>
+            signal.Cancel |= interrupted.TrySetResult(true) || interrupted.Task.GetAwaiter().GetResult();
+        Task forwarding = ForwardedAsync();
         Console.CancelKeyPress += interrupt;
         try {
             return await BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, BenchHost.Rhino, launchDirectory,
@@ -93,13 +86,15 @@ internal static partial class RhinoProcess {
                 cancellationToken: cancellation.Token).ConfigureAwait(false);
         } finally {
             Console.CancelKeyPress -= interrupt;
-            lock (gate) active = false;
-            if (forwarding is not null) {
-                try {
-                    await forwarding.ConfigureAwait(false);
-                } catch (AggregateException error) {
-                    Console.Error.WriteLine(error);
-                }
+            _ = interrupted.TrySetResult(false);
+            await forwarding.ConfigureAwait(false);
+        }
+
+        async Task ForwardedAsync() {
+            try {
+                await (await interrupted.Task.ConfigureAwait(false) ? cancellation.CancelAsync() : Task.CompletedTask).ConfigureAwait(false);
+            } catch (AggregateException error) {
+                Console.Error.WriteLine(error);
             }
         }
     }

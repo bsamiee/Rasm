@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using System.Xml.Linq;
@@ -44,7 +45,7 @@ internal static class ToolbarElements {
         => Uuid.NewNameBased(ButtonId(toolbar, name, occurrence), "link");
 
     internal static bool Reachable(ToolbarDefinition toolbar, HostPlatforms scope)
-        => (scope == HostPlatforms.All ? Hosts : Seq(scope)).Exists(platform =>
+        => Hosted(scope).Exists(platform =>
             toolbar.Groups.Flatten().Exists(item => Route(item, platform).IsSome));
 
     private static Option<Clicks> Route(CommandItem<Macro> item, HostPlatforms platform)
@@ -100,44 +101,37 @@ internal static class ToolbarElements {
         public static Placement Spacer(Guid toolbar, int group) => new(group, -1, RuiFile.ItemId(toolbar, "separator", group), None);
     }
 
-    public static Fin<RuiElement> Toolbar(RuiDocument document, Guid id, Guid owner, ToolbarDefinition toolbar, HostPlatforms scope) {
-        Seq<HostPlatforms> hosts = scope == HostPlatforms.All ? Hosts : Seq(scope);
-        var slots = Slots(toolbar).Strict();
-        var layout =
-            from platform in hosts.AsEnumerable()
-            from cluster in slots
-                .Choose(slot => Route(slot.Item, platform).Map(clicks => new Placement(slot.Group, slot.Index, ButtonId(id, slot.Name, slot.Occurrence),
-                    Some((slot.Item, clicks, FlyoutId(owner, slot.Name, slot.Occurrence)))))
-                .GroupBy(static slot => slot.Group)
-                .OrderBy(static group => group.Key)
-                .Index()
-            from button in cluster.Index is 0 ? cluster.Item.AsEnumerable() : cluster.Item.Prepend(Placement.Spacer(id, cluster.Item.Key))
-            select (Platform: platform, Cell: button);
-
-        return toSeq(layout.GroupBy(static row => (row.Cell.Group, row.Cell.Index, Route: row.Cell.Activation.Map(static held => held.Route)))
-                .OrderBy(static group => group.Key.Group).ThenBy(static group => group.Key.Index))
-            .Traverse(group => {
-                var first = group.First();
-                bool shared = group.Count() == hosts.Count;
-                HostPlatforms platform = shared ? scope : first.Platform;
-                return first.Cell.Activation
-                    .Map(held => Button(document, shared || scope != HostPlatforms.All ? first.Cell.Id : Uuid.NewNameBased(first.Cell.Id, platform.Key),
-                        held.Item, held.Route, held.Flyout, platform))
-                    .IfNone(() => new RuiElement(new XElement("tool_bar_item",
-                        new XAttribute("guid", first.Cell.Id), new XAttribute("button_style", "spacer"), Platforms(platform)), [], []));
-            }).As()
-            .Map(buttons => {
-                Option<IconResource> art = toolbar.Presentation.Icon || document.DefaultIcon;
-                return new RuiElement(new XElement("tool_bar",
+    public static Fin<RuiElement> Toolbar(RuiDocument document, Guid id, Guid owner, ToolbarDefinition toolbar, HostPlatforms scope)
+        => toSeq(
+                from platform in Hosted(scope).AsEnumerable()
+                from cell in Cells(id, owner, Slots(toolbar), platform)
+                group (Platform: platform, Cell: cell) by (cell.Group, cell.Index, Route: cell.Activation.Map(static held => held.Route)) into placed
+                orderby placed.Key.Group, placed.Key.Index
+                select (placed.First().Cell, Platform: placed.Count() == Hosted(scope).Count ? scope : placed.First().Platform))
+            .Traverse(row => row.Cell.Activation.Match<Fin<RuiElement>>(
+                Some: held => Button(document, row.Platform == scope ? row.Cell.Id : Uuid.NewNameBased(row.Cell.Id, row.Platform.Key),
+                    held.Item, held.Route, held.Flyout, row.Platform),
+                None: () => new RuiElement(new XElement("tool_bar_item",
+                    new XAttribute("guid", row.Cell.Id), new XAttribute("button_style", "spacer"), Platforms(row.Platform)), [], [])))
+            .As()
+            .Map(buttons => new RuiElement(new XElement("tool_bar",
                     new XAttribute("guid", id),
-                    Bitmap(document, art).ToSeq(),
+                    Bitmap(document, toolbar.Presentation.Icon || document.DefaultIcon).ToSeq(),
                     Platforms(scope),
                     toolbar.Presentation.Display.Map(static display => new XAttribute("item_display_style", display.Key)).ToSeq(),
                     document.Text.Of("text", toolbar.Presentation.Caption),
                     buttons.Map(static button => button.Element)),
-                    buttons.Bind(static button => button.Scripts), art.ToSeq());
-            });
-    }
+                buttons.Bind(static button => button.Scripts), (toolbar.Presentation.Icon || document.DefaultIcon).ToSeq()));
+
+    internal static Seq<HostPlatforms> Hosted(HostPlatforms scope) => scope == HostPlatforms.All ? Hosts : [scope];
+
+    private static IEnumerable<Placement> Cells(Guid id, Guid owner, Seq<(int Group, int Index, string Name, int Occurrence, CommandItem<Macro> Item)> slots, HostPlatforms platform)
+        => slots
+            .Choose(slot => Route(slot.Item, platform).Map(clicks => new Placement(slot.Group, slot.Index, ButtonId(id, slot.Name, slot.Occurrence),
+                Some((slot.Item, clicks, FlyoutId(owner, slot.Name, slot.Occurrence))))))
+            .GroupBy(static placement => placement.Group)
+            .OrderBy(static cluster => cluster.Key)
+            .SelectMany((cluster, index) => index is 0 ? cluster : cluster.Prepend(Placement.Spacer(id, cluster.Key)));
 
     private static Fin<RuiElement> Button(RuiDocument document, Guid id, CommandItem<Macro> item, Clicks clicks, Guid flyout, HostPlatforms scope)
         => from identified in Fault.Unless(item is not CommandItem<Macro>.Link link || (link.File != Guid.Empty && link.Toolbar != Guid.Empty),

@@ -1,4 +1,4 @@
-"""Extension commands, their operator and macro classes over a body, placements in the host keymap-data form, operator calls, and the popups window manager operators open."""
+"""Extension commands, operator and macro classes, typed operator invocation, runtime options, and popup targets."""
 
 from abc import abstractmethod
 from collections.abc import Callable, Generator, Iterable, Mapping
@@ -17,14 +17,15 @@ import msgspec
 
 from rasm.records import accumulated, Fault, Outcome, Reason
 
-from ..data._lifecycle.identity import Identity, Key
-from ..data._lifecycle.registration import acquired_rows, Acquisitions, Declaration, Tier
-from ..data._lifecycle.reports import Refusal, rendered
-from ..data._rna.conditions import Condition, polled
-from ..data._rna.descriptors import Scalar, Value
-from ..data._rna.paths import rna, rna_definition, RnaPath, Struct
-from ..data._rna.properties import annotated, Callbacks, nested, rebound
-from ..data._rna.snapshots import Applied, assigned
+from ..data.lifecycle.identity import Identity, Key
+from ..data.lifecycle.registration import acquired_rows, Acquisitions, Declaration, Tier
+from ..data.rna.conditions import Condition, polled
+from ..data.rna.descriptors import Scalar, Value
+from ..data.rna.history import label
+from ..data.rna.paths import rna, rna_definition, RnaPath, Struct
+from ..data.rna.properties import annotated, Callbacks, declaring, hosted_annotations, rebound
+from ..data.rna.snapshots import Applied, assigned
+from ..errors import rendered
 
 if TYPE_CHECKING:
     import _bpy_types
@@ -37,11 +38,11 @@ type Setting = Scalar | tuple[Scalar, ...]
 type Pairs = tuple[tuple[str, Setting], ...]
 type Draw[T] = Callable[[bpy.types.UILayout, bpy.types.Context, T, Identity], None]
 type Answer = Done | Unchanged
-type Notes = tuple[tuple[rna_enums.WmReportItems, str], ...]
+type ReportEntry = tuple["rna_enums.WmReportItems", str]
 
 
 class PopupKind(Enum):
-    """Registered popup kind with its host base, window manager call operator, and layout button, a pie opening through its operator alone."""
+    """Registered popup kind with its host base, window manager call operator, and layout button."""
 
     MENU = (bpy.types.Menu, bpy.ops.wm.call_menu, "menu")
     PIE = (bpy.types.Menu, bpy.ops.wm.call_menu_pie, None)
@@ -72,6 +73,7 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
     icon: Option["rna_enums.IconItems"]
     options: frozenset["rna_enums.OperatorTypeFlagItems"]
     undo_group: Option[str]
+    cursor_pending: Option["rna_enums.WindowCursorItems"]
     invoke: Option[Invoke[T]]
     seed: Option[Callable[[T, bpy.types.Event, Identity], Mapping[str, Value]]]
     draw: Option[Draw[T]]
@@ -88,8 +90,29 @@ class Empty(bpy.types.PropertyGroup):
     """Form of operator without properties."""
 
 
+class RuntimeOptions(msgspec.Struct, frozen=True, kw_only=True):
+    """Snapshot of Blender 5.4 `Operator.options` runtime flags for an operator invocation."""
+
+    is_grab_cursor: bool = False
+    is_invoke: bool = False
+    is_repeat: bool = False
+    is_repeat_last: bool = False
+    use_cursor_region: bool = False
+
+    @classmethod
+    def of(cls, options: bpy.types.OperatorOptions, /) -> Self:
+        """Copies runtime flags from a live `bpy.types.OperatorOptions` instance."""
+        return cls(
+            is_grab_cursor=options.is_grab_cursor,
+            is_invoke=options.is_invoke,
+            is_repeat=options.is_repeat,
+            is_repeat_last=options.is_repeat_last,
+            use_cursor_region=options.use_cursor_region,
+        )
+
+
 class Command(msgspec.Struct, frozen=True, kw_only=True):
-    """Extension operator with poll condition, button icon, and native flags, its host name and title derived from its key.
+    """Extension operator with poll condition, button icon, native flags, undo group, and pending cursor.
 
     Commands of one kind and key are one host operator and equal whatever callables they hold, a registration acquiring one twice registering it once.
     """
@@ -100,6 +123,7 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
     icon: Option["rna_enums.IconItems"] = NOTHING
     options: frozenset["rna_enums.OperatorTypeFlagItems"] = frozenset({"UNDO"})
     undo_group: Option[str] = NOTHING
+    cursor_pending: Option["rna_enums.WindowCursorItems"] = NOTHING
 
     # --- [IDENTITY]
 
@@ -127,8 +151,8 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def title(self) -> str:
-        """Label the key displays as."""
-        return bpy.path.display_name(self.key)
+        """Acronym-preserving label derived from the key."""
+        return label(self.key)
 
     @property
     def asks(self) -> bool:
@@ -144,19 +168,20 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
     # --- [CLASS_MEMBERS]
 
     def namespace(self, name: str, /) -> dict[str, object]:
-        """Returns class members with native flags, undo group, and poll messages."""
+        """Returns class members with native flags, `bl_undo_group`, `bl_cursor_pending`, and poll messages."""
         return {
             "bl_idname": name,
             "bl_label": f"{self.title}..." if self.asks else self.title,
             "bl_description": self.description,
             "bl_options": self.options | {"REGISTER"},
             **self.undo_group.map(lambda group: {"bl_undo_group": group}).default_with(dict[str, str]),
+            **self.cursor_pending.map(lambda cursor: {"bl_cursor_pending": cursor}).default_with(dict[str, str]),
             **polled(self.condition),
         }
 
 
 class PopupTarget(msgspec.Struct, frozen=True):
-    """Registered menu, panel, or asset shelf by class or extension key, opened as its kind, a class an extension or the stock interface declares."""
+    """Registered menu, panel, or asset shelf by class or extension key, opened as its kind."""
 
     target: "type[bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf | _bpy_types.Menu | _bpy_types.Panel | _bpy_types.AssetShelf] | Key"
     kind: PopupKind
@@ -191,7 +216,7 @@ class Placement(msgspec.Struct, frozen=True):
 class Done(msgspec.Struct, frozen=True, kw_only=True):
     """Body result with changes, report entries, and skipped faults."""
 
-    notes: Notes = ()
+    notes: tuple[ReportEntry, ...] = ()
     skipped: tuple[Fault, ...] = ()
 
     @classmethod
@@ -207,12 +232,13 @@ class Unchanged(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Call[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
-    """Body invocation with context, operator properties under the form group type, and the paths its invoke form chose."""
+    """Body invocation with context, operator properties, chosen paths, and `Operator.options` runtime flags."""
 
     identity: Identity
     context: bpy.types.Context
     properties: T
     paths: tuple[Path, ...] = ()
+    options: RuntimeOptions = RuntimeOptions()
 
 
 class BoundBody[S, T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
@@ -227,11 +253,7 @@ class BoundBody[S, T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
 
 
 class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
-    """Form group, identity-bound callbacks, body, and invoke form, keyed by the body function name unless stated, described by its docstring's first paragraph.
-
-    Body function is the def `run` wraps, read through `__wrapped__`, `functools.partial`, and the step of a `BoundBody`.
-    `describe` computes the tooltip from context and properties in place of the docstring.
-    """
+    """Form group, identity-bound callbacks, body, and invoke form, keyed by the body function name unless stated."""
 
     # --- [STATE]
 
@@ -286,14 +308,16 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
 
     @override
     def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Builds the form's property groups, then the operator class its invoke form derives with that form's release scopes."""
+        """Builds scoped nested property groups and the operator class with hosted annotations without mutating `form`."""
         name, body = identity.name(bpy.types.Operator, self.key), Body(command=self, identity=identity)
         form = self.callbacks.map(lambda callbacks: rebound(self.form, **callbacks(identity))).default_value(self.form)
+        nested_groups, derived_form = declaring(identity, form, MappingProxyType({}), NOTHING, scope=self.key)
+        nested_only = nested_groups[:-1]
         base: type[bpy.types.Operator] = type(
             name,
             (bpy.types.Operator,),
             {
-                "__annotations__": annotated(form),
+                "__annotations__": hosted_annotations(derived_form),
                 "execute": body.execute,
                 **self.namespace(name),
                 **self.bl_property.map(lambda member: {"bl_property": member}).default_value({}),
@@ -303,7 +327,7 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
                 **self.seed.map(lambda _: {"invoke": body.invoking(lambda operator, context, _event: Ok(body.execute(operator, context)))}).default_value({}),
             },
         )
-        return (*nested(form), *self.invoke.map(lambda invoked: invoked.classed(body, base)).default_value((base,)))
+        return (*nested_only, *self.invoke.map(lambda invoked: invoked.classed(body, base)).default_value((base,)))
 
 
 class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -323,13 +347,13 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         return properties
 
     def derived(self, base: type[bpy.types.Operator], namespace: Mapping[str, object], /, *mixins: type) -> type:
-        """Returns the class an invoke form registers for base after the mixins, restating `bl_property` Blender reads from a class's own namespace."""
+        """Returns the class an invoke form registers for base after mixins, restating `bl_property` in the subclass namespace."""
         return type(base.__name__, (*mixins, base), {**self.command.bl_property.map(lambda member: {"bl_property": member}).default_value({}), **namespace})
 
     # --- [REPORTS]
 
     @staticmethod
-    def noted(operator: bpy.types.Operator, entries: Iterable[tuple["rna_enums.WmReportItems", str]], outcome: "rna_enums.OperatorReturnItems", /) -> set["rna_enums.OperatorReturnItems"]:
+    def noted(operator: bpy.types.Operator, entries: Iterable[ReportEntry], outcome: "rna_enums.OperatorReturnItems", /) -> set["rna_enums.OperatorReturnItems"]:
         """Reports entries, returning outcome."""
         seq.iter(lambda entry: operator.report({entry[0]}, entry[1]))(entries)
         return {outcome}
@@ -348,12 +372,15 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     # --- [EXECUTION]
 
     def performed(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Outcome[Answer]:
-        """Runs the command over the operator properties and the paths its invoke form chose, inside one span named by the operator and failed by its first fault."""
-        return self.identity.reports.spanned(operator.bl_idname, lambda: self.command.run(Call(identity=self.identity, context=context, properties=self.properties(operator), paths=paths)))
+        """Runs the command over operator properties, chosen paths, and runtime options inside one telemetry span."""
+        return self.identity.telemetry.spanned(
+            operator.bl_idname,
+            lambda: self.command.run(Call(identity=self.identity, context=context, properties=self.properties(operator), paths=paths, options=RuntimeOptions.of(operator.options))),
+        )
 
     def chose(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...], /) -> set["rna_enums.OperatorReturnItems"]:
-        """Runs the command over the paths a browser chose and reports its result, required fault when no path was chosen."""
-        return self.finished(operator, Ok(paths).filter_with(bool, lambda _: Fault.of(Refusal.REQUIRED, f"chosen file for {self.command.title}")).bind(partial(self.performed, operator, context)))
+        """Runs the command over the paths a browser chose and reports its result, unmet fault when no path was chosen."""
+        return self.finished(operator, Ok(paths).filter_with(bool, lambda _: Fault.of(Reason.UNMET, self.command.title, member="chosen file")).bind(partial(self.performed, operator, context)))
 
     @property
     def execute(self) -> Callable[[bpy.types.Operator, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
@@ -467,7 +494,7 @@ def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
 
 
 def called(
-    operator: Operation,
+    operator: Operation | str,
     properties: Mapping[str, Setting | set[str] | Option[Setting]],
     /,
     *,
@@ -475,31 +502,55 @@ def called(
     undo: bool = False,
     override: Option[bpy.types.ContextTempOverride] = NOTHING,
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-    """Calls operator, leaving Nothing-valued properties unset."""
+    """Calls a `bpy.ops` operator handle or `category.name` `bl_idname`, leaving Nothing-valued properties unset."""
     keywords = {key: value for key, held in properties.items() for value in (held.to_list() if isinstance(held, Some | Nothing) else (held,))}
-    identifier = _dotted(operator)
+    match _resolved_operator(operator):
+        case Error(faults):
+            return Error(faults)
+        case Ok((identifier, target)):
+            pass
     request = f"bpy.ops.{identifier}({', '.join(f'{key}={value!r}' for key, value in keywords.items())})"
-
     try:
         with override.default_with(nullcontext):
-            answered: frozenset[rna_enums.OperatorReturnItems] = frozenset(operator(context, undo, **keywords))
+            answered_set: frozenset[rna_enums.OperatorReturnItems] = frozenset(target(context, undo, **keywords))
     except AttributeError as error:
         return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=identifier))
     except (RuntimeError, TypeError) as error:
         return Error(Fault.of(Reason.FAILED, request, error))
-    return Ok(answered).filter_with(lambda answer: not answer.isdisjoint(("FINISHED", "RUNNING_MODAL", "INTERFACE")), lambda answer: Fault.of(Reason.FAILED, request, ", ".join(sorted(answer))))
+    return Ok(answered_set).filter_with(lambda answer: not answer.isdisjoint(("FINISHED", "RUNNING_MODAL", "INTERFACE")), lambda answer: Fault.of(Reason.FAILED, request, ", ".join(sorted(answer))))
+
+
+def _resolved_operator(operator: Operation | str, /) -> Outcome[tuple[str, Operation]]:
+    """Resolves either a `category.name` `bl_idname` string or a live `bpy.ops` callable handle."""
+    match operator:
+        case str(bl_idname):
+            match bl_idname.split(".", 1):
+                case [category, name] if category and name:
+                    try:
+                        resolved: Operation = getattr(getattr(bpy.ops, category), name)
+                    except AttributeError as error:
+                        return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=bl_idname))
+                    return Ok((bl_idname, resolved))
+                case _:
+                    return Error(Fault.of(Reason.INVALID, bl_idname, "expected 'category.name' bl_idname"))
+        case handle:
+            return Ok((_dotted(handle), handle))
 
 
 def _dotted(operator: Operation, /) -> str:
-    """Returns the `bpy.ops` path of an operator, which the stubs type as its own class over an unbound `idname_py`."""
-    identifier: str = operator.idname_py()  # ty: ignore[missing-attribute]
-    return identifier
+    """Returns the `category.name` Python identifier of a `bpy.ops` operator handle."""
+    method = getattr(operator, "idname_py", None)
+    if callable(method):
+        return str(method())
+    module_tail = getattr(operator, "__module__", "").removeprefix("bpy.ops.")
+    op_name = getattr(operator, "__name__", "")
+    return f"{module_tail}.{op_name}" if module_tail and op_name else op_name
 
 
 # --- [ANSWERS]
 
 
-def answered(applied: Applied, reason: str, notes: Notes = (), /) -> Outcome[Answer]:
+def answered(applied: Applied, reason: str, notes: tuple[ReportEntry, ...] = (), /) -> Outcome[Answer]:
     """Returns Done skipping write faults when a path was written, else write faults, else Unchanged."""
     match applied.written, applied.outcome.swap().default_value(()):
         case (_, *_), skipped:
@@ -510,7 +561,7 @@ def answered(applied: Applied, reason: str, notes: Notes = (), /) -> Outcome[Ans
             return Ok(Unchanged(reason=reason))
 
 
-def tallied(edits: tuple[Outcome[object], ...], notes: Notes = (), /) -> Outcome[Done]:
+def tallied(edits: tuple[Outcome[object], ...], notes: tuple[ReportEntry, ...] = (), /) -> Outcome[Done]:
     """Returns Done skipping faults when any item changed, else every fault."""
     return accumulated(edits).map(lambda _: Done(notes=notes)).or_else_with(lambda faults: Error(faults) if all(edit.is_error() for edit in edits) else Ok(Done(notes=notes, skipped=faults)))
 
@@ -529,7 +580,7 @@ def confirmed[S, T: bpy.types.PropertyGroup](
     /,
 ) -> None:
     """Draws a confirmation dialog's message lines over what the identity binds, logging their faults, then the form fields it names."""
-    seq.iter(lambda line: layout.label(text=line, translate=False))(identity.reports.settled(binding(identity).bind(lambda bound: message(bound, context, properties))).default_value(()))
+    seq.iter(lambda line: layout.label(text=line, translate=False))(identity.telemetry.settled(binding(identity).bind(lambda bound: message(bound, context, properties))).default_value(()))
     seq.iter(lambda name: layout.prop(properties, name))(fields)
 
 
@@ -561,7 +612,6 @@ __all__ = [
     "Empty",
     "Invoke",
     "Macro",
-    "Notes",
     "Operation",
     "Operator",
     "Options",
@@ -569,6 +619,8 @@ __all__ = [
     "Placement",
     "PopupKind",
     "PopupTarget",
+    "ReportEntry",
+    "RuntimeOptions",
     "Setting",
     "Unchanged",
     "answered",

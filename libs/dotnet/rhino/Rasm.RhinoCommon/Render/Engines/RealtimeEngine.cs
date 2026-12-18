@@ -89,7 +89,8 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
 
     public sealed override bool StartRenderer(int w, int h, RhinoDoc doc, ViewInfo view, ViewportInfo viewportInfo, bool forCapture, RenderWindow renderWindow)
         => Session.Run(Started(new RealtimeTarget(new Size(w, h), forCapture, renderWindow), doc, IO.pure((View: view, Viewport: viewportInfo, Attributes: _attributes.Value)),
-            None, Conversions.Present(forCapture && MaxPasses > 0, MaxPasses))).IsSucc;
+            None, Conversions.Present(MaxPasses > 0, MaxPasses)
+                | _attributes.Value.Bind(static attributes => Conversions.Present(attributes.RealtimeRenderPasses > 0, attributes.RealtimeRenderPasses)))).IsSucc;
 
     public sealed override bool OnRenderSizeChanged(int width, int height)
         => Session.Run(Resized(new Size(width, height)).Bind(handled => handled ? IO.pure(value: true) : IO.lift(() => base.OnRenderSizeChanged(width, height))))
@@ -105,12 +106,12 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
         => (from run in Scopes.Replace(_runs,
                 from held in camera
                 from sized in IO.lift(() => target.Window.SetSize(target.Size))
-                from added in EnginePipeline.Requested(RenderFrame.Of(target.Window), [], None)
+                from channels in ChannelPlan.Applied(RenderFrame.Of(target.Window), TSelf.Definition.Channels, None, hostWires: false)
                 from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
                 from feed in SceneFeed.Of(new FeedSource.Document(doc, held.View, held.Attributes), TSelf.Definition.Feed with { NotifyChanges = !target.ForCapture },
                     Some(IO.lift(() => _runs.Value.Bind(static owned => owned.Value.Work.Wake)).Bind(static wake => wake.IfNone(unitIO))))
                 from world in feed.World
-                from work in Start(new RealtimeStart(target, doc, held.View, held.Viewport, feed))
+                from work in Start(new RealtimeStart(target, doc, held.View, held.Viewport, feed) { Channels = channels })
                 let run = new RealtimeRun(Atom(new RealtimeSession(target, now, Pass: 0, limit)), work, held.Viewport.Id, native)
                 from attached in unless(native.IsSome, Attached(run) | @catch(error => work.Stop.Bind(_ => IO.fail<Unit>(error)))).As()
                 select run).Scoped()
@@ -222,6 +223,7 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
         => report switch {
             RealtimeReport.Pass { Number: var pass, View: var view } => IO.lift(() => ComputeViewportCrc(view))
                 .Bind(frame => Changed((session, _) => session.Locked ? session : session with { Pass = pass, Frame = Some(frame) }, None)),
+            RealtimeReport.Converged => Changed(static (session, _) => session.Locked ? session : session with { Converged = true }, None),
             RealtimeReport.Reset => Changed(static (session, now) => session.Locked ? session : session.Restarted(now), None),
             RealtimeReport.Status { Text: var text } => Changed((session, _) => session with { Status = text }, None),
         };
@@ -269,7 +271,7 @@ public static unsafe class RealtimeEngine {
                             .Bind(static prior => Calls.Each(toSeq(prior.Instances.Values).Map(static held =>
                                 held.Batch.Traverse(Disposed).As().Ensuring(held.Engine.Stopped))).Map(unit)))
                     .Map(unit))
-            : IO.lift(Session.PlugIn).Bind(static plugIn => Registrations.Register(plugIn, plugIn.Assembly, [Registrations.DisplayMode<RealtimeEngineInfo<TSelf>>()]))).Scoped();
+            : IO.lift(Session.PlugIn).Bind(static plugIn => Registrations.Register(plugIn, typeof(TSelf).Assembly, [Registrations.DisplayMode<RealtimeEngineInfo<TSelf>>()]))).Scoped();
 
     public static IO<Option<TSelf>> In<TSelf>(RhinoDoc doc, ViewportTarget viewport) where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
         => Viewports.With(doc, viewport, static row => IO.lift(() => RealtimeEngine<TSelf>.s_running.Value.Find(row.Viewport.Id)));
@@ -324,7 +326,7 @@ public static unsafe class RealtimeEngine {
                doc,
                Camera(raised),
                Some((mode, raised.instance)),
-               Conversions.Present(raised.for_capture && raised.maximum_passes > 0, raised.maximum_passes))
+               Conversions.Present(raised.maximum_passes > 0, raised.maximum_passes))
            from added in RealtimeEngine<TSelf>.s_native.Exchange(state => (state.Mode, state.Instances.Add(raised.instance, (engine, None)))).Map(unit)
                | @catch(error => IO.fail<Unit>(error).Ensuring(engine.Stopped))
            select unit;

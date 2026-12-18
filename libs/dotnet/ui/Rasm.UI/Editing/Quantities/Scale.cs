@@ -166,11 +166,12 @@ public sealed record Scale(Notation Notation) {
             : value;
     }
 
-    public double Nudged(double value, int steps, Gear gear) {
-        double stride = Grain(value) * gear.Factor;
-        double grid = Grain(value) * double.Min(1d, gear.Factor);
-        return Settled(value + steps * stride, grid);
-    }
+    public double Nudged(double value, int steps, Gear gear)
+        => (steps, Grain(value)) switch {
+            (0, _) => value,
+            (_, > 0d and var grain) => Settled(value + steps * grain * gear.Factor, grain * double.Min(1d, gear.Factor)),
+            _ => Moved(value, steps * Percent.Step, gear),
+        };
 
     internal bool HasStep => Step is > 0d and < double.PositiveInfinity || Endless;
 

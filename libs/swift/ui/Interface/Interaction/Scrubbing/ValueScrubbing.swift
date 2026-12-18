@@ -204,7 +204,7 @@ private struct ValueScrubbingModifier: ViewModifier {
             case nil: .rectSelection
             }
         let interactive = content.pointerStyle(isEnabled ? pointerStyle : nil).pointerDrag(Drag.Configuration(axisLock: axisLock), isEnabled: isEnabled, onTransition: handleDrag).onKeyPress(
-            keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat], action: handleKeyPress
+            keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end], phases: [.down, .repeat], action: handleKeyPress
         ).onChange(of: isEnabled) { _, enabled in (enabled ? nil : reset)?() }.onChange(of: channels.mapValues(\.scale)) { _, _ in finishWheel() }.onDisappear(perform: reset)
         switch (wheelAxis, wheelAxis.flatMap { channels[$0] }) {
         case (let axis?, let channel?):
@@ -223,11 +223,21 @@ private struct ValueScrubbingModifier: ViewModifier {
                 }
             }
         default:
-            interactive.accessibilityRepresentation {
+            interactive.accessibilityActions {
                 ForEach(Axis.allCases, id: \.self) { axis in
                     channels[axis].map { channel in
-                        channel.label.accessibilityValue(Text(verbatim: channel.scale.formatted(channel.current, as: .number))).accessibilityRespondsToUserInteraction(isEnabled)
-                            .accessibilityAdjustableAction { adjust(channel, direction: $0) }
+                        Group {
+                            Button {
+                                adjust(channel, direction: .increment)
+                            } label: {
+                                Text("Increase \(channel.label ?? Text(axis == .horizontal ? "Horizontal value" : "Vertical value", bundle: .module))", bundle: .module)
+                            }
+                            Button {
+                                adjust(channel, direction: .decrement)
+                            } label: {
+                                Text("Decrease \(channel.label ?? Text(axis == .horizontal ? "Horizontal value" : "Vertical value", bundle: .module))", bundle: .module)
+                            }
+                        }
                     }
                 }
             }
@@ -261,6 +271,29 @@ private struct ValueScrubbingModifier: ViewModifier {
     }
 
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        switch (isEnabled, session, press.key, press.modifiers.isDisjoint(with: [.control, .command, .option, .shift])) {
+        case (true, nil, .home, true), (true, nil, .end, true):
+            let toMaximum = press.key == .end
+            let updated = Axis.allCases.compactMap { axis -> (Channel, Double)? in
+                channels[axis].flatMap { channel in
+                    channel.scale.hasBoundedDomain
+                        ? {
+                            let target = channel.scale.snap(toMaximum ? channel.scale.boundedRange.upperBound : channel.scale.boundedRange.lowerBound)
+                            return target.bitPattern == channel.current.bitPattern ? nil : (channel, target)
+                        }() : nil
+                }
+            }
+            switch updated.isEmpty {
+            case true: return .ignored
+            case false:
+                finishWheel()
+                onEditingChanged?(true)
+                updated.forEach { channel, value in channel.write(value) }
+                onEditingChanged?(false)
+                return .handled
+            }
+        default: break
+        }
         let steps = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: axes, layoutDirection: layoutDirection)
         switch (isEnabled, session, steps) {
         case (true, nil, let steps?) where steps.x != 0:

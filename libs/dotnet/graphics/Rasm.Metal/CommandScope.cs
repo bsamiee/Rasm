@@ -413,15 +413,15 @@ internal sealed class CommandScope {
         KernelDispatch dispatch, IMTLComputePipelineState pipeline, Seq<(Arr<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
         Seq<MPSImage> images, Seq<MPSImage> handles, Action<IMTLComputeCommandEncoder> bindBuffers) {
         using NSAutoreleasePool pool = new();
-        Seq<(IMTLTexture Texture, nuint Index)> slots = images.Map(static (image, index) => (image.Texture, (nuint)index)).Strict();
-        Seq<IMTLTexture> resident = handles.Map(static image => image.Texture).Strict();
+        IMTLTexture[] slots = [.. images.Map(static image => image.Texture)];
+        IMTLResource[] resident = [.. handles.Map(static image => image.Texture)];
         return pieces.TraverseM(piece => Stream.Dispatching(dispatch.Function, piece.WorkUnits).Map(pass => {
             pass.InsertDebugSignpost(dispatch.Function);
             pass.SetComputePipelineState(pipeline);
             bindBuffers(pass);
             dispatch.ThreadgroupMemory.IfSome(length => pass.SetThreadgroupMemoryLength(length, 0));
-            slots.Iter(slot => pass.SetTexture(slot.Texture, slot.Index));
-            resident.Iter(texture => pass.UseResource(texture, MTLResourceUsage.Read));
+            pass.SetTextures(slots, new NSRange(0, slots.Length));
+            pass.UseResources(resident, (nuint)resident.Length, MTLResourceUsage.Read);
             _ = dispatch.Tile.IsSome
                 ? DispatchGroups(pass, piece.Grid, piece.Group)
                 : DispatchThreads(pass, piece.Bound.AsSpan(), piece.Grid, piece.Group);

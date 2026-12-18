@@ -8,6 +8,8 @@
 #include "graphics/shading/filter.h"
 #include "graphics/shading/optics.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Blur_footprint {
@@ -71,7 +73,7 @@ template <typename Tap>
 
 template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_streak(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taper, const float taps) -> float4 {
-    const float count = metal::clamp(metal::ceil(metal::length(axis) / metal::max(pixel, FLT_MIN)), 1.0F, taps);
+    const float count = metal::clamp(metal::ceil(metal::fast::length(axis) / metal::max(pixel, FLT_MIN)), 1.0F, taps);
     const auto exposure = [&](const auto& self, const float index, const metal::float2x4 sum) -> float4 {
         const float time = (2.0F * index + 1.0F) / count - 1.0F;
         return index < count ? self(self, index + 1.0F, sum + tap(position + time * axis, 1.0F - taper * metal::abs(time))) : blur_average(sum);
@@ -99,7 +101,7 @@ template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_spectral(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taps) -> float4 {
     const float3 integral = 0.5F * (optical_cie_d65_weights[0] + optical_cie_d65_weights[4]) + optical_cie_d65_weights[1] + optical_cie_d65_weights[2] + optical_cie_d65_weights[3];
     const float bands = float(sizeof(optical_cie_d65_weights) / sizeof(optical_cie_d65_weights[0]) - 1U);
-    const float steps = metal::clamp(metal::ceil(metal::length(axis) / (0.5F * bands * metal::max(pixel, FLT_MIN))), 1.0F, metal::max(1.0F, metal::floor(taps / bands)));
+    const float steps = metal::clamp(metal::ceil(metal::fast::length(axis) / (0.5F * bands * metal::max(pixel, FLT_MIN))), 1.0F, metal::max(1.0F, metal::floor(taps / bands)));
     const float inverse = 1.0F / steps;
     const float4 normalization(inverse / integral, inverse / bands);
     const auto integrated = [&](const auto& self, const float index, const float4 sum) __attribute__((always_inline)) -> float4 {

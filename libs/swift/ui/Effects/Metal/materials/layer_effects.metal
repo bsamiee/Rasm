@@ -5,6 +5,8 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant ushort edt_absent = 0x7FFFU;

@@ -136,11 +136,11 @@ public sealed record CageDefinition {
 
     public bool Rational { get; }
 
-    public Seq<CageLocalizer> Localizers { get; private init; } = [];
+    public Seq<CageLocalizer> Localizers { get; private init; }
 
     public bool HasRetainedLocalizers => !RetainedLocalizers.IsEmpty;
 
-    private Seq<byte> RetainedLocalizers { get; init; } = [];
+    private Seq<byte> RetainedLocalizers { get; init; }
 
     public static Fin<CageDefinition> From(Box reference, BezierVolume volume) {
         static Fin<CageDirection> Bezier(int degree) => CageDirection.Validated(degree + 1, degree + 1);
@@ -200,8 +200,15 @@ public sealed record CageDefinition {
             (from definition in Lattice(cage.ObjectType, (points, knots) => found =>
                  ModelingNative.rhino_cage_read((void*)Interop.NativeGeometryConstPointer(cage), found, (void*)points, (void*)knots, localizers: null), [cage])
              from retained in use(static () => new SimpleArrayByte())
-             from decoded in IO.lift(() => Native.Rows<rhino_localizer, Fin<CageLocalizer>>(cage.ObjectType, RaisedLocalizer, rows =>
-                 ModelingNative.rhino_cage_localizers_read((void*)Interop.NativeGeometryConstPointer(cage), *rows, (void*)retained.NonConstPointer()), cage, retained)
+             from decoded in IO.lift(() => Native.Rows<rhino_localizer, Fin<CageLocalizer>>(cage.ObjectType,
+                 static lowered => Conversions.Known(lowered.kind).Bind(Fin<CageLocalizer> (kind) => kind switch {
+                     rhino_localizer_kind.sphere => new CageLocalizer(new LocalizerShape.Sphere(lowered.shape.center), lowered.support_distance, lowered.falloff_distance),
+                     rhino_localizer_kind.cylinder => new CageLocalizer(new LocalizerShape.Cylinder(lowered.shape.axis), lowered.support_distance, lowered.falloff_distance),
+                     rhino_localizer_kind.plane => new CageLocalizer(
+                         new LocalizerShape.HalfSpace(lowered.shape.plane.Origin, lowered.shape.plane.ZAxis), lowered.support_distance, lowered.falloff_distance),
+                     rhino_localizer_kind.control or rhino_localizer_kind.box or rhino_localizer_kind.convex => Fault.Of(RhinoReason.Unsupported, kind),
+                 }),
+                 rows => ModelingNative.rhino_cage_localizers_read((void*)Interop.NativeGeometryConstPointer(cage), *rows, (void*)retained.NonConstPointer()), cage, retained)
                  .Bind(static rows => rows.Traverse(identity).As()))
              select definition with { Localizers = decoded, RetainedLocalizers = toSeq(retained.ToArray()) }).Bracket());
 
@@ -224,14 +231,6 @@ public sealed record CageDefinition {
                  => Native.Value(subject, read(points.NonConstPointer(), knots.NonConstPointer()), held, points, knots))
              from raised in IO.lift(() => Raised(dimensions, points.ToArray(), knots.ToArray()))
              select raised).Bracket());
-
-    private static Fin<CageLocalizer> RaisedLocalizer(rhino_localizer lowered)
-        => Conversions.Known(lowered.kind).Bind(kind => (kind switch {
-            rhino_localizer_kind.sphere => Fin.Succ<LocalizerShape>(new LocalizerShape.Sphere(lowered.shape.center)),
-            rhino_localizer_kind.cylinder => Fin.Succ<LocalizerShape>(new LocalizerShape.Cylinder(lowered.shape.axis)),
-            rhino_localizer_kind.plane => Fin.Succ<LocalizerShape>(new LocalizerShape.HalfSpace(lowered.shape.plane.Origin, lowered.shape.plane.ZAxis)),
-            rhino_localizer_kind.control or rhino_localizer_kind.box or rhino_localizer_kind.convex => Fault.Of(RhinoReason.Unsupported, kind),
-        }).Map(shape => new CageLocalizer(shape, lowered.support_distance, lowered.falloff_distance)));
 
     private static Fin<CageDefinition> Raised(rhino_cage dimensions, double[] points, double[] knots) {
         int s = dimensions.order[0] + dimensions.cv_count[0] - 2;

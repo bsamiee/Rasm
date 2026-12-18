@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using Darkroom.Output;
 using NodaTime;
+using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -37,6 +38,8 @@ internal sealed record Clay([property: Range(0f, 1f)] float Albedo = 0.8f, [prop
 }
 
 internal sealed record Series(AnimationSequence Sequence, [property: Range(1d, 240d)] double Rate = 24d) {
+    public Option<CameraView> Opening { get; init; }
+
     internal Duration Duration => NodaTime.Duration.FromSeconds(Count / Rate);
 
     internal bool Moves => Sequence.Kind is not AnimationKind.Sun;
@@ -84,15 +87,24 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
 
     public int Frames => Series.Map(static series => series.Count).IfNone(1);
 
+    internal Option<CameraView> Opening => Series.Filter(static series => series.Moves).Bind(static series => series.Opening);
+
     internal IO<CameraView> Camera(RhinoDoc doc)
-        => from camera in (View switch {
-               RenderView.Named named => (CameraSource)new CameraSource.Named(named.View) { Identity = SourceId },
-               RenderView.Specific => SourceId.Map<CameraSource>(id => new CameraSource.Port(new ViewportTarget.Id(id)))
-                   .IfNone(() => new CameraSource.Rendered(Some(View))),
-               RenderView.Active or RenderView.Snapshot => new CameraSource.Rendered(Some(View)),
-           }).Read(doc)
-           from framed in IO.lift(Framing.Filter(framing => framing.Fits(camera)).Fold(Fin.Succ(camera), (_, framing) => framing.Apply(camera)))
+        => from camera in Opening.Match(Some: IO.pure, None: () => SourceCamera(doc))
+           from framed in IO.lift(Framed(camera))
            select framed;
+
+    internal IO<CameraView> SourceCamera(RhinoDoc doc)
+        => (View switch {
+            RenderView.Named named => (CameraSource)new CameraSource.Named(named.View) { Identity = SourceId },
+            RenderView.Specific => SourceId.Map<CameraSource>(id => new CameraSource.Port(new ViewportTarget.Id(id)))
+                .IfNone(() => new CameraSource.Rendered(Some(View))),
+            RenderView.Active or RenderView.Snapshot => new CameraSource.Rendered(Some(View)),
+        }).Read(doc);
+
+    private Fin<CameraView> Framed(CameraView camera)
+        => Framing.Filter(framing => framing.Fits(camera))
+            .Map(framing => OutputCamera(camera).Bind(framing.Apply)).IfNone(() => Fin.Succ(camera));
 
     internal IO<CameraView> Camera(RhinoDoc doc, int moment)
         => from opening in Camera(doc)
@@ -105,18 +117,32 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
         => Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera;
 
     internal IO<CameraTrack> Track(RhinoDoc doc, Series series, CameraView opening)
-        => series.Sequence.Resolve(doc, opening).Map(track => series.Sequence.Kind is AnimationKind.Keyframes && Framing.IsSome
-            ? track.Map(camera => Framing.Filter(framing => framing.Fits(camera))
-                .Map(framing => framing.Apply(camera)).IfNone(() => Fin.Succ(camera)))
-            : track);
+        => from origin in IO.lift(series.Opening.Map(Framed).IfNone(() => Fin.Succ(opening)))
+           from track in series.Sequence.Resolve(doc, origin)
+           select series.Sequence.Kind is AnimationKind.Keyframes && Framing.IsSome ? track.Map(Framed) : track;
 
     internal IO<Seq<RenderMoment>> Moments(RhinoDoc doc, Option<CameraView> opening = default)
         => Series.Match(
             Some: series => series.Moves
                 ? opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Track(doc, series, camera))
-                    .Bind(track => IO.lift(RenderMoment.Of(track, series.Rate)))
+                    .Bind(track => IO.lift(RenderMoment.Of(track.Map(OutputCamera), series.Rate)))
                 : RenderMoment.Of(doc, series.Sequence, series.Rate),
             None: static () => IO.pure(Seq<RenderMoment>()));
+
+    internal IO<(RenderMoment Moment, Option<CameraView> Previous)> PreviewMoment(RhinoDoc doc, int index, Option<CameraView> opening)
+        => Series.Match(
+            Some: series => series.Moves ?
+                from camera in opening.Match(Some: IO.pure, None: () => Camera(doc))
+                from track in Track(doc, series, camera)
+                let sized = track.Map(OutputCamera)
+                from frames in IO.lift((sized.Frame(index), sized.Frame(int.Max(0, index - 1))).Apply(static (frame, previous) => (frame, previous)).As())
+                from number in IO.lift(SequenceNumber.From(index))
+                from valid in IO.lift(Fault.Unless(series.Rate is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, series.Rate))
+                select (new RenderMoment(Some(number), Some(NodaTime.Duration.FromSeconds(index / series.Rate))) { Camera = Some(frames.frame) }, Some(frames.previous))
+                : from moments in RenderMoment.Of(doc, series.Sequence, series.Rate)
+                  from selected in IO.lift(moments.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
+                  select (selected, Option<CameraView>.None),
+            None: () => IO.pure((new RenderMoment(None, None), Option<CameraView>.None)));
 
     internal IO<RenderJob> JobFor(RhinoDoc doc)
         => from source in Source(doc)
@@ -241,7 +267,11 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     internal static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationSequence sequence, QueuedRender draft)
         => from source in IO.pure(string.IsNullOrWhiteSpace(sequence.ViewportName) ? draft.View : new RenderView.Specific(sequence.ViewportName))
            from id in QueuedRender.Identify(doc, source)
-           from added in Add(doc, draft with { View = source, SourceId = id, Series = Some(new Series(sequence)) })
+           let entry = draft with { View = source, SourceId = id }
+           let series = new Series(sequence)
+           from opening in series.Moves && source is RenderView.Active or RenderView.Specific
+               ? entry.SourceCamera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
+           from added in Add(doc, entry with { Series = Some(series with { Opening = opening }) })
            select added;
 
     internal static IO<QueuedRender> Add(RhinoDoc doc, QueuedRender entry)

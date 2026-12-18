@@ -374,6 +374,7 @@
       "rasm.rhinocommon": {
         "type": "Project",
         "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
@@ -500,6 +501,7 @@
           "Markdig": "[1.6.0, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "MessageFormat": "[8.0.0, )",
+          "Meziantou.Framework.Unicode": "[2.0.19, )",
           "NCalc.Core": "[7.7.0, )",
           "NetTopologySuite": "[2.6.0, )",
           "NodaTime": "[3.3.7, )",
@@ -674,6 +676,12 @@
         "requested": "[8.0.0, )",
         "resolved": "8.0.0",
         "contentHash": "+nmYgGQVhGXmvQd+AMYILZGTxOP4J9tOR3KbjoxMDDICRrSzHYB9v1aRRVnXkD1ZeBapscFWIf5B/ck3p9R1mg=="
+      },
+      "Meziantou.Framework.Unicode": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.19, )",
+        "resolved": "2.0.19",
+        "contentHash": "1Wne0PAvY+TcZ5d8W2D106LSdhfTVJPgIZN73i+m869Jd1ir/1wbHz7Y10Zh1pmmQHdrI+gSv1qE6gBckqkvrg=="
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",

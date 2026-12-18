@@ -4,9 +4,11 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto limit_speed(const float2 v, const float limit) -> float2 { return v * metal::min(1.0F, limit / metal::max(metal::length(v), FLT_MIN)); }
+static inline auto limit_speed(const float2 v, const float limit) -> float2 { return v * metal::min(1.0F, limit / metal::max(metal::fast::length(v), FLT_MIN)); }
 
 static inline auto tent_weights(const float at) -> float4 { return metal::saturate(1.0F - metal::abs(at - float4(-1.0F, 0.0F, 1.0F, 2.0F))); }
 
@@ -35,7 +37,7 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     const float4 point = points[index];
     const float2 sample = metal::clamp(point.xy / scale.x - 0.5F, 0.0F, float2(size.x - 1U, size.y - 1U));
     const uint2 first = uint2(sample);
-    const float2 fraction = metal::fract(sample);
+    const float2 fraction = sample - float2(first);
     const auto deposit = [&](const auto corner) {
         const uint2 next = metal::min(first + uint2(corner % 2U, corner / 2U), size - 1U);
         const float2 blend = metal::select(1.0F - fraction, fraction, bool2(corner % 2U, corner / 2U));
@@ -113,9 +115,9 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     const auto liquid = [&]() -> float4 {
         const float2 slope = 0.5F * float2(weighed(halves[0], center[1]), weighed(center[0], halves[1])) + 0.125F * float2(weighed(whole[0], straddle[1]), weighed(straddle[0], whole[1]));
         const float4 back = background.sample(linear, p + slope * (surface.z / (level + surface.y)));
-        const float3 attenuation = metal::exp(-metal::max(1.0F - tint.rgb, 0.0F) * (level * tint.a));
+        const float3 attenuation = metal::fast::exp(-metal::max(1.0F - tint.rgb, 0.0F) * (level * tint.a));
         const float3 normal = safe_normalize(float3(-slope, 1.0F));
-        const float highlight = metal::powr(metal::saturate(metal::dot(normal, lighting.xyz)), lighting.w) * surface.w;
+        const float highlight = metal::fast::powr(metal::saturate(metal::dot(normal, lighting.xyz)), lighting.w) * surface.w;
         return float4(back.rgb * attenuation + highlight, metal::max(back.a, area));
     };
     output.write(area > 0.0F ? metal::mix(under, liquid(), area) : under, gid);

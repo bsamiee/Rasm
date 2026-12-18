@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Darkroom.Output;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
@@ -162,7 +163,9 @@ internal static class DarkroomInterface {
                 Filter = Search.Everything,
                 Results = None,
             } : form),
-            _ when !look => RenderPanel(room, form.State, room.Picture.Frame.IsSome ? form : EmptyPicture(room, form.State, look: false)),
+            _ when !look => RenderPanel(room, form.State, new View.Flex(PhysicalAxis.Vertical,
+                room.Picture.Frame.IsSome ? form : EmptyPicture(room, form.State, look: false),
+                new SceneLightPanel(room, form.State).Drawn()) { Gap = Gap.Group }),
             _ when finding && room.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when room.Picture.Frame.IsNone => RenderPanel(room, form.State, EmptyPicture(room, form.State, look: true)),
             _ when layers => new EffectRows.Exploded(room, form).Grown(),
@@ -212,8 +215,8 @@ internal static class DarkroomInterface {
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             },
             new View.Text(DarkroomWords.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
-            look ? Form.Button(Find with { Name = DarkroomWords.Write(culture, "Picture.Browse"), Icon = DarkroomPanes.IconFor("Looks") }, state)
-                : Form.Button(SceneLighting.Choose, state),
+            .. look ? Seq(Form.Button(Find with { Name = DarkroomWords.Write(culture, "Picture.Browse"), Icon = DarkroomPanes.IconFor("Looks") }, state))
+                : [],
         ]) { Gap = Gap.Inset };
     }
 
@@ -325,8 +328,9 @@ internal static class DarkroomInterface {
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
 public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPanel>(document), IDefined<HostView.Panel> {
     internal static RhinoInterface<DarkroomState> Interface { get; } =
-        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) {
+        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Mounted) {
             Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, ModelRequirements = WidgetNeeds.Keys,
+            Observe = static (doc, shown) => Scopes.Released(FileRows.CancelInspection(doc)) >> DeliveryReading.Observe(doc, shown),
         };
 
     public static HostView.Panel Definition { get; } = Interface.Panel with {

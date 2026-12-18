@@ -4,6 +4,8 @@
 
 constant int addend [[function_constant(0)]];
 constant int stride [[function_constant(3)]];
+constant bool shifts_enabled [[function_constant(4)]];
+constexpr constant uint group_capacity = 32U;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -12,19 +14,27 @@ constant int stride [[function_constant(3)]];
     output[position.y * extent.x + position.x] = (source[position.x] + bias) * int(position.y + 1U);
 }
 
-[[kernel]] void constant_probe(device int* output [[buffer(0)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void constant_probe(device int* output [[buffer(0)]], const device int* shifts [[buffer(5), function_constant(shifts_enabled)]], uint index [[thread_position_in_grid]]) {
     const int step = is_function_constant_defined(stride) ? stride : 1;
-    output[index] = addend + step * int(index);
+    const int shift = shifts_enabled ? shifts[index] : 0;
+    output[index] = addend + step * int(index) + shift;
 }
 
-[[kernel]] void group_reversal(device int* values [[buffer(0)]],
-    threadgroup int* staged [[threadgroup(0)]],
+[[kernel, max_total_threads_per_threadgroup(group_capacity)]] void group_permutation(const device int* source [[buffer(0)]],
+    device int4* output [[buffer(7)]],
+    threadgroup int* reversed [[threadgroup(0)]],
+    threadgroup int2* rotated [[threadgroup(3)]],
     uint lane [[thread_index_in_threadgroup]],
     uint lanes [[threads_per_threadgroup]],
     uint index [[thread_position_in_grid]]) {
-    staged[lane] = values[index];
+    threadgroup uint tagged[group_capacity];
+    const int value = source[index];
+    tagged[lane] = as_type<uint>(value) ^ index;
+    reversed[lane] = value;
+    rotated[lane] = int2(-value, int(index));
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    values[index] = staged[lanes - 1U - lane];
+    const int2 next = rotated[(lane + 1U) % lanes];
+    output[index] = int4(reversed[lanes - 1U - lane], next, as_type<int>(tagged[0]));
 }
 
 [[kernel]] void texture_probe(metal::texture2d<float, metal::access::read> source [[texture(1)]],

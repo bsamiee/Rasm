@@ -57,15 +57,16 @@ public static class CameraPlayer {
                             from frame in IO.lift(() => track.Frame(index).Bind(view => Fitted(doc, row, view))
                                 .Bind(view => Apply(doc, row, view with { Blur = view.Blur || Some(focus) }, record: false)))
                             from kept in current.Exchange(_ => (index, row.Viewport.ChangeCounter))
-                            from redraw in IO.lift(row.View.Redraw)
                             from notified in presented?.Invoke(index) ?? unitIO
+                            from redraw in IO.lift(row.View.Redraw)
                             select unit).As()
                         select active && (playback.Loop is not CameraLoop.Once || step < track.Count)).Uninterrupted
             let wait = elapsed.Bind(now => Session.Waited(token =>
                 Task.Delay(TimeSpan.FromSeconds((double.Floor(now) + 1d - now) / playback.FramesPerSecond), playback.Clock, token).ToUnit()))
             let restore = from previous in atomicIO(() => current.Value)
                           from restored in when(previous.Index >= 0 && Owns(doc, row, serial, id, previous.Counter),
-                              IO.lift(() => Applied(doc, row, opening, record: false).Map(_ => { focus.Write(info); return unit; }))
+                              IO.lift(() => Applied(doc, row, opening, record: false))
+                                  >> IO.lift(() => CameraView.Focus(row.Viewport, focus))
                                   >> IO.lift(row.View.Redraw)).As()
                           select unit
             from ended in tick.OnMainThread.Bind(next => when(next,

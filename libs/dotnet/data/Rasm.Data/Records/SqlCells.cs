@@ -22,10 +22,7 @@ public abstract partial class SqlInterpreter {
     // --- [DOCUMENTS]
 
     protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => Got<Stored<EncodedBytes>, Stored<EncodedBytes>>(
-            collection,
-            key,
-            static (row, content) => new Stored<EncodedBytes>(row.Key, content, row.Revision, row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion)));
+        => Got<Stored<EncodedBytes>, Stored<EncodedBytes>>(collection, key, Envelope);
 
     protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Put<Stored<EncodedBytes>>(collection, key, content, version, None, when);
@@ -38,6 +35,13 @@ public abstract partial class SqlInterpreter {
                 .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, ByteCount = CellSql.ByteCount(row.Json, row.Bytes) })
                 .ToArrayAsync(env.Token))
             .Map(static rows => toSeq(rows).Map(static row => new Stored<Unit>(row.Key, unit, row.Revision, row.UpdatedAt, row.ByteCount, Optional(row.SchemaVersion)))));
+
+    protected internal override Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
+        => Session(SqlAccess.Read, (db, at) => IO.liftAsync(env => Paged<Stored<EncodedBytes>>(db, collection, at, page).ToArrayAsync(env.Token))
+            .Map(static rows => toSeq(rows).Map(static row => Envelope(row, row.Content)).Strict()));
+
+    private static Stored<EncodedBytes> Envelope(CellRow<Stored<EncodedBytes>> row, EncodedBytes content)
+        => new(row.Key, content, row.Revision, row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion));
 
     // --- [VALUES]
 

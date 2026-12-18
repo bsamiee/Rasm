@@ -26,10 +26,10 @@ internal static class QueueCommands {
     // --- [STAGES]
 
     private static IO<Unit> Queued(RhinoDoc doc)
-        => from held in RenderQueue.Read(doc)
-           from shown in Shown(held)
+        => from menu in Reload(doc, QueuedRender.Of(new RenderView.Active()))
+           from shown in Shown(menu.Queue)
            from looks in LookLibrary.Of(doc).Read
-           from act in new Stages<Menu, RunAct>(new Menu(QueuedRender.Of(new RenderView.Active()), held), static _ =>
+           from act in new Stages<Menu, RunAct>(menu, static _ =>
                    Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Queue.Prompt"), new ValueRequest<Unit>(new Domain<Unit>.Any()),
                        static _ => IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled)) with {
                        Accepts = new() { Nothing = Some(new NothingEntry<StageStep<Menu, RunAct>>(None, IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) },
@@ -48,6 +48,7 @@ internal static class QueueCommands {
                ],
                Commands = Commands(doc, looks.Head.IfNone(LookLibrary.Empty)),
                Changed = (menu, commit) => Changed(doc, menu, commit),
+               Executed = menu => Refreshed(doc, menu.Draft),
            }.Ask(doc).Map(static chosen => Some(chosen))
                | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<RunAct>.None))
            from acted in act.Traverse(chosen => QueueRun.Act(doc, chosen)).As()
@@ -61,9 +62,18 @@ internal static class QueueCommands {
                        RenderQueue.Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Undo(menu.Queue, next.Queue, None, nameof(RenderQueue)), queue =>
                            Fault.Unless(queue.Entries == menu.Queue.Entries, RhinoReason.Mismatched, nameof(RenderQueue))
                                .Map(_ => queue with { Entries = next.Queue.Entries })))).As()
-                   from read in RenderQueue.Read(doc)
-                   from shown in Shown(read)
-                   select (StageStep<Menu, RunAct>)new StageStep<Menu, RunAct>.Next(next with { Queue = read }) { Undoable = false }));
+                   from refreshed in Refreshed(doc, next.Draft)
+                   select refreshed));
+
+    private static IO<Menu> Reload(RhinoDoc doc, QueuedRender draft)
+        => from queue in RenderQueue.Read(doc)
+           from reading in QueueRun.Reading.Read(doc)
+           select new Menu(draft, queue, reading.Entries.Filter(entry => reading.CanRetry(entry.Id)).Strict());
+
+    private static IO<StageStep<Menu, RunAct>> Refreshed(RhinoDoc doc, QueuedRender draft)
+        => from menu in Reload(doc, draft)
+           from shown in Shown(menu.Queue)
+           select (StageStep<Menu, RunAct>)new StageStep<Menu, RunAct>.Next(menu) { Undoable = false };
 
     // --- [COMMANDS]
 
@@ -81,9 +91,16 @@ internal static class QueueCommands {
                 }),
             },
             Row.Choose<Menu, RenderView>("Add", static menu => menu.Queue.Offered,
-                    static (menu, view) => menu with { Queue = menu.Queue.Added(menu.Draft with { Id = Guid.CreateVersion7(), View = view }) }) with {
+                    static (menu, view) => menu with { Queue = menu.Queue.Added(Selected(menu, view) with { Id = Guid.CreateVersion7() }) }) with {
                 Face = static (menu, view) => new Item<RenderView>((menu.Draft with { View = view }).Label),
             },
+            Row.Choose<Menu, RenderView>(nameof(QueuedRender.View), static menu => menu.Queue.Offered,
+                static (menu, view) => menu with { Draft = Selected(menu, view) }) with {
+                Face = static (menu, view) => new Item<RenderView>((menu.Draft with { View = view, Name = None }).Label),
+            },
+            Row.Choose<Menu, QueuedRender>("Edit", static menu => menu.Queue.Entries,
+                static (menu, entry) => menu with { Draft = entry }) with { Face = Entry },
+            Row.Change<Menu>("Save", static menu => menu with { Queue = menu.Queue.Replaced(menu.Draft) }),
             Row.Choose<Menu, QueuedRender>("Remove", static menu => menu.Queue.Entries,
                 static (menu, entry) => menu with { Queue = menu.Queue.Removed(entry.Id) }) with { Face = Entry },
             Row.Choose<Menu, QueuedRender>("Switch", static menu => menu.Queue.Entries,
@@ -92,6 +109,10 @@ internal static class QueueCommands {
                 static (menu, entry) => menu with { Queue = menu.Queue.Duplicated(entry.Id) }) with { Face = Entry },
             .. Enum.GetValues<AnimationProperties.CaptureTypes>().Where(static kind => kind is not AnimationProperties.CaptureTypes.None)
                 .Select(kind => Row.Run<Menu>(kind.ToString(), menu => RenderQueue.AddedAnimation(doc, kind, menu.Draft))),
+            Row.Run<Menu>("Preflight", menu => QueueRun.Preflight(doc, menu.Queue).Bind(found =>
+                found.Found.IsEmpty ? CommandRun.Tell(DarkroomWords.Write("Night.RenderCount", ("count", menu.Queue.Entries.Count(static entry => entry.Active))))
+                    : found.Found.IterM(finding => CommandRun.Tell(finding.Reason.Message)))),
+            Row.Change<Menu>(nameof(RunAct.Now), static menu => menu with { Act = Some<RunAct>(new RunAct.Now(menu.Draft)) }),
             Row.Choose<Menu, QueueTarget>(nameof(RunAct.Start), static menu => QueueTarget.All(menu.Queue.Output),
                 static (menu, target) => menu with { Act = Some<RunAct>(new RunAct.Start(target)) }) with {
                 Face = static (_, target) => new Item<QueueTarget>(target switch {
@@ -104,8 +125,13 @@ internal static class QueueCommands {
             Row.Change<Menu>(nameof(RunAct.Pause), static menu => menu with { Act = Some<RunAct>(new RunAct.Pause()) }),
             Row.Change<Menu>(nameof(RunAct.Continue), static menu => menu with { Act = Some<RunAct>(new RunAct.Continue()) }),
             Row.Change<Menu>(nameof(RunAct.Resume), static menu => menu with { Act = Some<RunAct>(new RunAct.Resume()) }),
+            Row.Choose<Menu, QueuedRender>(nameof(RunAct.Retry), static menu => menu.Retryable,
+                static (menu, entry) => menu with { Act = Some<RunAct>(new RunAct.Retry(entry.Id)) }) with { Face = Entry },
             Row.Change<Menu>(nameof(RunAct.Stop), static menu => menu with { Act = Some<RunAct>(new RunAct.Stop()) }),
         ];
+
+    private static QueuedRender Selected(Menu menu, RenderView view)
+        => menu.Draft with { View = view, SourceId = menu.Queue.Sources.Find(source => source.View == view).Bind(static source => source.Id) };
 
     private static Item<QueuedRender> Entry(Menu menu, QueuedRender entry) => new(entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label)));
 
@@ -115,7 +141,7 @@ internal static class QueueCommands {
 
     // --- [MODELS]
 
-    private sealed record Menu(QueuedRender Draft, RenderQueue Queue) {
+    private sealed record Menu(QueuedRender Draft, RenderQueue Queue, Seq<QueuedRender> Retryable) {
         public Option<RunAct> Act { get; init; }
     }
 }

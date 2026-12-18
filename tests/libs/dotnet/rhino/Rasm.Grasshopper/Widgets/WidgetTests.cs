@@ -13,6 +13,8 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Styling;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Widgets;
@@ -29,7 +31,7 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
         Ports = static ports => ports.With<WidgetState>(
             static (WidgetRead read) => read.State,
             static port => port with {
-                Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty) { Clock = TimeProvider.System }, TimeProvider.System)),
+                Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty), TimeProvider.System)),
             }),
     };
 }
@@ -106,4 +108,56 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from overridden in Solutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems))
             select unit).Bracket());
+
+    [Fact]
+    public Task WireframeAndBoundingBoxStylesDropWidgetFacesWhileOtherStylesFollowTheDocument()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromList<WidgetState>([new(2)]))
+            from observed in IO.lift(() => {
+                graph.Document.Display.DrawMeshes = true;
+                Assert.All(Enum.GetValues<ObjectDisplayStyle>(), style => {
+                    graph.Component.DisplayStyle = style;
+                    WidgetPreview preview = WidgetPreview.Of(graph.Component, graph.Document.Display, DisplayRules.Empty);
+                    Assert.Equal(style is not (ObjectDisplayStyle.Wireframe or ObjectDisplayStyle.BoundingBox or ObjectDisplayStyle.BoundingBoxCorners), preview.Meshes);
+                    Assert.Equal(graph.Document.Display.DrawWires, preview.Wires);
+                    Assert.Equal(style, preview.Style);
+                });
+            }).OnMainThread
+            select unit).Bracket());
+
+    [Fact]
+    public void AStoredPoseRestoresEachKnobBySiteWhateverItsOrdinal() {
+        KnobAt at = new("Shape", "Value", "{8;3}", 1, 0);
+        WidgetPose pose = WidgetPose.Of([new Knob(at, new KnobOrdinal(0, 0, 0, 1, 0), "Value", 2.5d, None)], static knob => knob.Value);
+        WidgetPose restored = Conversions.Required(((GrasshopperIO.IReader)GrasshopperIO.DataBase.Node.Create(nameof(WidgetPose), pose)).FindReader(nameof(WidgetPose)))
+            .Map(static reader => new WidgetPose(reader)).ThrowIfFail();
+        Assert.Equal(pose.Values, restored.Values);
+        Assert.Equal(pose.Text, restored.Text);
+        Assert.Equal(Some(2.5d), restored.Find(at, new KnobOrdinal(4, 4, 4, 4, 4)));
+    }
+
+    [Fact]
+    public void PeriodicPosesTurnTheShortWayAndKeepWholeTurns() {
+        Scale turn = Scale.Free with { Curve = new ScaleCurve.Periodic(360d) };
+        Assert.Equal(20d, PoseFrame.Delta(turn, 350d, 10d));
+        Assert.Equal(360d, PoseFrame.Delta(turn, 0d, 360d));
+        Assert.Equal(-340d, PoseFrame.Delta(Scale.Free, 350d, 10d));
+        Assert.Equal(0d, WidgetLink<WidgetState, double>.Measured(turn, 350d, 10d, 0.5d));
+        Assert.Equal([0d, 0.5d, 1d, 1d, 0d], Seq(PoseFrame.At(0L, 5L), PoseFrame.At(2L, 5L), PoseFrame.At(4L, 5L), PoseFrame.At(9L, 5L), PoseFrame.At(3L, 1L)));
+    }
+
+    [Fact]
+    public void MeasuredPosesBlendAlongTheScaleCurveAndSettleOnItsStep() {
+        Assert.Equal(10d, WidgetLink<WidgetState, double>.Measured(Scale.Free with { Curve = new ScaleCurve.Log() }, 1d, 100d, 0.5d), 9);
+        Assert.Equal(1.5d, WidgetLink<WidgetState, double>.Measured(Scale.Free, 0d, 3d, 0.5d));
+        Assert.Equal(2d, WidgetLink<WidgetState, double>.Measured(Scale.Count, 0d, 3d, 0.5d));
+    }
+
+    [Fact]
+    public void EasedPoseProgressKeepsExactEndsAndShapesTheInterior() {
+        ViewportWidget<WidgetState> eased = new(new WidgetDefinition<WidgetState>(static _ => Widget.Empty), TimeProvider.System) { Easing = Easing.EaseIn };
+        Assert.Equal([0d, 0.3d, 1d], Seq(0d, 0.3d, 1d).Map((eased with { Easing = Easing.Linear }).Eased));
+        Assert.Equal([0d, 1d], Seq(0d, 1d).Map(eased.Eased));
+        Assert.True(eased.Eased(0.5d) < 0.5d);
+    }
 }

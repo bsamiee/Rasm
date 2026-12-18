@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <concepts>
 #include <exception>
+#include <expected>
 #include <functional>
 #include <new>
 #include <optional>
@@ -26,16 +27,18 @@ namespace rhino::values {
 // --- [EXCEPTIONS]
 
 template <std::invocable<rhino_status> Recover, std::invocable Operation>
-auto unpooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> try {
+auto unpooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation> try {
     return std::invoke(std::forward<Operation>(operation));
 } catch (NSException* __unsafe_unretained caught) {
     os_log_error(OS_LOG_DEFAULT, "%{public}@: %{public}@", caught.name, caught.reason);
     return std::invoke(std::forward<Recover>(recover), rhino_status_failed);
+} catch (const std::bad_expected_access<Rhino_error>& refused) {
+    return std::invoke(std::forward<Recover>(recover), status_of(refused.error()));
 } catch (const std::bad_alloc&) {
     os_log_error(OS_LOG_DEFAULT, "out of memory");
     return std::invoke(std::forward<Recover>(recover), rhino_status_out_of_memory);
 } catch (const std::exception& caught) {
-    os_log_error(OS_LOG_DEFAULT, "%{public}@", @(caught.what()));
+    os_log_error(OS_LOG_DEFAULT, "%{private}@", @(caught.what()));
     return std::invoke(std::forward<Recover>(recover), rhino_status_failed);
 } catch (...) {
     os_log_error(OS_LOG_DEFAULT, "exception of an unknown type");
@@ -43,7 +46,7 @@ auto unpooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::i
 }
 
 template <std::invocable<rhino_status> Recover, std::invocable Operation>
-auto pooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
+auto pooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation> {
     @autoreleasepool {
         return unpooled_catch(std::forward<Recover>(recover), std::forward<Operation>(operation));
     }
@@ -55,15 +58,15 @@ auto contain(Operation&& operation) noexcept -> void {
 }
 
 template <std::invocable Fallback, std::invocable Operation>
-    requires std::convertible_to<std::invoke_result_t<Fallback&>, std::invoke_result_t<Operation&>>
-auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
-    return pooled_catch([&fallback](rhino_status) -> std::invoke_result_t<Operation&> { return std::invoke(std::forward<Fallback>(fallback)); }, std::forward<Operation>(operation));
+    requires std::convertible_to<std::invoke_result_t<Fallback>, std::invoke_result_t<Operation>>
+auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation> {
+    return pooled_catch([&fallback](rhino_status) -> std::invoke_result_t<Operation> { return std::invoke(std::forward<Fallback>(fallback)); }, std::forward<Operation>(operation));
 }
 
 template <typename Fallback, std::invocable Operation>
-    requires(!std::invocable<Fallback&>) && std::convertible_to<Fallback, std::invoke_result_t<Operation&>>
-auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
-    return pooled_catch([&fallback](rhino_status) -> std::invoke_result_t<Operation&> { return std::forward<Fallback>(fallback); }, std::forward<Operation>(operation));
+    requires(!std::invocable<Fallback>) && std::convertible_to<Fallback, std::invoke_result_t<Operation>>
+auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation> {
+    return pooled_catch([&fallback](rhino_status) -> std::invoke_result_t<Operation> { return std::forward<Fallback>(fallback); }, std::forward<Operation>(operation));
 }
 
 // --- [ENTRIES]

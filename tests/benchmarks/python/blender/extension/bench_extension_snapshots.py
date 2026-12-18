@@ -9,8 +9,10 @@ from expression import Some
 from expression.collections import seq
 import pytest
 
-from rasm.blender.data import assigned, Descriptor, Identity, Snapshot
-from rasm.blender.settings import Attachment
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.descriptors import Descriptor
+from rasm.blender.data.rna.snapshots import assigned, Snapshot
+from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
 from rasm.blender_host.plugin import datablock_counts, Registered
 from rasm.records import content_hash

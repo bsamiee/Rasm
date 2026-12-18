@@ -1,61 +1,94 @@
 using System.IO.Pipelines;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
+using Rasm.Traversals;
 
 namespace Rasm.Data.Remote;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class RemoteCatalog {
-    internal const StoreCapabilities Forwarded = ~(StoreCapabilities.InteractiveTransaction | StoreCapabilities.LocalCache | StoreCapabilities.BatchStreams);
+    internal const StoreCapabilities Forwarded = StoreCapabilities.ReadTransaction | StoreCapabilities.WriteTransaction
+        | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values | StoreCapabilities.Rows
+        | StoreCapabilities.MutateRows | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Queues | StoreCapabilities.Blobs
+        | StoreCapabilities.PresignBlob | StoreCapabilities.Stages | StoreCapabilities.Search | StoreCapabilities.Cache | StoreCapabilities.Watch
+        | StoreCapabilities.Follow | StoreCapabilities.Publish | StoreCapabilities.BatchMatching | StoreCapabilities.ReadyWatch;
 
     private readonly HashMap<string, Entry> _entries;
+    private readonly RemoteLimits _limits;
 
-    private RemoteCatalog(HashMap<string, Entry> entries) => _entries = entries;
+    private RemoteCatalog(HashMap<string, Entry> entries, RemoteLimits limits) => (_entries, _limits) = (entries, limits);
 
-    public static RemoteCatalog Empty { get; } = new(HashMap<string, Entry>());
+    public static RemoteCatalog Empty { get; } = new(HashMap<string, Entry>(), RemoteLimits.Default);
 
-    public RemoteCatalog WithType<T>(StoreCodec<T> codec) where T : class => new(_entries.AddOrUpdate(Named<T>(), new Entry<T>(codec)));
+    public RemoteCatalog WithType<T>(StoreCodec<T> codec) where T : class => new(_entries.AddOrUpdate(Named<T>(), new Entry<T>(codec)), _limits);
+
+    public Fin<RemoteCatalog> WithLimits(RemoteLimits limits) => limits.Validated().Map(valid => new RemoteCatalog(_entries, valid));
 
     internal static string Named<T>() => typeof(T).FullName ?? typeof(T).Name;
 
     internal Option<StoreCodec<T>> Codec<T>() where T : class => _entries.Find(Named<T>()).Bind(static entry => entry is Entry<T> typed ? Some(typed.Codec) : None);
 
     public IO<Unit> Handle(Store target, PipeReader input, PipeWriter output)
-        => Frame.Read(input)
-            .Bind(frame => Dispatch(target, input, output, frame))
-            .IfFail(error => new Frame.Closed(Refusal.Of(error)).Written(output))
+        => Frame.Read(input, _limits)
+            .Bind(frame => {
+                RemoteLimits receiving = (frame switch {
+                    Frame.Hello hello => hello.Receiving,
+                    Frame.Run run => run.Receiving,
+                    Frame.Open open => open.Receiving,
+                    Frame.Welcome or Frame.Ran or Frame.Chunk or Frame.Noticed or Frame.Closed or Frame.UploadCommitted => null,
+                }) ?? RemoteLimits.Default;
+                return IO.lift(receiving.Validated()).Map(peer => (Frame: frame, Sending: _limits.SendingTo(peer)));
+            })
+            .Map(exchange => Dispatch(target, input, output, exchange.Frame, exchange.Sending)
+                .IfFail(error => Refused(output, error, exchange.Sending)))
+            .IfFail(error => IO.pure(Refused(output, error, _limits)))
+            .Flatten()
             .Map(static _ => unit);
 
-    private IO<bool> Dispatch(Store target, PipeReader input, PipeWriter output, Frame frame)
-        => frame switch {
-            Frame.Hello { Version: Frame.Protocol } => new Frame.Welcome(target.Interpreter.Capabilities & Forwarded, toSeq(_entries.Keys)).Written(output),
-            Frame.Run run => target.Run(run.Scope.Fold(run.Commands.Traverse(Planned).As(), static (commands, scope) => commands.In(scope)))
-                .Bind(values => new Frame.Ran(values).Written(output)),
-            Frame.Open { Stream: StreamRequest.ReadBlob read } => target.Run(Blob.Read(
-                    read.Key, (meta, content) => Ack(new Reply.Blobs([meta])).Streamed(output, writer => Frame.Pump(content, writer)), read.Read))
-                .Bind(found => Acknowledged(found, output)),
-            Frame.Open { Stream: StreamRequest.WriteBlob write } => target.Run(Blob.Write(
-                    write.Target, new BlobSource.Writer(destination => Frame.Received<Frame.Chunk>(input, identity)
-                        .ReduceIO(unit, (_, chunk) => IO.liftVAsync(env => destination.WriteAsync(chunk.Bytes, env.Token).ToUnit()).Map(static _ => Reduced.Unit))),
-                    Some(write.Headers), write.When))
-                .Bind(outcome => Ack(new Reply.File(outcome)).Written(output)),
-            Frame.Open { Stream: StreamRequest.Watch watch } => Notices(target.Run(ChangeNotice.Watch(watch.Channel, watch.Prefix)), output),
-            Frame.Open { Stream: StreamRequest.Follow follow } => Notices(target.Run(ChangeNotice.Follow(follow.Subscriber, follow.Channels)), output),
-            Frame.Hello or Frame.Welcome or Frame.Ran or Frame.Chunk or Frame.Noticed or Frame.Closed => IO.fail<bool>(Fault.Of(DataReason.Unsupported, frame)),
-        };
+    private IO<bool> Dispatch(Store target, PipeReader input, PipeWriter output, Frame frame, RemoteLimits sending)
+        => (frame is Frame.Open { Stream: StreamRequest.WriteBlob }
+            ? unitIO
+            : Frame.Ended(input))
+            .Bind(_ => frame switch {
+                Frame.Hello { Version: Frame.Protocol } => new Frame.Welcome(
+                    target.Interpreter.Capabilities & Forwarded, toSeq(_entries.Keys), Frame.SupportedFeatures, _limits).Written(output, sending),
+                Frame.Run run => IO.lift(run.Validated(_limits))
+                    .Bind(commands => target.Run(run.Scope.Fold(commands.Traverse(Planned).As(), static (operations, scope) => operations.In(scope))))
+                    .Bind(values => new Frame.Ran(values).Written(output, sending)),
+                Frame.Open { Stream: StreamRequest.ReadBlob read } => target.Run(Blob.Read(
+                        read.Key, (meta, content) => Ack(new Reply.Blobs([meta])).Streamed(output, sending,
+                            () => Frame.Pump(content, output, sending).Map(static pumped => pumped.Open)), read.Read))
+                    .Bind(found => found.Match(Some: IO.pure, None: () => Ack(new Reply.Blobs([])).Written(output, sending))),
+                Frame.Open { Stream: StreamRequest.WriteBlob write } => target.Run(Blob.Write(
+                        write.Target,
+                        new BlobSource.Writer(destination => Frame.ReceiveUpload(input, destination, write.RequireTerminator, _limits)),
+                        Some(write.Headers), write.When))
+                    .Bind(outcome => Ack(new Reply.File(outcome)).Written(output, sending)),
+                Frame.Open { Stream: StreamRequest.Watch watch } => target.Run(ChangeNotice.Watch(watch.Channel, watch.Prefix))
+                    .Bind(source => Notices(source, output, sending)),
+                Frame.Open { Stream: StreamRequest.Follow follow } => target.Run(ChangeNotice.Follow(follow.Subscriber, follow.Channels))
+                    .Bind(source => Notices(source, output, sending)),
+                Frame.Open { Stream: StreamRequest.Subscribe watch } => target.Run(ChangeNotice.Subscribe(watch.Channel, watch.Prefix))
+                    .Using(subscription => Notices(subscription.Notices, output, sending)),
+                Frame.Hello or Frame.Welcome or Frame.Ran or Frame.Chunk or Frame.Noticed or Frame.Closed or Frame.UploadCommitted
+                    => IO.fail<bool>(Fault.Of(DataReason.Unsupported, frame.GetType())),
+            });
+
+    private static IO<bool> Refused(PipeWriter output, Error error, RemoteLimits sending)
+        => DataReason.IsCancelled(error)
+            ? IO.fail<bool>(error)
+            : new Frame.Closed(Refusal.Of(error)).Written(output, sending)
+                .IfFail(cause => DataReason.Invalid.IsCauseOf(cause)
+                    ? new Frame.Closed([new Refusal(DataReason.Invalid, nameof(RemoteLimits.MaxFrameBytes), None)]).Written(output, sending)
+                    : IO.fail<bool>(cause));
 
     private static Frame.Ran Ack(Reply value) => new([value]);
 
-    private static IO<bool> Acknowledged(Option<bool> found, PipeWriter output) => found.Match(Some: static sent => IO.pure(sent), None: () => Ack(new Reply.Blobs([])).Written(output));
-
-    private static IO<bool> Notices(IO<Source<ChangeNotice>> notices, PipeWriter output) {
-        return notices.Bind(Send);
-
-        IO<bool> Send(Source<ChangeNotice> source)
-            => Ack(new Reply.Void()).Streamed(output, writer => source.ReduceIO(state: true, (_, notice) => new Frame.Noticed(notice).Written(writer)
+    private static IO<bool> Notices(Source<ChangeNotice> source, PipeWriter output, RemoteLimits sending)
+        => Ack(new Reply.Void()).Streamed(output, sending, () => source.ReduceIO(state: true,
+            (_, notice) => new Frame.Noticed(notice).Written(output, sending)
                 .Map(static heard => heard ? Reduced.Continue(value: true) : Reduced.Done(value: false))));
-    }
 
     private static Fin<IO<IO<Reply>>> Wrapped<T>(Fin<IO<IO<T>>> plan, Func<T, Reply> wrap) => plan.Map(stage => stage.Map(read => read.Map(wrap)));
 
@@ -88,6 +121,8 @@ public sealed class RemoteCatalog {
             Command.DeleteDocument delete => Document.Delete(delete.Collection, delete.Key, delete.When)
                 .Map<Reply>(static deleted => new Reply.Flag(deleted)),
             Command.ListDocuments list => Document.List(list.Collection, Some(list.Page)).Map<Reply>(static docs => new Reply.Documents(docs)),
+            Command.ListDocumentValues list => Page.Listed(Some(list.Page), (target, page) => target.ListDocumentValues(list.Collection, page))
+                .Map<Reply>(static docs => new Reply.DocumentValues(docs)),
             Command.GetValue get => new Operation<Reply>(
                 Replay.Idempotent,
                 (target, _, _) => Wrapped(target.GetValue(get.Keyspace, get.Key), static entry => new Reply.Entry(entry))),

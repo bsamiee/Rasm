@@ -53,6 +53,74 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         }
     }
 
+    [Fact]
+    public async Task RunAsyncProvidesTypedContextHonorsCustomNameAndRestoresAmbientState() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        const string Name = "custom-worker";
+        string variable = ProcessEnvironment.Key(Some(Name), "OUTPUT_DIR");
+        string? prior = Environment.GetEnvironmentVariable(variable);
+        Baggage baggage = Baggage.Current;
+        TextMapPropagator propagator = Propagators.DefaultTextMapPropagator;
+        Activity? parent = Activity.Current;
+        try {
+            Environment.SetEnvironmentVariable(variable, folder.FullName);
+            int status = await ProcessEntry.RunAsync(
+                TimeProvider.System,
+                static context => IO.lift(() => {
+                    Assert.Equal(Name, context.Name);
+                    Assert.Same(TimeProvider.System, context.Time);
+                    context.Logger.Failed(Error.New("handled diagnostic"));
+                    return 0;
+                }),
+                new ProcessOptions { Name = Some(Name), CancelOnSignals = false });
+
+            Assert.Equal(0, status);
+            Assert.Same(parent, Activity.Current);
+            Assert.Equal(baggage, Baggage.Current);
+            Assert.Same(propagator, Propagators.DefaultTextMapPropagator);
+            string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{Name}.log"), TestContext.Current.CancellationToken);
+            JsonElement row = Assert.Single(lines.Select(static line => JsonElement.Parse(line)), static entry => entry.GetProperty("severity_number").GetInt32() is 17);
+            Assert.Equal("handled diagnostic", row.GetProperty("attributes").GetProperty("error.message").GetString());
+        } finally {
+            Environment.SetEnvironmentVariable(variable, prior);
+            Baggage.Current = baggage;
+            Sdk.SetDefaultTextMapPropagator(propagator);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsyncCancelsThroughCallerTokenAndReturnsCancellationExitCode() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        const string Name = "cancel-worker";
+        string variable = ProcessEnvironment.Key(Some(Name), "OUTPUT_DIR");
+        string? prior = Environment.GetEnvironmentVariable(variable);
+        Activity? parent = Activity.Current;
+        using CancellationTokenSource stop = new();
+        try {
+            Environment.SetEnvironmentVariable(variable, folder.FullName);
+            await stop.CancelAsync();
+            int status = await ProcessEntry.RunAsync(
+                TimeProvider.System,
+                static _ => IO.liftAsync(static environment => Task.Delay(Timeout.InfiniteTimeSpan, environment.Token).ToUnit()).Map(static _ => 0),
+                new ProcessOptions { Name = Some(Name), CancelOnSignals = false, CancellationToken = stop.Token });
+
+            Assert.Equal(130, status);
+            Assert.Same(parent, Activity.Current);
+        } finally {
+            Environment.SetEnvironmentVariable(variable, prior);
+        }
+    }
+
+    [Fact]
+    public void RunRejectsBlankNameAndNegativeCrashFlushBudgetWithoutInvokingProgram() {
+        Atom<bool> invoked = Atom(false);
+        Func<ProcessContext, IO<int>> body = _ => invoked.SwapIO(static _ => true).Map(static _ => 0);
+
+        Assert.Equal(1, ProcessEntry.Run(TimeProvider.System, body, new ProcessOptions { Name = Some("   "), CancelOnSignals = false }));
+        Assert.Equal(1, ProcessEntry.Run(TimeProvider.System, body, new ProcessOptions { CrashFlushBudget = -new ProcessOptions().CrashFlushBudget, CancelOnSignals = false }));
+        Assert.False(invoked.Value);
+    }
+
     // --- [HOST]
 
     [Fact]
@@ -85,5 +153,12 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             Environment.SetEnvironmentVariable(Variable, prior);
             Sdk.SetDefaultTextMapPropagator(propagator);
         }
+    }
+
+    [Fact]
+    public void AddTelemetryRejectsNegativeCrashFlushBudget() {
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { ApplicationName = "budget-host" });
+
+        _ = Assert.Throws<ArgumentOutOfRangeException>(() => builder.AddTelemetry(new TelemetryOptions { CrashFlushBudget = -new TelemetryOptions().CrashFlushBudget }));
     }
 }

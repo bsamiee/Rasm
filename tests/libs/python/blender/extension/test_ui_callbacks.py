@@ -65,7 +65,7 @@ def _observe(ui_pump: UiPump, value: int, notified: list[int], drawn: list[tuple
 
 
 @pytest.mark.blender_ui
-@pytest.mark.parametrize("saved_frame", (17, 31))
+@pytest.mark.parametrize("saved_frame", [17, 31])
 def test_callbacks_survive_file_reload(addon: ModuleType, ui_pump: UiPump, tmp_path: Path, saved_frame: int) -> Generator[float]:
     """`Subscription`, `Timer`, and `Overlay` + `Signal` fire before and after `.blend` save and reopen."""
     notified, drawn, ticks, marker, signal, overlay, binding, timer = _callback_bundle()

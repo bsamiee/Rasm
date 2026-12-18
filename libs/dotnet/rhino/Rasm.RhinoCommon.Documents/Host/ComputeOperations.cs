@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Globalization;
 using System.Text.Json;
-using NodaTime;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Rhino.FileIO;
@@ -168,11 +167,11 @@ public sealed record DefinitionContract(
         HashSet<string> knownNames = toHashSet(Inputs.Map(static port => port.Name));
         Fin<Unit> unknown = toSeq(inputs.Keys)
             .Traverse(name => Fault.Unless(knownNames.Contains(name), RhinoReason.Unknown, name))
-            .As().Map(unit);
+            .As().Map(static _ => unit);
         Fin<Unit> missing = Inputs
             .Filter(static port => port.AtLeast > 0 && port.Default.IsNone)
             .Traverse(port => Fault.Unless(inputs.ContainsKey(port.Name), RhinoReason.Missing, port.Name))
-            .As().Map(unit);
+            .As().Map(static _ => unit);
         return (unknown, missing).Apply(static (_, _) => unit).As();
     }
 
@@ -379,7 +378,7 @@ public sealed record ScriptEvaluationRequest {
             .As();
 }
 
-public sealed record ScriptEvaluationResult(ScriptLanguage Language, Map<string, JsonElement> Outputs, string Stdout, string Stderr, Duration Elapsed) {
+public sealed record ScriptEvaluationResult(ScriptLanguage Language, Map<string, JsonElement> Outputs, string Stdout, string Stderr, NodaTime.Duration Elapsed) {
     public Fin<T> Output<T>(string name) where T : notnull
         => Outputs.Find(name).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(ComputeJson.Deserialize<T>);
 
@@ -392,7 +391,9 @@ public sealed record ScriptEvaluationResult(ScriptLanguage Language, Map<string,
                 ? toMap(map.EnumerateObject().Select(static property => (property.Name, property.Value.Clone())))
                 : [],
             None: static () => []);
-        Duration elapsed = JsonFields.Double(node, "elapsedMs").Map(Duration.FromMilliseconds).IfNone(Duration.Zero);
+        NodaTime.Duration elapsed = JsonFields.Property(node, "elapsedMs")
+            .Bind(static value => value.ValueKind is JsonValueKind.Number && value.TryGetDouble(out double ms) && double.IsFinite(ms) ? Some(NodaTime.Duration.FromMilliseconds(ms)) : None)
+            .IfNone(NodaTime.Duration.Zero);
         return new ScriptEvaluationResult(language, outputs, JsonFields.String(node, "stdout").IfNone(""), JsonFields.String(node, "stderr").IfNone(""), elapsed);
     }
 }

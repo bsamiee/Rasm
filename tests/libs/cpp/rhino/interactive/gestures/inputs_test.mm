@@ -1,6 +1,7 @@
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -8,6 +9,7 @@
 
 #include "rhino/headless_document.hpp"
 #include "rhino/interactive/gestures/inputs.h"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -28,9 +30,7 @@ TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only
     box->BindToViewport(view->MainViewport().RuntimeSerialNumber());
     REQUIRE(document()->AddUserInterfaceObject(box, ON_CreateId()));
     const auto remove = boost::scope::make_scope_exit([&] noexcept {
-        if (auto* const live = document()) {
-            live->RemoveUserInterfaceObject(box->RuntimeSerialNumber());
-        }
+        std::ranges::for_each(rhino::values::borrowed(document()), [&](CRhinoDoc& live) { live.RemoveUserInterfaceObject(box->RuntimeSerialNumber()); });
     });
     box->TakeKeyboardFocus(document());
     REQUIRE(box->HasKeyboardFocus());

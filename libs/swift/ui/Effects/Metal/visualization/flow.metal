@@ -113,7 +113,7 @@ struct Trail_vertex {
     const auto stroke = [&] {
         const float2 from = prior.position * viewport.xy;
         const float2 to = next.position * viewport.xy;
-        const float travel = metal::length(to - from);
+        const float travel = metal::fast::length(to - from);
         const float2 along = travel > 0.0F ? (to - from) / travel : float2(1.0F, 0.0F);
         const float2 side = strip_corner(corner) * 2.0F - 1.0F;
         const float radius = viewport.z > 0.0F ? viewport.z : next.radius;

@@ -110,26 +110,29 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     internal Seq<Type> AsyncProjections => Projections.Filter(static row => row.Lifecycle is ProjectionLifecycle.Async).Map(static row => row.Projection.GetType());
 
     internal NpgsqlDataSource DataSource(string connection, SqlAccess access) {
+        string name = $"{DatabaseSchema} {access}";
         NpgsqlConnectionStringBuilder defaults = access switch {
-            SqlAccess.Direct => new() { KeepAlive = 30, MaxAutoPrepare = 64 },
-            SqlAccess.Write => new() { NoResetOnClose = true },
-            SqlAccess.Read => new() { MaxAutoPrepare = 64 },
+            SqlAccess.Direct => new() { ApplicationName = name, KeepAlive = 30, MaxAutoPrepare = 64 },
+            SqlAccess.Write => new() { ApplicationName = name, NoResetOnClose = true },
+            SqlAccess.Read => new() { ApplicationName = name, MaxAutoPrepare = 64 },
         };
-        defaults.ApplicationName = $"{DatabaseSchema} {access}";
-        NpgsqlDataSourceBuilder builder = new($"{defaults.ConnectionString};{connection}");
-        _ = builder.UseNodaTime().UseVector();
-        _ = builder.UsePhysicalConnectionInitializer(RequireSupportedConnection, static connection => {
-            RequireSupportedConnection(connection);
-            return Task.CompletedTask;
-        });
-        _ = Loggers.Iter(loggers => builder.UseLoggerFactory(loggers));
-        return JsonOptions.Fold(builder, static (held, options) => held.ConfigureJsonOptions(options)).Build();
+        NpgsqlDataSourceBuilder builder = new($"{defaults.ConnectionString};{connection}") { Name = name };
+        _ = builder.UseVector();
+        return Loggers
+            .Fold(
+                JsonOptions.Fold(
+                    builder.UseNodaTime().UsePhysicalConnectionInitializer(
+                        static opened => _ = ValidateServerVersion(opened.PostgreSqlVersion).ThrowIfFail(),
+                        static opened => ValidateServerVersion(opened.PostgreSqlVersion).Match(
+                            Succ: static _ => Task.CompletedTask,
+                            Fail: static error => Task.FromException(error.ToException()))),
+                    static (held, options) => held.ConfigureJsonOptions(options)),
+                static (held, loggers) => held.UseLoggerFactory(loggers))
+            .Build();
     }
 
     public static Fin<Unit> ValidateServerVersion(Version actual)
         => Fault.Unless(actual.Major >= MinimumServerMajor, DataReason.Unsupported, (ServerVersion: actual, MinimumMajor: MinimumServerMajor));
-
-    private static void RequireSupportedConnection(NpgsqlConnection connection) => _ = ValidateServerVersion(connection.PostgreSqlVersion).ThrowIfFail();
 
     public static Operation<Option<TState>> Aggregate<TState>(StreamKey stream, Option<long> atVersion = default) where TState : class
         => Operation.For<PostgresInterpreter, Option<TState>>(Replay.Idempotent, (postgres, scope) => postgres.Evented(
@@ -167,10 +170,10 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                 .liftAsync(env => stream.Switch(
                     id => session.Events.FetchForWriting<TState>(id, env.Token),
                     key => session.Events.FetchForWriting<TState>(key, env.Token)))
-                .Map(static writing => (State: Optional(writing.Aggregate), Append: (Action<IEnumerable<object>>)writing.AppendMany)),
+                .Map<(Option<TState> State, Action<IEnumerable<object>> Append)>(static writing => (Optional(writing.Aggregate), writing.AppendMany)),
             EventTagQuery query => IO
                 .liftAsync(env => session.Events.FetchForWritingByTags<TState>(query, env.Token))
-                .Map(static boundary => (State: Optional(boundary.Aggregate), Append: (Action<IEnumerable<object>>)boundary.AppendMany)),
+                .Map<(Option<TState> State, Action<IEnumerable<object>> Append)>(static boundary => (Optional(boundary.Aggregate), boundary.AppendMany)),
         }
            from decided in IO.lift(decide(read.State))
            from built in IO.lift(() => PostgresInterpreter.Built(session, decided, []))
@@ -421,8 +424,7 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
             IO.lift(PostgresAddress.ValidateServerVersion(connection.PostgreSqlVersion)).Map(_ => connection));
 
     internal IO<Unit> Reloaded()
-        => Seq(Direct, Pooled, Read).Distinct().MapM(static source => Opened(source)
-            .Using(static connection => IO.liftAsync(env => connection.ReloadTypesAsync(env.Token).ToUnit()))).Map(unit);
+        => Seq(Direct, Pooled, Read).Distinct().IterM(static source => IO.liftAsync(env => source.ReloadTypesAsync(env.Token).ToUnit()));
 
     private static NpgsqlDataSource Targeted(NpgsqlDataSource source, TargetSessionAttributes session) => source is NpgsqlMultiHostDataSource hosts ? hosts.WithTargetSession(session) : source;
 

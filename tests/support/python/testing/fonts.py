@@ -1,19 +1,22 @@
 """Drawn in-memory TrueType probes with deterministic metrics and OpenType features."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from array import array
+from collections.abc import Collection, Iterable, Mapping
 from functools import lru_cache
 from hashlib import blake2s
 from io import BytesIO, StringIO
+from itertools import accumulate, chain
 import re
 from unicodedata import normalize
 
 from fontTools import agl
-from fontTools.feaLib.ast import FeatureBlock, GlyphName, LanguageSystemStatement, SingleSubstStatement
+from fontTools.feaLib.ast import FeatureBlock, GlyphClass, LanguageSystemStatement, SingleSubstStatement
 from fontTools.feaLib.builder import addOpenTypeFeatures
 from fontTools.feaLib.parser import Parser
 from fontTools.fontBuilder import FontBuilder
-from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib.tables._g_l_y_f import Glyph
+from fontTools.misc.timeTools import timestampSinceEpoch
+from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates, flagOnCurve
+from fontTools.ttLib.tables.ttProgram import Program
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -42,9 +45,9 @@ _ARABIC_LETTERS: tuple[tuple[int, tuple[str, str]], ...] = (
     (0x064A, ("D", "YEH")),
     (0x067E, ("D", "BEH")),
     (0x0686, ("D", "HAH")),
-    (0x06A9, ("D", "KAF")),
-    (0x06AF, ("D", "KAF")),
-    (0x06CC, ("D", "FARSI_YEH")),
+    (0x06A9, ("D", "GAF")),
+    (0x06AF, ("D", "GAF")),
+    (0x06CC, ("D", "FARSI YEH")),
 )
 _LETTER_CODES = frozenset(code for code, _ in _ARABIC_LETTERS)
 _POSITIONS = ("isol", "init", "medi", "fina")
@@ -55,24 +58,30 @@ _POSITIONS = ("isol", "init", "medi", "fina")
 def _polygon(contour: _Contour, /) -> tuple[tuple[int, int], ...]:
     match contour:
         case (int(xmin), int(ymin), int(xmax), int(ymax)):
-            return ((xmin, ymin), (xmin, ymax), (xmax, ymax), (xmax, ymin))
+            points = ((xmin, ymin), (xmin, ymax), (xmax, ymax), (xmax, ymin))
         case _:
-            return contour
+            points = contour
+    return () if len(points) < 2 else points[:-1] if points[0] == points[-1] else points
 
 
-def _glyph(contours: Sequence[_Contour], /) -> Glyph:
-    pen = TTGlyphPen(None)
-    for head, *tail in filter(None, map(_polygon, contours)):
-        pen.moveTo(head)
-        for point in tail:
-            pen.lineTo(point)
-        pen.closePath()
-    return pen.glyph()
+def _glyph(contours: tuple[_Contour, ...], /) -> Glyph:
+    polygons = tuple(filter(None, map(_polygon, contours)))
+    glyph = Glyph()
+    glyph.numberOfContours = len(polygons)
+    glyph.coordinates = GlyphCoordinates(chain.from_iterable(polygons))
+    glyph.endPtsOfContours = [stop - 1 for stop in accumulate(map(len, polygons))]
+    glyph.flags = array("B", [flagOnCurve]) * len(glyph.coordinates)
+    glyph.program = Program()
+    glyph.program.fromBytecode(b"")
+    return glyph
 
 
 def _validate_scalars(codes: Iterable[int], /) -> None:
-    if invalid := sorted(code for code in codes if not 0 <= code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF):
-        raise ValueError(f"Expected Unicode scalar values, got {', '.join(f'{code:#x}' for code in invalid)}")
+    match sorted(code for code in codes if not 0 <= code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF):
+        case []:
+            return
+        case invalid:
+            raise ValueError(f"Expected Unicode scalar values, got {', '.join(f'{code:#x}' for code in invalid)}")
 
 
 def _variation_selector(code: int, /) -> bool:
@@ -82,26 +91,54 @@ def _variation_selector(code: int, /) -> bool:
 def _names(family: str, style: str, revision: float, /) -> dict[str, str]:
     full_name = f"{family} {style}"
     family_part, style_part = (re.sub(r"[^a-zA-Z0-9-]", "", normalize("NFKD", part)) for part in (family, style))
-    postscript = f"{family_part}-{style_part}"
-    if not family_part or not style_part or len(postscript) > 63:
-        postscript = f"{family_part[:50] or 'Probe'}-{blake2s(full_name.encode(), digest_size=6).hexdigest()}"
+    candidate = f"{family_part}-{style_part}"
+    postscript = candidate if family_part and style_part and len(candidate) <= 63 else f"{family_part[:50] or 'Probe'}-{blake2s(full_name.encode(), digest_size=6).hexdigest()}"
     return {"familyName": family, "styleName": style, "uniqueFontIdentifier": postscript, "fullName": full_name, "version": f"Version {revision:.3f}", "psName": postscript}
 
 
-def _layout(builder: FontBuilder, names: Sequence[str], features: str, /) -> None:
+def _form(tag: str, pairs: tuple[tuple[str, str], ...], /) -> FeatureBlock:
+    originals, replacements = zip(*pairs, strict=True)
+    feature = FeatureBlock(tag)
+    feature.statements = [SingleSubstStatement([GlyphClass(originals)], [GlyphClass(replacements)], [], [], forceChain=False)]
+    return feature
+
+
+def _layout(builder: FontBuilder, names: Collection[str], features: str, /) -> None:
     mappings = tuple((base, tag, glyph) for glyph in names for base, _, tag in (glyph.rpartition("."),) if tag in _POSITIONS and base in names)
-    document = Parser(StringIO(features), glyphNames=names).parse()
-    forms = tuple(
-        (FeatureBlock(tag), rules)
-        for tag in _POSITIONS
-        if (rules := [SingleSubstStatement([GlyphName(base)], [GlyphName(glyph)], [], [], False) for base, position, glyph in mappings if position == tag])
+    forms = tuple(_form(tag, pairs) for tag in _POSITIONS if (pairs := tuple((base, glyph) for base, position, glyph in mappings if position == tag)))
+    match features, forms:
+        case "", ():
+            return
+        case _:
+            with StringIO(features) as source:
+                document = Parser(source, glyphNames=names).parse()
+            index = max((offset + 1 for offset, statement in enumerate(document.statements) if isinstance(statement, LanguageSystemStatement)), default=0)
+            document.statements[index:index] = forms
+            addOpenTypeFeatures(builder.font, document)
+
+
+def _character_map(
+    names: Collection[str], cmap: tuple[tuple[int, str], ...] | None, variations: tuple[tuple[tuple[int, int], str | None], ...], /
+) -> tuple[dict[int, str], list[tuple[int, int, str | None]] | None]:
+    encoding = dict(cmap) if cmap is not None else {ord(code): name for name in names if "." not in name and len(code := agl.toUnicode(name)) == 1}
+    _validate_scalars(chain(encoding, (code for (code, _), _ in variations)))
+    missing = {*encoding.values(), *(name for _, name in variations if name is not None)}.difference(names)
+    selectors = {selector for (_, selector), _ in variations if not _variation_selector(selector)}
+    bases = {code for (code, _), name in variations if name is None} - encoding.keys()
+    faults = tuple(
+        f"{problem} {values}"
+        for problem, values in (
+            ("Character map references missing glyphs", ", ".join(sorted(missing))),
+            ("Invalid Unicode variation selectors", ", ".join(f"{code:#x}" for code in sorted(selectors))),
+            ("Default Unicode variations require cmap entries for", ", ".join(f"U+{code:04X}" for code in sorted(bases))),
+        )
+        if values
     )
-    for block, rules in forms:
-        block.statements = rules
-    index = max((offset + 1 for offset, statement in enumerate(document.statements) if isinstance(statement, LanguageSystemStatement)), default=0)
-    document.statements[index:index] = [block for block, _ in forms]
-    if document.statements:
-        addOpenTypeFeatures(builder.font, document)
+    match faults:
+        case ():
+            return encoding, [(code, selector, name) for (code, selector), name in variations] or None
+        case _:
+            raise ValueError("\n".join(faults))
 
 
 def _drawn(
@@ -116,31 +153,24 @@ def _drawn(
     /,
 ) -> bytes:
     drawings: dict[str, _Drawing] = {".notdef": (500, ()), **dict(glyphs)}
-    encoding = dict(cmap) if cmap is not None else {ord(code): name for name, _ in glyphs if "." not in name and len(code := agl.toUnicode(name)) == 1}
-    _validate_scalars(encoding)
-    _validate_scalars(code for (code, _), _ in variations)
-    if missing := sorted({*encoding.values(), *(name for _, name in variations if name is not None)} - drawings.keys()):
-        raise ValueError(f"Character map references missing glyphs {', '.join(missing)}")
-    if invalid_selectors := sorted({selector for (_, selector), _ in variations if not _variation_selector(selector)}):
-        raise ValueError(f"Invalid Unicode variation selectors {', '.join(f'{code:#x}' for code in invalid_selectors)}")
-    if missing_bases := sorted({code for (code, _), name in variations if name is None} - encoding.keys()):
-        raise ValueError(f"Default Unicode variations require cmap entries for {', '.join(f'U+{code:04X}' for code in missing_bases)}")
-
-    names = list(drawings)
+    encoding, uvs = _character_map(drawings.keys(), cmap, variations)
     outlines = {name: _glyph(contours) for name, (_, contours) in drawings.items()}
     words = style.casefold().split()
     bold, italic = "bold" in words, "italic" in words
     builder = FontBuilder(1000, isTTF=True)
-    builder.updateHead(created=2082844800, modified=2082844800, macStyle=bold | (italic << 1))
-    builder.setupGlyphOrder(names)
-    builder.setupCharacterMap(encoding, uvs=[(code, selector, name) for (code, selector), name in variations] or None)
+    epoch = timestampSinceEpoch(0)
+    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1))
+    builder.setupGlyphOrder(list(drawings))
+    builder.setupCharacterMap(encoding, uvs=uvs)
     builder.setupGlyf(outlines)
     builder.setupHorizontalMetrics({name: (advance, outlines[name].xMin) for name, (advance, _) in drawings.items()})
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
     builder.setupNameTable(_names(family, style, builder.font["head"].fontRevision))
-    builder.setupOS2(sTypoAscender=ascent, sTypoDescender=descent, usWinAscent=ascent, usWinDescent=-descent, usWeightClass=700 if bold else 400, fsSelection=italic | (bold << 5) | ((not (bold or italic)) << 6))
+    builder.setupOS2(
+        sTypoAscender=ascent, sTypoDescender=descent, usWinAscent=ascent, usWinDescent=-descent, usWeightClass=700 if bold else 400, fsSelection=italic | (bold << 5) | ((not (bold or italic)) << 6)
+    )
     builder.setupPost()
-    _layout(builder, names, features)
+    _layout(builder, drawings.keys(), features)
     with BytesIO() as buffer:
         builder.save(buffer)
         return buffer.getvalue()
@@ -167,7 +197,7 @@ def draw_ttf(
 
     Drawn `.isol`, `.init`, `.medi`, and `.fina` glyphs substitute their drawn base under the declared language systems before custom features.
     """
-    compile_font = _drawn if re.search(r"\binclude\b", features) else _cached_font
+    compile_font = _drawn if re.search(r"include\s*\(", features) else _cached_font
     return compile_font(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())) if variations else (), features, family, style, ascent, descent)
 
 
@@ -176,26 +206,26 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
 
     Required letters come first in repertoire order and can exceed `letter_count`. Additional letters fill the count up to the available repertoire.
     """
-    if letter_count < 0:
-        raise ValueError(f"Letter count must be nonnegative, got {letter_count}")
     wanted = frozenset(required)
     _validate_scalars(wanted)
-    if unsupported := wanted - _LETTER_CODES:
-        raise ValueError(f"Unsupported required letters {', '.join(f'U+{code:04X}' for code in sorted(unsupported))}")
-    selected = tuple(row for row in _ARABIC_LETTERS if row[0] in wanted)
-    other = tuple(row for row in _ARABIC_LETTERS if row[0] not in wanted)
-    chosen = (*selected, *other[: max(0, letter_count - len(selected))])
-    joinings = {0x0640: ("D", "NO_JOINING_GROUP"), **dict(chosen)}
+    match letter_count, sorted(wanted - _LETTER_CODES):
+        case count, _ if count < 0:
+            raise ValueError(f"Letter count must be nonnegative, got {count}")
+        case _, [first, *rest]:
+            raise ValueError(f"Unsupported required letters {', '.join(f'U+{code:04X}' for code in (first, *rest))}")
+        case _:
+            chosen = sorted(_ARABIC_LETTERS, key=lambda row: row[0] not in wanted)[: max(letter_count, len(wanted))]
+    joinings = {0x0640: ("C", "No_Joining_Group"), **dict(chosen)}
     forms: dict[str, _Drawing] = {
-        f"uni{code:04X}{suffix}": (width - reduction, ((left, 0, right, top), *dot))
+        f"uni{code:04X}{suffix}": (advance, ((left_bearing, 0, advance - right_bearing, top), *dot))
         for index, (code, (joining, group)) in enumerate(chosen)
         for width, top in ((360 + (index % 5) * 60, 680 if group == "ALEF" else 240 + (index % 4) * 90),)
-        for dot in ((((width // 2 - 35, -210, width // 2 + 35, -140),) if index % 2 else ()),)
-        for suffix, reduction, left, right in (
-            ("", 0, 20, width - 20),
-            *(((".fina", 0, 0, width - 10),) if with_features else ()),
-            *(((".init", 40, 0, width - 40), (".medi", 60, 0, width - 60)) if with_features and joining == "D" else ()),
+        for suffix, advance, left_bearing, right_bearing in (
+            ("", width, 20, 20),
+            *(((".fina", width, 20, 0),) if with_features else ()),
+            *(((".init", width - 40, 0, 20), (".medi", width - 60, 0, 0)) if with_features and joining == "D" else ()),
         )
+        for dot in (((advance // 2 - 35, -210, advance // 2 + 35, -140),) if index % 2 else (),)
     }
     marks: dict[str, _Drawing] = {
         "uni064E": (0, ((-45, 0, 45, 45),)),
@@ -215,14 +245,18 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
         **({"uni0644_uni0627": (680, ((40, 0, 640, 120), (90, 0, 180, 700), (490, 0, 580, 700)))} if has_lam_alef else {}),
     }
     ligature = (
-        f"table GDEF {{ GlyphClassDef , [uni0644_uni0627], [{' '.join(marks)}], ; }} GDEF;\n"
-        "feature rlig {\n"
-        "  lookupflag IgnoreMarks;\n"
-        "  sub [uni0644.init uni0644.medi] uni0627.fina by uni0644_uni0627;\n"
-        "  subtable;\n"
-        "  sub uni0644 uni0627 by uni0644_uni0627;\n"
-        "} rlig;"
-    ) if has_lam_alef else ""
+        (
+            f"table GDEF {{ GlyphClassDef , [uni0644_uni0627], [{' '.join(marks)}], ; }} GDEF;\n"
+            "feature rlig {\n"
+            "  lookupflag IgnoreMarks;\n"
+            "  sub [uni0644.init uni0644.medi] uni0627.fina by uni0644_uni0627;\n"
+            "  subtable;\n"
+            "  sub uni0644 uni0627 by uni0644_uni0627;\n"
+            "} rlig;"
+        )
+        if has_lam_alef
+        else ""
+    )
     features = f"languagesystem arab dflt;\n{ligature}" if with_features else ""
     return draw_ttf(glyphs, features=features, family="BenchProbe"), joinings, tuple(code for code, _ in chosen)
 

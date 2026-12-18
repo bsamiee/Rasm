@@ -46,11 +46,11 @@ public closed record OptionGrammar {
             FilePath { Rules: var rules } => value switch {
                 ScriptValue.Quoted { Value: var path } => rules.Choice == FileChoice.Folder || rules.Kinds.IsEmpty
                     ? unit
-                    : Path.GetExtension(path).TrimStart('.') switch {
-                        { Length: > 0 } ext when rules.Kinds.Bind(static kind => kind.Extensions)
-                            .Exists(allowed => string.Equals(allowed.TrimStart('.'), ext, StringComparison.OrdinalIgnoreCase)) => Fin.Succ(unit),
-                        _ => Fault.Of(RhinoReason.Invalid, (word, path)),
-                    },
+                    : Fault.Unless(
+                        Path.GetExtension(path).TrimStart('.') is { Length: > 0 } ext
+                            && rules.Kinds.Bind(static kind => kind.Extensions)
+                                .Exists(allowed => string.Equals(allowed.TrimStart('.'), ext, StringComparison.OrdinalIgnoreCase)),
+                        RhinoReason.Invalid, (word, path)),
                 ScriptValue.Named or ScriptValue.Number or ScriptValue.Case => Fault.Of(RhinoReason.Invalid, (word, value)),
             },
             Choice { Values: var choices } => Fault.Unless(choices.Exists(choice => (choice, value) switch {
@@ -180,15 +180,17 @@ public sealed class CommandProperties {
         Options = Entries.Map(static entry => entry.Word.English).Strict();
         _byWord = Entries.GroupBy(static entry => entry.Word.English, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(static group => group.Key, static group => group.ToImmutableArray(), StringComparer.OrdinalIgnoreCase);
-        _byKey = Entries.AsEnumerable().DistinctBy(static entry => entry.Property)
+        _byKey = Entries.DistinctBy(static entry => entry.Property)
             .ToFrozenDictionary(static entry => entry.Property, static entry => entry);
         Seq<OptionCollision> englishCollisions = toSeq(_byWord.Values)
             .Filter(static group => group.Length > 1)
             .Map(static group => new OptionCollision(group[0].Word.English, toSeq(group).Map(static entry => entry.Property).Strict()))
             .Strict();
         Seq<OptionCollision> localCollisions = toSeq(Entries.GroupBy(static entry => entry.Word.Local, StringComparer.OrdinalIgnoreCase))
-            .Filter(group => group.Count() > 1 && !englishCollisions.Exists(existing => string.Equals(existing.Word, group.Key, StringComparison.OrdinalIgnoreCase)))
             .Map(static group => new OptionCollision(group.Key, toSeq(group).Map(static entry => entry.Property).Strict()))
+            .Filter(collision => collision.Properties.Count > 1
+                && !englishCollisions.Exists(existing => string.Equals(existing.Word, collision.Word, StringComparison.OrdinalIgnoreCase)
+                    && existing.Properties == collision.Properties))
             .Strict();
         Collisions = englishCollisions + localCollisions;
         Seq<Error> conversionErrors = rows.Choose(static row => row.Match(Succ: static _ => Option<Error>.None, Fail: Some)).Strict();

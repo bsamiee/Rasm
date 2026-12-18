@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Globalization;
 using Eto.Drawing;
 using Eto.Forms;
@@ -21,6 +20,8 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal static class LayoutAxes {
+    internal static Seq<Orientation> All { get; } = toSeq(Enum.GetValues<Orientation>()).Strict();
+
     extension(Orientation axis) {
         public Orientation Across => axis is Orientation.Horizontal ? Orientation.Vertical : Orientation.Horizontal;
 
@@ -31,10 +32,39 @@ internal static class LayoutAxes {
         public PointF WithCoordinate(PointF point, float coordinate)
             => axis is Orientation.Horizontal ? new(coordinate, point.Y) : new(point.X, coordinate);
 
-        public float Span(RectangleF box) => axis is Orientation.Horizontal ? box.Width : box.Height;
+        public float Extent(SizeF size) => axis is Orientation.Horizontal ? size.Width : size.Height;
+
+        public SizeF Offset(float distance) => axis is Orientation.Horizontal ? new(distance, 0f) : new(0f, distance);
+
+        public SizeF Along(SizeF offset) => axis.Offset(axis.Extent(offset));
+
+        public float Span(RectangleF box) => axis.Extent(box.Size);
 
         public float Edge(RectangleF box, float fraction)
             => float.FusedMultiplyAdd(axis.Span(box), fraction, axis.Coordinate(box.Location));
+
+        public PointF Landed(PointF pivot, RectangleF bounds, float fraction, double coordinate)
+            => axis.WithCoordinate(pivot, float.CreateSaturating(axis.Coordinate(pivot) + (coordinate - axis.Edge(bounds, fraction))));
+
+        public RectangleF Spanning(RectangleF box, float low, float high)
+            => axis is Orientation.Horizontal ? RectangleF.FromSides(low, box.Top, high, box.Bottom) : RectangleF.FromSides(box.Left, low, box.Right, high);
+
+        public float Delta(SnappingAction action) => axis is Orientation.Horizontal ? action.ΔX : action.ΔY;
+
+        public (bool Low, bool High) Sides(ResizingFrame frame)
+            => axis is Orientation.Horizontal ? (frame.ResizeLeftEdge, frame.ResizeRightEdge) : (frame.ResizeTopEdge, frame.ResizeBottomEdge);
+
+        public SnappingRule Spacing => axis is Orientation.Horizontal ? SnappingRule.SpaceHorizontalGaps : SnappingRule.SpaceVerticalGaps;
+
+        public Option<SnappingRule> Aligning(float edge)
+            => (axis, edge) switch {
+                (Orientation.Horizontal, <= 0f) => SnappingRule.AlignLeftEdges,
+                (Orientation.Horizontal, 0.5f) => SnappingRule.AlignMiddles,
+                (Orientation.Horizontal, >= 1f) => SnappingRule.AlignRightEdges,
+                (Orientation.Vertical, <= 0f) => SnappingRule.AlignTopEdges,
+                (Orientation.Vertical, >= 1f) => SnappingRule.AlignBottomEdges,
+                _ => None,
+            };
 
         public int Gap(SnappingSettings settings)
             => axis is Orientation.Horizontal ? settings.HorizontalGapSize : settings.VerticalGapSize;
@@ -118,27 +148,23 @@ public closed record ObjectPlacement {
 
     // --- [COMMANDS]
 
-    private static readonly Seq<(SnappingRule Rule, Align Align)> s_edges = Seq(
-        (SnappingRule.AlignLeftEdges, new Align(Orientation.Horizontal, 0f)),
-        (SnappingRule.AlignMiddles, new Align(Orientation.Horizontal, 0.5f)),
-        (SnappingRule.AlignRightEdges, new Align(Orientation.Horizontal, 1f)),
-        (SnappingRule.AlignTopEdges, new Align(Orientation.Vertical, 0f)),
-        (SnappingRule.AlignBottomEdges, new Align(Orientation.Vertical, 1f)));
+    private static readonly Seq<float> s_sides = [0f, 0.5f, 1f];
 
     public static Seq<CanvasCommand> Commands { get; } =
-        (toSeq(Enum.GetValues<Orientation>()).Bind(static axis => Seq(0f, .5f, 1f).Map(edge => fun((SnappingSettings _) => (ObjectPlacement)new Align(axis, edge))))
-            + toSeq(Enum.GetValues<Orientation>()).Bind(static axis => Seq(
-                fun((SnappingSettings _) => (ObjectPlacement)new Space(axis, None)),
-                fun((SnappingSettings settings) => (ObjectPlacement)new Space(axis, Some(axis.Gap(settings))))))
+        (LayoutAxes.All.Bind(static axis => s_sides.Map(edge => fun(ObjectPlacement (SnappingSettings _) => new Align(axis, edge))))
+            + LayoutAxes.All.Bind(static axis => Seq(
+                fun(ObjectPlacement (SnappingSettings _) => new Space(axis, None)),
+                fun(ObjectPlacement (SnappingSettings settings) => new Space(axis, Some(axis.Gap(settings))))))
             + Seq(
-                fun(static (SnappingSettings _) => (ObjectPlacement)new Level()),
-                fun(static (SnappingSettings _) => (ObjectPlacement)new Tidy()),
-                fun(static (SnappingSettings _) => (ObjectPlacement)new Layered())))
+                fun(static ObjectPlacement (SnappingSettings _) => new Level()),
+                fun(static ObjectPlacement (SnappingSettings _) => new Tidy()),
+                fun(static ObjectPlacement (SnappingSettings _) => new Layered())))
         .Map(static place => new CanvasCommand(
             place(SnappingSettings.Default).Nomen,
             new CanvasAction.Edit(_ => IO.lift(static () => SnappingSettings.Current).Map(settings => Seq<DocumentEdit>(new DocumentEdit.Arrange(new ObjectQuery.Selected(), place(settings)))))) {
             Places = [new CommandPlace.Menu()],
-            Enabled = static canvas => canvas.AllowedActions.AllowDrag && canvas.Document is { Objects.SelectedCount: > 0 },
+            Requires = [CanvasAllowance.Drag],
+            Enabled = static canvas => canvas.Document is { Objects.SelectedCount: > 0 },
         })
         .Strict();
 
@@ -160,34 +186,29 @@ public closed record ObjectPlacement {
     }
 
     private static float Alignment(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
-        (float min, float max) = boxes.Fold((float.PositiveInfinity, float.NegativeInfinity), (held, box) => {
-            float edge = align.Axis.Edge(box.Bounds, align.Edge);
-            return (float.Min(held.Item1, edge), float.Max(held.Item2, edge));
-        });
-        return float.Lerp(min, max, align.Edge);
+        Seq<float> edges = boxes.Map(box => align.Axis.Edge(box.Bounds, align.Edge)).Strict();
+        return float.Lerp(edges.Min(), edges.Max(), align.Edge);
     }
 
     private static Seq<PointF> Aligned(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
         float coordinate = align.Coordinate.IfNone(() => Alignment(align, boxes));
-        return boxes.Map(box => align.Axis.WithCoordinate(box.Pivot,
-            align.Axis.Coordinate(box.Pivot) + (coordinate - align.Axis.Edge(box.Bounds, align.Edge))));
+        return boxes.Map(box => align.Axis.Landed(box.Pivot, box.Bounds, align.Edge, coordinate));
     }
 
-    private static Seq<PointF> Spaced(Space space, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
-        Orientation axis = space.Axis;
-        Seq<(int Index, RectangleF Bounds)> ordered = toSeq(boxes.Map(static (box, index) => (Index: index, box.Bounds))
-            .OrderBy(box => axis.Edge(box.Bounds, 0f))).Strict();
-        if (ordered.Count <= (space.Gap.IsSome ? 1 : 2)) return boxes.Map(static box => box.Pivot);
-        float start = axis.Edge(ordered[0].Bounds, 0f);
-        double occupied = ordered.Sum(row => (double)axis.Span(row.Bounds));
-        double gap = space.Gap.Match(static exact => (double)exact,
-            () => (axis.Edge(ordered[^1].Bounds, 1f) - start - occupied) / (ordered.Count - 1));
-        return toSeq(ordered.Zip(ordered.Scan((double)start, (edge, row) => edge + axis.Span(row.Bounds) + gap))
+    private static Seq<PointF> Spaced(Space space, Seq<(PointF Pivot, RectangleF Bounds)> boxes)
+        => (boxes.Count, space.Gap.IsSome) switch {
+            (<= 1, _) or (<= 2, false) => boxes.Map(static box => box.Pivot),
+            _ => Distributed(space.Axis, space.Gap, toSeq(boxes.Map(static (box, index) => (Index: index, box.Pivot, box.Bounds))
+                .OrderBy(box => space.Axis.Edge(box.Bounds, 0f))).Strict()),
+        };
+
+    private static Seq<PointF> Distributed(Orientation axis, Option<int> gap, Seq<(int Index, PointF Pivot, RectangleF Bounds)> ordered) {
+        double start = axis.Edge(ordered[0].Bounds, 0f);
+        double spacing = gap.Match(static exact => exact,
+            () => (axis.Edge(ordered[^1].Bounds, 1f) - start - ordered.Sum(row => (double)axis.Span(row.Bounds))) / (ordered.Count - 1));
+        return toSeq(ordered.Zip(ordered.Scan(start, (edge, row) => edge + axis.Span(row.Bounds) + spacing))
             .OrderBy(static row => row.First.Index)
-            .Select(row => {
-                (PointF pivot, RectangleF bounds) = boxes[row.First.Index];
-                return axis.WithCoordinate(pivot, (float)(axis.Coordinate(pivot) + (row.Second - axis.Edge(bounds, 0f))));
-            }));
+            .Select(row => axis.Landed(row.First.Pivot, row.First.Bounds, 0f, row.Second)));
     }
 
     private static PointF InFrame(RectangleF frame, PointF pivot, RectangleF bounds) {
@@ -208,86 +229,102 @@ public closed record ObjectPlacement {
 
     // --- [NUDGES]
 
-    private sealed record Nudge(Document Document, Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Rows) {
-        public bool Owns(IDocumentObject item, PointF position)
-            => ReferenceEquals(item.Document, Document) && item.Attributes.Pivot == position;
+    private sealed record Nudge(Document Document, Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Rows, LanguageExt.HashSet<Keys> Pressed) {
+        internal static Nudge Of(Document document)
+            => new(document, Movable(document, toSeq(document.Objects.SelectedObjects)).Map(static row => (row, new PivotAction(row), row.Attributes.Pivot)).Strict(), []);
+
+        private bool Owns(IDocumentObject item, PointF position) => ReferenceEquals(item.Document, Document) && item.Attributes.Pivot == position;
+
+        private Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Held => Rows.Filter(row => Owns(row.Object, row.Latest)).Strict();
+
+        internal IO<Option<Nudge>> Step(SizeF offset, Keys key)
+            => Held.Traverse(row => IO.lift(() => (row.Object, row.Prior, Latest: Placed(row.Object.Attributes, row.Latest + offset)))).As()
+                .Map(moved => Conversions.Present(!moved.IsEmpty, this with { Rows = moved, Pressed = Pressed.Add(key) }));
+
+        internal IO<Unit> Ended(bool restore, Canvas canvas) {
+            Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> changed = Held.Filter(static row => row.Latest != row.Prior.Pivot).Strict();
+            IO<Unit> original = IO.lift(() => (this with { Rows = changed }).Held)
+                .Bind(static rows => rows.Traverse(static row => IO.lift(() => Placed(row.Object.Attributes, row.Prior.Pivot))).As())
+                .Map(unit) >> IO.lift(canvas.Invalidate);
+            return (restore, changed.Count) switch {
+                (_, 0) => unitIO,
+                (true, _) => original,
+                (false, var count) => DocumentEdit.Apply(Document, ("Nudge", count is 1 ? "Object" : "Objects"),
+                        new DocumentEdit.Effect(actions => IO.lift(() => changed.Iter(row => actions.Add(row.Prior))))).Map(unit)
+                    | @catch(error => original >> IO.fail<Unit>(error)),
+            };
+        }
+
+        private static PointF Placed(IAttributes attributes, PointF pivot) {
+            attributes.Pivot = pivot;
+            return attributes.Pivot;
+        }
     }
 
-    internal static IO<Unit> Nudged(Canvas canvas, IO<bool> enabled)
-        => IO.lift(() => {
-            Nudge? gesture = null;
-            LanguageExt.HashSet<Keys> pressed = [];
-            ResponseHooks responder = new();
-            IO<Unit> Moved(KeyEventArgs args)
-                => from allowed in enabled
-                   from applied in when(allowed, IO.lift(() => (
-                       from direction in Direction(args.Key)
-                       where !args.Handled && args.Modifiers is Keys.None or Keys.Shift && canvas.AllowedActions.AllowDrag
-                       from document in Optional(canvas.Document)
-                       select (direction, document)).Iter(input => {
-                           SizeF offset = args.Modifiers is Keys.Shift && SnappingSettings.Current is { } settings
-                               ? input.direction * new SizeF(settings.HorizontalGapSize, settings.VerticalGapSize)
-                               : input.direction / canvas.Projection.Zoom;
-                           Nudge current = gesture is { } active && ReferenceEquals(active.Document, input.document) ? active
-                               : new Nudge(input.document, Movable(input.document, toSeq(input.document.Objects.SelectedObjects))
-                                   .Map(static row => (row, new PivotAction(row), row.Attributes.Pivot)).Strict());
-                           Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> moved = current.Rows
-                               .Filter(row => current.Owns(row.Object, row.Latest)).Map(row => {
-                                   row.Object.Attributes.Pivot = row.Latest + new PointF(offset.Width, offset.Height);
-                                   return (row.Object, row.Prior, row.Object.Attributes.Pivot);
-                               }).Strict();
-                           if (moved.IsEmpty) return;
-                           gesture = current with { Rows = moved };
-                           pressed = pressed.Add(args.Key);
-                           args.Handled = true;
-                           if (!ReferenceEquals(canvas.FocusObject, responder)) canvas.PushFocus(responder);
-                           canvas.Invalidate();
-                       }))).As()
-                   select unit;
+    private sealed class Nudging {
+        private readonly Canvas _canvas;
+        private readonly IO<bool> _enabled;
+        private readonly Ref<Option<Nudge>> _gesture = Ref(Option<Nudge>.None);
+        private readonly ResponseHooks _responder = new();
 
-            IO<Unit> End(bool restore)
-                => IO.lift(() => {
-                    Nudge? previous = gesture;
-                    gesture = null;
-                    pressed = [];
-                    return Optional(previous);
-                }).Bind(closed => closed.Traverse(nudge => {
-                    Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> changed = nudge.Rows
-                        .Filter(row => row.Latest != row.Prior.Pivot && nudge.Owns(row.Object, row.Latest)).Strict();
-                    IO<Unit> original = IO.lift(() => changed.Filter(row => nudge.Owns(row.Object, row.Latest))
-                        .Iter(static row => row.Object.Attributes.Pivot = row.Prior.Pivot)) >> IO.lift(canvas.Invalidate);
-                    return (restore, changed.Count) switch {
-                        (_, 0) => unitIO,
-                        (true, _) => original,
-                        (false, var count) => DocumentEdit.Apply(nudge.Document, ("Nudge", count is 1 ? "Object" : "Objects"),
-                            new DocumentEdit.Effect(actions => IO.lift(() => changed.Iter(row => actions.Add(row.Prior))))).Map(unit)
-                            | @catch(error => original >> IO.fail<Unit>(error)),
-                    };
-                }).As()).Map(unit);
-            IO<Unit> end = End(restore: false);
-            IO<Unit> release = end.Ensuring(IO.lift(() => canvas.PopFocus(responder)));
-            Response Finish(IO<Unit> effect) => ignore(Session.Run(effect)).Return(Response.Release);
-            responder.KeyDownHook += args => args.Key switch {
-                Keys.Escape => Finish(End(restore: true)),
-                Keys.Left or Keys.Right or Keys.Up or Keys.Down => ignore(Session.Run(Moved(args))).Return(args.Handled ? Response.Handled : Response.Ignored),
+        internal Nudging(Canvas canvas, IO<bool> enabled) {
+            (_canvas, _enabled) = (canvas, enabled);
+            _responder.KeyDownHook += Down;
+            _responder.KeyUpHook += Up;
+            _responder.MouseDownHook += _ => ignore(Session.Run(Release)).Return(Response.Ignored);
+            _responder.LostFocus += (_, _) => ignore(Session.Run(End(restore: false)));
+            _responder.GotFocus += (_, _) => ignore(Session.Run(when(_gesture.Value.IsNone, IO.lift(() => _canvas.PopFocus(_responder)).Map(unit)).As()));
+        }
+
+        internal IO<Unit> Attached
+            => from released in Scopes.Released(Release.OnMainThread)
+               from changed in CanvasEvents.DocumentChanged(_canvas).Within(_ => Release)
+               from started in HostEvent.Of<KeyEventArgs>(handler => _canvas.KeyDown += handler, handler => _canvas.KeyDown -= handler)
+                   .Choose(args => Conversions.Present(!args.Handled && Direction(args.Key).IsSome, args)).Within(Moved)
+               from lost in HostEvent.Of<EventArgs>(handler => _canvas.LostFocus += handler, handler => _canvas.LostFocus -= handler).Within(_ => Release)
+               select unit;
+
+        private IO<Unit> Release => End(restore: false).Ensuring(IO.lift(() => _canvas.PopFocus(_responder)).Map(unit));
+
+        private IO<Unit> End(bool restore) => _gesture.Exchange(static _ => None).Bind(prior => prior.Traverse(nudge => nudge.Ended(restore, _canvas)).As()).Map(unit);
+
+        private static Response Finish(IO<Unit> effect) => ignore(Session.Run(effect)).Return(Response.Release);
+
+        private Response Down(KeyEventArgs args)
+            => (args.Key, Direction(args.Key).IsSome) switch {
+                (Keys.Escape, _) => Finish(End(restore: true)),
+                (_, true) => ignore(Session.Run(Moved(args))).Return(args.Handled ? Response.Handled : Response.Ignored),
                 _ => Response.Ignored,
             };
-            responder.KeyUpHook += args => pressed.Contains(args.Key)
-                ? (pressed = pressed.Remove(args.Key)).IsEmpty ? Finish(end) : Response.Handled
-                : Response.Ignored;
-            responder.MouseDownHook += _ => ignore(Session.Run(release)).Return(Response.Ignored);
-            responder.LostFocus += (_, _) => ignore(Session.Run(end));
-            responder.GotFocus += (_, _) => {
-                if (gesture is null) canvas.PopFocus(responder);
+
+        private Response Up(KeyEventArgs args)
+            => _gesture.Value.Filter(nudge => nudge.Pressed.Contains(args.Key)).Map(nudge => nudge with { Pressed = nudge.Pressed.Remove(args.Key) }).Match(
+                Some: rest => rest.Pressed.IsEmpty ? Finish(End(restore: false)) : ignore(_gesture.Swap(_ => Some(rest))).Return(Response.Handled),
+                None: static () => Response.Ignored);
+
+        private IO<Unit> Moved(KeyEventArgs args)
+            => from allowed in _enabled
+               from input in IO.lift(() =>
+                   from direction in Direction(args.Key)
+                   where allowed && !args.Handled && args.Modifiers is Keys.None or Keys.Shift && _canvas.AllowedActions.AllowDrag
+                   from document in Optional(_canvas.Document)
+                   select (Offset: Offset(direction, args.Modifiers), Nudge: _gesture.Value.Filter(active => ReferenceEquals(active.Document, document))
+                       .IfNone(() => Nudge.Of(document))))
+               from stepped in input.Traverse(row => row.Nudge.Step(row.Offset, args.Key)).As()
+               from shown in stepped.Bind(static next => next).Traverse(next => _gesture.SwapIO(_ => Some(next))
+                   >> IO.lift(() => args.Handled = true)
+                   >> unless(ReferenceEquals(_canvas.FocusObject, _responder), IO.lift(() => _canvas.PushFocus(_responder)).Map(unit))
+                   >> IO.lift(_canvas.Invalidate)).As()
+               select unit;
+
+        private SizeF Offset(SizeF direction, Keys modifiers)
+            => (modifiers, SnappingSettings.Current) switch {
+                (Keys.Shift, { } settings) => direction * new SizeF(settings.HorizontalGapSize, settings.VerticalGapSize),
+                _ => direction / _canvas.Projection.Zoom,
             };
-            return from released in Scopes.Released(release.OnMainThread)
-                   from changed in HostEvent.Of<EventHandler, EventArgs>(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler,
-                       static deliver => (_, args) => deliver(args)).Within(_ => release)
-                   from started in HostEvent.Of<KeyEventArgs>(handler => canvas.KeyDown += handler, handler => canvas.KeyDown -= handler)
-                       .Choose(args => Conversions.Present(!args.Handled && Direction(args.Key).IsSome, args)).Within(Moved)
-                   from lost in HostEvent.Of<EventArgs>(handler => canvas.LostFocus += handler, handler => canvas.LostFocus -= handler).Within(_ => release)
-                   select unit;
-        }).Bind(static attached => attached);
+    }
+
+    internal static IO<Unit> Nudged(Canvas canvas, IO<bool> enabled) => IO.lift(() => new Nudging(canvas, enabled)).Bind(static nudging => nudging.Attached);
 
     private static Option<SizeF> Direction(Keys key)
         => key switch {
@@ -441,7 +478,7 @@ public closed record ObjectPlacement {
                 Seq<(int A, int B)> horizontal = Horizon(Orientation.Horizontal, placed, SeparatesHorizontally).Pairs;
                 Seq<(int A, int B)> adjacent = axis == Orientation.Horizontal ? horizontal : vertical.Value.Pairs;
                 Seq<(int A, int B)> cross = axis == Orientation.Horizontal ? vertical.Value.Pairs : horizontal;
-                Seq<float> edges = s_edges.Filter(edge => edge.Align.Axis == axis && settings.Rules.HasFlag(edge.Rule)).Map(static edge => edge.Align.Edge).Strict();
+                Seq<float> edges = s_sides.Filter(edge => axis.Aligning(edge).Exists(rule => settings.Rules.HasFlag(rule))).Strict();
                 return adjacent.Map(pair => Constraint.LessEqual(Side(pair.A, 1f), Side(pair.B, 0f), Strength.Required))
                     + (axis.SpacesGaps(settings) ? adjacent.Map(pair => Constraint.Equal(Between(pair.A, pair.B), axis.Gap(settings), Strength.Strong)) : [])
                     + cross.Choose(pair => edges
@@ -470,24 +507,21 @@ public closed record ObjectPlacement {
                     Constraint.LessEqual(Side(at, 1f), axis.Edge(frame.Bounds, 1f), Strength.Strong))),
                 Grid grid => snapped(grid).Map((point, at) => Constraint.Equal(pivots[at], axis.Coordinate(point), Strength.Strong)),
             }) + levelled.Map(static row => row.Level)).Distinct().Strict();
+            Seq<(Variable Head, Variable Term)> links = constraints.Bind(static constraint => toSeq(constraint.Expression.Terms)
+                .Map(term => (constraint.Expression.Terms[0].Variable, term.Variable))).Strict();
             ForestDisjointSet<Variable> components = new(pivots.Count);
-            constraints.Bind(static constraint => toSeq(constraint.Expression.Terms).Map(static term => term.Variable))
-                .Distinct().Iter(components.MakeSet);
-            constraints.Iter(constraint => {
-                IReadOnlyList<Term> terms = constraint.Expression.Terms;
-                toSeq(terms.Skip(1)).Iter(term => components.Union(terms[0].Variable, term.Variable));
-            });
+            links.Map(static link => link.Term).Distinct().Iter(components.MakeSet);
+            links.Iter(link => components.Union(link.Head, link.Term));
             LanguageExt.HashSet<Variable> fixedComponents = toHashSet(levelled.Choose(static row => row.Fixed).Map(components.FindSet));
             ILookup<Variable, Constraint> groups = constraints.ToLookup(constraint => components.FindSet(constraint.Expression.Terms[0].Variable));
-            Seq<int> involved = _indices.Filter(at => components.Contains(pivots[at])).Strict();
-            toSeq(involved.GroupBy(at => components.FindSet(pivots[at]))).Iter(component => {
-                int anchor = fixedComponents.Contains(component.Key) ? -1 : component.MinBy(at => (Coordinate(at), at));
+            void Settled(IGrouping<Variable, int> component) {
+                Option<int> anchor = Conversions.Present(!fixedComponents.Contains(component.Key), component.MinBy(at => (Coordinate(at), at)));
                 double weak = Strength.Weak / component.Count();
                 Solver solver = new();
-                toSeq(groups[component.Key]).Iter(solver.AddConstraint);
-                toSeq(component).Iter(at => solver.AddConstraint(Kept(at, at == anchor ? Strength.Medium : weak)));
+                (toSeq(groups[component.Key]) + toSeq(component).Map(at => Kept(at, anchor == Some(at) ? Strength.Medium : weak))).Iter(solver.AddConstraint);
                 solver.Solve();
-            });
+            }
+            toSeq(_indices.Filter(at => components.Contains(pivots[at])).GroupBy(at => components.FindSet(pivots[at]))).Iter(Settled);
             return pivots.Map((pivot, at) => components.Contains(pivot) ? (float)pivot.Value : Coordinate(at)).Strict();
         }
     }

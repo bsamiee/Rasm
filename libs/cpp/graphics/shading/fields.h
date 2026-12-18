@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_distance_field_code {
+typedef enum metal_distance_field_code : uint32_t {
     metal_distance_field_code_empty,
     metal_distance_field_code_ellipse,
     metal_distance_field_code_box,
@@ -25,9 +25,9 @@ typedef enum metal_distance_field_code {
     metal_distance_field_code_morph
 } metal_distance_field_code;
 
-typedef enum metal_field_limit { metal_field_limit_stack = 8 } metal_field_limit;
+typedef enum metal_field_limit : uint32_t { metal_field_limit_stack = 8U } metal_field_limit;
 
-typedef enum metal_spot_function_code {
+typedef enum metal_spot_function_code : uint32_t {
     metal_spot_function_code_round,
     metal_spot_function_code_ellipse,
     metal_spot_function_code_diamond,
@@ -36,6 +36,10 @@ typedef enum metal_spot_function_code {
     metal_spot_function_code_wavy_line,
     metal_spot_function_code_cross
 } metal_spot_function_code;
+
+static_assert(sizeof(metal_distance_field_code) == 4U && alignof(metal_distance_field_code) == 4U);
+static_assert(sizeof(metal_field_limit) == 4U && alignof(metal_field_limit) == 4U);
+static_assert(sizeof(metal_spot_function_code) == 4U && alignof(metal_spot_function_code) == 4U);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -370,6 +374,8 @@ static inline auto spot_coverage(const metal_spot_function_code spot, const floa
 // --- [MEDIA]
 
 static inline auto optical_coverage(const float optical_depth) -> float {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
     const float half_depth = optical_depth / 2.0F;
     return metal::abs(half_depth) < 0.25F ? (2.0F * metal::precise::sinh(half_depth)) * metal::exp(-half_depth) : 1.0F - metal::exp(-optical_depth);
 }

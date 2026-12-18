@@ -11,6 +11,8 @@
 #include "graphics/shading/optics.h"
 #include "graphics/shading/sampling.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 namespace {
@@ -18,6 +20,7 @@ namespace {
 constexpr metal::sampler corner_clamp(metal::coord::normalized, metal::address::clamp_to_edge);
 constexpr metal::sampler linear_clamp(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
 constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
+constexpr metal::sampler zero_texel(metal::coord::pixel, metal::address::clamp_to_zero);
 
 }
 
@@ -29,8 +32,9 @@ constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::line
 
 template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_cubic(const Tap tap, const float2 grid, const float2 interval) -> float4 {
-    const float2 center = metal::floor(grid) + 0.5F;
-    const float2 share = metal::fract(grid);
+    const float2 base = metal::floor(grid);
+    const float2 center = base + 0.5F;
+    const float2 share = grid - base;
     const float2 rest = 1.0F - share;
     const float2 a = rest * rest * rest;
     const float2 b = 4.0F + share * share * (3.0F * share - 6.0F);
@@ -120,7 +124,7 @@ struct Blur_surface {
     auto smoothed(const float sigma, const shader_blur_edge edge) const -> float4 {
         const float radius = sigma / frame.pixel_length;
         const float variance = radius * radius;
-        const float lod = metal::min(frame.max_lod, 0.5F * metal::log2(metal::max(1.0F, (12.0F * variance + 1.0F) / 5.0F)));
+        const float lod = metal::min(frame.max_lod, 0.5F * metal::fast::log2(metal::max(1.0F, (12.0F * variance + 1.0F) / 5.0F)));
         const uint lower = uint(metal::floor(lod));
         const auto reconstructed = [&](const uint level) __attribute__((always_inline)) {
             const float2 extent(input.get_width(level), input.get_height(level));
@@ -129,7 +133,7 @@ struct Blur_surface {
             return blur_cubic(blur_taps(sample, Blur_domain{bounds(), interval, edge}), uv * extent - 0.5F, interval);
         };
         const float4 smooth = reconstructed(lower);
-        const float blend = (metal::exp2(2.0F * metal::fract(lod)) - 1.0F) / 3.0F;
+        const float blend = (metal::fast::exp2(2.0F * (lod - float(lower))) - 1.0F) / 3.0F;
         return variance < 1.0F / 3.0F ? metal::mix(original(), smooth, 3.0F * variance) : blend > 0.0F ? metal::mix(smooth, reconstructed(lower + 1U), blend) : smooth;
     }
 };
@@ -191,7 +195,7 @@ struct Spectral {
     static constexpr constant float least = 0.0F;
     shader_spectral_blur record;
 
-    auto reach(const Blur_surface) const -> float { return metal::length(record.axis); }
+    auto reach(const Blur_surface) const -> float { return metal::fast::length(record.axis); }
 
     auto filtered(const Blur_surface surface, const float) const -> float4 {
         const auto sample = surface.taps(shader_blur_edge_clamp);
@@ -388,11 +392,9 @@ constexpr constant float diffraction_stage_scale = 1.0F / 16.0F;
     const int half_psf = int(layout.z);
     const int step = int(layout.w);
     const int y_in = int(tile_y) * step + int(row_in_tile) - half_psf;
-    const int2 extent(int(source.get_width()), int(source.get_height()));
+    const int x_origin = int(tile_x) * step - half_psf;
     const auto read = [&](const uint column) {
-        const int x_in = int(tile_x) * step + int(column) - half_psf;
-        const bool inside = x_in >= 0 && x_in < extent.x && y_in >= 0 && y_in < extent.y;
-        const float4 light = inside ? source.read(uint2(uint(x_in), uint(y_in))) : float4(0.0F);
+        const float4 light = source.read(zero_texel, int2(x_origin + int(column), y_in));
         const float3 exposed = bright_light(light.rgb, optics.x * light.a, 0.0F);
         return group.z == 0U ? float4(exposed.r, 0.0F, exposed.g, 0.0F) : float4(exposed.b, 0.0F, 0.0F, 0.0F);
     };

@@ -1,16 +1,42 @@
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdint>
+#include <expected>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
+#include "rhino/values/callbacks.hpp"
 #include "rhino/values/enumerations.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/host.hpp"
 
 namespace rhino::events {
+
+class Close_registration {
+public:
+    explicit Close_registration(std::function<void(CRhinoDoc&)> callback) noexcept
+        : callback_{std::move(callback)} {}
+
+    auto notify(CRhinoDoc& doc) const noexcept -> void {
+        const auto callback = active_.load(std::memory_order_acquire) ? std::optional{std::cref(callback_)} : std::nullopt;
+        std::ranges::for_each(callback, [&doc](const auto& held) { values::contain(std::bind_front(held, std::ref(doc))); });
+    }
+
+    auto withdraw() noexcept -> void { active_.store(false, std::memory_order_release); }
+
+private:
+    std::function<void(CRhinoDoc&)> callback_;
+    std::atomic<bool> active_{true};
+};
 
 namespace {
 
@@ -25,6 +51,8 @@ constexpr auto alias_events = values::Correspondence{
     values::Row{.encoded = rhino_alias_event_current, .decoded = CRhinoEventWatcher::alias_current}
 };
 
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Application_watcher final : public Sdk_watcher<CRhinoEventWatcher> {
@@ -35,19 +63,27 @@ public:
     // --- [EVENTS]
 
     auto OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) -> void override {
-        deliver(rhino_event_kind_update_object_mesh,
-            [&] { return events::Event{.document = doc.RuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(mesh_type)}; });
+        deliver(rhino_event_kind_update_object_mesh, [&] {
+            return events::Event{
+                .id = std::bit_cast<rhino_uuid>(object.ModelObjectId()),
+                .document = doc.RuntimeSerialNumber(),
+                .serial = object.RuntimeSerialNumber(),
+                .value = static_cast<std::uint32_t>(mesh_type),
+                .headless_document = doc.IsHeadless()
+            };
+        });
     }
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
         const auto unchanged = [&] { return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet); };
         return values::contain(unchanged, [&] {
-            const auto answer = vote(layer_index_list, {.document = doc.RuntimeSerialNumber(), .flag = quiet});
-            const auto replaced = [&] {
-                std::ranges::copy(*answer, layer_index_list.begin());
-                return 2;
-            };
-            return !answer ? unchanged() : std::ranges::all_of(*answer, [](std::int32_t layer) static { return layer < 0; }) ? 0 : std::ranges::equal(*answer, layer_index_list) ? 1 : replaced();
+            const auto answer = vote(layer_index_list, {.document = doc.RuntimeSerialNumber(), .flag = quiet, .headless_document = doc.IsHeadless()}).transform([&](const auto& layers) {
+                const auto retained = std::ranges::count_if(layers, [](std::int32_t layer) static { return layer >= 0; });
+                const auto partial = retained > 0 && retained != std::ranges::ssize(layers) ? std::optional{std::span{layers}} : std::nullopt;
+                std::ranges::for_each(partial, [&](std::span<const std::int32_t> kept) { std::ranges::copy(kept, layer_index_list.begin()); });
+                return retained == 0 ? 0 : partial ? 2 : 1;
+            });
+            return answer ? *answer : unchanged();
         });
     }
 
@@ -76,23 +112,110 @@ public:
     }
 
     auto OnDeselectAllObjects(CRhinoDoc& doc, int count) -> void override {
-        deliver(rhino_event_kind_clear_object_selection, [&] { return events::Event{.document = doc.RuntimeSerialNumber(), .index = count}; });
+        deliver(rhino_event_kind_clear_object_selection, [&] { return events::Event{.document = doc.RuntimeSerialNumber(), .index = count, .headless_document = doc.IsHeadless()}; });
     }
+
+    auto OnCloseDocument(CRhinoDoc& doc) -> void override;
+
+    auto add_close(std::function<void(CRhinoDoc&)> callback) -> std::expected<std::shared_ptr<Close_registration>, values::Rhino_error> {
+        return ensure_attached().transform([&] {
+            auto registration = std::make_shared<Close_registration>(std::move(callback));
+            close_gate_.run([&] { close_entries_.push_back(registration); });
+            values::contain([this] { Enable(true); });
+            return registration;
+        });
+    }
+
+    auto remove_close(const std::shared_ptr<Close_registration>& registration) noexcept -> void {
+        registration->withdraw();
+        close_gate_.run([&] noexcept { std::erase(close_entries_, registration); });
+    }
+
+    auto prune_watcher() noexcept -> void { prune(); }
+
+protected:
+    auto needed() const noexcept -> bool override {
+        return close_gate_.run([this] noexcept { return !close_entries_.empty(); });
+    }
+
+private:
+    std::vector<std::shared_ptr<Close_registration>> close_entries_{};
+    values::Unfair_lock close_gate_{};
 };
 
+auto Application_watcher::OnCloseDocument(CRhinoDoc& doc) -> void {
+    values::contain([&] {
+        const Callback region;
+        const auto self = weak_from_this().lock();
+        const auto callbacks = self ? close_gate_.run([this] { return close_entries_; }) : std::vector<std::shared_ptr<Close_registration>>{};
+        std::ranges::for_each(callbacks, [&doc](const auto& registration) { registration->notify(doc); });
+    });
+}
+
+namespace {
+
+auto application_singleton() -> std::shared_ptr<Application_watcher> {
+    [[clang::no_destroy]] static constinit values::Unfair_lock gate{};
+    [[clang::no_destroy]] static constinit std::weak_ptr<Application_watcher> current{};
+    return gate.run([] {
+        auto held = current.lock();
+        const auto install = [] {
+            auto watcher = std::make_shared<Application_watcher>();
+            current = watcher;
+            return watcher;
+        };
+        return held ? std::move(held) : install();
+    });
+}
+
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+Close_listener::Close_listener(std::shared_ptr<Application_watcher> watcher, std::shared_ptr<Close_registration> registration) noexcept
+    : watcher_{std::move(watcher)}, registration_{std::move(registration)} {}
+
+Close_listener::Close_listener(Close_listener&& other) noexcept = default;
+
+auto Close_listener::operator=(Close_listener&& other) noexcept -> Close_listener& {
+    Close_listener previous{std::move(other)};
+    watcher_.swap(previous.watcher_);
+    registration_.swap(previous.registration_);
+    return *this;
+}
+
+Close_listener::~Close_listener() noexcept { reset(); }
+
+auto Close_listener::reset() noexcept -> void {
+    const values::Protected_region region;
+    auto held = std::exchange(watcher_, nullptr);
+    const auto registration = std::exchange(registration_, nullptr);
+    std::ranges::for_each(values::borrowed(held.get()), [&](Application_watcher& app) noexcept {
+        app.remove_close(registration);
+        const auto prune_now = [&app] noexcept { app.prune_watcher(); };
+        const auto prune_later = [&held] noexcept {
+            values::contain([kept = held] {
+                values::post([kept] mutable {
+                    const values::Protected_region retiring;
+                    kept->prune_watcher();
+                    values::Protected_region::end(std::move(kept));
+                });
+            });
+        };
+        values::on_main_thread() ? prune_now() : prune_later();
+    });
+    values::Protected_region::end(std::move(held));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto Watchers::application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>> {
-    [[clang::no_destroy]] static constinit std::weak_ptr<Application_watcher> current{};
-    auto held = current.lock();
-    const auto install = [] {
-        auto watcher = std::make_shared<Application_watcher>();
-        current = watcher;
-        return watcher;
-    };
-    return held ? std::move(held) : install();
+auto Watchers::application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>> { return application_singleton(); }
+
+auto on_close_document(std::function<void(CRhinoDoc&)> callback) -> std::expected<Close_listener, values::Rhino_error> {
+    return values::all(values::require_main_thread(), values::require(static_cast<bool>(callback), values::Rhino_error::invalid)).and_then([&] -> std::expected<Close_listener, values::Rhino_error> {
+        auto watcher = application_singleton();
+        return watcher->add_close(std::move(callback)).transform([&](auto registration) { return Close_listener{std::move(watcher), std::move(registration)}; });
+    });
 }
 
 }

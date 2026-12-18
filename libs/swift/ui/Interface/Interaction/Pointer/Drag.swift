@@ -351,6 +351,17 @@ extension Drag {
     private(set) var currentEvent: NSEvent?
     private var interruption: DragInterruption?
 
+    override var isEnabled: Bool {
+        didSet {
+            switch isEnabled {
+            case false: reset()
+            case true: break
+            }
+        }
+    }
+
+    isolated deinit { interruption = nil }
+
     override func location(in view: NSView?) -> NSPoint { currentEvent.map { sample in view?.convert(sample.locationInWindow, from: nil) ?? sample.locationInWindow } ?? super.location(in: view) }
 
     func project<Result>(_ event: NSEvent, using projection: () -> Result) -> Result {

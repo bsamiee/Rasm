@@ -18,8 +18,9 @@ public sealed record Composition {
 
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
     private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = [];
+    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_linear = [];
     private static readonly SKSamplingOptions s_sampling = new(SKFilterMode.Linear);
-    private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
+    private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SkiaColors.Srgb);
 
     public Composition(SKSize size, params Seq<(Painting Painting, SKRect Frame, float Opacity)> panes)
         : this(size, panes.Map(static pane => new CompositionPane(pane.Painting, pane.Frame, pane.Opacity)).Strict()) { }
@@ -29,16 +30,27 @@ public sealed record Composition {
     public SKSize Size { get; init; }
     public Seq<CompositionPane> Panes { get; init; }
     public Option<SKImage> Behind { get; init; }
+    public bool Linear { get; init; }
 
     public static Composition Mounted(SKSize size, Seq<MountedPane> panes, SKPoint origin = default)
         => new(size, panes.Map(pane => new CompositionPane(pane.Painting, Offset(pane.Frame, origin), pane.Opacity) { Clip = Offset(pane.Clip, origin) }).Strict());
 
     internal static SKSizeI Pixels(SKSize size, float scale) => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
 
-    private SKImageInfo Format(SKImageInfo format, float scale)
-        => (Panes.Exists(static pane => pane.Painting.Extended) ? format.WithColorType(SKColorType.RgbaF16).WithAlphaType(SKAlphaType.Premul) : format)
-            .WithColorSpace(s_encoded.GetOrAdd(format.ColorSpace ?? s_document.ColorSpace, static space => space.GammaIsLinear ? space.ToSrgbGamma() : space))
-            .WithSize(Pixels(Size, scale));
+    private SKImageInfo Format(SKImageInfo format, float scale) {
+        bool extended = Panes.Exists(static pane => pane.Painting.Extended);
+        SKColorSpace sourceSpace = format.ColorSpace
+            ?? Panes.Find(static pane => pane.Painting.Extended)
+                .Map(static pane => SkiaColors.SpaceOf(pane.Painting.Gamut))
+                .IfNone(s_document.ColorSpace);
+        SKColorSpace targetSpace = Linear
+            ? s_linear.GetOrAdd(sourceSpace, static space => space.GammaIsLinear ? space : space.ToLinearGamma())
+            : s_encoded.GetOrAdd(sourceSpace, static space => space.GammaIsLinear ? space.ToSrgbGamma() : space);
+        SKImageInfo precise = extended || Linear
+            ? format.WithColorType(SKColorType.RgbaF16).WithAlphaType(SKAlphaType.Premul)
+            : format.ColorType is SKColorType.Unknown ? format.WithColorType(s_document.ColorType).WithAlphaType(SKAlphaType.Premul) : format;
+        return precise.WithColorSpace(targetSpace).WithSize(Pixels(Size, scale));
+    }
 
     // --- [OUTPUTS]
 
@@ -53,12 +65,25 @@ public sealed record Composition {
 
     public IO<Unit> Pdf(Stream stream, SKDocumentPdfMetadata metadata, float scale)
         => IO.lift(() => {
-            using SKDocument document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = SKDocument.DefaultRasterDpi * scale });
-            SKCanvas page = document.BeginPage(Size.Width, Size.Height);
-            Fin<Unit> painted = Composed(Format(s_document, scale), (cache, pane) => Placed(page, cache, pane));
-            document.EndPage();
-            painted.Match(Succ: _ => document.Close(), Fail: _ => document.Abort());
-            return painted;
+            float dpi = metadata.RasterDpi > 0f ? metadata.RasterDpi : SKDocument.DefaultRasterDpi;
+            using SKDocument? document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = dpi * scale });
+            return Optional(document).ToFin(Fault.Of(UIReason.Refused, Size)).Bind(owned => {
+                Fin<Unit> PaintPage()
+                    => Optional(owned.BeginPage(Size.Width, Size.Height)).ToFin(Fault.Of(UIReason.Refused, Size))
+                        .Bind((SKCanvas page) => Composed(Format(s_document, scale), (cache, pane) => Placed(page, cache, pane)));
+
+                Fin<Unit> painted = Try.lift(PaintPage).Run();
+                return painted.BiMap(
+                    Succ: _ => {
+                        owned.EndPage();
+                        owned.Close();
+                        return unit;
+                    },
+                    Fail: error => {
+                        owned.Abort();
+                        return error;
+                    });
+            });
         });
 
     public IO<Unit> Svg(Stream stream, float scale)
@@ -91,6 +116,8 @@ public sealed record Composition {
 
     private Fin<Unit> Composed(SKImageInfo info, Func<PaintCache, CompositionPane, Fin<Unit>> place) {
         using PaintCache cache = new(new PaintDevice.Raster(), info, s_scaled);
+        using ResourceLease lease = new();
+        using IDisposable binding = lease.Scope();
         return Panes.Filter(static pane => pane.Opacity > 0f && pane.Clip.ForAll(static clip => clip is { Width: > 0f, Height: > 0f }))
             .FoldM(unit, (_, pane) => place(cache, pane)).As();
     }
@@ -99,8 +126,8 @@ public sealed record Composition {
         using SKAutoCanvasRestore placed = new(canvas);
         pane.Clip.Iter(clip => canvas.ClipRect(clip, antialias: true));
         canvas.Translate(pane.Frame.Location);
-        cache.Opacity(pane.Opacity, None).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = cache.Precision }));
-        cache.Isolation(pane.Painting).Iter(layer => canvas.SaveLayer(in layer));
+        cache.ConfigureHeadroom(pane.Painting.Root.Cascade.Theme.Host.Headroom);
+        cache.Group(canvas, pane.Painting.Bounds, pane.Opacity, isolate: pane.Painting.Blends);
         return Painter.Painted(canvas, cache, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))));
     }
 

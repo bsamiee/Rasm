@@ -6,10 +6,10 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <memory>
 #include <numbers>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "rhino/evaluated_list.hpp"
 #include "rhino/interactive/lists.h"
@@ -34,11 +34,10 @@ auto screen_of(const CRhinoViewport& viewport, const ON_3dPoint& target) -> ON_2
     return ON_2dPoint{screen * target};
 }
 
-auto picked(const test::Placed_primitive& placed, Primitive_cache built, const ON_3dPoint& target, test::Evaluated_list options = {}) -> std::optional<Hit> {
+auto picked(const test::Placed_primitive& placed, const ON_3dPoint& target, const test::Evaluated_list& options = {}) -> std::optional<Hit> {
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    options.built.push_back(std::move(built));
-    const auto list = test::evaluated_list(viewport, pickbox_radius, std::array{placed}, std::move(options));
+    const auto list = test::evaluated_list(viewport, pickbox_radius, std::array{placed}, options);
     REQUIRE(list.has_value());
     return pick(**list, viewport, screen_of(viewport, target), {}, Clock::time_point{});
 }
@@ -71,19 +70,14 @@ TEST_CASE("A ruler is picked only on the copy that draws it while a path is pick
     const auto [ruler, along, expected] = GENERATE(table<bool, double, bool>({{true, 0.5, true}, {true, 5.5, false}, {false, 5.5, true}}));
     CAPTURE(ruler, along);
     ON::Begin();
-    Primitive_cache built{};
-    Stroke& stroke = built.strokes.emplace_back(Stroke{.curve = std::make_unique<ON_LineCurve>(ON_3dPoint::Origin, ON_3dPoint{1.0, 0.0, 0.0})});
-    stroke.nurbs.emplace();
-    REQUIRE(stroke.curve->GetNurbForm(*stroke.nurbs) != 0);
-    stroke.bounds = stroke.curve->BoundingBox();
-    built.bounds = stroke.bounds;
-    const auto domain = stroke.curve->Domain();
-    const auto rail = rhino_rail{.from = {.constant = domain.Min()}, .to = {.constant = domain.Max()}, .degree = stroke.curve->Degree()};
-    const Primitive primitive{.shape = ruler ? decltype(Primitive::shape){rhino_ruler{}} : decltype(Primitive::shape){rhino_path{}}};
+    std::vector<rhino_scalar> coordinates{{}, {}, {}, {.constant = 1.0}, {}, {}};
+    const rhino_range line{.count = static_cast<std::uint32_t>(coordinates.size())};
+    const rhino_rail rail{.to = {.constant = 1.0}, .places = line, .degree = 1};
+    const auto primitive = ruler ? rhino_primitive{.data = {.ruler = {.drawn_to = {.constant = 1.0}, .spacing = 1.0, .tick_spacing = 1.0}}, .kind = rhino_primitive_kind_ruler}
+                                 : rhino_primitive{.data = {.path = {.places = line, .degree = 1}}, .kind = rhino_primitive_kind_path};
     const auto hit = picked({.primitive = primitive, .copies = 2U, .offset = ON_3dVector{5.0, 0.0, 0.0}},
-        std::move(built),
         ON_3dPoint{along, 0.0, 0.0},
-        ruler ? test::Evaluated_list{.rails = {rail}} : test::Evaluated_list{});
+        {.scalars = std::move(coordinates), .rails = ruler ? std::vector{rail} : std::vector<rhino_rail>{}});
     CHECK(hit.has_value() == expected);
 }
 
@@ -97,8 +91,12 @@ TEST_CASE("A burst follows the top-left screen coordinates of a non-square viewp
     rhino_burst burst{};
     burst.at.x.constant = 1.0;
     burst.at.y.constant = 2.0;
+    burst.span = 1.0;
+    burst.count = 1U;
     const ON_3dPoint expected = origin + ON_3dVector{1.0, 2.0, 0.0};
-    const auto list = test::evaluated_list(viewport, pickbox_radius, std::array{test::Placed_primitive{.primitive = {.shape = burst}, .origin = origin}});
+    const auto list = test::evaluated_list(viewport,
+        pickbox_radius,
+        std::array{test::Placed_primitive{.primitive = {.data = {.burst = burst}, .kind = rhino_primitive_kind_burst}, .origin = origin}});
     REQUIRE(list.has_value());
     const ON_2dPoint pointer{wide.port[0] / 2.0 + expected.x * wide.pixels_per_unit, wide.port[1] / 2.0 - expected.y * wide.pixels_per_unit};
     CHECK_FALSE(pick(**list, viewport, pointer + ON_2dVector{0.0, 2.0 * pickbox_radius}, {}, Clock::time_point{}));
@@ -126,6 +124,24 @@ TEST_CASE("Pointer distance takes precedence over camera depth when grips overla
     CHECK_THAT(hit->depth, Catch::Matchers::WithinAbs(top.eye - origins[winner].z, 1.0e-8));
 }
 
+TEST_CASE("An interactive grip within reach takes precedence over a passive grip under the pointer", "[rhino][picking]") {
+    const auto [kind, winner] = GENERATE(table<rhino_input_kind, std::uint32_t>({{rhino_input_kind_passive, 1U}, {rhino_input_kind_press, 0U}}));
+    CAPTURE(kind, winner);
+    ON::Begin();
+    CRhinoViewport viewport;
+    REQUIRE(top.bind(viewport));
+    const std::array grips{
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .input = {.kind = kind}},
+        test::Placed_primitive{.origin = ON_3dPoint{0.5, 0.0, 2.0}, .input = {.kind = rhino_input_kind_press}}
+    };
+    const auto list = test::evaluated_list(viewport, pickbox_radius, grips);
+    REQUIRE(list.has_value());
+    const auto hit = pick(**list, viewport, screen_of(viewport, ON_3dPoint::Origin), Selection{}, Clock::time_point{});
+    REQUIRE(hit.has_value());
+    CHECK(hit->part == winner);
+    CHECK_FALSE(hit->passive);
+}
+
 TEST_CASE("A hidden or disabled grip yields the hit to the one behind it unless the entire list is hidden", "[rhino][picking]") {
     const auto [disabled, presence, expected] = GENERATE(table<bool, rhino_presence_flags, std::optional<std::uint32_t>>(
         {{false, rhino_presence_flags_none, 1U}, {true, rhino_presence_flags_none, 1U}, {true, rhino_presence_flags_hidden, std::nullopt}}));
@@ -150,7 +166,12 @@ TEST_CASE("Picking a repeated grip applies its rotation before the translation",
     ON::Begin();
     const ON_3dPoint origin{0.5, -2.0, 3.0};
     const rhino_place place{.x = {.constant = 1.0, .program = {}}, .y = {.constant = 2.0, .program = {}}, .z = {}};
-    const auto hit = picked({.primitive = {.shape = place}, .origin = origin, .copies = 4U, .offset = ON_3dVector{2.0, 3.0, 2.0}, .rotation = std::numbers::pi / 2.0}, {}, origin + ON_3dVector{point});
+    const auto hit = picked({.primitive = {.data = {.point = place}, .kind = rhino_primitive_kind_point},
+                                .origin = origin,
+                                .copies = 4U,
+                                .offset = ON_3dVector{2.0, 3.0, 2.0},
+                                .rotation = std::numbers::pi / 2.0},
+        origin + ON_3dVector{point});
     REQUIRE(hit.has_value());
     CHECK(hit->part == 0U);
     CHECK_THAT(hit->distance, Catch::Matchers::WithinAbs(0.0, 1.0e-8));

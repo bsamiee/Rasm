@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Linq.Expressions;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -57,47 +56,73 @@ public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
 internal sealed record IterationPreview(int Index, Action<DisplayBag, CancellationToken> Draw);
 
 internal sealed class IterationWrites {
-    private List<Action>? _writes;
-    private volatile bool _hasErrors;
+    private readonly Atom<Option<Seq<Action>>> _pending = Atom(Some(Seq<Action>()));
 
-    internal Unit Add(Action write) {
-        List<Action> writes = LazyInitializer.EnsureInitialized(ref _writes);
-        lock (writes) writes.Add(write);
-        return unit;
-    }
+    internal Unit Add(Action write) => ignore(_pending.Swap(held => held.Map(writes => writes.Add(write))));
 
-    internal void Reject() => _hasErrors = true;
+    internal Unit Reject() => ignore(_pending.Swap(static _ => None));
 
     internal Unit Commit(CancellationToken token) {
         token.ThrowIfCancellationRequested();
-        return _hasErrors || _writes is null ? unit : toSeq(_writes).Iter(static write => write());
+        return _pending.Value.Iter(static writes => writes.Iter(static write => write()));
     }
 }
 
-internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<RhinoDoc> document) {
+internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<RhinoDoc> document, Component owner, PortSet ports) {
     private readonly Lazy<Option<(LengthUnit Units, double Absolute, double Relative, double Angle)>> _units = new(() => document.Map(static model =>
         (model.ModelUnits, model.ModelAbsoluteTolerance, model.ModelRelativeTolerance, model.ModelAngleToleranceRadians)));
+    private readonly Lazy<(HashMap<(Side Side, Name Key), int> Indices, HashMap<Name, Seq<int>> Series, HashMap<int, Port> Outputs)> _layout =
+        new(() => Laid(owner, ports));
+    private readonly Atom<Fin<Unit>> _ready = Atom(Fin.Succ(unit));
+    private readonly Atom<Seq<Message>> _notices = Atom(Seq<Message>());
+    private readonly Atom<Seq<(int Iteration, string Text)>> _labels = Atom(Seq<(int, string)>());
+    private readonly Atom<HashMap<int, Paths>> _paths = Atom(HashMap<int, Paths>());
 
     internal EnvIO Environment { get; } = environment;
     internal Option<RhinoDoc> Document { get; } = document;
     internal Option<(LengthUnit Units, double Absolute, double Relative, double Angle)> Units => _units.Value;
     internal Option<Widgets.PoseFrame> Frame { get; init; }
     internal Option<AnimationFrame> Animation { get; init; }
-    internal Fin<Unit> Ready { get; set; } = unit;
-    internal HashMap<(Side Side, Name Key), int> Indices { get; set; }
-    internal HashMap<Name, Seq<int>> Series { get; set; }
-    internal HashMap<int, Port> Outputs { get; set; }
-    internal Atom<Seq<(int Iteration, string Text)>> Labels { get; } = Atom(Seq<(int, string)>());
-    internal Atom<HashMap<int, Paths>> OutputPaths { get; } = Atom(HashMap<int, Paths>());
     internal FleetingCustomData Published { get; } = new();
-    internal Seq<Message> Notices { get; private set; }
+    internal Fin<Unit> Ready => _ready.Value;
+    internal Seq<Message> Notices => _notices.Value;
+    internal HashMap<(Side Side, Name Key), int> Indices => _layout.Value.Indices;
+    internal HashMap<Name, Seq<int>> Series => _layout.Value.Series;
+    internal HashMap<int, Port> Outputs => _layout.Value.Outputs;
 
-    internal Fin<T> Run<T>(Func<IO<T>> phase) => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment)))
-        .MapFail(error => {
-            if (error.IsCancellation || error.Is(Errors.Cancelled)) solution.Cancel();
-            Notices += SolveNotice.Of(error).Choose(notice => notice.Native(solution.Id));
-            return error;
-        });
+    internal string Caption
+        => Ready.IsFail ? string.Empty : string.Join(", ", _labels.Value
+            .OrderBy(static entry => entry.Iteration).Select(static entry => entry.Text).Distinct(StringComparer.Ordinal));
+
+    internal ITree Shaped(int index, ITree tree) => _paths.Value.Find(index).Map(tree.WithPaths).IfNone(tree);
+
+    internal Unit Kept(int index, Paths paths) => ignore(_paths.Swap(held => held.AddOrUpdate(index, paths)));
+
+    internal Unit Labelled(int iteration, string text) => ignore(_labels.Swap(held => held.Add((iteration, text))));
+
+    internal Fin<T> Step<T>(Func<IO<T>> phase) {
+        Fin<T> stepped = Ready.Bind(_ => Run(phase));
+        _ = _ready.Swap(ready => ready.Bind(_ => stepped.Map(static _ => unit)));
+        return stepped;
+    }
+
+    private Fin<T> Run<T>(Func<IO<T>> phase)
+        => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment)) | @catch(error => Noted<T>(error)));
+
+    private IO<T> Noted<T>(Error error)
+        => when(SolveNotice.Cancels(error), IO.lift(() => { solution.Cancel(); })).As()
+            >> _notices.SwapIO(held => held + SolveNotice.Of(error).Choose(notice => notice.Native(solution.Id))).Map(unit)
+            >> IO.fail<T>(error);
+
+    private static (HashMap<(Side Side, Name Key), int> Indices, HashMap<Name, Seq<int>> Series, HashMap<int, Port> Outputs) Laid(Component owner, PortSet ports) {
+        Seq<(Name Key, int Index)> inputs = toSeq(owner.Parameters.Inputs).Map(static (parameter, index) => (Wire.Keyed(parameter), index)).Strict();
+        HashMap<(Side Side, Name Key), int> indices = toHashMap(inputs.Map<((Side, Name), int)>(static row => ((Side.Input, row.Key), row.Index))
+            + toSeq(owner.Parameters.Outputs).Map<((Side, Name), int)>(static (parameter, index) => ((Side.Output, Wire.Keyed(parameter)), index)));
+        return (indices,
+            toHashMap(toSeq(inputs.Where(static row => row.Key.IsIndexed).GroupBy(static row => row.Key.Label, StringComparer.Ordinal))
+                .Map(static group => (new Name(group.Key), toSeq(group.Select(static row => row.Index)).Strict()))),
+            toHashMap(ports.Outputs.Choose(port => indices.Find((Side.Output, port.Key)).Map(index => (index, port)))));
+    }
 }
 
 public sealed class Solving : IProgress<double> {
@@ -144,9 +169,12 @@ public sealed class Solving : IProgress<double> {
     internal Unit Write(Action write) => _writes.Add(write);
 
     internal Unit Written(int index, ITree tree)
-        => Write(() => {
-            Access.SetTree(index, tree);
-            if (Count is 1) _ = _run.OutputPaths.Swap(paths => paths.AddOrUpdate(index, tree.Paths));
+        => Write(Count switch {
+            1 => () => {
+                Access.SetTree(index, tree);
+                _ = _run.Kept(index, tree.Paths);
+            },
+            _ => () => Access.SetTree(index, tree),
         });
 
     internal Unit Publish(object row) => Write(() => _run.Published.Add(row));
@@ -156,13 +184,13 @@ public sealed class Solving : IProgress<double> {
     internal Unit Commit() => _writes.Commit(Token);
 
     internal Option<T> Pinned<T>(Guid id) where T : notnull
-        => Conversions.Present(Access.GetItem(id, out T value), value).Match(
-            Some: static held => Some(held),
-            None: () => {
-                _host.Owner.Pins.GetPin(id, out IParameter pin);
-                return Optional(pin as IParameter<T>).Bind(static parameter => toSeq(parameter.PersistentData.NonNullItems).Head)
-                    || Optional(pin as IDefaultPin<T>).Map(static defaults => defaults.Fallback);
-            });
+        => Conversions.Present(Access.GetItem(id, out T value), value).Match(Some: static held => Some(held), None: () => Pin<T>(id));
+
+    private Option<T> Pin<T>(Guid id) where T : notnull {
+        _host.Owner.Pins.GetPin(id, out IParameter pin);
+        return Optional(pin as IParameter<T>).Bind(static parameter => toSeq(parameter.PersistentData.NonNullItems).Head)
+            || Optional(pin as IDefaultPin<T>).Map(static defaults => defaults.Fallback);
+    }
 
     // --- [READS]
 
@@ -176,65 +204,62 @@ public sealed class Solving : IProgress<double> {
         => from tolerances in Tolerance
            select new Conditions(tolerances) { Progress = Some(Progress) };
 
-    internal Fin<Tolerances> Tolerance {
-        get {
-            Option<double> absolute = Conversions.Present(Access.GetItem(AbsoluteTolerancePin.Id, out double length) && length is not < 0d, length);
-            Option<double> relative = Conversions.Present(Access.GetItem(RelativeTolerancePin.Id, out double ratio) && ratio is not < 0d, ratio);
-            Option<double> angle = Conversions.Present(Access.GetItem(AngularTolerancePin.Id, out Angle turn) && turn.Radians is not < 0d, turn.Radians);
-            return from size in (absolute || _run.Units.Map(static units => units.Absolute)).ToFin(Fault.Of(RhinoReason.Unavailable, AbsoluteTolerancePin.Id))
-                   from fraction in (relative || _run.Units.Map(static units => units.Relative)).ToFin(Fault.Of(RhinoReason.Unavailable, RelativeTolerancePin.Id))
-                   from rotation in (angle || _run.Units.Map(static units => units.Angle)).ToFin(Fault.Of(RhinoReason.Unavailable, AngularTolerancePin.Id))
-                   from validated in Tolerances.Validated(size, fraction, rotation)
-                   select validated;
-        }
-    }
+    internal Fin<Tolerances> Tolerance
+        => from size in (Measured(AbsoluteTolerancePin.Id) || _run.Units.Map(static units => units.Absolute))
+               .ToFin(Fault.Of(RhinoReason.Unavailable, AbsoluteTolerancePin.Id))
+           from fraction in (Measured(RelativeTolerancePin.Id) || _run.Units.Map(static units => units.Relative))
+               .ToFin(Fault.Of(RhinoReason.Unavailable, RelativeTolerancePin.Id))
+           from rotation in (Turned || _run.Units.Map(static units => units.Angle))
+               .ToFin(Fault.Of(RhinoReason.Unavailable, AngularTolerancePin.Id))
+           from validated in Tolerances.Validated(size, fraction, rotation)
+           select validated;
 
-    internal Fin<LengthUnit> Length {
-        get {
-            if (!Access.GetItem(UnitSystemPin.Id, out Grasshopper2.Parameters.Standard.UnitSystem units) || units is null)
-                return _run.Units.Map(static model => model.Units).ToFin(Fault.Of(RhinoReason.Unavailable, UnitSystemPin.Id));
+    private Option<double> Measured(Guid pin) => Conversions.Present(Access.GetItem(pin, out double value) && value is not < 0d, value);
 
-            Fin<LengthUnit> stated = units.System switch {
-                Rhino.UnitSystem.CustomUnits => _run.Units.Map(static model => model.Units)
-                    .Filter(static length => LengthUnit.IsCustom(in length)).ToFin(Fault.Of(RhinoReason.Unavailable, units)),
-                _ => LengthUnit.FromKnownUnitSystem(units.System),
-            };
-            return stated.Bind(length => units.Factor is 1d
+    private Option<double> Turned => Conversions.Present(Access.GetItem(AngularTolerancePin.Id, out Angle turn) && turn.Radians is not < 0d, turn.Radians);
+
+    internal Fin<LengthUnit> Length
+        => Access.GetItem(UnitSystemPin.Id, out Grasshopper2.Parameters.Standard.UnitSystem units) && units is not null
+            ? Stated(units)
+            : ModelLength.ToFin(Fault.Of(RhinoReason.Unavailable, UnitSystemPin.Id));
+
+    private Option<LengthUnit> ModelLength => _run.Units.Map(static model => model.Units);
+
+    private Fin<LengthUnit> Stated(Grasshopper2.Parameters.Standard.UnitSystem units)
+        => (units.System is Rhino.UnitSystem.CustomUnits
+                ? ModelLength.Filter(static length => LengthUnit.IsCustom(in length)).ToFin(Fault.Of(RhinoReason.Unavailable, units))
+                : LengthUnit.FromKnownUnitSystem(units.System))
+            .Bind(length => units.Factor is 1d
                 ? length
                 : Try.lift(() => LengthUnit.FromCustomUnitSystem(units.ToString(), units.Factor * LengthUnit.Scale(in length, in LengthUnit.Meters)))
                     .Run().MapFail(error => Fault.Of(RhinoReason.OutOfRange, units, inner: error)));
-        }
-    }
 
     internal Language Language => Access.GetLanguage(out Language language) ? language : Language.Invariant;
 
     internal IProgress<double> Progress => this;
 
-    void IProgress<double>.Report(double value) {
-        if (!double.IsFinite(value) || Token.IsCancellationRequested)
-            return;
+    private Action<int> Progressed
+        => Iterations.IsEmpty ? percent => Access.SetProgress(percent) : percent => _host.Owner.SetProgressPercentage(percent);
 
-        int percentage = (int)double.Round(double.Clamp(value, 0d, 1d) * 100d, MidpointRounding.ToEven);
-        if (Iterations.IsEmpty)
-            Access.SetProgress(percentage);
-        else
-            _host.Owner.SetProgressPercentage(percentage);
-    }
+    void IProgress<double>.Report(double value)
+        => _ = Conversions.Present(value)
+            .Filter(_ => !Token.IsCancellationRequested)
+            .Map(static fraction => (int)double.Round(double.Clamp(fraction, 0d, 1d) * 100d, MidpointRounding.ToEven))
+            .Iter(Progressed);
 
     // --- [EFFECTS]
 
-    public IO<Unit> Notify(params Seq<SolveNotice> notices) => IO.lift(() => notices.Iter(notice => {
-        if (notice.Level is MessageLevel.Error) _writes.Reject();
-        _ = notice.Sent(Access);
-    }));
+    public IO<Unit> Notify(params Seq<SolveNotice> notices)
+        => when(notices.Exists(static notice => notice.Level is MessageLevel.Error), IO.lift(_writes.Reject)).As()
+            >> IO.lift(() => notices.Iter(notice => notice.Sent(Access)));
 
-    public IO<Unit> Label(string text) => IO.lift(() => Write(() => _ = _run.Labels.Swap(held => held.Add((Index, text)))));
+    public IO<Unit> Label(string text) => IO.lift(() => Write(() => _run.Labelled(Index, text)));
 
     public static IO<Seq<TOut>> Each<T, TOut>(Seq<T> items, Func<T, IO<TOut>> body)
         => IO.lift(env => {
             Fin<TOut>[] slots = new Fin<TOut>[items.Count];
             ParallelBudget.For(0, slots.Length, env.Token, index => slots[index] = IO.lift(() => body(items[index])).Flatten().RunSafe(env)
-                .MapFail(error => error.IsCancellation || error.Is(Errors.Cancelled) ? error : Fault.Of(RhinoReason.Failed, typeof(T), index, error)));
+                .MapFail(error => SolveNotice.Cancels(error) ? error : Fault.Of(RhinoReason.Failed, typeof(T), index, error)));
             env.Token.ThrowIfCancellationRequested();
             return toSeq(slots).Traverse(static slot => slot).As();
         });

@@ -55,8 +55,14 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         }
     }
 
+    private enum FocusTarget: Hashable {
+        case slot(Int)
+        case center
+    }
+
     private let items: [RadialMenuItem<ID>?]
     private let centerItem: RadialMenuItem<ID>?
+    private let ringCount: Int
     private let metrics: RadialMetrics
     private let outline: AnyShape
     private let onSelect: @MainActor (RadialMenuItem<ID>, Int) -> Void
@@ -69,14 +75,16 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     @State private var selection: Selection
-    @FocusState private var isFocused: Bool
+    @FocusState private var focusedTarget: FocusTarget?
+    @AccessibilityFocusState private var accessibilityFocus: FocusTarget?
 
     public init(
-        items: [RadialMenuItem<ID>?], center: RadialMenuItem<ID>? = nil, metrics: RadialMetrics = .standard, outline: some Shape = Circle(),
+        items: [RadialMenuItem<ID>?], center: RadialMenuItem<ID>? = nil, ringCount: Int = 1, metrics: RadialMetrics = .standard, outline: some Shape = Circle(),
         onSelect: @escaping @MainActor (RadialMenuItem<ID>, Int) -> Void, onCancel: @escaping @MainActor () -> Void = {}
     ) {
         self.items = items
         centerItem = center
+        self.ringCount = max(1, ringCount)
         self.metrics = metrics
         self.outline = AnyShape(outline)
         self.onSelect = onSelect
@@ -95,6 +103,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     public var body: some View {
         let diameter = metrics.outerRadius * 2
         let activeSlot = selection.state.currentSlot.flatMap { availableSlots.contains($0) ? $0 : nil }
+        let activeRing = min(max(0, selection.state.ringIndex), ringCount - 1)
         let active = activeSlot.flatMap { items[$0] }
         let handlesInteraction = isEnabled && (!availableSlots.isEmpty || centerItem?.isEnabled == true)
 
@@ -103,13 +112,26 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                 Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: handlesInteraction,
                 shouldBegin: { point in outline.path(in: CGRect(origin: .zero, size: CGSize(width: diameter, height: diameter))).contains(point) }, onTransition: handleDrag)
 
-            ForEach(items.enumerated(), id: \.offset) { index, item in item.map { button($0, slot: index, highlighted: activeSlot == index).offset(offset(for: index)) } }
+            ForEach(items.enumerated(), id: \.offset) { index, item in
+                item.map { button($0, slot: index, ring: activeRing, highlighted: activeSlot == index).offset(offset(for: index)) }
+            }
 
-            centerHub(highlighted: active)
-        }.frame(width: diameter, height: diameter).contentShape(outline).focusable(handlesInteraction).focused($isFocused).focusSection().onMoveCommand(perform: step).onKeyPress(.return) {
+            centerHub(highlighted: active, activeRing: activeRing)
+        }.frame(width: diameter, height: diameter).contentShape(outline).focusSection().onMoveCommand(perform: step).onKeyPress(
+            keys: [.pageUp, .pageDown], phases: [.down, .repeat]
+        ) { press in
+            stepRing(press.key == .pageUp ? 1 : -1) ? .handled : .ignored
+        }.onKeyPress(.return) {
             switch selection {
-            case .resting(let state): commit(state.currentSlot, ring: state.ringIndex) ? .handled : .ignored
-            case .dragging: .ignored
+            case .resting(let state):
+                let targetSlot =
+                    switch focusedTarget {
+                    case .slot(let index): index
+                    case .center: nil
+                    case nil: state.currentSlot
+                    }
+                return commit(targetSlot, ring: min(max(0, state.ringIndex), ringCount - 1)) ? .handled : .ignored
+            case .dragging: return .ignored
             }
         }.onKeyPress(.escape) {
             switch selection {
@@ -118,38 +140,66 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                 return .handled
             case .dragging: return .ignored
             }
-        }.onChange(of: items) { selection = .resting(idle) }.onChange(of: centerItem) { selection = .resting(idle) }.onChange(of: metrics) { selection = .resting(idle) }.accessibilityElement(
-            children: .contain)
+        }.onChange(of: focusedTarget) { _, target in
+            syncSelection(for: target)
+            switch accessibilityFocus == target {
+            case false: accessibilityFocus = target
+            case true: break
+            }
+        }.onChange(of: accessibilityFocus) { _, target in
+            syncSelection(for: target)
+            switch focusedTarget == target {
+            case false: focusedTarget = target
+            case true: break
+            }
+        }.onChange(of: items) { previous, current in reconcileItems(from: previous, to: current) }.onChange(of: centerItem) { _, current in
+            switch (focusedTarget, current?.isEnabled) {
+            case (.center, false), (.center, nil):
+                let fallback = availableSlots.first.map(FocusTarget.slot)
+                focusedTarget = fallback
+                accessibilityFocus = fallback
+                syncSelection(for: fallback)
+            default: break
+            }
+        }.onChange(of: metrics) { selection = .resting(idle) }.accessibilityElement(children: .contain)
     }
 
-    private func button(_ item: RadialMenuItem<ID>, slot: Int?, highlighted: Bool) -> some View {
+    private func button(_ item: RadialMenuItem<ID>, slot: Int?, ring: Int, highlighted: Bool) -> some View {
         let activeFill = item.role == .destructive ? theme.colors.destructive : theme.colors.accent
         let ink = isEnabled && item.isEnabled ? theme.colors.primary : theme.colors.disabled
         let foreground = highlighted ? SwiftUI.Color(theme.colors.foreground(ink, on: activeFill)) : ink.swiftUIColor
+        let target: FocusTarget = slot.map(FocusTarget.slot) ?? .center
+        let isTargetFocused = focusedTarget == target
 
         return Button(role: item.role) {
-            _ = commit(slot, ring: 0)
+            _ = commit(slot, ring: slot == nil ? 0 : ring)
         } label: {
             VStack(spacing: theme.spacing.xxs) {
                 item.systemImage.map { SystemSymbol($0).resolved.image.font(theme.typography.headline).accessibilityHidden(true) }
                 Text(item.title).font(theme.typography.caption).lineLimit(1)
             }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(highlighted ? activeFill.swiftUIColor : .clear, in: Capsule())
                 .contentShape(.interaction, Capsule())
-        }.buttonStyle(.plain).disabled(!item.isEnabled).accessibilityAddTraits(highlighted ? .isSelected : []).scaleEffect(
-            highlighted && motionPolicy.permitsSpatialMotion ? appearance.highlightScale : 1
-        ).motionAnimation(.micro, value: highlighted)
+        }.buttonStyle(.plain).disabled(!item.isEnabled).focused($focusedTarget, equals: target).accessibilityFocused($accessibilityFocus, equals: target).focusEffectDisabled()
+            .focusVisibleRing(isFocused: isTargetFocused, in: Capsule()).accessibilityAddTraits(highlighted ? .isSelected : [])
+            .accessibilityValue(ringCount > 1 && slot != nil ? Text("Ring \(ring + 1) of \(ringCount)", bundle: .module) : Text(verbatim: "")).scaleEffect(
+                highlighted && motionPolicy.permitsSpatialMotion ? appearance.highlightScale : 1
+            ).motionAnimation(.micro, value: highlighted)
     }
 
-    private func centerHub(highlighted: RadialMenuItem<ID>?) -> some View {
+    private func centerHub(highlighted: RadialMenuItem<ID>?, activeRing: Int) -> some View {
         let hub = max(appearance.minimumHubDiameter ?? theme.spacing.xl, metrics.innerRadius * appearance.hubRadiusMultiplier)
         return ZStack {
             Circle().fill(theme.colors.surface).hairlineBorder(theme.colors.border, in: Circle()).allowsHitTesting(false)
 
             switch (centerItem, highlighted) {
-            case (let center?, _): button(center, slot: nil, highlighted: false)
+            case (let center?, _): button(center, slot: nil, ring: 0, highlighted: focusedTarget == .center)
             case (nil, let item?):
-                Text(item.title).font(theme.typography.caption2).foregroundStyle(theme.colors.primary).lineLimit(1).padding(.horizontal, theme.spacing.xxs).allowsHitTesting(false).accessibilityHidden(
-                    true)
+                VStack(spacing: 0) {
+                    Text(item.title).font(theme.typography.caption2).foregroundStyle(theme.colors.primary).lineLimit(1)
+                    (ringCount > 1 ? Text("Ring \(activeRing + 1)", bundle: .module) : nil).map { badge in
+                        badge.font(theme.typography.caption2).foregroundStyle(theme.colors.secondary).monospacedDigit()
+                    }
+                }.padding(.horizontal, theme.spacing.xxs).allowsHitTesting(false).accessibilityHidden(true)
             case (nil, nil): Image(systemName: "circle.circle").font(theme.typography.caption).foregroundStyle(theme.colors.muted).allowsHitTesting(false).accessibilityHidden(true)
             }
         }.frame(width: hub, height: hub)
@@ -165,6 +215,40 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private func angle(for index: Int) -> Double { metrics.sector(at: index, count: items.count).angle }
+
+    private func syncSelection(for target: FocusTarget?) {
+        switch (selection, target) {
+        case (.resting(let state), .slot(let index)) where availableSlots.contains(index):
+            let angle = angle(for: index)
+            let clampedRing = min(max(0, state.ringIndex), ringCount - 1)
+            selection = .resting(
+                RadialState(
+                    origin: origin, slotCount: items.count, lastAngleDegrees: angle, unwrappedAngleDegrees: angle, currentSlot: index, ringIndex: clampedRing,
+                    maxVisitedRing: max(state.maxVisitedRing, clampedRing)))
+        case (.resting(let state), .center):
+            selection = .resting(RadialState(origin: origin, slotCount: items.count, lastAngleDegrees: state.lastAngleDegrees, unwrappedAngleDegrees: state.unwrappedAngleDegrees, currentSlot: nil))
+        default: break
+        }
+    }
+
+    private func reconcileItems(from previous: [RadialMenuItem<ID>?], to current: [RadialMenuItem<ID>?]) {
+        let activeID = selection.state.currentSlot.flatMap { previous.indices.contains($0) ? previous[$0]?.id : nil }
+        let priorOrder = previous.compactMap { $0?.isEnabled == true ? $0?.id : nil }
+        let currentOrder = current.compactMap { $0?.isEnabled == true ? $0?.id : nil }
+        let nextID = RovingFocus.reconcile(in: currentOrder, current: activeID, previousOrder: priorOrder)
+        let nextSlot = nextID.flatMap { id in current.firstIndex { $0?.id == id && $0?.isEnabled == true } }
+        let ring = min(max(0, selection.state.ringIndex), ringCount - 1)
+        let angle = nextSlot.map { metrics.sector(at: $0, count: max(1, current.count)).angle }
+        selection = .resting(
+            RadialState(origin: origin, slotCount: current.count, lastAngleDegrees: angle, unwrappedAngleDegrees: angle ?? 0, currentSlot: nextSlot, ringIndex: ring, maxVisitedRing: ring))
+        switch focusedTarget {
+        case .slot:
+            let nextFocus = nextSlot.map(FocusTarget.slot) ?? (centerItem?.isEnabled == true ? .center : nil)
+            focusedTarget = nextFocus
+            accessibilityFocus = nextFocus
+        default: break
+        }
+    }
 
     private func handleDrag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
@@ -184,8 +268,8 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                 selection = .resting(idle)
                 let didCommit =
                     switch step.outcome {
-                    case .slot(let index, let ring): commit(index, ring: ring)
-                    case .resumeCurrent: commit(step.state.currentSlot, ring: step.state.ringIndex)
+                    case .slot(let index, let ring): commit(index, ring: min(max(0, ring), ringCount - 1))
+                    case .resumeCurrent: commit(step.state.currentSlot, ring: min(max(0, step.state.ringIndex), ringCount - 1))
                     case .center: commit(nil, ring: 0)
                     case .cancelled: false
                     }
@@ -201,23 +285,65 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     }
 
     private func step(_ direction: MoveCommandDirection) {
-        let offset: Int? =
+        switch (isEnabled, selection) {
+        case (true, .resting(let state)):
             switch direction {
-            case .right: layoutDirection == .rightToLeft ? -1 : 1
-            case .left: layoutDirection == .rightToLeft ? 1 : -1
-            case .up: -1
-            case .down: 1
-            @unknown default: nil
-            }
-        switch (isEnabled, selection, offset) {
-        case (true, .resting(let state), let offset?):
-            switch RovingFocus.step(in: availableSlots, current: state.currentSlot, offset: offset, boundary: .wrap) {
-            case let next?:
-                let angle = angle(for: next)
-                selection = .resting(RadialState(origin: origin, slotCount: items.count, lastAngleDegrees: angle, unwrappedAngleDegrees: angle, currentSlot: next))
-            case nil: break
+            case .right, .left:
+                let rawOffset = direction == .right ? 1 : -1
+                let offset = layoutDirection == .rightToLeft ? -rawOffset : rawOffset
+                let next = state.stepping(slotOffset: offset, maxRings: ringCount, eligibleSlots: availableSlots, metrics: metrics)
+                selection = .resting(next)
+                let focus = next.currentSlot.map(FocusTarget.slot)
+                focusedTarget = focus
+                accessibilityFocus = focus
+            case .up:
+                switch (focusedTarget, ringCount > 1) {
+                case (.center, _) where !availableSlots.isEmpty:
+                    let next = state.stepping(slotOffset: 0, ringDelta: 0, maxRings: ringCount, eligibleSlots: availableSlots, metrics: metrics)
+                    selection = .resting(next)
+                    let focus = next.currentSlot.map(FocusTarget.slot)
+                    focusedTarget = focus
+                    accessibilityFocus = focus
+                case (_, true): _ = stepRing(1)
+                case (_, false):
+                    let next = state.stepping(slotOffset: -1, maxRings: ringCount, eligibleSlots: availableSlots, metrics: metrics)
+                    selection = .resting(next)
+                    let focus = next.currentSlot.map(FocusTarget.slot)
+                    focusedTarget = focus
+                    accessibilityFocus = focus
+                }
+            case .down:
+                switch (state.ringIndex, ringCount > 1, centerItem?.isEnabled == true) {
+                case (1..., true, _): _ = stepRing(-1)
+                case (0, _, true) where focusedTarget != .center:
+                    selection = .resting(RadialState(origin: origin, slotCount: items.count, lastAngleDegrees: state.lastAngleDegrees, unwrappedAngleDegrees: state.unwrappedAngleDegrees, currentSlot: nil))
+                    focusedTarget = .center
+                    accessibilityFocus = .center
+                case (_, false, _):
+                    let next = state.stepping(slotOffset: 1, maxRings: ringCount, eligibleSlots: availableSlots, metrics: metrics)
+                    selection = .resting(next)
+                    let focus = next.currentSlot.map(FocusTarget.slot)
+                    focusedTarget = focus
+                    accessibilityFocus = focus
+                default: break
+                }
+            @unknown default: break
             }
         default: break
+        }
+    }
+
+    @discardableResult private func stepRing(_ delta: Int) -> Bool {
+        switch (isEnabled && ringCount > 1, selection) {
+        case (true, .resting(let state)):
+            let next = state.stepping(slotOffset: 0, ringDelta: delta, maxRings: ringCount, eligibleSlots: availableSlots, metrics: metrics)
+            let changed = next.ringIndex != state.ringIndex || next.currentSlot != state.currentSlot
+            selection = .resting(next)
+            let focus = next.currentSlot.map(FocusTarget.slot)
+            focusedTarget = focus
+            accessibilityFocus = focus
+            return changed
+        default: return false
         }
     }
 

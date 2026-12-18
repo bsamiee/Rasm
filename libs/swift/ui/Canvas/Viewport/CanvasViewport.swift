@@ -33,17 +33,18 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
     }
 
     public func applying(
-        to viewport: CanvasViewport, in bounds: CGRect? = nil, content: CGRect? = nil, fit: CanvasFit = CanvasFit(), step: CGFloat = CanvasStyle.standard.zoomStepFactor
+        to viewport: CanvasViewport, in bounds: CGRect? = nil, content: CGRect? = nil, fit: CanvasFit = CanvasFit(), step: CGFloat = CanvasStyle.standard.zoomStepFactor, anchor: CGPoint? = nil
     ) -> CanvasViewport {
         let bounds = bounds ?? viewport.bounds
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let defaultAnchor = CGPoint(x: bounds.midX, y: bounds.midY)
+        let resolvedAnchor = anchor.flatMap { point in point.isFinite ? point : nil } ?? defaultAnchor
         let factor = step.isFinite && step > 1 ? step : 1
         let target =
             switch self {
-            case .zoomIn: viewport.transformed(anchoredAt: center, by: factor)
-            case .zoomOut: viewport.transformed(anchoredAt: center, by: 1 / factor)
+            case .zoomIn: viewport.transformed(anchoredAt: resolvedAnchor, by: factor)
+            case .zoomOut: viewport.transformed(anchoredAt: resolvedAnchor, by: 1 / factor)
             case .fit: content.flatMap { viewport.fitted(to: $0, in: bounds, policy: fit) } ?? viewport
-            case .resetRotation: viewport.transformed(to: viewport.scale, anchoredAt: center, rotation: .zero)
+            case .resetRotation: viewport.transformed(to: viewport.scale, anchoredAt: resolvedAnchor, rotation: .zero)
             }
         return target.constrained(to: content, in: bounds)
     }
@@ -69,7 +70,7 @@ public struct CanvasZoomShortcuts: Sendable {
         window: [CanvasZoomAction: KeyboardShortcut] = [.zoomIn: KeyboardShortcut("="), .zoomOut: KeyboardShortcut("-"), .fit: KeyboardShortcut("0")],
         focused: [CanvasZoomAction: [KeyboardShortcut]] = [
             .zoomIn: [KeyboardShortcut("=", modifiers: []), KeyboardShortcut("+", modifiers: .shift), KeyboardShortcut("+", modifiers: [])], .zoomOut: [KeyboardShortcut("-", modifiers: [])],
-            .fit: [KeyboardShortcut("0", modifiers: [])]
+            .fit: [KeyboardShortcut("0", modifiers: [])], .resetRotation: [KeyboardShortcut("r", modifiers: .shift)]
         ]
     ) {
         self.window = window
@@ -150,6 +151,44 @@ public struct CanvasViewport: Equatable, Sendable {
     public var worldToViewport: CGAffineTransform { CGAffineTransform(translationX: offset.x, y: offset.y).rotated(by: rotation.radians).scaledBy(x: scale, y: scale) }
 
     public var viewportToWorld: CGAffineTransform { CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).rotated(by: -rotation.radians).translatedBy(x: -offset.x, y: -offset.y) }
+
+    public func visibleWorldBounds(in bounds: CGRect? = nil, margin: CGFloat = 0) -> CGRect {
+        let viewportRect = bounds ?? self.bounds
+        let padding = margin.isFinite ? max(0, margin) : 0
+        switch viewportRect.isFiniteNonEmpty {
+        case false: return .null
+        case true:
+            let expanded = viewportRect.insetBy(dx: -padding, dy: -padding)
+            let projected = expanded.applying(viewportToWorld)
+            return projected.origin.isFinite && projected.size.isFinite && projected.maxX.isFinite && projected.maxY.isFinite ? projected.standardized : .null
+        }
+    }
+
+    public func queryVisible<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, bounds: CGRect? = nil, viewportMargin: CGFloat = 0) -> [ID] {
+        visibleEntries(in: index, bounds: bounds, viewportMargin: viewportMargin).map(\.id)
+    }
+
+    public func visibleEntries<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, bounds: CGRect? = nil, viewportMargin: CGFloat = 0) -> [SpatialEntry<ID>] {
+        let worldBounds = visibleWorldBounds(in: bounds, margin: viewportMargin)
+        return worldBounds.isNull ? [] : index.entriesIntersecting(worldBounds)
+    }
+
+    public func snapped(to worldSpacing: CGFloat, anchor: CGPoint? = nil) -> Self {
+        let validSpacing = worldSpacing.isFinite && worldSpacing > 0 ? worldSpacing : nil
+        return validSpacing.flatMap { spacing in
+            let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
+            let worldPoint = viewportAnchor.applying(viewportToWorld)
+            let snappedWorld = CGPoint(x: (worldPoint.x / spacing).rounded() * spacing, y: (worldPoint.y / spacing).rounded() * spacing)
+            return snappedWorld.isFinite ? placing(snappedWorld, at: viewportAnchor, scale: scale, rotation: rotation, followsFit: false) : nil
+        } ?? self
+    }
+
+    public func centering(on worldPoint: CGPoint, at anchor: CGPoint? = nil, scale requestedScale: CGFloat? = nil) -> Self {
+        let targetScale = requestedScale.map { min(max($0, scaleRange.lowerBound), scaleRange.upperBound) } ?? scale
+        let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
+        return worldPoint.isFinite && targetScale.isFinite && targetScale > 0
+            ? (placing(worldPoint, at: viewportAnchor, scale: targetScale, rotation: rotation, followsFit: false) ?? self) : self
+    }
 
     // --- [NAVIGATION]
 
@@ -289,6 +328,11 @@ struct CanvasCoast: Equatable, Sendable {
         return CGSize(width: curve.displacement(initialVelocity.dx, at: time), height: curve.displacement(initialVelocity.dy, at: time))
     }
 
+    func velocity(at elapsed: TimeInterval) -> CGVector {
+        let time = elapsed.isNaN ? 0 : min(duration, max(0, elapsed))
+        return CGVector(dx: curve.velocity(initialVelocity.dx, at: time), dy: curve.velocity(initialVelocity.dy, at: time))
+    }
+
     func arrival(at displacement: CGFloat, along axis: Axis) -> (time: TimeInterval, velocity: CGFloat)? {
         let velocity = axis == .horizontal ? initialVelocity.dx : initialVelocity.dy
         let total = curve.totalDisplacement(velocity)
@@ -331,6 +375,13 @@ struct LogZoomSpring: Equatable, Sendable {
         case ..<settlingDuration where elapsed.isFinite && elapsed > 0: exp(log(startScale) + spring.value(target: logDelta, initialVelocity: initialLogVelocity, time: elapsed))
         case _ where isSettled(at: elapsed): targetScale
         default: startScale
+        }
+    }
+
+    func logVelocity(at elapsed: TimeInterval) -> Double {
+        switch elapsed {
+        case ..<settlingDuration where elapsed.isFinite && elapsed > 0: spring.velocity(target: logDelta, initialVelocity: initialLogVelocity, time: elapsed)
+        default: 0
         }
     }
 

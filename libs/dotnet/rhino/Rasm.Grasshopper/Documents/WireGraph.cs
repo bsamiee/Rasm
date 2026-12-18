@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using GraphShape.Algorithms;
 using GraphShape.Algorithms.Layout;
 using Grasshopper2.Doc;
+using Grasshopper2.Parameters;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using QuikGraph.Algorithms.Condensation;
@@ -11,12 +12,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed class WireGraph {
-
-    // --- [CONSTRUCTION]
-
     private readonly Connectivity _connectivity;
     private readonly Lazy<Seq<Seq<Guid>>> _layers;
     private readonly Lazy<Seq<SEquatableEdge<Guid>>> _redundant;
@@ -47,14 +43,35 @@ public sealed class WireGraph {
 
     public Seq<Seq<Guid>> Cycles { get; }
 
+    public bool HasCycles => !Cycles.IsEmpty;
+
     public IReadOnlyDictionary<Guid, int> Ranks { get; }
 
-    // --- [QUERIES]
+    public Seq<Guid> Sources => toSeq(Graph.Vertices.Where(vertex => Graph.IsInEdgesEmpty(vertex))).Strict();
 
-    public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair) {
-        Func<Guid, Guid> node = memoUnsafe<Guid, Guid>(id => Connectivity.GetConnectiveId(document, id));
-        return toSeq(document.Objects.AllWires.Where(wire => node(wire.Source) == pair.Source && node(wire.Target) == pair.Target)).Strict();
-    }
+    public Seq<Guid> Sinks => toSeq(Graph.Vertices.Where(vertex => Graph.IsOutEdgesEmpty(vertex))).Strict();
+
+    public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair)
+        => Optional(document.Objects.Find(pair.Target)).ToSeq()
+            .Bind(static target => target.Cons(target is IPinCushion cushion ? toSeq(cushion.Pins.AboveAndBelow).Map<IDocumentObject>(static pin => pin) : []))
+            .Bind(static member => toSeq(member.EntireFamily.OfType<IParameter>()))
+            .Bind(parameter => toSeq(parameter.Inputs.Forwards)
+                .Filter(source => Connectivity.GetConnectiveId(document, source) == pair.Source)
+                .Map(source => new WireEnds(source, parameter.InstanceId)))
+            .Strict();
+
+    public Seq<Guid> Upstream(Guid node)
+        => Graph.ContainsVertex(node)
+            ? Reachability.From(Seq(node), frontier => frontier.Bind(vertex => toSeq(Graph.InEdges(vertex)).Map(static edge => edge.Source)))
+            : [];
+
+    public Seq<Guid> Downstream(Guid node)
+        => Graph.ContainsVertex(node)
+            ? Reachability.From(Seq(node), frontier => frontier.Bind(vertex => toSeq(Graph.OutEdges(vertex)).Map(static edge => edge.Target)))
+            : [];
+
+    public WireGraph WithoutRelays(bool dangling = true, bool simple = true, bool complex = false)
+        => new(_connectivity.WithoutRelays(dangling, simple, complex));
 
     public Seq<SEquatableEdge<Guid>> Redundant() => _redundant.Value;
 
@@ -65,8 +82,6 @@ public sealed class WireGraph {
             algorithm.GraphFormat.RankDirection = GraphvizRankDirection.LR;
             algorithm.FormatVertex += (_, args) => args.VertexFormat.Label = _connectivity.Find(args.Vertex, out ConnectiveObject node) ? node.Description : null;
         });
-
-    // --- [LAYERS]
 
     public Seq<Seq<Guid>> Layers() => _layers.Value;
 

@@ -147,12 +147,14 @@ package enum WheelDelivery {
         return wheels?.handles(event) == true ? nil : event
     }
 
+    private weak var window: NSWindow?
     private var receivers: OrderedDictionary<ObjectIdentifier, Receiver> = [:]
     private var ownership = WheelOwnership<Destination>.idle
     private var awaitingDirection: Candidates?
     private var observation: WindowObservation?
 
     private init(window: NSWindow) {
+        self.window = window
         observation = WindowObservation(for: window) { [weak self, weak window] event, state in
             switch WindowInputInterruption.classify(event, state: state, window: window) {
             case .some: self?.interrupt()
@@ -177,6 +179,14 @@ package enum WheelDelivery {
         switch (receiver, ownership.owner) {
         case (let removed?, .receiver(let active)) where removed === active: view.interrupt()
         default: break
+        }
+        switch receivers.isEmpty {
+        case true:
+            ownership = .idle
+            awaitingDirection = nil
+            observation = nil
+            window.map(Self.windows.removeObject(forKey:))
+        case false: break
         }
     }
 
@@ -242,26 +252,55 @@ package enum WheelDelivery {
 
     private func candidates(for event: NSEvent, sample: WheelEvent) -> Candidates? {
         let location = sample.locationInWindow
-        let hits: [(receiver: Receiver, area: CGFloat)] = receivers.values.reversed().compactMap { receiver in
+        let hitView = event.window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(location, from: nil) ?? location) }
+        let hitChain: [ObjectIdentifier: Int] =
+            hitView.map { hit in
+                Dictionary(uniqueKeysWithValues: sequence(first: hit) { view in unsafe view.superview }.enumerated().map { depth, view in (ObjectIdentifier(view), depth) })
+            } ?? [:]
+        let hits: [(receiver: Receiver, hitDepth: Int?, zPath: [Int])] = receivers.values.reversed().compactMap { receiver in
             switch receiver.view {
-            case let view? where view.contains(location): (receiver, view.visibleArea)
+            case let view? where view.contains(location):
+                let ownerDepth = (unsafe view.superview).flatMap { hitChain[ObjectIdentifier($0)] } ?? hitChain[ObjectIdentifier(view)]
+                return (receiver, ownerDepth, Self.zOrderPath(of: view))
             default: nil
             }
         }
         switch hits.first {
         case nil: return nil
         case _?:
-            let targets = hits.sorted { lhs, rhs in lhs.area < rhs.area }.map(\.receiver)
-            let fallback =
-                sample.timing.stage == .begin && !sample.hasMotion
-                ? event.window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(location, from: nil) ?? location) }.map { NativeRoute(begin: event, responder: $0) } : nil
+            let targets = hits.sorted { lhs, rhs in Self.isInFront(lhs: (lhs.hitDepth, lhs.zPath), rhs: (rhs.hitDepth, rhs.zPath)) }.map(\.receiver)
+            let fallback = sample.timing.stage == .begin && !sample.hasMotion ? hitView.map { NativeRoute(begin: event, responder: $0) } : nil
             return Candidates(onset: sample, receivers: targets, fallback: fallback)
+        }
+    }
+
+    private static func zOrderPath(of view: NSView) -> [Int] {
+        Array(
+            sequence(first: view) { current in unsafe current.superview }.compactMap { current -> Int? in
+                (unsafe current.superview)?.subviews.firstIndex { $0 === current }
+            }.reversed())
+    }
+
+    private static func isInFront(lhs: (hitDepth: Int?, zPath: [Int]), rhs: (hitDepth: Int?, zPath: [Int])) -> Bool {
+        switch (lhs.hitDepth, rhs.hitDepth) {
+        case (let left?, let right?) where left != right: left < right
+        case (.some, nil): true
+        case (nil, .some): false
+        default: zip(lhs.zPath, rhs.zPath).first { $0 != $1 }.map { $0 > $1 } ?? (lhs.zPath.count > rhs.zPath.count)
         }
     }
 }
 
 @MainActor private final class WheelReceiver: NSView {
     var onDelivery: (@MainActor (WheelDelivery) -> Bool)?
+    var isReceiverEnabled = true {
+        didSet {
+            switch isReceiverEnabled {
+            case true: reconcile()
+            case false: disconnect()
+            }
+        }
+    }
 
     private var wheels: WindowWheels?
 
@@ -295,9 +334,7 @@ package enum WheelDelivery {
         reconcile()
     }
 
-    func contains(_ locationInWindow: CGPoint) -> Bool { !isHiddenOrHasHiddenAncestor && bounds.intersection(visibleRect).contains(convert(locationInWindow, from: nil)) }
-
-    var visibleArea: CGFloat { visibleRect.width * visibleRect.height }
+    func contains(_ locationInWindow: CGPoint) -> Bool { isReceiverEnabled && !isHiddenOrHasHiddenAncestor && bounds.intersection(visibleRect).contains(convert(locationInWindow, from: nil)) }
 
     func receive(_ sample: WheelEvent, native: NSEvent, at locationInWindow: CGPoint, onset: WheelEvent?) -> Bool {
         onDelivery?(.packet(sample, native: native, location: convert(locationInWindow, from: nil), onset: onset)) ?? false
@@ -308,8 +345,9 @@ package enum WheelDelivery {
     func disconnect() { wheels.take()?.detach(self) }
 
     private func reconcile() {
-        switch (unsafe window, isHiddenOrHasHiddenAncestor, wheels) {
-        case (let window?, false, nil): wheels = WindowWheels.attach(self, in: window)
+        switch (isReceiverEnabled, unsafe window, isHiddenOrHasHiddenAncestor, wheels) {
+        case (true, let window?, false, nil): wheels = WindowWheels.attach(self, in: window)
+        case (false, _, _, .some): disconnect()
         default: break
         }
     }
@@ -338,10 +376,18 @@ extension View {
 
 private struct WheelInput: NSViewRepresentable {
     let receive: @MainActor (WheelDelivery) -> Bool
+    @Environment(\.isEnabled) private var isEnabled
 
-    func makeNSView(context _: Context) -> WheelReceiver { WheelReceiver() }
+    func makeNSView(context _: Context) -> WheelReceiver {
+        let view = WheelReceiver()
+        view.isReceiverEnabled = isEnabled
+        return view
+    }
 
-    func updateNSView(_ view: WheelReceiver, context _: Context) { view.onDelivery = receive }
+    func updateNSView(_ view: WheelReceiver, context _: Context) {
+        view.onDelivery = receive
+        view.isReceiverEnabled = isEnabled
+    }
 
     static func dismantleNSView(_ view: WheelReceiver, coordinator _: Void) {
         view.disconnect()

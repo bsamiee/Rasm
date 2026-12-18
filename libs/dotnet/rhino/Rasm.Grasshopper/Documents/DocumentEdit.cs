@@ -22,8 +22,6 @@ using static Rasm.Traversals.Effects;
 
 namespace Rasm.Grasshopper.Documents;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record ObjectSource {
     public sealed record Instance(IDocumentObject Object) : ObjectSource;
 
@@ -98,8 +96,6 @@ public closed record DocumentEdit {
 
     public sealed record Effect(Func<ActionList, IO<Unit>> Run) : DocumentEdit;
 
-    // --- [TRANSACTIONS]
-
     private static readonly ConditionalWeakTable<Document, SemaphoreSlim> s_editing = [];
 
     public static IO<Applied> Apply(Document document, VerbNoun name, params Seq<DocumentEdit> edits)
@@ -160,9 +156,12 @@ public closed record DocumentEdit {
             return unit;
         }).Run();
         Node? node = history.FirstUndo;
-        if (added.IsFail && ReferenceEquals(before, node)) {
-            return added.Map(static _ => new Applied([], None));
-        }
+        return added.IsFail && ReferenceEquals(before, node)
+            ? added.Map(static _ => new Applied([], None))
+            : FinalizeCommit(document, history, record, actions, added, node);
+    }
+
+    private static Applied FinalizeCommit(Document document, History history, Record record, ActionList actions, Fin<Unit> added, Node? node) {
         (AutoSaveReason reason, Seq<Guid> placed) = toSeq(actions.Actions).Fold(
             (Reason: AutoSaveReason.Unspecified, Placed: Seq<Guid>()),
             static (held, action) => (
@@ -182,22 +181,21 @@ public closed record DocumentEdit {
                 action is CreateObjectAction created ? held.Placed.Add(created.InstanceId) : held.Placed));
         Option<Error> notifications = (added, Try.lift(() => Respond(document, actions, modified: true)).Run())
             .Apply(static (_, _) => unit).As().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error));
-        Option<Error> autoSaveFailure = Try.lift(() => document.File.AutoSave(reason)).Run().Match(
-            Succ: result => result is AutoSaveResult.Failure ? Some<Error>(Fault.Of(RhinoReason.Unwritable, (document.Identity, reason))) : None,
-            Fail: static error => Some(error));
+        Option<Error> autoSaveFailure = document.State is DocumentState.Active or DocumentState.Inactive
+            ? Try.lift(() => document.File.AutoSave(reason)).Run().Match(
+                Succ: result => result is AutoSaveResult.Failure ? Some<Error>(Fault.Of(RhinoReason.Unwritable, (document.Identity, reason))) : None,
+                Fail: static error => Some(error))
+            : None;
         int change = document.Modifications;
         return new Applied(Conversions.Rows(placed.Distinct().Map(document.Objects.Find)), Optional(node)) {
             AutoSaveFailure = autoSaveFailure,
             NotificationFailure = notifications,
-            Withdraw = Exclusive(document, IO.lift(() => {
-                bool current = node is not null && history.FirstUndo == node && ReferenceEquals(node.Record, record)
-                    && document.Modifications == change;
-                if (current) {
+            Withdraw = Exclusive(document, IO.lift(() => node is { } committed && history.FirstUndo == committed
+                && ReferenceEquals(committed.Record, record) && document.Modifications == change
+                && fun(() => {
                     history.Undo();
-                    history.Remove(node);
-                }
-                return current;
-            }).OnMainThread),
+                    history.Remove(committed);
+                })().Return(true)).OnMainThread),
         };
     }
 
@@ -207,11 +205,11 @@ public closed record DocumentEdit {
                 action is ObjectAction target ? held.Item2.AddOrUpdate(target.Id, held.Item2.Find(target.Id).IfNone(Effects.None) | target.Response) : held.Item2));
         Seq<(IDocumentObject Member, Effects Effects)> touched = toSeq(responses.AsIterable())
             .Choose(row => Optional(document.Objects.Find(row.Key)).Map(member => (member, row.Value))).Strict();
-        touched.Iter(static row => s_responses.Filter(response => row.Effects.HasFlag(response.Object)).Iter(response => response.Expire(row.Member)));
-        if (modified) {
-            touched.Filter(static row => (row.Effects & ~Effects.ExpireLayout) is not Effects.None).Iter(static row => row.Member.SetModificationInfo());
-        }
-        return s_responses.Filter(row => (response & row.Record) is not Effects.None).Iter(row => row.Respond(document));
+        return touched.Iter(static row => s_responses.Filter(response => row.Effects.HasFlag(response.Object)).Iter(response => response.Expire(row.Member)))
+            .Return(modified ? touched.Filter(static row => (row.Effects & ~Effects.ExpireLayout) is not Effects.None) : [])
+            .Iter(static row => row.Member.SetModificationInfo())
+            .Return(s_responses.Filter(row => (response & row.Record) is not Effects.None))
+            .Iter(row => row.Respond(document));
     }
 
     private static readonly Seq<(Effects Object, Effects Record, Action<IDocumentObject> Expire, Action<Document> Respond)> s_responses = [
@@ -222,8 +220,6 @@ public closed record DocumentEdit {
         (Effects.ExpireSolution, Effects.ExpireSolution | Effects.InvalidateSolution, static target => target.Expire(), Solutions.Schedule),
         (Effects.ExpireDisplay, Effects.ExpireDisplay | Effects.InvalidateDisplay, static target => target.OnDisplayChanged(), static document => document.Display.UpdateDisplay()),
     ];
-
-    // --- [APPLICATION]
 
     private IO<Option<HashMap<Guid, Guid>>> Perform(Document document, ActionList actions) {
         static IO<Option<HashMap<Guid, Guid>>> Changed(IO<Unit> edit) => edit.Map(static _ => Option<HashMap<Guid, Guid>>.None);
@@ -284,13 +280,34 @@ public closed record DocumentEdit {
         => IO.lift(() => Fault.Unless(document.Objects.Add(target), RhinoReason.Declined, target.Nomen.Name).Map(_ => target))
             | @catch(static error => error.HasException<LoggedException>(), error => IO.fail<T>(Fault.Of(RhinoReason.Declined, target.Nomen.Name, inner: error)));
 
-    internal static Fin<Unit> PlaceObject(Document document, IDocumentObject member, PointF at, ActionList actions)
-        => Try.lift(() => member switch {
+    internal static Fin<Unit> PlaceObject(Document document, IDocumentObject member, PointF at, ActionList actions) {
+        Fin<Unit> PlaceJumpPair(JumpObject jump) {
+            jump.Attributes.Layout(Shape.Default);
+            float offset = (jump.Attributes.Bounds.Width + SnappingSettings.Current.HorizontalGapSize) / 2f;
+            Guid family = Guid.NewGuid();
+            JumpObject twin = new() { Colour = jump.Colour, Family = family, Order = 1 };
+            jump.Family = family;
+            jump.Order = 0;
+            PointF left = at.Move(-offset, 0f);
+            PointF right = at.Move(offset, 0f);
+            return Fault.Unless(document.Objects.Add(jump, left), RhinoReason.Declined, jump.Nomen.Name)
+                .Bind(_ => Fault.Unless(document.Objects.Add(twin, right), RhinoReason.Declined, twin.Nomen.Name)
+                    .MapFail(error => ignore(document.Objects.Remove(jump.InstanceId)).Return(error)))
+                .Map(_ => {
+                    jump.SetCreationInfo();
+                    twin.SetCreationInfo();
+                    actions.Add(new CreateObjectAction(jump));
+                    actions.Add(new CreateObjectAction(twin));
+                    return unit;
+                });
+        }
+
+        return Try.lift(() => member switch {
             _ when !float.IsFinite(at.X) || !float.IsFinite(at.Y) => Fault.Of(RhinoReason.Invalid, at),
             _ when member.Document is not null || member.ParentObject is not null => Fault.Of(RhinoReason.Declined, member.InstanceId),
             _ when member.EntireFamily.Any(item => document.Objects.Contains(item.InstanceId, ObjectLevel.Both))
                 => Fault.Of(RhinoReason.Repeated, member.InstanceId),
-            JumpObject jump when jump.Family == Guid.Empty => Fault.Unless(document.Methods.DropObject(jump, at, actions), RhinoReason.Declined, jump.Nomen.Name),
+            JumpObject jump when jump.Family == Guid.Empty => PlaceJumpPair(jump),
             _ => Fault.Unless(document.Objects.Add(member, at), RhinoReason.Declined, member.Nomen.Name).Map(_ => {
                 actions.Add(new CreateObjectAction(member));
                 member.SetCreationInfo();
@@ -298,6 +315,7 @@ public closed record DocumentEdit {
             }),
         }).Run()
             .MapFail(error => error.HasException<LoggedException>() ? Fault.Of(RhinoReason.Declined, member.Nomen.Name, inner: error) : error);
+    }
 }
 
 public closed record WireEdit {
@@ -320,8 +338,6 @@ public closed record WireEdit {
     }
 
     public sealed record Rename(IParameter Start, Side Side, string Name) : WireEdit;
-
-    // --- [CONNECTIONS]
 
     internal Fin<Unit> Apply(Document document, ActionList actions) {
         Seq<IParameter> Ends(Connections links) => Conversions.Rows(links.Forwards.Select(document.Objects.FindParameter));
@@ -376,10 +392,11 @@ public closed record WireEdit {
                 from removed in Fault.Unless(wire.TryDisconnect(document, actions), RhinoReason.Declined, wire)
                 select unit,
             Insert insert =>
+                from side in Conversions.Known(insert.Side)
                 from located in DocumentEdit.Member(document, insert.Parameter)
                 from ends in Conversions.Required(insert.Parameter.Attributes as IParameterAttributes, subject: insert.Parameter.Nomen.Name)
                 from free in Unwired(insert.Inserted)
-                from placed in InsertBetween(document, insert, ends, actions)
+                from placed in InsertBetween(document, insert with { Side = side }, ends, actions)
                 select unit,
             Split split =>
                 from wire in Existing(split.Source, split.Target)
@@ -411,7 +428,7 @@ public closed record WireEdit {
             Retype { Relay: var relay, Aspects: var aspects } =>
                 from located in Floating(relay)
                 let sources = Ends(relay.Inputs)
-                let typed = ObjectProxies.CreateOverlappingParameter(sources.IsEmpty ? Ends(relay.Outputs) : sources)
+                from typed in Conversions.Required(ObjectProxies.CreateOverlappingParameter(sources.IsEmpty ? Ends(relay.Outputs) : sources), subject: relay.InstanceId)
                 from copied in Try.lift(() => {
                     typed.UserName = relay.UserName;
                     AbstractParameter.SiphonProperties(relay, typed, aspects);
@@ -422,18 +439,19 @@ public closed record WireEdit {
                 from forwarded in Transfer(document, relay, typed, Side.Output, actions)
                 from deleted in Delete(relay)
                 select unit,
-            Rename rename => DocumentEdit.Member(document, rename.Start).Map(_ => {
-                Seq<IParameter> chain = rename.Start.Cons(Reachability.From(Seq(rename.Start), members => members
+            Rename rename =>
+                from side in Conversions.Known(rename.Side)
+                from located in DocumentEdit.Member(document, rename.Start)
+                let chain = rename.Start.Cons(Reachability.From(Seq(rename.Start), members => members
                     .Filter(member => member == rename.Start || member.Kind is Kind.Floating)
-                    .Bind(member => Ends(rename.Side switch {
+                    .Bind(member => Ends(side switch {
                         Side.Input => member.Inputs,
                         Side.Output => member.Outputs,
-                    })))).Strict();
-                return chain.Filter(member => member.UserName != rename.Name).Iter(member => {
+                    })))).Strict()
+                select chain.Filter(member => member.UserName != rename.Name).Iter(member => {
                     actions.Add(new RenameAction(member));
                     member.UserName = rename.Name;
-                });
-            }),
+                }),
         };
     }
 
@@ -490,17 +508,15 @@ public closed record SideEdit {
 
     public sealed record Create(Side Side, int At) : SideEdit;
 
-    // --- [PARAMETERS]
-
     internal Fin<Unit> Apply(Component component, ActionList actions) {
         ComponentParameters parameters = component.Parameters;
         return this switch {
             Add add when component.Document?.Objects.Contains(add.Parameter.InstanceId, ObjectLevel.Both) is true
                 => Fault.Of(RhinoReason.Repeated, add.Parameter.InstanceId),
-            Add add => add.Side switch {
+            Add add => Conversions.Known(add.Side).Map(side => side switch {
                 Side.Input => fun(() => parameters.AddInput(add.Parameter, add.At, actions))(),
                 Side.Output => fun(() => parameters.AddOutput(add.Parameter, add.At, actions))(),
-            },
+            }),
             Remove { Parameter: var parameter } => (parameters.IndexOfInput(parameter), parameters.IndexOfOutput(parameter)) switch {
                 ( >= 0 and var index, _) => RemoveAt(Side.Input, index),
                 (_, >= 0 and var index) => RemoveAt(Side.Output, index),
@@ -516,11 +532,12 @@ public closed record SideEdit {
                     return Fault.Unless(found.List.IsVisible(found.Index) == show.Shown, RhinoReason.Declined, (component.InstanceId, show.Parameter.InstanceId, show.Shown));
                 }),
             Show => Fault.Of(RhinoReason.Mismatched, component.Nomen.Name),
-            Create create => Fault.Unless(component.CanCreateParameter(create.Side, create.At), RhinoReason.Declined, (component.InstanceId, create.Side, create.At))
-                .Map(_ => {
-                    component.DoCreateParameter(create.Side, create.At, actions);
-                    return unit;
-                }),
+            Create create => Conversions.Known(create.Side).Bind(side =>
+                Fault.Unless(component.CanCreateParameter(side, create.At), RhinoReason.Declined, (component.InstanceId, side, create.At))
+                    .Map(_ => {
+                        component.DoCreateParameter(side, create.At, actions);
+                        return unit;
+                    })),
         };
 
         Fin<Unit> RemoveAt(Side side, int index)
@@ -534,17 +551,19 @@ public closed record SideEdit {
                 (false, Side.Output) => fun(() => parameters.RemoveOutput(index, actions))(),
             };
 
-        Unit Sort(Order order) {
-            actions.Add(new ParameterOrderAction(component, order.Side));
-            return order.Side switch {
-                Side.Input => fun(() => parameters.SortInputs(parameters.Inputs.Select(order.Rank).ToArray()))(),
-                Side.Output => fun(() => parameters.SortOutputs(parameters.Outputs.Select(order.Rank).ToArray()))(),
-            };
-        }
+        Fin<Unit> Sort(Order order)
+            => Conversions.Known(order.Side).Bind(side => {
+                double[] ranks = [.. (side is Side.Input ? parameters.Inputs : parameters.Outputs).Select(order.Rank)];
+                return Fault.Unless(ranks.All(double.IsFinite), RhinoReason.Invalid, side).Map(_ => {
+                    actions.Add(new ParameterOrderAction(component, side));
+                    return side switch {
+                        Side.Input => fun(() => parameters.SortInputs(ranks))(),
+                        Side.Output => fun(() => parameters.SortOutputs(ranks))(),
+                    };
+                });
+            });
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentHistory {
     public static HostEvent<Unit> Changed(History history)
@@ -557,6 +576,15 @@ public static class DocumentHistory {
             .Bind(static node => LanguageExt.Seq.repeat(node, node.Record.Count))
             .Zip(toSeq(history.UndoActions) + toSeq(history.RedoActions), static (node, action) => (Node: node, Action: action))
             .Strict()).OnMainThread;
+
+    public static IO<bool> Undo(History history)
+        => DocumentEdit.Exclusive(history.Document, IO.lift(() => history.FirstUndo is not null && fun(history.Undo)().Return(true)).OnMainThread);
+
+    public static IO<bool> Redo(History history)
+        => DocumentEdit.Exclusive(history.Document, IO.lift(() => history.FirstRedo is not null && fun(history.Redo)().Return(true)).OnMainThread);
+
+    public static IO<Unit> Clear(History history)
+        => DocumentEdit.Exclusive(history.Document, IO.lift(history.Clear).OnMainThread);
 
     public static IO<Unit> Restore(History history, Node node)
         => DocumentEdit.Exclusive(history.Document, (from held in IO.lift(() => Fault.Unless(node == history.Root || history.Root.IsDescendantNode(node), RhinoReason.Missing, node))

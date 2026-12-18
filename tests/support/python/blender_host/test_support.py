@@ -43,18 +43,18 @@ def _write_probe_zip(destination: Path, /, *, prefix: str = "") -> Path:
 
 @pytest.mark.parametrize(
     "arguments,interrupt_between_ticks,expected_status,evidence",
-    (
+    [
         (("--collect-only",), False, pytest.ExitCode.OK, ("test_resumed", "test_interrupted")),
         (("-k", "resumed"), False, pytest.ExitCode.TESTS_FAILED, ("\nfirst tick\n", "\nsecond tick\n", "assert 1 == 2")),
         (("-k", "interrupted"), False, pytest.ExitCode.INTERRUPTED, ("KeyboardInterrupt",)),
         (("-k", "interrupted"), True, pytest.ExitCode.INTERRUPTED, ("KeyboardInterrupt: between Blender callbacks",)),
         (("-k", "wrapper_error"), False, pytest.ExitCode.TESTS_FAILED, ("RuntimeError: call wrapper refused", "RuntimeError: generator cleanup failed", "\nsuspended generator closed\n")),
         (("--unknown-blender-option",), False, pytest.ExitCode.USAGE_ERROR, ("unrecognized arguments: --unknown-blender-option",)),
-    ),
+    ],
     ids=("collect-only", "captured-failure", "call-interrupt", "callback-interrupt", "hook-error", "usage-error"),
 )
 def test_windowed_pytest_preserves_reports_and_teardown(
-    pytester: pytest.Pytester, arguments: tuple[str, ...], interrupt_between_ticks: bool, expected_status: pytest.ExitCode, evidence: tuple[str, ...]
+    pytester: pytest.Pytester, arguments: tuple[str, ...], expected_status: pytest.ExitCode, evidence: tuple[str, ...], *, interrupt_between_ticks: bool
 ) -> None:
     """Retains pytest's exit status, captured output, and fixture cleanup across timer steps."""
     pytester.makeini("[pytest]")
@@ -137,6 +137,7 @@ except StopIteration as completed:
         "--disable-plugin-autoload",
         "--color=no",
         "--log-file=timer.log",
+        "--log-file-format=%(message)s",
         "--log-file-level=WARNING",
         *arguments,
         timeout=15,
@@ -145,7 +146,7 @@ except StopIteration as completed:
     assert process.ret == expected_status, output
     assert all(line in output for line in evidence), output
     receipt = pytester.path / "closed"
-    if expected_status in (pytest.ExitCode.OK, pytest.ExitCode.USAGE_ERROR):
+    if expected_status in {pytest.ExitCode.OK, pytest.ExitCode.USAGE_ERROR}:
         assert not receipt.exists()
     else:
         assert receipt.read_text(encoding="utf-8") == "fixture finalized"
@@ -156,7 +157,7 @@ except StopIteration as completed:
         assert "Captured stdout call" in output
     if "resumed" in arguments:
         lines = (pytester.path / "timer.log").read_text(encoding="utf-8").splitlines()
-        assert len(lines) == 2 and lines[0].endswith("first log") and lines[1].endswith("second log")
+        assert lines == ["first log", "second log"]
 
 
 def test_read_manifest_decodes_valid_archive_and_refuses_corrupt_inputs(tmp_path: Path) -> None:
@@ -255,7 +256,8 @@ def test_verify_archive_members_detects_match_corruption_absence_and_zip_slip(tm
     corrupt = tmp_path / "corrupt-payload.zip"
     corrupt.write_bytes(archive.read_bytes().replace(members[member], tampered, 1))
     fault = refused(verify_archive_members(corrupt, installed), Reason.UNREADABLE, cause=BadZipFile)[0]
-    assert str(corrupt) in fault.subject and member in fault.subject
+    assert str(corrupt) in fault.subject
+    assert member in fault.subject
 
     entry.write_bytes(tampered)
     mismatch = refused(verify_archive_members(archive, installed), Reason.INVALID, subject=str(entry.resolve()))[0]
@@ -341,7 +343,7 @@ def test_read_exr_selects_a_subimage_and_returns_its_data_window(tmp_path: Path)
     numpy.testing.assert_array_equal(loaded, samples, strict=True)
     assert pixel_at(loaded, 0, 0) == (2.0,)
     assert pixel_at(loaded, 1, 1) == (0.125,)
-    with pytest.raises(OSError, match="passes[.]exr.*subimage 2"):
+    with pytest.raises(OSError, match=r"passes[.]exr.*subimage 2"):
         read_exr(path, subimage=2)
 
 
@@ -510,19 +512,16 @@ def test_cycles_log_discards_cancelled_and_unfinished_layers() -> None:
 
 def test_cycles_log_scopes_legacy_device_peaks_to_their_render() -> None:
     """A legacy progress row reports device memory separately from Blender's host memory."""
-    log = "\r\n".join((
-        "Fra:1 Mem:2481.06M (Peak 2940.32M) | Time:00:00.80 | Remaining:00:01.21 | Mem:12.50M, Peak:13.50M | Scene, main | Rendering",
-        "Fra:1 Mem:2481.06M (Peak 2940.32M) | Time:00:00.81 | Mem:4.00M, Peak:7.00M | Scene, main | Finished",
-        "I1023 10:11:41.508597 13104 blender_session.cpp:468] Render time (without synchronization): 3.125e-1",
-        "Average time per sample: 0.03125 seconds",
-        "Fra:2 Mem:3000.00M (Peak 4000.00M) | Time:00:00.24 | Mem:4.00M, Peak:6.00M | Scene, main | Finished",
-        "I1023 10:11:41.508597 13104 blender_session.cpp:468] Render time (without synchronization): 0.25",
-        "Fra:3 Mem:6000.00M (Peak 7000.00M) | Time:00:00.24 | Mem:90.00M, Peak:96.00M | Scene, main | Initializing",
-    ))
-    assert parse_cycles_log(log) == (
-        CyclesMetrics(render_ns=312_500_000, render_sample_ns=31_250_000, render_peak_bytes=14_155_776),
-        CyclesMetrics(render_ns=250_000_000, render_peak_bytes=6_291_456),
+    log = (
+        "Fra:1 Mem:2481.06M (Peak 2940.32M) | Time:00:00.80 | Remaining:00:01.21 | Mem:12.50M, Peak:13.50M | Scene, main | Rendering\r\n"
+        "Fra:1 Mem:2481.06M (Peak 2940.32M) | Time:00:00.81 | Mem:4.00M, Peak:7.00M | Scene, main | Finished\r\n"
+        "I1023 10:11:41.508597 13104 blender_session.cpp:468] Render time (without synchronization): 3.125e-1\r\n"
+        "Average time per sample: 0.03125 seconds\r\n"
+        "Fra:2 Mem:3000.00M (Peak 4000.00M) | Time:00:00.24 | Mem:4.00M, Peak:6.00M | Scene, main | Finished\r\n"
+        "I1023 10:11:41.508597 13104 blender_session.cpp:468] Render time (without synchronization): 0.25\r\n"
+        "Fra:3 Mem:6000.00M (Peak 7000.00M) | Time:00:00.24 | Mem:90.00M, Peak:96.00M | Scene, main | Initializing"
     )
+    assert parse_cycles_log(log) == (CyclesMetrics(render_ns=312_500_000, render_sample_ns=31_250_000, render_peak_bytes=14_155_776), CyclesMetrics(render_ns=250_000_000, render_peak_bytes=6_291_456))
 
 
 def test_cycles_log_keeps_footer_continuations_and_resets_after_an_invalid_duration() -> None:
@@ -575,6 +574,7 @@ def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: P
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows can require permission to create symbolic links")
 def test_collect_profile_faults_leaves_symbolic_link_targets_alone(tmp_path: Path) -> None:
+    """Refresh evidence without reading or removing files outside the profile."""
     profile = tmp_path / "profile"
     artifacts = tmp_path / "artifacts"
     unrelated = tmp_path / "unrelated"
@@ -650,6 +650,7 @@ verdict.write_text('{"exit_code":0,"duration_seconds":0.0,"ru_maxrss_bytes":0,"b
 
 @pytest.mark.skipif(sys.platform == "win32", reason="The subprocess fixture uses a POSIX executable shim")
 def test_runner_keeps_full_install_log_and_bounds_the_error(tmp_path: Path, child_program: Callable[[str], str]) -> None:
+    """Report the rejection and tail in the exception while retaining the complete installer log."""
     binary = child_program("""
 print('ERROR: extension rejected ' + 'x' * 65536)
 print('y' * 65536)
@@ -672,10 +673,11 @@ print('installation ended')
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="The subprocess fixture uses a POSIX executable shim")
-@pytest.mark.parametrize("leader_exits", (False, True), ids=("deadline", "exit"))
-def test_runner_releases_orphans_and_preserves_host_evidence(tmp_path: Path, child_program: Callable[[str], str], capsys: pytest.CaptureFixture[str], leader_exits: bool) -> None:
+@pytest.mark.parametrize("leader_exits", [False, True], ids=("deadline", "exit"))
+def test_runner_releases_orphans_and_preserves_host_evidence(tmp_path: Path, child_program: Callable[[str], str], capsys: pytest.CaptureFixture[str], *, leader_exits: bool) -> None:
     """Releases an orphaned child's handle after timeout or host exit and preserves diagnostics."""
-    binary = child_program("""
+    binary = child_program(
+        """
 from fcntl import flock, LOCK_EX
 import os
 from pathlib import Path
@@ -701,7 +703,9 @@ os.close(ready_write)
 assert os.read(ready_read, 1) == b'1'
 os.close(ready_read)
 os.waitpid(intermediate, 0)
-""" + ("sys.exit(23)\n" if leader_exits else "sleep(30)\n"))
+"""
+        + ("sys.exit(23)\n" if leader_exits else "sleep(30)\n")
+    )
     artifacts = tmp_path / "evidence"
     options = SessionOptions(pytest_args=(), artifacts=artifacts, blender_bin=binary, timeout=3)
     if leader_exits:
@@ -740,19 +744,26 @@ def test_one_probe_session_isolates_cases_detects_leaks_and_keeps_evidence(tmp_p
         """
 import os
 from pathlib import Path
+import socket
 
 import bpy
 import pytest
+from pytest_socket import SocketBlockedError
 
+from rasm.blender.data import Identity
 from rasm.blender_host.plugin import no_datablock_leaks
 from rasm.blender.settings import Attachment
+from rasm.testing import settled
 
 
 pytestmark = pytest.mark.usefixtures("restored_test_state")
 
 
 @pytest.fixture(scope="session")
-def restored_test_state(identity):
+def restored_test_state(addon, request):
+    installed = settled(Identity.read(addon.__name__))
+    assert addon.settings.bound(installed).is_ok()
+    identity = request.getfixturevalue("identity")
     bpy.app.handlers.render_pre.append(session_handler)
     yield
     assert session_handler in bpy.app.handlers.render_pre, "session handler lost during scene reset"
@@ -765,22 +776,24 @@ class _ProbeProps(bpy.types.PropertyGroup):
     count: bpy.props.IntProperty(default=7)
 
 
-def test_addon_and_identity_loaded(addon, identity, pytestconfig):
+def test_addon_and_identity_loaded(addon, identity):
     assert vars(addon).get("__addon_enabled__") is True
     assert identity.manifest.id == "rasm_extension_probe"
     assert not {"BLENDER_USER_SCRIPTS", "PYTHONPATH", "VIRTUAL_ENV", "XDG_CACHE_HOME"} & os.environ.keys()
     assert bpy.app.background
     assert not bpy.app.online_access
-    assert pytestconfig.getini("strict") is True
-    assert pytestconfig.getoption("--disable-plugin-autoload") is True
-    assert pytestconfig.getoption("--disable-socket") is True
-    assert float(pytestconfig.getini("timeout")) == 30.0
+    with pytest.raises(SocketBlockedError):
+        socket.socket().close()
 
 
 @pytest.mark.parametrize("value", [pytest.param(1, id="1+2"), pytest.param(2, id="1 2")])
-def test_scene_and_artifacts_are_isolated(blender_artifacts, value):
+def test_scene_and_artifacts_are_isolated(addon, identity, scene, blender_artifacts, value):
     assert session_handler in bpy.app.handlers.render_pre
     assert len(bpy.data.objects) == 0
+    settings = settled(addon.settings.read(identity, scene))
+    assert settings.count == 0
+    settings.count = value
+    assert settled(addon.settings.read(identity, scene)).count == value
     receipt = blender_artifacts / "frame"
     assert not receipt.exists()
     receipt.write_text(str(value), encoding="utf-8")

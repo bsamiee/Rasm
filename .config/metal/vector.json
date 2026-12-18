@@ -1,0 +1,12 @@
+{
+    "version": 1,
+    "name": "vector",
+    "root": "libs/cpp/graphics/vector",
+    "config": ".config/metal.cfg",
+    "mathProfile": "relaxed",
+    "deps": ["libs/cpp/graphics/shading"],
+    "includeDirs": ["libs/cpp"],
+    "sources": ["fill.metal", "tiling.metal"],
+    "pipelineScript": ".config/metal/vector.mtl4-json",
+    "archiveName": "vector.mtlarc"
+}

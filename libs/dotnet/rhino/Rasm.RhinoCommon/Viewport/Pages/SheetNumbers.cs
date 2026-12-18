@@ -34,14 +34,17 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
                 .Map(doc => Write(doc))).Map(static _ => unit));
 
     public IO<Seq<(RhinoPageView Page, StandardName Number)>> Read(RhinoDoc doc)
-        => IO.lift(() => toSeq(Numbered(Viewports.Pages(doc.Views.GetPageViews())).OrderBy(static sheet => sheet.Number)).Strict());
+        => IO.lift(() => toSeq(Numbered(Viewports.Pages(doc.Views.GetPageViews())).OrderBy(static sheet => sheet.Number)).Strict()).OnMainThread;
 
     public IO<Unit> Write(RhinoDoc doc, Option<Seq<RhinoPageView>> order = default)
-        => from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
-           from sheets in order.Match(Some: ordered => Renumbered(pages, ordered), None: () => IO.pure(Numbered(pages)))
-           let positions = toHashMap(StandardName.Positions(sheets).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
-           from written in pages.MapM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber)))
-           select unit;
+        => (from fields in IO.lift(Calls.Each(Seq(TitleField.Iso7200.SegmentNumber, TitleField.Iso7200.SegmentCount),
+                (field, index) => Fault.Unless(Sources.Find(field).ForAll(static source => source is not TitleSource.DocumentText),
+                    RhinoReason.Mismatched, field, index)))
+            from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
+            from sheets in order.Match(Some: ordered => Renumbered(pages, ordered), None: () => IO.pure(Numbered(pages)))
+            let positions = toHashMap(StandardName.Positions(sheets).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
+            from written in pages.MapM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber)))
+            select unit).OnMainThread;
 
     private IO<Seq<(RhinoPageView Page, StandardName Number)>> Renumbered(Seq<RhinoPageView> pages, Seq<RhinoPageView> ordered)
         => from distinct in IO.lift(Conversions.Unique(ordered, static page => page.RuntimeSerialNumber))
@@ -68,10 +71,11 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
     // --- [TITLES]
 
     public IO<Unit> Title(RhinoDoc doc, RhinoPageView page, DraftingConvention convention, HashMap<TitleField, string> entries)
-        => from block in IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
-           from written in Stored(doc, page, toSeq(entries.Keys).Choose(field =>
-               Sources.Find(field).Map(source => (source, block.Values.Find(field).Map(static value => value.Text)))))
-           select unit;
+        => (from local in IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Mismatched, page.RuntimeSerialNumber))
+            from block in IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
+            from written in Stored(doc, page, toSeq(entries.Keys).Choose(field =>
+                Sources.Find(field).Map(source => (source, block.Values.Find(field).Map(static value => value.Text)))))
+            select unit).OnMainThread;
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)
         => from attributes in IO.lift(() => toSeq(TextFields.GetInstanceAttributeFields(block)))

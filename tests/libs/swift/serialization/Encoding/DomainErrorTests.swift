@@ -305,74 +305,68 @@ struct ErrorsTests {
         expectNoDifference(mach, MachStatus(KERN_INVALID_ARGUMENT))
     }
 
-    @Test func walksCausesBreadthFirstUpToDepthTwoWithoutCappingWideDepthOneTrees() {
-        let d3 = NSError(domain: "Test", code: 3)
-        let d2 = NSError(domain: "Test", code: 2, userInfo: [NSUnderlyingErrorKey: d3])
-        let d1 = NSError(domain: "Test", code: 1, userInfo: [NSUnderlyingErrorKey: d2])
-        let d0 = NSError(domain: "Test", code: 0, userInfo: [NSUnderlyingErrorKey: d1])
-
-        let walked = EncodedError(error: d0).causes()
-        expectNoDifference(walked.map(\.bridged.code), [0, 1, 2])
-        expectNoDifference(walked.map(\.parent), [nil, 0, 1])
-        expectNoDifference(walked.map(\.depth), [0, 1, 2])
-
-        let shared = NSError(domain: "Test", code: 99)
-        let left = MultiCauseError(causes: [shared], code: 10)
-        let right = MultiCauseError(causes: [shared], code: 20)
+    @Test func walksCausesInBreadthFirstOrderAndPrunesOnlyAncestorCycles() {
+        let tooDeep = NSError(domain: "Test", code: 100)
+        let shared = NSError(domain: "Test", code: 99, userInfo: [NSUnderlyingErrorKey: tooDeep])
+        let left = NSError(domain: "Test", code: 20, userInfo: [NSUnderlyingErrorKey: shared])
+        let right = MultiCauseError(causes: [shared], code: 10)
         let diamond = MultiCauseError(causes: [left, right], code: 0)
         let diamondWalk = EncodedError(error: diamond).causes()
-        expectNoDifference(diamondWalk.map(\.bridged.code), [0, 10, 20, 99, 99])
+        expectNoDifference(diamondWalk.map(\.bridged.code), [0, 20, 10, 99, 99])
         expectNoDifference(diamondWalk.map(\.parent), [nil, 0, 0, 1, 2])
         expectNoDifference(diamondWalk.map(\.depth), [0, 1, 1, 2, 2])
+        expectNoDifference(diamondWalk.filter { $0.bridged === shared }.map(\.parent), [1, 2])
 
-        let cyclic = CyclicClassError()
-        cyclic.setUnderlying(cyclic)
-        let cyclicWalk = EncodedError(error: cyclic).causes()
-        expectNoDifference(cyclicWalk.count, 1)
-        cyclic.setUnderlying(nil)
-
-        let shallowMiss = SearchError(subject: "window", reason: .missing)
-        let deepMiss = SearchError(subject: "button", reason: .missing)
-        let competing = MultiCauseError(causes: [MultiCauseError(causes: [deepMiss], code: 1), shallowMiss], code: 0)
-        let stopped = EncodedError(error: competing).causes(stoppingAt: { cause in cause is SearchError })
-        expectNoDifference(stopped.last?.original as? SearchError, shallowMiss)
-        expectNoDifference(stopped.last?.depth, 1)
-
-        let depth2Target = SearchError(subject: "deep", reason: .missing, query: "item")
-        let wideDepth1 = (0..<65).map { index in index == 64 ? MultiCauseError(causes: [depth2Target], code: index) : MultiCauseError(causes: [], code: index) }
-        let wideRoot = MultiCauseError(causes: wideDepth1, code: 999)
-        let wideWalk = EncodedError(error: wideRoot).causes(stoppingAt: { cause in cause is SearchError })
-        expectNoDifference(wideWalk.last?.original as? SearchError, depth2Target)
-        expectNoDifference(wideWalk.last?.depth, 2)
-        expectNoDifference(wideWalk.count, 67)
+        let first = CyclicClassError()
+        let second = CyclicClassError()
+        first.setUnderlying(second)
+        second.setUnderlying(first)
+        defer { first.setUnderlying(nil) }
+        let cyclicWalk = EncodedError(error: first).causes()
+        expectNoDifference(cyclicWalk.count, 2)
+        #expect(cyclicWalk.first?.original as? CyclicClassError === first)
+        #expect(cyclicWalk.last?.original as? CyclicClassError === second)
     }
 
     @Test func stopsAtFirstMatchWithoutVisitingLaterSiblingsOrDeeperCauses() {
+        let descendant = NSError(domain: "Test", code: 6)
+        let match = NSError(domain: "Test", code: 4, userInfo: [NSUnderlyingErrorKey: descendant])
         let root = MultiCauseError(
-            causes: [MultiCauseError(causes: [NSError(domain: "Test", code: 3), NSError(domain: "Test", code: 4)], code: 1), MultiCauseError(causes: [NSError(domain: "Test", code: 5)], code: 2)],
+            causes: [MultiCauseError(causes: [NSError(domain: "Test", code: 3), match], code: 1), MultiCauseError(causes: [NSError(domain: "Test", code: 5)], code: 2)],
             code: 0)
-        var visited: [Int] = []
-        let walked = EncodedError(error: root).causes(stoppingAt: { error in
-            let code = (error as NSError).code
-            visited.append(code)
-            return code == 4 || code == 5
-        })
-        expectNoDifference(visited, [0, 1, 2, 3, 4])
+        let visited = Mutex<[Int]>([])
+        let walked = EncodedError(error: root, maximumDepth: 3).causes(
+            underlying: { cause in
+                #expect(cause.depth < 2, "Unexpected expansion of error \(cause.bridged.code)")
+                return cause.underlyingErrors
+            },
+            stoppingAt: { error in
+                let code = (error as NSError).code
+                visited.withLock { $0.append(code) }
+                return code == 4 || code == 5
+            })
+        expectNoDifference(visited.withLock(\.self), [0, 1, 2, 3, 4])
         expectNoDifference(walked.map(\.bridged.code), [0, 1, 2, 3, 4])
-        expectNoDifference(walked.map(\.parent), [nil, 0, 0, 1, 1])
 
-        let rootMatch = EncodedError(error: root).causes(stoppingAt: { error in (error as NSError).code == 0 })
+        let rootMatch = EncodedError(error: root).causes(
+            underlying: { _ in
+                Issue.record("A matching root should never request its children")
+                return []
+            }, stoppingAt: { error in (error as NSError).code == 0 })
         expectNoDifference(rootMatch.map(\.bridged.code), [0])
     }
 
-    @Test func preservesCodingContextOnDecodingAndEncodingErrors() {
-        enum Keys: String, CodingKey { case item }
+    @Test func preservesTheMissingKeyPathAndUnderlyingErrorWhenBridging() {
+        enum Keys: String, CodingKey {
+            case request
+            case item
+        }
         let underlying = NSError(domain: "Inner", code: 7)
-        let decoding = DecodingError.keyNotFound(Keys.item, DecodingError.Context(codingPath: [], debugDescription: "missing item", underlyingError: underlying))
+        let decoding = DecodingError.keyNotFound(Keys.item, DecodingError.Context(codingPath: [Keys.request], debugDescription: "missing item", underlyingError: underlying))
         let bridged = NSError.preservingCodingContext(decoding)
         expectNoDifference(bridged.userInfo[NSDebugDescriptionErrorKey] as? String, "missing item")
-        expectNoDifference(bridged.userInfo[NSUnderlyingErrorKey] as? NSError, underlying)
-        #expect(bridged.localizedDescription.contains("item"))
+        #expect(bridged.userInfo[NSUnderlyingErrorKey] as? NSError === underlying)
+        #expect(bridged.localizedDescription.hasSuffix(#"at ["request", "item"]"#))
     }
 }
 

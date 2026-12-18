@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Threading.Channels;
+using LanguageExt.ClassInstances;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -20,10 +21,16 @@ public sealed partial class EditPhase {
 public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : notnull {
     public Option<T> Value { get; init; }
     internal Option<Func<T, Fin<T>>> Border { get; init; }
+    internal Option<HashSet<Key>> Selection { get; init; }
+    internal HashSet<Key> Fields { get; init; }
 
     public Fin<T> From(Option<T> current) => (current || Value).ToFin(Fault.Of(UIReason.Missing, typeof(T))).Bind(Change);
 
-    public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull => new(Phase, outer => From(read(outer)).Bind(next => write(outer, next)));
+    public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull
+        => new(Phase, outer => From(read(outer)).Bind(next => write(outer, next))) {
+            Border = Border.Map<Func<TOuter, Fin<TOuter>>>(border =>
+                outer => (this with { Change = border }).From(read(outer)).Bind(next => write(outer, next))),
+        };
 }
 
 public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<Unit>> Edited) where T : notnull {
@@ -38,8 +45,29 @@ public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<U
 
 public sealed record Commit<T>(string Name, Func<T, Fin<T>> Change) where T : notnull;
 
+public sealed record Target<T>(Key Identity, T Value) where T : notnull;
+
+public sealed record KeyedCommit<T>(string Name, Func<Key, T, Fin<T>> Change) where T : notnull;
+
+public sealed record TargetBoundary<T>(IO<Seq<Target<T>>> Read, Func<KeyedCommit<T>, IO<Unit>> Write) where T : notnull {
+    public bool Atomic { get; init; }
+}
+
 public sealed record StateSource<T>(IO<Seq<T>> Read, Source<Unit> Changed, Func<Commit<T>, IO<Unit>> Write) where T : notnull {
+    public IO<Seq<T>> Read {
+        get;
+        init => (field, Keyed) = (value, None);
+    } = Read;
+
+    public Func<Commit<T>, IO<Unit>> Write {
+        get;
+        init => (field, Keyed) = (value, None);
+    } = Write;
+
     internal Seq<StateSource<T>> Sources { get; init; }
+    public Option<TargetBoundary<T>> Keyed { get; init; }
+    public bool Atomic { get; init; }
+    public bool SyncRelease { get; init; }
     public Settlement Settlement { get; init; } = Settlement.Empty;
     public IO<HashSet<Key>> Locked { get; init; } = IO.pure(LanguageExt.HashSet<Key>.Empty);
 }
@@ -60,34 +88,103 @@ public static class Edit {
 
 public static class Store {
     public static IO<Store<T>> Open<T>(StateSource<T> source, QuantityFormat format) where T : notnull => Store<T>.Opened(source, format);
+
+    public static IO<Store<T>> Scoped<T>(StateSource<T> source, QuantityFormat format) where T : notnull
+        => use(Store<T>.Opened(source, format), static store => store.Close());
 }
 
 public static class StateSource {
 
     // --- [SOURCES]
 
-    public static StateSource<T> Held<T>(T initial) where T : notnull {
-        Atom<(T Value, Option<Error> Refused)> held = Atom((Value: initial, Refused: Option<Error>.None));
+    private static KeyedCommit<T> Keyed<T>(Commit<T> commit) where T : notnull => new(commit.Name, (_, value) => commit.Change(value));
+
+    public static StateSource<T> Held<T>(T initial) where T : notnull => Held(Seq(new Target<T>(new Key.Ordinal(0), initial)));
+
+    public static StateSource<T> Held<T>(Seq<Target<T>> initial) where T : notnull {
+        Seq<Target<T>> strict = initial.Strict();
+        Atom<(Seq<Target<T>> Values, Option<Error> Refused)> held = Atom((Values: strict, Refused: Option<Error>.None));
         Conduit<Unit, Unit> changes = Conduit.make(Buffer<Unit>.Newest(1));
-        return new(
-            held.ValueIO.Map(static state => Seq(state.Value)),
-            changes.Source,
-            commit => held.SwapIO(state => commit.Change(state.Value).Map(next => (Value: next, Refused: Option<Error>.None)).IfFail(error => (state.Value, Some(error))))
-                .Bind(state => state.Refused.Match(Some: IO.fail<Unit>, None: () => changes.Post(unit))));
+
+        IO<Seq<Target<T>>> readKeyed = held.ValueIO.Map(static state => state.Values);
+        Func<KeyedCommit<T>, IO<Unit>> writeKeyed = commit =>
+            held.SwapIO(state => state.Values
+                    .TraverseM(target => commit.Change(target.Identity, target.Value).Map(next => target with { Value = next })).As()
+                    .Map(next => (Values: next.Strict(), Refused: Option<Error>.None))
+                    .IfFail(error => (state.Values, Some(error))))
+                .Bind(state => state.Refused.Match(Some: IO.fail<Unit>, None: () => changes.Post(unit)));
+
+        return Keyed(readKeyed, changes.Source, writeKeyed, atomic: true, syncRelease: true);
     }
 
-    private static Channel<object> Gate() {
+    public static StateSource<T> Keyed<T>(
+        IO<Seq<Target<T>>> read, Source<Unit> changed, Func<KeyedCommit<T>, IO<Unit>> write, bool atomic = false, bool syncRelease = false)
+        where T : notnull
+        => new(
+            read.Map(static targets => targets.Map(static target => target.Value).Strict()),
+            changed,
+            commit => write(Keyed(commit))) {
+            Keyed = Some(new TargetBoundary<T>(read, write) { Atomic = atomic }),
+            Atomic = atomic,
+            SyncRelease = syncRelease,
+        };
+
+    internal static Channel<object> Gate() {
         Channel<object> gate = Channel.CreateBounded<object>(1);
         ignore(gate.Writer.TryWrite(new object()));
         return gate;
     }
 
-    private static IO<TResult> Serial<TResult>(Channel<object> gate, IO<TResult> body)
+    internal static IO<TResult> Serial<TResult>(Channel<object> gate, IO<TResult> body)
         => use(IO.liftVAsync(env => gate.Reader.ReadAsync(env.Token)), token => IO.lift(() => ignore(gate.Writer.TryWrite(token))))
             .Bind(_ => body)
             .Bracket();
 
-    public static StateSource<T> Deferred<T>(StateSource<T> source) where T : notnull {
+    public static StateSource<T> Deferred<T>(StateSource<T> source) where T : notnull
+        => source.Keyed.Match(
+            Some: boundary => DeferredKeyed(source, boundary),
+            None: () => DeferredUnkeyed(source));
+
+    private static StateSource<T> DeferredKeyed<T>(StateSource<T> source, TargetBoundary<T> boundary) where T : notnull {
+        Atom<Seq<KeyedCommit<T>>> pending = Atom(Seq<KeyedCommit<T>>());
+        Conduit<Unit, Unit> drafted = Conduit.make(Buffer<Unit>.Newest(1));
+        Channel<object> gate = Gate();
+
+        IO<Seq<Target<T>>> readKeyed =
+            from targets in boundary.Read
+            from held in pending.ValueIO
+            from shown in IO.lift(held.FoldM(targets, static (values, commit) =>
+                values.TraverseM(target => commit.Change(target.Identity, target.Value).Map(next => target with { Value = next })).As()).As())
+            select shown.Strict();
+
+        IO<Unit> accept = pending.ValueIO.Bind(held => held.FoldM(unit, (_, commit) =>
+            (boundary.Write(commit) >> pending.SwapIO(static rest => rest.Tail).Map(static _ => unit)).Uninterrupted));
+
+        Func<KeyedCommit<T>, IO<Unit>> writeKeyed = commit => Serial(gate,
+            from shown in readKeyed
+            from admitted in IO.lift(shown.FoldM(unit, (_, target) => commit.Change(target.Identity, target.Value).Map(static _ => unit)).As())
+            let targets = toHashSet(shown.Map(static target => target.Identity))
+            from queued in pending.SwapIO(held => held.Add(commit with {
+                Change = (id, value) => targets.Contains(id) ? commit.Change(id, value) : value,
+            }))
+            from posted in drafted.Post(unit)
+            select unit);
+
+        return new(
+            Serial(gate, readKeyed.Map(static targets => targets.Map(static target => target.Value).Strict())),
+            Source.merge(source.Changed, drafted.Source),
+            commit => writeKeyed(Keyed(commit))) {
+            Keyed = Some(new TargetBoundary<T>(Serial(gate, readKeyed), writeKeyed) { Atomic = boundary.Atomic }),
+            Atomic = boundary.Atomic,
+            SyncRelease = source.SyncRelease,
+            Settlement = new Settlement(
+                Serial(gate, accept >> source.Settlement.Accept),
+                Serial(gate, pending.SwapIO(static _ => Seq<KeyedCommit<T>>()).Bind(_ => drafted.Post(unit)) >> source.Settlement.Discard)),
+            Locked = source.Locked,
+        };
+    }
+
+    private static StateSource<T> DeferredUnkeyed<T>(StateSource<T> source) where T : notnull {
         Atom<Seq<Commit<T>>> pending = Atom(Seq<Commit<T>>());
         Conduit<Unit, Unit> drafted = Conduit.make(Buffer<Unit>.Newest(1));
         Channel<object> gate = Gate();
@@ -110,6 +207,8 @@ public static class StateSource {
                 from queued in pending.SwapIO(held => held.Add(commit))
                 from posted in drafted.Post(unit)
                 select unit)) {
+            Atomic = source.Atomic,
+            SyncRelease = source.SyncRelease,
             Settlement = new Settlement(
                 Serial(gate, accept >> source.Settlement.Accept),
                 Serial(gate, pending.SwapIO(static _ => Seq<Commit<T>>()).Bind(_ => drafted.Post(unit)) >> source.Settlement.Discard)),
@@ -120,25 +219,81 @@ public static class StateSource {
     public static StateSource<T> Revertible<T>(StateSource<T> source) where T : notnull
         => source.Sources.IsEmpty ? Recorded(source) : Merged(source.Sources.Map(static part => Revertible(part)).Strict());
 
-    private static StateSource<T> Recorded<T>(StateSource<T> source) where T : notnull {
+    private static StateSource<T> Recorded<T>(StateSource<T> source) where T : notnull
+        => source.Keyed.Match(
+            Some: boundary => RecordedKeyed(source, boundary),
+            None: () => RecordedUnkeyed(source));
+
+    private static StateSource<T> RecordedKeyed<T>(StateSource<T> source, TargetBoundary<T> boundary) where T : notnull {
+        Channel<object> gate = Gate();
+        Atom<Option<Seq<Target<T>>>> opening = Atom(Option<Seq<Target<T>>>.None);
+        IO<Unit> forgotten = opening.SwapIO(static _ => None).Map(static _ => unit);
+
+        IO<Unit> discard = opening.ValueIO.Bind(held => held.Traverse(first =>
+            from now in boundary.Read
+            let expectedIds = first.Map(static target => target.Identity).Strict()
+            let currentIds = now.Map(static target => target.Identity).Strict()
+            from same in IO.lift(Fault.Unless(currentIds == expectedIds, UIReason.Missing, (expectedIds, currentIds)))
+            let originals = toHashMap(first.Map(static target => (target.Identity, target.Value)))
+            from written in now.Strict() == first
+                ? unitIO
+                : boundary.Write(new KeyedCommit<T>(nameof(Revertible), (id, _) => originals.Find(id).ToFin(Fault.Of(UIReason.Missing, id))))
+            select unit).As()).Bind(_ => forgotten);
+
+        Func<KeyedCommit<T>, IO<Unit>> writeKeyed = commit => Serial(gate,
+            from first in boundary.Read
+            let captured = first.Strict()
+            from written in boundary.Write(commit).Catch(static _ => true, error =>
+                (from after in boundary.Read.IfFail(_ => captured)
+                 from saved in after.Strict() != captured ? opening.SwapIO(held => held || Some(captured)).Map(static _ => unit) : unitIO
+                 from failed in IO.fail<Unit>(error)
+                 select unit).Uninterrupted)
+            from saved in opening.SwapIO(held => held || Some(captured)).Uninterrupted
+            select unit);
+
+        return source with {
+            Read = Serial(gate, source.Read),
+            Write = commit => writeKeyed(Keyed(commit)),
+            Keyed = Some(new TargetBoundary<T>(Serial(gate, boundary.Read), writeKeyed) { Atomic = boundary.Atomic }),
+            SyncRelease = false,
+            Settlement = new Settlement(
+                Serial(gate, source.Settlement.Accept >> forgotten),
+                Serial(gate, discard >> source.Settlement.Discard)),
+        };
+    }
+
+    private static StateSource<T> RecordedUnkeyed<T>(StateSource<T> source) where T : notnull {
         Channel<object> gate = Gate();
         Atom<Option<Seq<T>>> opening = Atom(Option<Seq<T>>.None);
         IO<Unit> forgotten = opening.SwapIO(static _ => None).Map(static _ => unit);
         IO<Unit> discard = opening.ValueIO.Bind(held => held.Traverse(first =>
             from now in source.Read
-            from same in IO.lift(Fault.Unless(now.Count == first.Count, UIReason.Missing, (first.Count, now.Count)))
-            let originals = now.Zip(first).ToLookup(static pair => pair.First, static pair => pair.Second)
-            from unique in IO.lift(Fault.Unless(originals.All(static values => !values.Distinct().Skip(1).Any()), UIReason.Repeated, now))
-            from written in source.Write(new Commit<T>(nameof(Revertible), value =>
-                toSeq(originals[value]).Head.ToFin(Fault.Of(UIReason.Missing, value))))
+            let current = now.Strict()
+            from same in IO.lift(Fault.Unless(current.Count == first.Count, UIReason.Missing, (first.Count, current.Count)))
+            from written in current == first
+                ? unitIO
+                : from unique in IO.lift(Fault.Unless(
+                      current.Zip(first).ToLookup(static pair => pair.First, static pair => pair.Second).All(static values => !values.Distinct().Skip(1).Any()),
+                      UIReason.Repeated, current))
+                  let originals = current.Zip(first).ToLookup(static pair => pair.First, static pair => pair.Second)
+                  from reverted in source.Write(new Commit<T>(nameof(Revertible), value =>
+                      toSeq(originals[value]).Head.ToFin(Fault.Of(UIReason.Missing, value))))
+                  select unit
             select unit).As()).Bind(_ => forgotten);
         return source with {
+            SyncRelease = false,
             Settlement = new Settlement(
                 Serial(gate, source.Settlement.Accept >> forgotten),
                 Serial(gate, discard >> source.Settlement.Discard)),
             Write = commit => Serial(gate,
                 from first in source.Read
-                from saved in (source.Write(commit) >> opening.SwapIO(held => held || Some(first.Strict()))).Uninterrupted
+                let captured = first.Strict()
+                from written in source.Write(commit).Catch(static _ => true, error =>
+                    (from after in source.Read.IfFail(_ => captured)
+                     from saved in after.Strict() != captured ? opening.SwapIO(held => held || Some(captured)).Map(static _ => unit) : unitIO
+                     from failed in IO.fail<Unit>(error)
+                     select unit).Uninterrupted)
+                from saved in opening.SwapIO(held => held || Some(captured)).Uninterrupted
                 select unit),
         };
     }
@@ -146,45 +301,115 @@ public static class StateSource {
     public static StateSource<T> Merged<T>(Seq<StateSource<T>> sources) where T : notnull
         => sources switch {
             [var only] => only,
-            _ => new(
-                sources.MapM(static source => source.Read).Map(static held => held.Flatten().Strict()),
-                Source.merge(sources.Map(static source => source.Changed)),
-                commit =>
-                    from held in sources.MapM(static source => source.Read)
-                    from admitted in IO.lift(held.Flatten().Strict().TraverseM(commit.Change).As())
-                    from written in sources.MapM(source => source.Write(commit))
-                    select unit) {
-                Sources = sources,
-                Settlement = Monoid.combine(sources.Map(static source => source.Settlement)),
-                Locked = sources.MapM(static source => source.Locked).Map(static held => held.Fold(LanguageExt.HashSet<Key>.Empty, static (all, next) => all.Union(next))),
-            },
+            _ => MergedMany(sources.Strict()),
         };
+
+    private static StateSource<T> MergedMany<T>(Seq<StateSource<T>> sources) where T : notnull {
+        Channel<object> gate = Gate();
+        Option<Seq<(Key Prefix, TargetBoundary<T> Boundary)>> keyedParts = sources
+            .Map(static (source, index) => source.Keyed.Map(boundary => (Prefix: (Key)new Key.Ordinal((uint)index), Boundary: boundary)))
+            .Traverse(static part => part).As().Map(static parts => parts.Strict());
+
+        Option<TargetBoundary<T>> keyed = keyedParts.Map(parts => new TargetBoundary<T>(
+            parts.MapM(static part => part.Boundary.Read.Map(targets =>
+                targets.Map(target => target with { Identity = target.Identity.Under(part.Prefix) }))).Map(static all => all.Flatten().Strict()),
+            commit => Serial(gate,
+                from held in parts.MapM(static part => part.Boundary.Read.Map(targets => (part.Prefix, part.Boundary, Targets: targets.Strict())))
+                from prepared in IO.lift(held.TraverseM(part => StagedKeyed(part.Boundary, commit.Name, part.Targets,
+                    (id, value) => commit.Change(id.Under(part.Prefix), value))).As())
+                from written in AppliedTogether(prepared)
+                select unit)));
+
+        return new(
+            sources.MapM(static source => source.Read).Map(static held => held.Flatten().Strict()),
+            Source.merge(sources.Map(static source => source.Changed)),
+            commit => keyed.Match(
+                Some: boundary => boundary.Write(Keyed(commit)),
+                None: () => Serial(gate,
+                    from held in sources.MapM(static source => source.Read.Map(targets => (Source: source, Targets: targets.Strict())))
+                    from prepared in IO.lift(held.TraverseM(part => Staged(part.Source, commit.Name, part.Targets, commit.Change)).As())
+                    from written in AppliedTogether(prepared)
+                    select unit))) {
+            Sources = sources,
+            Keyed = keyed,
+            SyncRelease = sources.ForAll(static source => source.SyncRelease),
+            Settlement = Monoid.combine(sources.Map(static source => source.Settlement)),
+            Locked = sources.MapM(static source => source.Locked).Map(static held => held.Fold(LanguageExt.HashSet<Key>.Empty, static (all, next) => all.Union(next))),
+        };
+    }
 
     // --- [JOINS]
 
     public static StateSource<TState> Join<T1, T2, TState>(StateSource<T1> first, StateSource<T2> second, Func<T1, T2, TState> combine, Func<TState, (T1, T2)> split)
-        where T1 : notnull where T2 : notnull where TState : notnull
-        => new(
+        where T1 : notnull where T2 : notnull where TState : notnull {
+        Channel<object> gate = Gate();
+        Option<TargetBoundary<TState>> keyed =
+            from one in first.Keyed
+            from two in second.Keyed
+            select new TargetBoundary<TState>(
+                from ones in one.Read
+                from twos in two.Read
+                select ones.Bind(left => twos.Map(right => new Target<TState>(Paired(left.Identity, right.Identity), combine(left.Value, right.Value)))).Strict(),
+                commit => Serial(gate,
+                    from ones in one.Read
+                    from twos in two.Read
+                    let pairs = ones.Bind(left => twos.Map(right => (Left: left, Right: right)))
+                    from projected in IO.lift(pairs.TraverseM(pair => commit.Change(Paired(pair.Left.Identity, pair.Right.Identity), combine(pair.Left.Value, pair.Right.Value))
+                        .Map(next => (Left: pair.Left.Identity, Right: pair.Right.Identity, Next: split(next)))).As())
+                    let lefts = projected.ToLookup(static row => row.Left, static row => row.Next.Item1)
+                    let rights = projected.ToLookup(static row => row.Right, static row => row.Next.Item2)
+                    from prepared in IO.lift((
+                        StagedKeyed(one, commit.Name, ones, (id, left) => Agreed(left, lefts[id])),
+                        StagedKeyed(two, commit.Name, twos, (id, right) => Agreed(right, rights[id])))
+                        .Apply(static (left, right) => Seq(left, right)).As())
+                    from written in AppliedTogether(prepared)
+                    select unit));
+
+        return new(
             from ones in first.Read
             from twos in second.Read
-            select ones.Bind(one => twos.Map(two => combine(one, two))),
+            select ones.Bind(one => twos.Map(two => combine(one, two))).Strict(),
             Source.merge(first.Changed, second.Changed),
-            commit =>
-                from ones in first.Read
-                from twos in second.Read
-                from staged in IO.lift((
-                        Staged(first, commit.Name, ones, one => Agreed(one, twos.Map(two => commit.Change(combine(one, two)).Map(state => split(state).Item1)))),
-                        Staged(second, commit.Name, twos, two => Agreed(two, ones.Map(one => commit.Change(combine(one, two)).Map(state => split(state).Item2)))))
-                    .Apply(static (left, right) => left >> right).As())
-                from written in staged
-                select unit) {
+            commit => keyed.Match(
+                Some: boundary => boundary.Write(Keyed(commit)),
+                None: () => Serial(gate,
+                    from ones in first.Read
+                    from twos in second.Read
+                    let pairs = ones.Bind(left => twos.Map(right => (Left: left, Right: right)))
+                    from projected in IO.lift(pairs.TraverseM(pair => commit.Change(combine(pair.Left, pair.Right))
+                        .Map(next => (pair.Left, pair.Right, Next: split(next)))).As())
+                    let lefts = projected.ToLookup(static row => row.Left, static row => row.Next.Item1)
+                    let rights = projected.ToLookup(static row => row.Right, static row => row.Next.Item2)
+                    from prepared in IO.lift((
+                        Staged(first, commit.Name, ones, left => Agreed(left, lefts[left])),
+                        Staged(second, commit.Name, twos, right => Agreed(right, rights[right])))
+                        .Apply(static (left, right) => Seq(left, right)).As())
+                    from written in AppliedTogether(prepared)
+                    select unit))) {
+            Keyed = keyed,
+            SyncRelease = first.SyncRelease && second.SyncRelease,
             Settlement = first.Settlement.Combine(second.Settlement),
             Locked = from left in first.Locked from right in second.Locked select left.Union(right),
         };
+    }
+
+    private static Key.Path Paired(Key left, Key right)
+        => new Key.Path([new Key.Named(left.Identifier), new Key.Named(right.Identifier)]);
 
     public static StateSource<TState> Join<T, TRead, TState>(StateSource<T> source, StateReading<TRead> reading, Func<T, TRead, TState> combine, Func<TState, T> split)
-        where T : notnull where TRead : notnull where TState : notnull
-        => new(
+        where T : notnull where TRead : notnull where TState : notnull {
+        Option<TargetBoundary<TState>> keyed = source.Keyed.Map(boundary => new TargetBoundary<TState>(
+            from ones in boundary.Read
+            from read in reading.Read
+            select ones.Map(one => new Target<TState>(one.Identity, combine(one.Value, read))).Strict(),
+            commit =>
+                from ones in boundary.Read
+                from read in reading.Read
+                from staged in IO.lift(StagedKeyed(boundary, commit.Name, ones.Strict(), (id, one) => commit.Change(id, combine(one, read)).Map(split)))
+                from written in AppliedTogether([staged])
+                select unit) { Atomic = boundary.Atomic });
+
+        return new(
             from ones in source.Read
             from read in reading.Read
             select ones.Map(one => combine(one, read)),
@@ -193,11 +418,15 @@ public static class StateSource {
                 from ones in source.Read
                 from read in reading.Read
                 from staged in IO.lift(Staged(source, commit.Name, ones, one => commit.Change(combine(one, read)).Map(split)))
-                from written in staged
+                from written in AppliedTogether([staged])
                 select unit) {
+            Keyed = keyed,
+            Atomic = source.Atomic,
+            SyncRelease = source.SyncRelease,
             Settlement = source.Settlement,
             Locked = source.Locked,
         };
+    }
 
     public static StateSource<TState> Join<T1, T2, T3, TState>(
         StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, Func<T1, T2, T3, TState> combine, Func<TState, (T1, T2, T3)> split)
@@ -233,15 +462,58 @@ public static class StateSource {
             (parts, six) => combine(parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5, six),
             compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5), parts.Item6)));
 
-    private static Fin<IO<Unit>> Staged<T>(StateSource<T> part, string name, Seq<T> held, Func<T, Fin<T>> change) where T : notnull
-        => held.TraverseM(change).As().Map(next => when(next != held, part.Write(new Commit<T>(name, change))).As());
+    private sealed record Prepared(IO<Unit> Write, IO<Unit> Revert, bool Atomic);
 
-    private static Fin<T> Agreed<T>(T held, Seq<Fin<T>> projected) where T : notnull
-        => projected.Traverse(static result => result).As().Bind(values => values.Distinct() switch {
-            [] => Fin.Succ(held),
+    private static Fin<Prepared> Staged<T>(StateSource<T> part, string name, Seq<T> held, Func<T, Fin<T>> change) where T : notnull
+        => held.TraverseM(change).As().Map(next => next == held
+            ? new Prepared(unitIO, unitIO, Atomic: true)
+            : new Prepared(
+                part.Write(new Commit<T>(name, Replaced(held, next))),
+                part.Write(new Commit<T>(name, Replaced(next, held))),
+                part.Atomic));
+
+    private static Func<T, Fin<T>> Replaced<T>(Seq<T> prior, Seq<T> next) where T : notnull {
+        ILookup<T, T> replacements = prior.Zip(next).ToLookup(static pair => pair.First, static pair => pair.Second);
+        return value => Agreed(value, replacements[value]);
+    }
+
+    private static Fin<Prepared> StagedKeyed<T>(TargetBoundary<T> part, string name, Seq<Target<T>> held, Func<Key, T, Fin<T>> change) where T : notnull
+        => from unique in Fault.Unless(toHashSet(held.Map(static target => target.Identity)).Count == held.Count, UIReason.Repeated, held)
+           from next in held.TraverseM(target => change(target.Identity, target.Value).Map(value => (target.Identity, Before: target.Value, After: value))).As()
+           let modified = next.Filter(static row => !EqDefault<T>.Equals(row.Before, row.After)).Strict()
+           let replacements = toHashMap(modified.Map(static row => (row.Identity, (row.Before, row.After))))
+           select modified.IsEmpty
+               ? new Prepared(unitIO, unitIO, Atomic: true)
+               : new Prepared(
+                   part.Write(new KeyedCommit<T>(name, (id, value) => replacements.Find(id).Match(
+                       Some: sides => Replaced(id, value, sides.Before, sides.After, reverting: false),
+                       None: () => value))),
+                   part.Write(new KeyedCommit<T>(name, (id, value) => replacements.Find(id).Match(
+                       Some: sides => Replaced(id, value, sides.After, sides.Before, reverting: true),
+                       None: () => value))),
+                   part.Atomic);
+
+    private static Fin<T> Replaced<T>(Key identity, T value, T expected, T replacement, bool reverting) where T : notnull
+        => (EqDefault<T>.Equals(value, expected), EqDefault<T>.Equals(value, replacement)) switch {
+            (true, _) or (false, true) when reverting => replacement,
+            (true, _) => replacement,
+            _ => Fault.Of(UIReason.Order, (identity, expected, value)),
+        };
+
+    private static IO<Unit> AppliedTogether(Seq<Prepared> prepared)
+        => prepared.FoldBack(unitIO, static (remaining, edit) =>
+            (edit.Atomic ? edit.Write : edit.Write.Catch(static _ => true, error => Reverted(edit.Revert, error)))
+                .Bind(_ => remaining.Catch(static _ => true, error => Reverted(edit.Revert, error)))).Uninterrupted;
+
+    private static IO<Unit> Reverted(IO<Unit> revert, Error refusal)
+        => revert.MapFail(error => refusal + error).Bind(_ => IO.fail<Unit>(refusal));
+
+    private static Fin<T> Agreed<T>(T held, System.Collections.Generic.IEnumerable<T> projected) where T : notnull
+        => toSeq(projected.Distinct().Take(2)).Strict() switch {
+            [] => held,
             [var only] => only,
             var many => Fault.Of(UIReason.Unfit, (held, many)),
-        });
+        };
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -271,17 +543,18 @@ public sealed class Store<T> : IDisposable where T : notnull {
     private readonly StateSource<T> _source;
     private readonly QuantityFormat _format;
     private readonly Atom<Held> _held;
-    private readonly Atom<Option<ForkIO<Unit>>> _following = Atom(Option<ForkIO<Unit>>.None);
-    private readonly Atom<Option<Seq<(Property<T> Property, Edit<T> Edit)>>> _joined = Atom(Option<Seq<(Property<T> Property, Edit<T> Edit)>>.None);
+    private IO<Unit>? _cancelFollowing;
+    private readonly AsyncLocal<Atom<Seq<(Property<T> Property, Edit<T> Edit)>>?> _batch = new();
+    private readonly Channel<object> _edits = StateSource.Gate();
     private readonly Lock _changeGate = new();
     private Option<(Option<Snapshot<T>> Latest, HashSet<Channel<Snapshot<T>>> Subscribers)> _changes =
         Some((Option<Snapshot<T>>.None, HashSet<Channel<Snapshot<T>>>()));
 
-    private Store(StateSource<T> source, QuantityFormat format, Seq<T> targets) => (_source, _format, _held) = (source, format, Atom(new Held(targets)));
+    private Store(StateSource<T> source, QuantityFormat format, Held held) => (_source, _format, _held) = (source, format, Atom(held));
 
     public IO<Snapshot<T>> Now => _held.ValueIO.Bind(Shown);
 
-    public IO<Unit> Refresh() => Followed;
+    public IO<Unit> Refresh() => StateSource.Serial(_edits, _held.ValueIO.Bind(held => held.Closed ? unitIO : Followed));
 
     public Source<Snapshot<T>> Changed
         => new(SourceT.liftIO<IO, Channel<Snapshot<T>>>(use(Subscribed, Unsubscribed))
@@ -290,19 +563,32 @@ public sealed class Store<T> : IDisposable where T : notnull {
     // --- [LIFETIME]
 
     internal static IO<Store<T>> Opened(StateSource<T> source, QuantityFormat format)
-        => from targets in source.Read
-           let store = new Store<T>(source, format, targets)
-           from following in source.Changed.ReduceIO(unit, (_, _) => store.Followed.Map(static done => Reduced.Continue(done))).Fork()
-           from _ in store._following.SwapIO(_ => Some(following))
+        => from targets in Read(source)
+           let store = new Store<T>(source, format, new Held(targets.Values, targets.Selection))
+           from seeded in store.Now.Bind(store.Published)
+           from following in source.Changed.ReduceIO(unit, (_, _) => store.Refresh().Map(static done => Reduced.Continue(done))).Fork()
+           from registered in IO.lift(() => Volatile.Write(ref store._cancelFollowing, following.Cancel))
            select store;
 
+    public IO<Unit> Flush() => StateSource.Serial(_edits,
+        from held in _held.SwapIO(Ended)
+        from flushed in (held.Writes.IterM(Written) >> when(!held.Writes.IsEmpty, Followed).As()).Uninterrupted
+        select unit);
+
+    public IO<Unit> Close()
+        => (StopFollowing >> StateSource.Serial(_edits, CloseWrites)).Ensuring(IO.lift(Completed)).Uninterrupted;
+
     public void Dispose()
-        => ignore((
-            from held in _held.SwapIO(Ended)
-            from _ in held.Writes.MapM(Written)
-            from following in _following.ValueIO
-            from __ in following.Map(static fork => fork.Cancel).IfNone(unitIO)
-            select unit).Ensuring(IO.lift(Completed)).RunSafe());
+        => ignore((_source.SyncRelease && _edits.Reader.TryRead(out object? token)
+            ? (StopFollowing >> CloseWrites).Ensuring(IO.lift(() => ignore(_edits.Writer.TryWrite(token))))
+            : _held.SwapIO(static held => held with { Closed = true, Draft = None, Writes = [] }).Bind(_ => StopFollowing))
+            .Ensuring(IO.lift(Completed)).RunSafe());
+
+    private IO<Unit> StopFollowing
+        => IO.lift(() => Interlocked.Exchange(ref _cancelFollowing, null) ?? unitIO).Flatten();
+
+    private IO<Unit> CloseWrites
+        => _held.SwapIO(Closing).Bind(held => held.Writes.IterM(Written));
 
     private Channel<Snapshot<T>> Subscribed() {
         Channel<Snapshot<T>> channel = Channel.CreateBounded<Snapshot<T>>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
@@ -337,40 +623,84 @@ public sealed class Store<T> : IDisposable where T : notnull {
     // --- [EDITS]
 
     public IO<Unit> Together(IO<Unit> edits)
-        => from opened in _joined.SwapIO(static _ => Some(Seq<(Property<T> Property, Edit<T> Edit)>()))
-           from joined in edits.Bind(_ => _joined.ValueIO).Ensuring(_joined.SwapIO(static _ => None))
-           from kept in joined.Bind(static rows => rows.Last.Map(last => (last.Property, Edit: new Edit<T>(last.Edit.Phase,
-               value => rows.FoldM(value, static (held, row) => row.Edit.Change(held)).As()) {
-               Border = rows.Exists(static row => row.Edit.Border.IsSome)
-                   ? Some<Func<T, Fin<T>>>(value => rows.FoldM(value, static (held, row) => row.Edit.Border.IfNone(row.Edit.Change)(held)).As())
-                   : None,
-           })))
-               .Traverse(last => Kept(last.Property, last.Edit)).As()
-           select unit;
+        => IO.liftVAsync(env => CollectedAsync(edits, env)).Bind(Together);
 
-    private IO<Unit> Edited(Property<T> property, Edit<T> edit) => _joined.SwapIO(held => held.Map(rows => rows.Add((property, edit)))).Bind(held => held.IsSome ? unitIO : Kept(property, edit));
+    public IO<Unit> Together(Seq<(Property<T> Property, Edit<T> Edit)> edits)
+        => edits.Last.Map(last =>
+            from samePhase in IO.lift(Fault.Unless(edits.ForAll(row => row.Edit.Phase == last.Edit.Phase), UIReason.Order, last.Property.Key))
+            from sameTargets in IO.lift(Fault.Unless(edits.ForAll(row => row.Edit.Selection == last.Edit.Selection), UIReason.Order, last.Property.Key))
+            from edited in Edited(last.Property, new Edit<T>(last.Edit.Phase,
+                value => edits.FoldM(value, static (held, row) => row.Edit.Change(held)).As()) {
+                Border = edits.Exists(static row => row.Edit.Border.IsSome)
+                    ? Some<Func<T, Fin<T>>>(value => edits.FoldM(value, static (held, row) => row.Edit.Border.IfNone(row.Edit.Change)(held)).As())
+                    : None,
+                Selection = last.Edit.Selection,
+                Fields = edits.Fold(LanguageExt.HashSet<Key>.Empty, static (fields, row) => fields.Union(row.Edit.Fields).TryAdd(row.Property.Key)),
+            })
+            select unit).IfNone(unitIO);
+
+    private async ValueTask<Seq<(Property<T> Property, Edit<T> Edit)>> CollectedAsync(IO<Unit> edits, EnvIO env) {
+        Atom<Seq<(Property<T> Property, Edit<T> Edit)>>? outer = _batch.Value;
+        Atom<Seq<(Property<T> Property, Edit<T> Edit)>> inner = Atom(Seq<(Property<T> Property, Edit<T> Edit)>());
+        _batch.Value = inner;
+        try {
+            await edits.RunAsync(env).ConfigureAwait(false);
+            return inner.Value;
+        } finally {
+            _batch.Value = outer;
+        }
+    }
+
+    private IO<Unit> Edited(Property<T> property, Edit<T> edit)
+        => IO.lift(() => Optional(_batch.Value)).Bind(batch => batch.Match(
+            Some: collected => collected.SwapIO(rows => rows.Add((property, edit))).Map(static _ => unit),
+            None: () => StateSource.Serial(_edits, Kept(property, edit))));
 
     private IO<Unit> Kept(Property<T> property, Edit<T> edit)
-        => from held in _held.SwapIO(held => Next(held, property, edit))
-           from _ in held.Writes.MapM(Written)
-           from __ in held.Writes switch {
-               { IsEmpty: true } => Shown(held).Bind(Published),
-               _ => Followed,
-           }
+        => from active in _held.ValueIO
+           from refreshed in !active.Closed && edit.Phase != EditPhase.Cancel && (edit.Phase == EditPhase.Begin || edit.Phase == EditPhase.Commit)
+               ? Read(_source).Bind(targets => _held.SwapIO(held => held.Updated(targets.Values, targets.Selection)))
+               : IO.pure(active)
+           from locked in refreshed.Closed || edit.Phase == EditPhase.Cancel ? IO.pure(LanguageExt.HashSet<Key>.Empty) : _source.Locked
+           let fields = edit.Fields.TryAdd(property.Key)
+           from held in _held.SwapIO(held => (held.Closed, edit.Selection.IsSome && edit.Selection != held.Selection, fields.Exists(key => locked.Exists(key.Within))) switch {
+               (true, _, _) => held with { Writes = [] },
+               (false, true, _) => held.Rejected(fields, Fault.Of(UIReason.Order, property.Key)),
+               (false, false, true) => held.Rejected(fields, Fault.Of(UIReason.Derived, property.Key)),
+               (false, false, false) => Next(held, property, edit, fields),
+           })
+           from done in held.Closed
+               ? unitIO
+               : held.Writes.IsEmpty
+                   ? Shown(held).Bind(Published)
+                   : (held.Writes.IterM(Written) >> Followed).Uninterrupted
            select unit;
 
-    private IO<Unit> Written((Key Key, Commit<T> Commit) write)
-        => _source.Write(write.Commit).IfFail(error => _held.SwapIO(held => held with { Refused = held.Refused.AddOrUpdate(write.Key, error) }).Map(static _ => unit));
+    private IO<Unit> Written((HashSet<Key> Fields, Option<HashSet<Key>> Selection, Commit<T> Commit) write)
+        => _source.Keyed.Match(
+            Some: boundary => boundary.Write(new KeyedCommit<T>(write.Commit.Name, (key, value) => write.Selection.ForAll(selected => selected.Contains(key))
+                ? write.Commit.Change(value)
+                : value)),
+            None: () => _source.Write(write.Commit))
+            .IfFail(error => _held.SwapIO(held => held.Rejected(write.Fields, error)).Map(static _ => unit));
+
+    private static IO<(Seq<T> Values, Option<HashSet<Key>> Selection)> Read(StateSource<T> source)
+        => source.Keyed.Match(
+            Some: boundary => boundary.Read.Map(static targets => (
+                targets.Map(static target => target.Value).Strict(),
+                Some(toHashSet(targets.Map(static target => target.Identity))))),
+            None: () => source.Read.Map(static values => (values.Strict(), Option<HashSet<Key>>.None)));
 
     private IO<Unit> Followed
-        => from targets in _source.Read
-           from held in _held.SwapIO(held => held.Updated(targets))
+        => from targets in Read(_source)
+           from held in _held.SwapIO(held => held.Updated(targets.Values, targets.Selection))
            from shown in Shown(held)
-           from _ in Published(shown)
+           from published in Published(shown)
            select unit;
 
     private IO<Snapshot<T>> Shown(Held held)
-        => _source.Locked.Map(locked => new Snapshot<T>(held.Draft.Map(static draft => draft.Shown).IfNone(held.Source), Edited) {
+        => (held.Closed ? IO.pure(LanguageExt.HashSet<Key>.Empty) : _source.Locked).Map(locked => new Snapshot<T>(held.Draft.Map(static draft => draft.Shown).IfNone(held.Source),
+            (property, edit) => Edited(property, edit with { Selection = held.Selection })) {
             Committed = held.Draft.Map(_ => held.Source),
             Refused = held.Refused,
             Held = held.Draft.Map(static draft => draft.Property.Key),
@@ -380,75 +710,91 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     // --- [TRANSITIONS]
 
-    private Held Ended(Held held) => held with { Draft = None, Writes = held.Draft.ToSeq().Bind(draft => Pending(held, draft)) };
+    private Held Ended(Held held) => held with { Draft = None, Writes = held.Draft.ToSeq().Bind(draft => Pending(held.Selection, draft)) };
 
-    private Seq<(Key Key, Commit<T> Commit)> Pending(Held held, Draft draft)
-        => draft.Steps.IsEmpty ? [] : [Named(draft.Property,
-            draft.Preview.IsNone ? draft.Shown.Head : held.Source.Head.Bind(target => draft.Accumulated(target).ToOption()), draft.Accumulated)];
+    private Held Closing(Held held) => held.Closed ? held with { Writes = [] } : Ended(held) with { Closed = true };
 
-    private (Key Key, Commit<T> Commit) Named(Property<T> property, Option<T> first, Func<T, Fin<T>> change)
-        => (property.Key, new Commit<T>(first.Map(next => property.Said(next, _format)).IfNone(property.Name), change));
+    private Seq<(HashSet<Key> Fields, Option<HashSet<Key>> Selection, Commit<T> Commit)> Pending(Option<HashSet<Key>> selection, Draft draft)
+        => draft.Steps.IsEmpty ? [] : [(draft.Fields, selection, Named(draft.Property, draft.Stepped.Head, draft.Accumulated))];
 
-    private Held Next(Held held, Property<T> property, Edit<T> edit) {
-        Key key = property.Key;
-        bool owns = held.Draft.Exists(draft => draft.Property.Key == key);
-        if (!owns && edit.Phase == EditPhase.Cancel) return held with { Refused = held.Refused.Remove(key), Writes = [] };
-        Held open = owns && edit.Phase != EditPhase.Begin
-            ? held with { Writes = [] }
-            : Ended(held);
-        Draft draft = open.Draft.IfNone(() => new Draft(property, open.Source));
-        Func<T, Fin<T>> change = value => draft.Accumulated(value).Bind(edit.Change);
-        Fin<Seq<T>> moved = edit.Phase == EditPhase.Cancel
-            ? open.Source
-            : open.Source.TraverseM(change).As();
+    private Commit<T> Named(Property<T> property, Option<T> first, Func<T, Fin<T>> change)
+        => new(first.Map(next => property.Said(next, _format)).IfNone(property.Name), change);
+
+    private Held Next(Held held, Property<T> property, Edit<T> edit, HashSet<Key> fields)
+        => (edit.Phase == EditPhase.Cancel, held.Draft.Exists(draft => draft.Fields.Overlaps(fields))) switch {
+            (true, true) => held with { Draft = None, Refused = fields.Fold(held.Refused, static (all, key) => all.Remove(key)), Writes = [] },
+            (true, false) => held with { Refused = fields.Fold(held.Refused, static (all, key) => all.Remove(key)), Writes = [] },
+            (false, true) when edit.Phase != EditPhase.Begin => Applied(held with { Writes = [] }, property, edit, fields),
+            (false, _) => Applied(Ended(held), property, edit, fields),
+        };
+
+    private Held Applied(Held open, Property<T> property, Edit<T> edit, HashSet<Key> fields) {
+        Draft draft = open.Draft.Map(held => held with { Fields = held.Fields.Union(fields) })
+            .IfNone(() => new Draft(property, fields, open.Source, open.Source));
+        Fin<Seq<T>> moved = draft.Stepped.TraverseM(edit.Change).As().Map(static targets => targets.Strict());
         Held settled = open with {
-            Refused = moved.Match(Succ: _ => open.Refused.Remove(key), Fail: error => open.Refused.AddOrUpdate(key, error)),
+            Refused = moved.Match(
+                Succ: _ => fields.Fold(open.Refused, static (all, key) => all.Remove(key)),
+                Fail: error => fields.Fold(open.Refused, (all, key) => all.AddOrUpdate(key, error))),
         };
         return edit.Phase.Switch(
-            (Store: this, Property: property, Edit: edit, Held: settled, Draft: draft, Change: change, Moved: moved.ToOption()),
-            begin: static state => state.Held with { Draft = Previewed(state.Held, state.Draft, state.Edit, state.Moved) },
-            preview: static state => state.Held with { Draft = Previewed(state.Held, state.Draft, state.Edit, state.Moved) },
+            (Store: this, Property: property, Edit: edit, Held: settled, Draft: draft, Moved: moved.ToOption()),
+            begin: static state => state.Held with { Draft = state.Draft.Previewed(state.Edit, state.Moved) },
+            preview: static state => state.Held with { Draft = state.Draft.Previewed(state.Edit, state.Moved) },
             step: static state => state.Held with {
-                Draft = state.Moved.Map(targets => state.Draft with { Steps = state.Draft.Steps.Add(state.Edit.Change), Preview = None, Shown = targets }).IfNone(state.Draft),
+                Draft = state.Moved.Map(targets => state.Draft with {
+                    Steps = state.Draft.Steps.Add(state.Edit.Change),
+                    Preview = None,
+                    Shown = targets,
+                    Stepped = targets,
+                }).IfNone(state.Draft),
             },
-            commit: static state => state.Held with {
-                Draft = None,
-                Writes = state.Held.Writes + state.Moved.Match(
-                    Some: targets => targets == state.Held.Source ? [] : Seq(state.Store.Named(state.Property, targets.Head, state.Change)),
-                    None: () => state.Store.Pending(state.Held, state.Draft)),
-            },
-            cancel: static state => state.Held with { Draft = None });
+            commit: static state => state.Moved.Match(
+                Some: targets => state.Held with {
+                    Draft = None,
+                    Writes = targets == state.Held.Source ? state.Held.Writes : state.Held.Writes.Add((
+                        state.Draft.Fields, state.Held.Selection, state.Store.Named(
+                            state.Property, targets.Head, value => state.Draft.Accumulated(value).Bind(state.Edit.Change)))),
+                },
+                None: () => state.Held with { Draft = state.Draft }),
+            cancel: static state => state.Held);
     }
 
-    private static Draft Previewed(Held held, Draft draft, Edit<T> edit, Option<Seq<T>> moved)
-        => moved.Map(targets => draft with { Preview = edit.Change, Shown = targets })
-            .IfNone(() => edit.Border
-                .Bind(border => held.Source.TraverseM(target => draft.Accumulated(target).Bind(border)).As().ToOption()
-                    .Map(targets => draft with { Preview = border, Shown = targets }))
-                .IfNone(draft));
-
-    private sealed record Draft(Property<T> Property, Seq<T> Shown) {
+    private sealed record Draft(Property<T> Property, HashSet<Key> Fields, Seq<T> Shown, Seq<T> Stepped) {
         internal Seq<Func<T, Fin<T>>> Steps { get; init; }
         internal Option<Func<T, Fin<T>>> Preview { get; init; }
 
         internal Fin<T> Accumulated(T value) => Steps.FoldM(value, static (held, change) => change(held)).As();
 
-        internal Fin<T> Replayed(T value) => Preview.Fold(Accumulated(value), static (held, preview) => held.Bind(preview));
+        internal Draft Previewed(Edit<T> edit, Option<Seq<T>> moved)
+            => moved.Map(targets => this with { Preview = edit.Change, Shown = targets })
+                .IfNone(() => edit.Border.Bind(border => Stepped.TraverseM(border).As().ToOption()
+                    .Map(targets => this with { Preview = border, Shown = targets.Strict() })).IfNone(this));
+
+        internal Fin<Draft> Rebased(Seq<T> targets)
+            => from stepped in targets.TraverseM(Accumulated).As()
+               from shown in Preview.Map(change => stepped.TraverseM(change).As()).IfNone(() => stepped)
+               select this with { Stepped = stepped.Strict(), Shown = shown.Strict() };
     }
 
-    private sealed record Held(Seq<T> Source) {
+    private sealed record Held(Seq<T> Source, Option<HashSet<Key>> Selection) {
+        internal bool Closed { get; init; }
         internal Option<Draft> Draft { get; init; }
         internal HashMap<Key, Error> Refused { get; init; }
-        internal Seq<(Key Key, Commit<T> Commit)> Writes { get; init; }
+        internal Seq<(HashSet<Key> Fields, Option<HashSet<Key>> Selection, Commit<T> Commit)> Writes { get; init; }
 
-        internal Held Updated(Seq<T> targets) {
-            Held current = this with { Source = targets, Writes = [] };
-            return Draft.Filter(_ => targets != Source).Map(draft => targets.TraverseM(draft.Replayed).As().Match(
-                Succ: shown => current with { Draft = draft with { Shown = shown } },
-                Fail: error => current with {
-                    Draft = draft with { Shown = targets },
-                    Refused = Refused.AddOrUpdate(draft.Property.Key, error),
-                })).IfNone(current);
+        internal Held Rejected(HashSet<Key> fields, Error error)
+            => this with { Refused = fields.Fold(Refused, (all, key) => all.AddOrUpdate(key, error)), Writes = [] };
+
+        internal Held Updated(Seq<T> targets, Option<HashSet<Key>> selection) {
+            Held current = this with { Source = targets, Selection = selection, Writes = [] };
+            return Draft.Map(draft => (Selection == selection, targets == Source) switch {
+                (false, _) => (current with { Draft = None }).Rejected(draft.Fields, Fault.Of(UIReason.Order, draft.Property.Key)),
+                (true, false) => draft.Rebased(targets).Match(
+                    Succ: shown => current with { Draft = shown },
+                    Fail: error => (current with { Draft = None }).Rejected(draft.Fields, error)),
+                (true, true) => current,
+            }).IfNone(current);
         }
     }
 }

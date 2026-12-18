@@ -28,7 +28,8 @@ public static class Scopes {
 
     public static IO<Unit> Released(Action release) => Released(IO.lift(release));
 
-    public static IO<Unit> Released(IO<Unit> release) => Acquired(IO.lift(static () => new object()), _ => release).Map(unit);
+    public static IO<Unit> Released(IO<Unit> release)
+        => use(() => new Lease<Unit>(unit, _ => release), static lease => lease.Close()).Map(unit).Uninterrupted;
 
     public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value)
         => IO.lift(read).Bind(prior => Released(IO.lift(() => write(prior)).OnMainThread) >> IO.lift(() => write(value))).OnMainThread;
@@ -50,17 +51,9 @@ public static class Scopes {
     public static IO<T> Acquired<T>(IO<T> acquire) where T : IDisposable => Acquired(acquire, static held => IO.lift(held.Dispose));
 
     public static IO<T> Acquired<T>(IO<T> acquire, Func<T, IO<Unit>> release)
-        => IO.env.Bind(environment => {
-            Func<T, IO<Unit>>? remaining = release;
-            IO<Unit> Close(T value)
-                => IO.lift(() => Interlocked.Exchange(ref remaining, value: null))
-                    .Bind(close => close is null ? unitIO : close(value).Blocking);
-
-            IO<T> opening = acquire.Scoped(Some(environment));
-            return (typeof(T).IsValueType
-                ? opening.Bind(value => use(static () => new object(), _ => Close(value)).Map(_ => value))
-                : use(opening, Close)).Uninterrupted;
-        });
+        => IO.env.Bind(environment =>
+            use(acquire.Scoped(Some(environment)).Map(value => new Lease<T>(value, release)), static lease => lease.Close())
+                .Map(static lease => lease.Value).Uninterrupted);
 
     public static IO<Option<T>> Acquired<T>(IO<Option<T>> acquire) where T : IDisposable => Acquired(acquire.Map(static found => found.ToSeq())).Map(static held => held.Head);
 
@@ -83,10 +76,10 @@ public static class Scopes {
     public static IO<ForkIO<T>> Forked<T>(IO<T> body)
         => IO.env.Bind(parent => Owned(Acquired(Transfer(
                 () => EnvIO.New(token: parent.Token),
-                scope => body.Scoped(Some(scope)).Fork().Map(worker => (Scope: scope, Worker: worker))), static run =>
+                scope => Session.StartFork(body, scope).Map(worker => (Scope: scope, Worker: worker))), static run =>
                     Calls.Each(Seq(
                             IO.liftAsync(() => run.Scope.Source.CancelAsync().ToUnit()),
-                            run.Worker.Await.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
+                            run.Worker.Join.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
                         .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterrupted))
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterrupted)).Uninterrupted);
 
@@ -95,7 +88,10 @@ public static class Scopes {
                 Transfer(static () => new CancellationTokenSource(), closing =>
                     Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
                         from token in IO.lift(() => closing.Token)
-                        from opened in open(body => Acquired(IO.liftAsync(() => gate.EnterAsync(token))).Bind(_ => body.Scoped(scope.Resources)).Bracket()).Scoped(Some(scope))
+                        from opened in open(body => IO.env.Bind(caller => caller.Token.CanBeCanceled
+                            ? Transfer(() => CancellationTokenSource.CreateLinkedTokenSource(token, caller.Token), linked =>
+                                Acquired(IO.liftAsync(() => gate.EnterAsync(linked.Token))).Bind(_ => body.Scoped(scope.Resources))).Bracket()
+                            : Acquired(IO.liftAsync(() => gate.EnterAsync(token))).Bind(_ => body.Scoped(scope.Resources)).Bracket())).Scoped(Some(scope))
                         select (opened.Value, opened.Close, Scope: scope, Gate: gate, Closing: closing)))),
                 static held => Calls.Each(Seq(
                         IO.liftAsync(() => held.Closing.CancelAsync().ToUnit()),
@@ -145,4 +141,14 @@ public static class Scopes {
              select fresh.Value).Uninterrupted);
 
     private static IO<Unit> Release<T>(Option<Owned<T>> prior) => prior.Traverse(static owned => owned.Release).As().Map(unit);
+}
+
+file sealed class Lease<T>(T value, Func<T, IO<Unit>> release) {
+    private Func<T, IO<Unit>>? _release = release;
+
+    internal T Value { get; } = value;
+
+    internal IO<Unit> Close()
+        => IO.lift(() => Interlocked.Exchange(ref _release, value: null))
+            .Bind(close => close is null ? unitIO : close(Value).Blocking);
 }

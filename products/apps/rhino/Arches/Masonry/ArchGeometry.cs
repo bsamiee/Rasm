@@ -174,7 +174,7 @@ internal static class ArchGeometry {
 
     private static IO<Curve> OpeningFace(Conditions conditions, Arch arch, Curve roof, double depth)
         => Joined(conditions, Placed(roof.DuplicateCurve, arch.Deep(depth)).Map(curve => new Shapes<Curve>([curve])), curve => {
-            Point3d floor = arch.Span.Frame.Origin + arch.Inward * depth;
+            Point3d floor = arch.Span.Frame.Origin + arch.Inward * depth - arch.Up * (2d * conditions.Tolerances.Absolute);
             Point3d Floor(Point3d at) => at - arch.Up * ((at - floor) * arch.Up);
             Line sill = new(Floor(curve.PointAtEnd), Floor(curve.PointAtStart));
             return [new(curve.PointAtEnd, sill.From), sill, new(sill.To, curve.PointAtStart)];

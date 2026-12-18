@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Linq.Expressions;
 using Rasm.UI.Editing.Quantities;
-using Thinktecture.Internal;
 using UnitsNet;
 
 namespace Rasm.UI.Editing.Properties;
@@ -45,13 +44,7 @@ public closed record Domain<T> where T : notnull {
         var span when span == typeof(NodaTime.Duration)
             => new Crossing<T>(static held => held is NodaTime.Duration duration ? duration.TotalSeconds
                 : double.NaN, static (_, given) => Guarded(given, () => Typed(NodaTime.Duration.FromSeconds(given)))),
-        _ => Optional(MetadataLookup.Find(typeof(T))).Bind(static metadata => metadata.Switch(
-            keyedValueObject: static keyed => StateShape.Of(keyed.KeyType).Read(new Keying()),
-            keyedSmartEnum: static _ => Option<Crossing<T>>.None,
-            adHocUnion: static _ => Option<Crossing<T>>.None,
-            complexValueObject: static _ => Option<Crossing<T>>.None,
-            keylessSmartEnum: static _ => Option<Crossing<T>>.None,
-            regularUnion: static _ => Option<Crossing<T>>.None)),
+        _ => StateShape.KeyedType(typeof(T)).Bind(static keyType => StateShape.Of(keyType).Read(new Keying())),
     };
 
     internal static Option<double> Number(T value) => Crossed.Map(number => number.Read(value));

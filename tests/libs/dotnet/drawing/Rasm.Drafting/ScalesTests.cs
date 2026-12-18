@@ -39,6 +39,22 @@ public sealed class ScalesTests {
             Assert.Equal(BigInteger.One, BigInteger.GreatestCommonDivisor(scale.Terms.Paper, scale.Terms.Model));
         });
 
+    [Fact]
+    public void ScaleAlgebraPreservesAreaQuadraticallyAndFormsAGroupUnderComposition() {
+        DrawingScale oneToFifty = DrawingScale.FromTerms(1, 50).ThrowIfFail();
+        DrawingScale doubleSize = DrawingScale.FromTerms(2, 1).ThrowIfFail();
+
+        Assert.True(DrawingScale.Full.IsFull);
+        Assert.True(oneToFifty.IsReduction);
+        Assert.True(doubleSize.IsEnlargement);
+        Assert.Equal(50d, oneToFifty.ModelPerPaper);
+        Assert.Equal(DrawingScale.Full, oneToFifty.Compose(oneToFifty.Inverse()));
+        Assert.Equal(DrawingScale.FromTerms(1, 25).ThrowIfFail(), oneToFifty.Compose(doubleSize));
+        Assert.Equal(DrawingScale.FromTerms(1, 100).ThrowIfFail(), oneToFifty.RelativeTo(doubleSize));
+        Assert.Equal(UnitsNet.Area.FromSquareMeters(2500), oneToFifty.ToModel(UnitsNet.Area.FromSquareMeters(1)));
+        Assert.Equal(UnitsNet.Area.FromSquareMeters(1), oneToFifty.ToPaper(UnitsNet.Area.FromSquareMeters(2500)));
+    }
+
     // --- [NOTATION]
 
     [Fact]
@@ -56,4 +72,26 @@ public sealed class ScalesTests {
     [InlineData(1.125, 0.12, null)]
     public void ScaleSelectionUsesTheSmallerEnlargementFactorInEitherDirection(double ratio, double tolerance, string? expected)
         => Assert.Equal(Optional(expected), ScaleSeries.Iso5455.Nearest(ratio, tolerance).Map(static scale => scale.ToString()));
+
+    [Fact]
+    public void ScaleSeriesSupportsStructuralEqualityBoundsCeilingFittingAndCombination() {
+        DrawingScale oneToFifty = DrawingScale.FromTerms(1, 50).ThrowIfFail();
+        DrawingScale oneToHundred = DrawingScale.FromTerms(1, 100).ThrowIfFail();
+        ScaleSeries first = ScaleSeries.Validated([oneToHundred, oneToFifty, oneToFifty], static scale => Some(scale.ToString())).ThrowIfFail();
+        ScaleSeries second = ScaleSeries.Validated([oneToFifty, oneToHundred], static scale => Some(scale.ToString())).ThrowIfFail();
+        ScaleSeries combined = ScaleSeries.Architectural.Combine(ScaleSeries.Engineering);
+
+        Assert.Equal(first, second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+        Assert.Equal((oneToHundred, oneToFifty), (first.Smallest, first.Largest));
+        Assert.Equal(Some(oneToFifty), ScaleSeries.Iso5455.Ceiling(DrawingScale.FromTerms(1, 75).ThrowIfFail()));
+        Assert.Equal(Some(oneToFifty), ScaleSeries.Iso5455.Fit(UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMeters(10)));
+        Assert.Equal(Some(oneToHundred), ScaleSeries.Iso5455.Fit(
+            (UnitsNet.Length.FromMillimeters(400), UnitsNet.Length.FromMillimeters(200)),
+            (UnitsNet.Length.FromMeters(10), UnitsNet.Length.FromMeters(15))));
+        Assert.True(ScaleSeries.Iso5455.Nearest(double.NaN, 0.1d).IsNone);
+        Assert.True(ScaleSeries.Iso5455.Nearest(0.02d, -0.1d).IsNone);
+        Assert.True(combined.Read("1/4\" = 1'-0\"").IsSome);
+        Assert.True(combined.Read("1\" = 20'-0\"").IsSome);
+    }
 }

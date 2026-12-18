@@ -1,11 +1,17 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -13,20 +19,20 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/registrations.hpp"
+#include "rhino/viewport/displays.hpp"
 
 namespace test {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Placed_primitive {
-    rhino::interactive::scene::Primitive primitive{.shape = rhino_place{}};
-    ON_3dPoint origin{};
+    rhino_primitive primitive{.data = {.point = {}}, .kind = rhino_primitive_kind_point};
+    ON_3dPoint origin{ON_3dPoint::Origin};
     std::uint32_t copies{1U};
-    ON_3dVector offset{};
+    ON_3dVector offset{ON_3dVector::ZeroVector};
     double rotation{};
     bool visible{true};
     rhino_input input{};
@@ -53,98 +59,120 @@ struct Placed_primitive {
             .flags = flags
         };
     }
-
-    auto placement(rhino_style_state state) const -> rhino::interactive::scene::Placement {
-        const ON_3dVector translation = origin - ON_3dPoint::Origin;
-        const ON_Xform frame = ON_Xform::TranslationTransformation(translation);
-        const double shown = visible ? 1.0 : 0.0;
-        return {
-            .shown = shown,
-            .opacity = shown,
-            .frame = {.xform = frame, .sized = frame, .inverse = ON_Xform::TranslationTransformation(-translation), .origin = origin, .offset = offset, .rotation = rotation, .ahead = true},
-            .copies = copies,
-            .state = state,
-            .previous_state = state,
-            .visible = visible
-        };
-    }
 };
 
 struct Evaluated_list {
     std::vector<rhino_component> components{};
     std::vector<double> values{};
-    std::vector<rhino::interactive::scene::Primitive_cache> built{};
     rhino_presence_flags presence{};
     double dpi{1.0};
+    std::vector<rhino_scalar> scalars{};
     std::vector<rhino_rail> rails{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius, std::span<const Placed_primitive> placed, Evaluated_list options = {})
+inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius, std::span<const Placed_primitive> placed, const Evaluated_list& options = {})
     -> std::expected<std::shared_ptr<rhino::interactive::scene::List>, rhino::interactive::scene::Refusal> {
-    const auto prepare = [&](std::uint32_t count) -> std::expected<rhino::interactive::scene::Rows, rhino::interactive::scene::Refusal> {
-        const auto check_part = [&](std::uint32_t index) {
-            const Placed_primitive& item = placed[index];
-            const rhino_input& input = item.input;
-            const auto input_refs = rhino::values::require(
-                (input.kind != rhino_input_kind_choose || input.component < options.components.size()) && input.kind != rhino_input_kind_hold
-                    && (input.kind != rhino_input_kind_carry || input.candidate_style == 0U) && rhino::interactive::scene::holds(0U, input.places)
-                    && rhino::interactive::scene::holds(0U, input.joins),
-                rhino::values::Rhino_error::out_of_range);
-            return rhino::values::all(rhino::values::enumerator_of(input.kind), input_refs, rhino::values::flag_set_of(item.flags),
-                rhino::values::require(item.secondary.count <= 1U, rhino::values::Rhino_error::invalid))
-                .transform_error(rhino::interactive::scene::refused_in(rhino_display_pool_parts, index))
-                .and_then([&] {
-                    const auto ruler = rhino::interactive::scene::as<rhino_ruler>(item.primitive);
-                    return rhino::values::require(!ruler || (ruler->rail < options.rails.size() && ruler->label_style == 0U), rhino::values::Rhino_error::out_of_range)
-                        .transform_error(rhino::interactive::scene::refused_in(rhino_display_pool_primitives, index));
-                });
-        };
-        return rhino::values::require(options.values.empty() || options.values.size() == options.components.size(), rhino::values::Rhino_error::invalid)
-            .transform_error(rhino::interactive::scene::refused_in(rhino_display_pool_values))
-            .and_then([&] {
-                return rhino::values::require(options.built.empty() || options.built.size() == count, rhino::values::Rhino_error::invalid)
-                    .transform_error(rhino::interactive::scene::refused_in(rhino_display_pool_primitives));
-            })
-            .and_then([&] { return rhino::values::each(std::views::indices(count), check_part); })
-            .and_then([&] {
-                rhino_style style{.pickbox_radius = pickbox_radius};
-                std::ranges::for_each(style.states, [](rhino_state_style& state) static { state.opacity.constant = 1.0; });
-                auto values = options.values.empty() ? std::vector<double>(options.components.size()) : std::move(options.values);
-                return rhino::interactive::scene::prepare_list_parts({
-                    .components = std::move(options.components),
-                    .values = std::move(values),
-                    .styles = {style},
-                    .style_spans = {rhino::interactive::scene::Style_spans{}},
-                    .rails = std::move(options.rails),
-                    .primitives = placed | std::views::transform(&Placed_primitive::primitive) | std::ranges::to<std::vector>(),
-                    .parts = std::views::zip_transform(&Placed_primitive::part, placed, std::views::indices(count)) | std::ranges::to<std::vector>(),
-                    .scale = 1.0,
-                    .presence = options.presence
-                });
-            });
+    const ON_Viewport& camera = viewport.VP();
+    ON_Xform world_to_camera;
+    ON_Xform world_to_screen;
+    ON_Xform screen_to_world;
+    ON_4iRect port{};
+    const ON_Xform clip = camera.ClipModXform();
+    const auto usable = [](int from, int to) static {
+        const auto span = static_cast<std::int64_t>(to) - from;
+        return span != 0 && span >= -std::numeric_limits<int>::max() && span <= std::numeric_limits<int>::max();
     };
-    return rhino::values::bounded_count<std::uint32_t>(placed.size())
+    const bool projected = camera.GetXform(ON::world_cs, ON::camera_cs, world_to_camera) && world_to_camera.IsValid()
+                           && camera.GetXform(ON::world_cs, ON::screen_cs, world_to_screen) && world_to_screen.IsValid()
+                           && camera.GetXform(ON::screen_cs, ON::world_cs, screen_to_world) && screen_to_world.IsValid() && clip.IsValid()
+                           && camera.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && usable(port.left, port.right) && usable(port.top, port.bottom);
+    const auto rows_of = [&] {
+        const auto defaults = std::vector<double>(options.values.empty() ? options.components.size() : 0U);
+        const std::span values = options.values.empty() ? std::span{defaults} : std::span{options.values};
+        const auto parts = std::views::zip_transform(&Placed_primitive::part, placed, rhino::interactive::scene::indices_of(placed)) | std::ranges::to<std::vector>();
+        const auto primitives = placed | std::views::transform(&Placed_primitive::primitive) | std::ranges::to<std::vector>();
+        const auto surface = [](std::size_t) static { return rhino_state_style{.opacity = {.constant = 1.0}}; };
+        const auto styles = [&]<std::size_t... States>(std::index_sequence<States...>) {
+            return std::array{rhino_style{.states = {surface(States)...}, .pickbox_radius = pickbox_radius}};
+        }(std::make_index_sequence<std::extent_v<decltype(rhino_style::states)>>{});
+        const std::array fonts{rhino_font{
+            .weight = static_cast<rhino_font_weight>(ON_Font::Default.FontWeight()),
+            .style = static_cast<rhino_font_style>(ON_Font::Default.FontStyle()),
+            .stretch = static_cast<rhino_font_stretch>(ON_Font::Default.FontStretch())
+        }};
+        const std::array formats{rhino_format{.factor = 1.0, .kind = rhino_format_kind_number, .angle = static_cast<rhino_angle_format>(ON_DimStyle::Default.AngleFormat())}};
+        const auto pool_of = [](const std::ranges::contiguous_range auto& pool) static -> rhino_span { return {.data = std::ranges::data(pool), .count = std::ranges::size(pool)}; };
+        const std::array pools{
+            std::pair{rhino_display_pool_components, pool_of(options.components)},
+            std::pair{rhino_display_pool_values, pool_of(values)},
+            std::pair{rhino_display_pool_styles, pool_of(styles)},
+            std::pair{rhino_display_pool_fonts, pool_of(fonts)},
+            std::pair{rhino_display_pool_formats, pool_of(formats)},
+            std::pair{rhino_display_pool_primitives, pool_of(primitives)},
+            std::pair{rhino_display_pool_parts, pool_of(parts)},
+            std::pair{rhino_display_pool_scalars, pool_of(options.scalars)},
+            std::pair{rhino_display_pool_rails, pool_of(options.rails)}
+        };
+        const auto span_at = [&](std::size_t index) {
+            const auto found = std::ranges::find_if(pools, [index](const auto& pool) { return std::to_underlying(pool.first) == index; });
+            return found == pools.end() ? rhino_span{} : found->second;
+        };
+        const auto spec = [&]<std::size_t... Indices>(std::index_sequence<Indices...>) {
+            return rhino_display_list{.pools = {span_at(Indices)...}, .scale = 1.0, .presence = options.presence};
+        }(std::make_index_sequence<std::extent_v<decltype(rhino_display_list::pools)>>{});
+        const decltype(rhino::viewport::Displays::drawings) drawings{1U};
+        return rhino::interactive::scene::validate_list_rows(drawings, spec, std::nullopt).and_then(rhino::interactive::scene::prepare_list_parts);
+    };
+    return rhino::values::require(projected, rhino::values::Rhino_error::invalid)
         .transform_error(rhino::interactive::scene::refused_in(rhino_display_pool_parts))
-        .and_then(prepare)
+        .and_then([&] {
+            return rhino::values::require(ON_IsValidPositiveNumber(options.dpi) && ON_IsValidPositiveNumber(1.0 / options.dpi) && ON_IsValid(pickbox_radius) && pickbox_radius >= 0.0
+                    && ON_IsValid(pickbox_radius * options.dpi),
+                rhino::values::Rhino_error::invalid)
+                .transform_error(rhino::interactive::scene::refused_in(rhino_display_pool_styles));
+        })
+        .and_then([&] {
+            const std::array pools{
+                std::pair{rhino_display_pool_parts, placed.size()},
+                std::pair{rhino_display_pool_components, options.components.size()},
+                std::pair{rhino_display_pool_values, options.values.size()},
+                std::pair{rhino_display_pool_scalars, options.scalars.size()},
+                std::pair{rhino_display_pool_rails, options.rails.size()}
+            };
+            return rhino::values::each(pools, [](const auto& pool) static {
+                return rhino::values::require(std::in_range<std::uint32_t>(pool.second), rhino::values::Rhino_error::out_of_range)
+                    .transform_error(rhino::interactive::scene::refused_in(pool.first));
+            });
+        })
+        .and_then([&] {
+            const auto invalid = std::ranges::find_if_not(placed, [](const Placed_primitive& item) static {
+                return item.origin.IsValid() && item.offset.IsValid() && ON_IsValid(item.rotation);
+            });
+            return rhino::values::require(invalid == placed.end(), rhino::values::Rhino_error::invalid)
+                .transform_error(rhino::interactive::scene::refused_in(rhino_display_pool_parts, static_cast<std::uint32_t>(invalid - placed.begin())));
+        })
+        .and_then(rows_of)
         .transform([&](rhino::interactive::scene::Rows rows) {
             auto list = std::make_shared<rhino::interactive::scene::List>(rhino::values::Registration{rhino_display_callbacks{}},
                 std::weak_ptr<rhino::interactive::scene::Scene>{},
                 rhino_handle{},
-                std::make_shared<const rhino::interactive::scene::Rows>(std::move(rows)));
-            list->values = list->rows->values | std::views::transform([](double value) static -> rhino::interactive::scene::Value {
-                return {.current = value, .initial = value, .requested = value, .from = value};
-            }) | std::ranges::to<std::vector>();
-            list->changes.resize(placed.size());
-            list->marked.resize(placed.size());
-            auto& evaluation = rhino::interactive::scene::evaluation_for(*list, viewport.RuntimeSerialNumber());
-            evaluation.refreshed.emplace(rhino::interactive::scene::Refresh_key{.values = {.revision = list->revision}});
-            evaluation.dpi = options.dpi;
-            std::ranges::transform(placed, rhino::interactive::scene::indices_of(list->rows->parts), evaluation.placements.begin(), [&](const Placed_primitive& item, std::uint32_t part) {
-                return item.placement(rhino::interactive::scene::state_of(*list, part, list->interaction));
-            });
-            std::ranges::move(options.built, evaluation.built.begin());
+                std::make_shared<const rhino::interactive::scene::Rows>());
+            const auto projection = std::bit_cast<std::array<std::array<double, 4>, 4>>(world_to_screen.m_xform);
+            const rhino::interactive::scene::View view{
+                .viewport = camera,
+                .id = viewport.ViewportId(),
+                .projection = {.camera = world_to_camera, .device = {projection[0], projection[1], projection[3]}, .clip = clip},
+                .device = world_to_screen,
+                .local = screen_to_world,
+                .port = port,
+                .dpi = options.dpi,
+                .serial = viewport.RuntimeSerialNumber()
+            };
+            constexpr rhino::interactive::scene::Clock::time_point at{};
+            rhino::interactive::scene::define(*list, std::move(rows), at);
+            rhino::interactive::scene::prepare(*list, view, at);
             return list;
         });
 }

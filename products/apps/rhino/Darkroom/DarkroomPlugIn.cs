@@ -24,6 +24,6 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
         Views = [DarkroomPanel.Definition, DarkroomSettings.Page],
         Commands = [DarkroomPanel.Open, .. DarkroomCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
         Instrumentation = [PassEncoder.InstrumentationName],
-        Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, DarkroomPanel.Interface.Follow(QueueRun.Observe), QueueRun.Offered],
+        Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, LookLibrary.FollowSaves, DarkroomPanel.Interface.Follow(QueueRun.Observe), QueueRun.Offered],
     };
 }

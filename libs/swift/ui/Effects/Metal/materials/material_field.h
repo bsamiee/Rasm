@@ -4,6 +4,8 @@
 #include "graphics/shading/noise.h"
 #include "materials/finish_lighting.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Bond : uint { running, flemish, herringbone, patterned };
@@ -43,7 +45,7 @@ static inline auto finish_color(const Surface_material sample, const float3 norm
         tangent,
         sample.color.rgb,
         float3(0.0F, 0.0F, 1.0F),
-        metal::saturate(metal::sqrt(sample.roughness * sample.roughness + finish.roughness_from_slope * variance)),
+        metal::saturate(metal::fast::sqrt(sample.roughness * sample.roughness + finish.roughness_from_slope * variance)),
         sample.metalness,
         finish.anisotropy * sample.anisotropy_weight,
         finish.clear_coat,
@@ -88,8 +90,9 @@ struct Timber {
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
         const float2 board = at.point.xy / record.board;
-        const float2 tile = metal::fract(board);
-        const float4 draw = field.drawn(metal::floor(board), 1U);
+        const float2 base = metal::floor(board);
+        const float2 tile = board - base;
+        const float4 draw = field.drawn(base, 1U);
         const float3 cut = float3(rotation(record.cut_angle) * (tile * record.board), at.point.z) + float3(draw.xy * 0.18F, 0.014F + 0.19F * draw.z);
         const float3 trunk = cut.xzy / record.ring_spacing;
         const float warp = fbm(trunk * float3(0.08F, 0.37F, 0.37F), {2.0F, 0.55F, 2.2F}, field.finish.seed);
@@ -116,7 +119,7 @@ struct Stone {
         const uint seed = field.finish.seed;
         const float2 panel = at.point.xy / record.slab;
         const float2 id = metal::floor(panel);
-        const float2 local = metal::fract(panel);
+        const float2 local = panel - id;
         const bool matched = record.bookmatched != 0U;
         const float mirrored = matched ? 1.0F - metal::abs(2.0F * metal::fract(panel.x * 0.5F) - 1.0F) : local.x;
         const float4 variation = field.drawn(float2(matched ? metal::floor(id.x * 0.5F) : id.x, id.y), 1U);
@@ -140,8 +143,9 @@ struct Concrete {
         const float2 local = metal::fract(at.point.xy / record.panel);
         const float2 border = metal::min(local, 1.0F - local) * record.panel;
         const float2 pore = at.point.xy / record.pore_pitch;
-        const float4 draw = field.drawn(metal::floor(pore), 7U);
-        const float2 offset = metal::fract(pore) - metal::mix(float2(0.22F), float2(0.78F), draw.xy);
+        const float2 pore_cell = metal::floor(pore);
+        const float4 draw = field.drawn(pore_cell, 7U);
+        const float2 offset = pore - pore_cell - metal::mix(float2(0.22F), float2(0.78F), draw.xy);
         const float pore_radius = 0.06F + 0.13F * draw.z;
         const float band = metal::max(at.footprint(), 1e-6F);
         const float porosity = draw.w <= record.pore_density ? field_coverage((metal::fast::length(offset) - pore_radius) * record.pore_pitch, band) : 0.0F;
@@ -190,9 +194,10 @@ static inline auto brick_herringbone(const shader_masonry record, const float2 p
     const float cells = metal::max(2.0F, metal::round(unit.x / unit.y));
     const float2 grid = point / unit.y;
     const float2 cell = metal::floor(grid);
+    const float2 frac_grid = grid - cell;
     const float parity = 2.0F * cells * metal::fract((cell.x + cell.y) / (2.0F * cells));
     const bool horizontal = parity < cells;
-    const float2 near = horizontal ? float2(parity + metal::fract(grid.x), metal::fract(grid.y)) : float2(metal::fract(grid.x), parity - cells + metal::fract(grid.y));
+    const float2 near = horizontal ? float2(parity + frac_grid.x, frac_grid.y) : float2(frac_grid.x, parity - cells + frac_grid.y);
     const float2 half_size = 0.5F * unit.y * (horizontal ? float2(cells, 1.0F) : float2(1.0F, cells));
     return {near * unit.y - half_size, half_size, cell - (horizontal ? float2(parity, 0.0F) : float2(0.0F, parity - cells)), unit};
 }
@@ -242,7 +247,7 @@ struct Fabric {
         const uint2 cell = uint2(metal::min(size - 1.0F, metal::floor(size * metal::fract(metal::floor(p) / size))));
         const uint index = cell.y * record.columns + cell.x;
         const bool over = ((record.warp_on_top[index / 32U] >> (index % 32U)) & 1U) != 0U;
-        const float2 cylinders = metal::sqrt(metal::max(0.0F, 1.0F - 4.0F * local * local));
+        const float2 cylinders = metal::fast::sqrt(metal::max(0.0F, 1.0F - 4.0F * local * local));
         const float resolved = 1.0F - metal::smoothstep(0.26F, 0.65F, at.footprint() * metal::max(record.threads.x, record.threads.y));
         const float slub = gradient_noise(p * float2(0.42F, 5.2F), field.finish.seed);
         const float2 twist = bearing(record.twist * metal::fast::sinpi((over ? p.y : p.x) * 1.55F));
@@ -281,15 +286,15 @@ struct Metal_flake {
         const float footprint = metal::max(at.footprint() / fine_pitch, 0.001F);
         const float2 p = at.point.xy / fine_pitch;
         const auto flakes = [&](const float level) {
-            const float tile_size = metal::exp2(level);
+            const float tile_size = metal::fast::exp2(level);
             const float2 q = p / tile_size;
             const float2 cell = metal::floor(q);
             const float4 draw = field.drawn(cell, uint(level) + 11U);
             const float resolved = footprint / tile_size;
             const float area = resolved * resolved;
             const float expected = record.density * area;
-            const float count = metal::max(0.0F, metal::round(expected + metal::sqrt(expected) * normal_quantile(draw.x)));
-            const float2 delta = metal::fract(q) - metal::mix(float2(0.18F), float2(0.82F), draw.yz);
+            const float count = metal::max(0.0F, metal::round(expected + metal::fast::sqrt(expected) * normal_quantile(draw.x)));
+            const float2 delta = q - cell - metal::mix(float2(0.18F), float2(0.82F), draw.yz);
             const float radius = record.flake_radius * (0.65F + 0.55F * draw.w);
             const float cover = field_coverage(metal::fast::length(delta) - radius, metal::max(resolved, 0.002F)) * float(draw.x < record.density);
             const float average = metal::saturate(count / metal::max(1.0F, area)) * radius * radius * M_PI_F;
@@ -298,7 +303,7 @@ struct Metal_flake {
             const float tilt_height = metal::dot(delta, facet) * cover * tile_size;
             return float2(mask, tilt_height);
         };
-        const float detent = metal::clamp(metal::log2(metal::max(footprint, 1.0F)), 0.0F, 5.0F);
+        const float detent = metal::clamp(metal::fast::log2(metal::max(footprint, 1.0F)), 0.0F, 5.0F);
         const float level = metal::floor(detent);
         const float blend = detent - level;
         const float2 base_layer = flakes(level);
@@ -355,7 +360,7 @@ struct Terrazzo {
         };
         const float4 large = stones(record.largest_chip, 3U);
         const auto behind = [&] {
-            const float4 middle = stones(metal::sqrt(record.smallest_chip * record.largest_chip), 2U);
+            const float4 middle = stones(metal::fast::sqrt(record.smallest_chip * record.largest_chip), 2U);
             const float4 fine = middle.a < 1.0F ? stones(record.smallest_chip, 1U) : float4(0.0F);
             return middle + fine * (1.0F - middle.a);
         };

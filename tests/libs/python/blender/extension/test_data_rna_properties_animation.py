@@ -8,8 +8,13 @@ from expression import Ok, Some
 import numpy
 import pytest
 
-from rasm.blender.data import Animation, Callbacks, choices, conditions, Descriptor, Driven, Handler, Job, Keys, Modifier, Present, sampled, Setting
-from rasm.blender.settings import Attachment
+from rasm.blender.data.lifecycle.registration import DepsgraphHandler
+from rasm.blender.data.rna import conditions
+from rasm.blender.data.rna.animation import Animation, Driven, Keys, Modifier, sampled
+from rasm.blender.data.rna.conditions import Job, Present, Setting
+from rasm.blender.data.rna.descriptors import Descriptor
+from rasm.blender.data.rna.properties import Callbacks, choices
+from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.plugin import Registered
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -18,7 +23,7 @@ from rasm.testing import refused, settled
 
 
 class _CallbackHost(bpy.types.PropertyGroup):
-    """Property group exercising `_hosted` update callbacks and dynamic enum string interning."""
+    """Property group exercising static positional-only update callbacks and dynamic enum string interning."""
 
     amount: Annotated[float, bpy.props.FloatProperty(default=1.0)]
     dynamic: Annotated[str, bpy.props.EnumProperty(items=(("INIT", "Init", "", "NONE", 0),))]
@@ -88,7 +93,7 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
         return Ok(None)
 
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    registered((Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=observed),))
+    registered((DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=observed),))
     scene.animation_data_create()
     depsgraph.update()
     assert scene.session_uid in updated

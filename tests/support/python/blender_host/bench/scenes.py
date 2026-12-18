@@ -64,13 +64,19 @@ def _subdivided_box_mesh(name: str, size: tuple[float, float, float], *, cuts: i
     with ExitStack() as cleanup:
         cleanup.callback(bm.free)
         bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Diagonal((*size, 1.0)))
-        if cuts > 0:
-            bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=cuts, use_grid_fill=True)
+        match cuts:
+            case count if count > 0:
+                bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=count, use_grid_fill=True)
+            case _:
+                pass
         bmesh.ops.triangulate(bm, faces=bm.faces[:])
         mesh = bpy.data.meshes.new(name)
         bm.to_mesh(mesh)
-    if material is not None:
-        mesh.materials.append(material)
+    match material:
+        case bpy.types.Material():
+            mesh.materials.append(material)
+        case None:
+            pass
     mesh.update()
     return mesh
 
@@ -125,11 +131,14 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     camera = _link_object(scene, "BenchCamera", camera_data, location=(0.0, -6.2, 2.2), rotation=(math.radians(82.0), 0.0, 0.0))
     scene.camera = camera
 
-    world = scene.world
-    if world is None:
-        world = scene.world = bpy.data.worlds.new("BenchWorld")
-    elif world.users > 1 or world.library is not None:
-        world = scene.world = world.copy()
+    match scene.world:
+        case None:
+            world = scene.world = bpy.data.worlds.new("BenchWorld")
+        case bpy.types.World(users=users, library=None) as world if users <= 1:
+            pass
+        case bpy.types.World() as existing:
+            world = scene.world = existing.copy()
+    assert world is not None
     world_tree = world.node_tree
     assert world_tree is not None
     world_tree.nodes.clear()
@@ -154,17 +163,22 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
 
 def build_instanced_field(scene: bpy.types.Scene, /, *, object_count: int, mesh_cuts: int, idprop_count: int = 0) -> tuple[bpy.types.Object, ...]:
     """Populates `scene` with `object_count` instanced meshes and optional nested IDProperties for depsgraph/undo stress."""
-    if object_count == 0:
-        return ()
-    side = max(1, math.isqrt(object_count))
-    shared_mesh = _subdivided_box_mesh("BenchInstanceMesh", (0.4, 0.4, 0.4), cuts=mesh_cuts)
-    objects = tuple(
-        _link_object(scene, f"BenchInst_{index:04d}", shared_mesh, location=((index % side) * 0.75, (index // side) * 0.75, (index % 5) * 0.3), rotation=(0.0, 0.0, (index % 12) * 0.25))
-        for index in range(object_count)
-    )
-    if idprop_count > 0:
-        objects[0]["bench_payload"] = {f"k{slot:05d}": slot * 1.25 for slot in range(idprop_count)}
-    return objects
+    match object_count:
+        case 0:
+            return ()
+        case count:
+            side = math.isqrt(count)
+            shared_mesh = _subdivided_box_mesh("BenchInstanceMesh", (0.4, 0.4, 0.4), cuts=mesh_cuts)
+            objects = tuple(
+                _link_object(scene, f"BenchInst_{index:04d}", shared_mesh, location=((index % side) * 0.75, (index // side) * 0.75, (index % 5) * 0.3), rotation=(0.0, 0.0, (index % 12) * 0.25))
+                for index in range(count)
+            )
+            match idprop_count:
+                case slots if slots > 0:
+                    objects[0]["bench_payload"] = {f"k{slot:05d}": slot * 1.25 for slot in range(slots)}
+                case _:
+                    pass
+            return objects
 
 
 def build_turntable_scene(scene: bpy.types.Scene, /, *, object_count: int, frame_count: int = 24) -> bpy.types.Object:
@@ -212,13 +226,40 @@ def _digest_buffers(buffers: Iterable[Buffer], /) -> str:
     return digest.hexdigest()
 
 
+def _id_reference(block: bpy.types.ID, /) -> tuple[str, tuple[str, ...]]:
+    library = block.library
+    return block.name, () if library is None else (library.filepath,)
+
+
 def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
-    """Hashes node structure, nested interface order, and links in each multi-input socket's effective order."""
+    """Hashes node routing, group bindings, and ordered connections and interface items."""
+
+    def node_row(node: bpy.types.Node, /) -> tuple[object, ...]:
+        shared = node.name, node.bl_idname, node.mute
+        match node:
+            case bpy.types.NodeGroupOutput():
+                return (*shared, node.is_active_output)
+            case bpy.types.ShaderNodeOutputLight() | bpy.types.ShaderNodeOutputMaterial() | bpy.types.ShaderNodeOutputWorld():
+                return (*shared, node.is_active_output, node.target)
+            case (
+                bpy.types.CompositorNodeGroup()
+                | bpy.types.CompositorNodeCustomGroup()
+                | bpy.types.GeometryNodeGroup()
+                | bpy.types.GeometryNodeCustomGroup()
+                | bpy.types.ShaderNodeGroup()
+                | bpy.types.ShaderNodeCustomGroup()
+                | bpy.types.TextureNodeGroup()
+                | bpy.types.NodeCustomGroup()
+            ):
+                bound = node.node_tree
+                return (*shared, _id_reference(bound) if bound is not None else None)
+            case _:
+                return shared
 
     def interface_row(item: bpy.types.NodeTreeInterfaceItem, /) -> tuple[object, ...]:
         match item:
             case bpy.types.NodeTreeInterfaceSocket():
-                return item.item_type, item.in_out, item.bl_socket_idname, item.identifier, item.name, item.is_panel_toggle
+                return item.item_type, item.in_out, item.bl_socket_idname, item.identifier, item.name, item.is_panel_toggle, item.structure_type
             case bpy.types.NodeTreeInterfacePanel():
                 return item.item_type, item.identifier, item.name, tuple(map(interface_row, item.interface_items))
             case _:
@@ -227,66 +268,64 @@ def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
     def endpoint(node: bpy.types.Node | None, socket: bpy.types.NodeSocket | None, /) -> tuple[tuple[str, ...], tuple[str, ...]]:
         return (() if node is None else (node.name,)), (() if socket is None else (socket.identifier,))
 
-    nodes = sorted((node.bl_idname, node.name, node.mute) for node in tree.nodes)
+    nodes = sorted(tree.nodes, key=lambda node: node.name)
     items = tree.interface.root_panel.interface_items
     links = sorted(
         (endpoint(link.to_node, target), -link.multi_input_sort_id if target is not None and target.is_multi_input else 0, endpoint(link.from_node, link.from_socket), link.is_muted)
         for link in tree.links
         for target in (link.to_socket,)
     )
-    rows = chain(((tree.bl_idname, len(nodes), len(items), len(links)),), nodes, map(interface_row, items), ((target, source, muted) for target, _, source, muted in links))
+    rows = chain(((tree.bl_idname, len(nodes), len(items), len(links)),), map(node_row, nodes), map(interface_row, items), ((target, source, muted) for target, _, source, muted in links))
     return _digest_buffers(map(msgspec.msgpack.encode, rows))
 
 
-def _id_reference(block: bpy.types.ID, /) -> tuple[str, tuple[str, ...]]:
-    library = block.library
-    return block.name, () if library is None else (library.filepath,)
-
-
 def _matrix_rows(matrix: Matrix, /) -> tuple[tuple[float, ...], ...]:
-    return tuple(map(tuple, matrix))
+    return tuple(row[:] for row in matrix[:])
 
 
 def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
-    """Hashes original mesh topology, datablock bindings, and authored transforms without evaluating the scene."""
-    objects = sorted(scene.objects, key=_id_reference)
-    meshes = {mesh: _id_reference(mesh) for mesh in dict.fromkeys(data for obj in objects if isinstance(data := obj.data, bpy.types.Mesh))}
+    """Hashes stored mesh topology and bindings, object placement, and global visibility at the current pose."""
+    objects = sorted(((_id_reference(obj), obj) for obj in scene.objects), key=lambda entry: entry[0])
+    unique_meshes = dict.fromkeys(data for _, obj in objects if isinstance(data := obj.data, bpy.types.Mesh))
+    meshes = {mesh: _id_reference(mesh) for mesh in unique_meshes}
+
+    def mesh_column[T](elements: bpy.types.bpy_prop_collection[T], member: str, length: int, dtype: type[numpy.float32] | type[numpy.int32], /) -> memoryview:
+        values = numpy.empty(length, dtype=dtype)
+        elements.foreach_get(member, values)
+        return memoryview(values.astype(values.dtype.newbyteorder("<"), copy=False))
 
     def mesh_buffers(mesh: bpy.types.Mesh, /) -> Iterator[Buffer]:
-        columns = (
-            (mesh.vertices, "co", 3, numpy.float32),
-            (mesh.edges, "vertices", 2, numpy.int32),
-            (mesh.loops, "vertex_index", 1, numpy.int32),
-            (mesh.loops, "edge_index", 1, numpy.int32),
-            (mesh.polygons, "loop_total", 1, numpy.int32),
-        )
-        lengths = tuple(len(elements) * width for elements, _, width, _ in columns)
-        yield msgspec.msgpack.encode((meshes[mesh], lengths))
-        for (elements, member, _, dtype), length in zip(columns, lengths, strict=True):
-            values = numpy.empty(length, dtype=dtype)
-            elements.foreach_get(member, values)
-            yield values.astype(values.dtype.newbyteorder("<"), copy=False)
+        vertices, edges, corners, faces = mesh.vertices, mesh.edges, mesh.loops, mesh.polygons
+        vertex_count, edge_count, corner_count, face_count = map(len, (vertices, edges, corners, faces))
+        yield msgspec.msgpack.encode((meshes[mesh], vertex_count, edge_count, corner_count, face_count))
+        yield mesh_column(vertices, "co", vertex_count * 3, numpy.float32)
+        yield mesh_column(edges, "vertices", edge_count * 2, numpy.int32)
+        yield mesh_column(corners, "vertex_index", corner_count, numpy.int32)
+        yield mesh_column(corners, "edge_index", corner_count, numpy.int32)
+        yield mesh_column(faces, "loop_start", face_count, numpy.int32)
 
     def parenting(obj: bpy.types.Object, /) -> tuple[object, ...] | None:
-        parent = obj.parent
-        if parent is None:
-            return None
-        mode = obj.parent_type
-        anchor: tuple[float | str, ...]
-        match mode:
-            case "BONE":
-                anchor = (obj.parent_bone, obj.parent_bone_head_tail_factor)
-            case "VERTEX":
-                anchor = (obj.parent_vertices[0],)
-            case "VERTEX_3":
-                anchor = tuple(obj.parent_vertices)
-            case _:
-                anchor = ()
-        return _id_reference(parent), mode, anchor, _matrix_rows(obj.matrix_parent_inverse)
+        match obj.parent:
+            case None:
+                return None
+            case parent:
+                mode = obj.parent_type
+                anchor: tuple[float | str, ...]
+                match mode:
+                    case "BONE":
+                        anchor = (obj.parent_bone, obj.parent_bone_head_tail_factor)
+                    case "VERTEX":
+                        anchor = (obj.parent_vertices[0],)
+                    case "VERTEX_3":
+                        anchor = tuple(obj.parent_vertices)
+                    case _:
+                        anchor = ()
+                return _id_reference(parent), mode, anchor, _matrix_rows(obj.matrix_parent_inverse)
 
-    def object_row(obj: bpy.types.Object, /) -> tuple[object, ...]:
+    def object_row(entry: tuple[tuple[str, tuple[str, ...]], bpy.types.Object], /) -> tuple[object, ...]:
+        reference, obj = entry
         mesh = obj.data
-        return _id_reference(obj), obj.type, meshes[mesh] if isinstance(mesh, bpy.types.Mesh) else None, _matrix_rows(obj.matrix_basis), parenting(obj)
+        return reference, obj.type, meshes[mesh] if isinstance(mesh, bpy.types.Mesh) else None, _matrix_rows(obj.matrix_basis), parenting(obj), obj.hide_viewport, obj.hide_render
 
     header = msgspec.msgpack.encode((len(meshes), len(objects)))
     mesh_rows = chain.from_iterable(map(mesh_buffers, sorted(meshes, key=lambda mesh: meshes[mesh])))
@@ -320,20 +359,20 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
     fmt.color_mode = "RGBA"
     sink.file_output_items.clear()
     sink.file_output_items.new("RGBA", "Image")
-    inputs = sink.inputs
-    assert inputs is not None
-    image = source.outputs["Image"]
+    source_image = source.outputs["Image"]
     match exposure:
         case 0.0:
-            pass
+            image = source_image
         case _:
             node = tree.nodes.new(bpy.types.CompositorNodeExposure.__name__)
             stops = node.inputs["Exposure"]
             assert isinstance(stops, bpy.types.NodeSocketFloat)
             stops.default_value = exposure
-            tree.links.new(image, node.inputs["Image"])
+            tree.links.new(source_image, node.inputs["Image"])
             image = node.outputs["Image"]
-    tree.links.new(image, inputs[0])
+    sink_inputs = sink.inputs
+    assert sink_inputs is not None
+    tree.links.new(image, sink_inputs[0])
     tree.links.new(image, end.inputs["Image"])
     entry = scene.compositor_effects.new(tree.name)
     entry.node_group = tree

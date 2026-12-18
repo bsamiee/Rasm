@@ -1,6 +1,7 @@
 using System.Text;
 using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
@@ -53,15 +54,22 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uin
 public sealed class DocumentMark(
     IO<DocumentChanges> read, HostEvent<DocumentChanges> changed, IO<DocumentStamp> stamp, HostEvent<DocumentStamp> stamped,
     Func<DocumentStamp, IO<Unit>> rebase, IO<Unit> rescan, IO<Unit> reset, IO<Unit> release) : IDisposable {
+    private int _disposed;
+
     public IO<DocumentChanges> Read { get; } = read;
     public HostEvent<DocumentChanges> Changed { get; } = changed;
     public IO<DocumentStamp> Stamp { get; } = stamp;
     public HostEvent<DocumentStamp> Stamped { get; } = stamped;
     public IO<Unit> Rescan { get; } = rescan;
     public IO<Unit> Reset { get; } = reset;
+    public IO<Unit> Release => IO.lift(() => Interlocked.Exchange(ref _disposed, 1) is 0).Bind(first => when(first, release).As()).Uninterrupted;
     public IO<Unit> Rebase(DocumentStamp baseline) => rebase(baseline);
 
-    public void Dispose() => ignore(Session.Joined(release).IfFail(static error => Session.Failed(error, nameof(Dispose))));
+    public void Dispose() {
+        if (Interlocked.Exchange(ref _disposed, 1) is not 0) return;
+        if (RhinoApp.IsOnMainThread) ignore(Session.Joined(release).IfFail(static error => Session.Failed(error, nameof(Dispose))));
+        else ignore(Session.StartAsync(release, nameof(Dispose)));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -70,21 +78,37 @@ public static unsafe partial class DocumentEvents {
 
     private static readonly SerializationOptions s_attributesArchive = new();
 
-    private sealed record Refresh(HashSet<Guid> Objects, bool Rescan, bool Scene) {
-        public static Refresh Empty { get; } = new([], Rescan: false, Scene: false);
-        public static Refresh Full { get; } = new([], Rescan: true, Scene: true);
-        public static Refresh SceneOnly { get; } = new([], Rescan: false, Scene: true);
+    private const ulong NativeTouchKinds =
+        (1UL << (int)rhino_event_kind.update_object_mesh)
+        | (1UL << (int)rhino_event_kind.user_data_transformed)
+        | (1UL << (int)rhino_event_kind.decal_changed)
+        | (1UL << (int)rhino_event_kind.object_texture_mapping_changed)
+        | (1UL << (int)rhino_event_kind.custom_render_meshes_changed)
+        | (1UL << (int)rhino_event_kind.rendering_settings_changed);
 
-        public Refresh Include(Refresh next) => Rescan || next.Rescan ? Full : new(Objects.Union(next.Objects), Rescan: false, Scene: Scene || next.Scene);
+    private static readonly FrozenSet<rhino_rendering_info> s_sceneSettings = [
+        rhino_rendering_info.dithering,
+        rhino_rendering_info.custom_reflective_environment,
+        rhino_rendering_info.rhino_settings,
+        rhino_rendering_info.background_environment,
+        rhino_rendering_info.custom_skylight_environment,
+        rhino_rendering_info.gamma_linear_workflow,
+        rhino_rendering_info.safe_frame,
+        rhino_rendering_info.sun,
+        rhino_rendering_info.skylight,
+        rhino_rendering_info.ground_plane,
+    ];
+
+    private sealed record Refresh(HashSet<Guid> Objects, bool Rescan, bool Scene, bool BoundsChanged) {
+        public static Refresh Empty { get; } = new([], Rescan: false, Scene: false, BoundsChanged: false);
+        public static Refresh Full { get; } = new([], Rescan: true, Scene: true, BoundsChanged: true);
+        public static Refresh SceneOnly { get; } = new([], Rescan: false, Scene: true, BoundsChanged: false);
+
+        public Refresh Include(Refresh next)
+            => Rescan || next.Rescan
+                ? Full
+                : new(Objects.Union(next.Objects), Rescan: false, Scene: Scene || next.Scene, BoundsChanged: BoundsChanged || next.BoundsChanged);
     }
-
-    private static readonly Lazy<WatchedEvent<RhinoDoc>> s_sceneSettingsChanged = new(static () => new EventFamily<RhinoDoc>(
-        nameof(RenderSettingsChanged), static doc => Some(doc.RuntimeSerialNumber),
-        RenderSettingsChanged<RhinoDoc, RhinoDoc>(static (doc, _) => doc,
-            rhino_rendering_info.dithering, rhino_rendering_info.custom_reflective_environment, rhino_rendering_info.rhino_settings,
-            rhino_rendering_info.background_environment, rhino_rendering_info.custom_skylight_environment, rhino_rendering_info.gamma_linear_workflow,
-            rhino_rendering_info.safe_frame, rhino_rendering_info.sun, rhino_rendering_info.skylight, rhino_rendering_info.ground_plane))
-        .Of<RhinoDoc>());
 
     public static IO<DocumentStamp> Stamp(RhinoDoc doc)
         => IO.lift(() => Fault.Unless(Reading(doc), RhinoReason.Missing, doc.RuntimeSerialNumber).Map(_ => Captured(doc))).OnMainThread;
@@ -132,15 +156,12 @@ public static unsafe partial class DocumentEvents {
     private static HostEvent<Refresh> Touches(RhinoDoc doc) {
         HostEvent<RhinoObjectEventArgs> lifecycle = ObjectAdded.WithHeadless().In(doc) + ObjectUndeleted.WithHeadless().In(doc)
             + ObjectDeleted.WithHeadless().In(doc) + ObjectPurged.WithHeadless().In(doc);
-        HostEvent<Refresh> local = lifecycle.Choose(static args => Touched(args.TheObject, args.ObjectId))
-            + ObjectReplacing.WithHeadless().In(doc).Choose(static args => Touched(args.OldRhinoObject, args.ObjectId).Bind(prior => Touched(args.NewRhinoObject, args.ObjectId).Map(prior.Include)))
-            + ObjectsTransformed.In(doc).Choose(static args => Some(Refresh.Empty with { Objects = toHashSet(args.ObjectIds + args.GripOwnerIds) }))
-            + AttributesChanged.In(doc).Choose(static args => Touched(args.RhinoObject, args.RhinoObject.Id));
-        HostEvent<Refresh> native = ObjectMeshed.WithHeadless().In(doc).Choose(static args => Touched(args.Owner, args.Owner.Id))
-            + UserDataTransformed.WithHeadless().In(doc).Choose(static args => Touched(args.Owner, args.Owner.Id))
-            + DecalsChanged.WithHeadless().In(doc).Choose(static args => Touched(args.Owner, args.Owner.Id))
-            + ObjectMappingChanged.WithHeadless().In(doc).Choose(static args => Some(args.Owner.Bind(static owner => Touched(owner, owner.Id)).IfNone(Refresh.Full)))
-            + RenderMeshesChanged.WithHeadless().In(doc).Choose(static args => Some(args.Owner.Bind(static owner => Touched(owner, owner.Id)).IfNone(Refresh.Full)));
+        HostEvent<Refresh> local = lifecycle.Choose(static args => Touched(args.TheObject, args.ObjectId, boundsChanged: true))
+            + ObjectReplacing.WithHeadless().In(doc).Choose(static args =>
+                Touched(args.OldRhinoObject, args.ObjectId, boundsChanged: true)
+                    .Bind(prior => Touched(args.NewRhinoObject, args.ObjectId, boundsChanged: true).Map(prior.Include)))
+            + ObjectsTransformed.In(doc).Choose(static args => Some(Refresh.Empty with { Objects = toHashSet(args.ObjectIds + args.GripOwnerIds), BoundsChanged = true }))
+            + AttributesChanged.In(doc).Choose(static args => Touched(args.RhinoObject, args.RhinoObject.Id, VisibilityChanged(args.OldAttributes, args.NewAttributes)));
         HostEvent<Refresh> content = ContentsChanged.In(doc).Choose(static args => Some(args.Kind is RenderContentKind.Environment ? Refresh.SceneOnly : Refresh.Full))
             + HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h)
                 .Choose(args => Conversions.Present(
@@ -154,17 +175,42 @@ public static unsafe partial class DocumentEvents {
             + LinetypesChanged.In(doc).Signal() + HatchPatternsChanged.In(doc).Signal() + DimensionStylesChanged.In(doc).Signal()
             + SectionStylesChanged.In(doc).Signal();
         HostEvent<Unit> globals = LightsChanged.In(doc).Signal() + PropertiesChanged.In(doc).Signal()
-            + s_sceneSettingsChanged.Value.WithHeadless().In(doc).Signal()
             + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.CurrentEnvironmentChanged += h, static h => RenderContent.CurrentEnvironmentChanged -= h)
                 .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, unit));
-        HostEvent<Refresh> available = new(native.Label, deliver => unitIO.Bind(_ => Native.Available ? native.Subscribe(deliver) : unitIO));
-        return local + available + content + connected.Choose(static _ => Some(Refresh.Full)) + globals.Choose(static _ => Some(Refresh.SceneOnly));
+        return local + NativeTouches(doc) + content + connected.Choose(static _ => Some(Refresh.Full)) + globals.Choose(static _ => Some(Refresh.SceneOnly));
     }
 
-    private static Option<Refresh> Touched(RhinoObject? item, Guid id) => item switch {
+    private static bool VisibilityChanged(ObjectAttributes? prior, ObjectAttributes? current)
+        => prior is null || current is null || prior.Visible != current.Visible || prior.LayerIndex != current.LayerIndex || prior.Mode != current.Mode;
+
+    private static HostEvent<Refresh> NativeTouches(RhinoDoc doc) {
+        uint serial = doc.RuntimeSerialNumber;
+        return new(nameof(NativeTouches), deliver => unitIO.Bind(_ => Native.Available
+            ? EventWatches.Register(
+                nameof(NativeTouches),
+                new rhino_watch { kinds = NativeTouchKinds, headless = (rhino_headless_flags)HeadlessSources.All, answers = false },
+                raised => {
+                    if (raised->document != serial) return rhino_status.done;
+                    Option<Refresh> next = raised->kind switch {
+                        rhino_event_kind.update_object_mesh or rhino_event_kind.user_data_transformed or rhino_event_kind.decal_changed
+                            => RaisedEvent.Found(raised->serial).Bind(static owner => Touched(owner, owner.Id, boundsChanged: false)),
+                        rhino_event_kind.object_texture_mapping_changed or rhino_event_kind.custom_render_meshes_changed
+                            => Some(RaisedEvent.Found(raised->serial).Bind(static owner => Touched(owner, owner.Id, boundsChanged: false)).IfNone(Refresh.Full)),
+                        rhino_event_kind.rendering_settings_changed when s_sceneSettings.Contains((rhino_rendering_info)raised->value)
+                            => Some(Refresh.SceneOnly),
+                        _ => None,
+                    };
+                    return next.Iter(deliver).Return(rhino_status.done);
+                })
+            : Monoid.combine(s_renderPropertyEvents.Filter(static row => s_sceneSettings.Contains(row.Setting))
+                    .Map(row => row.Changed.Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber == serial, Refresh.SceneOnly))))
+                .Subscribe(deliver)));
+    }
+
+    private static Option<Refresh> Touched(RhinoObject? item, Guid id, bool boundsChanged) => item switch {
         LightObject => Refresh.SceneOnly,
         { IsInstanceDefinitionGeometry: true } => Refresh.Full,
-        _ => Conversions.Present(id).Map(key => new Refresh(HashSet(key), Rescan: false, Scene: item is ClippingPlaneObject)),
+        _ => Conversions.Present(id).Map(key => new Refresh(HashSet(key), Rescan: false, Scene: item is ClippingPlaneObject, BoundsChanged: boundsChanged)),
     };
 
     private static DocumentStamp Captured(RhinoDoc doc) {
@@ -183,9 +229,10 @@ public static unsafe partial class DocumentEvents {
             };
         });
         if (batch.Scene) return WithScene(placed, Scene(doc));
+        if (!batch.BoundsChanged || batch.Objects.IsEmpty) return placed;
         using RenderSettings settings = doc.RenderSettings;
         using GroundPlane ground = settings.GroundPlane;
-        return ground.Enabled && ground.AutoAltitude && !batch.Objects.IsEmpty
+        return ground.Enabled && ground.AutoAltitude
             ? WithScene(placed, placed.Scene.AddOrUpdate(SceneInvalidation.Ground, Ground(doc, ground)))
             : placed;
     }
@@ -206,31 +253,46 @@ public static unsafe partial class DocumentEvents {
 
     private static Func<RhinoObject, (uint Crc, BoundingBox Bounds)> Fingerprints(RhinoDoc doc) {
         System.Collections.Generic.Dictionary<Guid, (uint Crc, BoundingBox Bounds)> definitions = [];
+        System.Collections.Generic.HashSet<Guid> ancestors = [];
         Func<RhinoObject, ObjectAttributes, uint, uint> attributes = AttributeReader(doc);
-        return item => Placed(item, []);
+        return Placed;
 
-        (uint Crc, BoundingBox Bounds) Placed(RhinoObject item, HashSet<Guid> ancestors) {
+        (uint Crc, BoundingBox Bounds) Placed(RhinoObject item) {
             GeometryBase geometry = item.Geometry;
             ObjectAttributes style = item.Attributes;
             uint crc = RhinoMath.CRC32(attributes(item, style, geometry.DataCRC(0u)), style.DrawColor(doc).ToArgb());
             uint appearance = MaterialCrc(item, MaterialCrc(item, crc, front: true), front: false);
-            if (item is not InstanceObject { InstanceDefinition: { } definition } instance || ancestors.Contains(definition.Id))
+            if (item is not InstanceObject { InstanceDefinition: { } definition } instance)
                 return (appearance, geometry.GetBoundingBox(accurate: false));
 
-            (uint nestedCrc, BoundingBox placed) = definitions.TryGetValue(definition.Id, out (uint Crc, BoundingBox Bounds) known)
-                ? known
-                : ReadDefinition(definition, ancestors.Add(definition.Id));
+            if (!definitions.TryGetValue(definition.Id, out (uint Crc, BoundingBox Bounds) nested)) {
+                if (!ancestors.Add(definition.Id))
+                    return (appearance, geometry.GetBoundingBox(accurate: false));
+                nested = ReadDefinition(definition);
+            }
+
+            BoundingBox placed = nested.Bounds;
             placed.Transform(instance.InstanceXform);
-            return (RhinoMath.CRC32(appearance, unchecked((int)nestedCrc)), placed);
+            return (RhinoMath.CRC32(appearance, unchecked((int)nested.Crc)), placed);
         }
 
-        (uint Crc, BoundingBox Bounds) ReadDefinition(InstanceDefinition definition, HashSet<Guid> ancestors) {
-            (uint Crc, BoundingBox Bounds) found = definition.GetObjects().OrderBy(static child => child.Id)
-                .Select(child => Placed(child, ancestors))
-                .Aggregate((Crc: 0u, Bounds: BoundingBox.Empty), static (held, child) =>
-                    (RhinoMath.CRC32(held.Crc, unchecked((int)child.Crc)), BoundingBox.Union(held.Bounds, child.Bounds)));
-            definitions.Add(definition.Id, found);
-            return found;
+        (uint Crc, BoundingBox Bounds) ReadDefinition(InstanceDefinition definition) {
+            try {
+                RhinoObject[] children = definition.GetObjects();
+                Array.Sort(children, static (left, right) => left.Id.CompareTo(right.Id));
+                uint crc = 0u;
+                BoundingBox bounds = BoundingBox.Empty;
+                foreach (RhinoObject child in children) {
+                    (uint childCrc, BoundingBox childBounds) = Placed(child);
+                    crc = RhinoMath.CRC32(crc, unchecked((int)childCrc));
+                    bounds = BoundingBox.Union(bounds, childBounds);
+                }
+                (uint Crc, BoundingBox Bounds) found = (crc, bounds);
+                definitions.Add(definition.Id, found);
+                return found;
+            } finally {
+                ignore(ancestors.Remove(definition.Id));
+            }
         }
     }
 
@@ -266,7 +328,8 @@ public static unsafe partial class DocumentEvents {
             .Integer(settings.AmbientLight.ToArgb()).Integer(Convert.ToInt32(settings.UseHiddenLights))
             .Rows(toSeq(Conversions.Rows(doc.Lights).Filter(static item => !item.IsDeleted).OrderBy(static item => item.Id)),
                 (held, item) => held.Id(item.Id).Integer(Convert.ToInt32(item.Visible))
-                    .Integer(item.Attributes.DrawColor(doc).ToArgb()).Integer(attributes(item, item.Attributes, item.LightGeometry.DataCRC(0u))))));
+                    .Integer(item.Attributes.DrawColor(doc).ToArgb()).Integer(attributes(item, item.Attributes, 0u))
+                    .Integer(Lights.AppearanceKey(item.LightGeometry)))));
         uint environment = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Environment), hash => hash
             .Integer((int)settings.BackgroundStyle).Integer(settings.BackgroundColorTop.ToArgb()).Integer(settings.BackgroundColorBottom.ToArgb())
             .Integer(Convert.ToInt32(settings.TransparentBackground)).Integer(Convert.ToInt32(settings.ScaleBackgroundToFit))

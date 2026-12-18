@@ -412,25 +412,25 @@ auto validate(const Rows& rows) -> std::expected<void, Refusal> {
     return each(rows.*Column);
 }
 
-auto check_bitmap(const decltype(viewport::Displays::drawings)& drawings, rhino_handle image) -> std::expected<void, values::Rhino_error> {
-    return image == rhino_handle{} ? std::expected<void, values::Rhino_error>{} : drawings.find(image).and_then([](const auto& drawing) {
-        return values::require(
-            drawing.get().visit(values::Overloaded{[](const viewport::Bitmap&) static { return true; }, [](const viewport::Path&) static { return false; }}), values::Rhino_error::mismatched);
-    });
-}
-
-auto check_image(const decltype(viewport::Displays::drawings)& drawings, const rhino_style& style) -> std::expected<void, values::Rhino_error> { return check_bitmap(drawings, style.shadow.image); }
-
-auto check_image(const decltype(viewport::Displays::drawings)& drawings, const Primitive& primitive) -> std::expected<void, values::Rhino_error> {
-    const auto image = as<rhino_image>(primitive);
-    return image ? drawings.find(image->image).transform([](const auto&) {}) : check_bitmap(drawings, as<rhino_inset>(primitive).transform(&rhino_inset::image).value_or(rhino_handle{}));
-}
-
 auto check_images(const decltype(viewport::Displays::drawings)& drawings, Rows rows) -> std::expected<Rows, Refusal> {
-    const auto found = [&drawings](rhino_display_pool pool, const auto& held) {
-        return values::each(indices_of(held), [&drawings, &held, pool](std::uint32_t row) { return check_image(drawings, held[row]).transform_error(refused_in(pool, row)); });
+    const auto retain = [&](rhino_handle image, bool bitmap) -> std::expected<void, values::Rhino_error> {
+        const auto check = [bitmap](const viewport::Drawing& drawing) { return values::require(!bitmap || std::holds_alternative<viewport::Bitmap>(drawing), values::Rhino_error::mismatched); };
+        const auto owned = rows.drawing(image);
+        return image == rhino_handle{} ? std::expected<void, values::Rhino_error>{}
+             : owned ? check(*owned)
+             : drawings.find(image).and_then([&](const std::shared_ptr<viewport::Drawing>& drawing) {
+                   return check(*drawing).transform([&] { rows.drawings.try_emplace(Rows::drawing_key(image), drawing); });
+               });
     };
-    return found(rhino_display_pool_styles, rows.styles).and_then([&] { return found(rhino_display_pool_primitives, rows.primitives); }).transform([&rows] { return std::move(rows); });
+    const auto style = [&](std::uint32_t row) { return retain(rows.styles[row].shadow.image, true).transform_error(refused_in(rhino_display_pool_styles, row)); };
+    const auto primitive = [&](std::uint32_t row) {
+        const Primitive& drawn = rows.primitives[row];
+        const auto image = as<rhino_image>(drawn);
+        return (image ? values::require(image->image != rhino_handle{}, values::Rhino_error::missing).and_then([&] { return retain(image->image, false); })
+                      : retain(as<rhino_inset>(drawn).transform(&rhino_inset::image).value_or(rhino_handle{}), true))
+            .transform_error(refused_in(rhino_display_pool_primitives, row));
+    };
+    return values::each(indices_of(rows.styles), style).and_then([&] { return values::each(indices_of(rows.primitives), primitive); }).transform([&rows] { return std::move(rows); });
 }
 
 // --- [POOLS]

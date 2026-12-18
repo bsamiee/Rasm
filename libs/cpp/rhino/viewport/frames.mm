@@ -53,7 +53,7 @@ auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplay
     const auto dimensions = values::require(size.cx > 0 && size.cy > 0 && (!wires || request.scale > 0)
             && static_cast<std::uint64_t>(size.cx) * static_cast<std::uint64_t>(size.cy) <= std::numeric_limits<DWORD>::max() / sizeof(std::uint32_t),
         values::Rhino_error::out_of_range);
-    return dimensions.and_then([&]() -> std::expected<void, values::Rhino_error> {
+    return dimensions.and_then([&] -> std::expected<void, values::Rhino_error> {
         switch (request.kind) {
         case rhino_frame_image_kind_wires_alpha:
             return values::require(pipeline.GetWiresAlphaMask(drawn, size.cx, size.cy, attributes, request.scale,
@@ -155,23 +155,28 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
             return {};
         });
     };
-    const auto rendered = [&]() -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
-        if (image.kind == rhino_frame_image_kind_depth) {
+    const auto rendered = [&](rhino_frame_image_kind kind) -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
+        switch (kind) {
+        case rhino_frame_image_kind_depth:
             return values::require(pipeline.CopyDepthBufferTo(drawn, true, image.inverts_depth), values::Rhino_error::declined).transform([&] { return std::ref(drawn); });
-        }
-        if (image.kind == rhino_frame_image_kind_selection) {
+        case rhino_frame_image_kind_selection:
             return values::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
                 .and_then([&pipeline] { return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined); });
+        case rhino_frame_image_kind_wires_alpha:
+        case rhino_frame_image_kind_objects_alpha:
+        case rhino_frame_image_kind_wires:
+        case rhino_frame_image_kind_specular:
+            return (image.mode == nullptr ? values::present(pipeline.DisplayAttrs(), values::Rhino_error::declined) : mode_attributes(*image.mode))
+                .and_then([&](const CDisplayPipelineAttributes& attributes) {
+                    const rhino_frame_mask mask{
+                        .kind = kind, .scale = image.scale, .mask = image.mask, .background = image.background, .ignores_transparency = image.ignores_transparency, .reserved = {}
+                    };
+                    return draw_mask(pipeline, drawn, attributes, {image.width, image.height}, mask);
+                }).transform([&] { return std::ref(drawn); });
         }
-        return (image.mode == nullptr ? values::present(pipeline.DisplayAttrs(), values::Rhino_error::declined) : mode_attributes(*image.mode))
-            .and_then([&](const CDisplayPipelineAttributes& attributes) {
-                const rhino_frame_mask mask{
-                    .kind = image.kind, .scale = image.scale, .mask = image.mask, .background = image.background, .ignores_transparency = image.ignores_transparency, .reserved = {}
-                };
-                return draw_mask(pipeline, drawn, attributes, {image.width, image.height}, mask);
-            }).transform([&] { return std::ref(drawn); });
+        return std::unexpected{values::Rhino_error::unsupported};
     };
-    return values::enumerator_of(image.kind).and_then([&](rhino_frame_image_kind) { return rendered(); }).and_then(deliver);
+    return values::enumerator_of(image.kind).and_then(rendered).and_then(deliver);
 }
 
 // --- [SCOPES]

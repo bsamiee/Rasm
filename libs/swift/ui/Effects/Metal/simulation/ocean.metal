@@ -83,9 +83,10 @@ template <uint Size>
         const uint2 pixel(column, element.y);
         const float2 wave = ocean_wave(pixel, Size, size);
         const float k = metal::fast::length(wave);
-        const float4 pair(initial.read(pixel, cascade).xy, initial.read((Size - pixel) % Size, cascade).xy * float2(1.0F, -1.0F));
+        const float2 a = initial.read(pixel, cascade).xy;
+        const float2 b = initial.read((Size - pixel) % Size, cascade).xy * float2(1.0F, -1.0F);
         const float2 phase = bearing(ocean_dispersion(k, motion.x) * motion.y);
-        const float2 h = fft_turned(phase, pair).xy + fft_turned(phase * float2(1.0F, -1.0F), pair).zw;
+        const float2 h = phase.x * (a + b) + phase.y * float2(b.y - a.y, a.x - b.x);
         const float2 h_i = float2(-h.y, h.x);
         const float2 chop = wave * (motion.z / metal::max(k, 1e-6F));
         return element.z % 2U == 0U ? float4(h * (1.0F - chop.x), chop.y * h_i - wave.x * h) : float4(h_i * (wave.y - motion.z * k), 0.0F, 0.0F);
@@ -186,7 +187,7 @@ template <bool Sky>
         return metal::mix(liquid, words[5].rgb * (0.5F + 0.5F * metal::saturate(metal::dot(normal, sun))), foam);
     };
     const float fade = metal::smoothstep(0.0F, 0.025F, -ray.y);
-    const float3 color = ray.y < 0.0F ? metal::mix(environment(ray), surface(), fade) : environment(ray);
+    const float3 color = ray.y >= 0.0F ? environment(ray) : fade >= 1.0F ? surface() : metal::mix(environment(ray), surface(), fade);
     output.write(float4(color, 1.0F), pixel);
 }
 

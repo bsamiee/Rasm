@@ -49,7 +49,7 @@ auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board, std:
 
 auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
 
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, viewport::Displays& drawings, const Selection& selection, Clock::time_point now) -> void;
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 
 auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed = false) -> Run;
 
@@ -69,10 +69,10 @@ auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint;
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor;
 
-auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::optional<viewport::Displays&> drawings) -> void;
+auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::optional<const Rows&> rows) -> void;
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::Displays&> drawings) -> void;
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<const Rows&> rows) -> void;
 
-auto blit(viewport::Displays& state, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
+auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 
 }

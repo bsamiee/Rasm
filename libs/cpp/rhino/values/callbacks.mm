@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"
 
 namespace rhino::values {
@@ -42,13 +43,14 @@ struct Protected_region::Queue {
 
     auto enqueue(std::shared_ptr<Retire_node> object) noexcept -> void {
         gate.run([&] noexcept {
+            constexpr auto keep = [] static noexcept {};
             const auto append = [&] noexcept {
                 auto& link = tail ? tail->next_ : head;
                 link = std::move(object);
                 tail = std::optional<Retire_node&>{*link};
                 waiting.fetch_add(1U, std::memory_order::seq_cst);
             };
-            object->next_ != nullptr || (tail && object.get() == &*tail) ? object.reset() : append();
+            object->next_ != nullptr || (tail && object.get() == &*tail) ? keep() : append();
         });
     }
 
@@ -93,12 +95,16 @@ auto Protected_region::signal() noexcept -> void {
 }
 
 auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void {
-    const auto defer = [&] noexcept {
-        const Protected_region region;
-        pending.enqueue(std::move(object));
+    constexpr auto quiet = [] static noexcept {};
+    const auto retire = [&] noexcept {
+        const auto defer = [&] noexcept {
+            const Protected_region region;
+            pending.enqueue(std::move(object));
+        };
+        const auto drop = [&] noexcept { contain([&object] { object.reset(); }); };
+        active.load(std::memory_order::seq_cst) != 0U || pthread_main_np() == 0 ? defer() : drop();
     };
-    const auto drop = [&] noexcept { contain([&object] { object.reset(); }); };
-    object != nullptr && (active.load(std::memory_order::seq_cst) != 0U || pthread_main_np() == 0) ? defer() : drop();
+    object == nullptr ? quiet() : retire();
 }
 
 auto Protected_region::drain() noexcept -> void {

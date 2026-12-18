@@ -148,6 +148,7 @@ struct Rows {
     std::vector<std::uint32_t> inset_geometry;
     std::vector<Font> fonts;
     std::vector<Geometry> geometries;
+    std::flat_map<std::array<std::uint32_t, 3U>, std::shared_ptr<viewport::Drawing>> drawings{};
     ankerl::unordered_dense::map<std::uint64_t, ON_wString> strings;
     std::vector<std::uint32_t> owners;
     std::vector<Program> programs{};
@@ -171,6 +172,13 @@ struct Rows {
     std::uint32_t alternate{};
     bool referencing{};
     bool tracks_pointer{};
+
+    static constexpr auto drawing_key(rhino_handle handle) noexcept { return std::array{handle.pool, handle.generation, handle.index}; }
+
+    auto drawing(rhino_handle handle) const noexcept -> std::optional<viewport::Drawing&> {
+        const auto found = drawings.find(drawing_key(handle));
+        return found == drawings.end() ? std::nullopt : std::optional<viewport::Drawing&>{*found->second};
+    }
 };
 
 // --- [VALUES]

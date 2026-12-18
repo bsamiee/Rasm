@@ -62,6 +62,7 @@
         <PackageReference Include="HarfBuzzSharp" />
         <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
         <PackageReference Include="ICU4N" />
+        <PackageReference Include="Meziantou.Framework.Unicode" />
         <PackageReference Include="SkiaSharp.HarfBuzz" />
         <PackageReference Include="Topten.RichTextKit" />
         <PackageReference Include="UnicodeInformation" />

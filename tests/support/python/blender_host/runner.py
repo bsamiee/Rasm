@@ -1,14 +1,16 @@
 """Outer CLI launcher (`rasm-blender-pytest`): creates one isolated Blender profile, installs the archive once, and runs native pytest inside Blender."""
 
 import argparse
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import closing, contextmanager, ExitStack
 from enum import auto, StrEnum
 from functools import partial
 from itertools import chain, pairwise
 import os
 from pathlib import Path
 import re
+import select
+from selectors import DefaultSelector, EVENT_READ
 import shutil
 import signal
 import site
@@ -17,7 +19,6 @@ import sys
 import sysconfig
 from tempfile import mkdtemp, TemporaryDirectory
 from threading import current_thread, main_thread
-from time import monotonic, sleep
 from types import FrameType, MappingProxyType
 from typing import Annotated
 
@@ -191,36 +192,49 @@ def _stop_tree(failure: BaseException, process: psutil.Process, /) -> tuple[psut
         return stopped
     except psutil.Error as cleanup_failure:
         failure.add_note(f"Could not stop Blender process {process.pid}: {cleanup_failure}")
-        with suppress(psutil.Error):
-            process.resume()
+        catch(process.resume, exception=psutil.Error)()
         return stopped
     return (*stopped, process)
 
 
 def _stop_group(command: subprocess.Popen[bytes], /) -> None:
-    if command.returncode is None:
-        with suppress(ProcessLookupError):
-            os.killpg(command.pid, signal.SIGKILL)
+    if sys.platform != "win32" and command.returncode is None:
+        catch(os.killpg, exception=ProcessLookupError)(command.pid, signal.SIGKILL)
 
 
 def _wait_process(command: subprocess.Popen[bytes], timeout: int, /) -> int:
-    if os.name != "posix":
-        return command.wait(timeout=timeout)
-
-    deadline = monotonic() + timeout
-    while os.waitid(os.P_PID, command.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
-        remaining = deadline - monotonic()
-        if remaining <= 0:
+    match sys.platform:
+        case "linux":
+            with ExitStack() as waiting:
+                descriptor = os.pidfd_open(command.pid)
+                waiting.callback(os.close, descriptor)
+                selector = waiting.enter_context(DefaultSelector())
+                selector.register(descriptor, EVENT_READ)
+                ready = bool(selector.select(timeout))
+        case "darwin":
+            with closing(select.kqueue()) as queue:
+                exit_event = select.kevent(command.pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT)
+                try:
+                    ready = bool(queue.control([exit_event], 1, timeout))
+                except ProcessLookupError:
+                    ready = True  # The owned child exited before kqueue registered it. Reap only after signaling its group.
+        case _:
+            return command.wait(timeout=timeout)
+    match ready:
+        case False:
             raise subprocess.TimeoutExpired(command.args, timeout)
-        sleep(min(remaining, 0.05))
-    _stop_group(command)
-    return command.wait(timeout=_TERMINATION_TIMEOUT)
+        case True:
+            _stop_group(command)
+            return command.wait(timeout=_TERMINATION_TIMEOUT)
 
 
 def _echo_log(log: Path, /) -> None:
-    with suppress(BrokenPipeError), log.open(encoding="utf-8", errors="replace") as source:
-        shutil.copyfileobj(source, sys.stdout)
-        sys.stdout.flush()
+    try:
+        with log.open(encoding="utf-8", errors="replace") as source:
+            shutil.copyfileobj(source, sys.stdout)
+            sys.stdout.flush()
+    except BrokenPipeError:
+        return
 
 
 def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
@@ -264,11 +278,11 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
         raise ValueError(f"Blender profile {profile} overlaps its evidence directory {evidence}")
 
     try:
-        if evidence.is_symlink():
-            evidence.unlink()
-        else:
-            with suppress(FileNotFoundError):
-                shutil.rmtree(evidence)
+        match evidence.is_symlink():
+            case True:
+                evidence.unlink()
+            case False:
+                catch(shutil.rmtree, exception=FileNotFoundError)(evidence)
     except OSError as failure:
         return (f"Could not replace Blender profile evidence at {evidence}: {failure}",)
 
@@ -325,7 +339,7 @@ def _install_archive(source: Path, profile: Path, log: Path, environment: Mappin
         with log.open("rb") as output:
             output.seek(max(output.seek(0, os.SEEK_END) - _INSTALL_DIAGNOSTIC_LIMIT, 0))
             tail = output.read(_INSTALL_DIAGNOSTIC_LIMIT).decode("utf-8", errors="replace").rstrip()
-        detail = "\n".join(entry for entry in (failure if failure is not None and failure not in tail else None, tail) if entry)
+        detail = "\n".join(entry for entry in (failure if failure is not None and failure not in tail else None, tail) if entry is not None and entry != "")
         raise RuntimeError(f"Blender extension install failed (exit {status}): {log}\n{detail}")
     return copied
 
@@ -410,7 +424,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
 
 
 @contextmanager
-def _cli_sigterm() -> Iterator[None]:
+def _cli_sigterm() -> Generator[None]:
     def terminated(signum: int, _frame: FrameType | None) -> None:
         raise SystemExit(128 + signum)
 

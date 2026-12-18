@@ -93,7 +93,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
         (LightShape Shape, double Scale) emitted = light.Emitter switch {
             RigEmitter.PointLight => (new LightShape.PointLight(at, side / 2d), gain),
             RigEmitter.SpotLight spot => (new LightShape.SpotLight(at, target.Focus - at, spot.Angle, spot.HotSpot, side / 2d), gain),
-            RigEmitter.DirectionalLight => (new LightShape.DirectionalLight(at, target.Focus - at, light.Size), 1d),
+            RigEmitter.DirectionalLight => (new LightShape.DirectionalLight(at, target.Focus - at), 1d),
             RigEmitter.RectangularLight => (new LightShape.RectangularLight(at - (across + side * rise) / 2d, across, side * rise, target.Focus - at), gain),
             RigEmitter.LinearLight line => (new LightShape.LinearLight(at - across / 2d, across, Span(line.Width) * rise), gain),
             RigEmitter.AmbientLight => (new LightShape.AmbientLight(), 1d),

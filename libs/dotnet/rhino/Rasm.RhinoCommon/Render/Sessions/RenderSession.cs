@@ -28,6 +28,13 @@ public enum RenderStatus {
     Waiting = (int)rhino_render_session_status.waiting,
 }
 
+public enum SessionControl {
+    Pause,
+    Resume,
+    Stop,
+    Close,
+}
+
 public enum RenderSetting {
     Dithering = (int)rhino_rendering_info.dithering,
     CustomReflectiveEnvironment = (int)rhino_rendering_info.custom_reflective_environment,
@@ -184,6 +191,21 @@ public sealed unsafe record RenderSession {
 
     public IO<Unit> Close => Control(static id => HostNative.rhino_render_session_close(id));
 
+    public IO<Option<RenderSessionState>> Control(SessionControl control)
+        => from state in State
+           from applied in control switch {
+               SessionControl.Pause when state.Status is RenderStatus.Paused => unitIO,
+               SessionControl.Pause when state.Status.Live && state.CanPause => SetPaused(true),
+               SessionControl.Pause when state.Status.Live => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Id, state.Status))),
+               SessionControl.Resume when state.Status is RenderStatus.Paused => SetPaused(false),
+               SessionControl.Resume when state.Status.Live => unitIO,
+               SessionControl.Pause or SessionControl.Resume => IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, (Id, state.Status))),
+               SessionControl.Stop => when(state.Status.Live, Stop).As(),
+               SessionControl.Close => Close,
+           }
+           from next in control is SessionControl.Close ? IO.pure(Option<RenderSessionState>.None) : State.Map(static held => Some(held))
+           select next;
+
     // --- [READS]
 
     public static IO<Option<RenderSession>> Find(Guid session) => Read(new() { id = session });
@@ -210,4 +232,12 @@ public sealed unsafe record RenderSession {
     // --- [PLAYBACK]
 
     private IO<Unit> Control(Func<Guid, rhino_status> call) => IO.lift(() => Native.Value<byte>(Id, _ => call(Id)).Map(static _ => unit)).OnMainThread;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class RenderStatuses {
+    extension(RenderStatus status) {
+        public bool Live => status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused or RenderStatus.Waiting or RenderStatus.Quiescent;
+    }
 }

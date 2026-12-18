@@ -6,6 +6,7 @@ using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Mapping;
 using NodaTime;
+using Rasm.Traversals;
 
 namespace Rasm.Data.Records;
 
@@ -102,6 +103,18 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
                     SqlAccess.Write,
                     Some(isolation),
                     db => Now.Bind(at => work(Joined(IO.pure(at), db, new Scope.WriteTransaction(isolation)))))
+                .MapFail(Faulted)
+                .Map(IO.pure));
+
+    protected internal override Fin<IO<IO<TResult>>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work)
+        => ambient.Filter(static held => held.Scope is Scope.WriteTransaction)
+            .Bind(static held => Optional(held.Db.Transaction).Filter(static transaction => transaction.SupportsSavepoints))
+            .ToFin(Fault.Of(DataReason.Unsupported, (Engine: GetType(), Scope: AmbientScope)))
+            .Map(transaction => (from name in IO.lift(static () => nameof(Operation.Savepoint) + Guid.NewGuid().ToString("N"))
+                                 from _ in IO.liftAsync(env => transaction.SaveAsync(name, env.Token).ToUnit())
+                                 select name)
+                .Using(_ => work(this), (name, result) => when(result.IsFail, IO.liftAsync(() => transaction.RollbackAsync(name, CancellationToken.None).ToUnit()))
+                    .As().Bind(_ => IO.liftAsync(() => transaction.ReleaseAsync(name, CancellationToken.None).ToUnit())))
                 .MapFail(Faulted)
                 .Map(IO.pure));
 

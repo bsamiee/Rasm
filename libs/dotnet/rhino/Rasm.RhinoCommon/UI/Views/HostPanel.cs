@@ -63,9 +63,10 @@ public sealed record HostPanel(Guid Id) {
 
     public static IO<Option<T>> Single<T>(uint documentSerialNumber) where T : class => IO.lift(() => Optional(Panels.GetPanel<T>(documentSerialNumber))).OnMainThread;
 
-    public static IO<Option<T>> Application<T>() where T : class => IO.lift(static () => Optional(Panels.GetPanel<T>())).OnMainThread;
+    public static IO<Option<T>> Application<T>() where T : class => IO.lift(static () => Optional(Panels.GetPanel<T>(0u))).OnMainThread;
 
-    public IO<Option<object>> Instance() => IO.lift(() => Optional(Panels.GetPanel(Id))).OnMainThread;
+    public IO<Option<object>> Instance()
+        => IO.lift(() => Optional(Panels.GetPanel(Id, Kind == PanelType.System && !HostUtils.RunningOnOSX ? 0u : RhinoDoc.ActiveDoc?.RuntimeSerialNumber ?? 0u))).OnMainThread;
 
     public IO<Option<object>> Instance(RhinoDoc doc) => IO.lift(() => Optional(Panels.GetPanel(Id, doc))).OnMainThread;
 
@@ -89,7 +90,7 @@ public sealed record HostPanel(Guid Id) {
                         .Match<PanelScope>(Some: static open => new PanelScope.Document(open.RuntimeSerialNumber), None: static () => new PanelScope.Application()));
             Option<Guid> dockBar = Conversions.Rows(Panels.PanelDockBars(Id)).Filter(static bar => bar != Guid.Empty && Panels.DockBarIdInUse(bar)).Head;
             Option<object> live = scope switch {
-                PanelScope.Application => Optional(Panels.GetPanel(Id)),
+                PanelScope.Application => Optional(Panels.GetPanel(Id, 0u)),
                 PanelScope.Document { DocumentSerial: var serial } => Optional(Panels.GetPanel(Id, serial)),
             };
             Option<Eto.Forms.Window> window = live.Bind(static panel => panel is Eto.Forms.Control control ? Optional(control as Eto.Forms.Window ?? control.ParentWindow) : None)
@@ -190,7 +191,7 @@ public sealed record HostPanel(Guid Id) {
             RhinoReason.Unavailable, (Id, doc.RuntimeSerialNumber))) >> change).OnMainThread;
 
     public IO<Unit> Mark(IconResource icon)
-        => (from panel in Calls.Of(() => Panels.GetPanel(Id))
+        => (from panel in Calls.Of(() => Panels.GetPanel(Id, Kind == PanelType.System && !HostUtils.RunningOnOSX ? 0u : RhinoDoc.ActiveDoc?.RuntimeSerialNumber ?? 0u))
             from drawn in Icons.DrawingIcon(icon, IconSlot.PanelTab)
             from marked in IO.lift(() => Panels.ChangePanelIcon(panel.GetType(), drawn))
             select unit).OnMainThread;
@@ -204,12 +205,9 @@ public sealed record HostPanel(Guid Id) {
     public IO<Unit> Close() => IO.lift(() => Panels.ClosePanel(Id)).OnMainThread;
 
     public IO<Unit> Close(RhinoDoc doc)
-        => IO.lift(() => {
-            if (Kind == PanelType.System && !HostUtils.RunningOnOSX)
-                Panels.ClosePanel(Id);
-            else
-                Panels.ClosePanel(Id, doc);
-        }).OnMainThread;
+        => Kind == PanelType.System && !HostUtils.RunningOnOSX
+            ? Close()
+            : IO.lift(() => Panels.ClosePanel(Id, doc)).OnMainThread;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -79,7 +79,7 @@ public class ShownWidgetBenchmarks {
                 scene.Min.Y + (index / columns + 0.5d) * cell.Y,
                 scene.Max.Z);
             return new WidgetDefinition<ControlBay>(state => Handles.Along(
-                    state.Of(static bay => bay.Span).Within(0d, 10d), new Ray3d(origin, Vector3d.ZAxis))) { Clock = TimeProvider.System }
+                    state.Of(static bay => bay.Span).Within(0d, 10d), new Ray3d(origin, Vector3d.ZAxis)))
                 .Show(new WidgetSource<ControlBay>.State(StateSource.Held(new ControlBay(1d + index % 5)), host));
         });
     }

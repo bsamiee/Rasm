@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
@@ -39,8 +42,10 @@ internal readonly record struct Box2d(Interval X, Interval Y) {
     internal static Box2d Around(double radius) => new(new Interval(-radius, radius), new Interval(-radius, radius));
 
     internal static Box2d Spanning(Seq<Vector2d> corners)
-        => new(new Interval(corners.Min(static corner => corner.X), corners.Max(static corner => corner.X)),
-            new Interval(corners.Min(static corner => corner.Y), corners.Max(static corner => corner.Y)));
+        => corners.Fold(new Box2d(new Interval(double.PositiveInfinity, double.NegativeInfinity), new Interval(double.PositiveInfinity, double.NegativeInfinity)),
+            static (box, corner) => new(
+                new Interval(double.Min(box.X.T0, corner.X), double.Max(box.X.T1, corner.X)),
+                new Interval(double.Min(box.Y.T0, corner.Y), double.Max(box.Y.T1, corner.Y))));
 
     internal bool IsEmpty => !(X.T1 > X.T0 && Y.T1 > Y.T0);
 
@@ -48,11 +53,17 @@ internal readonly record struct Box2d(Interval X, Interval Y) {
 
     internal Box2d Scaled(double factor) => new(new Interval(X.T0 * factor, X.T1 * factor), new Interval(Y.T0 * factor, Y.T1 * factor));
 
+    internal Box2d Inflated(double margin) => new(new Interval(X.T0 - margin, X.T1 + margin), new Interval(Y.T0 - margin, Y.T1 + margin));
+
+    internal Vector2d Clamp(Vector2d site) => new(double.Clamp(site.X, X.T0, X.T1), double.Clamp(site.Y, Y.T0, Y.T1));
+
     internal Box2d Union(Box2d other)
         => IsEmpty ? other : other.IsEmpty ? this
             : new(new Interval(double.Min(X.T0, other.X.T0), double.Max(X.T1, other.X.T1)), new Interval(double.Min(Y.T0, other.Y.T0), double.Max(Y.T1, other.Y.T1)));
 
     internal double Support(Vector2d axis) => double.Max(X.T0 * axis.X, X.T1 * axis.X) + double.Max(Y.T0 * axis.Y, Y.T1 * axis.Y);
+
+    internal Interval Project(Vector2d axis) => new(-Support(-axis), Support(axis));
 
     internal double Depth(Vector2d at) => double.Min(double.Min(at.X - X.T0, X.T1 - at.X), double.Min(at.Y - Y.T0, Y.T1 - at.Y));
 
@@ -79,23 +90,46 @@ internal readonly record struct Box2d(Interval X, Interval Y) {
                 : new Interval((range.T1 - start) / direction, (range.T0 - start) / direction));
 }
 
-internal sealed record LensOutline(Seq<Vector2d> Corners) {
+internal sealed class LensOutline {
     private const double Subpixel = 0.25d;
 
-    internal Seq<(Vector2d From, Vector2d Along)> Edges { get; } = Corners.Zip(Corners.Tail + Corners.Take(1))
-        .Map(static edge => (From: edge.Item1, Along: edge.Item2 - edge.Item1)).Filter(static edge => edge.Along.SquareLength > 0d).Strict();
+    private static readonly ConditionalWeakTable<Curve, ICache<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>>> s_traced = [];
 
-    internal Box2d Bounds { get; } = Box2d.Spanning(Corners);
+    private readonly Seq<Vector2d> _corners;
+    private readonly Seq<(Vector2d From, Vector2d Along)> _edges;
 
-    internal static Option<LensOutline> Of(Seq<Vector2d> corners)
-        => corners.Count >= 3 && corners.ForAll(static corner => corner.IsValid && double.Abs(corner.X) <= 1d && double.Abs(corner.Y) <= 1d)
-            ? Some(new LensOutline(corners.Strict())).Filter(static outline => outline.Edges.Count >= 3 && outline.Signed(Vector2d.Zero) > 0d)
+    private LensOutline(Seq<Vector2d> corners, Seq<(Vector2d From, Vector2d Along)> edges, Box2d bounds)
+        => (_corners, _edges, Bounds) = (corners, edges, bounds);
+
+    internal Box2d Bounds { get; }
+
+    internal static Option<LensOutline> Of(Seq<Vector2d> corners) {
+        Seq<Vector2d> points = corners.Strict();
+        Seq<(Vector2d From, Vector2d Along)> edges = points.Zip(points.Tail + points.Take(1))
+            .Map(static edge => (From: edge.Item1, Along: edge.Item2 - edge.Item1)).Filter(static edge => edge.Along.SquareLength > 0d).Strict();
+        return points.Count >= 3 && edges.Count >= 3 && points.ForAll(static corner => corner.IsValid && double.Abs(corner.X) <= 1d && double.Abs(corner.Y) <= 1d)
+            ? Some(new LensOutline(points, edges, Box2d.Spanning(points))).Filter(static outline => outline.Signed(Vector2d.Zero) > 0d)
             : None;
+    }
 
     internal static Option<LensOutline> Of(Curve clip, double pixels)
-        => clip is { IsValid: true, IsClosed: true } && pixels is > 0d and < double.PositiveInfinity && clip.IsInPlane(Plane.WorldXY)
-            ? Traced(clip, Subpixel / (2d * pixels)).Bind(static polyline => Of(toSeq(polyline).Map(static at => new Vector2d(2d * at.X - 1d, 1d - 2d * at.Y))))
+        => clip is { Disposed: false, IsValid: true, IsClosed: true } && pixels is > 0d and < double.PositiveInfinity && clip.IsInPlane(Plane.WorldXY)
+            ? Cached(clip, pixels)
             : None;
+
+    private static Option<LensOutline> Cached(Curve clip, double pixels) {
+        ICache<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>> cache = s_traced.GetOrAdd(clip, static _ =>
+            new ConcurrentLruBuilder<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>>().WithCapacity(8).Build());
+        (uint, uint, double) key = (clip.DataCRC(0u), clip.DataCRC(1u), double.Round(pixels, 2));
+        return cache.TryGet(key, out Option<LensOutline> hit) ? hit : Stored();
+
+        Option<LensOutline> Stored() {
+            Option<LensOutline> outline = Traced(clip, Subpixel / (2d * pixels))
+                .Bind(static polyline => Of(toSeq(polyline).Map(static at => new Vector2d(2d * at.X - 1d, 1d - 2d * at.Y))));
+            cache.AddOrUpdate(key, outline);
+            return outline;
+        }
+    }
 
     private static Option<Polyline> Traced(Curve clip, double tolerance) {
         using PolylineCurve? sampled = clip.TryGetPolyline(out Polyline exact) ? null : clip.ToPolyline(tolerance, RhinoMath.DefaultAngleTolerance, 0d, 0d);
@@ -106,22 +140,42 @@ internal sealed record LensOutline(Seq<Vector2d> Corners) {
         };
     }
 
-    internal double Support(Vector2d axis) => Corners.Map(corner => corner * axis).Max(double.NegativeInfinity);
+    internal double Support(Vector2d axis) => _corners.Map(corner => corner * axis).Max(double.NegativeInfinity);
 
-    internal double Reach(Vector2d direction) => Edges.Choose(edge => Exit(edge, direction)).Min(double.PositiveInfinity) switch {
+    internal double Reach(Vector2d direction) => ReachFrom(Vector2d.Zero, direction);
+
+    internal double ReachFrom(Vector2d origin, Vector2d direction) => Exits(origin, direction).Min(double.PositiveInfinity) switch {
         var reach when double.IsFinite(reach) => reach,
         _ => 0d,
     };
 
+    internal double OuterReach(Vector2d direction) => Exits(Vector2d.Zero, direction).Max(0d);
+
     internal double Signed(Vector2d at) {
-        double distance = Edges.Map(edge => Distance(edge, at)).Min(double.PositiveInfinity);
-        return Edges.Count(edge => Straddles(edge, at)) % 2 is 1 ? distance : -distance;
+        double distance = _edges.Map(edge => Distance(edge, at)).Min(double.PositiveInfinity);
+        return _edges.Count(edge => Straddles(edge, at)) % 2 is 1 ? distance : -distance;
     }
 
-    private static Option<double> Exit((Vector2d From, Vector2d Along) edge, Vector2d direction) {
+    internal double Crossing(Vector2d from, Vector2d to) {
+        Vector2d along = to - from;
+        return Bounds.Crossing(from, along) > 0d ? Sampled() : 0d;
+
+        double Sampled() {
+            double nearest = along.SquareLength > 0d ? double.Clamp(-(from * along) / along.SquareLength, 0d, 1d) : 0d;
+            Seq<double> stops = toSeq((Seq(0d, nearest, 1d) + Exits(from, along).Filter(static at => at < 1d)).OrderBy(static at => at)).Strict();
+            return (stops + stops.Zip(stops.Tail).Map(static pair => double.Lerp(pair.Item1, pair.Item2, 0.5d)))
+                .Map(at => Signed(from + along * at))
+                .Max(0d);
+        }
+    }
+
+    private Seq<double> Exits(Vector2d origin, Vector2d direction) => _edges.Choose(edge => Exit(edge, origin, direction));
+
+    private static Option<double> Exit((Vector2d From, Vector2d Along) edge, Vector2d origin, Vector2d direction) {
+        Vector2d relative = edge.From - origin;
         double turn = Cross(direction, edge.Along);
-        double reach = Cross(edge.From, edge.Along) / turn;
-        double share = Cross(edge.From, direction) / turn;
+        double reach = Cross(relative, edge.Along) / turn;
+        double share = Cross(relative, direction) / turn;
         return Conversions.Present(turn is not 0d && reach > 0d && share is >= 0d and <= 1d, reach);
     }
 
@@ -148,25 +202,25 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
 
     internal double Reach(Vector2d direction) => Outline.Map(outline => Radius * outline.Reach(direction)).IfNone(Radius);
 
+    internal double OuterReach(Vector2d direction) => Outline.Map(outline => Radius * outline.OuterReach(direction)).IfNone(Radius);
+
     internal double Depth(Vector2d at)
         => double.Max(Outline.Map(outline => Radius * outline.Signed(at / Radius)).IfNone(Radius - at.Length),
             Caption.IsEmpty ? double.NegativeInfinity : Caption.Depth(at));
 
     internal double Crossing(Vector2d from, Vector2d to) {
         Vector2d along = to - from;
-        Vector2d nearest = from + along * (along.SquareLength > 0d ? double.Clamp(-(from * along) / along.SquareLength, 0d, 1d) : 0d);
+        double nearest = along.SquareLength > 0d ? double.Clamp(-(from * along) / along.SquareLength, 0d, 1d) : 0d;
         double body = Outline.Match(
-            Some: outline => Body.Crossing(from, along) > 0d
-                ? Radius * double.Max(outline.Signed(nearest / Radius), double.Max(outline.Signed(from / Radius), outline.Signed(to / Radius)))
-                : 0d,
-            None: () => Radius - nearest.Length);
+            Some: outline => Radius * outline.Crossing(from / Radius, to / Radius),
+            None: () => double.Max(0d, Radius - (from + along * nearest).Length));
         return double.Max(body, Caption.IsEmpty ? 0d : Caption.Crossing(from, along));
     }
 }
 
 internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double Margin) {
-    private readonly record struct Standing(bool Encroaches, bool Overlaps, bool Crosses, bool Trails, double Cost) {
-        internal (bool, bool, bool, bool) Tier => (Encroaches, Overlaps, Crosses, Trails);
+    private readonly record struct Standing(bool Encroaches, bool Overlaps, bool Crosses, bool Crowded, bool Trails, double Cost) {
+        internal (bool, bool, bool, bool, bool) Tier => (Encroaches, Overlaps, Crosses, Crowded, Trails);
     }
 
     internal Seq<(Vector2d From, Vector2d To)> Obstacles { get; init; }
@@ -175,17 +229,21 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
     internal Seq<Box2d> Reserved { get; init; }
     internal Option<Vector2d> Toward { get; init; }
 
+    internal Option<Box2d> Bounds {
+        get {
+            Box2d extent = Footprint.Extent;
+            Interval across = new(Room.X.T0 + Margin - extent.X.T0, Room.X.T1 - Margin - extent.X.T1);
+            Interval up = new(Room.Y.T0 + Margin - extent.Y.T0, Room.Y.T1 - Margin - extent.Y.T1);
+            return Conversions.Present(across.T0 <= across.T1 && up.T0 <= up.T1, new Box2d(across, up));
+        }
+    }
+
     internal Option<Vector2d> Sited(Seq<Vector2d> sites, Option<Vector2d> prior, double hold) {
-        Box2d extent = Footprint.Extent;
-        Interval across = new(Room.X.T0 + Margin - extent.X.T0, Room.X.T1 - Margin - extent.X.T1);
-        Interval up = new(Room.Y.T0 + Margin - extent.Y.T0, Room.Y.T1 - Margin - extent.Y.T1);
-        return across.T0 <= across.T1 && up.T0 <= up.T1 ? Chosen() : None;
+        return Bounds.Bind(Chosen);
 
-        Vector2d Clamped(Vector2d site) => new(double.Clamp(site.X, across.T0, across.T1), double.Clamp(site.Y, up.T0, up.T1));
-
-        bool Admitted(Vector2d site) => Protected.ForAll(point => Footprint.Depth(point - site) < 0d);
-
-        Option<Vector2d> Chosen() {
+        Option<Vector2d> Chosen(Box2d bounds) {
+            Vector2d Clamped(Vector2d site) => bounds.Clamp(site);
+            bool Admitted(Vector2d site) => Protected.ForAll(point => Footprint.Depth(point - site) < 0d);
             Option<(Vector2d At, Standing Score)> held = prior.Filter(static site => site.IsValid).Map(Clamped).Filter(Admitted)
                 .Map(site => (At: site, Score: Scored(site)));
             Seq<(Vector2d At, Standing Score)> ranked = (sites + Toward.Map(Around).IfNone([])).Map(Clamped).Distinct().Filter(Admitted)
@@ -199,14 +257,20 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
         Seq<(Vector2d From, Vector2d To)> barriers = (Obstacles + Reserved.Bind(static box => box.Edges)).Strict();
         Seq<(Vector2d From, Vector2d To)> kept = Clear.Map(static point => (From: point, To: point)).Strict();
         Vector2d side = new(-axis.Y, axis.X);
-        return Seq(axis, side, -side, -axis).Bind(toward => Along(toward, kept, barriers));
+        Vector2d left = (axis + side) / double.Sqrt(2d);
+        Vector2d right = (axis - side) / double.Sqrt(2d);
+        return Seq(axis, left, right, side, -side, -right, -left, -axis).Bind(toward => Along(toward, kept, barriers));
     }
 
     private Seq<Vector2d> Along(Vector2d axis, Seq<(Vector2d From, Vector2d To)> kept, Seq<(Vector2d From, Vector2d To)> barriers) {
         Vector2d side = new(-axis.Y, axis.X);
         (double left, double right) = (Footprint.Support(-side) + Margin, Footprint.Support(side) + Margin);
         double back = Footprint.Support(-axis) + Margin;
-        return Seq(0d, left, -right).Bind(across => {
+        Seq<double> lanes = (Seq(0d, left, -right) + Reserved.Bind(reserved => {
+            Interval span = reserved.Project(side);
+            return Seq(span.T0 - right, span.T1 + left);
+        })).Distinct();
+        return lanes.Bind(across => {
             Interval band = new(across - left, across + right);
             double near = back + Farthest(kept, axis, side, band);
             double far = double.Max(near, back + Farthest(barriers, axis, side, band));
@@ -224,10 +288,13 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
     private Standing Scored(Vector2d site) {
         double encroached = Clear.Map(point => double.Max(0d, Margin + Footprint.Depth(point - site))).Max(0d);
         double overlapped = Reserved.Sum(reserved => Footprint.Boxes.Sum(own => own.Shifted(site).Overlap(reserved)));
+        double crowded = Margin > 0d
+            ? double.Max(0d, Reserved.Sum(reserved => Footprint.Boxes.Sum(own => own.Shifted(site).Overlap(reserved.Inflated(Margin)))) - overlapped)
+            : 0d;
         double crossed = Obstacles.Map(segment => Footprint.Crossing(segment.From - site, segment.To - site)).Max(0d);
         double turned = Toward.Map(axis => (1d - (site.Length > 0d ? site / site.Length * axis : 0d)) * (Footprint.Support(axis) + Footprint.Support(-axis)) / 2d)
             .IfNone(0d);
-        return new Standing(encroached > 0d, overlapped > 0d, crossed > 0d, Toward.Exists(axis => axis * site < Footprint.Support(-axis)),
-            encroached + double.Sqrt(overlapped) + crossed + turned + site.Length);
+        return new Standing(encroached > 0d, overlapped > 0d, crossed > 0d, crowded > 0d, Toward.Exists(axis => axis * site < Footprint.Support(-axis)),
+            encroached + double.Sqrt(overlapped) + double.Sqrt(crowded) + crossed + turned + site.Length);
     }
 }

@@ -46,6 +46,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
     public Elevation Elevation { get; init; } = new(Drop: 0.1f, Spread: 0.35f, Strength: 0.24f);
     public Timing Timing { get; init; } = new();
     public MotionLevel Motion { get; init; } = MotionLevel.Full;
+    public IconFamily Icons { get; init; } = IconFamily.Lucide;
     public HashMap<Tier, TierStyle> Tiers { get; init; } = TierStyle.Standard;
     public StyleSheet Rules { get; init; } = StyleSheet.Empty;
 

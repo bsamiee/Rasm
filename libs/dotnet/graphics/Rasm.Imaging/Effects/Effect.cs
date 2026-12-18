@@ -36,7 +36,8 @@ public interface IEffect<TSelf> where TSelf : class, IEffect<TSelf> {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect<T> {
-    public string Name { get; init; } = Key;
+    public Option<string> Caption { get; init; }
+    public string Name => Caption.IfNone(Key);
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;

@@ -9,6 +9,8 @@
 #include "graphics/shading/primitives.h"
 #include "materials/finish_lighting.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto reflected_surface(const Site at, const half4 base, const float3 reflection) -> half4 {
@@ -22,9 +24,9 @@ static inline auto foil_relief(const shader_foil record, const float2 point) -> 
     const float2 field = point * record.scale;
     const auto cracked = [](const Noise_sample first, const Noise_sample second) { return first.site.x * 0.5F + second.value - first.value; };
     const auto spiral = [&] {
-        const float radius = metal::length(point);
+        const float radius = metal::fast::length(point);
         const float angle = metal::precise::atan2(point.y, point.x);
-        return metal::cos(angle * 3.0F + 2.0F * metal::log2(metal::max(radius, 0.015F)) * record.scale) * metal::exp(-3.0F * radius);
+        return metal::cos(angle * 3.0F + 2.0F * metal::fast::log2(metal::max(radius, 0.015F)) * record.scale) * metal::fast::exp(-3.0F * radius);
     };
     switch (record.pattern) {
     case shader_foil_pattern_rainbow:
@@ -39,7 +41,7 @@ static inline auto foil_relief(const shader_foil record, const float2 point) -> 
     case shader_foil_pattern_galaxy:
         return 0.3F * spiral();
     case shader_foil_pattern_sunburst:
-        return 0.44F * metal::cos(24.0F * metal::precise::atan2(point.y, point.x)) * metal::smoothstep(0.0F, 0.1F, metal::length(point));
+        return 0.44F * metal::cos(24.0F * metal::precise::atan2(point.y, point.x)) * metal::smoothstep(0.0F, 0.1F, metal::fast::length(point));
     }
 }
 
@@ -103,7 +105,7 @@ struct Glitter {
                 record.flakes.elements, at.site.centered() / side, reach, 1.35F * pixel, read, 0.0F, [&](const float held, const Scattered flake, const float2 offset, const Scatter_lattice) {
                     const float theta = record.tilt * metal::fast::sqrt(flake.draw.x);
                     const float2 axis = bearing(math_tau * flake.draw.y);
-                    const float3 normal = float3(axis * metal::sin(theta), metal::cos(theta));
+                    const float3 normal = float3(axis * metal::fast::sin(theta), metal::fast::cos(theta));
                     const float align = metal::saturate(metal::dot(normal, halfway));
                     const float spark = metal::fast::exp((align - 1.0F) / metal::max(width, 1e-5F));
                     const float disc = scatter_disc(flake, offset, record.softness, pixel);
@@ -175,8 +177,9 @@ struct Glare {
         const float edge = metal::saturate(1.0F - r);
         const float core = metal::fast::exp(-r * r * 18.0F);
         const float halo = metal::fast::exp(-r * 3.4F) * edge * edge;
-        const float angle = metal::precise::atan2(offset.y, offset.x);
-        const float star = metal::fast::powr(metal::abs(metal::fast::cos(3.0F * angle)), 18.0F) * metal::fast::exp(-r * 2.6F) * edge;
+        const float ux = r > 0.0F ? offset.x / r : 1.0F;
+        const float cos3 = ux * (4.0F * ux * ux - 3.0F);
+        const float star = metal::fast::powr(metal::abs(cos3), 18.0F) * metal::fast::exp(-r * 2.6F) * edge;
         const float gain = record.radius > 0.0F ? record.intensity * (1.35F * core + 0.65F * halo + 0.45F * star) : 0.0F;
         return reflected_surface(at, at.color, at.linear(at.colors[0]).rgb * gain);
     }

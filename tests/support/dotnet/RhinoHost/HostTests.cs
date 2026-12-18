@@ -1,4 +1,8 @@
 using System.Drawing;
+#if WINDOWS
+using System.Reflection;
+#endif
+using System.Text;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -15,21 +19,23 @@ namespace Rasm.RhinoCommon.Host;
 
 public sealed class HostTests(Fixtures fixtures) {
     [Fact]
-    public async Task AReportedLicenseDenialTakesPrecedenceOverTheStartupSnapshot() {
-        int revocations = 0;
-        RhinoStartup startup = new(() => { revocations++; });
+    public void AReportedLicenseDenialKeepsStartupWaitingUntilPermissionArrives() {
+        Atom<int> revocations = Atom(0);
+        RhinoStartup startup = new(() => ignore(revocations.Swap(static count => count + 1)));
 
         startup.LicenseChanged(null, new LicenseStateChangedEventArgs(false));
         startup.Initialized(canSave: true);
-        Assert.False(startup.Ready);
-        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(true));
-        Assert.True(startup.Ready);
-        await startup.LicensedAsync(TestContext.Current.CancellationToken);
+        Task<Unit> waiting = startup.LicensedAsync(CancellationToken.None);
+        Assert.False(waiting.IsCompleted);
 
-        startup.Initialized(canSave: false);
+        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(true));
+        Assert.True(waiting.IsCompletedSuccessfully);
+        Assert.True(startup.Ready);
+
+        Assert.Equal(0, revocations.Value);
         startup.LicenseChanged(null, new LicenseStateChangedEventArgs(false));
         startup.LicenseChanged(null, new LicenseStateChangedEventArgs(false));
-        Assert.Equal(1, revocations);
+        Assert.Equal(1, revocations.Value);
     }
 
     [Theory]
@@ -41,15 +47,14 @@ public sealed class HostTests(Fixtures fixtures) {
         Task<Unit> waiting = startup.LicensedAsync(CancellationToken.None);
         InvalidOperationException failure = new("Rhino could not initialize.");
 
+        Assert.False(waiting.IsCompleted);
         _ = startup.Ended(faulted ? Fin.Fail<Unit>(Error.New(failure)) : unit);
-        Assert.True(waiting.IsCompleted);
+        Assert.True(waiting.IsFaulted);
         startup.LicenseChanged(null, new LicenseStateChangedEventArgs(true));
 
         InvalidOperationException reported = await Assert.ThrowsAsync<InvalidOperationException>(() => waiting);
-        if (faulted)
-            Assert.Same(failure, reported);
-        else
-            Assert.Contains("before licensed operations", reported.Message, StringComparison.Ordinal);
+        Assert.Equal(faulted, ReferenceEquals(failure, reported));
+        Assert.Contains(faulted ? failure.Message : "before licensed operations", reported.Message, StringComparison.Ordinal);
         Assert.False(startup.Ready);
     }
 
@@ -57,20 +62,23 @@ public sealed class HostTests(Fixtures fixtures) {
     public async Task AnIncompleteAlertIsReadOnceAfterItsUtf8RecordIsComplete() {
         string path = await fixtures.PathAsync("alerts.log");
         RhinoFaults faults = new(() => path);
-        byte[] alert = "Rhino refused an alert.\nÉchec du rendu.\n"u8.ToArray();
-        int split = Array.IndexOf(alert, (byte)0xC3) + 1;
-        await File.WriteAllBytesAsync(path, alert.AsMemory(0, split), TestContext.Current.CancellationToken);
+        const string First = "Rhino refused an alert.";
+        const string Continued = "Échec du rendu.";
+        byte[] alerts = Encoding.UTF8.GetBytes($"{First}\n{Continued}\n");
+        int split = Encoding.UTF8.GetByteCount($"{First}\n") + 1;
+        await File.WriteAllBytesAsync(path, alerts.AsMemory(0, split), TestContext.Current.CancellationToken);
 
         InvalidOperationException first = Assert.Throws<InvalidOperationException>(() => _ = faults.Check("before the rest was written"));
-        Assert.Equal("Rhino refused an alert.", Assert.Single(Assert.IsType<AggregateException>(first.InnerException).InnerExceptions).Message);
+        Assert.Equal(First, Assert.Single(Assert.IsType<AggregateException>(first.InnerException).InnerExceptions).Message);
         Assert.True(faults.Pending);
         _ = faults.Check("while the next record is incomplete");
 
         await using (FileStream append = new(path, FileMode.Append, FileAccess.Write, FileShare.Read))
-            await append.WriteAsync(alert.AsMemory(split), TestContext.Current.CancellationToken);
+            await append.WriteAsync(alerts.AsMemory(split), TestContext.Current.CancellationToken);
 
         InvalidOperationException second = Assert.Throws<InvalidOperationException>(() => _ = faults.Check("after the rest was written"));
-        Assert.Equal("Échec du rendu.", Assert.Single(Assert.IsType<AggregateException>(second.InnerException).InnerExceptions).Message);
+        Assert.Equal(Continued, Assert.Single(Assert.IsType<AggregateException>(second.InnerException).InnerExceptions).Message);
+        _ = faults.Check("after both records were drained");
         Assert.False(faults.Pending);
     }
 
@@ -79,14 +87,18 @@ public sealed class HostTests(Fixtures fixtures) {
         string path = await fixtures.PathAsync("alerts.log");
         RhinoFaults faults = new(() => path);
         await File.WriteAllTextAsync(path, "Rhino refused an alert.\nÉchec du rendu.", TestContext.Current.CancellationToken);
-        faults.Reported("render", new ArgumentException("The render could not start."));
+        ArgumentException reported = new("The render could not start.");
+        faults.Reported("render", reported);
 
         Fin<Unit> stopped = IO.lift(() => faults.Check("during shutdown", final: true)).RunSafe();
 
         InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => _ = stopped.ThrowIfFail());
         Assert.Contains("during shutdown", failure.Message, StringComparison.Ordinal);
         Assert.Collection(Assert.IsType<AggregateException>(failure.InnerException).InnerExceptions,
-            source => Assert.Equal("The render could not start.", Assert.IsType<ArgumentException>(source.InnerException).Message),
+            source => {
+                Assert.Equal("render", source.Message);
+                Assert.Same(reported, source.InnerException);
+            },
             alert => Assert.Equal("Rhino refused an alert.", alert.Message),
             partial => Assert.Contains("Échec du rendu.", Assert.IsType<InvalidDataException>(partial).Message, StringComparison.Ordinal));
         Assert.False(faults.Pending);
@@ -94,107 +106,133 @@ public sealed class HostTests(Fixtures fixtures) {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task FloatingViewsUseTheRequestedPixelExtentWithoutAnExistingSession() {
+    public async Task FloatingViewsUseTheRequestedPixelExtentAndPreserveTheSession() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Size size = new(480, 320);
-        Size port = await RhinoHost.RunAsync(RhinoHost.View(doc, nameof(HostTests), DefinedViewportProjection.Top, size)
-            .Map(static view => view.MainViewport.Size).OnMainThread);
+        Size port = await RhinoHost.RunAsync((
+            from session in IO.lift(static () => Session.Assembly.ToOption())
+            from extent in RhinoHost.View(doc, nameof(HostTests), DefinedViewportProjection.Top, size)
+                .Bind(static view => IO.lift(() => view.MainViewport.Size).OnMainThread).Bracket()
+            from preserved in IO.lift(() => Assert.Equal(session, Session.Assembly.ToOption()))
+            select extent).OnMainThread);
         Assert.Equal(size, port);
     }
 
     [Fact]
-    public async Task ASelectionWrittenByTheCommandsPlugInRetainsItsMembersWhenReopened() {
+    public async Task WritingACopyPreservesTheSourceAndItsNamedSelectionWhenReopened() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        string path = await fixtures.PathAsync("selection.3dm");
-        const string Name = "Origin";
+        FilePath path = FilePath.From(await fixtures.PathAsync("selection.3dm")).ThrowIfFail();
+        Point3d position = new(2, 3, 5);
+        const string Name = "Survey point";
         await RhinoHost.RunAsync((
-            from point in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from other in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from point in IO.lift(() => doc.Objects.AddPoint(position))
             from saved in Calls.Accepted(() => doc.NamedSelections.Save(Name, [point]))
-            from original in IO.lift(() => (doc.Path, doc.Modified))
-            from written in RhinoHost.Write(doc, path)
-            from unchanged in IO.lift(() => Assert.Equal(original, (doc.Path, doc.Modified)))
-            from file in IO.lift(FilePath.From(path))
-            from restored in new DocumentSource.Read(file).Use(open => IO.lift(() => {
-                using ObjRef member = Assert.Single(open.NamedSelections.Objects(Name));
-                Assert.Equal(point, member.ObjectId);
-            }).OnMainThread)
+            from original in IO.lift(() => {
+                doc.Modified = true;
+                return doc.Path;
+            })
+            from written in RhinoHost.Write(doc, path.To())
+            from unchanged in IO.lift(() => Assert.Equal((original, true), (doc.Path, doc.Modified))).OnMainThread
+            from restored in new DocumentSource.Read(path).Use(open => (
+                from members in Scopes.Acquired(Calls.Many(() => open.NamedSelections.Objects(Name)))
+                from selection in IO.lift(() => {
+                    Assert.IsType<PointObject>(open.Objects.FindId(other));
+                    Assert.Equal(point, Assert.Single(members).ObjectId);
+                    Assert.Equal(position, Assert.IsType<PointObject>(open.Objects.FindId(point)).PointGeometry.Location);
+                })
+                select unit).Bracket().OnMainThread)
             select unit).OnMainThread);
     }
 
     [Fact(Timeout = 30_000)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AnObservedIdleEventKeepsItsTriggerAndSubscriptionOnTheirOwningScopes() {
-        bool detachedOnMainThread = false;
-        bool triggerReleased = false;
-        TaskCompletionSource<Unit> installed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Atom<Option<bool>> detachedOnMainThread = Atom(Option<bool>.None);
+        Atom<bool> triggerReleased = Atom(false);
         HostEvent<EventArgs> idle = HostEvent.Of<EventHandler, EventArgs>(
-            static handler => RhinoApp.Idle += handler,
+            static handler => {
+                Assert.True(RhinoApp.IsOnMainThread);
+                RhinoApp.Idle += handler;
+            },
             handler => {
                 RhinoApp.Idle -= handler;
-                detachedOnMainThread = RhinoApp.IsOnMainThread;
+                _ = detachedOnMainThread.Swap(_ => Some(RhinoApp.IsOnMainThread));
             },
             static deliver => (_, args) => deliver(args));
         HostEvent<EventArgs> deferred = idle with {
-            Subscribe = deliver => idle.Subscribe(deliver)
-                >> MainLoop.Post(IO.lift(() => installed.SetResult(unit)))
-                >> IO.liftAsync(environment => installed.Task.WaitAsync(environment.Token)),
+            Subscribe = deliver => idle.Subscribe(deliver) >> MainLoop.Turn,
         };
         IO<Unit> trigger = IO.lift(static () => Assert.True(RhinoApp.IsOnMainThread))
-            >> Scopes.Released(() => triggerReleased = true);
+            >> Scopes.Released(triggerReleased.SwapIO(static _ => true).Map(unit));
 
-        await RhinoHost.RunAsync(RhinoHost.Observed(deferred, trigger).Map(_ => Assert.False(triggerReleased)));
+        await RhinoHost.RunAsync(RhinoHost.Observed(deferred, trigger).Bind(_ => IO.lift(() => {
+            Assert.Equal(Some(true), detachedOnMainThread.Value);
+            Assert.False(triggerReleased.Value);
+        })));
 
-        Assert.True(detachedOnMainThread);
-        Assert.True(triggerReleased);
+        Assert.True(triggerReleased.Value);
     }
 
 #if WINDOWS
-    [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ClosingTheSameViewedDocumentAgainPreservesItsReplacement() {
-        await RhinoHost.RunAsync(IO.lift(static () => {
-            RhinoDoc document = Assert.IsType<RhinoDoc>(RhinoPlatform.Untitled());
-            uint serial = document.RuntimeSerialNumber;
-            RhinoPlatform.Close(document, RhinoProcess.HostKind);
-            RhinoDoc replacement = Assert.Single(RhinoDoc.OpenDocuments());
-            Assert.NotEqual(serial, replacement.RuntimeSerialNumber);
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnInstalledPlugInResolvesTheClosestCompatibleAssembly(bool windowsHasRequestedIdentity) {
+        DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
+        DirectoryInfo plugIn = root.CreateSubdirectory(Path.Combine("Plug-ins", nameof(HostTests)));
+        string system = root.CreateSubdirectory("System").FullName;
+        Assembly assembly = typeof(HostTests).Assembly;
+        string runtime = $"net{Environment.Version.ToString(2)}";
+        string portable = Place(runtime, assembly.Location);
+        string windows = Place($"{runtime}-windows{Environment.OSVersion.Version.ToString(2)}", windowsHasRequestedIdentity ? assembly.Location : typeof(Uri).Assembly.Location);
+        _ = Place($"{runtime}-android", assembly.Location);
+        _ = Place($"{runtime}-windows{Environment.OSVersion.Version.Major + 1}.0", assembly.Location);
+        _ = Place($"net{Environment.Version.Major + 1}.0", assembly.Location);
 
-            Guid point = replacement.Objects.AddPoint(new Point3d(2, 3, 5));
-            Assert.NotEqual(Guid.Empty, point);
-            replacement.Modified = false;
-            try {
-                RhinoPlatform.Close(document, RhinoProcess.HostKind);
-                RhinoDoc remaining = Assert.Single(RhinoDoc.OpenDocuments());
-                Assert.Equal(replacement.RuntimeSerialNumber, remaining.RuntimeSerialNumber);
-                Assert.IsType<PointObject>(remaining.Objects.FindId(point));
-            } finally {
-                RhinoPlatform.Close(replacement, RhinoProcess.HostKind);
-            }
-        }).OnMainThread);
-    }
-#else
-    [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ClosingOneViewedDocumentAgainPreservesAnotherOpenDocument() {
-        IO<RhinoDoc> open = Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), static doc => RhinoProcess.Closed(doc).OnMainThread);
-        await RhinoHost.RunAsync((
-            from first in open
-            from second in open
-            from checkedClose in IO.lift(() => {
-                uint firstSerial = first.RuntimeSerialNumber;
-                Assert.NotEqual(firstSerial, second.RuntimeSerialNumber);
-                Guid point = second.Objects.AddPoint(new Point3d(2, 3, 5));
-                Assert.NotEqual(Guid.Empty, point);
-                second.Modified = true;
+        Assert.Equal(windowsHasRequestedIdentity ? windows : portable, RhinoPlatform.PlugInAssemblyPath(system)(assembly.GetName()));
 
-                RhinoPlatform.Close(first, RhinoProcess.HostKind);
-                RhinoPlatform.Close(first, RhinoProcess.HostKind);
-
-                Assert.DoesNotContain(RhinoDoc.OpenDocuments(), doc => doc.RuntimeSerialNumber == firstSerial);
-                Assert.IsType<PointObject>(second.Objects.FindId(point));
-                Assert.True(second.Modified);
-            })
-            select unit).Bracket().OnMainThread);
+        string Place(string framework, string source) {
+            string path = Path.Join(plugIn.CreateSubdirectory(framework).FullName, Path.GetFileName(assembly.Location));
+            File.Copy(source, path);
+            return path;
+        }
     }
 #endif
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ClosingAViewedDocumentAgainPreservesTheOtherDirtyDocument() {
+        IO<RhinoDoc> open = Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), Close);
+        Point3d position = new(2, 3, 5);
+        await RhinoHost.RunAsync((
+            from original in open
+            let serial = original.RuntimeSerialNumber
+#if WINDOWS
+            from initialClose in Close(original)
+            from other in Scopes.Acquired(IO.lift(static () => Assert.Single(RhinoDoc.OpenDocuments())), Close)
+#else
+            from other in open
+#endif
+            let survivor = other.RuntimeSerialNumber
+            from point in IO.lift(() => {
+                Guid id = other.Objects.AddPoint(position);
+                other.Modified = true;
+                return id;
+            })
+#if !WINDOWS
+            from initialClose in Close(original)
+#endif
+            from closed in IO.lift(() => Assert.DoesNotContain(RhinoDoc.OpenDocuments(), doc => doc.RuntimeSerialNumber == serial))
+            from repeated in Close(original)
+            from preserved in IO.lift(() => {
+                RhinoDoc remaining = Assert.Single(RhinoDoc.OpenDocuments(), doc => doc.RuntimeSerialNumber == survivor);
+                Assert.False(remaining.IsClosing);
+                Assert.True(remaining.Modified);
+                Assert.Equal(position, Assert.IsType<PointObject>(remaining.Objects.FindId(point)).PointGeometry.Location);
+            })
+            select unit).Bracket().OnMainThread);
+
+        static IO<Unit> Close(RhinoDoc doc) => IO.lift(() => RhinoPlatform.Close(doc, RhinoProcess.HostKind)).OnMainThread;
+    }
 }

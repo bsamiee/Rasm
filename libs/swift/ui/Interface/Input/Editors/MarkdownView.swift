@@ -1,7 +1,9 @@
 internal import Algorithms
 internal import AppKit
+private import Containers
 internal import Foundation
 public import SwiftUI
+private import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -11,19 +13,29 @@ private struct MarkdownNode: Identifiable, Sendable {
         case text(Int)
     }
 
+    private static let cache = Mutex(BoundedCache<String, [Self]>(capacity: 32))
+
     let id: ID
     let kind: PresentationIntent.Kind?
     let isCompleted: Bool?
     let text: AttributedString
     let children: [Self]
 
+    static func cached(_ source: String) -> [Self]? { cache.withLock { store in store.touch(source) } }
+
     @concurrent static func parse(_ source: String) async -> [Self] {
-        let text: AttributedString =
-            switch Result(catching: { try AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible)) }) {
-            case .success(let parsed): parsed
-            case .failure: AttributedString(source)
-            }
-        return nodes(text.runs[\.presentationIntent].map { intent, range in (path: (intent?.components ?? [])[...], text: text[range]) })
+        switch cached(source) {
+        case let hit?: return hit
+        case nil:
+            let text: AttributedString =
+                switch Result(catching: { try AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible)) }) {
+                case .success(let parsed): parsed
+                case .failure: AttributedString(source)
+                }
+            let parsed = nodes(text.runs[\.presentationIntent].map { intent, range in (path: (intent?.components ?? [])[...], text: text[range]) })
+            cache.withLock { store in store[source] = parsed }
+            return parsed
+        }
     }
 
     private static func nodes(_ runs: [(path: ArraySlice<PresentationIntent.IntentType>, text: AttributedSubstring)]) -> [Self] {
@@ -49,6 +61,34 @@ private struct MarkdownNode: Identifiable, Sendable {
     }
 }
 
+@MainActor private final class MarkdownCodeBlockCache {
+    struct Key: Equatable {
+        let language: String?
+        let code: String
+        let syntax: ResolvedSyntaxTheme
+    }
+
+    private var cached: (key: Key, text: AttributedString)?
+
+    func text(language: String?, code: String, syntax: ResolvedSyntaxTheme, highlight: (String?, String) -> CodeSyntaxSnapshot?) -> AttributedString {
+        let key = Key(language: language, code: code, syntax: syntax)
+        switch cached {
+        case let hit? where hit.key == key: return hit.text
+        default:
+            let snapshot = highlight(language, code)
+            let spans = snapshot.flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil } ?? []
+            let rendered = spans.reduce(into: AttributedString(code)) { text, span in
+                switch Range(span.range, in: text) {
+                case let range?: text[range].foregroundColor = syntax[span.role].swiftUIColor
+                case nil: break
+                }
+            }
+            cached = (key, rendered)
+            return rendered
+        }
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct MarkdownView: View {
@@ -58,8 +98,9 @@ public struct MarkdownView: View {
     @Environment(\.theme) private var theme
     @Environment(\.syntaxTheme) private var syntaxTheme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @State private var nodes: [MarkdownNode] = []
+    @State private var renderedSource: String?
 
     public init(_ source: String, highlight: @escaping (String?, String) -> CodeSyntaxSnapshot? = { _, _ in nil }) {
         self.source = source
@@ -67,15 +108,17 @@ public struct MarkdownView: View {
     }
 
     public var body: some View {
-        MarkdownNodesView(nodes: nodes, spacing: theme.spacing.sm, syntax: syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast), highlight: highlight).font(
-            theme.typography.body
-        ).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: EditorDocument.Content.source(source)) {
-            let parsed = await MarkdownNode.parse(source)
-            switch Task.isCancelled ? nil : parsed {
-            case let current?: nodes = current
-            case nil: break
+        let activeNodes = renderedSource == source ? nodes : (MarkdownNode.cached(source) ?? nodes)
+        MarkdownNodesView(nodes: activeNodes, spacing: theme.spacing.sm, syntax: syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast), highlight: highlight)
+            .font(theme.typography.body).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: EditorDocument.Content.source(source)) {
+                let parsed = await MarkdownNode.parse(source)
+                switch Task.isCancelled ? nil : parsed {
+                case let current?:
+                    nodes = current
+                    renderedSource = source
+                case nil: break
+                }
             }
-        }
     }
 }
 
@@ -97,7 +140,7 @@ private struct MarkdownNodesView: View {
 
         case .codeBlock(let language):
             let code = String(node.text.characters.dropLast(node.text.characters.last == "\n" ? 1 : 0))
-            MarkdownCodeBlockView(language: language, code: code, syntax: syntax, snapshot: highlight(language, code))
+            MarkdownCodeBlockView(language: language, code: code, syntax: syntax, highlight: highlight)
 
         case .blockQuote:
             HStack(alignment: .top, spacing: theme.spacing.sm) {
@@ -145,19 +188,14 @@ private struct MarkdownCodeBlockView: View {
     let language: String?
     let code: String
     let syntax: ResolvedSyntaxTheme
-    let snapshot: CodeSyntaxSnapshot?
+    let highlight: (String?, String) -> CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
+    @State private var cache = MarkdownCodeBlockCache()
 
     var body: some View {
         let shape = theme.surfaceShape(.control)
-        let spans = snapshot.flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil } ?? []
-        let text = spans.reduce(into: AttributedString(code)) { text, span in
-            switch Range(span.range, in: text) {
-            case let range?: text[range].foregroundColor = syntax[span.role].swiftUIColor
-            case nil: break
-            }
-        }
+        let text = cache.text(language: language, code: code, syntax: syntax, highlight: highlight)
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {

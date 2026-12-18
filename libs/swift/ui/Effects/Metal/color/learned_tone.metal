@@ -3,6 +3,8 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void learned_tone_predict(metal::texture3d<float, metal::access::write> gain [[texture(0)]],
@@ -38,6 +40,6 @@
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float4 color = unpremultiply(source.read(id));
     const float3 at((float2(id) + 0.5F) / float2(output.get_width(), output.get_height()), metal::saturate(rec709_luma(color.rgb)));
-    const float3 graded = color.rgb * metal::exp2(metal::clamp(gain.sample(linear, at).rgb, -8.0F, 8.0F)) + offset.sample(linear, at).rgb;
+    const float3 graded = color.rgb * metal::fast::exp2(metal::clamp(gain.sample(linear, at).rgb, -8.0F, 8.0F)) + offset.sample(linear, at).rgb;
     output.write(premultiply(float4(metal::mix(color.rgb, graded, strength), color.a)), id);
 }

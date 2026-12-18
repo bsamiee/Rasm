@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/modeling/traversals.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -39,9 +40,93 @@ constexpr values::Correspondence overlap_modes{
     values::Row{.encoded = rhino_overlap_mode_partial, .decoded = RhinoOverlapMode::Partial}
 };
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Offset_step {
+    std::unique_ptr<ON_NurbsCurve> curve;
+    std::vector<double> splits;
+    double max_error;
+};
+
+struct Refinement_state {
+    std::size_t pass{};
+    std::size_t inserted_knots{};
+    double previous_error{std::numeric_limits<double>::infinity()};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [EDITS]
+
+auto offset_pass(const ON_Surface& surface,
+    const ON_NurbsCurve& path,
+    const ON_NurbsCurve& heights,
+    std::span<const rhino_height> stations,
+    const ON_Interval& domain,
+    double tolerance,
+    values::Cancellation& cancellation) -> std::expected<Offset_step, values::Rhino_error> {
+    const auto probe_deviation = [&](const ON_NurbsCurve& offset, double parameter) -> std::expected<double, values::Rhino_error> {
+        const auto source = path.PointAt(parameter);
+        ON_2dPoint foot{ON_2dPoint::NanPoint};
+        ON_3dPoint base{ON_3dPoint::NanPoint};
+        ON_3dVector normal{ON_3dVector::NanVector};
+        return values::require(surface.GetClosestPoint(source, &foot.x, &foot.y) && surface.EvNormal(foot.x, foot.y, base, normal), values::Rhino_error::declined).and_then([&] {
+            const auto height = heights.PointAt(parameter).x;
+            const auto actual = offset.PointAt(parameter);
+            return values::require(
+                source.IsValid() && base.IsValid() && normal.IsUnitVector() && actual.IsValid() && ON_IsValid(height) && source.DistanceTo(base) <= tolerance, values::Rhino_error::declined)
+                .transform([&] { return (base + height * normal).DistanceTo(actual); });
+        });
+    };
+    const auto span_max_deviation = [&](const ON_NurbsCurve& offset, auto probes) -> std::expected<double, values::Rhino_error> {
+        return std::ranges::fold_left(probes, std::expected<double, values::Rhino_error>{0.0}, [&](auto held, double parameter) {
+            return held.and_then([&](double worst) { return probe_deviation(offset, parameter).transform([worst](double error) { return std::max(worst, error); }); });
+        });
+    };
+    struct Span_check {
+        double error;
+        std::optional<double> split;
+    };
+    return values::require(!cancellation.requested(), values::Rhino_error::declined)
+        .and_then([&] { return values::simple_array_of(std::views::indices(path.CVCount()), [&](int index) { return std::clamp(path.GrevilleAbcissa(index), domain.Min(), domain.Max()); }); })
+        .and_then([&](const ON_SimpleArray<double>& abscissae) -> std::expected<std::unique_ptr<ON_NurbsCurve>, values::Rhino_error> {
+            return values::require(abscissae.Count() == path.CVCount() && std::ranges::all_of(abscissae, [](double value) static { return ON_IsValid(value); }), values::Rhino_error::invalid)
+                .and_then([&] -> std::expected<std::unique_ptr<ON_NurbsCurve>, values::Rhino_error> {
+                    std::unique_ptr<ON_NurbsCurve> offset{RhinoOffsetCurveNormal(&surface, &path, abscissae, &heights)};
+                    return values::require(offset != nullptr && offset->IsValid(), values::Rhino_error::declined).transform([&] { return std::move(offset); });
+                });
+        })
+        .and_then([&](std::unique_ptr<ON_NurbsCurve> offset) {
+            return values::require(path.SpanCount() >= 1, values::Rhino_error::failed)
+                .and_then([&] {
+                    return values::filled(std::vector<double>(static_cast<std::size_t>(path.SpanCount()) + 1U), values::Rhino_error::failed,
+                        [&path](std::vector<double>& buffer) { return path.GetSpanVector(buffer.data()); });
+                })
+                .and_then([&](const std::vector<double>& knots) {
+                    return values::traverse(knots | std::views::adjacent_transform<2>([](double start, double end) static { return ON_Interval{start, end}; }), [&](const ON_Interval& span) {
+                        const auto first = std::ranges::lower_bound(stations, span.Min(), {}, &rhino_height::parameter);
+                        const auto last = std::ranges::upper_bound(stations, span.Max(), {}, &rhino_height::parameter);
+                        const auto interior = std::views::iota(1, path.Order())
+                                              | std::views::transform([&](int share) { return span.ParameterAt(static_cast<double>(share) / static_cast<double>(path.Order())); });
+                        return values::require(!cancellation.requested(), values::Rhino_error::declined)
+                            .and_then([&] { return span_max_deviation(*offset, std::views::concat(interior, std::ranges::subrange(first, last) | std::views::transform(&rhino_height::parameter))); })
+                            .and_then([&](double error) -> std::expected<Span_check, values::Rhino_error> {
+                                return error <= tolerance ? std::expected<Span_check, values::Rhino_error>{Span_check{.error = error, .split = std::nullopt}}
+                                                          : values::require(span.Includes(span.Mid(), true), values::Rhino_error::declined).transform([&] {
+                                                                return Span_check{.error = error, .split = span.Mid()};
+                                                            });
+                            });
+                    });
+                })
+                .transform([&](const std::vector<Span_check>& checked) {
+                    return Offset_step{
+                        .curve = std::move(offset),
+                        .splits = checked | std::views::transform(&Span_check::split) | std::views::join | std::ranges::to<std::vector>(),
+                        .max_error = std::ranges::fold_left(checked, 0.0, [](double worst, const Span_check& item) static { return std::max(worst, item.error); })
+                    };
+                });
+        });
+}
 
 auto offset_within(const ON_Surface& surface,
     ON_NurbsCurve& path,
@@ -58,86 +143,34 @@ auto offset_within(const ON_Surface& surface,
     const auto initial_spans = static_cast<std::size_t>(std::max(path.SpanCount(), 1));
     const std::size_t pass_budget = max_refinements > 0U ? static_cast<std::size_t>(max_refinements) : default_passes;
     const std::size_t knot_budget = std::clamp(initial_spans * 32UZ, minimum_knot_budget, maximum_knot_budget);
-
-    const auto probe_deviation = [&](const ON_NurbsCurve& offset, double parameter) -> std::expected<double, values::Rhino_error> {
-        const auto source = path.PointAt(parameter);
-        ON_2dPoint foot{ON_2dPoint::NanPoint};
-        ON_3dPoint base{ON_3dPoint::NanPoint};
-        ON_3dVector normal{ON_3dVector::NanVector};
-        return values::require(surface.GetClosestPoint(source, &foot.x, &foot.y) && surface.EvNormal(foot.x, foot.y, base, normal), values::Rhino_error::declined).and_then([&] {
-            const auto height = heights.PointAt(parameter).x;
-            const auto actual = offset.PointAt(parameter);
-            return values::require(
-                source.IsValid() && base.IsValid() && normal.IsUnitVector() && actual.IsValid() && ON_IsValid(height) && source.DistanceTo(base) <= tolerance, values::Rhino_error::declined)
-                .transform([&] { return (base + height * normal).DistanceTo(actual); });
-        });
-    };
-
-    const auto span_max_deviation = [&](const ON_NurbsCurve& offset, auto probes) -> std::expected<double, values::Rhino_error> {
-        return std::ranges::fold_left(probes, std::expected<double, values::Rhino_error>{0.0}, [&](auto held, double parameter) {
-            return held.and_then([&](double worst) { return probe_deviation(offset, parameter).transform([worst](double error) { return std::max(worst, error); }); });
-        });
-    };
-
-    std::size_t inserted_knots{};
-    double previous_error = std::numeric_limits<double>::infinity();
-
-    for (std::size_t pass{};; ++pass) {
-        if (cancellation.requested()) {
-            return std::unexpected{values::Rhino_error::declined};
-        }
-        auto abscissae = values::simple_array_of(std::views::indices(path.CVCount()), [&](int index) { return std::clamp(path.GrevilleAbcissa(index), domain.Min(), domain.Max()); });
-        if (!abscissae) {
-            return std::unexpected{abscissae.error()};
-        }
-        if (abscissae->Count() != path.CVCount() || !std::ranges::all_of(*abscissae, [](double value) static { return ON_IsValid(value); })) {
-            return std::unexpected{values::Rhino_error::invalid};
-        }
-        std::unique_ptr<ON_NurbsCurve> offset{RhinoOffsetCurveNormal(&surface, &path, *abscissae, &heights)};
-        if (offset == nullptr || !offset->IsValid()) {
-            return std::unexpected{values::Rhino_error::declined};
-        }
-        auto knots = values::filled(std::vector<double>(static_cast<std::size_t>(path.SpanCount()) + 1U), values::Rhino_error::failed,
-            [&path](std::vector<double>& buffer) { return path.GetSpanVector(buffer.data()); });
-        if (!knots) {
-            return std::unexpected{knots.error()};
-        }
-        struct Span_check {
-            double error;
-            std::optional<double> split;
-        };
-        auto checked = values::traverse(*knots | std::views::adjacent_transform<2>([](double start, double end) static { return ON_Interval{start, end}; }), [&](const ON_Interval& span) {
-            const auto first = std::ranges::lower_bound(stations, span.Min(), {}, &rhino_height::parameter);
-            const auto last = std::ranges::upper_bound(stations, span.Max(), {}, &rhino_height::parameter);
-            const auto interior = std::views::iota(1, path.Order()) | std::views::transform([&](int share) { return span.ParameterAt(static_cast<double>(share) / path.Order()); });
-            return span_max_deviation(*offset, std::views::concat(interior, std::ranges::subrange(first, last) | std::views::transform(&rhino_height::parameter)))
-                .and_then([&](double error) -> std::expected<Span_check, values::Rhino_error> {
-                    if (error <= tolerance) {
-                        return Span_check{.error = error, .split = std::nullopt};
-                    }
-                    return values::require(span.Includes(span.Mid(), true), values::Rhino_error::declined).transform([&] { return Span_check{.error = error, .split = span.Mid()}; });
+    std::unique_ptr<ON_NurbsCurve> accepted;
+    const auto step = [&](Refinement_state state) -> std::expected<std::optional<Refinement_state>, values::Rhino_error> {
+        return offset_pass(surface, path, heights, stations, domain, tolerance, cancellation).and_then([&](Offset_step current) -> std::expected<std::optional<Refinement_state>, values::Rhino_error> {
+            const auto finish = [&] -> std::expected<std::optional<Refinement_state>, values::Rhino_error> {
+                return values::require(!cancellation.requested(), values::Rhino_error::declined).transform([&] -> std::optional<Refinement_state> {
+                    accepted = std::move(current.curve);
+                    return std::nullopt;
                 });
+            };
+            const auto refine = [&] -> std::expected<std::optional<Refinement_state>, values::Rhino_error> {
+                const bool made_progress = state.pass == 0U || current.max_error < state.previous_error * (1.0 - minimum_improvement_ratio);
+                const int before_cvs = path.CVCount();
+                return values::require(
+                    state.pass < pass_budget && made_progress && !current.splits.empty() && current.splits.size() <= knot_budget - state.inserted_knots, values::Rhino_error::declined)
+                    .and_then([&] { return values::each(current.splits, [&path](double middle) { return values::require(path.InsertKnot(middle, 1), values::Rhino_error::declined); }); })
+                    .and_then([&] { return values::require(path.CVCount() > before_cvs, values::Rhino_error::declined); })
+                    .transform([&] {
+                        return std::optional{Refinement_state{
+                            .pass = state.pass + 1U,
+                            .inserted_knots = state.inserted_knots + static_cast<std::size_t>(path.CVCount() - before_cvs),
+                            .previous_error = current.max_error
+                        }};
+                    });
+            };
+            return current.splits.empty() && current.max_error <= tolerance ? finish() : refine();
         });
-        if (!checked) {
-            return std::unexpected{checked.error()};
-        }
-        const double max_error = std::ranges::fold_left(*checked, 0.0, [](double worst, const Span_check& item) static { return std::max(worst, item.error); });
-        const auto splits = *checked | std::views::transform(&Span_check::split) | std::views::join | std::ranges::to<std::vector>();
-        if (splits.empty() && max_error <= tolerance) {
-            return values::require(!cancellation.requested(), values::Rhino_error::declined).and_then([&] { return values::adopt(std::move(offset)); });
-        }
-        const bool made_progress = pass == 0U || max_error < previous_error * (1.0 - minimum_improvement_ratio);
-        if (pass >= pass_budget || !made_progress || splits.empty() || inserted_knots + splits.size() > knot_budget) {
-            return std::unexpected{values::Rhino_error::declined};
-        }
-        const int before_cvs = path.CVCount();
-        const auto inserted = values::each(splits, [&path](double middle) { return values::require(path.InsertKnot(middle, 1), values::Rhino_error::declined); });
-        if (!inserted || path.CVCount() <= before_cvs) {
-            return std::unexpected{values::Rhino_error::declined};
-        }
-        inserted_knots += static_cast<std::size_t>(path.CVCount() - before_cvs);
-        previous_error = max_error;
-    }
+    };
+    return converge(Refinement_state{}, step).and_then([&] { return values::adopt(std::move(accepted)); });
 }
 
 auto offset_normal(const ON_Surface& surface,
@@ -165,7 +198,7 @@ auto offset_normal(const ON_Surface& surface,
                     values::Rhino_error::failed)
                     .transform([&] { return std::move(made); });
             };
-            return linear ? ramp() : values::simple_array_of(heights, [](const rhino_height& height) {
+            return linear ? ramp() : values::simple_array_of(heights, [](const rhino_height& height) static {
                 return MakeRadiusSplineData{.m_t = height.parameter, .m_distance = height.distance};
             }).and_then([&](ON_SimpleArray<MakeRadiusSplineData> data) -> std::expected<std::unique_ptr<ON_NurbsCurve>, values::Rhino_error> {
                 std::unique_ptr<ON_NurbsCurve> spline{RhinoMakeRadiusSpline(domain, std::move(data), curve.IsClosed())};

@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Intrinsics;
+using BitFaster.Caching.Lru;
 using IconPacks.Lucide;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
@@ -150,7 +151,55 @@ public sealed partial class Channel {
     internal bool Inherited { get; }
 }
 
+public sealed record IconGlyph(Shape.Outlined Outline) {
+    public HashMap<StyleState, Shape.Outlined> States { get; init; }
+
+    public static IconGlyph Of(string pathData) => new(Shape.Outlined.Validated(pathData).ThrowIfFail());
+}
+
+public sealed record IconFamily(IconSet Set, HashMap<StyleRole, IconGlyph> Glyphs) {
+    public static IconFamily Lucide { get; } = new(IconSet.Lucide, [
+        (StyleRole.Chevron, IconGlyph.Of(Regular.ChevronRight)),
+        (StyleRole.Checkmark, IconGlyph.Of(Regular.Check) with { States = [(StyleState.Mixed, Shape.Outlined.Validated(Regular.Minus).ThrowIfFail())] }),
+        (StyleRole.Dismiss, IconGlyph.Of(Regular.X)),
+        (StyleRole.Magnifier, IconGlyph.Of(Regular.Search)),
+        (StyleRole.Add, IconGlyph.Of(Regular.Plus)),
+        (StyleRole.Subtract, IconGlyph.Of(Regular.Minus)),
+        (StyleRole.Overflow, IconGlyph.Of(Regular.Ellipsis)),
+        (StyleRole.Revert, IconGlyph.Of(Regular.Undo2)),
+        (StyleRole.Pin, IconGlyph.Of(Regular.Pin)),
+        (StyleRole.Visibility, IconGlyph.Of(Regular.Eye) with { States = [(StyleState.Disabled, Shape.Outlined.Validated(Regular.EyeOff).ThrowIfFail())] }),
+        (StyleRole.Lock, IconGlyph.Of(Regular.Lock) with { States = [(StyleState.Disabled, Shape.Outlined.Validated(Regular.LockOpen).ThrowIfFail())] }),
+        (StyleRole.Status, IconGlyph.Of(Regular.Info) with {
+            States = [
+                (StyleState.Good, Shape.Outlined.Validated(Regular.CircleCheck).ThrowIfFail()),
+                (StyleState.Warning, Shape.Outlined.Validated(Regular.TriangleAlert).ThrowIfFail()),
+                (StyleState.Refused, Shape.Outlined.Validated(Regular.CircleX).ThrowIfFail()),
+            ],
+        }),
+        (StyleRole.Sorter, IconGlyph.Of(Regular.ArrowUpDown) with {
+            States = [
+                (StyleState.Chosen, Shape.Outlined.Validated(Regular.ArrowUp).ThrowIfFail()),
+                (StyleState.Descending, Shape.Outlined.Validated(Regular.ArrowUp).ThrowIfFail()),
+            ],
+        }),
+        (StyleRole.Grip, IconGlyph.Of(Regular.GripVertical)),
+    ]);
+
+    public Option<Shape.Icon> ShapeFor(StyleRole role, Option<StyleState> state = default)
+        => Glyphs.Find(role).Map(glyph => new Shape.Icon(Set, state.Bind(glyph.States.Find).IfNone(glyph.Outline)));
+
+    public IconFamily Combine(IconFamily overrides)
+        => new(overrides.Set, Glyphs.Union(overrides.Glyphs, Merge: static (_, under, over) => over with {
+            States = under.States.Union(over.States, Merge: static (_, _, next) => next),
+        }));
+}
+
 public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<StyleSheet> {
+
+    private static readonly FastConcurrentLru<IconFamily, StyleSheet> s_sheets = new(capacity: 16);
+
+    public Seq<StyleRole> Roles => toSeq(Styles.Keys).Strict();
 
     // --- [TOKENS]
 
@@ -229,7 +278,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     public static StyleSheet Empty { get; } = new(HashMap<StyleRole, ViewStyle>());
 
-    public static StyleSheet Base { get; } = new([
+    private static readonly StyleSheet s_structural = new([
         (StyleRole.Window, new ViewStyle { Fills = Solid(s_ground) }),
         (StyleRole.Accent, new ViewStyle { Fills = Solid(s_accent), Text = s_onAccent }),
         (StyleRole.Panel, new ViewStyle { Within = [(StyleRole.Card, s_nested)] }),
@@ -463,31 +512,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             States = s_signaled,
         }),
         (StyleRole.Icon, ViewStyle.Unpainted with { Fills = Solid(s_inherited) }),
-        (StyleRole.Chevron, Glyph(Regular.ChevronRight, s_soft) with { States = [(StyleState.Chosen, new ViewStyle { Turn = 90f })] }),
-        (StyleRole.Checkmark, Glyph(Regular.Check, s_inherited) with {
-            Fills = Seq<Material>(),
-            States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_inherited) }), (StyleState.Mixed, Glyph(Regular.Minus, s_inherited))],
-        }),
-        (StyleRole.Dismiss, Glyph(Regular.X, s_soft)),
-        (StyleRole.Magnifier, Glyph(Regular.Search, s_soft)),
-        (StyleRole.Add, Glyph(Regular.Plus, s_inherited)),
-        (StyleRole.Subtract, Glyph(Regular.Minus, s_inherited)),
-        (StyleRole.Overflow, Glyph(Regular.Ellipsis, s_soft)),
-        (StyleRole.Revert, Glyph(Regular.Undo2, s_inherited)),
-        (StyleRole.Pin, Glyph(Regular.Pin, s_soft) with { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_accent) })] }),
-        (StyleRole.Visibility, Glyph(Regular.Eye, s_inherited) with { States = [(StyleState.Disabled, Glyph(Regular.EyeOff, s_soft))] }),
-        (StyleRole.Lock, Glyph(Regular.Lock, s_inherited) with { States = [(StyleState.Disabled, Glyph(Regular.LockOpen, s_soft))] }),
-        (StyleRole.Status, Glyph(Regular.Info, s_accent) with {
-            States = [
-                (StyleState.Good, Glyph(Regular.CircleCheck, new ColorValue.Hue(PaletteHue.Good))),
-                (StyleState.Warning, Glyph(Regular.TriangleAlert, new ColorValue.Hue(PaletteHue.Warning))),
-                (StyleState.Refused, Glyph(Regular.CircleX, s_failed)),
-            ],
-        }),
-        (StyleRole.Sorter, Glyph(Regular.ArrowUpDown, s_soft) with {
-            States = [(StyleState.Chosen, Glyph(Regular.ArrowUp, s_inherited)), (StyleState.Descending, Glyph(Regular.ArrowUp, s_inherited) with { Turn = 180f })],
-        }),
-        (StyleRole.Grip, Glyph(Regular.GripVertical, s_soft)),
         (StyleRole.Well, new ViewStyle {
             Clip = Clipping.Content,
             Fills = Solid(s_dark),
@@ -533,6 +557,48 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         }),
     ]);
 
+    public static StyleSheet For(IconFamily icons)
+        => s_sheets.GetOrAdd(icons, static family => s_structural.Combine(GlyphStyles(family)));
+
+    public static StyleSheet Base { get; } = For(IconFamily.Lucide);
+
+    private static StyleSheet GlyphStyles(IconFamily icons) {
+        HashMap<StyleRole, ViewStyle> semantics = [
+            (StyleRole.Chevron, Glyph(icons, StyleRole.Chevron, s_soft) with { States = [(StyleState.Chosen, new ViewStyle { Turn = 90f })] }),
+            (StyleRole.Checkmark, Glyph(icons, StyleRole.Checkmark, s_inherited) with {
+                Fills = Seq<Material>(),
+                States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_inherited) }), (StyleState.Mixed, Glyph(icons, StyleRole.Checkmark, s_inherited, StyleState.Mixed))],
+            }),
+            (StyleRole.Dismiss, Glyph(icons, StyleRole.Dismiss, s_soft)),
+            (StyleRole.Magnifier, Glyph(icons, StyleRole.Magnifier, s_soft)),
+            (StyleRole.Add, Glyph(icons, StyleRole.Add, s_inherited)),
+            (StyleRole.Subtract, Glyph(icons, StyleRole.Subtract, s_inherited)),
+            (StyleRole.Overflow, Glyph(icons, StyleRole.Overflow, s_soft)),
+            (StyleRole.Revert, Glyph(icons, StyleRole.Revert, s_inherited)),
+            (StyleRole.Pin, Glyph(icons, StyleRole.Pin, s_soft) with { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_accent) })] }),
+            (StyleRole.Visibility, Glyph(icons, StyleRole.Visibility, s_inherited) with { States = [(StyleState.Disabled, Glyph(icons, StyleRole.Visibility, s_soft, StyleState.Disabled))] }),
+            (StyleRole.Lock, Glyph(icons, StyleRole.Lock, s_inherited) with { States = [(StyleState.Disabled, Glyph(icons, StyleRole.Lock, s_soft, StyleState.Disabled))] }),
+            (StyleRole.Status, Glyph(icons, StyleRole.Status, s_accent) with {
+                States = [
+                    (StyleState.Good, Glyph(icons, StyleRole.Status, new ColorValue.Hue(PaletteHue.Good), StyleState.Good)),
+                    (StyleState.Warning, Glyph(icons, StyleRole.Status, new ColorValue.Hue(PaletteHue.Warning), StyleState.Warning)),
+                    (StyleState.Refused, Glyph(icons, StyleRole.Status, s_failed, StyleState.Refused)),
+                ],
+            }),
+            (StyleRole.Sorter, Glyph(icons, StyleRole.Sorter, s_soft) with {
+                States = [
+                    (StyleState.Chosen, Glyph(icons, StyleRole.Sorter, s_inherited, StyleState.Chosen)),
+                    (StyleState.Descending, Glyph(icons, StyleRole.Sorter, s_inherited, StyleState.Descending) with { Turn = 180f }),
+                ],
+            }),
+            (StyleRole.Grip, Glyph(icons, StyleRole.Grip, s_soft)),
+        ];
+        HashMap<StyleRole, ViewStyle> extra = toHashMap(toSeq(icons.Glyphs.Keys)
+            .Filter(role => !semantics.ContainsKey(role))
+            .Map(role => (role, Glyph(icons, role, s_inherited))));
+        return new(semantics.Union(extra, Merge: static (_, declared, _) => declared));
+    }
+
     public static StyleSheet Hueless { get; } = new([
         (StyleRole.Accent, s_inked),
         (StyleRole.Button, new ViewStyle { States = [(StyleState.Chosen, s_inked), (StyleState.Primary, s_inked)] }),
@@ -565,8 +631,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     private static TextFace Marked(ColorValue signal) => new() { Background = signal with { Alpha = new Fraction(0.4f) } };
 
-    private static ViewStyle Glyph(string geometry, ColorValue color)
-        => ViewStyle.Unpainted with { Shape = new Shape.Icon(IconSet.Lucide, Shape.Outlined.Validated(geometry).ThrowIfFail()), Fills = Solid(color) };
+    private static ViewStyle Glyph(IconFamily icons, StyleRole role, ColorValue color, Option<StyleState> state = default)
+        => ViewStyle.Unpainted with { Shape = icons.ShapeFor(role, state).Map(static Shape (icon) => icon), Fills = Solid(color) };
 
     private static ViewStyle Ruled(Fraction resting, Fraction enhanced)
         => ViewStyle.Unpainted with {

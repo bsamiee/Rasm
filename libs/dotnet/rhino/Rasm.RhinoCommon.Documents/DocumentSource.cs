@@ -79,7 +79,13 @@ public closed record DocumentSource {
                 .Bind(static held => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(held), subject: held))
             : Fault.Of(RhinoReason.Unsupported, source));
 
-    private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) => Scopes.Acquired(open, static held => IO.lift(held.Dispose).OnMainThread);
+    private static IO<RhinoDoc> Owned(IO<RhinoDoc> open)
+        => Scopes.Acquired(
+                open.Map(static doc => (Document: doc, Serial: doc.RuntimeSerialNumber)),
+                static held => IO.lift(() => {
+                    if (RhinoDoc.FromRuntimeSerialNumber(held.Serial) is { } live) live.Dispose();
+                }).OnMainThread)
+            .Map(static held => held.Document);
 
     private static IO<RhinoDoc> Created(Option<FilePath> template) {
         IO<RhinoDoc> create = IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(template.Map(static path => path.To())))))
@@ -89,7 +95,8 @@ public closed record DocumentSource {
 
     internal static IO<RhinoDoc> ReadHeadless(IO<RhinoDoc> open)
         => IO.lift(static () => new ConcurrentBag<RhinoDoc>()).Bind(held =>
-            DocumentEvents.Opening.WithHeadless().Choose(static args => Optional(args.Document)).Subscribe(held.Add) >> open).Bracket();
+            (DocumentEvents.Opening.WithHeadless().Choose(static args => Optional(args.Document)).Subscribe(held.Add) >> open)
+                .Ensuring(IO.lift(() => GC.KeepAlive(held)))).Bracket();
 
     // --- [WINDOWS]
 
@@ -97,15 +104,17 @@ public closed record DocumentSource {
         bool session = FileTypeRow.Accepts([s_worksession], window.Path);
         return from caller in IO.env
                from turns in IO.lift(static () => new AsyncAutoResetEvent())
-               from watch in Scopes.Owned((DocumentEvents.ViewsReady.Signal()
-                   + HostEvent.Of<ViewEventArgs>(static h => RhinoView.Create += h, static h => RhinoView.Create -= h).Signal()
-                   + DocumentEvents.Closing.Signal()).Within(_ => IO.lift(turns.Set)))
+               from viewsReady in atomIO(HashSet<uint>())
+               from watch in Scopes.Owned(
+                   DocumentEvents.ViewsReady.Within(args => viewsReady.SwapIO(held => held.Add(args.DocumentSerialNumber)) >> IO.lift(turns.Set))
+                   >> (HostEvent.Of<ViewEventArgs>(static h => RhinoView.Create += h, static h => RhinoView.Create -= h).Signal()
+                       + DocumentEvents.Closing.Signal()).Within(_ => IO.lift(turns.Set)))
                from opened in Claim(window, session
                    ? IO.lift(() => Conversions.Required(Worksession.Open(window.Path), subject: window.Path)).Map(static doc => (doc, false))
                    : Open(window, caller)).Uninterrupted
                from shown in IO.lift(Fin<bool> () => RhinoDoc.FromRuntimeSerialNumber(opened.Serial) switch {
                    null or { IsClosing: true } => Fault.Of(RhinoReason.Unfinished, opened.Serial),
-                   var doc => session || opened.Reused || doc.IsHeadless || doc.Views.Any(),
+                   var doc => session || opened.Reused || doc.IsHeadless || doc.Views.Any() || viewsReady.Value.Contains(opened.Serial),
                }).OnMainThread
                    .Bind(ready => unless(ready, Session.Waited(token => turns.WaitAsync(token).ToUnit())).As().Map(_ => ready))
                    .RepeatUntil(static ready => ready)
@@ -144,24 +153,29 @@ public closed record DocumentSource {
     private static IO<(RhinoDoc Document, bool Reused)> OpenMac(FilePath path, EnvIO caller)
         => (from url in use(() => NSUrl.FromFilename(path.To()))
             from completion in IO.lift(static () => new TaskCompletionSource<Fin<(NSDocument Window, bool Reused)>>(TaskCreationOptions.RunContinuationsAsynchronously))
-            from ending in HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static deliver => (_, args) => deliver(args))
-                .Subscribe(_ => ignore(completion.TrySetResult(Fault.Of(RhinoReason.Unfinished, path))))
+            from ending in ApplicationEvents.Closing.Subscribe(_ => ignore(completion.TrySetResult(Fault.Of(RhinoReason.Unfinished, path))))
             from running in IO.lift(() => Fault.Unless(!RhinoApp.IsClosing, RhinoReason.Unfinished, path))
             from requested in IO.lift(() => NSDocumentController.SharedDocumentController.OpenDocument(url, display: true, (window, reused, error) =>
                 ignore(completion.TrySetResult(Optional(window).ToFin(Fault.Of(RhinoReason.Unreadable, (path, error?.LocalizedDescription))).Map(held => (held, reused)))
                     ? unit
-                    : Abandoned(window, reused))))
+                    : CloseAbandoned(window, reused))))
             from outcome in Session.Waited(completion.Task.WaitAsync).Scoped(Some(caller))
                 | @catch(error => IO.lift(() => completion.TrySetCanceled(caller.Token))
                     .Bind(cancelled => cancelled
                         ? unitIO
-                        : IO.liftAsync(() => completion.Task.WaitAsync(caller.Token)).Map(static late => late.Map(static held => Abandoned(held.Window, held.Reused)).IfFail(unit)))
-                    .OnMainThread >> IO.fail<Fin<(NSDocument Window, bool Reused)>>(error))
+                        : IO.liftAsync(() => completion.Task).Map(static late => late.Map(static held => Abandoned(held.Window, held.Reused)).IfFail(unit)))
+                    .OnMainThread.Uninterrupted >> IO.fail<Fin<(NSDocument Window, bool Reused)>>(error))
             from opened in IO.lift(outcome)
             from document in IO.lift(() => Conversions.Required(RhinoDoc.FromFilePath(opened.Window.FileUrl?.Path ?? path.To()), subject: path))
                 .OnMainThread
-                | @catch(error => IO.lift(() => Abandoned(opened.Window, opened.Reused)).OnMainThread >> IO.fail<RhinoDoc>(error))
+                | @catch(error => IO.lift(() => Abandoned(opened.Window, opened.Reused)).OnMainThread.Uninterrupted >> IO.fail<RhinoDoc>(error))
             select (document, opened.Reused)).Bracket();
+
+    [SupportedOSPlatform("macos")]
+    private static Unit CloseAbandoned(NSDocument? window, bool reused)
+        => RhinoApp.IsOnMainThread
+            ? Abandoned(window, reused)
+            : ignore(Session.StartAsync(IO.lift(() => Abandoned(window, reused)).OnMainThread.Uninterrupted));
 
     [SupportedOSPlatform("macos")]
     private static Unit Abandoned(NSDocument? window, bool reused) => reused ? unit : Optional(window).Iter(static held => held.Close());

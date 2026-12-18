@@ -33,8 +33,21 @@ public closed record EditorExtension {
             select unit).BracketFail().OnMainThread;
 
     public static IO<Unit> Opened(Func<Editor, IO<Unit>> attach)
-        => Readiness.Reached(LoadState.Editor)
-            >> IO.lift(static () => Conversions.Required(Editor.Instance, subject: nameof(Editor))).Bind(attach).OnMainThread;
+        => Readiness.Reached(LoadState.Editor) >> (
+            from scope in IO.env
+            from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+            from released in Scopes.Released(Scopes.Clear(slot).OnMainThread)
+            from followed in Followed(attach, slot, scope)
+            select unit).OnMainThread;
+
+    private static IO<Unit> Followed(Func<Editor, IO<Unit>> attach, Ref<Option<Owned<Unit>>> slot, EnvIO scope) {
+        IO<Option<Editor>> current = IO.lift(static () => Optional(Editor.Instance));
+        IO<Unit> Watch() => Scopes.Replace(slot, MainLoop.Idle.Within(_ => current.Bind(found => found.Traverse(Mount).As()).Map(unit))).Scoped(Some(scope));
+        IO<Unit> Mount(Editor editor)
+            => Scopes.Replace(slot, attach(editor)
+                >> HostEvent.Of<EventArgs>(handler => editor.Closed += handler, handler => editor.Closed -= handler).Within(_ => Watch())).Scoped(Some(scope));
+        return current.Bind(found => found.Match(Some: Mount, None: Watch));
+    }
 
     private static IO<Unit> Registered(Editor editor, Seq<CanvasCommand> commands) {
         Canvas canvas = editor.Canvas;
@@ -48,7 +61,7 @@ public closed record EditorExtension {
                    select unit).As()
                from keyed in when(shortcuts.Count > 0,
                    HostEvent.Of<KeyEventArgs>(handler => canvas.KeyDown += handler, handler => canvas.KeyDown -= handler)
-                       .Within(args => when(!args.Handled, IO.lift(() => Keyed(canvas, shortcuts[args.KeyData], args))).As())).As()
+                       .Within(args => unless(args.Handled, IO.lift(() => Keyed(canvas, shortcuts[args.KeyData], args)).Bind(static keyed => keyed)).As())).As()
                select unit;
     }
 
@@ -61,73 +74,54 @@ public closed record EditorExtension {
     internal static IO<Unit> Panelled(IDocumentObject owner, InputPanel panel)
         => from target in IO.lift(() => Optional(Editor.Instance?.Canvas).Filter(canvas => canvas.AllowedActions.AllowObjectMenu
                && owner.Document is { } document && ReferenceEquals(canvas.Document, document) && ReferenceEquals(document.Objects.Find(owner.InstanceId), owner)))
-           from added in target.Traverse(canvas => IO.lift(() => {
-                   SelectionResult hit = CanvasEvents.Pick(owner, canvas.Map(Mouse.Position, CoordinateSystem.Screen, CoordinateSystem.Content));
-                   return s_panels.TryGetValue(canvas, out Ref<Seq<PanelCommands>>? registrations)
-                       ? (Pick: hit, Commands: registrations.Value.Bind(batch => batch.Items.Choose(command => Placed(command, place => Matches(place, hit)))
-                           .Map(command => Guarded(command, _ => registrations.Value.Exists(held => ReferenceEquals(held, batch)), static _ => true))).Strict())
-                       : (Pick: hit, Commands: Seq<CanvasCommand>());
-               }).Bind(rows => rows.Commands.MapM(command => Appended(canvas, panel, command, rows.Pick))).Map(unit)).As()
+           from added in target.Traverse(canvas =>
+               from hit in IO.lift(() => CanvasEvents.Pick(owner, canvas.Map(Mouse.Position, CoordinateSystem.Screen, CoordinateSystem.Content)))
+               from registrations in IO.lift(() => s_panels.GetValue(canvas, static _ => Ref(Seq<PanelCommands>())))
+               from appended in registrations.Value.Bind(batch => batch.Items.Choose(command => Placed(command, place => Matches(place, hit)))
+                       .Map(command => command with { Enabled = held => registrations.Value.Exists(live => ReferenceEquals(live, batch)) && command.Enabled(held) }))
+                   .MapM(command => Appended(canvas, panel, command, hit))
+               select unit).As()
            select unit;
 
     private static IO<Unit> Appended(Canvas canvas, InputPanel panel, CanvasCommand command, SelectionResult pick)
         => command.Action switch {
             CanvasAction.Group group => (
                 from category in Scopes.Acquired(IO.lift(() => panel.BeginCategory(command.Nomen.Name)))
-                from buttons in group.Commands.MapM(child => Appended(canvas, panel, Guarded(child, command.Enabled, command.EnabledAt), pick))
+                from buttons in group.Commands.MapM(child => Appended(canvas, panel, child.Under(command), pick))
                 select unit).Bracket(),
-            CanvasAction.Choice choice => choice.Checked.Read.Bind(checkedAt => IO.lift(() => {
-                bool refreshing = false;
-                Seq<RadioToggle> radios = [];
-                IO<Unit> refresh = choice.Checked.Read.Map(current => {
-                    refreshing = true;
-                    try {
-                        return radios.Map(static (radio, index) => (radio, index)).Iter(row => row.radio.SetState(current(row.index)));
-                    } finally {
-                        refreshing = false;
-                    }
-                });
-                radios = choice.Items.Map((item, index) => {
-                    CanvasCommand option = command with { Action = new CanvasAction.Run(_ => item.Select) };
-                    return new RadioToggle(command.Icon.ValueUnsafe(), item.Nomen.WithSection(command.Nomen.Name), checkedAt(index),
-                        active => { if (active && !refreshing) option.Execute(canvas, Some(pick), refresh); }) {
-                        Enabled = option.Available(canvas, Some(pick)),
-                        Style = command.Icon.IsSome ? IconTextStyle.Both : IconTextStyle.Text,
-                    };
-                }).Strict();
-                _ = panel.AddBar(drawCategoryLabels: false, [.. radios]);
-            })),
-            CanvasAction.Toggle toggle => toggle.State.Read.Bind(active => IO.lift(() => {
-                CheckBox check = new() { Text = command.Nomen.Name, ToolTip = command.Nomen.Info, Checked = active, Enabled = command.Available(canvas, Some(pick)) };
-                bool refreshing = false;
-                IO<Unit> refresh = toggle.State.Read.Map(current => {
-                    refreshing = true;
-                    try {
-                        check.Checked = current;
-                    } finally {
-                        refreshing = false;
-                    }
-                    return unit;
-                });
-                check.CheckedChanged += (_, _) => {
-                    if (!refreshing && check.Checked is { } chosen)
-                        _ = (command with { Action = new CanvasAction.Run(_ => toggle.State.Write(chosen)) }).Execute(canvas, Some(pick), refresh);
-                };
-                panel.Add(check);
-            })),
-            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit => IO.lift(() => {
-                _ = panel.AddBar(drawCategoryLabels: false, new PushButton(command.Icon.ValueUnsafe(), command.Nomen, () => command.Execute(canvas, Some(pick))) {
+            CanvasAction.Choice choice =>
+                from checkedAt in choice.Checked.Read
+                from shown in IO.lift(static () => Ref(Seq<RadioToggle>()))
+                let refresh = shown.ValueIO.Bind(radios => choice.Checked.Read.Map(current => radios.Map(static (radio, index) => (Radio: radio, Index: index))
+                    .Filter(row => row.Radio.State != current(row.Index)).Iter(row => row.Radio.SetState(current(row.Index)))))
+                from radios in IO.lift(() => choice.Items.Map((item, index) => new RadioToggle(command.Icon.ValueUnsafe(), item.Nomen.WithSection(command.Nomen.Name),
+                    checkedAt(index), active => Selected(command, choice, index, active).Execute(canvas, Some(pick), Some(refresh))) {
                     Enabled = command.Available(canvas, Some(pick)),
-                    Style = command.Icon.IsSome ? IconTextStyle.Both : IconTextStyle.Text,
-                });
-            }),
+                    Style = Styled(command),
+                }).Strict())
+                from held in shown.SwapIO(_ => radios)
+                from added in IO.lift(() => panel.AddBar(drawCategoryLabels: false, [.. radios]))
+                select unit,
+            CanvasAction.Toggle toggle =>
+                from active in toggle.State.Read
+                from check in IO.lift(() => new CheckBox { Text = command.Nomen.Name, ToolTip = command.Nomen.Info, Checked = active, Enabled = command.Available(canvas, Some(pick)) })
+                let refresh = toggle.State.Read.Bind(current => when(check.Checked != current, IO.lift(() => check.Checked = current).Map(unit)).As())
+                from hooked in IO.lift(() => check.CheckedChanged += (_, _) => Optional(check.Checked).Iter(chosen =>
+                    (command with { Action = new CanvasAction.Run(_ => toggle.State.Read.Bind(current => when(current != chosen, toggle.State.Write(chosen)).As())) })
+                        .Execute(canvas, Some(pick), Some(refresh))))
+                from added in IO.lift(() => panel.Add(check))
+                select unit,
+            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit =>
+                IO.lift(() => panel.AddBar(drawCategoryLabels: false, new PushButton(command.Icon.ValueUnsafe(), command.Nomen, () => command.Execute(canvas, Some(pick))) {
+                    Enabled = command.Available(canvas, Some(pick)),
+                    Style = Styled(command),
+                })).Map(unit),
         };
 
-    private static CanvasCommand Guarded(CanvasCommand command, Func<Canvas, bool> enabled, Func<SelectionResult, bool> enabledAt)
-        => command with {
-            Enabled = canvas => enabled(canvas) && command.Enabled(canvas),
-            EnabledAt = pick => enabledAt(pick) && command.EnabledAt(pick),
-        };
+    private static CanvasCommand Selected(CanvasCommand command, CanvasAction.Choice choice, int index, bool active)
+        => command with { Action = new CanvasAction.Run(_ => when(active, choice.Checked.Read.Bind(current => when(!current(index), choice.Items[index].Select).As())).As()) };
+
+    private static IconTextStyle Styled(CanvasCommand command) => command.Icon.IsSome ? IconTextStyle.Both : IconTextStyle.Text;
 
     private static bool HasContext(CanvasCommand command)
         => command.Places.Exists(static place => place is CommandPlace.Context)
@@ -147,7 +141,7 @@ public closed record EditorExtension {
     private static Seq<CanvasCommand> Shortcuts(CanvasCommand command, Seq<CommandPlace> inherited = default) {
         Seq<CommandPlace> places = command.Places.IsEmpty ? inherited : command.Places;
         return command.Action switch {
-            CanvasAction.Group group => group.Commands.Bind(child => Shortcuts(Guarded(child, command.Enabled, command.EnabledAt), places)),
+            CanvasAction.Group group => group.Commands.Bind(child => Shortcuts(child.Under(command), places)),
             CanvasAction.Choice => [],
             CanvasAction.Run or CanvasAction.Edit or CanvasAction.Picked or CanvasAction.Toggle
                 => command.Shortcut is Keys.None || (command.Action is not CanvasAction.Picked && places.Exists(static place => place is CommandPlace.Menu))
@@ -155,21 +149,22 @@ public closed record EditorExtension {
         };
     }
 
-    private static Unit Keyed(Canvas canvas, IEnumerable<CanvasCommand> commands, KeyEventArgs args) {
-        Lazy<Option<SelectionResult>> hovered = new(() => {
-            PointF point = canvas.PointFromScreen(Mouse.Position);
-            return new RectangleF(canvas.Size).Contains(point) ? Picked(canvas, point) : None;
-        });
-        return toSeq(commands).Choose(command => {
-            bool contextual = command.Places.Exists(static place => place is CommandPlace.Context);
-            Option<SelectionResult> pick = command.Action is CanvasAction.Picked || contextual
-                ? hovered.Value.Filter(hit => contextual ? command.Places.Exists(place => Matches(place, hit)) : hit.Kind is not Pick.None)
-                : None;
-            return Conversions.Present((!contextual || pick.IsSome) && command.Available(canvas, pick), (command, pick));
-        }).Head.Iter(chosen => {
-            args.Handled = true;
-            chosen.command.Execute(canvas, chosen.pick);
-        });
+    private static IO<Unit> Keyed(Canvas canvas, IEnumerable<CanvasCommand> commands, KeyEventArgs args) {
+        Lazy<Option<SelectionResult>> hovered = new(() => Hovered(canvas));
+        return toSeq(commands).Choose(command => Targeted(command, hovered).Filter(pick => command.Available(canvas, pick)).Map(pick => (Command: command, Pick: pick))).Head
+            .Traverse(chosen => IO.lift(() => args.Handled = true) >> IO.lift(() => chosen.Command.Execute(canvas, chosen.Pick))).As().Map(unit);
+    }
+
+    private static Option<Option<SelectionResult>> Targeted(CanvasCommand command, Lazy<Option<SelectionResult>> hovered)
+        => (command.Action, command.Places.Exists(static place => place is CommandPlace.Context)) switch {
+            (_, true) => hovered.Value.Filter(hit => command.Places.Exists(place => Matches(place, hit))).Map(static hit => Some(hit)),
+            (CanvasAction.Picked, false) => Some(hovered.Value.Filter(static hit => hit.Kind is not Pick.None)),
+            _ => Some(Option<SelectionResult>.None),
+        };
+
+    private static Option<SelectionResult> Hovered(Canvas canvas) {
+        PointF point = canvas.PointFromScreen(Mouse.Position);
+        return Conversions.Present(new RectangleF(canvas.Size).Contains(point), point).Bind(inside => Picked(canvas, inside));
     }
 
     private static IO<Unit> Menued(Editor editor, Canvas canvas, Seq<CanvasCommand> commands)
@@ -196,20 +191,21 @@ public closed record EditorExtension {
            }))
            from items in found.Traverse(pick => commands.Choose(command => Placed(command, place => Matches(place, pick)))
                .MapM(command => command.Items(canvas, Some(pick), None)).Map(static nested => nested.Flatten().Strict())).As()
-           from added in IO.lift(() => items.Filter(static held => !held.IsEmpty).Iter(held => {
-               ContextMenu menu = args.Menu;
-               if (args.IsMenu) menu.AddSeparator();
-               menu.Items.AddRange(held);
-               void Closed(object? sender, EventArgs e) {
-                   menu.Closed -= Closed;
-                   Application.Instance.AsyncInvoke(() => held.Iter(item => {
-                       menu.Items.Remove(item);
-                       item.Dispose();
-                   }));
-               }
-               menu.Closed += Closed;
-           }))
+           from added in items.Filter(static held => !held.IsEmpty).Traverse(held =>
+               from separated in when(args.IsMenu, IO.lift(() => args.Menu.AddSeparator()).Map(unit)).As()
+               from listed in IO.lift(() => args.Menu.Items.AddRange(held))
+               from closing in IO.lift(() => Discarded(args.Menu, held))
+               select unit).As()
            select unit;
+
+    private static Unit Discarded(ContextMenu menu, Seq<MenuItem> items) {
+        void Closed(object? sender, EventArgs args) {
+            menu.Closed -= Closed;
+            Application.Instance.AsyncInvoke(() => items.Iter(item => menu.Items.Remove(item)).Return(items.Iter(static item => item.Dispose())));
+        }
+        menu.Closed += Closed;
+        return unit;
+    }
 
     private static bool Matches(CommandPlace place, SelectionResult pick)
         => place is CommandPlace.Context context && context.Kind == pick.Kind && context.Shown(pick);

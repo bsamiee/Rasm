@@ -1,49 +1,365 @@
 internal import AVFoundation
-internal import CoreGraphics
+public import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Interface
+internal import OrderedCollections
+internal import QuartzCore
 public import Rendering
 public import SwiftUI
 internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public enum ImageFetchQuality: CGFloat, CaseIterable, Equatable, Hashable, Sendable {
+    case preview = 0.5
+    case standard = 1.0
+    case high = 1.5
+    case full = 2.0
+}
+
+public struct ImagePixelBucket: Equatable, Hashable, Sendable {
+    public static let minimumBucketDimension = 64
+
+    public let maximumPixelDimension: Int
+    public let targetPixelSize: CGSize
+
+    public init(maximumPixelDimension: Int, targetPixelSize: CGSize) {
+        let clamped = max(1, maximumPixelDimension)
+        self.maximumPixelDimension = clamped
+        self.targetPixelSize =
+            targetPixelSize.width.isFinite && targetPixelSize.height.isFinite && targetPixelSize.width > 0 && targetPixelSize.height > 0
+            ? targetPixelSize : CGSize(width: clamped, height: clamped)
+    }
+
+    public static func resolve(
+        endpointSize: CGSize, displayScale: CGFloat, naturalPixelSize: CGSize? = nil, maximumAllowedDimension: Int? = nil, quality: ImageFetchQuality = .standard,
+        stepMultiplier: CGFloat = sqrt(2.0)
+    ) -> Self {
+        let scale = displayScale.isFinite && displayScale > 0 ? displayScale : 1
+        let factor = quality.rawValue
+        let step = stepMultiplier.isFinite && stepMultiplier > 1 ? stepMultiplier : sqrt(2.0)
+        let validEndpoint = endpointSize.width.isFinite && endpointSize.height.isFinite && endpointSize.width > 0 && endpointSize.height > 0
+        let rawTarget: CGSize =
+            switch validEndpoint {
+            case true: CGSize(width: endpointSize.width * scale * factor, height: endpointSize.height * scale * factor)
+            case false: CGSize(width: CGFloat(minimumBucketDimension), height: CGFloat(minimumBucketDimension))
+            }
+        let fittedTarget: CGSize =
+            switch naturalPixelSize {
+            case let natural? where natural.width.isFinite && natural.height.isFinite && natural.width > 0 && natural.height > 0:
+                AVMakeRect(aspectRatio: natural, insideRect: CGRect(origin: .zero, size: rawTarget)).size
+            default: rawTarget
+            }
+        let naturalCap: Int? = naturalPixelSize.flatMap { natural in
+            natural.width.isFinite && natural.height.isFinite && natural.width > 0 && natural.height > 0 ? Int(ceil(max(natural.width, natural.height))) : nil
+        }
+        let ceiling = [naturalCap, maximumAllowedDimension.flatMap { $0 > 0 ? $0 : nil }].compactMap(\.self).min()
+        let desiredLongest = max(CGFloat(minimumBucketDimension), max(fittedTarget.width, fittedTarget.height))
+        let quantizedRaw: Int =
+            switch desiredLongest <= CGFloat(minimumBucketDimension) {
+            case true: minimumBucketDimension
+            case false:
+                {
+                    let exponent = ceil(log(desiredLongest / CGFloat(minimumBucketDimension)) / log(step))
+                    let bucket = CGFloat(minimumBucketDimension) * pow(step, max(0, exponent))
+                    return bucket.isFinite ? max(minimumBucketDimension, Int(ceil(bucket))) : minimumBucketDimension
+                }()
+            }
+        let dimension = ceiling.map { min(quantizedRaw, max(1, $0)) } ?? quantizedRaw
+        let aspect: CGFloat =
+            switch naturalPixelSize {
+            case let natural? where natural.width.isFinite && natural.height.isFinite && natural.width > 0 && natural.height > 0: natural.width / natural.height
+            default: fittedTarget.height > 0 ? fittedTarget.width / fittedTarget.height : 1
+            }
+        let pixelSize: CGSize =
+            aspect >= 1
+            ? CGSize(width: CGFloat(dimension), height: max(1, (CGFloat(dimension) / aspect).rounded()))
+            : CGSize(width: max(1, (CGFloat(dimension) * aspect).rounded()), height: CGFloat(dimension))
+        return Self(maximumPixelDimension: dimension, targetPixelSize: pixelSize)
+    }
+}
+
+private struct FileRevisionKey: Equatable, Hashable, Sendable {
+    let device: Int64
+    let inode: UInt64
+    let size: Int64
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+    let changedSeconds: Int
+    let changedNanoseconds: Int
+
+    init(_ stat: Stat) {
+        device = Int64(stat.st_dev)
+        inode = UInt64(stat.st_ino)
+        size = Int64(stat.st_size)
+        modifiedSeconds = stat.st_mtim.tv_sec
+        modifiedNanoseconds = stat.st_mtim.tv_nsec
+        changedSeconds = stat.st_ctim.tv_sec
+        changedNanoseconds = stat.st_ctim.tv_nsec
+    }
+}
+
+private struct NormalizedRectKey: Equatable, Hashable, Sendable {
+    let x: UInt64
+    let y: UInt64
+    let width: UInt64
+    let height: UInt64
+
+    init?(_ rect: CGRect?) {
+        switch rect {
+        case let value? where !value.isNull && value.origin.isFinite && value.size.isFinite && value.width > 0 && value.height > 0:
+            let standardized = value.standardized
+            x = Double(standardized.origin.x).bitPattern
+            y = Double(standardized.origin.y).bitPattern
+            width = Double(standardized.size.width).bitPattern
+            height = Double(standardized.size.height).bitPattern
+        default: return nil
+        }
+    }
+}
+
+public struct ImageSourceFamily: Equatable, Hashable, Sendable {
+    private enum SourceIdentity: Equatable, Hashable, Sendable {
+        case file(URL, FileRevisionKey?)
+        case data(Data)
+        case raster(RasterRevision)
+    }
+
+    private let source: SourceIdentity
+    private let crop: NormalizedRectKey?
+    private let frameIndex: Int?
+    private let colorProfile: String?
+    private let dynamicRange: DynamicRangeMode?
+
+    fileprivate init(thumbnail: ImageThumbnail, version: Stat?, crop: CGRect?, index: Int?, colorProfile: String?, range: DynamicRangeMode?) {
+        source =
+            switch thumbnail {
+            case .file(let url): .file(url, version.map(FileRevisionKey.init))
+            case .data(let data): .data(data)
+            }
+        self.crop = NormalizedRectKey(crop)
+        self.frameIndex = index
+        self.colorProfile = colorProfile
+        self.dynamicRange = range
+    }
+
+    fileprivate init(raster: RasterRevision, region: CGRect?, colorProfile: String?, range: DynamicRangeMode?) {
+        source = .raster(raster)
+        self.crop = NormalizedRectKey(region)
+        self.frameIndex = nil
+        self.colorProfile = colorProfile ?? (raster.colorSpace?.name as String?)
+        self.dynamicRange = range
+    }
+}
+
+private struct DecodedImageCacheKey: Equatable, Hashable, Sendable {
+    let family: ImageSourceFamily
+    let maximumPixelDimension: Int
+}
+
+private struct DecodedImagePayload: Sendable {
+    let cgImage: CGImage
+    let dynamicRange: Image.DynamicRange?
+}
+
 public struct ThumbnailRequest: Equatable, Sendable {
-    private enum Source: Equatable, Sendable {
-        case encoded(ImageThumbnail, Stat?, index: Int?, range: DynamicRangeMode?)
-        case raster(RasterRevision, region: CGRect?)
+    fileprivate enum Source: Equatable, Sendable {
+        case encoded(ImageThumbnail, Stat?, crop: CGRect?, index: Int?, colorProfile: String?, range: DynamicRangeMode?)
+        case raster(RasterRevision, region: CGRect?, colorProfile: String?, range: DynamicRangeMode?)
     }
 
-    private let source: Source
-    private let maximumPixelDimension: Int
+    fileprivate let source: Source
+    public let maximumPixelDimension: Int
+    public let sourceFamily: ImageSourceFamily
 
-    init(thumbnail: ImageThumbnail, maximumPixelDimension: Int, at index: Int? = nil, range: DynamicRangeMode? = nil) {
-        source = .encoded(thumbnail, thumbnail.fileVersion, index: index, range: range)
-        self.maximumPixelDimension = maximumPixelDimension
+    public init(
+        thumbnail: ImageThumbnail, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil
+    ) {
+        let version = thumbnail.fileVersion
+        let dimension = max(1, maximumPixelDimension)
+        source = .encoded(thumbnail, version, crop: crop, index: index, colorProfile: colorProfile, range: range)
+        self.maximumPixelDimension = dimension
+        sourceFamily = ImageSourceFamily(thumbnail: thumbnail, version: version, crop: crop, index: index, colorProfile: colorProfile, range: range)
     }
 
-    init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil) {
-        source = .raster(raster, region: region)
-        self.maximumPixelDimension = maximumPixelDimension
+    public init(thumbnail: ImageThumbnail, bucket: ImagePixelBucket, crop: CGRect? = nil, at index: Int? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil) {
+        self.init(thumbnail: thumbnail, maximumPixelDimension: bucket.maximumPixelDimension, crop: crop, at: index, colorProfile: colorProfile, range: range)
     }
+
+    public init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil) {
+        let dimension = max(1, maximumPixelDimension)
+        source = .raster(raster, region: region, colorProfile: colorProfile, range: range)
+        self.maximumPixelDimension = dimension
+        sourceFamily = ImageSourceFamily(raster: raster, region: region, colorProfile: colorProfile, range: range)
+    }
+
+    public init(raster: RasterRevision, bucket: ImagePixelBucket, region: CGRect? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil) {
+        self.init(raster: raster, maximumPixelDimension: bucket.maximumPixelDimension, region: region, colorProfile: colorProfile, range: range)
+    }
+
+    fileprivate var cacheKey: DecodedImageCacheKey { DecodedImageCacheKey(family: sourceFamily, maximumPixelDimension: maximumPixelDimension) }
 
     func image(scale: CGFloat) async throws(RenderingError) -> Image {
+        let payload = try await DecodedImageCoalescer.shared.load(for: self)
+        return Image(decorative: payload.cgImage, scale: scale).allowedDynamicRange(payload.dynamicRange)
+    }
+}
+
+public enum FetchedImagePhase<Failure: Error> {
+    case empty
+    case success(Image)
+    case failure(Failure)
+
+    public var image: Image? {
+        switch self {
+        case .success(let image): image
+        case .empty, .failure: nil
+        }
+    }
+
+    public var error: Failure? {
+        switch self {
+        case .failure(let error): error
+        case .empty, .success: nil
+        }
+    }
+
+    public var asyncImagePhase: AsyncImagePhase {
+        switch self {
+        case .empty: .empty
+        case .success(let image): .success(image)
+        case .failure(let error): .failure(error)
+        }
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+private actor DecodedImageCoalescer {
+    private struct InFlight {
+        let task: Task<Result<DecodedImagePayload, RenderingError>, Never>
+        var waiters: Set<UUID>
+    }
+
+    static let shared = DecodedImageCoalescer(capacity: 64)
+
+    private let capacity: Int
+    private var cache: OrderedDictionary<DecodedImageCacheKey, DecodedImagePayload> = [:]
+    private var inFlight: [DecodedImageCacheKey: InFlight] = [:]
+
+    init(capacity: Int) { self.capacity = max(1, capacity) }
+
+    func load(for request: ThumbnailRequest) async throws(RenderingError) -> DecodedImagePayload {
+        try RenderingError.checkCancellation()
+        let key = request.cacheKey
+        switch touchCached(key) {
+        case let cached?: return cached
+        case nil: ()
+        }
+        let waiterID = UUID()
+        let sharedTask = registerWaiter(waiterID, for: key, request: request)
+        let outcome: Result<DecodedImagePayload, RenderingError> = await withTaskCancellationHandler {
+            await sharedTask.value
+        } onCancel: {
+            Task<Void, Never> { await self.cancelWaiter(waiterID, for: key) }
+        }
+        removeWaiter(waiterID, for: key)
+        try RenderingError.checkCancellation()
+        return try outcome.get()
+    }
+
+    private func touchCached(_ key: DecodedImageCacheKey) -> DecodedImagePayload? {
+        switch cache.removeValue(forKey: key) {
+        case let payload?:
+            cache[key] = payload
+            return payload
+        case nil: return nil
+        }
+    }
+
+    private func storeCached(_ payload: DecodedImagePayload, for key: DecodedImageCacheKey) {
+        cache[key] = payload
+        let overflow = max(0, cache.count - capacity)
+        (0..<overflow).forEach { _ in _ = cache.removeFirst() }
+    }
+
+    private func registerWaiter(_ waiterID: UUID, for key: DecodedImageCacheKey, request: ThumbnailRequest) -> Task<Result<DecodedImagePayload, RenderingError>, Never> {
+        switch inFlight[key] {
+        case var active?:
+            active.waiters.insert(waiterID)
+            inFlight[key] = active
+            return active.task
+        case nil:
+            let task = Task<Result<DecodedImagePayload, RenderingError>, Never> {
+                let result = await Result { () async throws(RenderingError) in try await Self.decode(request) }
+                await self.finishDecode(key: key, result: result)
+                return result
+            }
+            inFlight[key] = InFlight(task: task, waiters: [waiterID])
+            return task
+        }
+    }
+
+    private func removeWaiter(_ waiterID: UUID, for key: DecodedImageCacheKey) {
+        switch inFlight[key] {
+        case var active?:
+            active.waiters.remove(waiterID)
+            inFlight[key] = active.waiters.isEmpty ? nil : active
+        case nil: ()
+        }
+    }
+
+    private func cancelWaiter(_ waiterID: UUID, for key: DecodedImageCacheKey) {
+        switch inFlight[key] {
+        case var active?:
+            active.waiters.remove(waiterID)
+            switch active.waiters.isEmpty {
+            case true:
+                active.task.cancel()
+                inFlight.removeValue(forKey: key)
+            case false: inFlight[key] = active
+            }
+        case nil: ()
+        }
+    }
+
+    private func finishDecode(key: DecodedImageCacheKey, result: Result<DecodedImagePayload, RenderingError>) {
+        inFlight.removeValue(forKey: key)
+        switch result {
+        case .success(let payload): storeCached(payload, for: key)
+        case .failure: ()
+        }
+    }
+
+    private static func decode(_ request: ThumbnailRequest) async throws(RenderingError) -> DecodedImagePayload {
+        try RenderingError.checkCancellation()
         let pixels: CGImage =
-            switch source {
-            case .encoded(let thumbnail, let version, let index, let range):
-                switch (try await thumbnail.decode(maximumPixelDimension: maximumPixelDimension, at: index, range: range), thumbnail.fileVersion) {
-                case (let decoded, version): decoded
+            switch request.source {
+            case .encoded(let thumbnail, let version, let crop, let index, _, let range):
+                switch (try await thumbnail.decode(maximumPixelDimension: request.maximumPixelDimension, at: index, range: range), thumbnail.fileVersion) {
+                case (let decoded, version):
+                    switch crop {
+                    case let cropRect? where !cropRect.isEmpty && cropRect.origin.isFinite && cropRect.size.isFinite:
+                        {
+                            let bounds = CGRect(x: 0, y: 0, width: decoded.width, height: decoded.height)
+                            let target = cropRect.standardized.integral.intersection(bounds)
+                            return target.isEmpty ? decoded : (decoded.cropping(to: target) ?? decoded)
+                        }()
+                    default: decoded
+                    }
                 default: throw RenderingError(.cancelled)
                 }
-            case .raster(let revision, let region): try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region)
+            case .raster(let revision, let region, _, _):
+                try await revision.preview(maximumPixelDimension: request.maximumPixelDimension, in: region)
             }
+        try RenderingError.checkCancellation()
         let dynamicRange: Image.DynamicRange? =
-            switch source {
-            case .encoded(_, _, _, let range?): range.isExtended ? .high : .standard
+            switch request.source {
+            case .encoded(_, _, _, _, _, let range?), .raster(_, _, _, let range?): range.isExtended ? .high : .standard
             default: pixels.contentHeadroom > 1 ? .high : nil
             }
-        return Image(decorative: pixels, scale: scale).allowedDynamicRange(dynamicRange)
+        return DecodedImagePayload(cgImage: pixels, dynamicRange: dynamicRange)
     }
 }
 
@@ -52,10 +368,11 @@ private struct ImageFetchKey<Request: Equatable & Sendable>: Equatable, Sendable
     let scale: CGFloat?
 }
 
-private struct ImageFetchResponse<Request: Equatable & Sendable> {
+private struct ImageFetchResponse<Request: Equatable & Sendable, Failure: Error> {
     let key: ImageFetchKey<Request>
-    let phase: AsyncImagePhase
+    let phase: FetchedImagePhase<Failure>
     let lastImage: Image?
+    let lastKey: ImageFetchKey<Request>?
 }
 
 private enum ImageFetchScale {
@@ -96,25 +413,43 @@ private struct ImageLayoutInput: Equatable {
 
 public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Content: View>: View {
     @Environment(\.displayScale) private var displayScale
-    @State private var response: ImageFetchResponse<Request>?
-    @State private var operation: UUID?
+    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.theme) private var theme
+    @State private var response: ImageFetchResponse<Request, Failure>?
+    @State private var latestToken: UInt64 = 0
+    @State private var readyGeneration: UInt64 = 0
     private let request: Request?
     private let retainsPreviousImage: Bool
     private let fetchScale: ImageFetchScale
+    private let isSameFamily: (@Sendable (Request, Request) -> Bool)?
     private let fetch: @Sendable (Request, CGFloat?) async throws(Failure) -> Image
-    private let content: (AsyncImagePhase) -> Content
+    private let content: (FetchedImagePhase<Failure>) -> Content
 
     public init(
         request: Request?, retainsPreviousImage: Bool = false, fetch: @escaping @Sendable (Request) async throws(Failure) -> Image, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
-    ) { self.init(request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, fetch: { value, _ throws(Failure) in try await fetch(value) }, content: content) }
+    ) {
+        self.init(
+            request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, isSameFamily: nil,
+            fetch: { value, _ throws(Failure) in try await fetch(value) }, content: { phase in content(phase.asyncImagePhase) })
+    }
+
+    public init(
+        request: Request?, retainsPreviousImage: Bool = false, isSameFamily: (@Sendable (Request, Request) -> Bool)? = nil, fetch: @escaping @Sendable (Request) async throws(Failure) -> Image,
+        @ContentBuilder phaseContent: @escaping (FetchedImagePhase<Failure>) -> Content
+    ) {
+        self.init(
+            request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, isSameFamily: isSameFamily,
+            fetch: { value, _ throws(Failure) in try await fetch(value) }, content: phaseContent)
+    }
 
     private init(
-        request: Request?, retainsPreviousImage: Bool, fetchScale: ImageFetchScale, fetch: @escaping @Sendable (Request, CGFloat?) async throws(Failure) -> Image,
-        @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
+        request: Request?, retainsPreviousImage: Bool, fetchScale: ImageFetchScale, isSameFamily: (@Sendable (Request, Request) -> Bool)?,
+        fetch: @escaping @Sendable (Request, CGFloat?) async throws(Failure) -> Image, @ContentBuilder content: @escaping (FetchedImagePhase<Failure>) -> Content
     ) {
         self.request = request
         self.retainsPreviousImage = retainsPreviousImage
         self.fetchScale = fetchScale
+        self.isSameFamily = isSameFamily
         self.fetch = fetch
         self.content = content
     }
@@ -126,55 +461,98 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
             case .display(let override): override ?? (displayScale.isFinite && displayScale > 0 ? displayScale : 1)
             }
         let key = request.map { ImageFetchKey(request: $0, scale: scale) }
-        let phase: AsyncImagePhase =
+        let phase: FetchedImagePhase<Failure> =
             switch (key, response) {
-            case (let key?, let cached?) where key == cached.key: cached.phase
-            case (.some, let cached?) where retainsPreviousImage: cached.lastImage.map(AsyncImagePhase.success) ?? .empty
+            case (let requested?, let cached?) where requested == cached.key: cached.phase
+            case (let requested?, let cached?) where retainsReadyImage(for: requested, from: cached): cached.lastImage.map(FetchedImagePhase.success) ?? .empty
             default: .empty
             }
-        return content(phase).task(id: key) {
+        let crossfadeAnimation: Animation? = motionPolicy.permitsCrossfade ? theme.motion.reducedCrossfadeAnimation : nil
+        return content(phase).animation(crossfadeAnimation, value: readyGeneration).task(id: key) {
             switch (Task.isCancelled, key) {
             case (false, let requested?) where response?.key != requested || response?.phase.image == nil:
-                let token = UUID()
-                operation = token
+                latestToken &+= 1
+                let token = latestToken
                 let result = await Result { () async throws(Failure) in try await fetch(requested.request, requested.scale) }
-                let outcome: AsyncImagePhase =
+                let outcome: FetchedImagePhase<Failure> =
                     switch result {
                     case .success(let image): .success(image)
                     case .failure(let error): .failure(error)
                     }
-                switch (Task.isCancelled, operation == token) {
-                case (false, true): response = ImageFetchResponse(key: requested, phase: outcome, lastImage: outcome.image ?? (retainsPreviousImage ? response?.lastImage : nil))
+                switch (Task.isCancelled, latestToken == token) {
+                case (false, true):
+                    let hadPreviousReady = response?.lastImage != nil
+                    let isReadyReplacement = hadPreviousReady && outcome.image != nil && response?.key != requested
+                    let nextLastImage = outcome.image ?? (retainsPreviousImage ? response?.lastImage : nil)
+                    let nextLastKey = outcome.image != nil ? requested : (retainsPreviousImage ? response?.lastKey : nil)
+                    response = ImageFetchResponse(key: requested, phase: outcome, lastImage: nextLastImage, lastKey: nextLastKey)
+                    switch isReadyReplacement {
+                    case true: readyGeneration &+= 1
+                    case false: ()
+                    }
                 default: break
                 }
             case (false, nil):
-                operation = nil
+                latestToken &+= 1
                 response = nil
             default: break
             }
         }
     }
+
+    private func retainsReadyImage(for requested: ImageFetchKey<Request>, from cached: ImageFetchResponse<Request, Failure>) -> Bool {
+        let inFamily = cached.lastKey.map { previous in isSameFamily?(previous.request, requested.request) ?? false } ?? false
+        return cached.lastImage != nil && (retainsPreviousImage || inFamily)
+    }
 }
 
 extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingError {
     public init(
-        thumbnail: ImageThumbnail, maximumPixelDimension: Int, at index: Int? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil, retainsPreviousImage: Bool = false,
-        @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
+        thumbnail: ImageThumbnail, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
+        retainsPreviousImage: Bool = false, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
     ) {
         self.init(
-            ThumbnailRequest(thumbnail: thumbnail, maximumPixelDimension: maximumPixelDimension, at: index, range: range), scale: scale, retainsPreviousImage: retainsPreviousImage, content: content)
+            ThumbnailRequest(thumbnail: thumbnail, maximumPixelDimension: maximumPixelDimension, crop: crop, at: index, colorProfile: colorProfile, range: range), scale: scale,
+            retainsPreviousImage: retainsPreviousImage, content: content)
     }
 
     public init(
-        raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil, scale: CGFloat? = nil, retainsPreviousImage: Bool = false,
-        @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
-    ) { self.init(ThumbnailRequest(raster: raster, maximumPixelDimension: maximumPixelDimension, region: region), scale: scale, retainsPreviousImage: retainsPreviousImage, content: content) }
+        thumbnail: ImageThumbnail, bucket: ImagePixelBucket, crop: CGRect? = nil, at index: Int? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
+        retainsPreviousImage: Bool = false, @ContentBuilder phaseContent: @escaping (FetchedImagePhase<RenderingError>) -> Content
+    ) {
+        self.init(
+            ThumbnailRequest(thumbnail: thumbnail, bucket: bucket, crop: crop, at: index, colorProfile: colorProfile, range: range), scale: scale, retainsPreviousImage: retainsPreviousImage,
+            phaseContent: phaseContent)
+    }
+
+    public init(
+        raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
+        retainsPreviousImage: Bool = false, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
+    ) {
+        self.init(
+            ThumbnailRequest(raster: raster, maximumPixelDimension: maximumPixelDimension, region: region, colorProfile: colorProfile, range: range), scale: scale,
+            retainsPreviousImage: retainsPreviousImage, content: content)
+    }
+
+    public init(
+        raster: RasterRevision, bucket: ImagePixelBucket, region: CGRect? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
+        retainsPreviousImage: Bool = false, @ContentBuilder phaseContent: @escaping (FetchedImagePhase<RenderingError>) -> Content
+    ) {
+        self.init(
+            ThumbnailRequest(raster: raster, bucket: bucket, region: region, colorProfile: colorProfile, range: range), scale: scale, retainsPreviousImage: retainsPreviousImage,
+            phaseContent: phaseContent)
+    }
 
     init(_ request: ThumbnailRequest?, scale: CGFloat?, retainsPreviousImage: Bool = false, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content) {
+        self.init(request, scale: scale, retainsPreviousImage: retainsPreviousImage, phaseContent: { phase in content(phase.asyncImagePhase) })
+    }
+
+    init(_ request: ThumbnailRequest?, scale: CGFloat?, retainsPreviousImage: Bool = false, @ContentBuilder phaseContent: @escaping (FetchedImagePhase<RenderingError>) -> Content) {
         let validOverride = scale.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.init(
             request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .display(override: validOverride),
-            fetch: { requested, effectiveScale throws(RenderingError) in try await requested.image(scale: effectiveScale ?? 1) }, content: content)
+            isSameFamily: { lhs, rhs in lhs.sourceFamily == rhs.sourceFamily },
+            fetch: { requested, effectiveScale throws(RenderingError) in try await requested.image(scale: effectiveScale ?? 1) }, content: phaseContent)
     }
 }
 
@@ -288,7 +666,7 @@ public struct ZoomableImage: View {
                     focused = true
                     zoom = nil
                 }, background: { _ in Color.clear }, content: imageContent
-            ).onChange(of: timeline.date) { _, time in advanceZoom(at: time.timeIntervalSinceReferenceDate) }
+            ).onChange(of: timeline.date) { _, _ in advanceZoom(at: CACurrentMediaTime()) }
         }
         let navigation = canvas.focusable(isEnabled).focused($focused).pointerStyle(isEnabled && !suppressesPointerHover ? (isZoomedIn ? .zoomOut : .zoomIn) : nil).onTapGesture(
             count: 2, coordinateSpace: .local
@@ -335,9 +713,11 @@ public struct ZoomableImage: View {
         switch source {
         case .display(let image): image.interpolation(interpolation).resizable().canvasPlacement(.bounds(imageBounds))
         case .raster(let revision, let maximum):
-            let detail = rasterDetail(for: revision, maximum: maximum, viewport: active)
-            FetchedImage(raster: revision, maximumPixelDimension: maximum, scale: 1) { base in
-                FetchedImage(detail.map { ThumbnailRequest(raster: revision, maximumPixelDimension: maximum, region: $0.region) }, scale: 1) { detailPhase in
+            let baseBucket = ImagePixelBucket.resolve(
+                endpointSize: imageBounds.size, displayScale: active.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: maximum, quality: .standard)
+            let detail = zoom == nil ? rasterDetail(for: revision, maximum: maximum, viewport: active) : nil
+            FetchedImage(raster: revision, maximumPixelDimension: baseBucket.maximumPixelDimension, scale: 1, retainsPreviousImage: true) { base in
+                FetchedImage(detail.map { ThumbnailRequest(raster: revision, maximumPixelDimension: maximum, region: $0.region) }, scale: 1, retainsPreviousImage: true) { detailPhase in
                     let image = detailPhase.image ?? base.image
                     let placement = detailPhase.image == nil ? imageBounds : detail?.placement ?? imageBounds
                     image?.interpolation(interpolation).resizable().frame(width: placement.width * active.scale, height: placement.height * active.scale).position(
@@ -451,9 +831,15 @@ public struct ZoomableImage: View {
     }
 
     private func animateZoom(to requested: CGFloat, at anchor: CGPoint, fits: ZoomTarget = .scale) {
+        let now = CACurrentMediaTime()
+        let inheritedVelocity: Double =
+            switch zoom {
+            case let active?: active.spring.logVelocity(at: max(0, now - active.startedAt))
+            case nil: 0
+            }
         let target = min(viewport.scaleRange.upperBound, max(viewport.scaleRange.lowerBound, requested))
-        switch animates ? LogZoomSpring(startScale: viewport.scale, targetScale: target, anchor: anchor, spring: theme.motion.snappy) : nil {
-        case let spring? where spring.settlingDuration > 0: zoom = (spring, Date.timeIntervalSinceReferenceDate, fits)
+        switch animates ? LogZoomSpring(startScale: viewport.scale, targetScale: target, anchor: anchor, initialLogVelocity: inheritedVelocity, spring: theme.motion.snappy) : nil {
+        case let spring? where spring.settlingDuration > 0: zoom = (spring, now, fits)
         default:
             zoom = nil
             applyZoom(target, at: anchor, fits: fits)

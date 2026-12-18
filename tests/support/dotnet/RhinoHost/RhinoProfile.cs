@@ -1,6 +1,9 @@
+using System.Runtime.InteropServices;
+
 namespace Rasm.RhinoCommon.Host;
 
-internal static class RhinoProfile {
+internal static partial class RhinoProfile {
+    internal const string SourceVariable = "HOST_APPLICATION_SUPPORT";
     private static readonly string[] s_licenseDirectories = ["License Manager", "keypairs"];
     private static readonly EnumerationOptions s_licenseTree = new() {
         AttributesToSkip = FileAttributes.ReparsePoint,
@@ -8,20 +11,49 @@ internal static class RhinoProfile {
         RecurseSubdirectories = true,
     };
 
-    internal static void Seed(DirectoryInfo data, int major, DirectoryInfo? source = null) {
-        string support = source?.FullName ?? Environment.GetEnvironmentVariable("HOST_APPLICATION_SUPPORT")
-            ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify);
-        string owner = Path.IsPathFullyQualified(support) ? Path.GetFullPath(support)
-            : throw new InvalidOperationException("Rhino profile seeding requires an absolute application support path.");
-        LanguageExt.List.iter(LicenseFiles(owner, major), file => {
-            FileInfo target = new(Path.Join(data.FullName, Path.GetRelativePath(owner, file)));
-            target.Directory?.Create();
-            File.Copy(file, target.FullName);
-        });
+    internal static unsafe string OwnerHome {
+        get {
+            Account* account = GetAccount(GetRealUserId());
+            string? home = account == null ? null : Marshal.PtrToStringUTF8(account->Home);
+            return home is not null && Path.IsPathFullyQualified(home)
+                ? home
+                : throw new InvalidOperationException("Could not resolve the macOS account's home directory.");
+        }
     }
 
-    private static IEnumerable<string> LicenseFiles(string owner, int major) {
-        string vendor = Path.Join(owner, "McNeel");
+    internal static DirectoryInfo ApplicationSupport
+        => (Environment.GetEnvironmentVariable(SourceVariable) ?? Path.Join(OwnerHome, "Library", "Application Support")) switch {
+            var path when Path.IsPathFullyQualified(path) => new(path),
+            _ => throw new InvalidOperationException($"{SourceVariable} must name an absolute application support path."),
+        };
+
+    internal static void Seed(DirectoryInfo data, int major, DirectoryInfo? source = null) {
+        DirectoryInfo vendor = new(Path.Join((source ?? ApplicationSupport).FullName, "McNeel"));
+        string[] files = [.. LicenseFiles(vendor.FullName, major)];
+        _ = files.Length > 0 ? Publish(data, vendor, files) : unit;
+    }
+
+    private static Unit Publish(DirectoryInfo data, DirectoryInfo vendor, string[] files) {
+        DirectoryInfo stage = data.CreateSubdirectory(Path.GetRandomFileName());
+        try {
+            LanguageExt.List.iter(files, file => {
+                string target = Path.Join(stage.FullName, Path.GetRelativePath(vendor.FullName, file));
+                _ = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target);
+            });
+            Directory.Move(stage.FullName, Path.Join(data.FullName, vendor.Name));
+            return unit;
+        } catch (Exception publication) {
+            try {
+                stage.Delete(recursive: true);
+            } catch (Exception cleanup) {
+                throw new AggregateException(publication, cleanup);
+            }
+            throw;
+        }
+    }
+
+    private static IEnumerable<string> LicenseFiles(string vendor, int major) {
         string registration = Path.Join(vendor, "RegInfo.json");
         string product = Path.Join(vendor, "Rhinoceros");
         string release = Path.Join(product, new Version(major, 0).ToString());
@@ -43,4 +75,22 @@ internal static class RhinoProfile {
             }
         }
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct Account {
+        internal readonly nint Name;
+        internal readonly nint Password;
+        internal readonly uint User;
+        internal readonly uint Group;
+        internal readonly long Changed;
+        internal readonly nint Class;
+        internal readonly nint FullName;
+        internal readonly nint Home;
+    }
+
+    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "getuid")]
+    private static partial uint GetRealUserId();
+
+    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "getpwuid")]
+    private static unsafe partial Account* GetAccount(uint user);
 }

@@ -23,7 +23,7 @@ public sealed record ComputeAddress {
 
     public Option<HttpClient> Client { get; init; }
 
-    public Option<Duration> DefaultTimeout { get; init; }
+    public Option<NodaTime.Duration> DefaultTimeout { get; init; }
 
     public bool CompressRequests { get; init; }
 
@@ -37,7 +37,7 @@ public sealed record ComputeAddress {
         Uri endpoint,
         Option<string> apiKey = default,
         Option<HttpClient> client = default,
-        Option<Duration> defaultTimeout = default,
+        Option<NodaTime.Duration> defaultTimeout = default,
         bool compressRequests = false,
         Option<ActivitySource> activities = default,
         Option<ILogger> logger = default,
@@ -45,7 +45,7 @@ public sealed record ComputeAddress {
         => (Fault.Unless(endpoint.IsAbsoluteUri && (string.Equals(endpoint.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)), RhinoReason.Invalid, endpoint),
             apiKey.Traverse(static value => Fault.Unless(!string.IsNullOrWhiteSpace(value), RhinoReason.Invalid, nameof(ApiKey))).As(),
-            defaultTimeout.Traverse(static span => Fault.Unless(span > Duration.Zero, RhinoReason.OutOfRange, span)).As())
+            defaultTimeout.Traverse(static span => Fault.Unless(span > NodaTime.Duration.Zero, RhinoReason.OutOfRange, span)).As())
             .Apply((_, _, _) => new ComputeAddress(new Uri(endpoint.AbsoluteUri.EndsWith('/') ? endpoint.AbsoluteUri : $"{endpoint.AbsoluteUri}/")) {
                 ApiKey = apiKey,
                 Client = client,
@@ -121,10 +121,33 @@ public sealed class ComputeSession : IAsyncDisposable {
         => Open(address, clock, requirements, probe).Using(body);
 
     public IO<Unit> Close
-        => IO.lift(() => atomic(() => _lifecycle.Value switch {
-            Lifecycle.Live { InFlight: var count } => BeginClose(count),
-            Lifecycle.Closing { Done: var done } => Some(done),
-            Lifecycle.Closed => None,
+        => IO.lift(() => atomic(() => {
+            if (_lifecycle.Value is Lifecycle.Live { InFlight: var count }) {
+                TaskCompletionSource<Unit> drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (count is 0)
+                    _ = drained.TrySetResult(unit);
+
+                Lazy<Task<Fin<Unit>>> done = new(async () => {
+                    Seq<RemoteDocumentSession> openSessions = toSeq(atomic(() => {
+                        HashMap<string, RemoteDocumentSession> held = _documentSessions.Value;
+                        _ = _documentSessions.Swap(static _ => []);
+                        return held;
+                    }).Values).Strict();
+                    Fin<Unit> sessionsClosed = await Calls.Each(openSessions.Map(static session => session.CloseDirect())).Map(unit).RunSafeAsync().ConfigureAwait(false);
+                    await _shutdown.CancelAsync().ConfigureAwait(false);
+                    _ = await drained.Task.ConfigureAwait(false);
+                    _shutdown.Dispose();
+                    if (_ownsClient)
+                        _client.Dispose();
+
+                    _ = atomic(() => _lifecycle.Swap(static _ => new Lifecycle.Closed()));
+                    return sessionsClosed;
+                });
+                _ = _lifecycle.Swap(_ => new Lifecycle.Closing(count, drained, done));
+                return Some(done);
+            }
+
+            return _lifecycle.Value is Lifecycle.Closing { Done: var active } ? Some(active) : None;
         })).Bind(static closing => closing.Match(
             Some: static done => IO.liftAsync(() => done.Value).Bind(static outcome => IO.lift(outcome)),
             None: static () => unitIO)).Uninterrupted;
@@ -132,31 +155,6 @@ public sealed class ComputeSession : IAsyncDisposable {
     public async ValueTask DisposeAsync() {
         Fin<Unit> closed = await Close.RunSafeAsync().ConfigureAwait(false);
         _ = closed.IfFail(error => _address.Logger.Iter(log => log.Failed(error, nameof(DisposeAsync))));
-    }
-
-    private Option<Lazy<Task<Fin<Unit>>>> BeginClose(int inFlight) {
-        TaskCompletionSource<Unit> drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (inFlight is 0)
-            _ = drained.TrySetResult(unit);
-
-        Lazy<Task<Fin<Unit>>> done = new(async () => {
-            Seq<RemoteDocumentSession> openSessions = toSeq(atomic(() => {
-                HashMap<string, RemoteDocumentSession> held = _documentSessions.Value;
-                _ = _documentSessions.Swap(static _ => []);
-                return held;
-            }).Values).Strict();
-            Fin<Unit> sessionsClosed = await Calls.Each(openSessions.Map(static session => session.CloseDirect())).Map(unit).RunSafeAsync(CancellationToken.None).ConfigureAwait(false);
-            await _shutdown.CancelAsync().ConfigureAwait(false);
-            _ = await drained.Task.ConfigureAwait(false);
-            _shutdown.Dispose();
-            if (_ownsClient)
-                _client.Dispose();
-
-            _ = atomic(() => _lifecycle.Swap(static _ => new Lifecycle.Closed()));
-            return sessionsClosed;
-        });
-        _ = _lifecycle.Swap(_ => new Lifecycle.Closing(inFlight, drained, done));
-        return Some(done);
     }
 
     // --- [NEGOTIATION]
@@ -171,15 +169,15 @@ public sealed class ComputeSession : IAsyncDisposable {
 
     public IO<int> ActiveChildren(Option<RequestIdentity> identity = default)
         => Execute(HttpMethod.Get, "activechildren", None, identity, nameof(ActiveChildren))
-            .Bind(static reply => IO.lift(int.TryParse(Encoding.UTF8.GetString(reply.Body).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) && count >= 0
-                ? Fin.Succ(count)
+            .Bind(static reply => IO.lift<int>(int.TryParse(Encoding.UTF8.GetString(reply.Body).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) && count >= 0
+                ? count
                 : Fault.Of(RhinoReason.Unreadable, "activechildren")));
 
-    public IO<Duration> IdleSpan(Option<RequestIdentity> identity = default)
+    public IO<NodaTime.Duration> IdleSpan(Option<RequestIdentity> identity = default)
         => Execute(HttpMethod.Get, "idlespan", None, identity, nameof(IdleSpan))
-            .Bind(static reply => IO.lift(double.TryParse(Encoding.UTF8.GetString(reply.Body).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
+            .Bind(static reply => IO.lift<NodaTime.Duration>(double.TryParse(Encoding.UTF8.GetString(reply.Body).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
                 && double.IsFinite(seconds) && seconds >= 0d
-                ? Fin.Succ(Duration.FromSeconds(seconds))
+                ? NodaTime.Duration.FromSeconds(seconds)
                 : Fault.Of(RhinoReason.Unreadable, "idlespan")));
 
     public IO<ComputeVersion> Version(Option<RequestIdentity> identity = default)
@@ -208,10 +206,7 @@ public sealed class ComputeSession : IAsyncDisposable {
     public IO<ComputeCapabilities> Probe(ComputeProbe probe = ComputeProbe.ProxyOnly, Option<RequestIdentity> identity = default)
         => from healthReply in Execute(HttpMethod.Get, "healthcheck", None, identity, nameof(Probe), allowUnhealthyStatus: true)
            from keyValidated in Execute(HttpMethod.Get, "validate", None, identity, nameof(ValidateKey), allowUnhealthyStatus: true)
-               .Bind(static reply => reply.StatusCode switch {
-                   HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => IO.fail<bool>(Fault.Of(RhinoReason.Declined, ("validate", reply.StatusCode))),
-                   _ => IO.pure(reply.IsSuccess),
-               })
+               .Map(static reply => reply.IsSuccess)
            from active in Execute(HttpMethod.Get, "activechildren", None, identity, nameof(ActiveChildren), allowUnhealthyStatus: true)
                .Map(static reply => reply.IsSuccess && int.TryParse(Encoding.UTF8.GetString(reply.Body).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) && count >= 0
                    ? count
@@ -220,17 +215,17 @@ public sealed class ComputeSession : IAsyncDisposable {
                .Map(static reply => reply.IsSuccess
                    && double.TryParse(Encoding.UTF8.GetString(reply.Body).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
                    && double.IsFinite(seconds) && seconds >= 0d
-                   ? Some(Duration.FromSeconds(seconds))
+                   ? Some(NodaTime.Duration.FromSeconds(seconds))
                    : None)
            let proxy = new ProxyStatus(healthReply.IsSuccess, keyValidated, active, idle, healthReply.CompressionAdvertised)
            from version in probe.HasFlag(ComputeProbe.Version) ? Version(identity).Map(Some) : IO.pure(Option<ComputeVersion>.None)
            from serverTime in probe.HasFlag(ComputeProbe.Version)
-               ? (ServerTime(identity).Map(Some) | @catch(static error => !error.Is(Errors.Cancelled), static _ => IO.pure(Option<Instant>.None))).As()
+               ? ServerTime(identity).Map(Some) | @catch(static error => !error.Is(Errors.Cancelled), static _ => IO.pure(Option<Instant>.None))
                : IO.pure(Option<Instant>.None)
            from rhinoPlugIns in probe.HasFlag(ComputeProbe.PlugIns) ? InstalledRhinoPlugIns(identity) : IO.pure(Map<string, string>())
            from ghPlugIns in probe.HasFlag(ComputeProbe.PlugIns) ? InstalledGrasshopperPlugIns(identity) : IO.pure(Map<string, string>())
            from scripting in probe.HasFlag(ComputeProbe.Scripting)
-               ? (ScriptLanguages(identity).Map(Some) | @catch(static error => !error.Is(Errors.Cancelled) && error.Only(RhinoReason.Missing), static _ => IO.pure(Option<ScriptRuntimeInfo>.None))).As()
+               ? ScriptLanguages(identity).Map(Some) | @catch(static error => !error.Is(Errors.Cancelled) && error.Only(RhinoReason.Missing), static _ => IO.pure(Option<ScriptRuntimeInfo>.None))
                : IO.pure(Option<ScriptRuntimeInfo>.None)
            from mcp in probe.HasFlag(ComputeProbe.Mcp)
                ? Execute(HttpMethod.Delete, "mcp", None, identity, nameof(Probe), allowUnhealthyStatus: true).Map(static reply => Some(reply.StatusCode is HttpStatusCode.BadRequest))
@@ -387,8 +382,9 @@ public sealed class ComputeSession : IAsyncDisposable {
                 HttpStatusCode.OK => ParseJson(reply.Body, "grasshopper").Bind(node => DefinitionSolveResult.Parse(node, request.Context, reply.Timings)),
                 HttpStatusCode.InternalServerError => ParseJson(reply.Body, "grasshopper")
                     .Bind(node => DefinitionSolveResult.Parse(node, request.Context, reply.Timings))
-                    .Bind(Fin<DefinitionSolveResult> (parsed) => parsed.Errors.IsEmpty ? ClassifyHttpError(reply, "grasshopper") : Fault.Of(RhinoReason.Raised, parsed.Errors))
-                    .BindFail(_ => ClassifyHttpError(reply, "grasshopper")),
+                    .Match<Fin<DefinitionSolveResult>>(
+                        Succ: parsed => parsed.Errors.IsEmpty ? ClassifyHttpError(reply, "grasshopper") : Fault.Of(RhinoReason.Raised, parsed.Errors),
+                        Fail: _ => ClassifyHttpError(reply, "grasshopper")),
                 _ => ClassifyHttpError(reply, "grasshopper"),
             }));
 
@@ -490,8 +486,12 @@ public sealed class ComputeSession : IAsyncDisposable {
                    .Apply((sessionId, result) => new RemoteDocumentSession(this, sessionId, result))
                    .As(),
            })
-           from tracked in _documentSessions.Exchange(held => held.AddOrUpdate(opened.SessionId, opened))
-           select opened;
+           from registered in IO.lift(() => atomic(() => _lifecycle.Value is Lifecycle.Live
+               && _documentSessions.Swap(held => held.AddOrUpdate(opened.SessionId, opened)) is var _))
+           from result in registered
+               ? IO.pure(opened)
+               : opened.CloseDirect() >> IO.fail<RemoteDocumentSession>(Fault.Of(RhinoReason.Unavailable, (_address.Endpoint, nameof(OpenDocumentSession))))
+           select result;
 
     public IO<T> UseDocumentSession<T>(JsonElement initializeParameters, Func<RemoteDocumentSession, IO<T>> body, Option<RequestIdentity> identity = default)
         => OpenDocumentSession(initializeParameters, identity).Using(body);
@@ -577,12 +577,12 @@ public sealed class ComputeSession : IAsyncDisposable {
         string relativeRoute,
         Option<byte[]> jsonBody,
         Option<string> metadataHeader,
-        Option<Duration> requestTimeout,
+        Option<NodaTime.Duration> requestTimeout,
         bool allowUnhealthyStatus,
         Option<string> mcpSessionId,
         CancellationToken callerToken) {
         Uri target = new(_address.Endpoint, relativeRoute);
-        Option<Duration> deadline = requestTimeout || _address.DefaultTimeout;
+        Option<NodaTime.Duration> deadline = requestTimeout || _address.DefaultTimeout;
 
         using CancellationTokenSource? deadlineSource = deadline.Match<CancellationTokenSource?>(
             Some: span => new CancellationTokenSource(span.ToTimeSpan(), _clock),
@@ -601,26 +601,45 @@ public sealed class ComputeSession : IAsyncDisposable {
             byte[] wireBytes = payload;
             if (compress) {
                 using MemoryStream compressed = new();
-                using (GZipStream gzip = new(compressed, CompressionLevel.Optimal, leaveOpen: true))
-                    gzip.Write(payload, 0, payload.Length);
+                GZipStream gzip = new(compressed, CompressionLevel.Optimal, leaveOpen: true);
+                await using (gzip.ConfigureAwait(false))
+                    await gzip.WriteAsync(payload, linked.Token).ConfigureAwait(false);
                 wireBytes = compressed.ToArray();
             }
 
-            ByteArrayContent content = new(wireBytes);
-            content.Headers.ContentType = new MediaTypeHeaderValue("application/json", Encoding.UTF8.WebName);
+            request.Content = new ByteArrayContent(wireBytes);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json", Encoding.UTF8.WebName);
             if (compress)
-                content.Headers.ContentEncoding.Add(GzipToken);
-
-            request.Content = content;
+                request.Content.Headers.ContentEncoding.Add(GzipToken);
         }
 
         if (_address.Authenticate.ValueUnsafe() is { } authenticate)
             _ = await authenticate(request).RunAsync(linked.Token).ConfigureAwait(false);
 
-        using HttpResponseMessage response = await SendHttpAsync(request, relativeRoute, callerToken, deadlineSource, linked.Token).ConfigureAwait(false);
-        byte[] rawBytes;
+        HttpReply reply;
         try {
-            rawBytes = await response.Content.ReadAsByteArrayAsync(linked.Token).ConfigureAwait(false);
+            using HttpResponseMessage response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
+            byte[] rawBytes = await response.Content.ReadAsByteArrayAsync(linked.Token).ConfigureAwait(false);
+            byte[] decodedBytes = rawBytes;
+            if (response.Content.Headers.ContentEncoding.Any(static encoding => string.Equals(encoding, GzipToken, StringComparison.OrdinalIgnoreCase))) {
+                using MemoryStream input = new(rawBytes, writable: false);
+                GZipStream gzip = new(input, CompressionMode.Decompress, leaveOpen: true);
+                await using (gzip.ConfigureAwait(false)) {
+                    using MemoryStream output = new();
+                    await gzip.CopyToAsync(output, linked.Token).ConfigureAwait(false);
+                    decodedBytes = output.ToArray();
+                }
+            }
+
+            Option<string> returnedMcp = response.Headers.TryGetValues(McpSessionHeader, out IEnumerable<string>? mcpValues)
+                ? Conversions.Present(mcpValues.FirstOrDefault()?.Trim())
+                : None;
+            Option<ComputeTimings> timings = response.Headers.TryGetValues(ServerTimingHeader, out IEnumerable<string>? timingValues)
+                ? ComputeTimings.Parse(string.Join(", ", timingValues))
+                : None;
+            bool compressionAdvertised = response.Headers.TryGetValues("Accept-Encoding", out IEnumerable<string>? encodings)
+                && encodings.Any(static value => value.Contains(GzipToken, StringComparison.OrdinalIgnoreCase));
+            reply = new HttpReply(response.StatusCode, response.IsSuccessStatusCode, decodedBytes, returnedMcp, timings, compressionAdvertised);
         } catch (OperationCanceledException) when (callerToken.IsCancellationRequested) {
             throw;
         } catch (OperationCanceledException) when (deadlineSource is { IsCancellationRequested: true }) {
@@ -631,41 +650,7 @@ public sealed class ComputeSession : IAsyncDisposable {
             throw Fault.Of(RhinoReason.Unavailable, (_address.Endpoint, relativeRoute), inner: Error.New(ex)).ToErrorException();
         }
 
-        byte[] decodedBytes = rawBytes;
-        if (response.Content.Headers.ContentEncoding.Any(static encoding => string.Equals(encoding, GzipToken, StringComparison.OrdinalIgnoreCase))) {
-            using MemoryStream input = new(rawBytes, writable: false);
-            using GZipStream gzip = new(input, CompressionMode.Decompress);
-            using MemoryStream output = new();
-            gzip.CopyTo(output);
-            decodedBytes = output.ToArray();
-        }
-
-        Option<string> returnedMcp = response.Headers.TryGetValues(McpSessionHeader, out IEnumerable<string>? mcpValues)
-            ? Conversions.Present(mcpValues.FirstOrDefault()?.Trim())
-            : None;
-        Option<ComputeTimings> timings = response.Headers.TryGetValues(ServerTimingHeader, out IEnumerable<string>? timingValues)
-            ? ComputeTimings.Parse(string.Join(", ", timingValues))
-            : None;
-        bool compressionAdvertised = response.Headers.TryGetValues("Accept-Encoding", out IEnumerable<string>? encodings)
-            && encodings.Any(static value => value.Contains(GzipToken, StringComparison.OrdinalIgnoreCase));
-
-        HttpReply reply = new(response.StatusCode, response.IsSuccessStatusCode, decodedBytes, returnedMcp, timings, compressionAdvertised);
         return allowUnhealthyStatus || reply.IsSuccess ? reply : throw ClassifyHttpError(reply, relativeRoute).ToErrorException();
-    }
-
-    private async Task<HttpResponseMessage> SendHttpAsync(
-        HttpRequestMessage request, string relativeRoute, CancellationToken callerToken, CancellationTokenSource? deadlineSource, CancellationToken linkedToken) {
-        try {
-            return await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedToken).ConfigureAwait(false);
-        } catch (OperationCanceledException) when (callerToken.IsCancellationRequested) {
-            throw;
-        } catch (OperationCanceledException) when (deadlineSource is { IsCancellationRequested: true }) {
-            throw Errors.TimedOut.ToErrorException();
-        } catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) {
-            throw Fault.Of(RhinoReason.Unavailable, (_address.Endpoint, relativeRoute)).ToErrorException();
-        } catch (HttpRequestException ex) {
-            throw Fault.Of(RhinoReason.Unavailable, (_address.Endpoint, relativeRoute), inner: Error.New(ex)).ToErrorException();
-        }
     }
 
     private static Fault<RhinoReason> ClassifyHttpError(HttpReply reply, string route) {
@@ -731,7 +716,7 @@ public sealed class ComputeSession : IAsyncDisposable {
     }
 
     private static Fin<JsonElement> ParseJson(byte[] body, string subject)
-        => Try.lift(() => JsonElement.Parse(body)).Run()
+        => Try.lift(() => JsonElement.Parse(body.AsSpan())).Run()
             .MapFail(error => Fault.Of(RhinoReason.Unreadable, subject, inner: error));
 
     private static Fin<Map<string, string>> ParseStringMap(byte[] body, string subject)

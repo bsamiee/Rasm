@@ -412,7 +412,7 @@ auto Canvas::on_key(Key_delivery delivery, unsigned int key, unsigned int flags,
                     .transform([&](CRhinoDoc& document) {
                         shown.last_at = now;
                         const auto stage = stage_of(shown.gesture);
-                        const bool blocked = stage == Stage::commanded || (stage == Stage::idle && (document.InGet() != nullptr || (document.InCommand() > 0 && !shown.navigated())));
+                        const bool blocked = stage == Stage::commanded || (stage == Stage::idle && (document.InGet() != nullptr || document.InCommand() > 0));
                         const auto typed = [&] {
                             const bool plain = (stroke.modifiers & ~static_cast<std::uint32_t>(NSEventModifierFlagShift)) == 0U;
                             const bool numeric = std::iswdigit(static_cast<wint_t>(key)) != 0 || std::wstring_view{L"-+.(="}.contains(static_cast<wchar_t>(key));
@@ -524,13 +524,7 @@ auto Overlay::detach(rhino_handle list, std::optional<scene::Clock::time_point> 
             [](const values::One_of<std::monostate, Running> auto&) { return false; },
             [list](const Pressing& pressing) { return pressing.part.list == list; },
             [&ended](const values::One_of<Solving, Stepping> auto& active) { return active.held->list == ended; },
-            [&](const Waiting& waiting) {
-                return waiting.visit(values::Overloaded{
-                    [](const Raising&) { return false; },
-                    [list](const Dragging& dragging) { return dragging.list == list; },
-                    [&ended](const Committing& committing) { return committing.held->list == ended; }
-                });
-            }
+            [list](const Waiting& waiting) { return waiting.drag.list == list; }
         });
         const auto cancel = [&] { abandon(*this, gesture, timestamp); };
         const auto close = [&] { end_entry(*this); };
@@ -576,7 +570,7 @@ Attachment::Attachment(rhino_handle list, std::shared_ptr<Overlay> overlay)
               const auto shown = weak.lock();
               std::ranges::for_each(values::borrowed(shown.get()), [&](Overlay& owner) {
                   owner.last_at = at;
-                  return mouse_at(owner, held->document).transform([&](const CRhinoMouseEventArgs& mouse) { return run(owner, mouse, Committing{.held = std::move(held)}, at); });
+                  return commit(owner, std::move(held), at);
               });
           }
       } {}

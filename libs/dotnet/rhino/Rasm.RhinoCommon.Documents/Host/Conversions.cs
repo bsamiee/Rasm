@@ -92,6 +92,9 @@ public static class Conversions {
 
     public static Option<NodaTime.LocalDateTime> Present(DateTime? value) => Optional(value).Bind(Present);
 
+    public static Option<NodaTime.Instant> PresentUtc(DateTime value)
+        => Present(value != DateTime.MinValue, value).Map(static time => NodaTime.Instant.FromDateTimeUtc(DateTime.SpecifyKind(time, DateTimeKind.Utc)));
+
     public static Fin<int> Whole(NodaTime.Duration span, NodaTime.Duration step)
         => step > NodaTime.Duration.Zero
             && Int128.DivRem(span.ToInt128Nanoseconds(), step.ToInt128Nanoseconds()) is var (count, remainder) && remainder == 0 && count >= 0 && count <= int.MaxValue

@@ -29,8 +29,10 @@ public closed record CanvasView {
 
     public sealed record Named(string Name) : CanvasView {
         public IO<Unit> Remove(Canvas canvas)
-            => IO.lift(() => Conversions.Required(canvas.Document, subject: Name).Bind(document =>
-                Fault.Unless(document.NamedViews.Remove(Name), RhinoReason.Missing, Name).Map(_ => fun(document.Modify)()))).OnMainThread;
+            => (from document in IO.lift(() => Conversions.Required(canvas.Document, subject: Name))
+                from removed in IO.lift(() => Fault.Unless(document.NamedViews.Remove(Name), RhinoReason.Missing, Name))
+                from modified in IO.lift(document.Modify)
+                select unit).OnMainThread;
     }
 
     public sealed record Current : CanvasView;
@@ -39,7 +41,8 @@ public closed record CanvasView {
 
     // --- [VIEWING]
 
-    public IO<Unit> Show(Canvas canvas, float margin = 20f, Option<(float Min, float Max)> zoom = default, Option<TimeSpan> duration = default)
+    public IO<Unit> Show(Canvas canvas, float margin = 20f, Option<(float Min, float Max)> zoom = default, Option<TimeSpan> duration = default,
+        Motion motion = Motion.EaseInOut)
         => (from document in IO.lift(() => canvas.Document)
             from bounds in Bounds(canvas)
             let limits = zoom.IfNone(() => (Min: canvas.MinimumZoom, Max: float.Clamp(float.Max(1f, canvas.Projection.Zoom), canvas.MinimumZoom, canvas.MaximumZoom)))
@@ -55,22 +58,35 @@ public closed record CanvasView {
             let destination = start.SetFrame(viewport, frame, limits.Min, limits.Max)
             let counter = s_navigation.GetValue(canvas, static _ => Ref(0L))
             from revision in counter.SwapIO(static value => value + 1)
+            let flight = new Flight(canvas, document, canvas.Size, start, destination, span, motion, counter, revision)
             from shown in span == TimeSpan.Zero || !Grasshopper2.Settings.Animations.Value
-                ? IO.lift(() => { canvas.Projection = destination; canvas.ScheduleRedraw(); })
-                : Navigate(canvas, document, canvas.Size, start, destination, span, counter, revision)
+                ? IO.lift(() => Projected(canvas, destination)).Map(unit)
+                : flight.Navigate
             select unit).OnMainThread;
 
-    private static IO<Unit> Navigate(Canvas canvas, Document? document, Size size, Projection start, Projection destination, TimeSpan span, Ref<long> counter, long revision)
-        => from began in IO.lift(Stopwatch.GetTimestamp)
-           from moved in Monad.recur(start, written => MainLoop.Turn >> IO.lift(Fin<Next<Projection, Unit>> () => {
-               if (counter.Value != revision || !ReferenceEquals(canvas.Document, document) || canvas.Size != size
-                   || !ReferenceEquals(canvas.Projection, written)) return Errors.Cancelled;
-               double elapsed = Stopwatch.GetElapsedTime(began) / span;
-               canvas.Projection = elapsed >= 1d ? destination : Projection.Interpolate(start, destination, MotionEquations.Blend(Motion.EaseInOut, elapsed));
-               canvas.ScheduleRedraw();
-               return elapsed >= 1d ? Next.Done<Projection, Unit>(unit) : Next.Loop<Projection, Unit>(canvas.Projection);
-           }).OnMainThread).As()
-           select moved;
+    private sealed record Flight(Canvas Canvas, Document? Document, Size Size, Projection Start, Projection Destination, TimeSpan Span, Motion Motion,
+        Ref<long> Counter, long Revision) {
+        internal IO<Unit> Navigate
+            => from began in IO.lift(Stopwatch.GetTimestamp)
+               from moved in Monad.recur(Start, written => MainLoop.Turn >> IO.lift(() => Stepped(written, began)).OnMainThread).As()
+               select moved;
+
+        private bool Current(Projection written)
+            => Counter.Value == Revision && ReferenceEquals(Canvas.Document, Document) && Canvas.Size == Size && ReferenceEquals(Canvas.Projection, written);
+
+        private Fin<Next<Projection, Unit>> Stepped(Projection written, long began)
+            => (Current(written), Stopwatch.GetElapsedTime(began) / Span) switch {
+                (false, _) => Errors.Cancelled,
+                (true, >= 1d) => ignore(Projected(Canvas, Destination)).Return(Next.Done<Projection, Unit>(unit)),
+                (true, var elapsed) => Next.Loop<Projection, Unit>(Projected(Canvas, Projection.Interpolate(Start, Destination, MotionEquations.Blend(Motion, elapsed)))),
+            };
+    }
+
+    private static Projection Projected(Canvas canvas, Projection next) {
+        canvas.Projection = next;
+        canvas.ScheduleRedraw();
+        return canvas.Projection;
+    }
 
     public IO<Named> Save(Canvas canvas, string name, string category = "")
         => (from document in IO.lift(() => Conversions.Required(canvas.Document, subject: name))

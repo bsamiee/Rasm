@@ -23,7 +23,106 @@ public sealed class ErrorDiagnosticsTests {
     [Fact]
     public void CancellationCannotMaskAnotherFailedOperation() => Assert.False(Error.Many(Errors.Cancelled, Error.New("save failed")).IsCancellation);
 
+    [Fact]
+    public void MultiLeafCancellationIsRecognizedWhileEmptyErrorsAreNeitherCancelledNorPopulated() {
+        Error combined = Error.Many(Errors.Cancelled, Error.Many(Errors.Cancelled));
+
+        Assert.True(combined.IsCancellation);
+        Assert.False(Errors.None.IsCancellation);
+        Assert.Equal("", Errors.None.Messages());
+        Assert.Empty(Errors.None.Causes());
+    }
+
+    [Fact]
+    public void CausesExposeStructuredMessagesAndExceptionsInCausalOrder() {
+        IOException io = new("disk full");
+        Error combined = Error.Many(Fault.Of(ValidationReason.Positive, -1), Error.New("flush", Error.New(io)));
+
+        Seq<ErrorCause> causes = combined.Causes();
+
+        Assert.Equal(3, causes.Count);
+        Assert.Equal("-1 must be positive", causes[0].Message);
+        Assert.Equal(None, causes[0].Exception);
+        Assert.Equal("flush", causes[1].Message);
+        Assert.Equal(None, causes[1].Exception);
+        Assert.Equal("disk full", causes[2].Message);
+        Assert.Equal(Some<Exception>(io), causes[2].Exception);
+    }
+
+    [Fact]
+    public void StatedExtractsOnlyNonExceptionalErrorMessages() {
+        KeyValuePair<string, object?>[] tags = [
+            new("code.function.name", "Save"),
+            new("error.message", "disk quota reached"),
+        ];
+
+        Assert.Equal(Some("disk quota reached"), ErrorDiagnostics.Stated(tags, exception: null));
+        Assert.Equal(None, ErrorDiagnostics.Stated(tags, new IOException("ignored")));
+        Assert.Equal(None, ErrorDiagnostics.Stated(Array.Empty<KeyValuePair<string, object?>>(), exception: null));
+    }
+
     // --- [SPANS]
+
+    [Fact]
+    public void UnlistenedSpanReturnsTheOriginalEffectWithoutWrapping() {
+        using ActivitySource source = new(nameof(UnlistenedSpanReturnsTheOriginalEffectWithoutWrapping));
+        IO<int> effect = IO.pure(42);
+
+        Assert.Same(effect, source.Span("noop", effect));
+        Assert.Same(effect, source.Span("noop", new SpanOptions { Kind = ActivityKind.Client }, effect));
+    }
+
+    [Theory]
+    [InlineData(ActivitySamplingResult.AllDataAndRecorded, true)]
+    [InlineData(ActivitySamplingResult.PropagationData, false)]
+    public async Task SpanOptionsApplyParentTagsLinksAndEnrichOnlyWhenRecordingData(ActivitySamplingResult sampling, bool enriched) {
+        using ActivitySource source = new(nameof(SpanOptionsApplyParentTagsLinksAndEnrichOnlyWhenRecordingData));
+        List<Activity> stopped = [];
+        using ActivityListener listener = new() {
+            ShouldListenTo = candidate => ReferenceEquals(candidate, source),
+            Sample = (ref _) => sampling,
+            ActivityStopped = stopped.Add,
+        };
+        ActivitySource.AddActivityListener(listener);
+        ActivityContext parent = new(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded, isRemote: true);
+        ActivityLink link = new(new ActivityContext(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded));
+        int enrichCalls = 0;
+        SpanOptions options = new() {
+            Kind = ActivityKind.Consumer,
+            Parent = parent,
+            Tags = [new KeyValuePair<string, object?>("batch.size", 3)],
+            Links = [link],
+            Enrich = Some<Action<Activity>>(span => {
+                enrichCalls++;
+                _ = span.SetTag("enriched", true);
+            }),
+        };
+
+        int outcome = await source.Span("consume", options, IO.pure(9)).RequireSuccessAsync();
+
+        Assert.Equal(9, outcome);
+        Assert.Equal(enriched ? 1 : 0, enrichCalls);
+        Activity span = Assert.Single(stopped);
+        Assert.Equal(ActivityKind.Consumer, span.Kind);
+        Assert.Equal(parent.TraceId, span.TraceId);
+        Assert.Equal(parent.SpanId, span.ParentSpanId);
+        Assert.Equal(enriched ? true : null, span.GetTagItem("enriched"));
+        Assert.Equal(enriched ? 3 : null, span.GetTagItem("batch.size"));
+        Assert.Equal(enriched ? [link] : [], span.Links);
+    }
+
+    [Fact]
+    public void ActivityFailedUsesTypedFaultReasonAsErrorTypeWithoutGenericMangling() {
+        using Activity span = new("validate");
+        span.IsAllDataRequested = true;
+        _ = span.Start();
+
+        _ = span.Failed(Fault.Of(ValidationReason.Positive, -5));
+
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.Equal(typeof(ValidationReason).ToString(), span.GetTagItem("error.type"));
+        Assert.Equal("-5 must be positive", span.StatusDescription);
+    }
 
     [Theory]
     [InlineData(ActivitySamplingResult.AllDataAndRecorded, ActivityStatusCode.Error)]

@@ -1,8 +1,8 @@
 using System.Buffers;
+using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Globalization;
 using Rasm.Data;
 using Rhino.FileIO;
 using Rhino.Runtime;
@@ -11,7 +11,8 @@ namespace Rasm.RhinoCommon.Documents.Host;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed class GrasshopperPath : IEquatable<GrasshopperPath>, IComparable<GrasshopperPath> {
+[JsonConverter(typeof(GrasshopperPathJson))]
+public sealed record GrasshopperPath : IComparable<GrasshopperPath> {
     private GrasshopperPath(Seq<int> indices) => Indices = indices;
 
     public static GrasshopperPath Root { get; } = new([0]);
@@ -20,82 +21,39 @@ public sealed class GrasshopperPath : IEquatable<GrasshopperPath>, IComparable<G
 
     public int Depth => Indices.Count;
 
-    public Option<GrasshopperPath> Parent => Indices.Count > 1 ? Some(new GrasshopperPath(Indices.Take(Indices.Count - 1).Strict())) : None;
+    public Option<GrasshopperPath> Parent => Indices.Count switch { > 1 => new GrasshopperPath(Indices.Init), _ => None };
 
-    public static Fin<GrasshopperPath> From(params Seq<int> indices) {
-        Seq<int> strict = indices.Strict();
-        return from nonEmpty in Fault.Unless(!strict.IsEmpty, RhinoReason.Invalid, strict)
-               from valid in Calls.Each(strict, static (segment, index) => Fault.Unless(segment >= 0, RhinoReason.OutOfRange, segment, index))
-               select new GrasshopperPath(strict);
-    }
+    public static Fin<GrasshopperPath> From(params Seq<int> indices)
+        => from present in Fault.Unless(!indices.IsEmpty, RhinoReason.Invalid, typeof(GrasshopperPath))
+           from valid in Calls.Each(indices, static (segment, index) => Fault.Unless(segment >= 0, RhinoReason.OutOfRange, segment, index).Map(_ => segment))
+           select new GrasshopperPath(valid);
 
-    public static Fin<GrasshopperPath> Parse(string text) => Parse(text.AsSpan());
+    public static Fin<GrasshopperPath> Parse(string text)
+        => (text.Trim() switch { ['{', .. var body, '}'] => body, var bare => bare }).Split(';', StringSplitOptions.TrimEntries) switch {
+            [.. var segments, ""] when segments.Length > 0 => Segments(text, segments),
+            var segments => Segments(text, segments),
+        };
 
-    public static Fin<GrasshopperPath> Parse(ReadOnlySpan<char> text) {
-        ReadOnlySpan<char> trimmed = text.Trim();
-        ReadOnlySpan<char> inner = trimmed is ['{', .. var body, '}'] ? body.Trim() : trimmed;
-        if (inner.IsEmpty)
-            return Fault.Of(RhinoReason.Unqualified, text.ToString());
-
-        Seq<int> parsed = [];
-        int index = 0;
-        while (!inner.IsEmpty) {
-            int separator = inner.IndexOf(';');
-            ReadOnlySpan<char> token = (separator < 0 ? inner : inner[..separator]).Trim();
-            if (token.IsEmpty) {
-                if (separator < 0 || inner[(separator + 1)..].Trim().IsEmpty)
-                    break;
-
-                return Fault.Of(RhinoReason.Unqualified, text.ToString(), index);
-            }
-
-            if (!int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out int value))
-                return Fault.Of(RhinoReason.Unqualified, token.ToString(), index);
-
-            parsed = parsed.Add(value);
-            index++;
-            inner = separator < 0 ? ReadOnlySpan<char>.Empty : inner[(separator + 1)..].Trim();
-        }
-
-        return parsed.IsEmpty ? Fault.Of(RhinoReason.Unqualified, text.ToString()) : new GrasshopperPath(parsed.Strict());
-    }
-
-    public Fin<GrasshopperPath> Append(int index)
-        => Fault.Unless(index >= 0, RhinoReason.OutOfRange, index).Map(_ => new GrasshopperPath(Indices.Add(index).Strict()));
+    public Fin<GrasshopperPath> Append(int index) => Fault.Unless(index >= 0, RhinoReason.OutOfRange, index).Map(_ => Child(index));
 
     public Fin<GrasshopperPath> Shift(int offset)
         => offset switch {
             0 => this,
-            > 0 when offset < Indices.Count => new GrasshopperPath(Indices.Skip(offset).Strict()),
-            < 0 when -offset < Indices.Count => new GrasshopperPath(Indices.Take(Indices.Count + offset).Strict()),
+            > 0 when offset < Indices.Count => new GrasshopperPath(Indices.Skip(offset)),
+            < 0 when -offset < Indices.Count => new GrasshopperPath(Indices.Take(Indices.Count + offset)),
             _ => Fault.Of(RhinoReason.OutOfRange, (this, offset)),
         };
 
-    public int CompareTo(GrasshopperPath? other) {
-        if (other is null)
-            return 1;
+    internal GrasshopperPath Child(int index) => new(Indices.Add(index));
 
-        int shared = int.Min(Indices.Count, other.Indices.Count);
-        for (int i = 0; i < shared; i++) {
-            int comparison = Indices[i].CompareTo(other.Indices[i]);
-            if (comparison is not 0)
-                return comparison;
-        }
-
-        return Indices.Count.CompareTo(other.Indices.Count);
-    }
-
-    public bool Equals(GrasshopperPath? other) => other is not null && Indices.Equals(other.Indices);
-
-    public override bool Equals(object? obj) => obj is GrasshopperPath other && Equals(other);
-
-    public override int GetHashCode() => Indices.GetHashCode();
+    public int CompareTo(GrasshopperPath? other)
+        => other switch {
+            null => 1,
+            { Indices: var theirs } => Indices.Zip(theirs).Map(static pair => pair.Item1.CompareTo(pair.Item2)).Find(static order => order is not 0)
+                .IfNone(() => Indices.Count.CompareTo(theirs.Count)),
+        };
 
     public override string ToString() => $"{{{string.Join(';', Indices.Map(static segment => segment.ToString(CultureInfo.InvariantCulture)))}}}";
-
-    public static bool operator ==(GrasshopperPath? left, GrasshopperPath? right) => Equals(left, right);
-
-    public static bool operator !=(GrasshopperPath? left, GrasshopperPath? right) => !Equals(left, right);
 
     public static bool operator <(GrasshopperPath left, GrasshopperPath right) => left.CompareTo(right) < 0;
 
@@ -104,189 +62,167 @@ public sealed class GrasshopperPath : IEquatable<GrasshopperPath>, IComparable<G
     public static bool operator >(GrasshopperPath left, GrasshopperPath right) => left.CompareTo(right) > 0;
 
     public static bool operator >=(GrasshopperPath left, GrasshopperPath right) => left.CompareTo(right) >= 0;
+
+    private static Fin<GrasshopperPath> Segments(string text, string[] segments)
+        => Calls.Each(toSeq(segments), (segment, index) => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out int value)
+                ? Fin.Succ(value)
+                : Fault.Of(RhinoReason.Unqualified, (text, segment), index))
+            .Map(static indices => new GrasshopperPath(indices));
 }
 
 public sealed record GrasshopperItem(string Type, string Data) {
     public static Fin<GrasshopperItem> Encode<T>(T value, GrasshopperCodec<T> codec) where T : notnull
-        => codec.Encode(value).Map(encoded => new GrasshopperItem(codec.TypeName, encoded));
+        => codec.Encode(value).Map(data => new GrasshopperItem(codec.Kind(value), data));
 
     public Fin<T> Decode<T>(GrasshopperCodec<T> codec) where T : notnull => codec.Decode(Data);
 }
 
-public sealed class RhinoArchive : IEquatable<RhinoArchive> {
-    private RhinoArchive(int version, uint openNurbs, ReadOnlyMemory<byte> data) => (Version, OpenNurbs, Data) = (version, openNurbs, data);
-
-    public int Version { get; }
-
-    public uint OpenNurbs { get; }
-
-    public ReadOnlyMemory<byte> Data { get; }
-
-    public ContentDigest Digest => ContentDigest.Compute(DigestKind.Sha256, Data.Span);
-
-    public static Fin<RhinoArchive> From(int version, uint openNurbs, ReadOnlyMemory<byte> data)
-        => (Fault.Unless(version > 0, RhinoReason.OutOfRange, version), Fault.Unless(!data.IsEmpty, RhinoReason.Invalid, data.Length))
-            .Apply((_, _) => new RhinoArchive(version, openNurbs, data.ToArray()))
-            .As();
-
-    public static Fin<RhinoArchive> FromJson(string json)
-        => Try.lift(() => JsonSerializer.Deserialize(json, HostArchives.Default.HostArchive)).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeof(RhinoArchive), inner: error))
-            .Bind(static archive => Conversions.Required(archive, subject: typeof(RhinoArchive))
-                .Bind(static held => From(held.Version, held.OpenNurbs, held.Data)));
-
-    public static Fin<RhinoArchive> FromObject(CommonObject value, Option<SerializationOptions> options = default)
-        => Try.lift(() => value.ToJSON(options.ValueUnsafe())).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unwritable, value.GetType(), inner: error))
-            .Bind(static json => Conversions.Present(json).ToFin(Fault.Of(RhinoReason.Unwritable, typeof(CommonObject))))
-            .Bind(FromJson);
-
-    public string ToJson() => JsonSerializer.Serialize(new HostArchive(Version, OpenNurbs, Data.ToArray()), HostArchives.Default.HostArchive);
-
-    public Fin<T> ToObject<T>() where T : CommonObject
-        => Try.lift(() => CommonObject.FromBase64String(Version, unchecked((int)OpenNurbs), Convert.ToBase64String(Data.Span))).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
-            .Bind(static value => Calls.Checked<T>(value, typeof(T)));
-
-    public bool Equals(RhinoArchive? other) => other is not null && Version == other.Version && OpenNurbs == other.OpenNurbs && Data.Span.SequenceEqual(other.Data.Span);
-
-    public override bool Equals(object? obj) => obj is RhinoArchive other && Equals(other);
-
-    public override int GetHashCode() {
-        HashCode hash = new();
-        hash.Add(Version);
-        hash.Add(OpenNurbs);
-        hash.AddBytes(Data.Span);
-        return hash.ToHashCode();
-    }
-}
-
-public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
-    private const int DefaultInflationLimit = 64 * 1024 * 1024;
-
-    private GrasshopperArchive(ReadOnlyMemory<byte> data) => Data = data;
-
-    public ReadOnlyMemory<byte> Data { get; }
-
-    public ContentDigest CompressedDigest => ContentDigest.Compute(DigestKind.Sha256, Data.Span);
-
-    public static Fin<GrasshopperArchive> FromBytes(ReadOnlyMemory<byte> bytes)
-        => Fault.Unless(!bytes.IsEmpty, RhinoReason.Invalid, bytes.Length).Map(_ => new GrasshopperArchive(bytes.ToArray()));
-
-    public static Fin<GrasshopperArchive> FromBase64(string base64)
-        => Conversions.Present(base64)
-            .ToFin(Fault.Of(RhinoReason.Invalid, typeof(GrasshopperArchive)))
-            .Bind(static text => Try.lift(() => Convert.FromBase64String(text)).Run()
-                .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeof(GrasshopperArchive), inner: error)))
-            .Bind(static bytes => FromBytes(bytes));
-
-    public string ToBase64() => Convert.ToBase64String(Data.Span);
-
-    public Fin<ReadOnlyMemory<byte>> Inflate(Option<int> maxBytes = default)
-        => maxBytes.Match<Fin<int>>(
-                Some: static value => Fault.Unless(value > 0, RhinoReason.OutOfRange, value).Map(_ => value),
-                None: static () => DefaultInflationLimit)
-            .Bind(limit => Try.lift(() => {
-                byte[] source = Data.ToArray();
-                using MemoryStream input = new(source, writable: false);
-                using Stream stream = source is [0x1F, 0x8B, ..]
-                    ? new GZipStream(input, CompressionMode.Decompress, leaveOpen: false)
-                    : new DeflateStream(input, CompressionMode.Decompress, leaveOpen: false);
-                using MemoryStream output = new();
-                byte[] buffer = ArrayPool<byte>.Shared.Rent(8192);
-                try {
-                    long total = 0;
-                    while (stream.Read(buffer, 0, buffer.Length) is > 0 and int read) {
-                        total += read;
-                        if (total > limit)
-                            return (Fin<ReadOnlyMemory<byte>>)Fault.Of(RhinoReason.OutOfRange, (Limit: limit, Read: total));
-
-                        output.Write(buffer, 0, read);
-                    }
-
-                    return (Fin<ReadOnlyMemory<byte>>)(ReadOnlyMemory<byte>)output.ToArray();
-                } finally {
-                    ArrayPool<byte>.Shared.Return(buffer);
-                }
-            }).Run()
-                .MapFail(error => error.IsType<Fault<RhinoReason>>() ? error : Fault.Of(RhinoReason.Unreadable, typeof(GrasshopperArchive), inner: error))
-                .Bind(identity));
-
-    public Fin<ContentDigest> InflatedDigest(Option<int> maxBytes = default)
-        => Inflate(maxBytes).Map(static bytes => ContentDigest.Compute(DigestKind.Sha256, bytes.Span));
-
-    public bool Equals(GrasshopperArchive? other) => other is not null && Data.Span.SequenceEqual(other.Data.Span);
-
-    public override bool Equals(object? obj) => obj is GrasshopperArchive other && Equals(other);
-
-    public override int GetHashCode() {
-        HashCode hash = new();
-        hash.AddBytes(Data.Span);
-        return hash.ToHashCode();
-    }
-}
+public sealed record GrasshopperCodec<T>(Func<T, string> Kind, Func<T, Fin<string>> Encode, Func<string, Fin<T>> Decode) where T : notnull;
 
 public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Branches) where T : notnull {
-    public static GrasshopperTree<T> Empty { get; } = new([]);
+    public static GrasshopperTree<T> Empty { get; } = new(Map<GrasshopperPath, Seq<Option<T>>>.Empty);
 
-    public Seq<GrasshopperPath> Paths => toSeq(Branches.Keys).Strict();
+    public Seq<GrasshopperPath> Paths => toSeq(Branches.Keys);
 
-    public int BranchCount => Branches.Count;
+    public int SlotCount => Branches.Values.Sum(static items => items.Count);
 
-    public int SlotCount => toSeq(Branches.Values).Sum(static items => items.Count);
+    public int ItemCount => Branches.Values.Sum(static items => items.Somes().Count);
 
-    public int ItemCount => toSeq(Branches.Values).Sum(static items => items.Somes().Count);
+    public Seq<T> Values => toSeq(Branches.Values).Bind(static items => items.Somes());
 
-    public bool IsEmpty => Branches.IsEmpty;
+    public static GrasshopperTree<T> OfItem(T value) => OfList([Some(value)]);
 
-    public Seq<T> Values => toSeq(Branches.Values).Bind(static items => items.Somes()).Strict();
+    public static GrasshopperTree<T> OfValues(Seq<T> items) => OfList(items.Map(static item => Some(item)));
 
-    public static GrasshopperTree<T> OfItem(T value) => new([(GrasshopperPath.Root, [Some(value)])]);
-
-    public static GrasshopperTree<T> OfList(Seq<Option<T>> items) => new([(GrasshopperPath.Root, items.Strict())]);
-
-    public static GrasshopperTree<T> OfValues(Seq<T> items) => new([(GrasshopperPath.Root, items.Map(Some).Strict())]);
+    public static GrasshopperTree<T> OfList(Seq<Option<T>> items) => Empty.WithBranch(GrasshopperPath.Root, items);
 
     public static Fin<GrasshopperTree<T>> OfBranches(Seq<(GrasshopperPath Path, Seq<Option<T>> Items)> branches)
-        => Conversions.Unique(branches.Strict(), static row => row.Path)
-            .Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
+        => Conversions.Unique(branches.Strict(), static row => row.Path).Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
 
     public Option<Seq<Option<T>>> Branch(GrasshopperPath path) => Branches.Find(path);
 
     public Option<T> Item(GrasshopperPath path, int index)
-        => index < 0 ? None : Branches.Find(path).Bind(items => index < items.Count ? items[index] : None);
+        => Branches.Find(path).Bind(items => index switch { >= 0 when index < items.Count => items[index], _ => None });
 
     public GrasshopperTree<T> WithBranch(GrasshopperPath path, Seq<Option<T>> items) => new(Branches.AddOrUpdate(path, items.Strict()));
 
     public GrasshopperTree<TOut> Map<TOut>(Func<T, TOut> map) where TOut : notnull => Map((_, _, value) => map(value));
 
     public GrasshopperTree<TOut> Map<TOut>(Func<GrasshopperPath, int, T, TOut> map) where TOut : notnull
-        => new(toMap(toSeq(Branches.Pairs).Map(pair => (pair.Key, pair.Value.Map((item, index) => item.Map(held => map(pair.Key, index, held))).Strict()))));
+        => new(Branches.Map((path, items) => items.Map((item, index) => item.Map(held => map(path, index, held))).Strict()));
 
     public Fin<GrasshopperTree<TOut>> Traverse<TOut>(Func<GrasshopperPath, int, T, Fin<TOut>> step) where TOut : notnull
         => toSeq(Branches.Pairs)
-            .Traverse(pair => pair.Value
-                .Map((item, index) => item.Traverse(held => step(pair.Key, index, held)).As())
-                .Traverse(identity).As()
+            .Traverse(pair => pair.Value.Map((item, index) => item.Traverse(held => step(pair.Key, index, held)).As()).Traverse(static slot => slot).As()
                 .Map(items => (pair.Key, items.Strict())))
             .As()
             .Map(static rows => new GrasshopperTree<TOut>(toMap(rows)));
 
-    public Seq<Option<T>> Flatten() => toSeq(Branches.Values).Bind(identity).Strict();
+    public Seq<Option<T>> Flatten() => toSeq(Branches.Values).Bind(static items => items);
 
     public Fin<GrasshopperTree<T>> Graft()
-        => toSeq(Branches.Pairs)
-            .Bind(static pair => pair.Value.IsEmpty
-                ? Seq<(GrasshopperPath Path, int? Index, Option<T> Item)>((pair.Key, null, None))
-                : pair.Value.Map((item, index) => (pair.Key, (int?)index, item)))
-            .Traverse(static Fin<(GrasshopperPath Path, Seq<Option<T>> Items)> (entry) => entry.Index is int itemIndex
-                ? entry.Path.Append(itemIndex).Map(grafted => (grafted, Seq(entry.Item)))
-                : (entry.Path, []))
-            .As()
-            .Bind(OfBranches);
+        => OfBranches(toSeq(Branches.Pairs).Bind(static pair => pair.Value switch {
+            { IsEmpty: true } => Seq((pair.Key, Seq<Option<T>>())),
+            var items => items.Map((item, index) => (pair.Key.Child(index), Seq(item))),
+        }));
 }
 
-public sealed record GrasshopperCodec<T>(string TypeName, Func<T, Fin<string>> Encode, Func<string, Fin<T>> Decode) where T : notnull;
+public sealed class RhinoArchive : IEquatable<RhinoArchive> {
+    private RhinoArchive(int version, uint openNurbs, byte[] data) => (Version, OpenNurbs, _data, Digest) = (version, openNurbs, data, ContentDigest.Compute(DigestKind.Sha256, data));
+
+    private readonly byte[] _data;
+
+    public int Version { get; }
+
+    public uint OpenNurbs { get; }
+
+    public ContentDigest Digest { get; }
+
+    public ReadOnlyMemory<byte> Data => _data;
+
+    public static Fin<RhinoArchive> From(int version, uint openNurbs, ReadOnlySpan<byte> data) => Admitted(version, openNurbs, data.ToArray());
+
+    public static Fin<RhinoArchive> FromJson(string json)
+        => Try.lift(() => JsonSerializer.Deserialize(json, HostArchives.Default.HostArchive)).Run()
+            .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(RhinoArchive), inner: error))
+            .Bind(static archive => Conversions.Required(archive, subject: typeof(RhinoArchive)))
+            .Bind(static held => Admitted(held.Version, held.OpenNurbs, held.Data));
+
+    public static Fin<RhinoArchive> FromObject(CommonObject value, Option<SerializationOptions> options = default) => Serialized(value, options).Bind(FromJson);
+
+    public string ToJson() => JsonSerializer.Serialize(new HostArchive(Version, OpenNurbs, _data), HostArchives.Default.HostArchive);
+
+    public Fin<T> ToObject<T>() where T : CommonObject
+        => Try.lift(() => CommonObject.FromBase64String(Version, unchecked((int)OpenNurbs), Convert.ToBase64String(_data))).Run()
+            .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
+            .Bind(static value => Calls.Checked<T>(value, typeof(T)));
+
+    public bool Equals(RhinoArchive? other)
+        => other is not null && Version == other.Version && OpenNurbs == other.OpenNurbs && Digest == other.Digest && _data.AsSpan().SequenceEqual(other._data);
+
+    public override bool Equals(object? obj) => obj is RhinoArchive other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(Version, OpenNurbs, Digest);
+
+    internal static Fin<string> Serialized(CommonObject value, Option<SerializationOptions> options)
+        => Try.lift(() => value.ToJSON(options.IfNone(static () => new SerializationOptions()))).Run()
+            .MapFail(error => Fault.Of(RhinoReason.Unwritable, value.GetType(), inner: error))
+            .Bind(json => Conversions.Present(json).ToFin(Fault.Of(RhinoReason.Unwritable, value.GetType())));
+
+    internal static Fin<T> Deserialized<T>(string json) where T : CommonObject
+        => Try.lift(() => CommonObject.FromJSON(json)).Run()
+            .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
+            .Bind(static value => Calls.Checked<T>(value, typeof(T)));
+
+    private static Fin<RhinoArchive> Admitted(int version, uint openNurbs, byte[] data)
+        => from released in Fault.Unless(version > 0, RhinoReason.OutOfRange, version)
+           from present in Fault.Unless(data.Length > 0, RhinoReason.Invalid, typeof(RhinoArchive))
+           select new RhinoArchive(version, openNurbs, data);
+}
+
+public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
+    private GrasshopperArchive(byte[] data) => (_data, CompressedDigest) = (data, ContentDigest.Compute(DigestKind.Sha256, data));
+
+    private readonly byte[] _data;
+
+    public ReadOnlyMemory<byte> Data => _data;
+
+    public ContentDigest CompressedDigest { get; }
+
+    public static Fin<GrasshopperArchive> FromBytes(ReadOnlySpan<byte> bytes) => Admitted(bytes.ToArray());
+
+    public static Fin<GrasshopperArchive> FromBase64(string base64)
+        => Try.lift(() => Convert.FromBase64String(base64)).Run()
+            .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(GrasshopperArchive), inner: error))
+            .Bind(Admitted);
+
+    public string ToBase64() => Convert.ToBase64String(_data);
+
+    public IO<ReadOnlyMemory<byte>> Inflate(int limit)
+        => IO.lift(Fault.Unless(limit > 0, RhinoReason.OutOfRange, limit)).Bind(_ => use(Decompressor).Bind(source => use(static () => new MemoryStream()).Bind(sink =>
+                    use(static () => MemoryPool<byte>.Shared.Rent()).Bind(chunk => +Monad.recur(0L, total =>
+                        from read in IO.liftVAsync(env => source.ReadAsync(chunk.Memory, env.Token))
+                        from bounded in IO.lift(Fault.Unless(total + read <= limit, RhinoReason.OutOfRange, (Limit: limit, Read: total + read)))
+                        from written in when(read > 0, IO.liftVAsync(env => sink.WriteAsync(chunk.Memory[..read], env.Token).ToUnit()))
+                        select read is 0 ? Next.Done<long, ReadOnlyMemory<byte>>(sink.ToArray()) : Next.Loop<long, ReadOnlyMemory<byte>>(total + read)))))
+                .Bracket())
+            | @catch(static error => error.IsExceptional, static error => IO.fail<ReadOnlyMemory<byte>>(Fault.Of(RhinoReason.Unreadable, typeof(GrasshopperArchive), inner: error)));
+
+    public IO<ContentDigest> InflatedDigest(int limit) => Inflate(limit).Map(static bytes => ContentDigest.Compute(DigestKind.Sha256, bytes.Span));
+
+    public bool Equals(GrasshopperArchive? other) => other is not null && CompressedDigest == other.CompressedDigest && _data.AsSpan().SequenceEqual(other._data);
+
+    public override bool Equals(object? obj) => obj is GrasshopperArchive other && Equals(other);
+
+    public override int GetHashCode() => CompressedDigest.GetHashCode();
+
+    private static Fin<GrasshopperArchive> Admitted(byte[] data) => Fault.Unless(data.Length > 0, RhinoReason.Invalid, typeof(GrasshopperArchive)).Map(_ => new GrasshopperArchive(data));
+
+    private Stream Decompressor()
+        => _data is [0x1F, 0x8B, ..]
+            ? new GZipStream(new MemoryStream(_data, writable: false), CompressionMode.Decompress)
+            : new DeflateStream(new MemoryStream(_data, writable: false), CompressionMode.Decompress);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -294,488 +230,190 @@ public static class ComputeJson {
     public static JsonSerializerOptions Options { get; } = new() {
         PropertyNameCaseInsensitive = true,
         Converters = {
-            new Point3dJson(),
-            new Point3fJson(),
-            new Point2dJson(),
-            new Point2fJson(),
-            new Vector3dJson(),
-            new Vector3fJson(),
-            new Vector2dJson(),
-            new Vector2fJson(),
-            new LineJson(),
-            new PlaneJson(),
-            new IntervalJson(),
-            new CircleJson(),
-            new ArcJson(),
-            new Rectangle3dJson(),
-            new BoxJson(),
-            new BoundingBoxJson(),
-            new TransformJson(),
-            new MeshFaceJson(),
+            new FieldsJson<Point3d>(
+                static (node, _) => node is { ValueKind: JsonValueKind.Array } && node.GetArrayLength() is 3
+                    ? new Point3d(Node.Finite(node[0]), Node.Finite(node[1]), Node.Finite(node[2]))
+                    : new Point3d(Node.Number(node, nameof(Point3d.X)), Node.Number(node, nameof(Point3d.Y)), Node.Number(node, nameof(Point3d.Z))),
+                static value => [(nameof(value.X), value.X), (nameof(value.Y), value.Y), (nameof(value.Z), value.Z)]),
+            new FieldsJson<Point3f>(
+                static (node, _) => new Point3f((float)Node.Number(node, nameof(Point3f.X)), (float)Node.Number(node, nameof(Point3f.Y)), (float)Node.Number(node, nameof(Point3f.Z))),
+                static value => [(nameof(value.X), value.X), (nameof(value.Y), value.Y), (nameof(value.Z), value.Z)]),
+            new FieldsJson<Point2d>(
+                static (node, _) => new Point2d(Node.Number(node, nameof(Point2d.X)), Node.Number(node, nameof(Point2d.Y))),
+                static value => [(nameof(value.X), value.X), (nameof(value.Y), value.Y)]),
+            new FieldsJson<Point2f>(
+                static (node, _) => new Point2f((float)Node.Number(node, nameof(Point2f.X)), (float)Node.Number(node, nameof(Point2f.Y))),
+                static value => [(nameof(value.X), value.X), (nameof(value.Y), value.Y)]),
+            new FieldsJson<Vector3d>(
+                static (node, _) => new Vector3d(Node.Number(node, nameof(Vector3d.X)), Node.Number(node, nameof(Vector3d.Y)), Node.Number(node, nameof(Vector3d.Z))),
+                static value => [(nameof(value.X), value.X), (nameof(value.Y), value.Y), (nameof(value.Z), value.Z)]),
+            new FieldsJson<Vector3f>(
+                static (node, _) => new Vector3f((float)Node.Number(node, nameof(Vector3f.X)), (float)Node.Number(node, nameof(Vector3f.Y)), (float)Node.Number(node, nameof(Vector3f.Z))),
+                static value => [(nameof(value.X), value.X), (nameof(value.Y), value.Y), (nameof(value.Z), value.Z)]),
+            new FieldsJson<Vector2d>(
+                static (node, _) => new Vector2d(Node.Number(node, nameof(Vector2d.X)), Node.Number(node, nameof(Vector2d.Y))),
+                static value => [(nameof(value.X), value.X), (nameof(value.Y), value.Y)]),
+            new FieldsJson<Vector2f>(
+                static (node, _) => new Vector2f((float)Node.Number(node, nameof(Vector2f.X)), (float)Node.Number(node, nameof(Vector2f.Y))),
+                static value => [(nameof(value.X), value.X), (nameof(value.Y), value.Y)]),
+            new FieldsJson<Interval>(
+                static (node, _) => new Interval(Node.Number(node, nameof(Interval.T0)), Node.Number(node, nameof(Interval.T1))),
+                static value => [(nameof(value.T0), value.T0), (nameof(value.T1), value.T1)]),
+            new FieldsJson<Line>(
+                static (node, options) => new Line(Node.Value<Point3d>(node, nameof(Line.From), options), Node.Value<Point3d>(node, nameof(Line.To), options)),
+                static value => [(nameof(value.From), value.From), (nameof(value.To), value.To)]),
+            new FieldsJson<Plane>(
+                static (node, options) => new Plane(
+                    Node.Value<Point3d>(node, nameof(Plane.Origin), options), Node.Value<Vector3d>(node, nameof(Plane.XAxis), options), Node.Value<Vector3d>(node, nameof(Plane.YAxis), options)),
+                static value => [(nameof(value.Origin), value.Origin), (nameof(value.XAxis), value.XAxis), (nameof(value.YAxis), value.YAxis), (nameof(value.ZAxis), value.ZAxis)]),
+            new FieldsJson<Circle>(
+                static (node, options) => new Circle(Node.Value<Plane>(node, nameof(Circle.Plane), options), Node.Number(node, nameof(Circle.Radius))),
+                static value => [(nameof(value.Plane), value.Plane), (nameof(value.Radius), value.Radius)]),
+            new FieldsJson<Arc>(
+                static (node, options) => node.TryGetProperty(nameof(Arc.AngleDomain), out JsonElement domain)
+                    ? new Arc(new Circle(Node.Value<Plane>(node, nameof(Arc.Plane), options), Node.Number(node, nameof(Arc.Radius))), domain.Deserialize<Interval>(options))
+                    : new Arc(new Circle(Node.Value<Plane>(node, nameof(Arc.Plane), options), Node.Number(node, nameof(Arc.Radius))), Node.Number(node, nameof(Arc.Angle))),
+                static value => [(nameof(value.Plane), value.Plane), (nameof(value.Radius), value.Radius), (nameof(value.AngleDomain), value.AngleDomain), (nameof(value.Angle), value.Angle)]),
+            new FieldsJson<Rectangle3d>(
+                static (node, options) => new Rectangle3d(
+                    Node.Value<Plane>(node, nameof(Rectangle3d.Plane), options), Node.Value<Interval>(node, nameof(Rectangle3d.X), options), Node.Value<Interval>(node, nameof(Rectangle3d.Y), options)),
+                static value => [(nameof(value.Plane), value.Plane), (nameof(value.X), value.X), (nameof(value.Y), value.Y)]),
+            new FieldsJson<Box>(
+                static (node, options) => new Box(
+                    Node.Value<Plane>(node, nameof(Box.Plane), options),
+                    Node.Value<Interval>(node, nameof(Box.X), options),
+                    Node.Value<Interval>(node, nameof(Box.Y), options),
+                    Node.Value<Interval>(node, nameof(Box.Z), options)),
+                static value => [(nameof(value.Plane), value.Plane), (nameof(value.X), value.X), (nameof(value.Y), value.Y), (nameof(value.Z), value.Z)]),
+            new FieldsJson<BoundingBox>(
+                static (node, options) => new BoundingBox(Node.Value<Point3d>(node, nameof(BoundingBox.Min), options), Node.Value<Point3d>(node, nameof(BoundingBox.Max), options)),
+                static value => [(nameof(value.Min), value.Min), (nameof(value.Max), value.Max)]),
+            new FieldsJson<Transform>(
+                static (node, _) => new Transform {
+                    M00 = Node.Number(node, nameof(Transform.M00)), M01 = Node.Number(node, nameof(Transform.M01)),
+                    M02 = Node.Number(node, nameof(Transform.M02)), M03 = Node.Number(node, nameof(Transform.M03)),
+                    M10 = Node.Number(node, nameof(Transform.M10)), M11 = Node.Number(node, nameof(Transform.M11)),
+                    M12 = Node.Number(node, nameof(Transform.M12)), M13 = Node.Number(node, nameof(Transform.M13)),
+                    M20 = Node.Number(node, nameof(Transform.M20)), M21 = Node.Number(node, nameof(Transform.M21)),
+                    M22 = Node.Number(node, nameof(Transform.M22)), M23 = Node.Number(node, nameof(Transform.M23)),
+                    M30 = Node.Number(node, nameof(Transform.M30)), M31 = Node.Number(node, nameof(Transform.M31)),
+                    M32 = Node.Number(node, nameof(Transform.M32)), M33 = Node.Number(node, nameof(Transform.M33)),
+                },
+                static value => [
+                    (nameof(value.M00), value.M00), (nameof(value.M01), value.M01), (nameof(value.M02), value.M02), (nameof(value.M03), value.M03),
+                    (nameof(value.M10), value.M10), (nameof(value.M11), value.M11), (nameof(value.M12), value.M12), (nameof(value.M13), value.M13),
+                    (nameof(value.M20), value.M20), (nameof(value.M21), value.M21), (nameof(value.M22), value.M22), (nameof(value.M23), value.M23),
+                    (nameof(value.M30), value.M30), (nameof(value.M31), value.M31), (nameof(value.M32), value.M32), (nameof(value.M33), value.M33),
+                ]),
+            new FieldsJson<MeshFace>(
+                static (node, _) => new MeshFace(Node.Whole(node, nameof(MeshFace.A)), Node.Whole(node, nameof(MeshFace.B)), Node.Whole(node, nameof(MeshFace.C)), Node.Whole(node, nameof(MeshFace.D))),
+                static value => [(nameof(value.A), value.A), (nameof(value.B), value.B), (nameof(value.C), value.C), (nameof(value.D), value.D)]),
             new RhinoArchiveJson(),
         },
     };
 
     public static Fin<JsonElement> Element<T>(T value)
-        => Try.lift(() => JsonSerializer.SerializeToElement(value, Options)).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unwritable, typeof(T), inner: error));
+        => Try.lift(() => JsonSerializer.SerializeToElement(value, Options)).Run().MapFail(static error => Fault.Of(RhinoReason.Unwritable, typeof(T), inner: error));
 
     public static Fin<string> Serialize<T>(T value)
-        => Try.lift(() => JsonSerializer.Serialize(value, Options)).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unwritable, typeof(T), inner: error));
+        => Try.lift(() => JsonSerializer.Serialize(value, Options)).Run().MapFail(static error => Fault.Of(RhinoReason.Unwritable, typeof(T), inner: error));
 
-    public static Fin<T> Deserialize<T>(string json) where T : notnull
-        => Try.lift(() => JsonSerializer.Deserialize<T>(json, Options)).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
-            .Bind(static Fin<T> (value) => value is { } held ? held : Fault.Of(RhinoReason.Unreadable, typeof(T)));
+    public static Fin<T> Deserialize<T>(string json) where T : notnull => Decoded(() => JsonSerializer.Deserialize<T>(json, Options));
 
-    public static Fin<T> Deserialize<T>(JsonElement element) where T : notnull
-        => Try.lift(() => element.Deserialize<T>(Options)).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
-            .Bind(static Fin<T> (value) => value is { } held ? held : Fault.Of(RhinoReason.Unreadable, typeof(T)));
+    public static Fin<T> Deserialize<T>(JsonElement element) where T : notnull => Decoded(() => element.Deserialize<T>(Options));
 
-    internal static double FiniteDouble(JsonElement field, string subject)
-        => field.ValueKind is JsonValueKind.Number && field.TryGetDouble(out double value) && double.IsFinite(value)
-            ? value
-            : throw new JsonException($"Non-finite or non-numeric value for '{subject}'.");
-
-    internal static double RequiredDouble(JsonElement node, string property)
-        => node.TryGetProperty(property, out JsonElement field)
-            ? FiniteDouble(field, property)
-            : throw new JsonException($"Missing numeric property '{property}'.");
-
-    internal static int RequiredInt(JsonElement node, string property)
-        => node.TryGetProperty(property, out JsonElement field) && field.ValueKind is JsonValueKind.Number && field.TryGetInt32(out int value)
-            ? value
-            : throw new JsonException($"Missing integer property '{property}'.");
-
-    internal static T RequiredObject<T>(JsonElement node, string property, JsonSerializerOptions options) where T : struct
-        => node.TryGetProperty(property, out JsonElement field)
-            ? field.Deserialize<T>(options)
-            : throw new JsonException($"Missing property '{property}'.");
+    private static Fin<T> Decoded<T>(Func<T?> read) where T : notnull
+        => Try.lift(read).Run()
+            .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
+            .Bind(static value => Optional(value).ToFin(Fault.Of(RhinoReason.Unreadable, typeof(T))));
 }
 
 public static class GrasshopperCodecs {
-    public static GrasshopperCodec<bool> Boolean { get; } = Json<bool>("System.Boolean");
+    public static GrasshopperCodec<bool> Boolean { get; } = Json<bool>(static _ => true, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<int> Integer { get; } = Json<int>("System.Int32");
+    public static GrasshopperCodec<int> Integer { get; } = Json<int>(static _ => true, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<double> Number { get; } = new(
-        "System.Double",
-        static Fin<string> (value) => double.IsFinite(value) ? ComputeJson.Serialize(value) : Fault.Of(RhinoReason.OutOfRange, value),
-        static data => ComputeJson.Deserialize<double>(data).Bind(static Fin<double> (value) => double.IsFinite(value) ? value : Fault.Of(RhinoReason.OutOfRange, value)));
+    public static GrasshopperCodec<double> Number { get; } = Json<double>(double.IsFinite, RhinoReason.OutOfRange);
 
-    public static GrasshopperCodec<string> Text { get; } = new(
-        "System.String",
-        static value => ComputeJson.Serialize(value),
-        static data => data.Length >= 2 && data[0] is '"' && data[^1] is '"' ? ComputeJson.Deserialize<string>(data) : data);
+    public static GrasshopperCodec<string> Text { get; } = new(Kind, ComputeJson.Serialize, static data => data is ['"', .., '"'] ? ComputeJson.Deserialize<string>(data) : data);
 
-    public static GrasshopperCodec<Point3d> Point { get; } = ValidGeometry<Point3d>("Rhino.Geometry.Point3d", static value => value.IsValid);
+    public static GrasshopperCodec<Point3d> Point { get; } = Json<Point3d>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<Vector3d> Vector { get; } = ValidGeometry<Vector3d>("Rhino.Geometry.Vector3d", static value => value.IsValid);
+    public static GrasshopperCodec<Vector3d> Vector { get; } = Json<Vector3d>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<Line> Line { get; } = ValidGeometry<Line>("Rhino.Geometry.Line", static value => value.IsValid);
+    public static GrasshopperCodec<Line> Line { get; } = Json<Line>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<Plane> Plane { get; } = ValidGeometry<Plane>("Rhino.Geometry.Plane", static value => value.IsValid);
+    public static GrasshopperCodec<Plane> Plane { get; } = Json<Plane>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<Circle> Circle { get; } = ValidGeometry<Circle>("Rhino.Geometry.Circle", static value => value.IsValid);
+    public static GrasshopperCodec<Circle> Circle { get; } = Json<Circle>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<Arc> Arc { get; } = ValidGeometry<Arc>("Rhino.Geometry.Arc", static value => value.IsValid);
+    public static GrasshopperCodec<Arc> Arc { get; } = Json<Arc>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<Rectangle3d> Rectangle { get; } = ValidGeometry<Rectangle3d>("Rhino.Geometry.Rectangle3d", static value => value.IsValid);
+    public static GrasshopperCodec<Rectangle3d> Rectangle { get; } = Json<Rectangle3d>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<Box> Box { get; } = ValidGeometry<Box>("Rhino.Geometry.Box", static value => value.IsValid);
+    public static GrasshopperCodec<Box> Box { get; } = Json<Box>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<Interval> Interval { get; } = ValidGeometry<Interval>("Rhino.Geometry.Interval", static value => value.IsValid);
+    public static GrasshopperCodec<Interval> Interval { get; } = Json<Interval>(static value => value.IsValid, RhinoReason.Invalid);
 
-    public static GrasshopperCodec<RhinoArchive> Archive { get; } = new(
-        "Rhino.Runtime.CommonObject",
-        static archive => archive.ToJson(),
-        RhinoArchive.FromJson);
-
-    public static GrasshopperCodec<JsonElement> JsonElement { get; } = new(
-        "System.Text.Json.JsonElement",
-        static element => element.GetRawText(),
-        static data => Try.lift(() => System.Text.Json.JsonElement.Parse(data)).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeof(JsonElement), inner: error)));
+    public static GrasshopperCodec<RhinoArchive> Archive { get; } = new(static _ => typeof(CommonObject).ToString(), static archive => archive.ToJson(), RhinoArchive.FromJson);
 
     public static GrasshopperCodec<T> Common<T>(Option<SerializationOptions> options = default) where T : CommonObject
-        => new(
-            typeof(T).FullName ?? typeof(T).Name,
-            value => RhinoArchive.FromObject(value, options).Map(static archive => archive.ToJson()),
-            static data => RhinoArchive.FromJson(data).Bind(static archive => archive.ToObject<T>()));
+        => new(Kind, value => RhinoArchive.Serialized(value, options), RhinoArchive.Deserialized<T>);
 
     public static Fin<GrasshopperTree<GrasshopperItem>> EncodeTree<T>(GrasshopperTree<T> tree, GrasshopperCodec<T> codec) where T : notnull
-        => tree.Traverse((path, index, value) => GrasshopperItem.Encode(value, codec)
-            .MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, index), inner: error)));
+        => tree.Traverse((path, index, value) => GrasshopperItem.Encode(value, codec).MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, index), inner: error)));
 
     public static Fin<GrasshopperTree<T>> DecodeTree<T>(GrasshopperTree<GrasshopperItem> tree, GrasshopperCodec<T> codec) where T : notnull
-        => tree.Traverse((path, index, item) => item.Decode(codec)
-            .MapFail(error => Fault.Of(RhinoReason.Mismatched, (path, index, item.Type, codec.TypeName), inner: error)));
+        => tree.Traverse((path, index, item) => item.Decode(codec).MapFail(error => Fault.Of(RhinoReason.Mismatched, (path, index, item.Type, typeof(T).ToString()), inner: error)));
 
-    private static GrasshopperCodec<T> Json<T>(string typeName) where T : notnull
-        => new(typeName, ComputeJson.Serialize, ComputeJson.Deserialize<T>);
+    private static string Kind<T>(T value) where T : notnull => value.GetType().ToString();
 
-    private static GrasshopperCodec<T> ValidGeometry<T>(string typeName, Func<T, bool> isValid) where T : struct
+    private static GrasshopperCodec<T> Json<T>(Func<T, bool> valid, RhinoReason reason) where T : notnull
         => new(
-            typeName,
-            value => Fault.Unless(isValid(value), RhinoReason.Invalid, value).Bind(_ => ComputeJson.Serialize(value)),
-            data => ComputeJson.Deserialize<T>(data).Bind(value => Fault.Unless(isValid(value), RhinoReason.Invalid, value).Map(_ => value)));
+            Kind,
+            value => Fault.Unless(valid(value), reason, value).Bind(_ => ComputeJson.Serialize(value)),
+            data => ComputeJson.Deserialize<T>(data).Bind(value => Fault.Unless(valid(value), reason, value).Map(_ => value)));
 }
 
 // --- [CONVERTERS] ----------------------------------------------------------------------
 
-file sealed class Point3dJson : JsonConverter<Point3d> {
-    public override Point3d Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return node.ValueKind is JsonValueKind.Array && node.GetArrayLength() is 3
-            ? new Point3d(
-                ComputeJson.FiniteDouble(node[0], nameof(Point3d.X)),
-                ComputeJson.FiniteDouble(node[1], nameof(Point3d.Y)),
-                ComputeJson.FiniteDouble(node[2], nameof(Point3d.Z)))
-            : new Point3d(ComputeJson.RequiredDouble(node, nameof(Point3d.X)), ComputeJson.RequiredDouble(node, nameof(Point3d.Y)), ComputeJson.RequiredDouble(node, nameof(Point3d.Z)));
-    }
+internal sealed class GrasshopperPathJson : JsonConverter<GrasshopperPath> {
+    public override GrasshopperPath Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Decoded(reader.GetString());
 
-    public override void Write(Utf8JsonWriter writer, Point3d value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Point3d.X), value.X);
-        writer.WriteNumber(nameof(Point3d.Y), value.Y);
-        writer.WriteNumber(nameof(Point3d.Z), value.Z);
-        writer.WriteEndObject();
-    }
+    public override void Write(Utf8JsonWriter writer, GrasshopperPath value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
+
+    public override GrasshopperPath ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Decoded(reader.GetString());
+
+    public override void WriteAsPropertyName(Utf8JsonWriter writer, GrasshopperPath value, JsonSerializerOptions options) => writer.WritePropertyName(value.ToString());
+
+    private static GrasshopperPath Decoded(string? text)
+        => Conversions.Present(text).ToFin(Fault.Of(RhinoReason.Unqualified, typeof(GrasshopperPath))).Bind(GrasshopperPath.Parse)
+            .IfFail(static error => throw new JsonException(error.Message, error.ToException()));
 }
 
-file sealed class Point3fJson : JsonConverter<Point3f> {
-    public override Point3f Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Point3f(
-            (float)ComputeJson.RequiredDouble(node, nameof(Point3f.X)),
-            (float)ComputeJson.RequiredDouble(node, nameof(Point3f.Y)),
-            (float)ComputeJson.RequiredDouble(node, nameof(Point3f.Z)));
-    }
+file sealed class FieldsJson<T>(Func<JsonElement, JsonSerializerOptions, T> read, Func<T, Seq<(string Name, object Value)>> fields) : JsonConverter<T> where T : struct {
+    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => read(JsonElement.ParseValue(ref reader), options);
 
-    public override void Write(Utf8JsonWriter writer, Point3f value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Point3f.X), value.X);
-        writer.WriteNumber(nameof(Point3f.Y), value.Y);
-        writer.WriteNumber(nameof(Point3f.Z), value.Z);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class Point2dJson : JsonConverter<Point2d> {
-    public override Point2d Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Point2d(ComputeJson.RequiredDouble(node, nameof(Point2d.X)), ComputeJson.RequiredDouble(node, nameof(Point2d.Y)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Point2d value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Point2d.X), value.X);
-        writer.WriteNumber(nameof(Point2d.Y), value.Y);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class Point2fJson : JsonConverter<Point2f> {
-    public override Point2f Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Point2f((float)ComputeJson.RequiredDouble(node, nameof(Point2f.X)), (float)ComputeJson.RequiredDouble(node, nameof(Point2f.Y)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Point2f value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Point2f.X), value.X);
-        writer.WriteNumber(nameof(Point2f.Y), value.Y);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class Vector3dJson : JsonConverter<Vector3d> {
-    public override Vector3d Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Vector3d(ComputeJson.RequiredDouble(node, nameof(Vector3d.X)), ComputeJson.RequiredDouble(node, nameof(Vector3d.Y)), ComputeJson.RequiredDouble(node, nameof(Vector3d.Z)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Vector3d value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Vector3d.X), value.X);
-        writer.WriteNumber(nameof(Vector3d.Y), value.Y);
-        writer.WriteNumber(nameof(Vector3d.Z), value.Z);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class Vector3fJson : JsonConverter<Vector3f> {
-    public override Vector3f Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Vector3f(
-            (float)ComputeJson.RequiredDouble(node, nameof(Vector3f.X)),
-            (float)ComputeJson.RequiredDouble(node, nameof(Vector3f.Y)),
-            (float)ComputeJson.RequiredDouble(node, nameof(Vector3f.Z)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Vector3f value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Vector3f.X), value.X);
-        writer.WriteNumber(nameof(Vector3f.Y), value.Y);
-        writer.WriteNumber(nameof(Vector3f.Z), value.Z);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class Vector2dJson : JsonConverter<Vector2d> {
-    public override Vector2d Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Vector2d(ComputeJson.RequiredDouble(node, nameof(Vector2d.X)), ComputeJson.RequiredDouble(node, nameof(Vector2d.Y)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Vector2d value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Vector2d.X), value.X);
-        writer.WriteNumber(nameof(Vector2d.Y), value.Y);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class Vector2fJson : JsonConverter<Vector2f> {
-    public override Vector2f Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Vector2f((float)ComputeJson.RequiredDouble(node, nameof(Vector2f.X)), (float)ComputeJson.RequiredDouble(node, nameof(Vector2f.Y)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Vector2f value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Vector2f.X), value.X);
-        writer.WriteNumber(nameof(Vector2f.Y), value.Y);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class LineJson : JsonConverter<Line> {
-    public override Line Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Line(ComputeJson.RequiredObject<Point3d>(node, nameof(Line.From), options), ComputeJson.RequiredObject<Point3d>(node, nameof(Line.To), options));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Line value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WritePropertyName(nameof(Line.From));
-        JsonSerializer.Serialize(writer, value.From, options);
-        writer.WritePropertyName(nameof(Line.To));
-        JsonSerializer.Serialize(writer, value.To, options);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class PlaneJson : JsonConverter<Plane> {
-    public override Plane Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Plane(
-            ComputeJson.RequiredObject<Point3d>(node, nameof(Plane.Origin), options),
-            ComputeJson.RequiredObject<Vector3d>(node, nameof(Plane.XAxis), options),
-            ComputeJson.RequiredObject<Vector3d>(node, nameof(Plane.YAxis), options));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Plane value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WritePropertyName(nameof(Plane.Origin));
-        JsonSerializer.Serialize(writer, value.Origin, options);
-        writer.WritePropertyName(nameof(Plane.XAxis));
-        JsonSerializer.Serialize(writer, value.XAxis, options);
-        writer.WritePropertyName(nameof(Plane.YAxis));
-        JsonSerializer.Serialize(writer, value.YAxis, options);
-        writer.WritePropertyName(nameof(Plane.ZAxis));
-        JsonSerializer.Serialize(writer, value.ZAxis, options);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class IntervalJson : JsonConverter<Interval> {
-    public override Interval Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Interval(ComputeJson.RequiredDouble(node, nameof(Interval.T0)), ComputeJson.RequiredDouble(node, nameof(Interval.T1)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Interval value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Interval.T0), value.T0);
-        writer.WriteNumber(nameof(Interval.T1), value.T1);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class CircleJson : JsonConverter<Circle> {
-    public override Circle Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Circle(ComputeJson.RequiredObject<Plane>(node, nameof(Circle.Plane), options), ComputeJson.RequiredDouble(node, nameof(Circle.Radius)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Circle value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WritePropertyName(nameof(Circle.Plane));
-        JsonSerializer.Serialize(writer, value.Plane, options);
-        writer.WriteNumber(nameof(Circle.Radius), value.Radius);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class ArcJson : JsonConverter<Arc> {
-    public override Arc Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        Plane plane = ComputeJson.RequiredObject<Plane>(node, nameof(Arc.Plane), options);
-        double radius = ComputeJson.RequiredDouble(node, nameof(Arc.Radius));
-        return node.TryGetProperty(nameof(Arc.AngleDomain), out JsonElement domain)
-            ? new Arc(new Circle(plane, radius), domain.Deserialize<Interval>(options))
-            : new Arc(plane, radius, ComputeJson.RequiredDouble(node, nameof(Arc.Angle)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Arc value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WritePropertyName(nameof(Arc.Plane));
-        JsonSerializer.Serialize(writer, value.Plane, options);
-        writer.WriteNumber(nameof(Arc.Radius), value.Radius);
-        writer.WritePropertyName(nameof(Arc.AngleDomain));
-        JsonSerializer.Serialize(writer, value.AngleDomain, options);
-        writer.WriteNumber(nameof(Arc.Angle), value.Angle);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class Rectangle3dJson : JsonConverter<Rectangle3d> {
-    public override Rectangle3d Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Rectangle3d(
-            ComputeJson.RequiredObject<Plane>(node, nameof(Rectangle3d.Plane), options),
-            ComputeJson.RequiredObject<Interval>(node, nameof(Rectangle3d.X), options),
-            ComputeJson.RequiredObject<Interval>(node, nameof(Rectangle3d.Y), options));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Rectangle3d value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WritePropertyName(nameof(Rectangle3d.Plane));
-        JsonSerializer.Serialize(writer, value.Plane, options);
-        writer.WritePropertyName(nameof(Rectangle3d.X));
-        JsonSerializer.Serialize(writer, value.X, options);
-        writer.WritePropertyName(nameof(Rectangle3d.Y));
-        JsonSerializer.Serialize(writer, value.Y, options);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class BoxJson : JsonConverter<Box> {
-    public override Box Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Box(
-            ComputeJson.RequiredObject<Plane>(node, nameof(Box.Plane), options),
-            ComputeJson.RequiredObject<Interval>(node, nameof(Box.X), options),
-            ComputeJson.RequiredObject<Interval>(node, nameof(Box.Y), options),
-            ComputeJson.RequiredObject<Interval>(node, nameof(Box.Z), options));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Box value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WritePropertyName(nameof(Box.Plane));
-        JsonSerializer.Serialize(writer, value.Plane, options);
-        writer.WritePropertyName(nameof(Box.X));
-        JsonSerializer.Serialize(writer, value.X, options);
-        writer.WritePropertyName(nameof(Box.Y));
-        JsonSerializer.Serialize(writer, value.Y, options);
-        writer.WritePropertyName(nameof(Box.Z));
-        JsonSerializer.Serialize(writer, value.Z, options);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class BoundingBoxJson : JsonConverter<BoundingBox> {
-    public override BoundingBox Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new BoundingBox(ComputeJson.RequiredObject<Point3d>(node, nameof(BoundingBox.Min), options), ComputeJson.RequiredObject<Point3d>(node, nameof(BoundingBox.Max), options));
-    }
-
-    public override void Write(Utf8JsonWriter writer, BoundingBox value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WritePropertyName(nameof(BoundingBox.Min));
-        JsonSerializer.Serialize(writer, value.Min, options);
-        writer.WritePropertyName(nameof(BoundingBox.Max));
-        JsonSerializer.Serialize(writer, value.Max, options);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class TransformJson : JsonConverter<Transform> {
-    public override Transform Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new Transform {
-            M00 = ComputeJson.RequiredDouble(node, nameof(Transform.M00)),
-            M01 = ComputeJson.RequiredDouble(node, nameof(Transform.M01)),
-            M02 = ComputeJson.RequiredDouble(node, nameof(Transform.M02)),
-            M03 = ComputeJson.RequiredDouble(node, nameof(Transform.M03)),
-            M10 = ComputeJson.RequiredDouble(node, nameof(Transform.M10)),
-            M11 = ComputeJson.RequiredDouble(node, nameof(Transform.M11)),
-            M12 = ComputeJson.RequiredDouble(node, nameof(Transform.M12)),
-            M13 = ComputeJson.RequiredDouble(node, nameof(Transform.M13)),
-            M20 = ComputeJson.RequiredDouble(node, nameof(Transform.M20)),
-            M21 = ComputeJson.RequiredDouble(node, nameof(Transform.M21)),
-            M22 = ComputeJson.RequiredDouble(node, nameof(Transform.M22)),
-            M23 = ComputeJson.RequiredDouble(node, nameof(Transform.M23)),
-            M30 = ComputeJson.RequiredDouble(node, nameof(Transform.M30)),
-            M31 = ComputeJson.RequiredDouble(node, nameof(Transform.M31)),
-            M32 = ComputeJson.RequiredDouble(node, nameof(Transform.M32)),
-            M33 = ComputeJson.RequiredDouble(node, nameof(Transform.M33)),
-        };
-    }
-
-    public override void Write(Utf8JsonWriter writer, Transform value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(Transform.M00), value.M00);
-        writer.WriteNumber(nameof(Transform.M01), value.M01);
-        writer.WriteNumber(nameof(Transform.M02), value.M02);
-        writer.WriteNumber(nameof(Transform.M03), value.M03);
-        writer.WriteNumber(nameof(Transform.M10), value.M10);
-        writer.WriteNumber(nameof(Transform.M11), value.M11);
-        writer.WriteNumber(nameof(Transform.M12), value.M12);
-        writer.WriteNumber(nameof(Transform.M13), value.M13);
-        writer.WriteNumber(nameof(Transform.M20), value.M20);
-        writer.WriteNumber(nameof(Transform.M21), value.M21);
-        writer.WriteNumber(nameof(Transform.M22), value.M22);
-        writer.WriteNumber(nameof(Transform.M23), value.M23);
-        writer.WriteNumber(nameof(Transform.M30), value.M30);
-        writer.WriteNumber(nameof(Transform.M31), value.M31);
-        writer.WriteNumber(nameof(Transform.M32), value.M32);
-        writer.WriteNumber(nameof(Transform.M33), value.M33);
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class MeshFaceJson : JsonConverter<MeshFace> {
-    public override MeshFace Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return new MeshFace(
-            ComputeJson.RequiredInt(node, nameof(MeshFace.A)),
-            ComputeJson.RequiredInt(node, nameof(MeshFace.B)),
-            ComputeJson.RequiredInt(node, nameof(MeshFace.C)),
-            ComputeJson.RequiredInt(node, nameof(MeshFace.D)));
-    }
-
-    public override void Write(Utf8JsonWriter writer, MeshFace value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(MeshFace.A), value.A);
-        writer.WriteNumber(nameof(MeshFace.B), value.B);
-        writer.WriteNumber(nameof(MeshFace.C), value.C);
-        writer.WriteNumber(nameof(MeshFace.D), value.D);
-        writer.WriteEndObject();
-    }
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize(writer, fields(value).ToDictionary(static field => field.Name, static field => field.Value), options);
 }
 
 file sealed class RhinoArchiveJson : JsonConverter<RhinoArchive> {
-    public override RhinoArchive Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return RhinoArchive.FromJson(node.GetRawText()).IfFail(static error => throw new JsonException(error.Message, error.ToException()));
-    }
+    public override RhinoArchive Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => RhinoArchive.FromJson(JsonElement.ParseValue(ref reader).GetRawText()).IfFail(static error => throw new JsonException(error.Message, error.ToException()));
 
-    public override void Write(Utf8JsonWriter writer, RhinoArchive value, JsonSerializerOptions options) {
-        using JsonDocument document = JsonDocument.Parse(value.ToJson());
-        document.RootElement.WriteTo(writer);
-    }
+    public override void Write(Utf8JsonWriter writer, RhinoArchive value, JsonSerializerOptions options) => writer.WriteRawValue(value.ToJson());
+}
+
+file static class Node {
+    public static double Finite(JsonElement field)
+        => field.ValueKind is JsonValueKind.Number && field.TryGetDouble(out double value) && double.IsFinite(value) ? value : throw new JsonException(field.GetRawText());
+
+    public static double Number(JsonElement node, string name) => node.TryGetProperty(name, out JsonElement field) ? Finite(field) : throw new JsonException(name);
+
+    public static int Whole(JsonElement node, string name)
+        => node.TryGetProperty(name, out JsonElement field) && field.ValueKind is JsonValueKind.Number && field.TryGetInt32(out int value) ? value : throw new JsonException(name);
+
+    public static T Value<T>(JsonElement node, string name, JsonSerializerOptions options) where T : struct
+        => node.TryGetProperty(name, out JsonElement field) ? field.Deserialize<T>(options) : throw new JsonException(name);
 }

@@ -2,7 +2,6 @@ using System.Reflection;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
@@ -27,10 +26,12 @@ public sealed partial class Scheme {
 
     public static Scheme Current => TryCreate(RhinoApp.SchemeName, out Scheme? current) ? current : Default;
 
+    public static IO<Scheme> Active => IO.lift(static () => Current).OnMainThread;
+
     public static IO<Seq<Scheme>> Installed
-        => from active in IO.lift(static () => Current)
+        => from active in Active
            from folder in IO.lift(static () => FolderPath.From(Path.Join(FileSettings.GetDataFolder(currentUser: true), "settings"))
-               .MapFail(static error => OperatingSystem.IsMacOS() ? Fault.Of(RhinoReason.Unavailable, typeof(Scheme)) : error))
+               .MapFail(static error => OperatingSystem.IsMacOS() ? Fault.Of(RhinoReason.Unavailable, typeof(Scheme)) : error)).OnMainThread
            from files in folder.Files([FileExtension.Create(".xml")])
            let names = files.Choose(static file => {
                const string Stored = "settings-" + Prefix;
@@ -83,22 +84,15 @@ public sealed record SchemeDefinition {
            from first in when(held != edition,
                from modes in Modes.Traverse(DisplayModes.Declared).As()
                from themes in unless(Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
-               from started in FirstStart.MapM(identity).Scoped()
+               from started in FirstStart.IterM(identity).Scoped()
                let recorded = record.Write(edition)
-               from applied in Layout.IsSome ? Restore(recorded) : recorded
+               from applied in Layout.Match(
+                   Some: layout => HostLifecycle.WhenInitialized(
+                       IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
+                           .Bind(document => document.Traverse(doc => layout.Restore(doc) >> recorded).As())
+                           .Map(unit)),
+                   None: () => recorded)
                select unit).As()
-           from loaded in Load.MapM(identity).Scoped()
+           from loaded in Load.IterM(identity).Scoped()
            select unit;
-
-    private IO<Unit> Restore(IO<Unit> recorded)
-        => (from pending in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-            let restore = IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(document =>
-                document.Traverse(doc => Layout.Traverse(layout => layout.Restore(doc)).As() >> recorded >> Scopes.Clear(pending)).As().Map(unit))
-            from watched in Scopes.Replace(pending,
-                from post in MainLoop.Mailbox<Unit, Unit>(_ => restore)
-                from attached in (DocumentEvents.Created.Signal() + DocumentEvents.Opened.Signal() + DocumentEvents.Activated.Signal())
-                    .Within(_ => post(unit, unit))
-                from queued in post(unit, unit)
-                select unit)
-            select unit).Scoped();
 }

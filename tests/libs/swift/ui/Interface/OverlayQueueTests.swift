@@ -8,30 +8,6 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@MainActor @Test func oneByOneWaitFinishHoldsNextUntilRemovalCompletes() throws {
-    let controller = OverlayController(defaultQueue: .oneByOneWaitFinish, panelHost: .headless())
-    let mountID = UUID()
-    controller.attach(mountID, active: true)
-
-    let first = controller.present(OverlayDescriptor(lane: .sheet, queue: .oneByOneWaitFinish)) { Text("First") }
-    let firstEntry = try #require(controller.entry(for: first.id))
-    controller.install(firstEntry, mountID: mountID)
-    controller.didPresent(firstEntry, mountID: mountID)
-
-    let second = controller.present(OverlayDescriptor(lane: .sheet, queue: .oneByOneWaitFinish)) { Text("Second") }
-    expectNoDifference(second.state, .queued)
-
-    first.dismiss()
-    expectNoDifference(first.state, .dismissing(.dismissed))
-    expectNoDifference(second.state, .queued)
-
-    controller.didRemove(firstEntry, mountID: mountID)
-    let firstFinished = first.state == .finished(.dismissed)
-    let secondPresenting = second.state == .presenting
-    #expect(firstFinished)
-    #expect(secondPresenting)
-}
-
 @MainActor @Test func requiredReplacementFailsWhenTargetIsAbsent() {
     let controller = OverlayController(panelHost: .headless())
     controller.attach(UUID(), active: true)

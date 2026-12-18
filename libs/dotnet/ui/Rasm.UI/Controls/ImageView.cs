@@ -126,25 +126,120 @@ public sealed record Loupe(UnitRect Lens, Filter.Magnify Magnify) {
 
 public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
     internal Option<Fin<ImageSource>> Shown { get; init; }
+    internal Option<ImageSource> Previous { get; init; }
+    internal bool Replaced { get; init; }
+    internal bool AwaitingReplacement { get; init; }
     public ImageRules Rules { get; init; } = new() { Fit = ImageFit.Cover };
     public Option<Func<Content<ImageSource>, View>> Presentation { get; init; }
+    public Option<SKSize> Footprint { get; init; }
+    public FootprintPolicy FootprintPolicy { get; init; } = new FootprintPolicy.Exact();
+    public Option<object> Family { get; init; }
 
-    public override View Drawn(Context context)
-        => Presentation.Map(draw => draw(Shown.Map(Content.Arrived).IfNone(static () => new Content<ImageSource>.Pending())))
+    internal object EffectiveFamily => Family.IfNone(Picture.Identity);
+
+    internal Option<SKSize> EffectiveFootprint => Footprint | Rules.Footprint;
+
+    internal FootprintPolicy EffectivePolicy
+        => FootprintPolicy is FootprintPolicy.Exact && Rules.FootprintPolicy is not FootprintPolicy.Exact
+            ? Rules.FootprintPolicy
+            : FootprintPolicy;
+
+    internal Option<ImageSource> ReadyImage
+        => Shown.Bind(static result => result.ToOption()) | Previous;
+
+    public override View Drawn(Context context) {
+        ImageRules rules = Rules with {
+            Footprint = EffectiveFootprint,
+            FootprintPolicy = EffectivePolicy,
+        };
+        return Presentation.Map(draw => draw(Shown.Map(Content.Arrived).IfNone(() =>
+                new Content<ImageSource>.Pending { Prior = Previous })))
             .IfNone(() => Shown.Match(
-            Some: shown => shown.Match(
-                Succ: source => new Layers(Well([]), new Image(source) { Rules = Rules }.Grown()),
-                Fail: static reason => Well([StyleState.Refused]) with { Behavior = Behavior.None with { Help = Some<View>(new Text(reason.Message) { Role = TypeRole.Note }) } }),
-            None: static () => Well([])));
+                Some: shown => shown.Match(
+                    Succ: source => (View)new Layers(Well([]), new Image(source) {
+                        Rules = rules,
+                        Entrance = Replaced ? new Entrance.Fade() : new Entrance.Cut(),
+                    }.Grown()),
+                    Fail: static reason => Well([StyleState.Refused]) with {
+                        Behavior = Behavior.None with { Help = Some<View>(new Text(reason.Message) { Role = TypeRole.Note }) },
+                    }),
+                None: () => Previous.Match(
+                    Some: prev => (View)new Layers(Well([]), new Image(prev) {
+                        Rules = rules,
+                        Entrance = new Entrance.Cut(),
+                    }.Grown()),
+                    None: static () => Well([]))));
+    }
 
     internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
+        => Pictured(picture, pictures, None, None);
+
+    internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures,
+        Option<SKSize> footprint, Option<FootprintPolicy> policy = default)
         => picture switch {
-            ItemPicture.Still still => Covered(still.Source),
-            ItemPicture.Drawn drawn => drawn.View,
-            ItemPicture.Live live => new LivePicture(live) { Shown = pictures(live) },
+            ItemPicture.Still still => Covered(still.Source, footprint, policy),
+            ItemPicture.Drawn drawn => Propagated(drawn.View, drawn.Footprint | footprint,
+                drawn.FootprintPolicy is not FootprintPolicy.Exact ? Some(drawn.FootprintPolicy) : policy, pictures),
+            ItemPicture.Live live => new LivePicture(live) {
+                Shown = pictures(live),
+                Footprint = footprint,
+                FootprintPolicy = policy.IfNone(static () => new FootprintPolicy.Exact()),
+            },
         };
 
-    private static Image Covered(ImageSource source) => new(source) { Rules = new ImageRules { Fit = ImageFit.Cover } };
+    internal static View Propagated(View view, Option<SKSize> envelope, Option<FootprintPolicy> policy,
+        Option<Func<ItemPicture.Live, Option<Fin<ImageSource>>>> pictures = default)
+        => (envelope.IsNone && policy.IsNone && pictures.IsNone) switch {
+            true => view,
+            false => view switch {
+                LivePicture live => live with {
+                    Shown = live.Shown | pictures.Bind(fetch => fetch(live.Picture)),
+                    Footprint = live.Footprint | envelope,
+                    FootprintPolicy = live.FootprintPolicy is not FootprintPolicy.Exact
+                        ? live.FootprintPolicy
+                        : policy.IfNone(live.FootprintPolicy),
+                },
+                View.Image image => image with {
+                    Rules = image.Rules with {
+                        Footprint = image.Rules.Footprint | envelope,
+                        FootprintPolicy = image.Rules.FootprintPolicy is not FootprintPolicy.Exact
+                            ? image.Rules.FootprintPolicy
+                            : policy.IfNone(image.Rules.FootprintPolicy),
+                    },
+                },
+                View.Flex flex when flex.Views.Count > 0 => flex with {
+                    Views = flex.Views.Map(child => Propagated(child, Subframe(envelope, flex.Axis, flex.Views.Count), policy, pictures)).Strict(),
+                },
+                View.Grid grid when grid.Rows.Count > 0 => grid with {
+                    Rows = grid.Rows.Map(row => row.Map(cell => Propagated(cell,
+                        GridSubframe(envelope, int.Max(1, grid.Columns.Sizes.Count), grid.Rows.Count), policy, pictures)).Strict()).Strict(),
+                },
+                View.Layers layers => layers with {
+                    Views = layers.Views.Map(child => Propagated(child, envelope, policy, pictures)).Strict(),
+                },
+                View.Opening opening => opening with {
+                    Owner = Propagated(opening.Owner, envelope, policy, pictures),
+                },
+                _ => view,
+            },
+        };
+
+    private static Option<SKSize> Subframe(Option<SKSize> envelope, PhysicalAxis axis, int count)
+        => envelope.Map(size => count <= 1 ? size : axis == PhysicalAxis.Horizontal
+            ? new SKSize(size.Width / count, size.Height)
+            : new SKSize(size.Width, size.Height / count));
+
+    private static Option<SKSize> GridSubframe(Option<SKSize> envelope, int columns, int rows)
+        => envelope.Map(size => new SKSize(size.Width / int.Max(1, columns), size.Height / int.Max(1, rows)));
+
+    private static Image Covered(ImageSource source, Option<SKSize> footprint, Option<FootprintPolicy> policy)
+        => new(source) {
+            Rules = new ImageRules {
+                Fit = ImageFit.Cover,
+                Footprint = footprint,
+                FootprintPolicy = policy.IfNone(static () => new FootprintPolicy.Exact()),
+            },
+        };
 
     private static View Well(HashSet<StyleState> states) => new Layers { Style = new(StyleRole.Well) { States = states } }.Grown();
 }

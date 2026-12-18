@@ -34,6 +34,7 @@ internal sealed record QueueProgress(Instant Started, BatchProgress Batch) {
     public bool RetrySealed { get; init; }
     public long Peak { get; init; }
     public HashMap<Guid, HashMap<int, KeptGeneration>> Generations { get; init; }
+    public HashMap<Guid, EncodedBytes> Grades { get; init; }
 
     internal QueueProgress Kept(KeptGeneration frame)
         => this with { Generations = Generations.AddOrUpdate(frame.Entry, Generations.Find(frame.Entry).IfNone([]).AddOrUpdate(frame.Moment.To(), frame)) };
@@ -112,18 +113,13 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     public Option<Guid> Rendering => Work.Filter(_ => Running).Bind(static item => item.Checkpoint).Bind(static held => held.Rendering);
     public Option<SequenceNumber> Position => Work.Filter(_ => Running).Bind(static item => item.Checkpoint).Bind(static held => held.Position);
     public bool Delivering => Running && Work.Bind(static item => item.Checkpoint).Exists(static progress => progress.DeliveringAt.IsSome);
-    public HashMap<string, Seq<Guid>> Affected
-        => toHashMap(Findings.Found
-            .Choose(finding => from asset in finding.Asset from entry in finding.Job.Bind(index => Planned.At(index)) select (Asset: asset, Entry: entry))
-            .GroupBy(static row => row.Asset, static row => row.Entry, StringComparer.Ordinal)
-            .Select(static group => (group.Key, toSeq(group).Distinct().Strict())));
+    public HashMap<string, Seq<Guid>> Affected => Checks.Affected;
     public bool Paused { get; init; }
     public bool CanPause { get; init; }
     public Option<RenderSessionState> CurrentRender { get; init; }
+    public bool WaitingForParent { get; init; }
     public Option<OtherRunSummary> OtherDocument { get; init; }
-    public Seq<RenderFinding> MissingAssets
-        => toSeq(Findings.Found.Filter(static finding => finding.Asset.IsSome && finding.Grade is CheckGrade.Refusal)
-            .DistinctBy(static finding => finding.Asset));
+    public Seq<RenderFinding> MissingAssets => Checks.MissingAssets;
     public QueueSettings Settings { get; init; } = new();
 
     public Option<(long MissingFrames, long MissingBytes)> SpaceShortage {
@@ -144,6 +140,8 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     public bool Running => Work.Exists(static item => item.Status is WorkStatus.Leased) && Alive;
 
+    public bool CanControlRenderer => Running && Work.Bind(static item => item.Owner).Exists(static owner => owner.IsCurrent());
+
     public bool Interrupted
         => Paused || Work.Exists(item => (item.Status is WorkStatus.Leased && !Alive)
             || (item.Status is WorkStatus.Ready or WorkStatus.Cancelled && item.Checkpoint.IsSome));
@@ -151,6 +149,11 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     public bool CanResume => !Running && (Interrupted || Work.Exists(static item => item.Status is WorkStatus.DeadLettered));
 
     public Seq<QueuedRender> Entries => Work.Map(static item => item.Data.Entries).IfNone([]);
+
+    public HashMap<Guid, EncodedBytes> Grades => Work.Map(static item => item.Data.GradesAt(item.Checkpoint)).IfNone([]);
+
+    public Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
+        => Work.Match(Some: item => item.Data.Grade(entry, looks, stack, item.Checkpoint), None: () => entry.Stack(looks, stack));
 
     public bool HasKept(Guid entry) => Kept.Contains(entry) && TakeOf(entry).Exists(take => !take.Frames.IsEmpty
         && Work.Bind(static work => work.Checkpoint).Bind(progress => progress.Generations.Find(entry))
@@ -166,7 +169,8 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
         => Work.Exists(item => item.Status switch {
             WorkStatus.Leased => Skipped(entry).IsSome && Retrying.IsSome,
             WorkStatus.Completed => Skipped(entry).IsSome || TakeOf(entry).Exists(static take => !take.Frames.IsEmpty) && !HasKept(entry),
-            WorkStatus.Cancelled or WorkStatus.DeadLettered => Takes.Find(entry).Exists(held => held.Take.Exists(take => take.Frames.Count < held.Entry.Frames)),
+            WorkStatus.Cancelled or WorkStatus.DeadLettered => Takes.Find(entry)
+                .Exists(held => held.Take.Exists(take => take.Pending.IsNone && take.Frames.Count < held.Entry.Frames)),
             WorkStatus.Ready => false,
             _ => false,
         });
@@ -186,8 +190,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     public Option<string> Skipped(Guid entry) => TakeOf(entry).Bind(static take => take.Skipped);
 
-    public HashMap<Guid, Seq<RenderFinding>> Refusals => _refusals.Findings == Findings && _refusals.Planned == Planned
-        ? _refusals.Rows : Refused(Findings, Planned);
+    public HashMap<Guid, Seq<RenderFinding>> Refusals => Checks.Refusals;
 
     public Option<string> Missing(Guid entry) => Refusals.Find(entry).Bind(static rows => rows.Head).Map(static found => found.Reason.Message);
 
@@ -201,6 +204,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     public Option<string> Summary(DateTimeZone zone)
         => Work.Bind(item => (item.Status, item.Detail) switch {
+            (WorkStatus.Ready, _) when WaitingForParent => Some(DarkroomWords.Write(LocalText.Culture, "Run.WaitForExit")),
             (WorkStatus.Ready, { IsSome: true } detail) when item.VisibleAt > DarkroomPlugIn.Now => detail.Map(reason => DarkroomWords.Write(LocalText.Culture, "Run.Retries",
                 ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("reason", reason))),
             (WorkStatus.Ready, _) when item.VisibleAt <= DarkroomPlugIn.Now && OtherDocument.IsSome
@@ -217,8 +221,9 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     private readonly (Option<WorkItem<QueueJob, QueueProgress>> Work, HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Rows) _takes
         = (Work, Indexed(Work));
 
-    private readonly (RenderFindings Findings, Seq<Guid> Planned, HashMap<Guid, Seq<RenderFinding>> Rows) _refusals
-        = (Findings, Planned, Refused(Findings, Planned));
+    private readonly (RenderFindings Findings, Seq<Guid> Planned, CheckIndex Index) _checks = (Findings, Planned, Indexed(Findings, Planned));
+
+    private CheckIndex Checks => _checks.Findings == Findings && _checks.Planned == Planned ? _checks.Index : Indexed(Findings, Planned);
 
     private HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Takes => _takes.Work == Work ? _takes.Rows : Indexed(Work);
 
@@ -226,11 +231,20 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
         => work.Map(item => toHashMap(item.Data.Entries.Map((entry, index) =>
             (entry.Id, (entry, item.Checkpoint.Bind(progress => progress.Batch.Takes.At(index))))))).IfNone([]);
 
-    private static HashMap<Guid, Seq<RenderFinding>> Refused(RenderFindings findings, Seq<Guid> planned)
-        => toHashMap(findings.Found.Filter(static finding => finding.Grade is CheckGrade.Refusal)
-            .Choose(finding => finding.Job.Bind(index => planned.At(index)).Map(id => (Id: id, Finding: finding)))
-            .GroupBy(static row => row.Id, static row => row.Finding)
-            .Select(static group => (group.Key, toSeq(group).Strict())));
+    private sealed record CheckIndex(HashMap<Guid, Seq<RenderFinding>> Refusals, HashMap<string, Seq<Guid>> Affected, Seq<RenderFinding> MissingAssets);
+
+    private static CheckIndex Indexed(RenderFindings findings, Seq<Guid> planned) {
+        Seq<(Guid Entry, RenderFinding Finding)> rows = findings.Found
+            .Choose(finding => finding.Job.Bind(index => planned.At(index)).Map(entry => (entry, finding))).Strict();
+        return new CheckIndex(
+            toHashMap(rows.Filter(static row => row.Finding.Grade is CheckGrade.Refusal)
+                .GroupBy(static row => row.Entry, static row => row.Finding).Select(static group => (group.Key, toSeq(group).Strict()))),
+            toHashMap(rows.Choose(static row => row.Finding.Asset.Map(asset => (Asset: asset, row.Entry)))
+                .GroupBy(static row => row.Asset, static row => row.Entry, StringComparer.Ordinal)
+                .Select(static group => (group.Key, toSeq(group).Distinct().Strict()))),
+            toSeq(findings.Found.Filter(static finding => finding.Asset.IsSome && finding.Grade is CheckGrade.Refusal)
+                .DistinctBy(static finding => finding.Asset)).Strict());
+    }
 
 }
 
@@ -261,14 +275,14 @@ internal static class KeptFrames {
     // --- [PUBLICATION]
 
     private static readonly FileExtension s_layers = FileExtension.Create(".exr");
-    private static readonly Atom<HashMap<Guid, long>> s_revisions = Atom(HashMap<Guid, long>());
+    private static readonly Atom<HashMap<Guid, KeptGeneration>> s_latest = Atom(HashMap<Guid, KeptGeneration>());
 
     private static event EventHandler<KeptGeneration>? Published;
 
     internal static HostEvent<KeptGeneration> Changed { get; } =
         HostEvent.Of<KeptGeneration>(static handler => Published += handler, static handler => Published -= handler);
 
-    internal static Option<long> Revision(Guid entry) => s_revisions.Value.Find(entry);
+    internal static Option<long> Revision(Guid entry) => s_latest.Value.Find(entry).Map(static frame => frame.Generation);
 
     public static IO<FolderPath> Folder => IO.lift(static () => Session.PlugIn.Bind(static plugin => FolderPath.From(Directory.CreateDirectory(Path.Join(plugin.SettingsDirectory, "Kept")).FullName)));
 
@@ -297,7 +311,7 @@ internal static class KeptFrames {
                     from parent in IO.lift(() => Directory.CreateDirectory(MomentFolder(folder, entry, number.To())))
                     from published in FilePublication.PublishDirectory(staging, target)
                     from reference in IO.lift(() => Reference(entry, number, generation, target))
-                    from changed in s_revisions.SwapIO(revisions => revisions.AddOrUpdate(entry, revisions.Find(entry).IfNone(0L) + 1L))
+                    from changed in s_latest.SwapIO(frames => frames.AddOrUpdate(entry, reference))
                     from notified in IO.lift(() => Published?.Invoke(null, reference))
                     select reference).Uninterrupted)
                 select kept;
@@ -379,14 +393,16 @@ internal static class KeptFrames {
                 .Skip((slot ?? KeptSlot.Current).Index).Take(1).Select(row => Reference(entry, row.Moment, row.Generation, row.Folder)))).Strict());
 
     private static IO<Option<FilePath>> Located(KeptGeneration kept, KeptSize size)
-        => Scanned(folder => {
-            string suffix = Suffix(kept.Generation);
-            string path = Path.Join(MomentFolder(folder, kept.Entry, kept.Moment.To()), suffix);
-            return FolderPath.From(Directory.Exists(path) ? path : LegacyPath(folder, kept.Entry, kept.Moment.To(), suffix)).ToOption()
-                .Filter(held => File.GetLastWriteTimeUtc(held[KeptSize.Print.File, s_layers].To()) == kept.Written)
-                .Map(held => PathOf(held, size))
-                .Filter(static file => File.Exists(file.To()));
-        });
+        => Scanned(folder => Located(folder, kept, size));
+
+    private static Option<FilePath> Located(FolderPath folder, KeptGeneration kept, KeptSize size) {
+        string suffix = Suffix(kept.Generation);
+        string path = Path.Join(MomentFolder(folder, kept.Entry, kept.Moment.To()), suffix);
+        return FolderPath.From(Directory.Exists(path) ? path : LegacyPath(folder, kept.Entry, kept.Moment.To(), suffix)).ToOption()
+            .Filter(held => File.GetLastWriteTimeUtc(held[KeptSize.Print.File, s_layers].To()) == kept.Written)
+            .Map(held => PathOf(held, size))
+            .Filter(static file => File.Exists(file.To()));
+    }
 
     private static IO<Option<FilePath>> Located(Guid entry, int moment, KeptSize size, KeptSlot? slot = default)
         => At(entry, moment, slot).Bind(found => found.Traverse(kept => Located(kept, size)).As().Map(static file => file.Flatten()));
@@ -422,11 +438,21 @@ internal static class KeptFrames {
             ((StoreCodec<T>)DictionaryCodec.Info<T>()).Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))).As();
 
     public static IO<Seq<Guid>> Held(Seq<Guid> entries)
-        => entries.IsEmpty ? IO.pure(Seq<Guid>()) : Scanned(folder => entries.Filter(entry => Rows(folder, entry).Any()).Strict());
+        => entries.IsEmpty ? IO.pure(Seq<Guid>()) :
+           from cached in s_latest.ValueIO
+           from located in Scanned(folder => entries.Map(entry => (Entry: entry,
+               Frame: cached.Find(entry).Filter(frame => Located(folder, frame, KeptSize.Print).IsSome).IfNone(() =>
+                   toSeq(Rows(folder, entry)).Head.Map(row => Reference(entry, row.Moment, row.Generation, row.Folder))))).Strict())
+           from stored in s_latest.SwapMaybeIO(current => {
+               HashMap<Guid, KeptGeneration> next = located.Fold(current, (found, row) => found.Find(row.Entry) != cached.Find(row.Entry) ? found :
+                   row.Frame.Match(Some: frame => found.AddOrUpdate(row.Entry, frame), None: () => found.Remove(row.Entry)));
+               return Conversions.Present(next != current, next);
+           })
+           select located.Choose(static row => row.Frame.Map(_ => row.Entry)).Strict();
 
     public static IO<Unit> Drop(Seq<Guid> entries) => entries.IsEmpty ? unitIO : Folder.Bind(folder => entries.Distinct().IterM(entry =>
         FilePublication.Serialized(folder, EntryName(entry),
-            IO.lift(() => DeleteFolder(EntryFolder(folder, entry))) >> s_revisions.SwapIO(revisions => revisions.Remove(entry)).Map(unit))));
+            IO.lift(() => DeleteFolder(EntryFolder(folder, entry))) >> s_latest.SwapIO(frames => frames.Remove(entry)).Map(unit))));
 
     // --- [PICTURES]
 
@@ -436,9 +462,8 @@ internal static class KeptFrames {
     public static IO<Option<(string Filename, ReadOnlyMemory<byte> Picture)>> PhonePicture(RhinoDoc doc, KeptGeneration print, EffectChain stack)
         => Find(doc, print, KeptSize.Picture).Bind(found => found.Traverse(frame =>
             (from kept in use(() => frame)
-             from proxy in kept.Proxy(1280)
              from run in DarkroomEffect.Definition.Run(Some(doc), stack)
-             from pixels in (run with { Depth = Some(OutputDepth.UInt8), Camera = Some(frame.Camera) }).Rendered(proxy)
+             from pixels in kept.Proxy(1280, proxy => (run with { Depth = Some(OutputDepth.UInt8), Camera = Some(kept.Camera) }).Rendered(proxy))
              from codec in IO.lift(RasterCodec.Jpeg.Validated(82, JpegColor.Ratio420))
              from metadata in OutputTarget.Metadata(doc, Some(frame.Camera))
              from bytes in use(static () => new MemoryStream())

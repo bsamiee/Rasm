@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
@@ -15,30 +16,35 @@ private enum Method: String, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct Peer {
+private struct Peer: Sendable {
     let incoming: AsyncThrowingStream<Data, any Error>.Continuation
-    var outgoing: AsyncStream<JSONValue>.Iterator
+    private let outgoing: AsyncStream<Data>
 
     static func connect<Value>(
         handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ in
             throw JSONRPCError(.refused(JSONRPCError.ErrorObject(code: -32_601, message: method)))
-        }, _ body: (Connection<Method, JSONRPCError>, inout Self) async throws -> Value
+        }, _ body: (Connection<Method, JSONRPCError>, Self) async throws -> Value
     ) async throws -> Value {
-        let transport = LineTransport(of: JSONValue.self)
-        var peer = Self(incoming: transport.input, outgoing: transport.messages.makeAsyncIterator())
+        let transport = LineTransport()
+        defer { transport.finishWriting() }
+        let peer = Self(incoming: transport.input, outgoing: transport.written)
         return try await Connection<Method, JSONRPCError>.run(
-            reading: transport.lines, writing: { line in try transport.write(line) }, timeout: .seconds(5), handler: handler, failure: { failure in failure },
-            { connection in try await body(connection, &peer) })
+            reading: transport.lines, writing: transport.write, timeout: .seconds(5), handler: handler, failure: { failure in failure },
+            { connection in
+                defer { transport.input.finish() }
+                return try await body(connection, peer)
+            })
     }
 
-    mutating func sent() async throws -> [String: JSONValue] {
-        switch await outgoing.next(isolation: nil) {
-        case .object(let fields): fields
-        default: throw CancellationError()
-        }
+    func sent() async throws -> [String: JSONValue] {
+        let line = try #require(await outgoing.first { _ in true }, "Expected a request or response from the connection")
+        return try JSONDecoder().decode([String: JSONValue].self, from: line)
     }
 
-    func reply(_ fields: [String: JSONValue]) throws { incoming.yield(try JSONEncoder().encode(JSONValue.object(fields.merging(["jsonrpc": .string("2.0")]) { field, _ in field }))) }
+    func reply(_ fields: [String: JSONValue]) throws {
+        let envelope = fields.merging(["jsonrpc": .string("2.0")]) { field, _ in field }
+        incoming.yield(try JSONEncoder().encode(envelope) + [UInt8(ascii: "\n")])
+    }
 
     static func total(of params: JSONValue?) -> Int128? {
         switch params {
@@ -85,14 +91,16 @@ private struct Peer {
     }
 
     @Test(
-        arguments: [["jsonrpc": .string("1.0"), "result": .number(5)], [:], ["result": .number(5), "error": .object(["code": .number(-32_603), "message": .string("Internal error")])]]
-            as [[String: JSONValue]]) func refusesAReplyThatIsNoJSONRPC2Response(fields: [String: JSONValue]) async throws
+        arguments: [
+            #""jsonrpc":"1.0","result":5"#, #""jsonrpc":"2.0""#, #""jsonrpc":"2.0","result":5,"error":{"code":-32603,"message":"Internal error"}"#
+        ]) func refusesAReplyThatIsNoJSONRPC2Response(fields: String) async throws
     {
         let failure = try await #require(throws: JSONRPCError.self) {
             try await Peer.connect { connection, peer in
                 async let answer = connection.request(.sum)
-                let request = try await peer.sent()
-                try peer.reply(fields.merging(["id": try #require(request["id"])]) { field, _ in field })
+                let id = try #require(try await peer.sent()["id"])
+                let encodedID = try JSONEncoder().encode(id)
+                peer.incoming.yield(Data("{\"id\":".utf8) + encodedID + Data(",\(fields)}\n".utf8))
                 return try await answer
             }
         }
@@ -111,32 +119,33 @@ private struct Peer {
     @Test func readsIntegersBeyondDoublePrecisionExactly() async throws {
         let answer = try await Peer.connect { connection, peer in
             async let answer = connection.request(.sum, returning: Int64.self)
-            let id =
-                switch try await peer.sent()["id"] {
-                case .string(let id): id
-                default: throw CancellationError()
-                }
-            peer.incoming.yield(Data(#"{"jsonrpc":"2.0","id":"\#(id)","result":9007199254740993}"#.utf8))
+            let id = try #require(try await peer.sent()["id"])
+            let encodedID = try JSONEncoder().encode(id)
+            peer.incoming.yield(Data("{\"jsonrpc\":\"2.0\",\"id\":".utf8) + encodedID + Data(",\"result\":9007199254740993}\n".utf8))
             return try await answer
         }
         expectNoDifference(answer, 9_007_199_254_740_993)
     }
 
     @Test func endsPendingRequestsWhenInputCloses() async throws {
-        let (answer, endings) = try await Peer.connect { connection, peer in
-            async let answer = Result { () async throws(JSONRPCError) in try await connection.request(.sum) }
+        let (answers, endings) = try await Peer.connect { connection, peer in
+            async let left = Result { () async throws(JSONRPCError) in try await connection.request(.sum, params: [2, 3]) }
+            async let right = Result { () async throws(JSONRPCError) in try await connection.request(.sum, params: [10, 20]) }
             async let first = connection.waitUntilClosed()
             async let second = connection.waitUntilClosed()
+            _ = try await peer.sent()
             _ = try await peer.sent()
             peer.incoming.finish()
             let early = await [first, second]
             #expect(connection.isClosed)
             let late = await connection.waitUntilClosed()
-            return (await answer, early + [late])
+            return (await [left, right], early + [late])
         }
-        let pending = try #require(answer[case: \.failure])
-        #expect(pending.reason.is(\.closed))
-        expectNoDifference(endings.map { ending in ending.reason.is(\.closed) }, [true, true, true])
+        try answers.forEach { answer in
+            let failure = try #require(answer[case: \.failure])
+            #expect(failure.reason.is(\.closed))
+        }
+        endings.forEach { ending in #expect(ending.reason.is(\.closed)) }
     }
 
     @Test func servesPeerRequests() async throws {
@@ -155,12 +164,29 @@ private struct Peer {
         expectNoDifference(reply["result"], .integer(3))
     }
 
-    @Test func deliversNotifications() async throws {
-        let progress = try await Peer.connect { connection, peer in
-            var values = connection.subscribe(.progress, to: [String: Int].self).makeAsyncIterator()
-            try peer.reply(["method": .string("progress"), "params": .object(["done": .number(4)])])
-            return await values.next(isolation: nil)
+    @Test(arguments: [nil, POSIXError(.ECONNRESET)]) func deliversOrderedNotificationsThenEndsCurrentAndFutureListeners(reset: POSIXError?) async throws {
+        try await Peer.connect { connection, peer in
+            let progress = connection.subscribe(.progress, to: [String: Int].self)
+            let sum = connection.subscribe(.sum, to: [String: Int].self)
+            [
+                #"{"jsonrpc":"2.0","method":"progress","params":{"done":4}}"#,
+                #"{"jsonrpc":"2.0","method":"sum","params":{"total":17}}"#,
+                #"{"jsonrpc":"2.0","method":"progress","params":{"done":9}}"#
+            ].forEach { line in peer.incoming.yield(Data((line + "\n").utf8)) }
+            peer.incoming.finish(throwing: reset)
+
+            _ = await connection.waitUntilClosed()
+            let late = connection.subscribe(.progress, to: [String: Int].self)
+            let delivered = await [Array(progress), Array(sum), Array(late)]
+            let notifications = try delivered.map { try $0.dropLast().map { try $0.get() } }
+            expectNoDifference(notifications, [[["done": 4], ["done": 9]], [["total": 17]], []])
+            try delivered.forEach { events in
+                let ending = try #require(events.last?[case: \.failure], "Expected a terminal error after buffered notifications")
+                switch reset {
+                case let failure?: #expect((ending.reason[case: \.transport] as? POSIXError)?.code == failure.code)
+                case nil: #expect(ending.reason.is(\.closed))
+                }
+            }
         }
-        expectNoDifference(try progress?.get(), ["done": 4])
     }
 }

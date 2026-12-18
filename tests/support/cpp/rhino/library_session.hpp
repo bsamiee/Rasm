@@ -43,18 +43,18 @@ public:
             .on = [](void*, const rhino_display_event*) static noexcept { return rhino_status_done; },
             .released = [](void* context) static noexcept {
                 auto& completed = *static_cast<Receipt*>(context);
-                if (completed.releases.fetch_add(1U, std::memory_order_relaxed) == 0U) {
-                    completed.native_owner.reset();
-                }
+                const auto previous = completed.releases.fetch_add(1U, std::memory_order_relaxed);
+                const auto released = previous == 0U ? std::move(completed.native_owner) : std::shared_ptr<Receipt>{};
             },
             .context = receipt.get()
         };
         rhino_handle handle{};
-        if (const auto status = rhino_display_list_add(session, &list, callbacks, &handle); status != rhino_status_done) {
+        const auto status = rhino_display_list_add(session, &list, callbacks, &handle);
+        const auto refused = [&] {
             receipt->native_owner.reset();
             return std::unexpected{status};
-        }
-        return Display_list_registration{handle, std::move(receipt)};
+        };
+        return status == rhino_status_done ? std::expected<Display_list_registration, rhino_status>{Display_list_registration{handle, std::move(receipt)}} : refused();
     }
 
     auto handle() const noexcept -> rhino_handle { return handle_; }
@@ -62,17 +62,17 @@ public:
     auto releases() const noexcept -> unsigned { return receipt_->releases.load(std::memory_order_relaxed); }
 
     auto await_release() const noexcept -> unsigned {
-        if (const auto observed = releases(); observed != 0U || CFRunLoopGetCurrent() != CFRunLoopGetMain()) {
-            return observed;
-        }
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-        while (releases() == 0U) {
-            const auto remaining = std::chrono::duration<double>{deadline - std::chrono::steady_clock::now()}.count();
-            if (remaining <= 0.0 || CFRunLoopRunInMode(kCFRunLoopDefaultMode, remaining, Boolean{1U}) == kCFRunLoopRunFinished) {
-                break;
-            }
-        }
-        return releases();
+        const auto await_main = [&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            const auto service_source = [&] {
+                const auto remaining = std::chrono::duration<double>{deadline - std::chrono::steady_clock::now()}.count();
+                return remaining > 0.0 && CFRunLoopRunInMode(kCFRunLoopDefaultMode, remaining, Boolean{1U}) != kCFRunLoopRunFinished;
+            };
+            while (releases() == 0U && service_source()) {}
+            return releases();
+        };
+        const auto observed = releases();
+        return observed == 0U && CFRunLoopGetCurrent() == CFRunLoopGetMain() ? await_main() : observed;
     }
 
 private:

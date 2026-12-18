@@ -1,58 +1,67 @@
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
+using Grasshopper2.Undo;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.Grasshopper.Documents;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 public enum Installation { Permanent, Fleeting }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Readiness {
     public static HostEvent<LoadState> Changed { get; } = HostEvent
-        .Of<EventHandler, EventArgs>(handler => PluginServer.LoadStateChanged += handler, handler => PluginServer.LoadStateChanged -= handler,
+        .Of<EventHandler, EventArgs>(static handler => PluginServer.LoadStateChanged += handler, static handler => PluginServer.LoadStateChanged -= handler,
             static deliver => (_, args) => deliver(args))
         .Choose(static _ => Some(PluginServer.LoadState));
 
-    public static IO<bool> Attainable(LoadState stage) => IO.lift(() => stage <= LoadState.Plugins || !RhinoApp.IsRunningHeadless);
+    public static IO<bool> Attainable(LoadState stage)
+        => IO.lift(() => Conversions.Known(stage).Map(static known => known <= LoadState.Plugins || !RhinoApp.IsRunningHeadless));
 
     public static IO<Unit> Reached(LoadState stage)
         => from requested in IO.lift(() => Conversions.Known(stage))
-           from reached in PluginServer.LoadState >= requested
+           from current in IO.lift(static () => PluginServer.LoadState)
+           from reached in current >= requested
                ? unitIO
                : Attainable(requested).Bind(attainable => attainable
                    ? Await(requested)
-                   : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, (requested, PluginServer.LoadState))))
+                   : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, (requested, current))))
            select unit;
 
     private static IO<Unit> Await(LoadState requested)
         => (from signal in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
             from watched in Changed.Subscribe(state => ignore(state >= requested && signal.TrySetResult()))
-            from started in IO.lift(() => requested <= LoadState.Plugins && PluginServer.LoadState < requested && !PluginServer.IsLoading)
-                .Bind(start => when(start, Load(requested)).As()).OnMainThread
-            from reached in IO.liftAsync(environment => PluginServer.LoadState >= requested
-                ? Task.FromResult(unit)
-                : signal.Task.WaitAsync(environment.Token).ToUnit())
+            from start in IO.lift(() => requested <= LoadState.Plugins && PluginServer.LoadState < requested && !PluginServer.IsLoading).OnMainThread
+            from loaded in when(start,
+                from unloaded in IO.lift(static () => PluginServer.LoadState is LoadState.None)
+                from booted in when(unloaded, InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions()).Map(unit)).As()
+                from result in IO.lift(PluginServer.LoadAllScopedPlugins)
+                from ready in IO.lift(() => Fault.Unless(PluginServer.LoadState >= requested, RhinoReason.Unavailable, (requested, PluginServer.LoadState, result)))
+                select unit).As().OnMainThread
+            from done in IO.lift(() => PluginServer.LoadState >= requested)
+            from reached in unless(done, Session.Waited(token => signal.Task.WaitAsync(token).ToUnit())).As()
             select unit).Bracket();
-
-    private static IO<Unit> Load(LoadState requested)
-        => from loaded in when(PluginServer.LoadState is LoadState.None,
-               InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions()).Map(unit)).As()
-           from result in IO.lift(PluginServer.LoadAllScopedPlugins)
-           from ready in IO.lift(() => Fault.Unless(PluginServer.LoadState >= requested, RhinoReason.Unavailable, (requested, PluginServer.LoadState, result)))
-           select unit;
 }
 
 public static class PluginRestore {
+    public static bool Available => PackageRestore.Available;
+
+    public static IO<Seq<FleetingPlugin>> Fleeting => IO.lift(static () => toSeq(FleetingPlugins.All).Strict());
+
+    public static IO<bool> IsFleeting(Guid plugin) => IO.lift(() => FleetingPlugins.IsFleeting(plugin));
+
+    public static HostEvent<Seq<FleetingPlugin>> FleetingChanged { get; } = HostEvent
+        .Of<EventHandler, EventArgs>(static handler => FleetingPlugins.Changed += handler, static handler => FleetingPlugins.Changed -= handler,
+            static deliver => (_, args) => deliver(args))
+        .Choose(static _ => Some(toSeq(FleetingPlugins.All).Strict()));
+
     public static IO<PluginRequirements> Required(GrasshopperSource source)
-        => IO.lift(() => source.Stored).Bind(stored => stored.Match(
-            Some: static file => IO.lift(() => PluginRequirements.FromFile(file.Path)),
+        => source.Stored().Bind(stored => stored.Match(
+            Some: static file => IO.lift(() => Fault.Unless(File.Exists(file.Path), RhinoReason.Missing, file.Path)
+                .Map(_ => PluginRequirements.FromFile(file.Path))),
             None: () => source.Open(new Opening()).Bind(static document => Required(document)).Bracket()));
 
     public static IO<PluginRequirements> Required(Document document, FileContents contents = FileContents.All)
@@ -67,7 +76,12 @@ public static class PluginRestore {
         Option<IProgress<string>> log = default)
         => from required in Required(document)
            from packages in Restore(required, installation, log)
-           from restored in DocumentEdit.Exclusive(document, IO.lift(() => document.Methods.RestorePlaceholders()).OnMainThread)
+           from count in IO.lift(static () => Ref(0))
+           from applied in DocumentEdit.Apply(document, new VerbNoun("Restore", "Missing Objects"),
+               new DocumentEdit.Effect(actions => IO.lift(() => document.Methods.RestorePlaceholders(actions))
+                   .Bind(replaced => count.SwapIO(_ => replaced)).Map(unit)))
+           from restored in atomicIO(() => count.Value)
+           from scheduled in when(restored > 0 && applied.Node.IsNone, IO.lift(() => Solutions.Schedule(document)).OnMainThread).As()
            select (packages, restored);
 
     public static IO<Seq<Fin<RestoreReport>>> Restore(
@@ -76,7 +90,9 @@ public static class PluginRestore {
         Option<IProgress<string>> log = default)
         => from mode in IO.lift(() => Conversions.Known(installation))
            from intact in IO.lift(() => Intact(requirements))
-           from reports in toSeq(requirements.Restorable).MapM(requirement => Restored(requirement, mode is Installation.Fleeting, log).Try().runFin.As()).As()
+           from reports in toSeq(requirements.Restorable).MapM(requirement =>
+               Restored(requirement, mode is Installation.Fleeting, log).Map<Fin<RestoreReport>>(static report => report)
+                   | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<RestoreReport>(error))))
            select reports;
 
     public static Fin<Seq<RestoreReport>> Settled(Seq<Fin<RestoreReport>> reports)

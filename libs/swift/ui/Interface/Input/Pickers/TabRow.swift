@@ -67,7 +67,7 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
     @Environment(\.tabRowStyle) private var style
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @Environment(\.fontResolutionContext) private var fontContext
     @State private var frames: [ID: CGRect] = [:]
     @State private var hovered: ID?
@@ -105,7 +105,12 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
             row
             items.allSatisfy { $0.icon != nil } ? row.labelStyle(.iconOnly) : nil
         }.environment(\.glyphMetrics, GlyphMetrics(defaultSize: glyphSize)).onRovingMoveCommand(axes: .horizontal, perform: move).defaultFocus($focused, eligible.first(where: selection.isSelected))
-            .accessibilityElement(children: .contain).accessibilityLabel(Text(title)).accessibilityAddTraits(selection.allowsMultiple ? [] : .isTabBar)
+            .onChange(of: eligible) { previous, current in
+                switch focused {
+                case let active? where !current.contains(active): focused = RovingFocus.reconcile(in: current, current: active, previousOrder: previous)
+                default: break
+                }
+            }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).accessibilityAddTraits(selection.allowsMultiple ? [] : .isTabBar)
     }
 
     private var row: some View {

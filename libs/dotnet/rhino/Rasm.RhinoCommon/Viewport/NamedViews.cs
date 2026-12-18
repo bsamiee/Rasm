@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
@@ -16,6 +15,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 using Rhino.FileIO;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport;
 
@@ -128,16 +128,17 @@ public sealed class NamedViews : NamedTable {
 
     public override Option<Func<RhinoDoc, Guid, IO<Option<NamedEntry>>>> Current => Some(Shown);
 
-    public static IO<TValue> Read<TValue>(RhinoDoc doc, string name, Func<ViewInfo, IO<TValue>> read) => Find(doc, name).Bind(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket());
+    public static IO<TValue> Read<TValue>(RhinoDoc doc, string name, Func<ViewInfo, IO<TValue>> read)
+        => Find(doc, name).Bind(index => use(Snapshot(doc, index)).Bind(read).Bracket()).OnMainThread;
 
     public static IO<TValue> Read<TValue>(RhinoDoc doc, Guid id, string lastName, Func<ViewInfo, IO<TValue>> read)
-        => Find(doc, lastName, Some(id)).Bind(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket()).OnMainThread;
+        => Find(doc, lastName, Some(id)).Bind(index => use(Snapshot(doc, index)).Bind(read).Bracket()).OnMainThread;
 
     public static IO<Seq<TValue>> Read<TValue>(RhinoDoc doc, Seq<Guid> ids, Func<ViewInfo, IO<TValue>> read) {
         HashSet<Guid> requested = toHashSet(ids);
-        return from rows in Rows(doc, view => requested.Contains(view.NamedViewId)
-                   ? read(view).Map(value => Some((view.NamedViewId, value)))
-                   : IO.pure(Option<(Guid, TValue)>.None))
+        return from rows in Rows(doc, view => Identified(view).Filter(requested.Contains).Match(
+                   Some: id => read(view).Map(value => Some((id, value))),
+                   None: static () => IO.pure(Option<(Guid, TValue)>.None)))
                let values = toHashMap(rows.Somes())
                from resolved in IO.lift(ids.Traverse(id => values.Find(id).ToFin(Fault.Of(RhinoReason.Missing, (Table, id)))).As())
                select resolved;
@@ -156,7 +157,7 @@ public sealed class NamedViews : NamedTable {
 
     private static bool Matches(NamedViewTable table, int index, Guid id) {
         using ViewInfo view = table[index];
-        return view.NamedViewId == id;
+        return Identified(view) == Some(id);
     }
 
     private IO<ViewInfo> Row(File3dm file, string name) => IO.lift(() => Optional(file.AllNamedViews.FindName(name)).ToFin(Missing(name)));
@@ -165,17 +166,36 @@ public sealed class NamedViews : NamedTable {
         => IO.lift(() => toSeq(Range(0, doc.NamedViews.Count)))
             .Bind(indices => indices.MapM(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket())).OnMainThread;
 
-    private static NamedEntry Entry(ViewInfo view) => new(Table, view.Name, Conversions.Present(view.NamedViewId));
+    private static Option<Guid> Identified(ViewInfo view) => Conversions.Present(view.NamedViewId) || Conversions.Present(view.Viewport.Id);
+
+    private static NamedEntry Entry(ViewInfo view) => new(Table, view.Name, Identified(view));
 
     private static IO<Option<NamedEntry>> Shown(RhinoDoc doc, Guid viewport)
         => Viewports.With(doc, new ViewportTarget.Id(viewport), row =>
             from shown in CameraSource.Read(doc, row)
             let space = Viewports.SpaceIn(Some(row.Viewport))
             from tolerances in Tolerances.Read(doc, space)
-            from matched in Rows(doc, view => IO.lift(() => (view.ViewType is ViewType.PageView) == (space == Space.Page)
-                ? CameraSource.Viewed(view, doc).ToOption().Filter(stored => shown.Matches(stored, tolerances)).Map(_ => Entry(view))
-                : Option<NamedEntry>.None))
-            select matched.Somes().Head).OnMainThread;
+            from matched in IO.lift(() => Matched(doc, row.Viewport, shown, space, tolerances))
+            select matched);
+
+    private static Option<NamedEntry> Matched(RhinoDoc doc, RhinoViewport viewport, CameraView camera, Space space, Tolerances tolerances) {
+        using ViewInfo live = new(viewport);
+        NamedViewTable table = doc.NamedViews;
+        Option<NamedEntry> Match(int index) {
+            using ViewInfo? view = table[index];
+            return view is not null && (view.ViewType is ViewType.PageView) == (space == Space.Page)
+                ? CameraSource.Viewed(view, doc).ToOption().Filter(stored => camera.Matches(stored, tolerances)).Map(_ => Entry(view))
+                : None;
+        }
+
+        Option<NamedEntry> identity = Conversions.Present(live.NamedViewId).Bind(id => Conversions.Present(table.FindByName(live.Name))
+            .Filter(index => Matches(table, index, id)).Bind(Match)
+            || Range(0, table.Count).Where(index => Matches(table, index, id)).Select(Match).FirstOrDefault());
+        return identity || (Range(0, table.Count).SelectMany(index => Match(index).ToSeq()).Take(2).ToArray() switch {
+            [NamedEntry entry] => Some(entry),
+            _ => None,
+        });
+    }
 
     // --- [WRITES]
 
@@ -191,7 +211,7 @@ public sealed class NamedViews : NamedTable {
 
     private static IO<NamedWrite> Saved(RhinoDoc doc, string name, ViewInfo view, string action)
         => Written(doc, name, prior => IO.lift(() => {
-            (view.Name, view.NamedViewId) = (name, prior.Map(static held => held.NamedViewId).Filter(static id => id != Guid.Empty).IfNone(Guid.NewGuid));
+            (view.Name, view.NamedViewId) = (name, prior.Bind(Identified).IfNone(Guid.NewGuid));
         }) >> Added(doc, view), action);
 
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
@@ -227,58 +247,81 @@ public sealed class NamedViews : NamedTable {
     internal static IO<NamedWrite> Restore(RhinoDoc doc, NamedViewRestore request)
         => (from index in Find(doc, request.Name)
             from stored in use(Calls.Of(() => doc.NamedViews[index]))
-            from applied in Held(doc, request.Viewports, Some<Func<RhinoViewport, IO<Unit>>>(viewport => (
-                from settings in Seq((Setting: request.Projection, Store: s_setsProjection), (request.ConstructionPlane, s_setsPlane),
-                        (request.ClippingPlanes, s_setsClipping), (request.DisplayMode, s_setsMode))
-                    .MapM(static row => IO.lift(row.Setting.Apply(unitIO, row.Store.Held)).Flatten())
-                from original in IO.lift(() => viewport.Name)
-                from changed in Applied(doc, index, stored, viewport, request.Pacing)
-                    .Ensuring(IO.lift(() => { viewport.Name = original; }))
-                select changed).Bracket()))
+            from applied in Held(doc, request.Viewports, Some<Func<ViewportRef, IO<Unit>>>(row => Applied(doc, request, index, stored, row)))
             select applied).Bracket().OnMainThread;
+
+    private static IO<Unit> Applied(RhinoDoc doc, NamedViewRestore request, int index, ViewInfo stored, ViewportRef row)
+        => IO.lift(() => {
+            (bool Projection, bool Plane, bool Clipping, bool Mode) prior = Settings;
+            string title = row.Viewport.Name;
+            return from projection in request.Projection.Apply(prior.Projection, identity)
+                   from plane in request.ConstructionPlane.Apply(prior.Plane, identity)
+                   from clipping in request.ClippingPlanes.Apply(prior.Clipping, identity)
+                   from mode in request.DisplayMode.Apply(prior.Mode, identity)
+                   from unlocked in Fault.Unless(!projection || !row.ProjectionLocked, RhinoReason.Declined, row.Target)
+                   from compatible in Fault.Unless(!projection || (stored.ViewType is ViewType.PageView) == (row.Focus is ViewportFocus.Sheet),
+                       RhinoReason.Mismatched, row.Target)
+                   from applied in WithSettings((projection, plane, clipping, mode), () => {
+                       try {
+                           return request.Pacing.Restore(doc.NamedViews, index, stored, row.Viewport);
+                       } finally {
+                           row.Viewport.Name = title;
+                       }
+                   })
+                   select (Mode: mode, Clipping: clipping);
+        }).Bind(settings => when(settings.Mode, Moded(row.Viewport, stored.DisplayModeId)).As()
+            >> when(settings.Clipping, ViewportClipping.SetSectionBehavior(row.Viewport, stored.SectionBehavior)).As());
 
     internal static IO<Unit> Applied(RhinoDoc doc, int index, ViewInfo stored, RhinoViewport viewport, RestorePacing pacing)
         => IO.lift(() => pacing.Restore(doc.NamedViews, index, stored, viewport))
             .Bind(_ => when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored.DisplayModeId)).As());
 
-    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default)
+    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<ViewportRef, IO<Unit>>> apply = default)
         => Viewports.Held(doc, set,
-            static viewport => use(() => new RhinoViewport(viewport)).Map(copy => (
+            row => use(() => new RhinoViewport(row.Viewport)).Map(copy => (
                 Copy: copy,
-                Size: Optional(viewport.ParentView).Filter(view => view.MainViewport.Id == viewport.Id).Map(static view => view.MainViewport.Size))),
-            static (viewport, state) => Restored(viewport, state.Copy, state.Size),
+                Size: Conversions.Present(row.Detail.IsNone, row.Viewport.Size),
+                Clipping: ViewportClipping.Linked(doc, row))),
+            (row, state) => Restored(doc, row, state.Copy, state.Size, state.Clipping),
             apply);
 
-    private static IO<Unit> Restored(RhinoViewport viewport, RhinoViewport copy, Option<Size> size)
-        => (from view in use(() => new ViewInfo(copy))
-            from pushed in Pushed(viewport, view)
-            from moded in Moded(viewport, view.DisplayModeId)
-            from sized in size.Traverse(held => Calls.Of(() => viewport.ParentView)
-                .Bind(parent => unless(parent.MainViewport.Size == held, IO.lift(() => Viewports.Resize(parent, held))).As())).As()
-            select unit).Bracket();
+    private static IO<Unit> Restored(RhinoDoc doc, ViewportRef row, RhinoViewport copy, Option<Size> size, HashSet<Guid> planes)
+        => Calls.Each(Seq(
+            size.Traverse(held => unless(row.Viewport.Size == held, IO.lift(() => Viewports.Resize(row.View, held))).As()).As().Map(unit),
+            IO.lift(() => Native.Available ? RestoreState(row, copy) : RestoreManaged(row.Viewport, copy)),
+            ViewportClipping.Restore(doc, row, planes))).Map(unit);
 
-    private static readonly Preference<bool> s_setsPlane =
-        Preference.Of(IO.lift(static () => ViewSettings.DefinedViewSetCPlane), static value => IO.lift(() => { ViewSettings.DefinedViewSetCPlane = value; }));
+    private static unsafe Fin<Unit> RestoreState(ViewportRef row, RhinoViewport copy)
+        => Native.Value<Unit>(row.Target, _ => HostNative.rhino_viewport_state_restore(
+            (void*)Interop.NativeNonConstPointer(row.Viewport), (void*)Interop.NativeNonConstPointer(copy)), row.Viewport, copy);
 
-    private static readonly Preference<bool> s_setsProjection =
-        Preference.Of(IO.lift(static () => ViewSettings.DefinedViewSetProjection), static value => IO.lift(() => { ViewSettings.DefinedViewSetProjection = value; }));
+    private static Fin<Unit> RestoreManaged(RhinoViewport viewport, RhinoViewport copy) {
+        using ViewInfo view = new(copy);
+        return WithSettings((true, true, false, true), () => {
+            viewport.Name = view.Name;
+            return Fault.Unless(viewport.PushViewInfo(view, includeTraceImage: true), RhinoReason.Declined, view.Name);
+        });
+    }
 
-    private static readonly Preference<bool> s_setsClipping =
-        Preference.Of(IO.lift(static () => ViewSettings.DefinedViewSetClippingPlanes), static value => IO.lift(() => { ViewSettings.DefinedViewSetClippingPlanes = value; }));
+    private static (bool Projection, bool Plane, bool Clipping, bool Mode) Settings {
+        get => (ViewSettings.DefinedViewSetProjection, ViewSettings.DefinedViewSetCPlane,
+            ViewSettings.DefinedViewSetClippingPlanes, ViewSettings.DefinedViewSetDisplayMode);
+        set => (ViewSettings.DefinedViewSetProjection, ViewSettings.DefinedViewSetCPlane,
+            ViewSettings.DefinedViewSetClippingPlanes, ViewSettings.DefinedViewSetDisplayMode) = value;
+    }
 
-    private static readonly Preference<bool> s_setsMode =
-        Preference.Of(IO.lift(static () => ViewSettings.DefinedViewSetDisplayMode), static value => IO.lift(() => { ViewSettings.DefinedViewSetDisplayMode = value; }));
-
-    private static IO<Unit> Pushed(RhinoViewport viewport, ViewInfo view)
-        => (from plane in s_setsPlane.Held(value: true)
-            from projection in s_setsProjection.Held(value: true)
-            from clipping in s_setsClipping.Held(value: true)
-            from pushed in Calls.Accepted(() => viewport.PushViewInfo(view, includeTraceImage: true))
-            from named in IO.lift(() => { viewport.Name = view.Name; })
-            select named).Bracket();
+    private static Fin<Unit> WithSettings((bool Projection, bool Plane, bool Clipping, bool Mode) settings, Func<Fin<Unit>> restore) {
+        (bool Projection, bool Plane, bool Clipping, bool Mode) prior = Settings;
+        try {
+            Settings = settings;
+            return restore();
+        } finally {
+            Settings = prior;
+        }
+    }
 
     private static IO<Unit> Moded(RhinoViewport viewport, Guid id)
-        => Conversions.Present(id).Traverse(found => DisplayModes.With(found, mode => IO.lift(() => { viewport.DisplayMode = mode; }))).As().Map(unit);
+        => Conversions.Present(id).Traverse(found => DisplayModes.Select(viewport, found)).As().Map(unit);
 
     // --- [EXCHANGE]
 

@@ -45,19 +45,27 @@ public static class CommandInvocation {
     private static readonly AsyncSemaphore s_gate = new(1);
     private static readonly AsyncLocal<int> s_depth = new();
 
+    private static readonly Seq<(Func<Macro, Option<Guid>, bool, bool> When, AdmissionLimit Then)> s_limits = [
+        (static (macro, _, _) => macro.FromMenu, AdmissionLimit.MenuScriptQueued),
+        (static (macro, _, _) => macro.Then.IsSome, AdmissionLimit.ChainedMacro),
+        (static (macro, _, _) => macro.Steps.Exists(static step => step is MacroStep.Pause), AdmissionLimit.InteractivePause),
+        (static (_, resolved, _) => resolved.IsNone, AdmissionLimit.UnresolvedCommand),
+        (static (_, _, inScriptRunner) => !inScriptRunner, AdmissionLimit.QueuedOutsideScriptRunner),
+    ];
+
     public static IO<Unit> Admit(RhinoDoc doc, Macro macro, Option<string> display = default, bool echo = false)
         => IO.lift(() => macro.Admit()).Bind(text => IO.lift(() =>
             OpenDocument(doc).Bind(open => Submit(open, macro, text, display, echo))).OnMainThread);
 
     public static IO<Result> Execute(RhinoDoc doc, string commandName, bool scripted = false)
-        => IO.lift(() => ScriptValue.Token(commandName)).Bind(name => Serialized((
+        => IO.lift(() => ScriptValue.Token(commandName)).Bind(name => Serialized(
             from open in IO.lift(() => OpenDocument(doc))
             let resolved = Conversions.Present(Command.LookupCommandId(name, searchForEnglishName: true))
             from runnable in IO.lift(() => Fault.Unless(
                 !Command.InCommand() || resolved.Exists(static id => Command.GetCommandStyle(id).HasFlag(Style.Transparent)),
                 RhinoReason.Unavailable, name))
             from result in RunDirect(open, open.RuntimeSerialNumber, name, scripted)
-            select result).OnMainThread));
+            select result));
 
     public static IO<InvocationOutcome> Invoke(
         RhinoDoc doc, Macro macro, Option<string> display = default, bool echo = false, InvocationMode mode = InvocationMode.Correlate)
@@ -70,11 +78,11 @@ public static class CommandInvocation {
                     from accepted in IO.lift(() => Submit(open, macro, checkedCall.Text, display, echo))
                     let limit = LimitOf(macro, resolved, Command.InScriptRunnerCommand()).IfNone(AdmissionLimit.AdmissionOnly)
                     select (InvocationOutcome)new InvocationOutcome.Admitted(resolved, serial, limit)).OnMainThread,
-                InvocationMode.Correlate => Serialized((
+                InvocationMode.Correlate => Serialized(
                     from open in IO.lift(() => OpenDocument(doc))
                     let serial = open.RuntimeSerialNumber
                     let resolved = Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true))
-                    let route = RouteFor(macro, resolved)
+                    let route = RouteFor(macro, resolved, display, echo)
                     from outcome in route switch {
                         Route.Direct { TargetId: var targetId } => RunDirect(open, serial, macro.Command, macro.Scripted)
                             .Map<InvocationOutcome>(result => new InvocationOutcome.Completed(targetId, serial, result)),
@@ -86,8 +94,7 @@ public static class CommandInvocation {
                                 Correlation.Finished => held,
                                 Correlation.Waiting or Correlation.Active or Correlation.Closed => new Correlation.Closed(),
                             })))
-                            from events in ActiveCommands.Events.Subscribe(notice => {
-                                if (notice.DocumentSerial != serial || notice.Id != targetId) return;
+                            from events in ActiveCommands.Events.In(open).Choose(notice => Conversions.Present(notice.Id == targetId, notice)).Subscribe(notice =>
                                 ignore(state.Swap(held => (held, notice.Phase) switch {
                                     (Correlation.Waiting, CommandPhase.Begun) => new Correlation.Active(1),
                                     (Correlation.Active { Depth: var depth }, CommandPhase.Begun) => new Correlation.Active(depth + 1),
@@ -96,8 +103,7 @@ public static class CommandInvocation {
                                     (Correlation.Waiting, CommandPhase.Ended)
                                         or (Correlation.Active, CommandPhase.Ended)
                                         or (Correlation.Finished or Correlation.Closed, CommandPhase.Begun or CommandPhase.Ended) => held,
-                                }));
-                            })
+                                })))
                             from submitted in IO.lift(() => SubmitRaw(open, macro, checkedCall.Text, display, echo))
                             from result in IO.lift(Fin<InvocationOutcome> () => (submitted, state.Value) switch {
                                 (true or false, Correlation.Closed) => Fault.Of(RhinoReason.Unavailable, serial),
@@ -108,11 +114,12 @@ public static class CommandInvocation {
                             })
                             select result).Bracket(),
                     }
-                    select outcome).OnMainThread),
+                    select outcome),
             });
 
-    private static Route RouteFor(Macro macro, Option<Guid> resolved) {
+    private static Route RouteFor(Macro macro, Option<Guid> resolved, Option<string> display, bool echo) {
         Option<Guid> direct = macro.Steps.IsEmpty && macro.Then.IsNone && !macro.FromMenu && macro.Entry != MacroEntry.Nested
+            && display.IsNone && !echo
             ? resolved.Filter(id => !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
             : None;
         return direct.Match(
@@ -132,12 +139,7 @@ public static class CommandInvocation {
             select result).Bracket();
 
     private static Option<AdmissionLimit> LimitOf(Macro macro, Option<Guid> resolved, bool inScriptRunner)
-        => macro.FromMenu ? Some(AdmissionLimit.MenuScriptQueued)
-            : macro.Then.IsSome ? Some(AdmissionLimit.ChainedMacro)
-            : macro.Steps.Exists(static step => step is MacroStep.Pause) ? Some(AdmissionLimit.InteractivePause)
-            : resolved.IsNone ? Some(AdmissionLimit.UnresolvedCommand)
-            : !inScriptRunner ? Some(AdmissionLimit.QueuedOutsideScriptRunner)
-            : None;
+        => s_limits.Find(row => row.When(macro, resolved, inScriptRunner)).Map(static row => row.Then);
 
     private static Fin<RhinoDoc> OpenDocument(RhinoDoc doc) {
         uint serial = doc.RuntimeSerialNumber;
@@ -159,25 +161,22 @@ public static class CommandInvocation {
                 .Bind(_ => Guarded(() => RhinoApp.RunScript(serial, text, Conversions.Unset(display), echo), macro.Command));
     }
 
-    private static Fin<T> Guarded<T>(Func<T> call, string subject) {
-        try {
-            return call();
-        } catch (ApplicationException raised) {
-            return Fault.Of(RhinoReason.Unavailable, subject, inner: Error.New(raised));
-        }
-    }
+    private static Fin<T> Guarded<T>(Func<T> call, string subject)
+        => Try.lift(call).Run().MapFail(error => error.HasException<ApplicationException>() ? Fault.Of(RhinoReason.Unavailable, subject, inner: error) : error);
 
     private static IO<T> Serialized<T>(IO<T> work)
         => IO.lift(static () => s_depth.Value > 0).Bind(nested => nested
             ? Nested(work)
-            : use(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token))).Bind(_ => Nested(work)).Bracket());
+            : Scopes.Acquired(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token)))
+                .Bind(_ => Nested(work.OnMainThread))
+                .Bracket()).OnMainThread;
 
     private static IO<T> Nested<T>(IO<T> work)
-        => IO.liftVAsync(environment => {
+        => IO.liftVAsync(async environment => {
             int prior = s_depth.Value;
             s_depth.Value = prior + 1;
             try {
-                return work.RunAsync(environment);
+                return await work.RunAsync(environment).ConfigureAwait(false);
             } finally {
                 s_depth.Value = prior;
             }

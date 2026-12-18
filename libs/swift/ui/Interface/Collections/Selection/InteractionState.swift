@@ -229,7 +229,7 @@ private struct SelectionCue<Outline: View>: View {
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @Environment(\.theme.colors) private var colors
     @Environment(\.configuredTheme.controls) private var controls
 

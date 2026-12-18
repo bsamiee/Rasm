@@ -52,6 +52,8 @@ public static class EventRow {
 public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>> Document, params Seq<EventRow<TEvent>> Rows) where TEvent : class {
     public Option<Guid> Subject { get; init; }
 
+    public Option<bool> Inline { get; init; }
+
     public unsafe WatchedEvent<TCase> Of<TCase>() where TCase : class, TEvent {
         Type wanted = typeof(TCase);
         Seq<EventRow<TEvent>> selected = Rows.Filter(row => wanted.IsAssignableFrom(row.Case) || row.Case.IsAssignableFrom(wanted)).Strict();
@@ -61,6 +63,7 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
         bool covered = nativeOnly.IsSubsetOf(hosted.Map(static row => row.Case));
         ILookup<rhino_event_kind, Func<RaisedEvent, Option<TEvent>>> readers = watched.ToLookup(static row => row.Kind, static row => row.Read);
         ulong kinds = watched.Fold(0UL, static (mask, row) => mask | (1UL << (int)row.Kind));
+        bool answers = Inline.IfNone((kinds & EventWatches.InlineCallbackKinds) is not 0UL);
         HostEvent<TEvent> independent = Monoid.combine(hosted.Map(static row => row.Source));
         HostEvent<TEvent> managed = independent + Monoid.combine(watched.Choose(static row => row.Fallback));
 
@@ -76,7 +79,7 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
             false => Subscribe(managed, headless, deliver),
             true when watched.IsEmpty => Subscribe(independent, headless, deliver),
             true => Scopes.Attached(EventWatches.Register(
-                Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, answers = true },
+                Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, answers = answers },
                 raised => {
                     RaisedEvent copy = EventWatches.Read(raised);
                     return toSeq(readers[copy.Kind]).Choose(read => read(copy).Bind(static found => Optional(found as TCase)))
@@ -108,6 +111,16 @@ public closed record ApplicationEvent {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class EventWatches {
+
+    internal const ulong InlineCallbackKinds =
+        (1UL << (int)rhino_event_kind.delete_layer_check)
+        | (1UL << (int)rhino_event_kind.before_post_read_view_update)
+        | (1UL << (int)rhino_event_kind.display_update_begin)
+        | (1UL << (int)rhino_event_kind.display_update_ended)
+        | (1UL << (int)rhino_event_kind.content_blossom_begin)
+        | (1UL << (int)rhino_event_kind.content_blossom_end)
+        | (1UL << (int)rhino_event_kind.factory_deleting)
+        | (1UL << (int)rhino_event_kind.factory_deleted);
 
     // --- [REGISTRATION]
 

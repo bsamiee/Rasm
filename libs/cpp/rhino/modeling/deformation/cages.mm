@@ -278,7 +278,7 @@ auto write_localizers(std::span<const std::reference_wrapper<const ON_Localizer>
         .and_then([&](int count) { return values::require(archive.WriteInt(count), values::Rhino_error::failed); })
         .and_then([&] { return values::each(rows, [&](const ON_Localizer& row) { return values::require(row.Write(archive), values::Rhino_error::failed); }); })
         .and_then([&] { return values::elements_of(static_cast<const std::uint8_t*>(archive.Buffer()), archive.SizeOfArchive()); })
-        .and_then([](std::span<const std::uint8_t> bytes) { return values::simple_array_of(bytes); });
+        .and_then([](std::span<const std::uint8_t> bytes) static { return values::simple_array_of(bytes); });
 }
 
 auto localizer_archive(std::optional<const ON_MorphControl&> control) -> std::expected<ON_SimpleArray<std::uint8_t>, values::Rhino_error> {
@@ -312,12 +312,12 @@ auto decode_localizer(const ON_Localizer& localizer) -> std::optional<rhino_loca
             : std::nullopt;
     case ON_Localizer::plane_type: {
         const ON_Plane plane{localizer.m_P, localizer.m_V};
-        return plane.IsValid() ? std::optional{rhino_localizer{.kind = rhino_localizer_kind_plane,
-                                     .reserved = 0U,
-                                     .support_distance = support,
-                                     .falloff_distance = falloff,
-                                     .shape = {.plane = values::plane_record(plane)}}}
-                               : std::nullopt;
+        return !localizer.m_V.IsTiny() && plane.IsValid() ? std::optional{rhino_localizer{.kind = rhino_localizer_kind_plane,
+                                                                .reserved = 0U,
+                                                                .support_distance = support,
+                                                                .falloff_distance = falloff,
+                                                                .shape = {.plane = values::plane_record(plane)}}}
+                                                          : std::nullopt;
     }
     case ON_Localizer::no_type:
     case ON_Localizer::curve_type:
@@ -326,7 +326,6 @@ auto decode_localizer(const ON_Localizer& localizer) -> std::optional<rhino_loca
     case ON_Localizer::force_32bit_localizer_type:
         return std::nullopt;
     }
-    return std::nullopt;
 }
 
 auto read_localizers(const ON_Geometry& geometry, std::optional<ON_SimpleArray<std::uint8_t>&> retained) -> std::expected<std::vector<rhino_localizer>, values::Rhino_error> {

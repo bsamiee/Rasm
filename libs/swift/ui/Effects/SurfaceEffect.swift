@@ -33,7 +33,7 @@ public enum EffectPass: Sendable {
         case overlay
     }
 
-    public enum Cadence: Equatable, Sendable {
+    public enum Cadence: Equatable, Hashable, Sendable {
         case display
         case demand
     }
@@ -93,21 +93,43 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 }
 
 @resultBuilder public struct EffectChain: SurfaceEffect {
+    public struct Metadata: Equatable, Hashable, Sendable {
+        public let drivers: EffectDriver
+        public let reducedTransparencyDrivers: EffectDriver
+        public let authoredColors: Set<Color>
+        public let degradesOnReduceTransparency: Bool
+        public let hasFiniteAnimations: Bool
+        public let allClockEffectsAreFinite: Bool
+        public let reducedTransparencyAllClockEffectsAreFinite: Bool
+    }
+
     private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
+    public let metadata: Metadata
 
-    public var drivers: EffectDriver { EffectDriver(entries.lazy.map(\.effect.drivers)) }
-    public var authoredColors: Set<Color> { Set(entries.lazy.flatMap(\.effect.authoredColors)) }
-
-    public var degradesOnReduceTransparency: Bool { entries.contains(where: \.effect.degradesOnReduceTransparency) }
+    public var drivers: EffectDriver { metadata.drivers }
+    public var authoredColors: Set<Color> { metadata.authoredColors }
+    public var degradesOnReduceTransparency: Bool { metadata.degradesOnReduceTransparency }
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
-    internal func drivers(context: EffectContext, budget: EffectBudget) -> EffectDriver { EffectDriver(active(in: context, budget: budget).map(\.drivers)) }
+    internal func drivers(context: EffectContext, budget: EffectBudget) -> EffectDriver {
+        switch (budget.permitsShaders, context.reduceTransparency) {
+        case (false, _): []
+        case (true, false): metadata.drivers
+        case (true, true): metadata.reducedTransparencyDrivers
+        }
+    }
 
     internal func animationWindows(in size: CGSize, context: EffectContext, budget: EffectBudget) -> [Range<Double>]? {
-        let animated = active(in: context, budget: budget).filter { $0.drivers.contains(.clock) }
-        let windows = animated.compactMap { ($0 as? any FiniteSurfaceEffect)?.animationWindows(in: size, budget: budget) }
-        return windows.count == animated.count ? windows.flatMap(\.self) : nil
+        let allFinite = context.reduceTransparency ? metadata.reducedTransparencyAllClockEffectsAreFinite : metadata.allClockEffectsAreFinite
+        switch (budget.permitsShaders, allFinite) {
+        case (false, _): return []
+        case (true, false): return drivers(context: context, budget: budget).contains(.clock) ? nil : []
+        case (true, true):
+            let animated = active(in: context, budget: budget).filter { $0.drivers.contains(.clock) }
+            let windows = animated.compactMap { ($0 as? any FiniteSurfaceEffect)?.animationWindows(in: size, budget: budget) }
+            return windows.count == animated.count ? windows.flatMap(\.self) : nil
+        }
     }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { active(in: context, budget: budget).flatMap { $0.passes(context: context, budget: budget) } }
@@ -121,7 +143,9 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.entries.elementsEqual(rhs.entries) { lhs, rhs in lhs.key == rhs.key && lhs.effect.matches(rhs.effect) } }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.metadata == rhs.metadata && lhs.entries.elementsEqual(rhs.entries) { lhs, rhs in lhs.key == rhs.key && lhs.effect.matches(rhs.effect) }
+    }
 
     // --- [BUILDING]
 
@@ -134,6 +158,16 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
         let byKey = Dictionary(grouping: effects.indices) { effects[$0].key }
         let occurrences = Dictionary(uniqueKeysWithValues: byKey.values.flatMap { $0.enumerated().map { ($0.element, $0.offset) } })
         entries = effects.enumerated().map { offset, value in (value.effect, value.key, occurrences[offset, default: 0]) }
+        let allEffects = effects.map(\.effect)
+        let reducedEffects = allEffects.filter { !$0.degradesOnReduceTransparency }
+        let allClock = allEffects.filter { $0.drivers.contains(.clock) }
+        let reducedClock = reducedEffects.filter { $0.drivers.contains(.clock) }
+        metadata = Metadata(
+            drivers: EffectDriver(allEffects.lazy.map(\.drivers)), reducedTransparencyDrivers: EffectDriver(reducedEffects.lazy.map(\.drivers)),
+            authoredColors: Set(allEffects.lazy.flatMap(\.authoredColors)), degradesOnReduceTransparency: allEffects.contains(where: \.degradesOnReduceTransparency),
+            hasFiniteAnimations: allEffects.contains { $0 is any FiniteSurfaceEffect },
+            allClockEffectsAreFinite: !allClock.isEmpty && allClock.allSatisfy { $0 is any FiniteSurfaceEffect },
+            reducedTransparencyAllClockEffectsAreFinite: !reducedClock.isEmpty && reducedClock.allSatisfy { $0 is any FiniteSurfaceEffect })
     }
 
     public static func buildExpression(_ chain: Self) -> Self { chain }
@@ -155,14 +189,18 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
 @resultBuilder public struct ImageEffectChain: ComputeEffect {
     private let effects: [any ComputeEffect]
-
-    public var drivers: EffectDriver { EffectDriver(effects.lazy.map(\.drivers)) }
-    public var authoredColors: Set<Color> { Set(effects.lazy.flatMap(\.authoredColors)) }
-    public var degradesOnReduceTransparency: Bool { effects.contains(where: \.degradesOnReduceTransparency) }
+    public let drivers: EffectDriver
+    public let authoredColors: Set<Color>
+    public let degradesOnReduceTransparency: Bool
 
     public init(@ImageEffectChain _ build: () -> Self) { self = build() }
 
-    private init(_ effects: [any ComputeEffect]) { self.effects = effects }
+    private init(_ effects: [any ComputeEffect]) {
+        self.effects = effects
+        drivers = EffectDriver(effects.lazy.map(\.drivers))
+        authoredColors = Set(effects.lazy.flatMap(\.authoredColors))
+        degradesOnReduceTransparency = effects.contains(where: \.degradesOnReduceTransparency)
+    }
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
@@ -406,6 +444,7 @@ extension VisualEffect {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct EffectPassModifier: ViewModifier {
+    let chain: EffectChain
     let passes: [ResolvedEffectPass]
     let isEnabled: Bool
     let context: EffectContext
@@ -431,8 +470,9 @@ struct EffectPassModifier: ViewModifier {
         }
         return ZStack {
             ForEach(layers, id: \.id) { layer in
-                let surface = ProceduralSurface(configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode)
-                    .renderActivity(layer.enabled ? .active : .paused).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
+                let surface = ProceduralSurface(
+                    id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode
+                ).renderActivity(layer.enabled ? .active : .paused).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
                 switch layer.limit?.coverage {
                 case nil: surface
                 case let coverage?: surface.mask { Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) } }
@@ -442,7 +482,17 @@ struct EffectPassModifier: ViewModifier {
     }
 }
 
+private struct ProceduralSurfaceState: Equatable, Sendable {
+    let passID: ResolvedEffectPass.ID
+    let chain: EffectChain
+    let content: EffectContext.ContentIdentity
+    let interaction: SurfaceInteraction
+    let staticTime: Double?
+}
+
 private struct ProceduralSurface: View {
+    let id: ResolvedEffectPass.ID
+    let chain: EffectChain
     let configuration: MetalSurfaceConfiguration
     let cadence: EffectPass.Cadence
     let pipelines: Set<EffectLibrary.Pipeline>
@@ -451,11 +501,15 @@ private struct ProceduralSurface: View {
     let encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void
 
     var body: some View {
-        MetalSurface(configuration: configuration, cadence: cadence, pipelines: pipelines) { graph, drawable, size, time, frame, budget, session throws(RenderingError) in
-            let renderedTime = clock.isRunning ? clock.time(at: frame.frameTiming?.presentationTimestamp ?? time) : frame.time
+        let liveClock = clock.isRunning && cadence == .display
+        let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.contentIdentity, interaction: context.interaction, staticTime: liveClock ? nil : context.time)
+        let scheduling: MetalSurfaceScheduling<ProceduralSurfaceState> = .statefulSession(state: state, cadence: cadence) {
+            graph, drawable, size, time, surfaceState, frame, budget, session throws(RenderingError) in
+            let renderedTime = liveClock ? clock.time(at: frame.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? frame.time)
             let rendered = context.withTime(renderedTime, destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength)
             try encode(&graph, drawable, size, time, rendered, budget, session)
         }
+        MetalSurface(scheduling: scheduling, configuration: configuration, authoredColors: chain.authoredColors, pipelines: pipelines)
     }
 }
 

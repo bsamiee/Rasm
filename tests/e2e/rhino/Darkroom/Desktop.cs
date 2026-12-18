@@ -60,15 +60,14 @@ internal sealed class Desktop : IDisposable {
     public static string Workspace => Configured("RepositoryRoot");
     public static string FrameArtifacts => Configured(nameof(FrameArtifacts));
 
-    private static async Task<string[]> InstallAsync(string home, string support, Version hostBuild, CancellationToken cancellation) {
-        RhinoProfile.Seed(Directory.CreateDirectory(support), s_sdkBuild.Major);
+    private static async Task<string[]> InstallAsync(string home, string support, DirectoryInfo source, Version hostBuild, CancellationToken cancellation) {
         string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
         string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
         return await s_plugIns.ToAsyncEnumerable().Select(async (name, token) => {
             string archive = Distribution(name, hostBuild);
             string local = Path.Combine(home, Path.GetFileName(archive));
             File.Copy(archive, local);
-            _ = await CheckedAsync(Isolated(yak, ["install", Path.GetFileName(local)], home), token).ConfigureAwait(false);
+            _ = await CheckedAsync(Isolated(yak, ["install", Path.GetFileName(local)], home, source), token).ConfigureAwait(false);
             string shell = Assert.Single(Directory.GetFiles(packages, name + ".rhp", SearchOption.AllDirectories));
             VerifyInstall(name, local, Parent(shell));
             return shell;
@@ -113,14 +112,16 @@ internal sealed class Desktop : IDisposable {
                 $"Rhino {hostBuild} at {s_application} is incompatible with RhinoCommon {s_sdkBuild}. Tests require Rhino {s_sdkBuild.Major} at or above {s_sdkBuild}."));
         string home = Directory.CreateDirectory(Path.Combine(Root, mode + "-home")).FullName;
         string support = Path.Combine(home, "Library", "Application Support");
-        string[] shells = await InstallAsync(home, support, hostBuild, cancellation).ConfigureAwait(false);
+        DirectoryInfo source = RhinoProfile.ApplicationSupport;
+        RhinoProfile.Seed(Directory.CreateDirectory(support), hostBuild.Major, source);
+        string[] shells = await InstallAsync(home, support, source, hostBuild, cancellation).ConfigureAwait(false);
         (string first, string second) = mode switch { "frozen" => (shells[1], shells[0]), _ => (shells[0], shells[1]) };
         string held = Path.Combine(home, "deferred");
         Directory.Move(Parent(second), held);
         string script = Path.Combine(Root, "RunScene.cs");
         ProcessStartInfo start = Isolated(Path.Combine(contents, "MacOS", Required("CFBundleExecutable")), [
             "-batchmode", "-nosplash", "-runscript", $"_-ScriptEditor _Run \"{script}\"",
-        ], home);
+        ], home, source);
         start.Environment["RHINOCODE_BLOCK_INTERNET"] = bool.TrueString;
         start.Environment["DARKROOM_TEST_ROOT"] = Root;
         start.Environment["DARKROOM_TEST_MODE"] = mode;
@@ -298,25 +299,21 @@ internal sealed class Desktop : IDisposable {
 
     // --- [PROCESSES]
 
-    private static ProcessStartInfo Isolated(string executable, string[] arguments, string home) {
+    private static ProcessStartInfo Isolated(string executable, string[] arguments, string home, DirectoryInfo source) {
         string scratch = Parent(home);
-        const string HostSupport = "HOST_APPLICATION_SUPPORT";
-        string owner = Environment.GetEnvironmentVariable(HostSupport) is { } support
-            ? Parent(Parent(support))
-            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         ProcessStartInfo start = StartInfo("/usr/bin/sandbox-exec", [
             "-p", """
                 (version 1)
                 (allow default)
-                (deny file-write* (subpath (param "owner")))
+                (deny file-write* (subpath (param "owner")) (subpath (param "source")))
                 (allow file-write* (subpath (param "scratch")))
                 (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))
                 (deny process-exec (literal "/usr/bin/osascript"))
-                """, "-D", $"owner={owner}", "-D", $"scratch={scratch}",
+                """, "-D", $"owner={RhinoProfile.OwnerHome}", "-D", $"source={source.FullName}", "-D", $"scratch={scratch}",
             executable, .. arguments,
         ], home);
         toSeq(start.Environment.Keys.Where(static name => name switch {
-            HostSupport or "DARKROOM_RENDER_JOB" or "DARKROOM_RENDER_PARENT" or "DOTNET_CLI_HOME"
+            RhinoProfile.SourceVariable or "DARKROOM_RENDER_JOB" or "DARKROOM_RENDER_PARENT" or "DOTNET_CLI_HOME"
                 or "NUGET_HTTP_CACHE_PATH" or "NUGET_PACKAGES" or "NUGET_PLUGINS_CACHE_PATH" or "NUGET_SCRATCH" => true,
             Scene.CyclesProfiling => !Scene.ProfileRequested,
             _ => name.StartsWith("XDG_", StringComparison.Ordinal) && name.EndsWith("_HOME", StringComparison.Ordinal),

@@ -18,14 +18,26 @@ internal static partial class RhinoPlatform {
             { DirectoryName: { } parent } => parent,
             _ => throw new InvalidOperationException($"Rhino core DLL has no parent folder: {application}."),
         });
-        Lazy<string[]> runtimes = new(static () => PlugInRuntimes(Resolver.RhinoSystemDirectory));
-        AssemblyLoadContext.Default.Resolving += (context, name) =>
-            runtimes.Value.Select(folder => AssemblyPath(folder, name)).FirstOrDefault(static path => path is not null) is { } path
-                ? context.LoadFromAssemblyPath(path)
-                : null;
+        Func<AssemblyName, string?> path = PlugInAssemblyPath(Resolver.RhinoSystemDirectory);
+        AssemblyLoadContext.Default.Resolving += (context, name) => path(name) is { } found ? context.LoadFromAssemblyPath(found) : null;
     }
 
-    private static string[] PlugInRuntimes(string system) {
+    internal static Func<AssemblyName, string?> PlugInAssemblyPath(string system) {
+        Lazy<string[]> runtimes = new(() => PlugInRuntimes(system, Environment.Version, Environment.OSVersion.Version));
+        return requested => {
+            string file = $"{requested.Name}.dll";
+            byte[]? token = requested.GetPublicKeyToken();
+            return runtimes.Value.Select(folder => Path.Join(folder, requested.CultureName, file))
+                .Where(File.Exists)
+                .FirstOrDefault(path => ReadAssemblyName(path) is { } candidate &&
+                    AssemblyName.ReferenceMatchesDefinition(requested, candidate) &&
+                    StringComparer.OrdinalIgnoreCase.Equals(requested.CultureName ?? string.Empty, candidate.CultureName ?? string.Empty) &&
+                    (requested.Version is null || candidate.Version >= requested.Version) &&
+                    (token is null || candidate.GetPublicKeyToken().AsSpan().SequenceEqual(token)));
+        };
+    }
+
+    private static string[] PlugInRuntimes(string system, Version runtime, Version windows) {
         const string PlugIns = "Plug-ins";
         string[] roots = [Path.Join(system, PlugIns), Path.GetFullPath(Path.Join(system, "..", PlugIns))];
         EnumerationOptions search = new() {
@@ -34,35 +46,34 @@ internal static partial class RhinoPlatform {
         };
         return [.. roots.Where(Directory.Exists)
             .SelectMany(root => Directory.EnumerateDirectories(root, "net*.*", search))
-            .Select(static folder => (Folder: folder, Version: RuntimeVersion(folder)))
-            .Where(static runtime => runtime.Version is not { } version || version <= Environment.Version)
-            .OrderByDescending(static runtime => runtime.Version)
-            .ThenBy(static runtime => runtime.Folder, StringComparer.OrdinalIgnoreCase)
-            .Select(static runtime => runtime.Folder)];
+            .Select(folder => (Folder: folder, Runtime: CompatibleRuntime(folder, runtime, windows)))
+            .Where(static candidate => candidate.Runtime is not null)
+            .OrderByDescending(static candidate => candidate.Runtime?.Framework)
+            .ThenByDescending(static candidate => candidate.Runtime?.Windows)
+            .ThenBy(static candidate => candidate.Folder, StringComparer.OrdinalIgnoreCase)
+            .Select(static candidate => candidate.Folder)];
     }
 
-    private static Version? RuntimeVersion(string folder) {
-        string framework = Path.GetFileName(folder).Split('-', 2)[0];
+    private static (Version Framework, Version? Windows)? CompatibleRuntime(string folder, Version runtime, Version windows) {
+        string[] framework = Path.GetFileName(folder).Split('-', 2);
         const string Net = "net";
-        return framework.StartsWith(Net, StringComparison.OrdinalIgnoreCase) && Version.TryParse(framework.AsSpan(Net.Length), out Version? version)
-            ? version
+        const string Windows = "windows";
+        return framework[0].StartsWith(Net, StringComparison.OrdinalIgnoreCase) &&
+               Version.TryParse(framework[0].AsSpan(Net.Length), out Version? version) && version <= runtime
+            ? framework switch {
+                [_] => (version, null),
+                [_, var platform] when platform.Equals(Windows, StringComparison.OrdinalIgnoreCase) => (version, new Version()),
+                [_, var platform] when platform.StartsWith(Windows, StringComparison.OrdinalIgnoreCase) &&
+                    Version.TryParse(platform.AsSpan(Windows.Length), out Version? minimum) && minimum <= windows => (version, minimum),
+                _ => null,
+            }
             : null;
     }
 
-    private static string? AssemblyPath(string folder, AssemblyName requested) {
-        string path = Path.Join(folder, requested.CultureName, $"{requested.Name}.dll");
-        if (!File.Exists(path))
-            return null;
-
+    private static AssemblyName? ReadAssemblyName(string path) {
         try {
-            AssemblyName candidate = AssemblyName.GetAssemblyName(path);
-            return AssemblyName.ReferenceMatchesDefinition(requested, candidate) &&
-                   StringComparer.OrdinalIgnoreCase.Equals(requested.CultureName ?? string.Empty, candidate.CultureName ?? string.Empty) &&
-                   (requested.Version is null || candidate.Version >= requested.Version) &&
-                   (requested.GetPublicKeyToken() is not { } token || candidate.GetPublicKeyToken().AsSpan().SequenceEqual(token))
-                ? path
-                : null;
-        } catch (BadImageFormatException) {
+            return AssemblyName.GetAssemblyName(path);
+        } catch (Exception error) when (error is BadImageFormatException or FileNotFoundException or DirectoryNotFoundException) {
             return null;
         }
     }
@@ -75,42 +86,45 @@ internal static partial class RhinoPlatform {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static partial void Pump(RhinoCore core, Task work, string hostKind) {
-        if (work.IsCompleted)
-            return;
+        _ = unless(work.IsCompleted, IO.lift(Dispatch)).As().Run();
 
-        DispatcherFrame frame = new();
-        DispatcherOperation? pending = null;
-        bool invoking = false;
-        EventHandler idle = (_, _) => {
-            if (pending is null)
-                Idle();
-        };
-        work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
-        ComponentDispatcher.ThreadIdle += idle;
-        try {
-            pending = frame.Dispatcher.InvokeAsync(Idle, DispatcherPriority.ApplicationIdle);
-            Dispatcher.PushFrame(frame);
-        } finally {
-            ComponentDispatcher.ThreadIdle -= idle;
-            _ = pending?.Abort();
-        }
+        void Dispatch() {
+            DispatcherFrame frame = new();
+            DispatcherOperation? pending = null;
+            bool invoking = false;
+            Action processIdle = ProcessIdle;
+            EventHandler idle = (_, _) => ((invoking, work.IsCompleted, frame.Continue, pending?.Status) switch {
+                (false, false, true, null or DispatcherOperationStatus.Completed or DispatcherOperationStatus.Aborted) => processIdle,
+                _ => null,
+            })?.Invoke();
 
-        if (!work.IsCompleted)
-            throw new InvalidOperationException($"The Rhino dispatcher exited before the {hostKind} run completed.");
-
-        void Idle() {
-            if (invoking || work.IsCompleted || !frame.Continue)
-                return;
-
-            pending = null;
-            invoking = true;
+            work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
+            ComponentDispatcher.ThreadIdle += idle;
             try {
-                if (core.DoIdle())
-                    pending = frame.Dispatcher.InvokeAsync(Idle, DispatcherPriority.ApplicationIdle);
-            } catch (Exception error) {
-                RhinoFaults.Current.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error);
+                pending = Wake();
+                Dispatcher.PushFrame(frame);
             } finally {
-                invoking = false;
+                ComponentDispatcher.ThreadIdle -= idle;
+                _ = pending?.Abort();
+            }
+
+            _ = guard<Error>(work.IsCompleted, () => Error.New(new InvalidOperationException(
+                $"The Rhino dispatcher exited before the {hostKind} run completed."))).ToFin().ThrowIfFail();
+
+            DispatcherOperation Wake() => frame.Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.ApplicationIdle);
+
+            void ProcessIdle() {
+                invoking = true;
+                try {
+                    pending = (core.DoIdle(), work.IsCompleted, frame.Continue) switch {
+                        (true, false, true) => Wake(),
+                        _ => null,
+                    };
+                } catch (Exception error) {
+                    RhinoFaults.Current.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error);
+                } finally {
+                    invoking = false;
+                }
             }
         }
     }
@@ -119,15 +133,24 @@ internal static partial class RhinoPlatform {
 
     internal static partial void Close(RhinoDoc doc, string hostKind) {
         uint serial = doc.RuntimeSerialNumber;
-        if (RhinoDoc.FromRuntimeSerialNumber(serial) is null || doc.IsClosing)
-            return;
+        _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static current => !current.IsClosing).Iter(Replace);
 
-        if (RhinoDoc.ActiveDoc?.RuntimeSerialNumber != serial)
-            throw new InvalidOperationException($"Rhino cannot replace viewed {hostKind} document {serial} while another document is active.");
+        void Replace(RhinoDoc current) {
+            uint? active = RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
+            _ = guard<Error>(active == serial, () => Error.New(new InvalidOperationException(
+                $"Rhino cannot replace viewed {hostKind} document {serial} while the active document is {active?.ToString() ?? "missing"}."))).ToFin().ThrowIfFail();
 
-        doc.Modified = false;
-        _ = Untitled() ?? throw new InvalidOperationException($"Rhino could not create the replacement {hostKind} document for {serial}.");
-        if (RhinoDoc.FromRuntimeSerialNumber(serial) is not null)
-            throw new InvalidOperationException($"Rhino did not close the replaced viewed {hostKind} document {serial}.");
+            bool modified = current.Modified;
+            current.Modified = false;
+            try {
+                _ = Untitled() ?? throw new InvalidOperationException($"Rhino could not create the replacement {hostKind} document for {serial}.");
+                _ = guard<Error>(RhinoDoc.FromRuntimeSerialNumber(serial) is null, () => Error.New(new InvalidOperationException(
+                    $"Rhino did not close the replaced viewed {hostKind} document {serial}."))).ToFin().ThrowIfFail();
+            } catch {
+                _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(remaining => modified && !remaining.IsClosing)
+                    .Iter(static remaining => remaining.Modified = true);
+                throw;
+            }
+        }
     }
 }

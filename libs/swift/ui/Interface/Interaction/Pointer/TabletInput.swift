@@ -256,6 +256,12 @@ public struct TabletSample: Equatable, Sendable {
     private var hoverArea: NSTrackingArea?
     private var mouseMoves: MouseMoveDelivery?
 
+    isolated deinit {
+        observation = nil
+        monitor = nil
+        mouseMoves = nil
+    }
+
     // --- [GEOMETRY]
 
     public override var isFlipped: Bool { true }
@@ -276,14 +282,11 @@ public struct TabletSample: Equatable, Sendable {
     // --- [LIFECYCLE]
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch monitor {
-        case .some where newWindow !== (unsafe window):
-            observation = nil
-            monitor = nil
-            routedTabletEvent = nil
-            mouseMoves = nil
+        switch newWindow !== (unsafe window) {
+        case true:
+            teardownWatches()
             resetProximity()
-        default: break
+        case false: break
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -291,40 +294,59 @@ public struct TabletSample: Equatable, Sendable {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         pressureConfiguration = pressureConfiguration ?? NSPressureConfiguration(pressureBehavior: .primaryGeneric)
-        observation = (unsafe window).map { window in
-            WindowObservation(
-                for: window,
-                onInterruption: { [weak self] interruption in
-                    switch interruption {
-                    case .application: self?.resetProximity()
-                    case .window, .visibility, .display: self?.cancelActiveStroke()
-                    }
-                })
-        }
-        monitor = (unsafe window).map { window in
-            EventMonitor.local(matching: [
-                .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp, .mouseCancelled,
-                .pressure, .tabletPoint, .tabletProximity
-            ]) { [weak self, weak window] event in
-                switch (self, window) {
-                case (let view?, let window?): view.route(event, in: window)
-                default: break
-                }
-                return event
-            }
-        }
-        updateTrackingAreas()
+        reconcileWatches()
     }
 
     public override func viewDidHide() {
         cancelActiveStroke()
         super.viewDidHide()
-        updateTrackingAreas()
+        reconcileWatches()
     }
 
     public override func viewDidUnhide() {
         super.viewDidUnhide()
-        updateTrackingAreas()
+        reconcileWatches()
+    }
+
+    private func teardownWatches() {
+        observation = nil
+        monitor = nil
+        routedTabletEvent = nil
+        switch hoverArea.take() {
+        case let area?: removeTrackingArea(area)
+        case nil: break
+        }
+        mouseMoves = nil
+    }
+
+    private func reconcileWatches() {
+        switch (isInputEnabled && !isHiddenOrHasHiddenAncestor, unsafe window) {
+        case (true, let host?):
+            observation =
+                observation
+                ?? WindowObservation(
+                    for: host,
+                    onInterruption: { [weak self] interruption in
+                        switch interruption {
+                        case .application: self?.resetProximity()
+                        case .window, .visibility, .display: self?.cancelActiveStroke()
+                        }
+                    })
+            monitor =
+                monitor
+                ?? EventMonitor.local(matching: [
+                    .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp,
+                    .mouseCancelled, .pressure, .tabletPoint, .tabletProximity
+                ]) { [weak self, weak host] event in
+                    switch (self, host) {
+                    case (let view?, let host?): view.route(event, in: host)
+                    default: break
+                    }
+                    return event
+                }
+            updateTrackingAreas()
+        default: teardownWatches()
+        }
     }
 
     public override func updateTrackingAreas() {
@@ -346,7 +368,7 @@ public struct TabletSample: Equatable, Sendable {
     }
 
     private func reconcileInput() {
-        updateTrackingAreas()
+        reconcileWatches()
         switch (isInputEnabled, lastSample) {
         case (false, _): cancelActiveStroke()
         case (true, let sample?) where !proximityTracker.isAllowed(sample.source): cancelActiveStroke()

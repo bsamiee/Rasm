@@ -101,6 +101,12 @@
         "resolved": "3.0.357",
         "contentHash": "nzWNUgf4ajISwua79dVBrv0fFCXwHWIFGUONrKsmdysiuRrkok8UIvmmETY5ZRmRGhcdrCBBBTyj2ce34Dny9w=="
       },
+      "Meziantou.Framework.Unicode": {
+        "type": "Direct",
+        "requested": "[2.0.19, )",
+        "resolved": "2.0.19",
+        "contentHash": "1Wne0PAvY+TcZ5d8W2D106LSdhfTVJPgIZN73i+m869Jd1ir/1wbHz7Y10Zh1pmmQHdrI+gSv1qE6gBckqkvrg=="
+      },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
         "requested": "[5.6.0, )",

@@ -29,25 +29,27 @@ namespace Arches;
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     // --- [WIDGET]
 
-    private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashMap<Guid, Seq<Guid>>>> s_drafted = [];
+    private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_drafted = [];
 
-    private static IO<Unit> ShowDraft(RhinoDoc doc, Guid owner, Option<ArchState> draft) {
-        Atom<HashMap<Guid, Seq<Guid>>> drafted = s_drafted.GetValue(doc, static _ => Atom(HashMap<Guid, Seq<Guid>>()));
-        return drafted.ValueIO.Bind(held => (draft.IsSome, held.ContainsKey(owner)) switch {
-            (true, false) => new ObjectTarget.Selected(GripTargets.Owners).In(doc)
-                .Map(static found => found.Filter(static selected => Arch.Definition.State(selected).IsSucc).Bind(Arch.Definition.ObjectIds).Strict())
-                .Bind(owners => drafted.SwapIO(pending => pending.AddOrUpdate(owner, owners))).Map(unit),
-            (false, true) => drafted.SwapIO(pending => pending.Remove(owner)).Map(unit),
-            _ => unitIO,
-        });
-    }
+    private static Atom<HashSet<Guid>> Drafts(RhinoDoc doc) => s_drafted.GetValue(doc, static _ => Atom(HashSet<Guid>()));
+
+    private static IO<Unit> ShowDraft(RhinoDoc doc, Guid owner, Option<ArchState> draft)
+        => Drafts(doc).SwapMaybeIO(active => (draft.IsSome, active.Contains(owner)) switch {
+            (true, false) => Some(active.Add(owner)),
+            (false, true) => Some(active.Remove(owner)),
+            _ => None,
+        }).Map(unit);
 
     private static IO<Unit> RetainLooks(RhinoDoc doc) {
-        Atom<HashMap<Guid, Seq<Guid>>> drafted = s_drafted.GetValue(doc, static _ => Atom(HashMap<Guid, Seq<Guid>>()));
+        Atom<HashSet<Guid>> drafted = Drafts(doc);
         Atom<HashSet<Guid>> pinned = ArchState.Pinned(doc);
         return from looks in atomIO(Seq<ObjectLook>())
-               let read = IO.lift(() => ReadLooks(doc, toHashSet(toSeq(drafted.Value.Values).Flatten()), pinned.Value)).Bind(next =>
-                   looks.SwapMaybeIO(prior => prior == next ? None : Some(next))).Map(unit)
+               let read = from active in drafted.ValueIO
+                          from targets in active.IsEmpty ? IO.pure(Seq<RhinoObject>()) : new ObjectTarget.Selected(GripTargets.Owners).In(doc)
+                          let hidden = toHashSet(targets.Choose(Arch.Definition.OwnerOf).Bind(Arch.Definition.ObjectIds))
+                          from next in IO.lift(() => ReadLooks(doc, hidden, pinned.Value))
+                          from changed in looks.SwapMaybeIO(prior => prior == next ? None : Some(next))
+                          select unit
                from watched in (HostEvent.Of(drafted).Signal() + HostEvent.Of(pinned).Signal() + RhinoAppearance.Changed
                    + HostEvent.Of(Standing.Updated).Choose(_ => Conversions.Present(!pinned.Value.IsEmpty, unit))
                    + DocumentEvents.ObjectReplaced.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal())
@@ -70,7 +72,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
             })).Strict();
 
         Color ColorOf(Guid id) => Optional(doc.Objects.FindId(id)).Bind(owner => Arch.Definition.State(owner).ToOption())
-            .Bind(arch => toSeq(arch.Stood.Choose(static bay => Standing.Known(bay).Bind(static result => result.ToOption()))
+            .Bind(arch => toSeq(WallOpening.Current(doc, id, arch).Stood.Choose(static bay => Standing.Known(bay).Bind(static result => result.ToOption()))
                 .Map(static bay => bay.Limiting).OrderDescending()).Head)
             .Map(pressure => ThrustDrawing.WireColor(pressure, ground)).IfNone(AppearanceSettings.GridThickLineColor);
     }
@@ -96,21 +98,21 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     private static readonly Presentation s_title = new(nameof(Arches));
 
-    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, WallOpening.Definition, ArchEditing.Stones];
+    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
         Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + s_actions.Cons(ArchIncrements.Definition),
         Load = [
             ArchIncrements.Load,
+            DocumentEvents.Each(static doc => ArchState.Follow(doc) >> RetainLooks(doc)),
             ArchParts.Definition.Show(new WidgetSource<ArchState>.Following(
                 static owner => Arch.Definition.State(owner).IsSucc,
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
                     Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
-                    InspectionKey = Some(Eto.Forms.Keys.D),
+                    InspectionKey = Some(Eto.Forms.Keys.Control),
                     Drafted = Some<Func<Option<ArchState>, IO<Unit>>>(held => ShowDraft(doc, id, held)),
                 })).Map(unit),
-            DocumentEvents.Each(static doc => ArchMenu.FollowWalls(doc) >> RetainLooks(doc)),
         ],
         Toolbars = new RuiFile {
             Toolbars = [new ToolbarDefinition(s_title, [

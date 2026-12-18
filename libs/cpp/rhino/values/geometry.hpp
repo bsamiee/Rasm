@@ -64,11 +64,9 @@ public:
     auto terminator() [[clang::lifetimebound]] -> std::optional<ON_Terminator&> { return asked_.requested == nullptr ? std::nullopt : std::optional<ON_Terminator&>{terminator_}; }
 
     auto requested() noexcept -> bool {
-        constexpr auto stop = [](ON_Terminator& target) static noexcept { target.RequestTermination(); };
-        constexpr auto keep = [](ON_Terminator&) static noexcept {};
         const bool stopped = ON_Terminator::TerminationRequestedExpert(&terminator_, 0U);
         const bool cancel = !stopped && asked_.requested != nullptr && poll();
-        (cancel ? stop : keep)(terminator_);
+        ON_Terminator::RequestTermination(cancel ? &terminator_ : nullptr);
         return stopped || cancel;
     }
 
@@ -89,10 +87,12 @@ template <typename Element, std::ranges::sized_range Range, std::indirectly_regu
     requires std::convertible_to<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>, Element>
 auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> std::expected<void, Rhino_error> {
     const auto count = static_cast<std::size_t>(std::ranges::size(range));
-    return require(std::in_range<int>(count) && (count == 0U || array.Reserve(count) != nullptr), Rhino_error::out_of_memory).transform([&] {
-        array.SetCount(static_cast<int>(count));
-        std::ranges::transform(range, array.Array(), projection);
-    });
+    return require(std::in_range<int>(count) && (count == 0U || array.Reserve(count) != nullptr), Rhino_error::out_of_memory)
+        .and_then([&] {
+            array.SetCount(static_cast<int>(count));
+            return elements_of(array.Array(), count);
+        })
+        .transform([&](std::span<Element> slots) { std::ranges::transform(range, slots.begin(), projection); });
 }
 
 template <std::ranges::sized_range Range,
@@ -134,11 +134,6 @@ auto as(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<st
 template <std::derived_from<ON_Geometry> Geometry>
 auto adopt(std::unique_ptr<Geometry> geometry, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
     return geometry == nullptr ? std::unexpected{refusal} : std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)};
-}
-
-template <std::derived_from<ON_Geometry> Geometry>
-auto adopt(Geometry* _Nullable geometry, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return adopt(std::unique_ptr<Geometry>{geometry}, refusal);
 }
 
 template <std::derived_from<ON_Geometry> Geometry, std::predicate<Geometry&> Modify>
@@ -198,8 +193,7 @@ inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rh
 
 inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
     return radial_of<ON_Circle>(arc).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) {
-        ON_Arc decoded;
-        return decoded.Create(circle, angle) ? std::expected<ON_Arc, Rhino_error>{decoded} : std::unexpected{Rhino_error::invalid};
+        return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); });
     });
 }
 
@@ -262,9 +256,8 @@ template <std::derived_from<ON_Object> Object>
 auto archived(const rhino_archive& archive) -> std::expected<std::unique_ptr<Object>, Rhino_error> {
     return require(archive.version >= 0, Rhino_error::invalid).and_then([&archive] { return elements_of(archive.data, archive.count); }).and_then([&archive](std::span<const std::uint8_t> bytes) {
         ON_Read3dmBufferArchive reader{bytes.size(), bytes.data(), false, archive.version, archive.opennurbs};
-        ON_Object* read{};
-        const int outcome = reader.ReadObject(&read);
-        std::unique_ptr<ON_Object> owned{read};
+        std::unique_ptr<ON_Object> owned;
+        const int outcome = reader.ReadObject(std::out_ptr(owned));
         return require(outcome == 1, Rhino_error::invalid).and_then([&owned] { return present(Object::Cast(owned.get()), Rhino_error::mismatched); }).transform([&owned](Object&) {
             return std::unique_ptr<Object>{static_cast<Object*>(owned.release())};
         });

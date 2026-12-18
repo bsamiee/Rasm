@@ -23,6 +23,7 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     private const ushort IdMask = 0x7FFF;
+    private const int IdsPerWord = sizeof(long) * 8;
 
     public required ChannelNaming Naming { get; init; }
     public bool ViewSpace { get; init; }
@@ -56,7 +57,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                from owners in IO.lift(() => Mattes.Exists(matte => matte == channel.Channel)
                    ? captured.Map(kept => Captured(kept, channel.Channel)).IfNone(() => Owners(Document, objects, channel.Channel))
                    : Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)>()).OnMainThread
-               from present in IO.lift(() => owners.IsEmpty ? System.Array.Empty<bool>() : Present(picture.View))
+               from present in IO.lift(() => owners.IsEmpty ? System.Array.Empty<long>() : Present(picture.View))
                from identities in IO.lift(() => owners.IsEmpty ? Seq<(ushort Id, Option<string> Name, Vector3 Color)>()
                    : Identified(owners, present)).OnMainThread
                from layers in IO.lift(Planes(channel, picture, meters, identities, registration.View, registration.Position))
@@ -132,8 +133,8 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                     .As(),
             };
 
-    private Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> owners, bool[] present)
-        => toSeq(owners.AsEnumerable().Where(owner => present[owner.Id])
+    private Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> owners, long[] present)
+        => toSeq(owners.AsEnumerable().Where(owner => (present[owner.Id / IdsPerWord] & Bit(owner.Id)) != 0L)
                 .GroupBy(static owner => owner.Id, static owner => owner.Shown())
                 .OrderBy(static group => group.Key)
                 .Select(static group => (Id: group.Key, Names: group.SelectMany(static shown => shown.Name.ToSeq()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), group.First().Color))
@@ -205,16 +206,25 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         return (Conversions.Present(material.Name), simulated.DiffuseColor);
     }
 
-    private static bool[] Present(ReadOnlyMemory2D<Vector4> ids) {
-        bool[] present = new bool[IdMask + 1];
+    private static long[] Present(ReadOnlyMemory2D<Vector4> ids) {
+        long[] present = new long[IdMask / IdsPerWord + 1];
         ParallelHelper.For2D(..ids.Height, ..ids.Width, new Marking(ids, present));
         return present;
     }
 
-    private readonly struct Marking(ReadOnlyMemory2D<Vector4> ids, bool[] present) : IAction2D {
-        public void Invoke(int i, int j) {
-            float id = ids.Span[i, j].X;
-            if (id is >= 0f and <= IdMask && float.IsInteger(id)) present[(int)id] = true;
+    private static long Bit(int id) => 1L << (id % IdsPerWord);
+
+    private readonly struct Marking(ReadOnlyMemory2D<Vector4> ids, long[] present) : IAction2D {
+        public void Invoke(int i, int j)
+            => ignore(ids.Span[i, j].X switch {
+                >= 0f and <= IdMask and var id when float.IsInteger(id) => Mark((int)id),
+                _ => 0L,
+            });
+
+        private long Mark(int id) {
+            ref long word = ref present[id / IdsPerWord];
+            long bit = Bit(id);
+            return (Volatile.Read(ref word) & bit) == 0L ? Interlocked.Or(ref word, bit) : bit;
         }
     }
 }

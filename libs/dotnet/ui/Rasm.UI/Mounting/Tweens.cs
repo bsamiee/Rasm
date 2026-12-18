@@ -22,6 +22,13 @@ public interface IInterpolated<TSelf> where TSelf : IInterpolated<TSelf> {
 public sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
     private const double Probe = 1d / 256d;
 
+    public Option<Key> Target { get; init; }
+
+    public NodaTime.Duration Elapsed(NodaTime.Duration now) => NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start);
+
+    public double Velocity(NodaTime.Duration now)
+        => Curve.At(now - Start).Map(static sample => sample.Rate).Filter(double.IsFinite).IfNone(0d);
+
     public T At(NodaTime.Duration now) => Curve.At(now - Start).Bind(at => From.Toward(To, (float)at.Progress)).IfNone(To);
 
     public bool Settled(NodaTime.Duration now) => Curve.Settled(now - Start);
@@ -31,17 +38,20 @@ public sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve
             .Bind(sample => From.Toward(To, (float)sample.Progress).Map(here => {
                 double step = sample.Progress > 0.5d ? -Probe : Probe;
                 float remaining = here.Distance(to);
-                double velocity = From.Toward(To, (float)(sample.Progress + step))
-                    .Map(ahead => sample.Rate * (remaining - ahead.Distance(to)) / (step * remaining))
-                    .Filter(double.IsFinite).IfNone(0d);
-                return new Morph<T>(here, to, now, curve.WithVelocity(velocity));
-            })).IfNone(() => new Morph<T>(To, to, now, curve.WithVelocity(0d)));
+                double velocity = remaining > 0f
+                    ? From.Toward(To, (float)(sample.Progress + step))
+                        .Map(ahead => sample.Rate * (remaining - ahead.Distance(to)) / (step * remaining))
+                        .Filter(double.IsFinite).IfNone(0d)
+                    : 0d;
+                return new Morph<T>(here, to, now, curve.WithVelocity(velocity)) { Target = Target };
+            })).IfNone(() => new Morph<T>(To, to, now, curve.WithVelocity(0d)) { Target = Target });
 }
 
 internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
     private Vector4 Edges => new(Frame.Left, Frame.Top, Frame.Right, Frame.Bottom);
 
     public Option<Tween> Toward(Tween to, float progress) {
+        if (!float.IsFinite(progress)) return None;
         Vector4 edges = Vector4.Lerp(Edges, to.Edges, progress);
         return Alpha.Toward(to.Alpha, progress).Map(alpha => new Tween(new SKRect(edges.X, edges.Y, edges.Z, edges.W), alpha));
     }
@@ -64,24 +74,87 @@ internal readonly record struct Decomposition(Vector3 Scale, Quaternion Rotation
         return new Decomposition(
             new Vector3(length, Vector2.Dot(second, new Vector2(-axis.Y, axis.X)), 1f),
             Quaternion.CreateFromAxisAngle(Vector3.UnitZ, float.Atan2(axis.Y, axis.X)),
-            matrix.Translation, Vector2.Dot(second, axis));
+            new Vector3(matrix.M41, matrix.M42, matrix.M43),
+            Vector2.Dot(second, axis));
     }
 
     internal Matrix4x4 Matrix => (Matrix4x4.CreateScale(Scale) with { M21 = Shear }) * Matrix4x4.CreateFromQuaternion(Rotation) * Matrix4x4.CreateTranslation(Translation);
 
     public Option<Decomposition> Toward(Decomposition to, float progress)
-        => progress switch {
-            float.NaN => None,
-            _ => new Decomposition(Vector3.Lerp(Scale, to.Scale, progress),
+        => float.IsFinite(progress)
+            ? Some(new Decomposition(
+                Vector3.Lerp(Scale, to.Scale, progress),
                 Quaternion.Slerp(Rotation, to.Rotation, progress),
                 Vector3.Lerp(Translation, to.Translation, progress),
-                float.Lerp(Shear, to.Shear, progress)),
-        };
+                float.Lerp(Shear, to.Shear, progress)))
+            : None;
 
     public float Distance(Decomposition to)
         => float.Hypot(float.Hypot(float.Hypot(Vector3.Distance(Scale, to.Scale), Shear - to.Shear),
             Vector3.Distance(Translation, to.Translation)),
             2f * MathF.Acos(float.Clamp(MathF.Abs(Quaternion.Dot(Rotation, to.Rotation)), 0f, 1f)));
+}
+
+internal readonly record struct TransformValue(Decomposition Affine, Vector3 Perspective, bool Projective) : IInterpolated<TransformValue> {
+    private const float SingularFloor = 1e-6f;
+
+    internal static Option<TransformValue> From(SKMatrix raw) {
+        if (!Finite(raw) || float.Abs(raw.Persp2) <= SingularFloor || !raw.IsInvertible)
+            return None;
+
+        float inv = 1f / raw.Persp2;
+        SKMatrix normalized = new(
+            raw.ScaleX * inv, raw.SkewX * inv, raw.TransX * inv,
+            raw.SkewY * inv, raw.ScaleY * inv, raw.TransY * inv,
+            raw.Persp0 * inv, raw.Persp1 * inv, 1f);
+        if (!Finite(normalized) || !normalized.IsInvertible)
+            return None;
+
+        Matrix4x4 matrix = (SKMatrix44)normalized;
+        bool projective = normalized.Persp0 is not 0f || normalized.Persp1 is not 0f;
+        Decomposition affine = !projective && Matrix4x4.Decompose(matrix, out Vector3 scale, out Quaternion rotation, out Vector3 translation)
+            ? new Decomposition(scale, rotation, translation)
+            : Decomposition.Planar(matrix);
+        return Some(new TransformValue(affine, new Vector3(normalized.Persp0, normalized.Persp1, 1f), projective));
+    }
+
+    internal Matrix4x4 Matrix {
+        get {
+            Matrix4x4 affine = Affine.Matrix;
+            return Projective ? affine with { M14 = Perspective.X, M24 = Perspective.Y, M44 = Perspective.Z } : affine;
+        }
+    }
+
+    internal SKMatrix SKMatrix => ((SKMatrix44)Matrix).Matrix;
+
+    public Option<TransformValue> Toward(TransformValue to, float progress) {
+        if (!float.IsFinite(progress)) return None;
+        bool projective = Projective || to.Projective;
+        if (projective && Determinant(SKMatrix) * Determinant(to.SKMatrix) <= 0f)
+            return None;
+
+        return Affine.Toward(to.Affine, progress).Bind(affine => {
+            Vector3 persp = projective ? Vector3.Lerp(Perspective, to.Perspective, progress) : Vector3.UnitZ;
+            TransformValue next = new(affine, persp, projective);
+            SKMatrix sampled = next.SKMatrix;
+            return Finite(sampled) && float.Abs(sampled.Persp2) > SingularFloor && sampled.IsInvertible
+                ? Some(next)
+                : None;
+        });
+    }
+
+    public float Distance(TransformValue to)
+        => float.Hypot(Affine.Distance(to.Affine), Vector3.Distance(Perspective, to.Perspective));
+
+    private static bool Finite(SKMatrix matrix)
+        => float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
+            && float.IsFinite(matrix.SkewY) && float.IsFinite(matrix.ScaleY) && float.IsFinite(matrix.TransY)
+            && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && float.IsFinite(matrix.Persp2);
+
+    private static float Determinant(SKMatrix m)
+        => m.ScaleX * (m.ScaleY * m.Persp2 - m.TransY * m.Persp1)
+            - m.SkewX * (m.SkewY * m.Persp2 - m.TransY * m.Persp0)
+            + m.TransX * (m.SkewY * m.Persp1 - m.ScaleY * m.Persp0);
 }
 
 internal sealed record Exit(LayoutNode Last, NodePlace Place, Morph<Fraction> Opacity) {
@@ -98,7 +171,7 @@ internal sealed record Tweens {
 
     internal HashMap<LiveState, Morph<Fraction>> Fades { get; init; }
     internal HashMap<Seq<Key>, Morph<Tween>> Transitions { get; init; }
-    internal HashMap<Seq<Key>, Morph<Decomposition>> Transforms { get; init; }
+    internal HashMap<Seq<Key>, Morph<TransformValue>> Transforms { get; init; }
     internal HashMap<Seq<Key>, Morph<PlotPlane>> Planes { get; init; }
     internal HashMap<Seq<Key>, Morph<Figure>> Figures { get; init; }
     internal HashMap<Key, Morph<Tween>> Panes { get; init; }
@@ -107,13 +180,8 @@ internal sealed record Tweens {
     // --- [CHANNELS]
 
     private static readonly Func<LayoutNode, Option<Tween>> s_framed = static layout => Some(Tween.Of(layout));
-    private static readonly Func<LayoutNode, Option<Decomposition>> s_turned = static layout =>
-        layout.View.Style.Transform.Map(static Matrix4x4 (turn) => (SKMatrix44)turn).IfNone(Matrix4x4.Identity) switch {
-        { M14: 0f, M24: 0f, M34: 0f, M44: 1f } affine when Matrix4x4.Decompose(affine,
-            out Vector3 scale, out Quaternion rotation, out Vector3 translation) => new Decomposition(scale, rotation, translation),
-        { M13: 0f, M14: 0f, M23: 0f, M24: 0f, M31: 0f, M32: 0f, M33: 1f, M34: 0f, M44: 1f } planar => Decomposition.Planar(planar),
-            _ => None,
-        };
+    private static readonly Func<LayoutNode, Option<TransformValue>> s_turned = static layout =>
+        TransformValue.From(layout.View.Style.Transform.IfNone(SKMatrix.Identity));
     private static readonly Func<LayoutNode, Option<PlotPlane>> s_plotted = static layout => layout.View.Case<View.Plotted>().Map(static plotted => plotted.Plane);
     private static readonly Func<LayoutNode, Option<Figure>> s_traced = static layout => layout.View.Traced;
 
@@ -137,23 +205,47 @@ internal sealed record Tweens {
         => toHashMap((Transitions.Keys.ToSeq() + Transforms.Keys.ToSeq() + Planes.Keys.ToSeq() + Figures.Keys.ToSeq()).Distinct()
             .Filter(path => path.Head == Some(tree.Pane))
             .Choose(path =>
-            from layout in tree.Index.Find(path)
-            let frame = Transitions.Find(path).Map(morph => morph.At(now))
-            select (path, new Tweened {
-                Shift = presented || layout.Style.Motion != MotionLevel.Full ? SKPoint.Empty : frame.Map(value => value.Shift(layout)).IfNone(SKPoint.Empty),
-                Opacity = frame.Map(value => (float)value.Alpha * (ReferenceEquals(layout.Style, layout.Cascade.Enclosing) ? 1f : layout.Style.Opacity)),
-                Transform = Transforms.Find(path).Map(morph => morph.At(now).Matrix),
-                Plane = Planes.Find(path).Map(morph => morph.At(now)),
-                Figure = Figures.Find(path).Map(morph => morph.At(now)),
-            })));
+                from layout in tree.Index.Find(path)
+                let frame = Transitions.Find(path).Map(morph => morph.At(now))
+                select (path, new Tweened {
+                    Shift = presented || layout.Style.Motion != MotionLevel.Full ? SKPoint.Empty : frame.Map(value => value.Shift(layout)).IfNone(SKPoint.Empty),
+                    Opacity = frame.Map(value => (float)value.Alpha * (ReferenceEquals(layout.Style, layout.Cascade.Enclosing) ? 1f : layout.Style.Opacity)),
+                    Transform = presented ? None : Transforms.Find(path).Map(morph => morph.At(now).Matrix),
+                    Plane = presented ? None : Planes.Find(path).Map(morph => morph.At(now)),
+                    Figure = presented ? None : Figures.Find(path).Map(morph => morph.At(now)),
+                })));
 
     internal Option<PaneTree> Sampled(PaneTree tree, NodaTime.Duration now) {
-        HashMap<Seq<Key>, SKRect> moving = toHashMap(toSeq(Transitions.AsIterable()).Choose(entry =>
+        HashMap<Seq<Key>, SKRect> frames = toHashMap(toSeq(Transitions.AsIterable()).Choose(entry =>
             from layout in tree.Index.Find(entry.Key)
             let current = entry.Value.At(now).Bounds()
             where layout.Style.Motion == MotionLevel.Full && current != layout.Frame
             select (entry.Key, current)));
-        return moving.IsEmpty ? None : Some(tree.Sampled(moving));
+        HashMap<Seq<Key>, Fraction> opacities = toHashMap(toSeq(Transitions.AsIterable()).Choose(entry =>
+            from layout in tree.Index.Find(entry.Key)
+            let current = entry.Value.At(now).Alpha
+            where current != layout.View.Style.Opacity
+            select (entry.Key, current)));
+        HashMap<Seq<Key>, SKMatrix> transforms = toHashMap(toSeq(Transforms.AsIterable()).Choose(entry =>
+            from layout in tree.Index.Find(entry.Key)
+            let current = entry.Value.At(now).SKMatrix
+            where layout.Style.Motion == MotionLevel.Full && current != layout.View.Style.Transform.IfNone(SKMatrix.Identity)
+            select (entry.Key, current)));
+        HashMap<Seq<Key>, PlotPlane> planes = toHashMap(toSeq(Planes.AsIterable()).Choose(entry =>
+            from layout in tree.Index.Find(entry.Key)
+            from plotted in layout.View.Case<View.Plotted>()
+            let current = entry.Value.At(now)
+            where layout.Style.Motion == MotionLevel.Full && current != plotted.Plane
+            select (entry.Key, current)));
+        HashMap<Seq<Key>, Figure> figures = toHashMap(toSeq(Figures.AsIterable()).Choose(entry =>
+            from layout in tree.Index.Find(entry.Key)
+            from mark in layout.View.Case<View.Mark>()
+            let current = entry.Value.At(now)
+            where layout.Style.Motion == MotionLevel.Full && current != mark.Figure
+            select (entry.Key, current)));
+        return frames.IsEmpty && opacities.IsEmpty && transforms.IsEmpty && planes.IsEmpty && figures.IsEmpty
+            ? None
+            : Some(tree.Sampled(frames, transforms, opacities, planes, figures));
     }
 
     internal Seq<Departure> Departures(Key pane, NodaTime.Duration now)
@@ -170,19 +262,23 @@ internal sealed record Tweens {
                 select transition.At(now).Shift(layout)).Fold(SKPoint.Empty, static (sum, shift) => sum + shift),
         };
 
-    private Damage Reach(PaneTree tree, NodaTime.Duration prior, NodaTime.Duration now)
-        => new(Fades.Keys.ToSeq().Filter(key => key.Path.Head == Some(tree.Pane)).Choose(key => Bounds(tree, key).Map(static held => held.Damage))
-            + (from path in (Transitions.Keys.ToSeq() + Planes.Keys.ToSeq() + Figures.Keys.ToSeq()).Filter(path => path.Head == Some(tree.Pane))
-               from layout in tree.Index.Find(path).ToSeq()
-               from place in tree.Places.Find(path).ToSeq()
-               from time in Seq(prior, now).Distinct()
-               let box = Transitions.Find(path).Filter(_ => layout.Style.Motion == MotionLevel.Full).Map(move => move.At(time).Bounds())
-                   .Map(frame => SKRect.Union(layout.SubtreeBounds, SKRect.Inflate(SKRect.Create(layout.Frame.Location, frame.Size), layout.Style.Overhang, layout.Style.Overhang)))
-                   .IfNone(layout.SubtreeBounds)
-               select SKRect.Intersect(NodePlace.Absolute(box, place.Origin + Shift(tree, path, time)), place.Clip))
-            + Transforms.Keys.ToSeq().Filter(path => path.Head == Some(tree.Pane)).Choose(path => tree.Places.Find(path).Map(static place => place.Clip))
-            + toSeq(Leaving.AsIterable()).Filter(entry => entry.Key.Head == Some(tree.Pane))
-                .Map(static entry => SKRect.Intersect(NodePlace.Absolute(entry.Value.Last.SubtreeBounds, entry.Value.Place.Origin), entry.Value.Place.Clip)));
+    private Damage Reach(PaneTree target, PaneTree priorShown, PaneTree nextShown) {
+        Seq<SKRect> fadeAreas = Fades.Keys.ToSeq().Filter(key => key.Path.Head == Some(target.Pane))
+            .Bind(key => Seq(Bounds(priorShown, key), Bounds(nextShown, key)).Somes().Map(static held => held.Damage));
+        Seq<Seq<Key>> animatedPaths = (Transitions.Keys.ToSeq() + Transforms.Keys.ToSeq() + Planes.Keys.ToSeq() + Figures.Keys.ToSeq())
+            .Filter(path => path.Head == Some(target.Pane)).Distinct().Strict();
+        Seq<SKRect> animatedAreas = animatedPaths.Bind(path =>
+            Seq(ExtentIn(priorShown, path), ExtentIn(nextShown, path), ExtentIn(target, path)).Somes());
+        Seq<SKRect> leavingAreas = toSeq(Leaving.AsIterable()).Filter(entry => entry.Key.Head == Some(target.Pane))
+            .Choose(static entry => Damage.Extents(entry.Value.Last, entry.Value.Place));
+        return new Damage((fadeAreas + animatedAreas + leavingAreas).Strict());
+
+        static Option<SKRect> ExtentIn(PaneTree tree, Seq<Key> path)
+            => from layout in tree.Index.Find(path)
+               from place in tree.Places.Find(path)
+               from extent in Damage.Extents(layout, place)
+               select extent;
+    }
 
     // --- [TRANSITIONS]
 
@@ -219,11 +315,24 @@ internal sealed record Tweens {
 
     internal Tweens Pruned(HashMap<Key, PaneTree> trees)
         => this with {
+            Fades = Fades.Filter((state, _) => state.Path.Head.Bind(trees.Find).Bind(tree => tree.Index.Find(state.Path))
+                .Exists(static layout => layout.Style.Motion != MotionLevel.None)),
             Transitions = Kept(Transitions, trees, s_framed),
             Transforms = Kept(Transforms, trees, s_turned),
             Planes = Kept(Planes, trees, s_plotted),
             Figures = Kept(Figures, trees, s_traced),
-            Panes = Panes.Filter((pane, _) => trees.ContainsKey(pane)),
+            Panes = Panes.Filter((pane, _) => trees.Find(pane).Exists(static tree => tree.Layout.Style.Motion != MotionLevel.None)),
+            Leaving = Leaving.Filter((path, _) => path.Head.Bind(trees.Find).Exists(static tree => tree.Layout.Style.Motion != MotionLevel.None)),
+        };
+
+    internal Tweens Culled(StageLayout stage)
+        => this with {
+            Fades = Fades.Filter((state, _) => stage.IsConservativelyVisible(state.Path)),
+            Transitions = Transitions.Filter((path, _) => stage.IsConservativelyVisible(path)),
+            Transforms = Transforms.Filter((path, _) => stage.IsConservativelyVisible(path)),
+            Planes = Planes.Filter((path, _) => stage.IsConservativelyVisible(path)),
+            Figures = Figures.Filter((path, _) => stage.IsConservativelyVisible(path)),
+            Leaving = Leaving.Filter((path, exit) => stage.IsExitVisible(path, exit)),
         };
 
     internal Tweens Moved(Key pane, Tween from, Tween to, TimingCurve curve, NodaTime.Duration now)
@@ -231,7 +340,7 @@ internal sealed record Tweens {
             Some: open => this with { Panes = Panes.AddOrUpdate(pane, open.Retargeted(to, now, curve)) },
             None: () => (from == to) switch {
                 true => this,
-                false => this with { Panes = Panes.AddOrUpdate(pane, new Morph<Tween>(from, to, now, curve)) },
+                false => this with { Panes = Panes.AddOrUpdate(pane, new Morph<Tween>(from, to, now, curve) { Target = Some(pane) }) },
             });
 
     internal Tweens Sized(Key pane) => this with { Transitions = Transitions.Filter((path, _) => path.Head != Some(pane)) };
@@ -252,10 +361,11 @@ internal sealed record Tweens {
             ? layout.Style.Transition.IfNone(Timed(layout).Move)
             : Timed(layout).Fade;
         Tween target = Tween.Of(layout);
+        Option<Key> identity = Some<Key>(new Key.Path(layout.Path));
         Option<Morph<Tween>> Moved(Morph<Tween> open)
-            => Some(full ? open.Retargeted(target, now, curve) : new Morph<Tween>(target with { Alpha = open.At(now).Alpha }, target, now, curve))
+            => Some(full ? open.Retargeted(target, now, curve) : new Morph<Tween>(target with { Alpha = open.At(now).Alpha }, target, now, curve) { Target = identity })
                 .Filter(static moved => moved.Curve.Animates && moved.From != moved.To);
-        Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
+        Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant()) { Target = identity };
         return Transitions.Find(layout.Path).Match(
             Some: Moved,
             None: () => prior.Index.Find(layout.Path).Match(
@@ -299,12 +409,18 @@ internal sealed record Tweens {
             from to in value(layout)
             from was in value(before)
             let curve = layout.Style.Transition.IfNone(() => Timed(layout).Move)
-            let morph = held.Map(opened => opened.Retargeted(to, now, curve)).IfNone(() => new Morph<T>(was, to, now, curve))
-            where curve.Animates && !morph.From.Equals(morph.To) && morph.From.Toward(morph.To, 0f).IsSome
+            let morph = held.Map(opened => opened.Retargeted(to, now, curve))
+                .IfNone(() => new Morph<T>(was, to, now, curve) { Target = Some<Key>(new Key.Path(layout.Path)) })
+            where curve.Animates && !morph.From.Equals(morph.To)
+                && morph.From.Toward(morph.To, 0f).IsSome
+                && morph.From.Toward(morph.To, 0.5f).IsSome
+                && morph.From.Toward(morph.To, 1f).IsSome
             select (layout.Path, morph)));
 
     private static HashMap<Seq<Key>, Morph<T>> Kept<T>(HashMap<Seq<Key>, Morph<T>> open, HashMap<Key, PaneTree> trees, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T>
-        => open.Filter((path, morph) => path.Head.Bind(trees.Find).Bind(tree => tree.Index.Find(path)).Bind(value) == Some(morph.To));
+        => open.Filter((path, morph) => path.Head.Bind(trees.Find).Bind(tree => tree.Index.Find(path))
+            .Filter(static layout => layout.Style.Motion != MotionLevel.None)
+            .Bind(value) == Some(morph.To));
 
     // --- [FADE]
 
@@ -329,13 +445,15 @@ internal sealed record Tweens {
         LiveState key, HashSet<LiveState> active, NodaTime.Duration now) {
         TimingCurve curve = Bounds(tree, key).Map(static held => held.Curve).IfNone(() => new TimingCurve.Instant());
         Fraction target = active.Contains(key) ? Fraction.MaxValue : Fraction.MinValue;
-        Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve)).IfNone(() => new Morph<Fraction>(target.Complement, target, now, curve));
+        Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve))
+            .IfNone(() => new Morph<Fraction>(target.Complement, target, now, curve) { Target = Some<Key>(new Key.Path(key.Path)) });
         return fade.Settled(now) ? fades.Remove(key) : fades.AddOrUpdate(key, fade);
     }
 
     private static Option<(SKRect Damage, TimingCurve Curve)> Bounds(PaneTree tree, LiveState key)
         => key.Tone == StyleState.Focused
-            ? tree.FocusRing(key.Path).Map(static ring => (SKRect.Intersect(SKRect.Inflate(ring.Frame, ring.Style.Overhang, ring.Style.Overhang), ring.Place.Clip),
+            ? tree.FocusRing(key.Path).Map(static ring => (
+                ring.Place.Transform.MapRect(SKRect.Intersect(SKRect.Inflate(ring.Frame, ring.Style.Overhang, ring.Style.Overhang), ring.Place.Clip)),
                 ring.Style.Transition.IfNone(() => Timed(ring.Layout).Tone)))
             : from layout in tree.Index.Find(key.Path)
               from bounds in tree.Bounds(key.Path)
@@ -343,7 +461,9 @@ internal sealed record Tweens {
 
     // --- [TICK]
 
-    internal (Tweens Tweens, HashMap<Key, Damage> Damage) Tick(HashMap<Key, PaneTree> trees, HashSet<Key> closing, NodaTime.Duration prior, NodaTime.Duration now)
+    internal (Tweens Tweens, HashMap<Key, Damage> Damage) Tick(
+        HashMap<Key, PaneTree> trees, HashMap<Key, PaneTree> priorSampled, HashMap<Key, PaneTree> nextSampled,
+        HashSet<Key> closing, NodaTime.Duration now)
         => (this with {
             Fades = Fades.Filter(fade => !fade.Settled(now)),
             Transitions = Transitions.Filter(morph => !morph.Settled(now)),
@@ -352,5 +472,5 @@ internal sealed record Tweens {
             Figures = Figures.Filter(morph => !morph.Settled(now)),
             Panes = Panes.Filter((pane, morph) => !morph.Settled(now) || closing.Contains(pane)),
             Leaving = Leaving.Filter((path, left) => !left.Opacity.Settled(now) || (path.Count is 1 && path.Head.Exists(closing.Contains))),
-        }, trees.Map(tree => Reach(tree, prior, now)));
+        }, trees.Map((pane, tree) => Reach(tree, priorSampled.Find(pane).IfNone(tree), nextSampled.Find(pane).IfNone(tree))));
 }

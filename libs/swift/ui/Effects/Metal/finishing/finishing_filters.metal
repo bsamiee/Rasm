@@ -3,6 +3,8 @@
 #include "graphics/effects/enhancement.h"
 #include "graphics/shading/instantiation.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Box_result : uint { mean, fitted };

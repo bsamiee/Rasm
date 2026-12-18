@@ -1,14 +1,13 @@
-"""Session OpenColorIO configuration selected for the running host."""
+"""OpenColorIO configuration for pytest sessions."""
 
+import copy
 import sys
 
 import PyOpenColorIO
 import pytest
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 
 @pytest.fixture(scope="session")
-def ocio_config() -> object:
-    """Returns Blender's live configuration, or the OCIO default for headless tests."""
-    return PyOpenColorIO.GetCurrentConfig() if "bpy" in sys.modules else PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
+def ocio_config() -> PyOpenColorIO.Config:
+    """Snapshot Blender's active config on first use. Standalone sessions use `ocio://default`."""
+    return copy.deepcopy(PyOpenColorIO.GetCurrentConfig()) if sys.modules.get("bpy") is not None else PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")

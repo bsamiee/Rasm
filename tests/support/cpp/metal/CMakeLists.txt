@@ -1,4 +1,4 @@
-if(NOT VCPKG_TARGET_TRIPLET MATCHES "^xcode" OR NOT TARGET rasm-imaging-shaders)
+if(NOT VCPKG_TARGET_TRIPLET MATCHES "^xcode" OR NOT TARGET rasm-imaging-shaders OR (NOT TARGET rasm-bench AND NOT TARGET rasm-test-catch2))
     return()
 endif()
 

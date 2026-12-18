@@ -489,50 +489,59 @@ struct CaseEncodingTests {
     }
 
     @Test func capsEncodedErrorCausesAtDepthTwoAndHoistsShallowestSearchErrorEvenAfterWideDepthOne() throws {
-        let deep = ChainedError(label: "d0", underlying: ChainedError(label: "d1", underlying: ChainedError(label: "d2", underlying: ChainedError(label: "d3", underlying: nil))))
-        let decoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(EncodedError(error: deep)))
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let deep = (0..<3).reversed().reduce(ChainedError(label: "d3", underlying: nil)) { cause, depth in ChainedError(label: "d\(depth)", underlying: cause) }
+        let decoded = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: deep)))
+        let name = JSONValue.string(String(reflecting: ChainedError.self))
         let expected: JSONValue = .object([
-            "name": .string(String(reflecting: ChainedError.self)), "message": .string("d0"),
-            "cause": .object([
-                "name": .string(String(reflecting: ChainedError.self)), "message": .string("d1"), "cause": .object(["name": .string(String(reflecting: ChainedError.self)), "message": .string("d2")])
-            ])
+            "name": name, "message": .string("d0"), "cause": .object(["name": name, "message": .string("d1"), "cause": .object(["name": name, "message": .string("d2")])])
         ])
         expectNoDifference(decoded, expected)
 
-        let shallowMiss = SearchError(subject: "window", reason: .missing, query: "OK", candidates: [])
-        let deepMiss = SearchError(subject: "button", reason: .missing, query: "NO", candidates: [])
-        let competing = MultiCauseError(causes: [ChainedError(label: "d1", underlying: deepMiss), shallowMiss])
-        let hoisted = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(EncodedError(error: competing)))
+        let shallowMiss = SearchError(subject: "window", reason: .missing, query: "OK", candidates: ["Settings"])
+        let deepMiss = SearchError(subject: "button", reason: .missing, query: "NO", candidates: ["Cancel", "Save"])
+        let earlierBranch = ChainedError(label: "Inspect toolbar", underlying: deepMiss)
+        let competing = MultiCauseError(causes: [earlierBranch, shallowMiss], description: "Locate the active window")
+        let hoisted = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: competing)))
         expectNoDifference(
             hoisted,
             .object([
-                "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "subject": .string("window"), "query": .string("OK"), "candidates": .array([]),
-                "message": .string((competing as NSError).localizedDescription)
+                "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "subject": .string("window"), "query": .string("OK"), "candidates": .array([.string("Settings")]),
+                "message": .string("Locate the active window")
             ]))
 
-        let wideDepth1: [any Error & Sendable] = (0..<65).map { index in index == 64 ? ChainedError(label: "d64", underlying: deepMiss) : ChainedError(label: "d\(index)", underlying: nil) }
-        let wideRoot = MultiCauseError(causes: wideDepth1)
-        let wideHoisted = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(EncodedError(error: wideRoot, causes: .hoist)))
+        let leaves = (0..<64).map { index in ChainedError(label: "No match in item \(index)", underlying: nil) }
+        let wideRoot = MultiCauseError(causes: leaves + [earlierBranch], description: "Locate the toolbar button")
+        let wideHoisted = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: wideRoot, causes: .hoist)))
         expectNoDifference(
             wideHoisted,
             .object([
-                "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "subject": .string("button"), "query": .string("NO"), "candidates": .array([]),
-                "message": .string((wideRoot as NSError).localizedDescription)
+                "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "subject": .string("button"), "query": .string("NO"),
+                "candidates": .array([.string("Cancel"), .string("Save")]), "message": .string("Locate the toolbar button")
             ]))
     }
 
     @Test func nestsSearchLeavesWithoutChangingTheStatedErrorOrItsDepthLimit() throws {
         let miss = SearchError(subject: "button", reason: .ambiguous, candidates: ["A", "B"])
         let error = SampleError(.unmatched(miss), recoverySuggestion: "choose")
-        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-        let nested = try encoder.encode(EncodedError(error: error, causes: .nest))
-        expectNoDifference(
-            String(decoding: nested, as: UTF8.self),
-            #"{"_tag":"SampleError","cause":{"_tag":"SearchError","candidates":["A","B"],"message":"Multiple button, candidates: A and B","reason":{"_tag":"Ambiguous"},"subject":"button"},"message":"unmatched Multiple button, candidates: A and B","reason":"unmatched","recoverySuggestion":"choose","values":["Multiple button, candidates: A and B"]}"#
-        )
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let message = "Multiple button, candidates: A and B"
+        let expected: JSONValue = .object([
+            "_tag": .string("SampleError"), "reason": .string("unmatched"), "message": .string("unmatched \(message)"), "recoverySuggestion": .string("choose"),
+            "values": .array([.string(message)]),
+            "cause": .object([
+                "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Ambiguous")]), "message": .string(message), "subject": .string("button"),
+                "candidates": .array([.string("A"), .string("B")])
+            ])
+        ])
+        let nested = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: error, causes: .nest)))
+        expectNoDifference(nested, expected)
+
         let wrapped = ChainedError(label: "outer", underlying: error)
-        let depthTwo = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(EncodedError(error: wrapped, causes: .nest)))
-        expectNoDifference(depthTwo, .object(["name": .string(String(reflecting: ChainedError.self)), "message": .string("outer"), "cause": try JSONDecoder().decode(JSONValue.self, from: nested)]))
+        let depthTwo = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: wrapped, causes: .nest)))
+        expectNoDifference(depthTwo, .object(["name": .string(String(reflecting: ChainedError.self)), "message": .string("outer"), "cause": expected]))
     }
 }
 

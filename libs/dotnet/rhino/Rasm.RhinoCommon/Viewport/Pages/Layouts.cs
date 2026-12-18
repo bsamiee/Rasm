@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
@@ -100,7 +101,7 @@ public static class Layouts {
                 from sheet in found.Bind(static held => held)
                 from center in Conversions.Present(placed.Geometry.GetBoundingBox(accurate: true)).Map(static box => box.Center)
                 from zone in sheet.Locate(Quantities.From(center.X, doc.PageUnits), Quantities.From(center.Y, doc.PageUnits))
-                select zone));
+                select zone)).OnMainThread;
 
     public static IO<Unit> Arrange(Seq<RhinoPageView> pages)
         => pages.Head.Match(Some: first => (from doc in Calls.Of(() => first.Document)
@@ -113,24 +114,25 @@ public static class Layouts {
             None: static () => unitIO);
 
     public static IO<Unit> Reorder(RhinoDoc doc, Seq<Guid> layouts, int index)
-        => (from current in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
+        => (from current in IO.lift(() => Order(doc))
             from ids in IO.lift(Conversions.Unique(layouts, identity))
-            let lookup = toHashMap(current.Map(static page => (page.MainViewport.Id, page)))
-            from moved in IO.lift(ids.Traverse(id => lookup.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id))).As())
             let chosen = toHashSet(ids)
-            let remaining = current.Filter(page => !chosen.Contains(page.MainViewport.Id))
-            from position in IO.lift(Fault.Unless(index >= 0 && index <= current.Count - moved.Count, RhinoReason.OutOfRange, index))
-            let order = remaining.Take(index) + moved + remaining.Skip(index)
-            from written in order == current ? unitIO : Commits.Commit(doc, nameof(Reorder),
-                doc.UndoRecordingEnabled ? UndoRecords.Write(doc, nameof(Reorder), IO.pure(current), Positioned, order)
-                    : Positioned(order)).Map(unit)
+            let remaining = current.Filter(id => !chosen.Contains(id)).Strict()
+            from local in IO.lift(Fault.Unless(current.Count - remaining.Count == ids.Count, RhinoReason.Missing, ids))
+            from position in IO.lift(Fault.Unless(index >= 0 && index <= remaining.Count, RhinoReason.OutOfRange, index))
+            let order = remaining.Take(index) + ids + remaining.Skip(index)
+            from written in unless(order == current, UndoRecords.Write(doc, nameof(Reorder), IO.pure(current),
+                wanted => IO.lift(() => Order(doc)).Bind(before => new NamedWrite(Positioned(doc, before)).OrUndo(Positioned(doc, wanted))), order)).As()
             select written).OnMainThread;
 
-    private static IO<Unit> Positioned(Seq<RhinoPageView> pages)
-        => Calls.Each(pages.Map((page, index) => IO.lift(() => {
-            page.PageNumber = index;
-            return Fault.Unless(page.PageNumber == index, RhinoReason.Declined, page.RuntimeSerialNumber, index);
-        }))).Map(unit);
+    private static Seq<Guid> Order(RhinoDoc doc) => Viewports.Pages(doc.Views.GetPageViews()).Map(static page => page.MainViewport.Id).Strict();
+
+    private static IO<Unit> Positioned(RhinoDoc doc, Seq<Guid> layouts)
+        => from pages in IO.lift(() => layouts.Traverse(id => Optional(doc.Views.Find(id) as RhinoPageView).ToFin(Fault.Of(RhinoReason.Missing, id))).As())
+           from moved in pages.Map((page, index) => (Page: page, Index: index)).MapM(row =>
+               unless(row.Page.PageNumber == row.Index, IO.lift(() => { row.Page.PageNumber = row.Index; })).As())
+           from ordered in IO.lift(() => Fault.Unless(Order(doc).Take(layouts.Count) == layouts, RhinoReason.Declined, layouts))
+           select ordered;
 
     private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, IO<RhinoPageView> made) => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => made));
 

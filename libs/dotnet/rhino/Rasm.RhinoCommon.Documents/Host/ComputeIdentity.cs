@@ -136,15 +136,15 @@ public sealed record RequestIdentity {
 
     public Option<TraceLink> Trace { get; init; }
 
-    public Option<Duration> Timeout { get; init; }
+    public Option<NodaTime.Duration> Timeout { get; init; }
 
     public static RequestIdentity Create(TimeProvider clock) => new(Guid.CreateVersion7(clock.GetUtcNow()));
 
     public static Fin<RequestIdentity> From(
-        Guid correlationId, Option<string> candidate = default, Option<RequestMetadata> metadata = default, Option<TraceLink> trace = default, Option<Duration> timeout = default)
+        Guid correlationId, Option<string> candidate = default, Option<RequestMetadata> metadata = default, Option<TraceLink> trace = default, Option<NodaTime.Duration> timeout = default)
         => (Fault.Unless(correlationId != Guid.Empty, RhinoReason.Invalid, correlationId),
             candidate.Traverse(static value => Fault.Unless(!string.IsNullOrWhiteSpace(value) && value.Length <= RequestMetadata.MaxValueLength, RhinoReason.Invalid, value)).As(),
-            timeout.Traverse(static span => Fault.Unless(span > Duration.Zero, RhinoReason.OutOfRange, span)).As())
+            timeout.Traverse(static span => Fault.Unless(span > NodaTime.Duration.Zero, RhinoReason.OutOfRange, span)).As())
             .Apply((_, _, _) => new RequestIdentity(correlationId) {
                 Candidate = candidate,
                 Metadata = metadata,
@@ -161,21 +161,21 @@ public sealed record RequestIdentity {
     }
 }
 
-public sealed record ComputeTimings(Map<string, Duration> Metrics) {
-    public Option<Duration> Decode => Metric("decode");
+public sealed record ComputeTimings(Map<string, NodaTime.Duration> Metrics) {
+    public Option<NodaTime.Duration> Decode => Metric("decode");
 
-    public Option<Duration> Solve => Metric("solve");
+    public Option<NodaTime.Duration> Solve => Metric("solve");
 
-    public Option<Duration> Encode => Metric("encode");
+    public Option<NodaTime.Duration> Encode => Metric("encode");
 
-    public Option<Duration> Metric(string name)
+    public Option<NodaTime.Duration> Metric(string name)
         => toSeq(Metrics.Pairs)
             .Find(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
             .Map(static pair => pair.Value);
 
     public static Option<ComputeTimings> Parse(string? header)
         => Conversions.Present(header).Bind(static text => {
-            Map<string, Duration> metrics = [];
+            Map<string, NodaTime.Duration> metrics = [];
             foreach (string rawEntry in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
                 string[] parts = rawEntry.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                 if (parts.Length < 2)
@@ -187,7 +187,7 @@ public sealed record ComputeTimings(Map<string, Duration> Metrics) {
                     if (part.StartsWith("dur=", StringComparison.OrdinalIgnoreCase)
                         && double.TryParse(part[4..], NumberStyles.Float, CultureInfo.InvariantCulture, out double milliseconds)
                         && double.IsFinite(milliseconds) && milliseconds >= 0d)
-                        metrics = metrics.AddOrUpdate(name, Duration.FromMilliseconds(milliseconds));
+                        metrics = metrics.AddOrUpdate(name, NodaTime.Duration.FromMilliseconds(milliseconds));
                 }
             }
 
@@ -232,7 +232,7 @@ public sealed record ScriptRuntimeInfo(bool Enabled, Option<string> DisabledReas
     }
 }
 
-public sealed record ProxyStatus(bool Healthy, bool KeyValidated, int ActiveChildren, Option<Duration> IdleSpan, bool CompressionAdvertised);
+public sealed record ProxyStatus(bool Healthy, bool KeyValidated, int ActiveChildren, Option<NodaTime.Duration> IdleSpan, bool CompressionAdvertised);
 
 public sealed record ComputeRequirements {
     public Option<Version> MinimumRhinoVersion { get; init; }
@@ -264,23 +264,23 @@ public sealed record ComputeCapabilities(
         Fin<Unit> featureCheck = Fault.Unless(missingFeatures is ComputeFeatures.None, RhinoReason.Unsupported, missingFeatures);
         Fin<Unit> minRhinoCheck = requirements.MinimumRhinoVersion.Traverse(min =>
             Version.ToFin(Fault.Of(RhinoReason.Missing, nameof(Version)))
-                .Bind(held => Fault.Unless(held.Rhino >= min, RhinoReason.Mismatched, (Required: min, Actual: held.Rhino)))).As().Map(unit);
+                .Bind(held => Fault.Unless(held.Rhino >= min, RhinoReason.Mismatched, (Required: min, Actual: held.Rhino)))).As().Map(static _ => unit);
         Fin<Unit> maxRhinoCheck = requirements.MaximumRhinoVersion.Traverse(max =>
             Version.ToFin(Fault.Of(RhinoReason.Missing, nameof(Version)))
-                .Bind(held => Fault.Unless(held.Rhino <= max, RhinoReason.Mismatched, (Maximum: max, Actual: held.Rhino)))).As().Map(unit);
+                .Bind(held => Fault.Unless(held.Rhino <= max, RhinoReason.Mismatched, (Maximum: max, Actual: held.Rhino)))).As().Map(static _ => unit);
         Fin<Unit> minComputeCheck = requirements.MinimumComputeVersion.Traverse(min =>
             Version.ToFin(Fault.Of(RhinoReason.Missing, nameof(Version)))
-                .Bind(held => Fault.Unless(held.Compute >= min, RhinoReason.Mismatched, (Required: min, Actual: held.Compute)))).As().Map(unit);
+                .Bind(held => Fault.Unless(held.Compute >= min, RhinoReason.Mismatched, (Required: min, Actual: held.Compute)))).As().Map(static _ => unit);
         Fin<Unit> languageCheck = requirements.RequiredLanguages
             .Traverse(language => Scripting.ToFin(Fault.Of(RhinoReason.Unsupported, language))
                 .Bind(info => Fault.Unless(info.Supports(language), RhinoReason.Unsupported, (language, info.Enabled, info.Ready))))
-            .As().Map(unit);
+            .As().Map(static _ => unit);
         Fin<Unit> rhinoPlugInCheck = requirements.RequiredRhinoPlugIns
             .Traverse(plugIn => Fault.Unless(toSeq(RhinoPlugIns.Keys).Exists(name => string.Equals(name, plugIn, StringComparison.OrdinalIgnoreCase)), RhinoReason.Missing, plugIn))
-            .As().Map(unit);
+            .As().Map(static _ => unit);
         Fin<Unit> ghPlugInCheck = requirements.RequiredGrasshopperPlugIns
             .Traverse(plugIn => Fault.Unless(toSeq(GrasshopperPlugIns.Keys).Exists(name => string.Equals(name, plugIn, StringComparison.OrdinalIgnoreCase)), RhinoReason.Missing, plugIn))
-            .As().Map(unit);
+            .As().Map(static _ => unit);
 
         return (featureCheck, minRhinoCheck, maxRhinoCheck, minComputeCheck, languageCheck, rhinoPlugInCheck, ghPlugInCheck)
             .Apply((_, _, _, _, _, _, _) => this)
@@ -308,9 +308,6 @@ internal static class JsonFields {
 
     public static Option<int> Int(JsonElement node, string name)
         => Property(node, name).Bind(static value => value.ValueKind is JsonValueKind.Number && value.TryGetInt32(out int parsed) ? Some(parsed) : None);
-
-    public static Option<double> Double(JsonElement node, string name)
-        => Property(node, name).Bind(static value => value.ValueKind is JsonValueKind.Number && value.TryGetDouble(out double parsed) && double.IsFinite(parsed) ? Some(parsed) : None);
 
     public static Seq<string> Strings(JsonElement node, string name)
         => Property(node, name).Match(

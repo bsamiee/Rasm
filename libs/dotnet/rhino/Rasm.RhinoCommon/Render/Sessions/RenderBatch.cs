@@ -200,6 +200,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
                Camera = moment.Camera || take.Job.Camera,
                Settings = take.Job.Settings + moment.Settings,
                Time = moment.Time || take.Job.Time,
+               PreviousCamera = previous || take.Job.PreviousCamera,
            }).Run(doc, session => Saved(doc, take, folder, moment, previous, session, current))
            let timing = new FrameTiming(Elapsed(opened, started), Elapsed(started, shot.Rendered), Elapsed(shot.Rendered, shot.Committed))
            from held in current.Read
@@ -212,7 +213,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
         RhinoDoc doc, RenderTake take, Option<FolderPath> folder, RenderMoment moment, Option<CameraView> previous, RenderSession session, TakeJournal current)
         => from rendered in IO.lift(Clock.GetTimestamp)
            from camera in session.Camera
-           from preceding in previous.Traverse(session.Reframe).As()
+           from preceding in (previous || take.Job.PreviousCamera).Traverse(session.Reframe).As()
            from files in take.Files(new TakeFrame(doc, moment with { Time = moment.Time || take.Job.Time }, session, camera) {
                PreviousCamera = preceding || moment.Camera.Map(_ => camera),
            })

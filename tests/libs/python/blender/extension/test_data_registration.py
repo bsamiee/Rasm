@@ -1,5 +1,6 @@
-"""Extension registration refusal rollback, PropertyGroup topo-sort, Resource renewal, Handler scene policy, CliCommand, Identity naming, and Reports."""
+"""Extension registration refusal rollback, PropertyGroup topo-sort, Resource renewal, typed Handlers, CliCommand, Identity naming, Telemetry, and Scheduler."""
 
+from base64 import b64encode
 from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
 import logging
@@ -11,11 +12,14 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.blender.data import CliCommand, Handler, Identity, Pending, Refusal, Registration, Reports, Resource
-from rasm.blender.settings import Attachment
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.lifecycle.registration import CliCommand, Registration, Resource, SceneHandler
+from rasm.blender.data.lifecycle.scheduler import Scheduler, WorkStep
+from rasm.blender.data.lifecycle.telemetry import Telemetry
+from rasm.blender.errors import HostReason
+from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.plugin import Registered
 from rasm.records import Fault, Outcome, Reason
-from rasm.rendering.batch.supervision import argument
 from rasm.testing import refused, settled
 
 if TYPE_CHECKING:
@@ -81,11 +85,11 @@ class RefusingOperator(ForeignOperator):
 
 
 class RefusingGroup(bpy.types.PropertyGroup):
-    """Property group whose `register` hook raises so `__name__` restoration can be verified."""
+    """Property group whose `register` hook raises so immutability of `__name__` can be verified."""
 
     @classmethod
     def register(cls) -> None:
-        """Declines registration after temporary rename."""
+        """Declines registration without mutating original class metadata."""
         raise RuntimeError("group refused")
 
 
@@ -96,8 +100,8 @@ class _Payload(msgspec.Struct, frozen=True, kw_only=True):
     label: str
 
 
-class _StepQueue(Pending):
-    """Multi-step pending request verifying synchronous background draining."""
+class _StepQueue(WorkStep):
+    """Multi-step work item verifying synchronous background draining."""
 
     __slots__ = ("log", "remaining")
 
@@ -112,11 +116,19 @@ class _StepQueue(Pending):
         return Ok(Some(_StepQueue(self.remaining - 1, self.log))) if self.remaining > 1 else Ok(NOTHING)
 
 
+class _StalledWork(WorkStep):
+    """Work item that never completes, verifying bounded background `HostReason.LOCKED` refusal."""
+
+    @override
+    def advanced(self) -> Outcome[Option["_StalledWork"]]:
+        return Ok(Some(self))
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_late_refusal_rolls_back_attachment_and_restores_property_group_name(addon: ModuleType, identity: Identity, scene: bpy.types.Scene) -> None:
-    """Late operator/group registration refusal releases prior RNA, cleans `bl_rna`, restores `PropertyGroup.__name__`, and allows subsequent registration."""
+def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(addon: ModuleType, identity: Identity, scene: bpy.types.Scene) -> None:
+    """Late operator/group refusal releases prior RNA, leaves original `PropertyGroup` unmutated, and allows subsequent registration."""
     attachment = Attachment(key="probe_settings", form=ProbeSettings, owner=bpy.types.Scene)
     pointer = identity.identifier(attachment.key)
     category, refusal = RefusingOperator.bl_idname.split(".")
@@ -124,7 +136,7 @@ def test_late_refusal_rolls_back_attachment_and_restores_property_group_name(add
     assert pointer not in bpy.types.Scene.bl_rna.properties
 
     with Registration(addon.__name__, (attachment, RefusingOperator)).opened() as outcome:
-        faults = refused(outcome, Refusal.UNREGISTERED, subject=RefusingOperator.__name__, cause=RuntimeError)
+        faults = refused(outcome, HostReason.UNREGISTERED, subject=RefusingOperator.__name__, cause=RuntimeError)
         assert str(faults[0].cause) == "refused by registration hook"
 
     assert pointer not in bpy.types.Scene.bl_rna.properties
@@ -133,7 +145,7 @@ def test_late_refusal_rolls_back_attachment_and_restores_property_group_name(add
     assert ProbeSettings.__name__ == "ProbeSettings"
 
     with Registration(addon.__name__, (RefusingGroup,)).opened() as group_outcome:
-        refused(group_outcome, Refusal.UNREGISTERED, subject="RefusingGroup")
+        refused(group_outcome, HostReason.UNREGISTERED, subject="RefusingGroup")
     assert RefusingGroup.__name__ == "RefusingGroup"
     assert "bl_rna" not in vars(RefusingGroup)
 
@@ -152,11 +164,8 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
     operators = getattr(bpy.ops, category)
 
     def unregister_foreign() -> None:
-        match ForeignOperator.is_registered:
-            case True:
-                bpy.utils.unregister_class(ForeignOperator)
-            case _:
-                pass
+        if ForeignOperator.is_registered:
+            bpy.utils.unregister_class(ForeignOperator)
 
     bpy.utils.register_class(ForeignOperator)
     with ExitStack() as cleanup:
@@ -164,7 +173,7 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
         assert getattr(operators, foreign)() == {"FINISHED"}
         del scene["foreign_ran"]
         with Registration(addon.__name__, (attachment, ForeignOperator)).opened() as outcome:
-            refused(outcome, Refusal.UNREGISTERED, subject=ForeignOperator.__name__)
+            refused(outcome, HostReason.UNREGISTERED, subject=ForeignOperator.__name__)
         assert foreign in dir(operators)
         assert getattr(operators, foreign)() == {"FINISHED"}
         assert scene["foreign_ran"] is True
@@ -210,7 +219,7 @@ def test_property_group_topological_sort_and_cycle_refusal(addon: ModuleType, re
     assert settled(attachment.read(active, scene)).leaf.weight == 7.5
 
     with Registration(addon.__name__, (CycleA, CycleB)).opened() as cyclic:
-        refused(cyclic, Refusal.UNREGISTERED)
+        refused(cyclic, HostReason.UNREGISTERED)
 
 
 def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, tmp_path: Path) -> None:
@@ -238,14 +247,14 @@ def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, tmp_path: P
 
 
 def test_handler_skips_marked_runtime_scene_and_passes_normal_scene(registered: Registered, scene: bpy.types.Scene) -> None:
-    """Default `Handler` scene policy skips runtime scenes bearing the extension's mark while firing for ordinary scenes."""
+    """Default `SceneHandler` scene policy skips runtime scenes bearing the extension's mark while firing for ordinary scenes."""
     seen: list[str] = []
 
     def on_frame(target: bpy.types.Scene) -> Outcome[None]:
         seen.append(target.name)
         return Ok(None)
 
-    active = registered((Handler(handlers=bpy.app.handlers.frame_change_post, body=on_frame),))
+    active = registered((SceneHandler(handlers=bpy.app.handlers.frame_change_post, body=on_frame),))
     scene.frame_set(3)
     assert seen == [scene.name]
 
@@ -269,7 +278,7 @@ def test_cli_command_decodes_base64_json_and_refuses_missing_or_corrupt_args(reg
     command = CliCommand(key="probe_cli", decoder=msgspec.json.Decoder(_Payload), run=runner)
     registered((command,))
 
-    encoded = argument(_Payload(count=7, label="ok"))
+    encoded = b64encode(msgspec.json.encode(_Payload(count=7, label="ok"))).decode("ascii")
     assert settled(command.executed("probe_cli", [encoded, "--extra", "x"])) == 7
     assert received == [(_Payload(count=7, label="ok"), ("--extra", "x"))]
 
@@ -289,8 +298,8 @@ def test_identity_render_engine_name_respects_31_byte_limit_and_hashes_overflow(
     assert long_name != identity.name(bpy.types.RenderEngine, "very_long_engine_identifier_different")
 
 
-def test_reports_drains_pending_synchronously_in_background_and_deduplicates_faults(tmp_path: Path) -> None:
-    """In background mode `Reports.waiting` drains multi-step `Pending` requests synchronously, and `spanned`/`logged` preserve errors without duplicating identical logs."""
+def test_scheduler_and_telemetry_drain_bound_stalls_and_deduplicate_faults(tmp_path: Path) -> None:
+    """`Scheduler` drains multi-step work synchronously in background, bounds non-progress with `HostReason.LOCKED`, and `Telemetry` deduplicates identical faults."""
     records: list[logging.LogRecord] = []
 
     class Capture(logging.Handler):
@@ -299,16 +308,20 @@ def test_reports_drains_pending_synchronously_in_background_and_deduplicates_fau
             records.append(record)
 
     capture = Capture()
-    isolated = Reports("rasm_reports_probe", tmp_path, extension="probe", version="0.1.0")
-    isolated.logger.addHandler(capture)
+    telemetry = Telemetry("rasm_telemetry_probe", tmp_path, extension="probe", version="0.1.0")
+    scheduler = Scheduler(telemetry.logged, max_background_steps=4)
+    telemetry.logger.addHandler(capture)
     with ExitStack() as cleanup:
-        cleanup.callback(isolated.logger.removeHandler, capture)
+        cleanup.callback(telemetry.logger.removeHandler, capture)
         steps: list[int] = []
-        isolated.waiting(_StepQueue(3, steps))
+        settled(scheduler.waiting(_StepQueue(3, steps)))
         assert steps == [3, 2, 1]
 
+        refused(scheduler.waiting(_StalledWork()), HostReason.LOCKED)
+
         fault = Fault.of(Reason.INVALID, "probe", "bad input")
-        assert isolated.spanned("probe.fail", lambda: Error(fault)) == Error(fault)
-        isolated.logged(fault)
-        isolated.logged(fault)
-        assert len(records) == 1
+        assert telemetry.spanned("probe.fail", lambda: Error(fault)) == Error(fault)
+        before_count = len(records)
+        telemetry.logged(fault)
+        telemetry.logged(fault)
+        assert len(records) == before_count + 1

@@ -24,14 +24,14 @@ public sealed class DocumentTests(Fixtures fixtures) {
     [Fact]
     public void AnExtrusionWithoutAProfileCannotSupplyAWallSolid() {
         using Extrusion empty = new();
-        Expect.FailedReason(WallOpening.Solid(empty), RhinoReason.Missing);
+        Expect.FailedReason(WallFit.Solid(empty), RhinoReason.Missing);
     }
 
     [Fact]
     public void ABoxExtrusionSuppliesFourPlanarSidesAndBothCapsForTheCut() {
         using Extrusion wall = Extrusion.CreateBoxExtrusion(new Box(new BoundingBox(-5d, 0d, -2d, 5d, 8d, 0d)), cap: true);
         Assert.NotNull(wall);
-        using Brep solid = WallOpening.Solid(wall).ThrowIfFail();
+        using Brep solid = WallFit.Solid(wall).ThrowIfFail();
         Assert.True(solid.IsSolid);
         Assert.Equal(6, solid.Faces.Count);
         Assert.Equal(160d, solid.GetVolume(), ModelGrid.Model.Absolute);

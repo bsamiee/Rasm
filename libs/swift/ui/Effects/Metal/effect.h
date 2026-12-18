@@ -11,6 +11,8 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Site {
@@ -205,18 +207,64 @@ template <typename Effect>
 
 // --- [TEXTURES]
 
-static inline auto texture_site(const uint2 pixel,
+static inline auto texture_layer(const uint2 extent, const metal::texture2d<half> source, const shader_effect_frame frame) -> SwiftUI::Layer {
+    const float2 scale = 1.0F / (float2(extent) * frame.pixel);
+    const float2 texel = 0.5F / float2(source.get_width(), source.get_height());
+    return {source, {float2(scale.x, 0.0F), float2(0.0F, scale.y), float2(0.0F), texel, 1.0F - texel}};
+}
+
+static inline auto texture_color_site(const uint2 pixel,
+    const uint2 extent,
+    const metal::texture2d<half> source,
+    const metal::texture2d<half> image,
+    const shader_effect_frame frame,
+    const device half4* const colors,
+    const device uchar* const payload) -> Site {
+    const float2 position = (float2(pixel) + 0.5F) * frame.pixel;
+    const SwiftUI::Layer layer = texture_layer(extent, source, frame);
+    return {float4(float2(0.0F), float2(extent) * frame.pixel), position, frame.pixel, frame.encoding, layer.sample(position), colors, payload, image};
+}
+
+static inline auto texture_layer_site(const uint2 pixel,
     const uint2 extent,
     const metal::texture2d<half> source,
     const metal::texture2d<half> image,
     const shader_effect_frame frame,
     const device half4* const colors,
     const device uchar* const payload) -> Layer_site {
-    const float2 scale = 1.0F / (float2(extent) * frame.pixel);
-    const float2 texel = 0.5F / float2(source.get_width(), source.get_height());
     const float2 position = (float2(pixel) + 0.5F) * frame.pixel;
-    const SwiftUI::Layer layer{source, {float2(scale.x, 0.0F), float2(0.0F, scale.y), float2(0.0F), texel, 1.0F - texel}};
-    return {{float4(float2(0.0F), float2(extent) * frame.pixel), position, frame.pixel, frame.encoding, layer.sample(position), colors, payload, image}, layer};
+    const SwiftUI::Layer layer = texture_layer(extent, source, frame);
+    return {{float4(float2(0.0F), float2(extent) * frame.pixel), position, frame.pixel, frame.encoding, half4(0.0H), colors, payload, image}, layer};
+}
+
+template <typename Effect, typename = decltype(metal::declval<const Effect>()(metal::declval<Site>()))>
+[[gnu::always_inline]] static inline auto image_applied(const uint2 pixel,
+    const uint2 extent,
+    const metal::texture2d<half> source,
+    const metal::texture2d<half> image,
+    const metal::texture2d<half> mask,
+    const shader_effect_frame frame,
+    const device Effect* const record,
+    const device half4* const colors,
+    const device shader_limit* const limit,
+    int) -> half4 {
+    const Site at = texture_color_site(pixel, extent, source, image, frame, colors, payload_of<Effect>(record));
+    return applied<Effect>(at, record, frame.size, mask, limit, int(sizeof(shader_limit)));
+}
+
+template <typename Effect>
+[[gnu::always_inline]] static inline auto image_applied(const uint2 pixel,
+    const uint2 extent,
+    const metal::texture2d<half> source,
+    const metal::texture2d<half> image,
+    const metal::texture2d<half> mask,
+    const shader_effect_frame frame,
+    const device Effect* const record,
+    const device half4* const colors,
+    const device shader_limit* const limit,
+    long) -> half4 {
+    const Layer_site at = texture_layer_site(pixel, extent, source, image, frame, colors, payload_of<Effect>(record));
+    return applied<Effect>(at, record, frame.size, mask, limit, int(sizeof(shader_limit)));
 }
 
 template <typename Effect>
@@ -229,6 +277,5 @@ template <typename Effect>
     const device half4* const colors [[buffer(2)]],
     const device shader_limit* const limit [[buffer(3)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect>(record));
-    output.write(applied<Effect>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))), pixel);
+    output.write(image_applied<Effect>(pixel, uint2(output.get_width(), output.get_height()), source, image, mask, frame, record, colors, limit, 0), pixel);
 }

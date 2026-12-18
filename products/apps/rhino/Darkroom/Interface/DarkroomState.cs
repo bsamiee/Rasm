@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
@@ -33,7 +34,9 @@ namespace Darkroom.Interface;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record LookDraft(string Name, LookPlace Place) {
+internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectChain Stack) {
+    public static LookDraft Of(string name, LookPlace place, EffectChain stack) => new(Guid.CreateVersion7(), name, place, stack);
+
     public static LookDraft Suggested(DarkroomState room) {
         CultureInfo culture = LocalText.Culture;
         (double Weight, string Change) Difference(Effect effect, Effect previous)
@@ -46,17 +49,18 @@ internal sealed record LookDraft(string Name, LookPlace Place) {
             };
 
         return room.BaseLook.Match(
-            Some: look => new LookDraft(toSeq(room.Stack.Effects.Choose(effect => look.Effects.Find(effect.Id).Filter(previous => previous != effect)
+            Some: look => Of(toSeq(room.Stack.Effects.Choose(effect => look.Effects.Find(effect.Id).Filter(previous => previous != effect)
                     .Map(previous => Difference(effect, previous)))
                 .OrderByDescending(static item => item.Weight)).Head
                 .Map(item => DarkroomWords.Write(culture, "Look.Changed", ("look", look.DisplayName(culture)), ("change", item.Change)))
                 .IfNone(() => look.DisplayName(culture)),
-                look.Place.Writable ? look.Place : LookPlace.Document),
-            None: () => new LookDraft(DarkroomWords.Write(culture, "Look.New"), LookPlace.Document));
+                look.Place.Writable ? look.Place : LookPlace.Document, room.Stack),
+            None: () => Of(DarkroomWords.Write(culture, "Look.New"), LookPlace.Document, room.Stack));
     }
 }
 
 internal sealed record DarkroomView {
+    internal Option<Guid> SceneLight { get; init; }
     public Seq<Guid> Open { get; init; }
     public bool ViewsStrip { get; init; }
     public bool ShowViewport { get; init; }
@@ -110,6 +114,8 @@ internal sealed record DarkroomState(
     private static readonly ConditionalWeakTable<RhinoDoc, StateSource<DarkroomView>> s_views = [];
     private static readonly Unicolour s_outline = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private static readonly Unicolour s_missing = new(ColourSpace.Rgb, 1d, 0.22d, 0.12d);
+
+    internal Seq<LightState> SceneLights { get; init; }
 
     // --- [READINGS]
 
@@ -269,8 +275,9 @@ internal sealed record DarkroomState(
             { Naming.IsSome: true } => Some(writeView(static view => view with { Naming = None })),
             { CameraPlayback.IsSome: true } => Some(CameraRows.Stop(Document)),
             { CameraFrame.IsSome: true } => Some(writeView(static view => view with { CameraFrame = None })),
-            { OutputProof.IsSome: true } when session.Tool == DarkroomInterface.Files => Some(FileRows.Close(writeView)),
+            { OutputProof.IsSome: true } when session.Tool == DarkroomInterface.Files => Some(FileRows.CancelInspection(Document) >> FileRows.Back(writeView)),
             { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = None })),
+            { SceneLight.IsSome: true } when session.Tool == DarkroomInterface.Render => Some(SceneLighting.Focus(Document, None)),
             { Preview: var proof } when proof.Exists(static current => current is PicturePreview.Layer) => Some(writeView(static view => view with { Preview = None })),
             _ when View.Held<PictureTool.Layers>().Exists(static tool => tool.Channel.IsSome) => Some(writeView(static view => view with {
                 Tool = view.Held<PictureTool.Layers>().Map<PictureTool>(static tool => tool with { Channel = None }),
@@ -318,18 +325,29 @@ internal sealed record DarkroomState(
     public static StateSource<DarkroomState> Of(RhinoDoc doc) {
         StateSource<DarkroomView> view = ViewOf(doc);
         StateSource<LookLibrary> looks = LookLibrary.Of(doc);
+        StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
         StateSource<DarkroomState> state = StateSource.Join(
             StateSource.Join(StateSource.Join(
-                DarkroomSnapshot.Of(doc), looks, RenderQueue.Of(doc), DeliveryReading.Of(doc), view,
-                static (grade, library, queue, delivery, shown) => (Grade: grade, Looks: library, Queue: queue, Delivery: delivery, View: shown),
-                static parts => parts),
+                    DarkroomSnapshot.Of(doc), looks, RenderQueue.Of(doc), view,
+                    static (grade, library, queue, shown) => (Grade: grade, Looks: library, Queue: queue, View: shown), static parts => parts),
                 QueueRun.Reading.State(doc), static (parts, run) => (Parts: parts, Run: run), static held => held.Parts),
             PictureReading.Of(doc, view),
             (held, picture) => new DarkroomState(doc, held.Parts.Grade.Stack, held.Parts.Grade.ActiveLook, held.Parts.Looks,
-                held.Parts.Queue, held.Run, held.Parts.Delivery, picture, held.Parts.View),
-            static room => (Parts: (new DarkroomSnapshot(room.Stack, room.ActiveLook), room.Looks, room.Queue, room.Delivery, room.View), room.Run));
+                held.Parts.Queue, held.Run, DeliveryReading.Idle, picture, held.Parts.View),
+            static room => (Parts: (new DarkroomSnapshot(room.Stack, room.ActiveLook), room.Looks, room.Queue, room.View), room.Run));
+        state = StateSource.Join(state, new StateReading<DeliveryReading>(delivery.Read.Map(static states => states.Head.IfNone(DeliveryReading.Idle)), delivery.Changed),
+            static (room, current) => room with { Delivery = current }, static room => room);
         PictureCache cache = PictureCache.Of(doc);
-        return state with { Read = state.Read.Bind(rooms => rooms.MapM(room => cache.Standing(room).Bind(DeliveryReading.WithPlan))) };
+        return state with { Read = state.Read.Bind(rooms => rooms.MapM(cache.Standing)) };
+    }
+
+    internal static StateSource<DarkroomState> Mounted(RhinoDoc doc) {
+        StateSource<DarkroomState> state = StateSource.Join(Of(doc), SceneLighting.Reading(doc),
+            static (room, lights) => room with { SceneLights = lights }, static room => room);
+        return state with {
+            Read = state.Read.Bind(rooms => rooms.MapM(DeliveryReading.Displayed)),
+            Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),
+        };
     }
 }
 

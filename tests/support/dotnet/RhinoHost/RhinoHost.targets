@@ -102,7 +102,6 @@
         <Compile Include="$(MSBuildThisFileDirectory)RhinoBenchHost.cs" Link="Host/RhinoBenchHost.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)DisplayBenchHarness.cs" Link="Host/DisplayBenchHarness.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)DeterministicFixtures.cs" Link="Host/DeterministicFixtures.cs" />
-        <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2BenchPlugIn.cs" Link="Host/Grasshopper2BenchPlugIn.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Mac" Condition="'$(TargetPlatformIdentifier)' == ''">
@@ -172,55 +171,62 @@
             <Using Namespace="System.Xml" />
             <Using Namespace="System.Xml.Linq" />
             <Code Type="Fragment" Language="cs"><![CDATA[
+                XElement Normalize(XElement element) => !element.HasElements && (string)element.Attribute("type") is "null" or "array" or "object"
+                    ? new XElement(element.Name, element.Attributes())
+                    : new XElement(element.Name, element.Attributes(), element.Nodes().Select(node => node is XElement child ? Normalize(child) : node));
+
                 XElement ReadObject(string path)
                 {
                     using var file = File.OpenRead(path);
                     using var reader = JsonReaderWriterFactory.CreateJsonReader(file, XmlDictionaryReaderQuotas.Max);
-                    XElement root;
                     try
                     {
-                        root = XElement.Load(reader, LoadOptions.PreserveWhitespace);
+                        return Normalize(XElement.Load(reader, LoadOptions.PreserveWhitespace));
                     }
                     catch (XmlException error)
                     {
                         throw new InvalidDataException($"Invalid runtime configuration '{path}'. {error.Message}", error);
                     }
-                    foreach (var empty in root.Descendants().Where(element => !element.HasElements && (string)element.Attribute("type") is "null" or "array" or "object"))
-                        empty.RemoveNodes();
-                    return root;
                 }
 
                 string PropertyName(XElement property) => (string)property.Attribute("item") ?? property.Name.LocalName;
-                var rhino = ReadObject(RhinoConfiguration).Element("runtimeOptions")?.Element("configProperties");
-                if (rhino?.HasElements == true)
+
+                XElement WithChild(XElement parent, XElement previous, XElement child) => new XElement(parent.Name, parent.Attributes(),
+                    parent.Nodes().Select(node => ReferenceEquals(node, previous) ? child : node), previous == null ? child : null);
+
+                XElement Updated(XElement rhino)
                 {
                     var config = ReadObject(ProjectConfiguration);
-                    var runtime = config.Element("runtimeOptions");
+                    var runtime = config.Element("runtimeOptions")
+                        ?? throw new InvalidDataException($"Runtime configuration '{ProjectConfiguration}' has no runtimeOptions.");
                     var properties = runtime.Element("configProperties");
                     var installed = rhino.Elements().ToLookup(PropertyName, StringComparer.Ordinal);
                     var merged = new XElement(rhino.Name, rhino.Attributes(),
                         (properties?.Elements() ?? Enumerable.Empty<XElement>()).Where(property => !installed.Contains(PropertyName(property))),
                         installed.Select(options => options.Last()));
-                    if (!XNode.DeepEquals(properties, merged))
-                    {
-                        if (properties == null)
-                            runtime.Add(merged);
-                        else
-                            properties.ReplaceWith(merged);
+                    return XNode.DeepEquals(properties, merged) ? null : WithChild(config, runtime, WithChild(runtime, properties, merged));
+                }
 
-                        var temporary = ProjectConfiguration + "." + Guid.NewGuid().ToString("N");
-                        try
-                        {
-                            using (var writer = JsonReaderWriterFactory.CreateJsonWriter(File.Create(temporary), Encoding.UTF8, true, true))
-                                config.WriteTo(writer);
-                            File.Replace(temporary, ProjectConfiguration, null);
-                        }
-                        finally
-                        {
-                            File.Delete(temporary);
-                        }
+                void Publish(XElement config)
+                {
+                    var temporary = ProjectConfiguration + "." + Guid.NewGuid().ToString("N");
+                    try
+                    {
+                        using (var writer = JsonReaderWriterFactory.CreateJsonWriter(File.Create(temporary), Encoding.UTF8, true, true))
+                            config.WriteTo(writer);
+                        File.Replace(temporary, ProjectConfiguration, null);
+                    }
+                    finally
+                    {
+                        File.Delete(temporary);
                     }
                 }
+
+                var rhino = ReadObject(RhinoConfiguration).Element("runtimeOptions")?.Element("configProperties");
+                Action apply = (rhino?.HasElements == true ? Updated(rhino) : null) is XElement config
+                    ? () => Publish(config)
+                    : () => { };
+                apply();
             ]]></Code>
         </Task>
     </UsingTask>
@@ -230,15 +236,26 @@
         <ApplyRhinoRuntimeOptions RhinoConfiguration="$(_RhinoRuntimeConfiguration)" ProjectConfiguration="$(ProjectRuntimeConfigFilePath)" />
     </Target>
 
-    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(_IsHostTargetFramework)' == 'true'">
+    <Target Name="ResolveRhinoAddressSanitizerRuntime" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
+        <ItemGroup>
+            <_RhinoAddressSanitizerSidecar Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->HasMetadata('AddressSanitizerRuntimeSidecar')->'%(FullPath)%(AddressSanitizerRuntimeSidecar)')" />
+        </ItemGroup>
+        <Error Condition="'@(_RhinoAddressSanitizerSidecar->Count())' != '1' or !Exists('@(_RhinoAddressSanitizerSidecar)')" Text="Build the xcode-asan Rhino background library before running $(MSBuildProjectName); its compiler must publish the AddressSanitizer runtime at '@(_RhinoAddressSanitizerSidecar)'." />
+        <ReadLinesFromFile File="@(_RhinoAddressSanitizerSidecar)">
+            <Output TaskParameter="Lines" ItemName="_RhinoAddressSanitizerRuntime" />
+        </ReadLinesFromFile>
+        <PropertyGroup>
+            <_RhinoAddressSanitizerPath>@(_RhinoAddressSanitizerRuntime)</_RhinoAddressSanitizerPath>
+        </PropertyGroup>
+        <Error Condition="'@(_RhinoAddressSanitizerRuntime->Count())' != '1' or !$([System.IO.Path]::IsPathFullyQualified('$(_RhinoAddressSanitizerPath)')) or !Exists('$(_RhinoAddressSanitizerPath)')" Text="The AddressSanitizer runtime selected by '@(_RhinoAddressSanitizerSidecar)' is unavailable: '$(_RhinoAddressSanitizerPath)'." />
+    </Target>
+
+    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles;ResolveRhinoAddressSanitizerRuntime" Condition="'$(_IsHostTargetFramework)' == 'true'">
         <Error Condition="'$(_RhinoApplicationPath)' == ''" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor). Install Rhino or set RhinoApplication to its path." />
         <Error Condition="!Exists('$(_RhinoApplicationPath)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(_RhinoApplicationPath)'" />
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
             <RunCommand>$(_RhinoResources)dotnet/$(PlatformTarget)/dotnet</RunCommand>
         </PropertyGroup>
-        <Exec Command="xcrun clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib" ConsoleToMSBuild="true" StandardOutputImportance="low" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
-            <Output TaskParameter="ConsoleOutput" ItemName="_CheckerLibrary" />
-        </Exec>
         <Exec Command="xcode-select --print-path" ConsoleToMSBuild="true" StandardOutputImportance="low" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
             <Output TaskParameter="ConsoleOutput" PropertyName="_XcodeDeveloperDirectory" />
         </Exec>
@@ -246,7 +263,7 @@
             <_CheckerLibrary Include="$(_XcodeDeveloperDirectory)/usr/lib/libMainThreadChecker.dylib" />
         </ItemGroup>
         <ItemGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
-            <_InsertedLibrary Include="@(_CheckerLibrary);@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)'->Distinct())" />
+            <_InsertedLibrary Include="@(_RhinoAddressSanitizerRuntime);@(_CheckerLibrary);@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)'->Distinct())" />
             <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" Condition="'@(_InsertedLibrary)' != ''" />
             <RuntimeEnvironmentVariable Include="DYLD_FALLBACK_LIBRARY_PATH;DYLD_FALLBACK_FRAMEWORK_PATH" Value="$(_RhinoFrameworks)" />
         </ItemGroup>

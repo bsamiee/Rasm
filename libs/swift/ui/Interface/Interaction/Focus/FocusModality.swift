@@ -216,7 +216,7 @@ private struct WindowFocusScopeModifier: ViewModifier {
         case nil:
             content.environment(\.windowFocusModality, tracker?.modality ?? .pointer).environment(\.windowInputTracker, tracker).background {
                 Color.clear.observeWindow(onChange: { window in tracker = window.map(FocusModalityTracker.for) }).allowsHitTesting(false).accessibilityHidden(true)
-            }
+            }.onDisappear { tracker = nil }
         }
     }
 }
@@ -230,7 +230,7 @@ private struct FocusVisibleRingModifier<Outline: Shape>: ViewModifier {
     @Environment(\.windowInputTracker) private var tracker
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.effectiveColorSchemeContrast) private var colorSchemeContrast
     @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {

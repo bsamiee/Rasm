@@ -442,6 +442,37 @@ public closed record Arrangement {
         public Option<Metric> CaptionMin { get; init; }
         public UnitPoint CaptionAlignment { get; init; } = UnitPoint.Bottom;
         public Option<(Metric BelowWidth, Metric BelowHeight, Frames Compact)> Compact { get; init; }
+        public FootprintPolicy Footprint { get; init; } = new FootprintPolicy.Exact();
+
+        public SKSize Envelope(SolvedTheme theme, SKSize available, int count, float overshoot = 1f) {
+            Frames effective = Compact.Filter(rule =>
+                    (available.Width > 0f && available.Width < theme.Points(rule.BelowWidth))
+                    || (available.Height > 0f && available.Height < theme.Points(rule.BelowHeight)))
+                .Map(static rule => rule.Compact)
+                .IfNone(this);
+
+            int items = int.Max(1, count);
+            float gap = effective.Spacing.Map(theme.Points).IfNone(() => theme.Points(Gap.Row));
+            float totalGaps = gap * int.Max(0, items - 1);
+            float usableWidth = float.Max(0f, available.Width - totalGaps);
+            float height = effective.Height.Based(available.Height, available.Height, theme);
+            float equalWidth = usableWidth > 0f ? usableWidth / items : 0f;
+            float restWidth = effective.Rest.Based(equalWidth, usableWidth, theme);
+            float chosenWidth = effective.Chosen.Map(theme.Points).IfNone(restWidth);
+            float hoveredWidth = effective.Hovered.Map(theme.Points).IfNone(chosenWidth);
+            float magnifiedWidth = effective.Magnified.Map(theme.Points).IfNone(hoveredWidth);
+            float neighbourMax = effective.Neighbours.Map(theme.Points).Max(0f);
+
+            float maxEndpoint = float.Max(float.Max(restWidth, chosenWidth), float.Max(float.Max(hoveredWidth, magnifiedWidth), neighbourMax));
+            float factor = float.IsFinite(overshoot) && overshoot > 1f ? overshoot : 1f;
+            float settledWidth = maxEndpoint * factor;
+            if (effective.PreserveWidths && usableWidth > 0f)
+                settledWidth = float.Min(settledWidth, usableWidth);
+            else if (available.Width > 0f)
+                settledWidth = float.Min(settledWidth, available.Width);
+
+            return new SKSize(float.Max(0f, settledWidth), float.Max(0f, height));
+        }
     }
 
     public sealed record Sheets(SKMatrix Tilt, Metric Width, Factor Aspect, Limits Pitch) : Arrangement {
@@ -462,6 +493,26 @@ public closed record Arrangement {
         public Option<Func<int, Metric>> RowHeight { get; init; }
         public Option<Metric> Spacing { get; init; }
         public Option<(Metric Height, Factor Aspect, Metric Caption)> Fit { get; init; }
+        public FootprintPolicy Footprint { get; init; } = new FootprintPolicy.Exact();
+
+        public SKSize Envelope(SolvedTheme theme, SKSize available, int count, bool hero = false) {
+            float gap = Spacing.Map(theme.Points).IfNone(() => theme.Points(Gap.Cell));
+            float width = float.Max(0f, available.Width);
+            float tileTarget = Fit.Map(rule => theme.Points(rule.Height) * (float)rule.Aspect)
+                .IfNone(() => Tile.Based(width, width, theme));
+            int columns = hero || tileTarget <= 0f || width <= 0f
+                ? 1
+                : int.Clamp((int)MathF.Floor((width + gap) / (tileTarget + gap)), 1, int.Max(1, count));
+            float cellWidth = hero
+                ? width
+                : float.Max(0f, (width - gap * int.Max(0, columns - 1)) / columns);
+            float cellHeight = RowHeight.Map(fn => theme.Points(fn(columns)))
+                .IfNone(() => Fit.Map(rule => hero && (float)rule.Aspect > 0f
+                        ? cellWidth / (float)rule.Aspect
+                        : theme.Points(rule.Height))
+                    .IfNone(() => float.Max(0f, available.Height)));
+            return new SKSize(cellWidth, cellHeight);
+        }
     }
 
     public sealed record Tabs : Arrangement;
@@ -549,7 +600,10 @@ public sealed record Item<T>(string Name) where T : notnull {
 public closed record ItemPicture {
     public sealed record Still(ImageSource Source) : ItemPicture;
 
-    public sealed record Drawn(View View) : ItemPicture;
+    public sealed record Drawn(View View) : ItemPicture {
+        public Option<SKSize> Footprint { get; init; }
+        public FootprintPolicy FootprintPolicy { get; init; } = new FootprintPolicy.Exact();
+    }
 
     public sealed record Live(object Identity, Func<SKSizeI, IO<ImageSource>> Render) : ItemPicture {
         public static Live Of(object identity, Func<SKSizeI, IO<SKImage>> render) => new(identity, size => render(size).Map(static image => (ImageSource)new ImageSource.Still(image)));

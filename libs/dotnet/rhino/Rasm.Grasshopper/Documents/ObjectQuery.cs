@@ -17,8 +17,6 @@ using SuperLinq;
 
 namespace Rasm.Grasshopper.Documents;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record ObjectQuery {
     public sealed record Everything : ObjectQuery;
 
@@ -45,8 +43,6 @@ public closed record ObjectQuery {
     public sealed record Both(ObjectQuery A, ObjectQuery B) : ObjectQuery;
 
     public sealed record Except(ObjectQuery A, ObjectQuery B) : ObjectQuery;
-
-    // --- [READS]
 
     public Seq<IDocumentObject> Find(Document document)
         => this switch {
@@ -81,13 +77,12 @@ public closed record ObjectQuery {
         return member => MatchesName(member.Nomen.Name) || MatchesName(member.UserName) || MatchesName(member.DisplayName) || MatchesName(member.GetType().Name);
     }
 
-    // --- [SELECTION]
-
-    public IO<int> Select(Document document, SelectionMode mode) => IO.lift(() => Select(document, mode, Find(document))).OnMainThread;
+    public IO<int> Select(Document document, SelectionMode mode)
+        => IO.lift(() => Conversions.Known(mode).Map(known => Select(document, known, Find(document)))).OnMainThread;
 
     private static int Select(Document document, SelectionMode mode, Seq<IDocumentObject> found) {
         HashSet<Guid> reached = mode is SelectionMode.Promote ? toHashSet(found.Map(static member => member.InstanceId)) : [];
-        (IDocumentObject Object, ObjectSelection Selection)[] changes = [..
+        Seq<(IDocumentObject Object, ObjectSelection Selection)> changes = toSeq(
             from member in mode is SelectionMode.Promote ? document.Objects.PrimaryAndSecondary : found.AsEnumerable()
             let selected = member.Selected
             let wanted = mode switch {
@@ -97,12 +92,9 @@ public closed record ObjectQuery {
                 SelectionMode.Inverse => !selected,
             }
             where selected != wanted
-            select (member, wanted ? ObjectSelection.Selected : ObjectSelection.Unselected)];
-        Array.ForEach(changes, static change => change.Object.Selection = change.Selection);
-        return changes.Length;
+            select (member, wanted ? ObjectSelection.Selected : ObjectSelection.Unselected)).Strict();
+        return changes.Iter(static change => change.Object.Selection = change.Selection).Return(changes.Count);
     }
-
-    // --- [COMMANDS]
 
     public static Seq<CanvasCommand> Commands {
         get {
@@ -160,9 +152,6 @@ public closed record ObjectQuery {
 
 [SmartEnum]
 public sealed partial class Relationship {
-
-    // --- [ITEMS]
-
     public static readonly Relationship Inputs = new("Sources", static (_, graph, ids) =>
         toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateInputs).Select(static node => node.Id)));
     public static readonly Relationship Outputs = new("Recipients", static (_, graph, ids) =>
@@ -191,8 +180,6 @@ public sealed partial class Relationship {
     [UseDelegateFromConstructor]
     public partial Seq<Guid> Next(Document document, Lazy<Connectivity> graph, Seq<Guid> ids);
 
-    // --- [TRAVERSALS]
-
     public Seq<IDocumentObject> Reach(Document document, Seq<Guid> roots, int depth, Func<IDocumentObject, bool> through) {
         Lazy<Connectivity> graph = new(() => document.Objects.Connectivity);
         return Reachability.From(
@@ -209,8 +196,6 @@ public sealed partial class Relationship {
         return toSeq(document.Objects.Forwards).Filter(member => known(member.GetType()).Exists(shared.Contains)).Map(static member => member.InstanceId).Strict();
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Reachability {
     public static Seq<T> From<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, int depth = int.MaxValue) where T : notnull

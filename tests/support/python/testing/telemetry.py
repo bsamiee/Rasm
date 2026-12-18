@@ -2,10 +2,13 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
+from functools import partial
 import logging
 import os
+from types import ModuleType
 from unittest.mock import patch
 
+from expression.collections import seq
 from opentelemetry import context
 from opentelemetry.context.context import Context
 from opentelemetry.test import globals_test
@@ -22,15 +25,19 @@ QUIET_OTEL_ENV = {"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none
 
 def isolate_providers(restore: ExitStack, /) -> None:
     """Preserves the provider, registration gate, and proxy replaced by each OpenTelemetry reset helper."""
-    for api, kind, reset in (
-        (globals_test.trace_api, "TRACER", globals_test.reset_trace_globals),
-        (globals_test.metrics_api, "METER", globals_test.reset_metrics_globals),
-        (globals_test.logging_api, "LOGGER", globals_test.reset_logging_globals),
-    ):
+
+    def preserve(row: tuple[ModuleType, str, Callable[[], None]], /) -> None:
+        api, kind, reset = row
         state = vars(api)
         names = (f"_{kind}_PROVIDER", f"_{kind}_PROVIDER_SET_ONCE", f"_PROXY_{kind}_PROVIDER")
         restore.callback(state.update, {name: state[name] for name in names})
         reset()
+
+    seq.iter(preserve)((
+        (globals_test.trace_api, "TRACER", globals_test.reset_trace_globals),
+        (globals_test.metrics_api, "METER", globals_test.reset_metrics_globals),
+        (globals_test.logging_api, "LOGGER", globals_test.reset_logging_globals),
+    ))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -50,10 +57,7 @@ def isolated_telemetry() -> Iterator[Callable[[], list[logging.Handler]]]:
         ExitStack() as restore,
     ):
         restore.callback(root.setLevel, root.level)
-        if structlog.is_configured():
-            restore.callback(structlog.configure, **structlog.get_config())
-        else:
-            restore.callback(structlog.reset_defaults)
+        restore.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
         restore.callback(bind_contextvars, **get_contextvars())
         restore.callback(clear_contextvars)
         restore.callback(context.detach, context.attach(Context()))
@@ -71,8 +75,7 @@ def quiet_telemetry(isolated_telemetry: Callable[[], list[logging.Handler]]) -> 
         The reader `isolated_telemetry` yields.
     """
     with pytest.MonkeyPatch.context() as environment:
-        for name, value in QUIET_OTEL_ENV.items():
-            environment.setenv(name, value)
+        seq.iter(lambda item: environment.setenv(*item))(QUIET_OTEL_ENV.items())
         yield isolated_telemetry
 
 

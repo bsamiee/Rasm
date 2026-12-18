@@ -92,11 +92,8 @@ auto expected_shared_x(std::span<const double> values, std::span<const Shared_sl
 }
 
 auto expected_chained_x(std::span<const double> values, std::span<const std::uint32_t> components) -> Extent_x {
-    const auto coords = std::ranges::fold_left(std::views::indices(components.size()) | std::views::drop(1), std::vector{1.0}, [&](std::vector<double> held, std::size_t part) {
-        const double placed = (held[parent_of(static_cast<std::uint32_t>(part))] + values[components[part]]) * 0.5;
-        held.push_back(placed);
-        return held;
-    });
+    const auto position = [&](this const auto& placed, std::uint32_t part) -> double { return part == 0U ? 1.0 : (placed(parent_of(part)) + values[components[part]]) * 0.5; };
+    const auto coords = std::views::indices(std::max(1U, static_cast<std::uint32_t>(components.size()))) | std::views::transform(position);
     const auto [low, high] = std::ranges::minmax(coords);
     return {.min = low, .max = high};
 }

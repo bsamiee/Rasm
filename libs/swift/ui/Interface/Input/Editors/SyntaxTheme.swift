@@ -1,5 +1,7 @@
 internal import Color
+private import Containers
 public import SwiftUI
+private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +35,7 @@ public enum SyntaxHighlight: String, CaseIterable, Codable, CodingKeyRepresentab
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct ResolvedSyntaxTheme: Equatable {
+struct ResolvedSyntaxTheme: Equatable, Sendable {
     let canvas: PerceptualColor
     let gutterBackground: PerceptualColor
     let gutterDivider: PerceptualColor
@@ -46,6 +48,16 @@ struct ResolvedSyntaxTheme: Equatable {
 }
 
 public struct SyntaxTheme: Hashable, Sendable {
+    private struct CacheKey: Hashable, Sendable {
+        let paletteRevision: UInt64
+        let colorScheme: ColorScheme
+        let contrast: ColorSchemeContrast
+        let roleOverrides: [SyntaxRole: AdaptiveColor]
+        let highlightOverrides: [SyntaxHighlight: AdaptiveColor]
+    }
+
+    private static let cache = Mutex(BoundedCache<CacheKey, ResolvedSyntaxTheme>(capacity: 32))
+
     public var roleOverrides: [SyntaxRole: AdaptiveColor]
     public var highlightOverrides: [SyntaxHighlight: AdaptiveColor]
 
@@ -55,6 +67,19 @@ public struct SyntaxTheme: Hashable, Sendable {
     }
 
     func resolved(palette: Palette, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> ResolvedSyntaxTheme {
+        let key = CacheKey(paletteRevision: palette.revision, colorScheme: colorScheme, contrast: contrast, roleOverrides: roleOverrides, highlightOverrides: highlightOverrides)
+        return Self.cache.withLock { store in
+            switch store.touch(key) {
+            case let hit?: return hit
+            case nil:
+                let computed = computeResolved(palette: palette, colorScheme: colorScheme, contrast: contrast)
+                store[key] = computed
+                return computed
+            }
+        }
+    }
+
+    private func computeResolved(palette: Palette, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> ResolvedSyntaxTheme {
         let base = palette.resolved(for: colorScheme, contrast: contrast)
         let canvas = base[.canvas]
         let (lightness, chroma) = colorScheme == .dark ? (0.78, 0.16) : (0.44, 0.17)

@@ -3,17 +3,14 @@
 #include "graphics/effects/finishing.h"
 #include "graphics/effects/lighting.h"
 #include "graphics/effects/viewport_operations.h"
+#include "graphics/shading/flow.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
 
 namespace reprojection {
 
 constexpr metal::sampler image_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr metal::sampler image_nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Depth>
 struct Depth_field {
@@ -66,8 +63,6 @@ struct Relight_frame {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 template <typename Depth, typename Camera, typename Normal, typename Albedo, typename Light>
 static inline auto relight(
     const float4 original, const Depth_field<Depth> depth, const Camera camera, const shader_relight record, const uint2 id, const Normal normal_at, const Albedo albedo_at, const Light light_at)
@@ -115,38 +110,19 @@ static inline auto relight(
 
 template <typename Depth, typename Motion, typename Project>
 static inline auto camera_velocity(const Depth_field<Depth> depth, const Motion record, const uint2 id, const Project projected) -> float4 {
-    const uint2 size = depth.extent();
-    const float2 at = viewport::sample_position(id);
-    const float center = depth(at);
-    const auto motion = [&] {
-        const float2 previous = projected(size, at, center);
-        const float2 offset = record.shutter * (previous - at);
-        return present(previous) ? float4(offset * metal::min(1.0F, record.reach / metal::max(metal::length(offset), FLT_MIN)), 1.0F, 0.0F) : float4(0.0F);
-    };
-    return depth.covers(center) ? motion() : float4(0.0F);
+    return shading::flow_camera_velocity(depth, record, id, projected);
 }
 
-static inline auto tile_position(const uint2 id, const uint at, const uint side) -> uint2 { return id * side + uint2(at % side, at / side); }
+static inline auto tile_position(const uint2 id, const uint at, const uint side) -> uint2 { return shading::flow_tile_position(id, at, side); }
 
 template <typename Motion>
 static inline auto camera_maximum(const metal::texture2d<float, metal::access::read> velocity, const Motion record, const uint2 id, const uint lane, const uint lanes) -> float4 {
-    const uint2 extent = texture_extent(velocity);
-    const uint count = record.tile * record.tile;
-    const auto texel = [&](const uint step) { return tile_position(id, step, record.tile); };
-    const auto fastest = [&](const auto& self, const float4 held, const uint step) -> float4 {
-        const auto faster = [&] {
-            const uint2 at = texel(step);
-            const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
-            return metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
-        };
-        return step < count ? self(self, faster(), step + lanes) : held;
-    };
-    return fastest(fastest, float4(0.0F), lane);
+    return shading::flow_camera_maximum(velocity, record, id, lane, lanes);
 }
 
 template <typename Depth>
 static inline auto camera_peak(const Depth_field<Depth> depth, const uint2 id, const uint side, const float4 chosen) -> float4 {
-    return float4(chosen.xy, depth(viewport::sample_position(tile_position(id, uint(chosen.w), side))), chosen.z);
+    return shading::flow_camera_peak(depth, id, side, chosen);
 }
 
 template <typename Depth, typename Motion>
@@ -156,42 +132,7 @@ static inline auto camera_blur(const metal::texture2d<float> source,
     const Depth_field<Depth> depth,
     const Motion record,
     const uint2 id) -> float4 {
-    const float3 center = velocity.read(id).xyz;
-    const float2 at = viewport::sample_position(id);
-    const float4 original = source.sample(image_nearest, at);
-    const auto blurred = [&] {
-        const float center_depth = depth(at);
-        const int2 tile = int2(id / record.tile);
-        const auto strongest_of = [&](const auto& self, const float2 held, const uint step) -> float2 {
-            const float4 candidate = clamped(maximum, tile + int2(int(step % 3U) - 1, int(step / 3U) - 1));
-            const bool visible = candidate.w > 0.0F && (candidate.z - center_depth) * record.depth.direction <= record.depth.discontinuity;
-            const float2 selected = visible && metal::length_squared(candidate.xy) > metal::length_squared(held) ? candidate.xy : held;
-            return step < 8U ? self(self, selected, step + 1U) : selected;
-        };
-        const float2 strongest = strongest_of(strongest_of, center.xy, 0U);
-        const float divergence = metal::saturate(metal::length(strongest - center.xy) / metal::max(metal::length(strongest), FLT_MIN));
-        const float2 streak = metal::mix(strongest, center.xy, divergence * metal::smoothstep(0.25F, 1.5F, metal::length(center.xy)));
-        const uint count = metal::min(record.taps, 1U + uint(metal::ceil(metal::length(streak))));
-        const float jitter = ign_dither(float2(id));
-        const uint2 extent = depth.extent();
-        const auto tap = [&](const float2 p, const float t) {
-            const float3 sampled = clamped(velocity, int2(metal::floor(p))).xyz;
-            const float separation = (depth(p) - center_depth) * record.depth.direction;
-            const float occlusion = 1.0F - metal::smoothstep(0.25F * record.depth.discontinuity, record.depth.discontinuity, metal::max(separation, 0.0F));
-            const float supported = 1.0F - metal::smoothstep(0.5F, 1.5F, metal::length(p - at) - metal::length(sampled.xy) * 0.5F);
-            const float coverage = separation < 0.0F ? supported : metal::max(supported, 1.0F - divergence);
-            return sampled.z * occlusion * coverage * (1.0F - metal::abs(2.0F * t - 1.0F) * 0.5F);
-        };
-        const auto accumulated = [&](const auto& self, const float4 color, const float total, const uint step) -> float4 {
-            const float t = (float(step) + jitter) / float(count);
-            const float2 p = at + (t - 0.5F) * streak;
-            const float weight = viewport::inside(p, extent) ? tap(p, t) : 0.0F;
-            const float4 gathered = weight > 0.0F ? color + source.sample(image_linear, p) * weight : color;
-            return step + 1U < count ? self(self, gathered, total + weight, step + 1U) : gathered / (total + weight);
-        };
-        return accumulated(accumulated, original, 1.0F, 0U);
-    };
-    return center.z > 0.0F && record.taps > 1U ? blurred() : original;
+    return shading::flow_camera_blur(source, velocity, maximum, depth, record, id);
 }
 
 }

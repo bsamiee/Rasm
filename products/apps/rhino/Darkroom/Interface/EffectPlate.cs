@@ -1,54 +1,56 @@
 using Rasm.Imaging.Effects;
 using Rasm.UI;
+using Rasm.UI.Accessibility;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using Rasm.UI.Parts;
 using Rasm.UI.Styling;
 using SkiaSharp;
 
 namespace Darkroom.Interface;
 
-internal sealed record EffectPlate(View Caption, View Picture, Factor Aspect, bool Enabled, bool Near) : View.Component {
+internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor Aspect, bool Enabled, bool Near, bool Selected = false) : View.Component {
     private static readonly SKMatrix s_tilt = new(0.745f, -0.4f, 0f, 0.152f, 0.335f, 0f, 0.018f, -0.052f, 1f);
-    private static readonly StyleRole s_edge = new();
+    private static readonly StyleRole s_edge = new(StyleRole.Card);
+    private static readonly StyleSheet s_plate = new([(s_edge, ViewStyle.Unpainted with {
+        Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.36f)))),
+        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
+        States = [
+            (StyleState.Hovered, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) }),
+            (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(PaletteHue.Mark))),
+                Lengths = [(StyleLength.Stroke, new Metric.Stems(2f))] }),
+        ],
+    })]);
 
-    public override View Drawn(Context context) {
-        float caption = context.Theme.Points(new Metric.Controls(3f));
-        float minimum = context.Theme.Points(new Metric.Controls(3.25f));
-        float maximum = context.Theme.Points(new Metric.Controls(7f));
-        float gap = context.Theme.Points(Gap.Inset);
-        float available = context.Width - gap - caption;
-        float beside = float.Clamp(available, minimum, maximum);
-        return (available >= minimum
-            ?
-            new View.Flex(PhysicalAxis.Horizontal, Caption with {
-                BoxSizing = new BoxSizing(Sizing.Fill with { Limits = new(new Metric.Points(caption), None) }, Sizing.Content),
-            }, Sized(beside)) { Gap = Gap.Inset, Align = UnitPoint.Center }
-            : new View.Flex(PhysicalAxis.Vertical, Caption.Stretched(PhysicalAxis.Horizontal),
-                new View.Flex(PhysicalAxis.Horizontal, Sized(float.Min(context.Width, maximum))) { Align = UnitPoint.Trailing }) { Gap = Gap.Inner })
-            .Stretched(PhysicalAxis.Horizontal);
-    }
+    internal Option<(IO<Unit> Run, string Name)> Inspection { get; init; }
 
-    private View.Layers Sized(float width) {
-        ColorValue edge = Near && Enabled ? new ColorValue.Hue(PaletteHue.Mark)
-            : DarkroomInterface.Inked(Fraction.Create(Enabled ? 0.23f : 0.10f));
-        View card = new View.Layers(Picture.Grown() with {
-            Style = Picture.Style with { Opacity = Enabled ? Fraction.MaxValue : Fraction.Create(Near ? 0.48f : 0.22f) },
-        }) {
-            Style = new(s_edge) {
-                Rules = new([
-                (s_edge, ViewStyle.Unpainted with {
-                    Strokes = Seq(new Stroke(edge)),
-                    Lengths = [(StyleLength.Stroke, new Metric.Points(Near ? 1.5f : 1f)), (StyleLength.Radius, new Metric.Points(0f))],
-                }),
-            ])
-            },
-        };
+    public override View Drawn(Context context)
+        => Picture.Map(picture => {
+            float gap = context.Theme.Points(Gap.Inset);
+            float cap = context.Theme.Points(new Metric.Controls(7f));
+            float alongside = context.Width * 0.47f - gap;
+            View caption = Caption.Stretched(PhysicalAxis.Horizontal);
+            return alongside >= context.Theme.Points(new Metric.Controls(2.75f))
+                ? new View.Flex(PhysicalAxis.Horizontal, caption, Sized(picture, float.Min(alongside, cap))) { Gap = Gap.Inset, Align = UnitPoint.Center }
+                : new View.Flex(PhysicalAxis.Vertical, caption, Sized(picture, float.Min(context.Width, cap))) { Gap = Gap.Inner };
+        }).Map<View>(static row => row.Stretched(PhysicalAxis.Horizontal)).IfNone(() => Caption.Stretched(PhysicalAxis.Horizontal));
+
+    private View Sized(View picture, float width) {
+        View card = new View.Layers(picture.Grown() with { Style = picture.Style with {
+            Opacity = Enabled || Selected ? Fraction.MaxValue : Fraction.Half,
+        } }) { Style = new(s_edge) { Rules = s_plate, States = Selected ? [StyleState.Chosen] : Near ? [StyleState.Hovered] : [] } };
         return ProjectedCard.Fit(Aspect, s_tilt, new SKSize(float.Max(0f, width - 2f), width))
-            .Map(sheet => sheet.Drawn(card, lift: Near ? 4f : 0f, inset: new SKSize(1f, 5f)))
-            .IfNone(static () => new View.Layers());
+            .Map<View>(sheet => sheet.Drawn(card, inset: new SKSize(1f, 3f)) with {
+                Behavior = Behavior.None with {
+                    Part = Inspection.Map<Part>(held => new Part.Press(_ => held.Run)),
+                    Help = Inspection.Map<View>(static held => new View.Text(held.Name)),
+                },
+                Spoken = Inspection.Map(held => Accessible.Derived with { Role = AccessRole.Button, Label = held.Name })
+                    .IfNone(Accessible.Derived),
+            }).IfNone(static () => new View.Layers());
     }
 }
 

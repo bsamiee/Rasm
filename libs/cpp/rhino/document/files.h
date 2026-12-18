@@ -76,16 +76,7 @@ typedef struct rhino_linked_layer {
     rhino_layer_look current;
 } rhino_linked_layer;
 
-typedef struct rhino_documents {
-    uint32_t modeless;
-    uint32_t target;
-} rhino_documents;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::nothrow]] rhino_status rhino_documents_read(rhino_documents* documents);
-
-[[gnu::nothrow]] rhino_status rhino_document_close(uint32_t document);
 
 [[gnu::nothrow]] rhino_status rhino_document_write_read(uint32_t document, rhino_rows write);
 

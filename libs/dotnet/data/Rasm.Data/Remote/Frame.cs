@@ -1,7 +1,8 @@
-using System.Collections.Generic;
+using System.Buffers;
 using System.Globalization;
 using System.IO.Pipelines;
 using System.Net.Http.Headers;
+using System.Text;
 using CommunityToolkit.HighPerformance.Buffers;
 using Nerdbank.MessagePack;
 using Rasm.Data.Files;
@@ -10,15 +11,28 @@ using Rasm.Traversals;
 
 namespace Rasm.Data.Remote;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Flags]
+internal enum WireFeatures {
+    None = 0,
+    UploadTerminator = 1 << 0,
+    ListDocumentValues = 1 << 1,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 [GenerateShape(InferClosedTypePolymorphism = true)]
 internal closed partial record Frame {
     internal const int Protocol = 6;
+    internal const WireFeatures SupportedFeatures = WireFeatures.UploadTerminator | WireFeatures.ListDocumentValues;
 
-    internal static MessagePackSerializer Serializer { get; } = new() { MaxAsyncBuffer = 0 };
+    internal static MessagePackSerializer Serializer { get; } = new() {
+        MaxAsyncBuffer = 0,
+        ConverterFactories = StoreCodec.BuiltInFactories,
+    };
 
-    internal static int ChunkBytes { get; } = (int)PipeOptions.Default.PauseWriterThreshold;
+    internal static int ChunkEnvelopeBytes { get; } = Serializer.Serialize<Frame>(new Chunk(new byte[1])).Length - 1 + sizeof(uint) - sizeof(byte);
 
     internal static MediaTypeHeaderValue Media => new("application/x-msgpack");
 
@@ -26,19 +40,22 @@ internal closed partial record Frame {
         => this switch {
             TFrame expected => expected,
             Closed { Refusals: var refusals } => Refusal.Raised(refusals),
-            Hello or Welcome or Run or Ran or Open or Chunk or Noticed => Fault.Of(DataReason.Unreadable, (Expected: typeof(TFrame), Frame: GetType())),
+            Hello or Welcome or Run or Ran or Open or Chunk or Noticed or UploadCommitted
+                => Fault.Of(DataReason.Unreadable, (Expected: typeof(TFrame), Frame: GetType())),
         };
 
-    internal IO<bool> Written(PipeWriter output)
-        => from sent in IO.liftVAsync(env => Serializer.SerializeAsync(output, this, env.Token).ToUnit())
-           from flushed in IO.liftVAsync(env => output.FlushAsync(env.Token))
-           select !flushed.IsCompleted;
+    internal IO<bool> Written(PipeWriter output, RemoteLimits? limits = null)
+        => use(() => new FrameBuffer((limits ?? RemoteLimits.Default).MaxFrameBytes))
+            .Bind(buffer =>
+                from encoded in IO.env.Bind(env => IO.lift(() => Serializer.Serialize(buffer, this, env.Token)))
+                from flushed in IO.liftVAsync(env => output.WriteAsync(buffer.WrittenMemory, env.Token))
+                select flushed.IsCanceled ? Errors.Cancelled.Throw<bool>() : !flushed.IsCompleted)
+            .Bracket()
+            .MapFail(Unwrap);
 
-    internal IO<bool> Streamed(PipeWriter output, Func<PipeWriter, IO<bool>> send)
-        => from opened in Written(output)
-           from sent in iff(opened, send(output), IO.pure(value: false)).As()
-           from closed in iff(sent, new Closed([]).Written(output), IO.pure(value: false)).As()
-           select closed;
+    internal IO<bool> Streamed(PipeWriter output, RemoteLimits limits, Func<IO<bool>> send)
+        => Written(output, limits).Bind(open => iff(open, send(), IO.pure(value: false)).As())
+            .Bind(open => iff(open, new Closed([]).Written(output, limits), IO.pure(value: false)).As());
 
     internal Fin<Seq<Reply>> Replies(int count)
         => Expect<Ran>().Bind(Fin<Seq<Reply>> (ran) => ran.Values.Count == count
@@ -47,83 +64,205 @@ internal closed partial record Frame {
 
     internal Fin<T> Acknowledged<T>() where T : Reply => Replies(1).Bind(static values => Reply.At<T>(values, 0));
 
-    internal static IO<bool> Pump(Stream content, PipeWriter output) {
-        return use(static () => MemoryOwner<byte>.Allocate(ChunkBytes)).Bind(Run).Bracket();
+    internal static IO<(bool Open, long ByteCount)> Pump(Stream content, PipeWriter output, RemoteLimits limits)
+        => use(() => MemoryOwner<byte>.Allocate(limits.ChunkBytes)).Bind(buffer => IO.lift(() =>
+            Monad.recur(0L, total => IO.liftVAsync(env => content.ReadAsync(buffer.Memory, env.Token))
+                .Bind(count => count is 0
+                    ? IO.pure(Next.Done<long, (bool Open, long ByteCount)>((true, total)))
+                    : new Chunk(buffer.Memory[..count]).Written(output, limits).Map(open => open
+                        ? Next.Loop<long, (bool Open, long ByteCount)>(checked(total + count))
+                        : Next.Done<long, (bool Open, long ByteCount)>((false, checked(total + count)))))).As()).Flatten()).Bracket();
 
-        IO<bool> Run(MemoryOwner<byte> buffer)
-            => Monad.recur(unit, _ => IO.liftVAsync(env => content.ReadAtLeastAsync(buffer.Memory, buffer.Length, throwOnEndOfStream: false, env.Token))
-                .Bind(count => count > 0
-                    ? new Chunk(buffer.Memory[..count]).Written(output).Map(static open => Continue(unit, open))
-                    : IO.pure(Next.Done<Unit, bool>(value: true)))).As();
+    internal static IO<bool> WriteChunks(ReadOnlyMemory<byte> data, PipeWriter output, RemoteLimits? limits = null) {
+        RemoteLimits bounded = limits ?? RemoteLimits.Default;
+        return IO.lift(() => Monad.recur(data, remaining =>
+            int.Min(bounded.ChunkBytes, remaining.Length) is > 0 and var count
+                ? new Chunk(remaining[..count]).Written(output, bounded).Map(open => open
+                    ? Next.Loop<ReadOnlyMemory<byte>, bool>(remaining[count..])
+                    : Next.Done<ReadOnlyMemory<byte>, bool>(value: false))
+                : IO.pure(Next.Done<ReadOnlyMemory<byte>, bool>(value: true))).As()).Flatten();
     }
 
-    internal static IO<bool> WriteChunks(ReadOnlyMemory<byte> data, PipeWriter output)
-        => Monad.recur(data, remaining => {
-            int size = int.Min(ChunkBytes, remaining.Length);
-            return size > 0
-                ? new Chunk(remaining[..size]).Written(output).Map(open => Continue(remaining[size..], open))
-                : IO.pure(Next.Done<ReadOnlyMemory<byte>, bool>(value: true));
-        }).As();
+    internal static IO<Frame> Read(PipeReader input, RemoteLimits limits)
+        => IO.lift(() => new BoundedPipeReader(input, limits.MaxFrameBytes)).Bind(ReadOrEnd).Bind(static found => found.Match(
+                Some: IO.pure,
+                None: static () => IO.fail<Frame>(Fault.Of(DataReason.Unavailable, typeof(Closed)))))
+            .Bind(frame => IO.lift(Fault.Unless(
+                frame is not Chunk chunk || (chunk.Bytes.Length is > 0 && chunk.Bytes.Length <= limits.MaxChunkBytes),
+                DataReason.Invalid,
+                (Limit: nameof(RemoteLimits.MaxChunkBytes), limits.MaxChunkBytes))).Map(_ => frame));
 
-    internal static IO<Frame> Read(PipeReader input)
-        => IO.liftVAsync(env => Serializer.DeserializeAsync<Frame>(input, env.Token))
-            .Bind(static frame => IO.lift(Optional(frame).ToFin(Fault.Of(DataReason.Unreadable, typeof(Frame)))));
+    internal static IO<Unit> Ended(PipeReader input)
+        => IO.liftVAsync(async env => {
+            ReadResult read = await input.ReadAsync(env.Token).ConfigureAwait(false);
+            input.AdvanceTo(read.Buffer.Start, read.Buffer.Start);
+            return (read.IsCanceled, read.IsCompleted, read.Buffer.IsEmpty) switch {
+                (true, _, _) => Errors.Cancelled.Throw<Unit>(),
+                (_, true, true) => unit,
+                _ => Fault.Of(DataReason.Unreadable, "Unexpected data after the final frame").Throw<Unit>(),
+            };
+        });
 
-    internal static Source<T> Received<T>(PipeReader input, Func<Error, Error> refused) where T : Frame {
-        return new(SourceT.liftIO<IO, IAsyncEnumerator<Frame?>>(useAsync(IO.token
-                .Map(token => Serializer.DeserializeEnumerableAsync<Frame>(input, token).GetAsyncEnumerator(token))))
-            .Bind(Receive));
+    private static IO<Option<Frame>> ReadOrEnd(BoundedPipeReader bounded)
+        => IO.liftVAsync(async env => {
+            ReadResult peek = await bounded.ReadAsync(env.Token).ConfigureAwait(false);
+            bool emptyEof = peek.Buffer.IsEmpty && peek.IsCompleted;
+            bounded.AdvanceTo(peek.Buffer.Start, peek.Buffer.Start);
+            return (peek.IsCanceled, emptyEof) switch {
+                (true, _) => Errors.Cancelled.Throw<Option<Frame>>(),
+                (_, true) => None,
+                _ => await Serializer.DeserializeAsync<Frame>(bounded, env.Token).ConfigureAwait(false) is Frame frame
+                    ? Some(frame)
+                    : Fault.Of(DataReason.Unreadable, typeof(Frame)).Throw<Option<Frame>>(),
+            };
+        }).MapFail(Unwrap);
 
-        SourceT<IO, T> Receive(IAsyncEnumerator<Frame?> frames)
-            => SourceT.foreverM(IO.liftVAsync(frames.MoveNextAsync)
-                    .MapFail(refused)
-                    .Bind(has => has
-                        ? IO.lift(Optional(frames.Current).ToFin(Fault.Of(DataReason.Unreadable, typeof(Frame))))
-                        : IO.fail<Frame>(Fault.Of(DataReason.Unavailable, typeof(Closed)))))
-                .Bind(static frame => frame is Closed { Refusals.IsEmpty: true }
-                    ? SourceT.empty<IO, T>()
-                    : SourceT.liftIO<IO, T>(IO.lift(frame.Expect<T>())));
-    }
+    internal static Source<T> Received<T>(PipeReader input, Func<Error, Error> refused, RemoteLimits limits) where T : Frame
+        => new(SourceT.foreverM(Read(input, limits).MapFail(refused))
+            .Bind(frame => frame switch {
+                Closed { Refusals.IsEmpty: true } => SourceT.liftIO<IO, Unit>(Ended(input).MapFail(refused)).Bind(static _ => SourceT.empty<IO, T>()),
+                _ => SourceT.liftIO<IO, T>(IO.lift(frame.Expect<T>())),
+            }));
+
+    internal static IO<Unit> ReceiveUpload(PipeReader input, Stream destination, bool requireTerminator, RemoteLimits limits)
+        => IO.lift(() => Monad.recur(0L, count => Read(input, limits).Bind(frame => frame switch {
+            Chunk { Bytes: var bytes } => IO.liftVAsync(env => destination.WriteAsync(bytes, env.Token).ToUnit())
+                .Map(_ => Next.Loop<long, Unit>(checked(count + bytes.Length))),
+            UploadCommitted { ByteCount: var sent } when requireTerminator && sent == count
+                => Ended(input).Map(static _ => Next.Done<long, Unit>(unit)),
+            Closed { Refusals.IsEmpty: true } when !requireTerminator => Ended(input).Map(static _ => Next.Done<long, Unit>(unit)),
+            UploadCommitted or Closed { Refusals.IsEmpty: true }
+                => IO.fail<Next<long, Unit>>(Fault.Of(DataReason.Corrupt, (Expected: count, Terminator: frame))),
+            Closed { Refusals: var refusals } => IO.fail<Next<long, Unit>>(Refusal.Raised(refusals)),
+            Hello or Welcome or Run or Ran or Open or Noticed
+                => IO.fail<Next<long, Unit>>(Fault.Of(DataReason.Unreadable, (Expected: typeof(Chunk), Frame: frame.GetType()))),
+        })).As()).Flatten();
 
     internal static IO<T> Completed<T>(PipeWriter writer, IO<T> send)
         => IO.pure(writer).Using(_ => send, (pipe, result) => IO.liftVAsync(() =>
             pipe.CompleteAsync(result.Match<Exception?>(Succ: static _ => null, Fail: static error => error.ToException())).ToUnit()));
 
-    private static Next<TState, bool> Continue<TState>(TState state, bool open) => open ? Next.Loop<TState, bool>(state) : Next.Done<TState, bool>(value: false);
+    internal static Error Unwrap(Error error) => error.Exception.Bind(Unwrapped).IfNone(error);
 
-    internal sealed record Hello(int Version) : Frame;
+    private static Option<Error> Unwrapped(Exception thrown)
+        => thrown switch {
+            ErrorException raised => Some(raised.ToError()),
+            { InnerException: { } inner } => Unwrapped(inner),
+            _ => None,
+        };
 
-    internal sealed record Welcome(StoreCapabilities Capabilities, Seq<string> Types) : Frame;
+    internal sealed record Hello(int Version, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
 
-    internal sealed record Run(Option<Scope> Scope, Seq<Command> Commands) : Frame;
+    internal sealed record Welcome(StoreCapabilities Capabilities, Seq<string> Types, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
+
+    internal sealed record Run(Option<Scope> Scope, Seq<Command> Commands, RemoteLimits? Receiving = null) : Frame {
+        internal Fin<Seq<Command>> Validated(RemoteLimits limits)
+            => Fault.Unless(
+                    Commands.Count is > 0 && Commands.Count <= limits.MaxBatchCommands && (Scope.IsSome || Commands.Count is 1),
+                    DataReason.Invalid,
+                    (Limit: nameof(RemoteLimits.MaxBatchCommands), Commands.Count, limits.MaxBatchCommands, Scope))
+                .Bind(_ => Commands.Traverse(command => command.Validate(limits)).As());
+    }
 
     internal sealed record Ran(Seq<Reply> Values) : Frame;
 
-    internal sealed record Open(StreamRequest Stream) : Frame;
+    internal sealed record Open(StreamRequest Stream, RemoteLimits? Receiving = null) : Frame;
 
     internal sealed record Chunk(ReadOnlyMemory<byte> Bytes) : Frame;
 
     internal sealed record Noticed(ChangeNotice Notice) : Frame;
 
     internal sealed record Closed(Seq<Refusal> Refusals) : Frame;
+
+    internal sealed record UploadCommitted(long ByteCount) : Frame;
+}
+
+file sealed class FrameBuffer(int byteLimit) : IBufferWriter<byte>, IDisposable {
+    private readonly ArrayPoolBufferWriter<byte> _bytes = new();
+
+    private int Remaining => byteLimit - _bytes.WrittenCount;
+
+    internal ReadOnlyMemory<byte> WrittenMemory => _bytes.WrittenMemory;
+
+    public void Advance(int count) => _bytes.Advance(count <= Remaining ? count : LimitExceeded());
+
+    public Memory<byte> GetMemory(int sizeHint = 0) => _bytes.GetMemory(Reserve(sizeHint));
+
+    public Span<byte> GetSpan(int sizeHint = 0) => _bytes.GetSpan(Reserve(sizeHint));
+
+    public void Dispose() => _bytes.Dispose();
+
+    private int Reserve(int requested)
+        => requested <= Encoding.UTF8.GetMaxByteCount(int.Min(Remaining, int.MaxValue / 4)) + sizeof(uint) + sizeof(byte) ? requested : LimitExceeded();
+
+    private int LimitExceeded() => Fault.Of(DataReason.Invalid, (Limit: nameof(RemoteLimits.MaxFrameBytes), MaxFrameBytes: byteLimit)).Throw<int>();
+}
+
+internal sealed class BoundedPipeReader(PipeReader inner, int maxFrameBytes) : PipeReader {
+    private ReadOnlySequence<byte> _current;
+    private long _frameBytes;
+    private bool _limitReached;
+
+    public override void AdvanceTo(SequencePosition consumed) => AdvanceTo(consumed, consumed);
+
+    public override void AdvanceTo(SequencePosition consumed, SequencePosition examined) {
+        _limitReached = _frameBytes + _current.Slice(0, examined).Length >= maxFrameBytes;
+        _frameBytes += _current.Slice(0, consumed).Length;
+        _current = default;
+        inner.AdvanceTo(consumed, examined);
+    }
+
+    public override void CancelPendingRead() => inner.CancelPendingRead();
+
+    public override void Complete(Exception? exception = null) => inner.Complete(exception);
+
+    public override ValueTask CompleteAsync(Exception? exception = null) => inner.CompleteAsync(exception);
+
+    public override async ValueTask<ReadResult> ReadAsync(CancellationToken cancellationToken = default) {
+        ThrowIfAtLimit();
+        ReadResult raw = await inner.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return Slice(raw);
+    }
+
+    public override bool TryRead(out ReadResult result) {
+        ThrowIfAtLimit();
+        bool available = inner.TryRead(out ReadResult raw);
+        result = available ? Slice(raw) : default;
+        return available;
+    }
+
+    private ReadResult Slice(ReadResult raw) {
+        long remaining = maxFrameBytes - _frameBytes;
+        _current = raw.Buffer.Slice(0, long.Min(raw.Buffer.Length, remaining));
+        return new ReadResult(_current, raw.IsCanceled, raw.IsCompleted && raw.Buffer.Length <= remaining);
+    }
+
+    private void ThrowIfAtLimit() => _ = _limitReached
+        ? Fault.Of(DataReason.Invalid, (Limit: nameof(RemoteLimits.MaxFrameBytes), MaxFrameBytes: maxFrameBytes)).Throw<Unit>()
+        : unit;
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record StreamRequest {
     internal sealed record ReadBlob(string Key, BlobRead Read) : StreamRequest;
 
-    internal sealed record WriteBlob(BlobTarget Target, BlobHeaders Headers, Option<Precondition> When) : StreamRequest;
+    internal sealed record WriteBlob(BlobTarget Target, BlobHeaders Headers, Option<Precondition> When, bool RequireTerminator = false) : StreamRequest;
 
     internal sealed record Watch(string Channel, Option<string> Prefix) : StreamRequest;
 
     internal sealed record Follow(string Subscriber, Seq<string> Channels) : StreamRequest;
+
+    internal sealed record Subscribe(string Channel, Option<string> Prefix) : StreamRequest;
 }
 
-internal sealed record Refusal(DataReason Reason, string Subject, Option<int> Index) {
+internal sealed record Refusal(DataReason Reason, string Subject, Option<int> Index, Option<NodaTime.Duration> RetryAfter = default) {
     internal static Seq<Refusal> Of(Error error)
         => error.FoldM(static leaf => Seq(leaf switch {
-            Fault<DataReason> fault => new Refusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{fault.Subject}"), fault.Index),
-            _ => new Refusal(leaf.Exception.Bind(Transport).IfNone(DataReason.Unavailable), leaf.Message, None),
+            Fault<DataReason> { Subject: RetryAfter { Subject: var subject, Delay: var delay } } fault
+                => new Refusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{subject}"), fault.Index, Some(delay)),
+            Fault<DataReason> fault
+                => new Refusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{fault.Subject}"), fault.Index),
+            _ => new Refusal(leaf.Is(Errors.TimedOut) ? DataReason.TimedOut : leaf.Exception.Bind(Transport).IfNone(DataReason.Unavailable), leaf.Message, None),
         })).As() switch {
             { IsEmpty: true } => [new Refusal(DataReason.Unavailable, error.Message, None)],
             var refusals => refusals,
@@ -132,12 +271,14 @@ internal sealed record Refusal(DataReason Reason, string Subject, Option<int> In
     internal static Error Raised(Seq<Refusal> refusals)
         => refusals switch {
             { IsEmpty: true } => Fault.Of(DataReason.Unavailable, typeof(Frame.Closed)),
-            _ => Error.Many(refusals.Map<Error>(static refusal => Fault.Of(refusal.Reason, refusal.Subject, refusal.Index))),
+            _ => Error.Many(refusals.Map<Error>(static refusal => refusal.RetryAfter.Match(
+                Some: delay => new Fault<DataReason>(new RetryAfter(refusal.Subject, delay), refusal.Reason, refusal.Index),
+                None: () => Fault.Of(refusal.Reason, refusal.Subject, refusal.Index)))),
         };
 
     internal static Option<DataReason> Transport(Exception thrown)
         => thrown switch {
-            OperationCanceledException { InnerException: TimeoutException } => Some(DataReason.Unavailable),
+            OperationCanceledException { InnerException: TimeoutException } or TimeoutException => Some(DataReason.TimedOut),
             OperationCanceledException => None,
             MessagePackSerializationException { InnerException: { } inner } => Transport(inner) || Some(DataReason.Unreadable),
             HttpRequestException { HttpRequestError: HttpRequestError.UserAuthenticationError } => Some(DataReason.AccessDenied),
@@ -145,7 +286,7 @@ internal sealed record Refusal(DataReason Reason, string Subject, Option<int> In
                 => Some(DataReason.Unsupported),
             HttpRequestException { HttpRequestError: HttpRequestError.InvalidResponse } or MessagePackSerializationException or EndOfStreamException
                 => Some(DataReason.Unreadable),
-            HttpRequestException or IOException or TimeoutException => Some(DataReason.Unavailable),
+            HttpRequestException or IOException => Some(DataReason.Unavailable),
             _ => None,
         };
 }
@@ -173,6 +314,25 @@ internal closed record FilterExpression {
             static members => new In(members.Column.MemberName, members.Values),
             static absent => new IsNull(absent.Column.MemberName));
 
+    internal Fin<Unit> Validate(RemoteLimits limits) => Visit(limits, limits.MaxFilterNodes, 1, this).Map(static _ => unit);
+
+    private static Fin<int> Visit(RemoteLimits limits, int remaining, int depth, FilterExpression expression) {
+        return (remaining, depth, expression) switch {
+            (<= 0, _, _) => Fault.Of(DataReason.Invalid, (Limit: nameof(RemoteLimits.MaxFilterNodes), limits.MaxFilterNodes)),
+            (_, var level, _) when level > limits.MaxFilterDepth => Fault.Of(DataReason.Invalid,
+                (Limit: nameof(RemoteLimits.MaxFilterDepth), Depth: level, limits.MaxFilterDepth)),
+            (_, _, All all) => VisitTerms(all.Terms),
+            (_, _, Any any) => VisitTerms(any.Terms),
+            (_, _, Not { Term: var term }) => Visit(limits, remaining - 1, depth + 1, term),
+            (_, _, In { Values: var values }) when values.Count > limits.MaxInValues
+                => Fault.Of(DataReason.Invalid, (Limit: nameof(RemoteLimits.MaxInValues), values.Count, limits.MaxInValues)),
+            (_, _, Compare or In or IsNull) => remaining - 1,
+        };
+
+        Fin<int> VisitTerms(Seq<FilterExpression> terms)
+            => Foldable.foldM<Seq, FilterExpression, Fin, int>((left, term) => Visit(limits, left, depth + 1, term), remaining - 1, terms).As();
+    }
+
     internal Fin<Filter<T>> Bind<T>() where T : class
         => this switch {
             All { Terms: var terms } => terms.Traverse(static term => term.Bind<T>()).As().Map<Filter<T>>(static bound => new Filter<T>.All(bound)),
@@ -186,6 +346,10 @@ internal closed record FilterExpression {
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record Command {
+    internal Fin<Command> Validate(RemoteLimits limits) => Predicate().Traverse(filter => filter.Validate(limits)).As().Map(_ => this);
+
+    protected virtual Option<FilterExpression> Predicate() => None;
+
     internal sealed record GetDocument(string Collection, string Key) : Command;
 
     internal sealed record PutDocument(string Collection, string Key, EncodedBytes Content, Option<int> Version, Option<Precondition> When) : Command;
@@ -202,13 +366,19 @@ internal closed record Command {
 
     internal sealed record ScanValues(string Keyspace, Page Page) : Command;
 
-    internal sealed record SelectRows(string Type, Option<FilterExpression> Where, Seq<(string Column, SortOrder Order)> Order, Option<int> Limit) : Command;
+    internal sealed record SelectRows(string Type, Option<FilterExpression> Where, Seq<(string Column, SortOrder Order)> Order, Option<int> Limit) : Command {
+        protected override Option<FilterExpression> Predicate() => Where;
+    }
 
     internal sealed record WriteRows(string Type, WriteMode Mode, Seq<EncodedBytes> Rows) : Command;
 
-    internal sealed record UpdateRows(string Type, FilterExpression Where, Seq<(string Column, Option<FilterValue> Value)> Updates) : Command;
+    internal sealed record UpdateRows(string Type, FilterExpression Where, Seq<(string Column, Option<FilterValue> Value)> Updates) : Command {
+        protected override Option<FilterExpression> Predicate() => Some(Where);
+    }
 
-    internal sealed record DeleteRows(string Type, FilterExpression Where) : Command;
+    internal sealed record DeleteRows(string Type, FilterExpression Where) : Command {
+        protected override Option<FilterExpression> Predicate() => Some(Where);
+    }
 
     internal sealed record Reconcile(SchemaMode Mode) : Command;
 
@@ -251,7 +421,9 @@ internal closed record Command {
 
     internal sealed record RecoverStages(string Prefix, NodaTime.Duration StaleAfter, Option<Precondition> When, Option<Guid> Stage) : Command;
 
-    internal sealed record QueryIndex(string Type, SearchMode Mode, Option<FilterExpression> Filter, int Limit) : Command;
+    internal sealed record QueryIndex(string Type, SearchMode Mode, Option<FilterExpression> Filter, int Limit) : Command {
+        protected override Option<FilterExpression> Predicate() => Filter;
+    }
 
     internal sealed record RebuildIndex(string Type) : Command;
 
@@ -260,6 +432,8 @@ internal closed record Command {
     internal sealed record EvictTag(string Region, string Tag) : Command;
 
     internal sealed record Publish(string Channel, string Message) : Command;
+
+    internal sealed record ListDocumentValues(string Collection, Page Page) : Command;
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
@@ -318,4 +492,6 @@ internal closed record Reply {
     internal sealed record Manifests(Seq<StageManifest> Value) : Reply;
 
     internal sealed record Hits(Seq<Hit<EncodedBytes>> Value) : Reply;
+
+    internal sealed record DocumentValues(Seq<Stored<EncodedBytes>> Value) : Reply;
 }

@@ -95,9 +95,25 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    private var inspectedPosition: Position.PrimitivePlottable? {
-        let pin = selectedPosition.flatMap { model.readings[$0] == nil ? nil : $0 }
-        return isEnabled ? pin ?? (showsHover && !suppressesPointerHover ? hovered : nil) : nil
+    private var inspectedOutcome: ChartProbeOutcome<Position.PrimitivePlottable, [SeriesChartModel<Position>.Observation]>? {
+        switch isEnabled {
+        case false: return nil
+        case true:
+            let candidate = selectedPosition ?? (showsHover && !suppressesPointerHover ? hovered : nil)
+            return candidate.map { model.probe(at: $0) }
+        }
+    }
+
+    private var resolvedColorOverrides: [Int: Color] {
+        let declared = model.seriesStyles.compactMapValues(\.color)
+        return declared.merging(colors) { _, explicit in explicit }
+    }
+
+    private var isContinuousPlot: Bool {
+        switch style {
+        case .line: true
+        case .bars: false
+        }
     }
 
     // --- [VIEW]
@@ -106,23 +122,53 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         switch model.observations {
         case []: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.xyaxis.line")
         default:
-            let spoken = selectedPosition.flatMap { position in
-                model.readings[position].map { values in values.reduce(inspectionHeading(position)) { summary, observation in Text("\(summary); \(inspectionReading(observation))", bundle: .module) } }
-            }
-            selectableChart.chartOverlay { proxy in
-                ChartPlotHoverOverlay(
-                    proxy: proxy, revision: model.observations, onFramesChange: { frames in updatePlotFrames(frames, using: proxy) },
-                    onHover: { point, frames in hovered = point.flatMap { point in frames.flatMap { nearestPosition(at: point, in: $0, using: proxy) } } }
-                ).onChange(of: model.lineViewport?.positions) { updatePlotFrames(plotFrames, using: proxy) }
-            }.chartPlotHover(showsHover).focusable(isEnabled).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).onKeyPress(
-                keys: model.verticalDomain ? [.upArrow, .downArrow, .home, .end, .escape] : [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
-            ) { press in navigate(press) }.accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment where isEnabled: advance(forward: true)
-                case .decrement where isEnabled: advance(forward: false)
-                default: break
+            let spoken: Text? = selectedPosition.flatMap { position in
+                switch model.probe(at: position) {
+                case .hit(let pos, let values):
+                    values.reduce(inspectionHeading(pos)) { summary, observation in Text("\(summary); \(inspectionReading(observation))", bundle: .module) }
+                case .missing(let pos):
+                    Text("\(inspectionHeading(pos)); \(Text("Missing", bundle: .module))", bundle: .module)
+                case .outOfRange: nil
                 }
-            }.modifier(appearance)
+            }
+            let accessibility = model.accessibilityProjection(
+                positionTitle: positionTitle, valueTitle: valueTitle, locale: locale, valueGuides: valueGuides, layoutDirection: layoutDirection, isContinuous: isContinuousPlot)
+            selectableChart.chartOverlay { proxy in
+                ZStack {
+                    ChartPlotHoverOverlay(
+                        proxy: proxy, revision: model.observations, onFramesChange: { frames in updatePlotFrames(frames, using: proxy) },
+                        onHover: { point, frames in hovered = point.flatMap { point in frames.flatMap { probePosition(at: point, in: $0, using: proxy) } } }
+                    ).onChange(of: model.lineViewport?.positions) { updatePlotFrames(plotFrames, using: proxy) }
+                    inspectionOverlay(using: proxy)
+                }
+            }.accessibilityChartDescriptor(ChartAccessibilityDescriptorBridge(projection: accessibility)).chartPlotHover(showsHover).focusable(isEnabled)
+                .accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).onKeyPress(
+                    keys: model.verticalDomain ? [.upArrow, .downArrow, .home, .end, .escape] : [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
+                ) { press in navigate(press) }.accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment where isEnabled: advance(forward: true)
+                    case .decrement where isEnabled: advance(forward: false)
+                    default: break
+                    }
+                }.modifier(appearance)
+        }
+    }
+
+    @ViewBuilder private func inspectionOverlay(using proxy: ChartProxy) -> some View {
+        switch inspectedOutcome {
+        case .hit(let position, let values)?:
+            let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
+            ChartInspectionRuleOverlay(axis: model.verticalDomain ? .vertical : .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
+                ChartInspectionCallout(heading: inspectionHeading(position)) {
+                    ForEach(values.enumerated(), id: \.offset) { _, observation in inspectionReading(observation) }
+                }
+            }
+        case .missing(let position)?:
+            let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
+            ChartInspectionRuleOverlay(axis: model.verticalDomain ? .vertical : .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
+                ChartInspectionCallout(heading: inspectionHeading(position)) { Text("Missing", bundle: .module) }
+            }
+        case .outOfRange?, nil: EmptyView()
         }
     }
 
@@ -131,7 +177,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         let domainLabel: @MainActor (AxisValue) -> Text? = { tick in tick.as(Position.PrimitivePlottable.self).flatMap(Position.init(primitivePlottable:)).flatMap { positionFormat?($0) } }
         let measureLabel: @MainActor (AxisValue) -> Text? = { tick in tick.as(Double.self).flatMap { valueFormat?($0) } }
         return ChartAppearance(
-            series: model.labels.keys.elements, overrides: colors, showsAxes: showsAxes, labels: labels, xLabel: model.verticalDomain ? measureLabel : domainLabel,
+            series: model.labels.keys.elements, overrides: resolvedColorOverrides, showsAxes: showsAxes, labels: labels, xLabel: model.verticalDomain ? measureLabel : domainLabel,
             yLabel: model.verticalDomain ? domainLabel : measureLabel)
     }
 
@@ -182,69 +228,14 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                 maximumMarks: maximumVisibleMarks, defaultBudget: chartStyle.defaultMarkBudget)
             let lower = min(viewport.values.lowerBound, valueGuides.min() ?? viewport.values.lowerBound)
             let upper = max(viewport.values.upperBound, valueGuides.max() ?? viewport.values.upperBound)
-            chart(marks).chartYScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = [lower, upper] }).accessibilityChartDescriptor(
-                SeriesChartAccessibility(model: model, positionTitle: positionTitle, valueTitle: valueTitle, locale: locale, values: lower...upper, layoutDirection: layoutDirection))
-        default: chart(nil)
-        }
-    }
-
-    @ChartContentBuilder private func linePlot(_ lines: [SeriesChartModel<Position>.Observation], interpolation: InterpolationMethod) -> some ChartContent {
-        let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
-        let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
-        let run: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(Text("Run", bundle: .module), \.run)
-        let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
-        let plot = LinePlot(lines, x: x, y: y, series: run).foregroundStyle(by: series)
-        switch differentiate ? series : nil {
-        case let style?: plot.lineStyle(by: style).interpolationMethod(interpolation)
-        case nil: plot.interpolationMethod(interpolation)
-        }
-    }
-
-    private func chart(_ visible: SeriesChartModel<Position>.LineMarks?) -> some View {
-        let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
-        let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
-        let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
-        let dash = StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs])
-        return Chart {
-            ForEach(domainGuides, id: \.self) { guide in
-                let position = PlottableValue.value(positionLabel, guide)
-                (model.verticalDomain ? RuleMark(y: position) : RuleMark(x: position)).foregroundStyle(theme.colors.secondary).lineStyle(dash).accessibilityHidden(true)
-            }
-            ForEach(valueGuides, id: \.self) { guide in
-                let position = PlottableValue.value(valueLabel, guide)
-                (model.verticalDomain ? RuleMark(x: position) : RuleMark(y: position)).foregroundStyle(theme.colors.secondary).lineStyle(dash).accessibilityHidden(true)
-            }
-            switch style {
-            case .bars(let axis, let stacking):
-                let bars = (axis == .horizontal ? BarPlot(model.observations, x: y, y: x, stacking: stacking ?? .unstacked) : BarPlot(model.observations, x: x, y: y, stacking: stacking ?? .unstacked))
-                    .foregroundStyle(by: series)
-                switch stacking {
-                case nil: bars.position(by: series, axis: axis == .horizontal ? .vertical : .horizontal)
-                case .some: bars
-                }
-            case .line(let interpolation, let area, _):
-                let runLabel = Text("Run", bundle: .module)
-                let run: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(runLabel, \.run)
-                let lines = visible?.lines ?? model.observations
-                let areaReadings = area ? lines : nil
-                areaReadings.map { readings in
-                    AreaPlot(readings, x: x, y: y, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation ?? .linear).opacity(chartStyle.areaFillOpacity)
-                        .accessibilityHidden(true)
-                }
-                LinePlot(visible?.gaps ?? model.gaps, x: .value(positionLabel, \.position), y: .value(valueLabel, \.value), series: .value(runLabel, \.run)).interpolationMethod(.linear)
-                    .foregroundStyle(theme.colors.secondary).lineStyle(dash).accessibilityHidden(true)
-                linePlot(lines, interpolation: interpolation ?? .linear)
-                PointPlot(visible?.points ?? model.points, x: x, y: y).foregroundStyle(by: series).accessibilityHidden(true)
-            }
-            switch inspectedPosition.flatMap({ position in model.readings[position].map { (position: position, values: $0) } }) {
-            case let entry?:
-                let position = PlottableValue.value(positionLabel, entry.position)
-                (model.verticalDomain ? RuleMark(y: position) : RuleMark(x: position)).foregroundStyle(theme.colors.secondary).annotation(
-                    position: model.verticalDomain ? .trailing : .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
-                ) { ChartInspectionCallout(heading: inspectionHeading(entry.position)) { ForEach(entry.values.enumerated(), id: \.offset) { _, observation in inspectionReading(observation) } } }
-                .accessibilityHidden(true)
-            case nil: ChartContentBuilder.buildBlock()
-            }
+            SeriesChartMarksView(
+                model: model, style: style, visible: marks, positionLabel: positionLabel, valueLabel: valueLabel, seriesLabel: seriesLabel, domainGuides: domainGuides, valueGuides: valueGuides,
+                differentiate: differentiate, chartStyle: chartStyle, theme: theme
+            ).chartYScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = [lower, upper] })
+        default:
+            SeriesChartMarksView(
+                model: model, style: style, visible: nil, positionLabel: positionLabel, valueLabel: valueLabel, seriesLabel: seriesLabel, domainGuides: domainGuides, valueGuides: valueGuides,
+                differentiate: differentiate, chartStyle: chartStyle, theme: theme)
         }
     }
 
@@ -300,47 +291,51 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         Text("\(Text(verbatim: observation.name)): \((valueFormat?(observation.value) ?? Text(observation.value, format: .number)))", bundle: .module)
     }
 
-    private func nearestPosition(to coordinate: CGFloat, within viewport: ClosedRange<CGFloat>, using proxy: ChartProxy) -> Position.PrimitivePlottable? {
+    private func probePosition(to coordinate: CGFloat, within viewport: ClosedRange<CGFloat>, using proxy: ChartProxy) -> Position.PrimitivePlottable? {
         switch model.categories {
         case let categories where !categories.isEmpty:
             let category = model.verticalDomain ? proxy.value(atY: coordinate, as: Position.PrimitivePlottable.self) : proxy.value(atX: coordinate, as: Position.PrimitivePlottable.self)
             return category.flatMap { position in
                 let center = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
-                return model.readings[position] != nil && center.map(viewport.contains) == true ? position : nil
+                return model.navigationPositions.contains(position) && center.map(viewport.contains) == true ? position : nil
             }
         default:
-            let positions = model.readings.keys
+            let positions = model.navigationPositions
             let leading = positions.first.flatMap { proxy.position(forX: $0) }
             let trailing = positions.last.flatMap { proxy.position(forX: $0) }
             switch (leading, trailing) {
             case (let leading?, let trailing?) where leading.isFinite && trailing.isFinite:
-                return model.nearest { position in
-                    proxy.position(forX: position).map { candidate in leading <= trailing ? candidate >= coordinate : candidate <= coordinate } ?? false
-                } distance: { position in
-                    proxy.position(forX: position).flatMap { candidate in viewport.contains(candidate) ? abs(candidate - coordinate) : nil }
+                let span = min(leading, trailing)...max(leading, trailing)
+                switch span.contains(coordinate) {
+                case false: return nil
+                case true:
+                    return model.nearest(in: positions) { position in
+                        proxy.position(forX: position).map { candidate in leading <= trailing ? candidate >= coordinate : candidate <= coordinate } ?? false
+                    } distance: { position in
+                        proxy.position(forX: position).flatMap { candidate in viewport.contains(candidate) ? abs(candidate - coordinate) : nil }
+                    }
                 }
             default: return nil
             }
         }
     }
 
-    private func nearestPosition(at local: CGPoint, in frames: ChartPlotFrames, using proxy: ChartProxy) -> Position.PrimitivePlottable? {
+    private func probePosition(at local: CGPoint, in frames: ChartPlotFrames, using proxy: ChartProxy) -> Position.PrimitivePlottable? {
         let point = frames.plotPoint(at: local)
         let origin = frames.plotPoint(at: .zero)
         let viewport = model.verticalDomain ? origin.y...(origin.y + frames.container.height) : origin.x...(origin.x + frames.container.width)
-        return nearestPosition(to: model.verticalDomain ? point.y : point.x, within: viewport, using: proxy)
+        return probePosition(to: model.verticalDomain ? point.y : point.x, within: viewport, using: proxy)
     }
 
     private func nearestPosition(to raw: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
-        switch model.readings[raw] {
-        case .some: raw
-        case nil where model.categories.isEmpty: model.nearest(partitioningAt: { $0 >= raw }, distance: { position in SeriesChartModel<Position>.distance(from: raw, to: position).map(abs) })
-        case nil: nil
+        switch model.probe(at: raw) {
+        case .hit(let position, _), .missing(let position): position
+        case .outOfRange: nil
         }
     }
 
     private func navigate(_ press: KeyPress) -> KeyPress.Result {
-        let keys = model.readings.keys
+        let keys = model.navigationPositions
         switch press.modifiers {
         case [] where isEnabled && !keys.isEmpty:
             switch press.key {
@@ -355,9 +350,9 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     }
 
     private func advance(forward: Bool) {
-        let keys = model.readings.keys
+        let keys = model.navigationPositions
         let index =
-            (selectedPosition ?? hovered).flatMap(model.readings.index(forKey:)).map { index in min(keys.endIndex - 1, max(keys.startIndex, index + (forward ? 1 : -1))) }
+            (selectedPosition ?? hovered).flatMap(keys.firstIndex(of:)).map { index in min(keys.endIndex - 1, max(keys.startIndex, index + (forward ? 1 : -1))) }
             ?? (forward ? keys.startIndex : keys.endIndex - 1)
         select(keys.indices.contains(index) ? keys[index] : nil)
     }
@@ -390,61 +385,95 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     }
 }
 
-private struct SeriesChartAccessibility<Position: Plottable & Sendable>: AXChartDescriptorRepresentable where Position.PrimitivePlottable: Comparable & Hashable {
+private struct SeriesChartMarksView<Position: Plottable & Sendable>: View where Position.PrimitivePlottable: Comparable & Hashable {
     let model: SeriesChartModel<Position>
-    var positionTitle: LocalizedStringResource
-    var valueTitle: LocalizedStringResource
-    let locale: Locale
-    let values: ClosedRange<Double>
-    let layoutDirection: LayoutDirection
+    let style: SeriesPlotStyle
+    let visible: SeriesChartModel<Position>.LineMarks?
+    let positionLabel: Text
+    let valueLabel: Text
+    let seriesLabel: Text
+    let domainGuides: [Position.PrimitivePlottable]
+    let valueGuides: [Double]
+    let differentiate: Bool
+    let chartStyle: ChartStyle
+    let theme: Theme
 
-    private var positionName: String {
-        var title = positionTitle
-        title.locale = locale
-        return String(localized: title)
-    }
-
-    private var valueName: String {
-        var title = valueTitle
-        title.locale = locale
-        return String(localized: title)
-    }
-
-    func makeChartDescriptor() -> AXChartDescriptor {
-        let yAxis = AXNumericDataAxisDescriptor(title: valueName, range: values, gridlinePositions: []) { $0.formatted(.number.locale(locale)) }
-        let positions = model.categories.isEmpty ? model.readings.keys : model.categories
-        let descriptor: AXChartDescriptor
-        switch (model.categories.isEmpty, positions.first, positions.last) {
-        case (true, let start?, let end?) where SeriesChartModel<Position>.distance(from: start, to: end)?.isFinite == true:
-            let length = SeriesChartModel<Position>.distance(from: start, to: end) ?? 0
-            let xAxis = AXNumericDataAxisDescriptor(title: positionName, range: 0...length, gridlinePositions: []) { value in
-                switch start {
-                case let date as Date: date.addingTimeInterval(value).formatted(Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale))
-                case let number as any BinaryFloatingPoint: (Double(number) + value).formatted(.number.locale(locale))
-                case let integer as any BinaryInteger: (Double(integer) + value).formatted(.number.locale(locale))
-                default: value.formatted(.number.locale(locale))
-                }
+    var body: some View {
+        let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
+        let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
+        let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
+        let dash = StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs])
+        Chart {
+            ForEach(domainGuides, id: \.self) { guide in
+                let position = PlottableValue.value(positionLabel, guide)
+                (model.verticalDomain ? RuleMark(y: position) : RuleMark(x: position)).foregroundStyle(theme.colors.secondary).lineStyle(dash).accessibilityHidden(true)
             }
-            let series = runs { point in SeriesChartModel<Position>.distance(from: start, to: point.position).map { AXDataPoint(x: $0, y: point.value, label: String(describing: point.position)) } }
-            descriptor = AXChartDescriptor(title: positionName, xAxis: xAxis, yAxis: yAxis, series: series)
-        default:
-            let xAxis = AXCategoricalDataAxisDescriptor(title: positionName, categoryOrder: positions.map { String(describing: $0) })
-            descriptor = AXChartDescriptor(title: positionName, xAxis: xAxis, yAxis: yAxis, series: runs { AXDataPoint(x: String(describing: $0.position), y: $0.value) })
+            ForEach(valueGuides, id: \.self) { guide in
+                let position = PlottableValue.value(valueLabel, guide)
+                (model.verticalDomain ? RuleMark(x: position) : RuleMark(y: position)).foregroundStyle(theme.colors.secondary).lineStyle(dash).accessibilityHidden(true)
+            }
+            switch style {
+            case .bars(let axis, let stacking):
+                let bars = (axis == .horizontal ? BarPlot(model.observations, x: y, y: x, stacking: stacking ?? .unstacked) : BarPlot(model.observations, x: x, y: y, stacking: stacking ?? .unstacked))
+                    .foregroundStyle(by: series)
+                switch stacking {
+                case nil: bars.position(by: series, axis: axis == .horizontal ? .vertical : .horizontal)
+                case .some: bars
+                }
+            case .line(let interpolation, let area, _):
+                let runLabel = Text("Run", bundle: .module)
+                let run: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(runLabel, \.run)
+                let lines = visible?.lines ?? model.observations
+                let areaReadings = area ? lines : nil
+                areaReadings.map { readings in
+                    AreaPlot(readings, x: x, y: y, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation ?? .linear).opacity(chartStyle.areaFillOpacity)
+                        .accessibilityHidden(true)
+                }
+                LinePlot(visible?.gaps ?? model.gaps, x: .value(positionLabel, \.position), y: .value(valueLabel, \.value), series: .value(runLabel, \.run)).interpolationMethod(.linear)
+                    .foregroundStyle(theme.colors.secondary).lineStyle(dash).accessibilityHidden(true)
+                lineMarks(lines, interpolation: interpolation ?? .linear)
+                pointMarks(visible?.points ?? model.points)
+            }
         }
-        descriptor.contentDirection = layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
-        return descriptor
     }
 
-    func updateChartDescriptor(_ descriptor: AXChartDescriptor) {
-        let next = makeChartDescriptor()
-        descriptor.xAxis = next.xAxis
-        descriptor.yAxis = next.yAxis
-        descriptor.series = next.series
-        descriptor.contentDirection = next.contentDirection
+    @ChartContentBuilder private func pointMarks(_ points: [SeriesChartModel<Position>.Observation]) -> some ChartContent {
+        let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
+        let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
+        let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
+        let hasCustomSymbol = model.seriesStyles.values.contains { $0.symbol != nil }
+        switch hasCustomSymbol {
+        case true:
+            ForEach(model.labels.keys.elements, id: \.self) { seriesID in
+                let subset = points.filter { $0.series == seriesID }
+                let shape = model.seriesStyles[seriesID]?.symbol?.shape ?? .circle
+                PointPlot(subset, x: x, y: y).foregroundStyle(by: series).symbol(shape).accessibilityHidden(true)
+            }
+        case false:
+            PointPlot(points, x: x, y: y).foregroundStyle(by: series).accessibilityHidden(true)
+        }
     }
 
-    private func runs(_ point: (SeriesChartModel<Position>.Observation) -> AXDataPoint?) -> [AXDataSeriesDescriptor] {
-        model.observations.chunked(on: \.run).compactMap { _, run in run.first.map { first in AXDataSeriesDescriptor(name: first.name, isContinuous: run.count > 1, dataPoints: run.compactMap(point)) }
+    @ChartContentBuilder private func lineMarks(_ lines: [SeriesChartModel<Position>.Observation], interpolation: InterpolationMethod) -> some ChartContent {
+        let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
+        let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
+        let run: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(Text("Run", bundle: .module), \.run)
+        let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
+        let hasCustomStroke = model.seriesStyles.values.contains { $0.lineWidth != nil || $0.dash != nil }
+        switch hasCustomStroke {
+        case true:
+            ForEach(model.labels.keys.elements, id: \.self) { seriesID in
+                let subset = lines.filter { $0.series == seriesID }
+                let styleSpec = model.seriesStyles[seriesID]
+                let stroke = StrokeStyle(lineWidth: styleSpec?.lineWidth ?? 2, dash: styleSpec?.dash ?? [])
+                LinePlot(subset, x: x, y: y, series: run).foregroundStyle(by: series).lineStyle(stroke).interpolationMethod(interpolation)
+            }
+        case false:
+            let plot = LinePlot(lines, x: x, y: y, series: run).foregroundStyle(by: series)
+            switch differentiate ? series : nil {
+            case let style?: plot.lineStyle(by: style).interpolationMethod(interpolation)
+            case nil: plot.interpolationMethod(interpolation)
+            }
         }
     }
 }

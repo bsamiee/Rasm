@@ -176,7 +176,10 @@ extension EditorSession {
             text.apply(command, in: &selection)
             switch selection.indices(in: text) {
             case .insertionPoint: position.typing = selection.typingAttributes(in: text)
-            case .ranges: document.commit(.attributed(text), selection: position, in: self, at: document.revision, actionName: String(localized: command.label))
+            case .ranges:
+                document.commit(
+                    .attributed(text), selection: position, in: self, at: document.revision, version: document.version, actionName: String(localized: command.label),
+                    attributedRanges: selectedRanges)
             }
         }
     }
@@ -244,7 +247,7 @@ public struct RichTextEditor: View {
                 set: { updated in
                     let ranges = localSelection.nsRanges(in: updated)
                     let position = session.position.selecting(ranges, in: String(updated.characters))
-                    session.document.commit(.attributed(updated), selection: position, in: session, at: session.document.revision)
+                    session.document.commit(.attributed(updated), selection: position, in: session, at: session.document.revision, version: session.document.version)
                 })
         }
     }
@@ -310,8 +313,26 @@ public struct RichTextEditor: View {
             TextEditor(text: textBinding, selection: selectionBinding).scrollContentBackground(.hidden).font(theme.typography.body).focused($isEditorFocused).frame(minHeight: minimumHeight).overlay(
                 alignment: .topLeading
             ) { (isEmpty ? prompt : nil).map { prompt in prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true) } }
-            .modifier(FieldChromeModifier(isFocused: isEditorFocused)).accessibilityLabel(Text(title))
+            .background {
+                switch formattingBar {
+                case .hidden: hiddenShortcutBridge
+                case .automatic, .visible: EmptyView()
+                }
+            }.modifier(FieldChromeModifier(isFocused: isEditorFocused)).accessibilityLabel(Text(title))
         }.windowFocusScope()
+    }
+
+    private var hiddenShortcutBridge: some View {
+        let active = isEditorFocused && !isDisabledBar
+        return ZStack {
+            ForEach(commands.filter { $0.shortcut != nil }, id: \.self) { command in
+                Button {
+                    apply(command)
+                } label: {
+                    EmptyView()
+                }.buttonStyle(.plain).focusable(false).keyboardShortcut(active ? command.shortcut : nil)
+            }
+        }.frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private var commandBar: some View {

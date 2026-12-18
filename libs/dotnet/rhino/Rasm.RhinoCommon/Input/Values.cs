@@ -56,10 +56,13 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
                            out double distance), distance)),
                        distance => Numbered(doc, space, scale.Notation.Based(distance, units.Length), gotDefault: false).Bind(answered))
                    select answer,
-            (Domain<T>.Measured { Scale.Notation: Notation.Angle }, _, _) when asked.Bare => asked.Closed(
-                IO.lift(() => (RhinoGet.GetAngle(asked.Shown, Point3d.Unset, Point3d.Unset,
-                    Conversions.Unset(Default.Bind(static held => Domain.Number(held))), out double radians), radians)),
-                radians => Numbered(doc, Space.Model, radians, gotDefault: false).Bind(answered)),
+            (Domain<T>.Measured { Scale.Notation: Notation.Angle }, _, _) when asked.Bare
+                => from space in ActiveSpace(doc)
+                   from answer in asked.Closed(
+                       IO.lift(() => (RhinoGet.GetAngle(asked.Shown, Point3d.Unset, Point3d.Unset,
+                           Conversions.Unset(Default.Bind(static held => Domain.Number(held))), out double radians), radians)),
+                       radians => Numbered(doc, space, radians, gotDefault: false).Bind(answered))
+                   select answer,
             (Domain<T>.Measured { Scale: var scale }, _, _) => Counted(doc, asked, scale, answered),
             (Domain<T>.Offered or Domain<T>.Any, _, _) when PromptOptions.Offered(Allowed) is { IsEmpty: false } items => Offered(doc, asked, items, Default, answered),
             (Domain<T>.Text or Domain<T>.Any, ValueRequest<string> text, Func<Entered<string>, IO<TOut>> then) => Typed(doc, asked, text, then),
@@ -133,15 +136,22 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
             getter => [new Route<TOut>(GetResult.String, IO.lift(() => new Entered<string>(getter.StringResult(), getter.GotDefault())).Bind(answered))]);
 
     private static IO<TOut> Filed<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<string> request, FileRules rules, Func<Entered<string>, IO<TOut>> answered)
-        => asked.Refused((request.FileMode || (rules.Kinds.IsEmpty
+        => asked.Refused(IO.lift(static () => RhinoApp.IsRunningUnattended || Rhino.Commands.Command.InScriptRunnerCommand())
+            .Bind(scripted => (request.FileMode || (scripted || rules.Kinds.IsEmpty
             ? rules.Choice.Map(open: Some(GetFileNameMode.Open), save: Some(GetFileNameMode.Save), folder: Option<GetFileNameMode>.None)
             : None)).Match(
                 Some: mode => IO.lift(() => Conversions.Known(mode).Bind(known =>
-                    Conversions.Present(RhinoGet.GetFileName(known, Conversions.Unset(request.Default), asked.Shown, parent: null)).ToFin(Errors.Cancelled))),
-                None: () => IO.lift(() => request.Default.Traverse(static held => FilePath.From(held)).As())
+                    Conversions.Present(scripted
+                        ? RhinoGet.GetFileNameScripted(known, request.Default.IfNone(string.Empty))
+                        : RhinoGet.GetFileName(known, Conversions.Unset(request.Default), asked.Shown, parent: null)).ToFin(Errors.Cancelled)))
+                    .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path)))),
+                None: () => scripted
+                    ? Typed(doc, asked, request with { Entry = TextEntry.Literal },
+                        entered => IO.lift(() => request.Allowed.Admitted(entered.Value)).Bind(value => answered(entered with { Value = value })))
+                    : IO.lift(() => request.Default.Traverse(static held => FilePath.From(held)).As())
                     .Bind(current => new ValueDialog<FilePath>(LocalText.Of(asked.Text), ValueKind.File(rules)) { Initial = current }.Ask(Some(doc)))
-                    .Map(static chosen => chosen.To()))
-            .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path))))).OnMainThread;
+                    .Map(static chosen => chosen.To())
+                    .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path))))))).OnMainThread;
 
     private static IO<TOut> Colored<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<System.Drawing.Color> request, Func<Entered<System.Drawing.Color>, IO<TOut>> answered)
         => asked.Run(

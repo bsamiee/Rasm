@@ -23,56 +23,75 @@ package enum UnixSocket: Sendable {
         }
 
         package mutating func readLine() async throws(Errno) -> Data? {
-            guard !Task.isCancelled else { throw .canceled }
-            if let newline = unread.firstIndex(of: Self.delimiter) {
+            switch (Task.isCancelled, unread.firstIndex(of: Self.delimiter)) {
+            case (true, _): throw .canceled
+            case (false, let newline?):
                 let end = unread.index(after: newline)
                 let line = unread[..<end]
                 unread = unread[end...]
                 return line
+            case (false, nil):
+                let descriptor = socket.descriptor
+                let pending = unread
+                let (remaining, outcome) = await Self.perform { Self.readLine(from: descriptor, pending: pending) }
+                unread = remaining
+                return try (Task.isCancelled ? .failure(.canceled) : outcome).get()
             }
-            let descriptor = socket.descriptor
-            let pending = unread
-            unread = Data()
-            let (next, outcome) = await Self.perform { Self.readLine(from: descriptor, pending: pending) }
-            guard !Task.isCancelled else { throw .canceled }
-            unread = next
-            return try outcome.get()
         }
 
         private static func perform<Value: Sendable>(_ operation: @escaping @Sendable () -> Value) async -> Value {
             await withCheckedContinuation { reply in DispatchQueue.global().async { reply.resume(returning: operation()) } }
         }
 
-        private static func readLine(from descriptor: FileDescriptor, pending: Data) -> (Data, Result<Data?, Errno>) {
-            var line = pending
-            let chunks = sequence(state: ()) { _ -> Result<Data, Errno>? in
-                Result { () throws(Errno) -> Data in
-                    var bytes = Data(count: Int(Darwin.getpagesize()))
-                    let count = try unsafe bytes.withUnsafeMutableBytes { buffer throws(Errno) in
-                        try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor.rawValue, buffer.baseAddress, buffer.count) }
-                    }
-                    bytes.count = count
-                    return bytes
+        private enum Chunk {
+            case partial(Data)
+            case complete(Data, remaining: Data)
+            case end
+            case failure(Errno)
+
+            var lineBytes: Data? {
+                switch self {
+                case .partial(let bytes), .complete(let bytes, _): bytes
+                case .end, .failure: nil
                 }
             }
-            let end = chunks.lazy.compactMap { chunk -> (Data, Result<Data?, Errno>)? in
-                switch chunk {
-                case .failure(let error): return (line, .failure(error))
-                case .success(let bytes) where bytes.isEmpty: return (Data(), line.isEmpty ? .success(nil) : .failure(.badMessage))
-                case .success(let bytes):
-                    switch bytes.firstIndex(of: delimiter) {
-                    case let newline?:
-                        line.append(bytes[...newline])
-                        return (bytes.suffix(from: bytes.index(after: newline)), .success(line))
-                    case nil:
-                        line.append(bytes)
-                        return nil
-                    }
+        }
+
+        private static func receive(from descriptor: FileDescriptor) -> Chunk {
+            let outcome = Result { () throws(Errno) -> Data in
+                var bytes = Data(count: Int(Darwin.getpagesize()))
+                let count = try unsafe bytes.withUnsafeMutableBytes { buffer throws(Errno) in
+                    try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor.rawValue, buffer.baseAddress, buffer.count) }
                 }
-            }.first { _ in true }
-            return switch end {
-            case let result?: result
-            case nil: preconditionFailure("Socket reads end with a line, EOF, or an error")
+                return bytes.prefix(count)
+            }
+            return switch outcome {
+            case .failure(let error): .failure(error)
+            case .success(let bytes) where bytes.isEmpty: .end
+            case .success(let bytes):
+                bytes.firstIndex(of: delimiter).map { newline in
+                    .complete(bytes[...newline], remaining: bytes.suffix(from: bytes.index(after: newline)))
+                } ?? .partial(bytes)
+            }
+        }
+
+        private static func readLine(from descriptor: FileDescriptor, pending: Data) -> (Data, Result<Data?, Errno>) {
+            let chunks = Array(sequence(first: receive(from: descriptor)) { chunk in
+                switch chunk {
+                case .partial: receive(from: descriptor)
+                case .complete, .end, .failure: nil
+                }
+            })
+            let line =
+                switch (pending.isEmpty, chunks.count, chunks.first?.lineBytes) {
+                case (true, 1, let bytes?): bytes
+                default: pending + Data(chunks.lazy.compactMap(\.lineBytes).joined())
+                }
+            return switch chunks.last {
+            case .complete(_, let remaining)?: (remaining, .success(line))
+            case .end?: (Data(), line.isEmpty ? .success(nil) : .failure(.badMessage))
+            case .failure(let error)?: (line, .failure(error))
+            case .partial?, nil: preconditionFailure("Socket reads end with a line, EOF, or an error")
             }
         }
     }
@@ -86,7 +105,10 @@ package enum UnixSocket: Sendable {
         at path: FilePath, timeout: Duration = .seconds(5), serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws -> Void,
         client body: @escaping @Sendable (inout Client) async throws -> Void
     ) async throws(any Error) {
-        guard timeout >= .zero else { throw Errno.invalidArgument }
+        switch timeout {
+        case ..<Duration.zero: throw Errno.invalidArgument
+        default: ()
+        }
         try await withThrowingTaskGroup(of: Completion.self) { tasks in
             try Task.checkCancellation()
             let (readiness, signal) = AsyncThrowingStream<Void, any Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
@@ -103,14 +125,20 @@ package enum UnixSocket: Sendable {
             tasks.addTask {
                 do {
                     async let _ = { () async in
-                        if timeout > .zero, (try? await Task.sleep(for: timeout)) != nil {
+                        switch timeout {
+                        case .zero: ()
+                        default:
+                            do { try await Task.sleep(for: timeout) } catch { return }
                             signal.finish(throwing: Errno.timedOut)
                         }
                     }()
                     var ready = readiness.makeAsyncIterator()
                     let started = try await ready.next(isolation: nil) != nil
                     try Task.checkCancellation()
-                    guard started else { throw Errno.socketNotConnected }
+                    switch started {
+                    case true: ()
+                    case false: throw Errno.socketNotConnected
+                    }
                 }
                 let socket = try open(at: path, timeout: timeout) { descriptor, address, length in
                     unsafe Darwin.connect(descriptor, address, length)

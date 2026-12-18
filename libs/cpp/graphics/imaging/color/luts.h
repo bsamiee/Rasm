@@ -8,13 +8,20 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Lut_interpolation_code { lut_interpolation_code_trilinear, lut_interpolation_code_tetrahedral } Lut_interpolation_code;
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
+typedef enum Lut_interpolation_code : uint32_t { lut_interpolation_code_trilinear, lut_interpolation_code_tetrahedral } Lut_interpolation_code;
 
 typedef enum __attribute__((flag_enum)) Channel_curve_flags : uint32_t {
     channel_curve_flag_none = 0U,
     channel_curve_flag_half_domain = 1U << 0U,
     channel_curve_flag_inverted = 1U << 1U
 } Channel_curve_flags;
+
+static_assert(sizeof(Lut_interpolation_code) == 4U && alignof(Lut_interpolation_code) == 4U);
+static_assert(sizeof(Channel_curve_flags) == 4U && alignof(Channel_curve_flags) == 4U);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,6 +32,14 @@ typedef struct Cube_parameters {
     packed_float3 domain_maximum;
     metal_table_texture lattice;
 } Cube_parameters;
+
+typedef struct Cube3d_parameters {
+    Lut_interpolation_code interpolation;
+    uint32_t size;
+    packed_float3 domain_minimum;
+    packed_float3 domain_maximum;
+    metal_table_texture_3d lattice;
+} Cube3d_parameters;
 
 typedef struct Monotonic_span_parameters {
     uint32_t rising;
@@ -70,12 +85,20 @@ typedef struct Signal_color {
 } Signal_color;
 
 static_assert(sizeof(Cube_parameters) == 40U && alignof(Cube_parameters) == 8U);
+static_assert(sizeof(Cube3d_parameters) == 40U && alignof(Cube3d_parameters) == 8U);
+static_assert(__builtin_offsetof(Cube3d_parameters, interpolation) == 0U && __builtin_offsetof(Cube3d_parameters, size) == 4U);
+static_assert(__builtin_offsetof(Cube3d_parameters, domain_minimum) == 8U && __builtin_offsetof(Cube3d_parameters, domain_maximum) == 20U);
+static_assert(__builtin_offsetof(Cube3d_parameters, lattice) == 32U);
 static_assert(sizeof(Monotonic_span_parameters) == 12U && alignof(Monotonic_span_parameters) == 4U);
 static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_parameters) == 8U);
 static_assert(sizeof(Affine_parameters) == 64U && alignof(Affine_parameters) == 4U);
 static_assert(sizeof(Range_parameters) == 16U && alignof(Range_parameters) == 4U);
 static_assert(sizeof(Cdl_parameters) == 60U && alignof(Cdl_parameters) == 4U);
 static_assert(sizeof(Signal_color) == 16U && alignof(Signal_color) == 4U);
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -121,6 +144,37 @@ template <typename Parameters, typename Read>
 
 [[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters) -> float3 {
     return cube_sampled(color, parameters, [&](const uint index) { return table_entry(parameters.lattice, index).rgb; });
+}
+
+template <bool Tetrahedral>
+[[gnu::always_inline, gnu::flatten]] inline auto cube3d_sampled(const float3 color, const Cube3d_parameters parameters) -> float3 {
+    const float3 minimum = float3(parameters.domain_minimum);
+    const float3 span = float3(parameters.domain_maximum) - minimum;
+    const float3 uvw = metal::saturate(metal::select(float3(0.0F), (color - minimum) / span, span != 0.0F));
+    const auto trilinear = [&] {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        const float side = float(metal::max(parameters.size, 1U));
+        const float3 coords = ((side - 1.0F) * uvw + 0.5F) / side;
+        return parameters.lattice.sample(linear, coords, metal::level(0.0F)).rgb;
+    };
+    const auto tetrahedral = [&] {
+        const int size = int(metal::max(parameters.size, 2U));
+        const float3 position = uvw * float(size - 1);
+        const int3 node = metal::min(int3(position), int3(size - 2));
+        const float3 fraction = position - float3(node);
+        const auto [high, middle, low] = channel_order(fraction);
+        const uint3 axes = uint3(0U, 1U, 2U);
+        const auto corner = [&](const int3 offset) { return parameters.lattice.read(uint3(node + offset), 0U).rgb; };
+        const float3 start = corner(int3(0));
+        const float3 first = corner(int3(axes == high));
+        const float3 second = corner(int3(axes != low));
+        return start + fraction[high] * (first - start) + fraction[middle] * (second - first) + fraction[low] * (corner(int3(1)) - second);
+    };
+    return parameters.size <= 1U ? parameters.lattice.read(uint3(0U), 0U).rgb : Tetrahedral ? tetrahedral() : trilinear();
+}
+
+[[gnu::always_inline, gnu::flatten]] inline auto cube3d_applied(const float3 color, const Cube3d_parameters parameters) -> float3 {
+    return parameters.interpolation == lut_interpolation_code_tetrahedral ? cube3d_sampled<true>(color, parameters) : cube3d_sampled<false>(color, parameters);
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters) -> float3 {

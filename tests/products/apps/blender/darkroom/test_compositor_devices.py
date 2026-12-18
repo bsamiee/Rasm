@@ -1,6 +1,7 @@
 """Cycles device selection and CPU and GPU parity for Darkroom compositor stacks."""
 
 from collections.abc import Callable, Mapping
+from os import environ
 import sys
 from types import SimpleNamespace
 
@@ -26,8 +27,8 @@ _STACKS = (
 
 
 @pytest.mark.parametrize(
-    ("graphics", "available", "expected"),
-    (
+    "graphics, available, expected",
+    [
         pytest.param(None, (ComputeBackend.CPU, ComputeBackend.OPTIX), ComputeBackend.CPU, id="cpu-profile"),
         pytest.param(GpuBackend.METAL, (ComputeBackend.CPU, ComputeBackend.OPTIX), None, id="metal-unavailable"),
         pytest.param(GpuBackend.METAL, (ComputeBackend.CPU, ComputeBackend.METAL), ComputeBackend.METAL, id="metal-without-ray-tracing"),
@@ -36,45 +37,68 @@ _STACKS = (
         pytest.param(GpuBackend.VULKAN, (ComputeBackend.CUDA, ComputeBackend.OPTIX), ComputeBackend.OPTIX, id="prefer-optix"),
         pytest.param(GpuBackend.OPENGL, (ComputeBackend.CPU, ComputeBackend.HIP), ComputeBackend.HIP, id="opengl-with-hip"),
         pytest.param(GpuBackend.OPENGL, (ComputeBackend.CPU,), None, id="opengl-without-compute-gpu"),
-    ),
+    ],
 )
 def test_cycles_profile_resolves_eligible_compute_backend(graphics: GpuBackend | None, available: tuple[ComputeBackend, ...], expected: ComputeBackend | None) -> None:
+    """Explicit GPU profiles require compatible compute hardware and prefer native ray tracing."""
     assert resolve_backend(graphics, available) is expected
 
 
 @pytest.mark.parametrize(
-    ("driver_compatible", "metal_rt", "expected"),
-    (
-        pytest.param(False, (True,), (ComputeBackend.CPU,), id="unsupported-driver"),
-        pytest.param(True, (False, True), (ComputeBackend.CPU, ComputeBackend.METAL), id="mixed-metalrt-support"),
-    ),
+    "driver_compatible, expected",
+    [pytest.param(False, (ComputeBackend.CPU,), id="unsupported-driver"), pytest.param(True, (ComputeBackend.CPU, ComputeBackend.METAL, ComputeBackend.METAL_RT), id="mixed-metalrt-support")],
 )
-def test_unavailable_metalrt_preserves_scene_and_preferences(
-    scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch, driver_compatible: bool, metal_rt: tuple[bool, ...], expected: tuple[ComputeBackend, ...]
-) -> None:
+def test_metalrt_selects_compatible_devices_and_restores_settings(scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch, expected: tuple[ComputeBackend, ...], *, driver_compatible: bool) -> None:
+    """Use driver-compatible ray-tracing devices inside the scope and restore actual Blender state on exit."""
     preferences = bpy.context.preferences
     assert preferences is not None
     cycles_preferences = preferences.addons["cycles"].preferences
     assert cycles_preferences is not None
-    cpu = SimpleNamespace(type="CPU", meets_driver_requirement=True, use_hardware_raytracing=False)
-    metal = tuple(SimpleNamespace(type="METAL", meets_driver_requirement=driver_compatible, use_hardware_raytracing=support) for support in metal_rt)
-
-    def reject_device_update(*_args: object) -> None:
-        pytest.fail("An availability query updated the Cycles device preferences")
-
-    monkeypatch.setattr(type(cycles_preferences), "get_device_types", lambda *_args: (("METAL", "Metal", "", 5),))
-    monkeypatch.setattr(type(cycles_preferences), "update_device_entries", reject_device_update)
-    monkeypatch.setattr(sys.modules["_cycles"], "available_devices", lambda _type: (cpu, *metal))
+    native = sys.modules["_cycles"]
+    cuda, optix, hip, _, oneapi, hiprt = native.get_device_types()
+    cpu = SimpleNamespace(id="test-cpu", name="CPU", type="CPU", meets_driver_requirement=True, use_hardware_raytracing=False)
+    metal = (
+        SimpleNamespace(id="test-rt", name="RT", type="METAL", meets_driver_requirement=driver_compatible, use_hardware_raytracing=True),
+        SimpleNamespace(id="test-metal", name="Metal", type="METAL", meets_driver_requirement=driver_compatible, use_hardware_raytracing=False),
+        SimpleNamespace(id="test-old", name="Old driver", type="METAL", meets_driver_requirement=False, use_hardware_raytracing=True),
+    )
+    monkeypatch.setenv("CYCLES_METALRT", "0")
+    monkeypatch.setattr(native, "get_device_types", lambda: (cuda, optix, hip, True, oneapi, hiprt))
+    monkeypatch.setattr(native, "available_devices", lambda kind: (*metal, cpu) if kind == "METAL" else (cpu,))
     scene.render.engine = "BLENDER_EEVEE"
+    scene.render.threads_mode = "FIXED"
+    scene.render.threads = 3
     scene.render.threads_mode = "AUTO"
-    settings = (scene.render.threads, scene.render.compositor_device, scene.path_resolve("cycles.device"))
-    devices = (cycles_preferences.path_resolve("compute_device_type"), cycles_preferences.path_resolve("metalrt"))
+    scene.render.compositor_device = "CPU"
 
+    def device_preferences() -> tuple[object, ...]:
+        devices = cycles_preferences.path_resolve("devices")
+        assert isinstance(devices, bpy.types.bpy_prop_collection)
+        return (cycles_preferences.path_resolve("compute_device_type"), cycles_preferences.path_resolve("metalrt"), tuple((entry.type, entry.id, entry.name, entry.use) for entry in devices))
+
+    before = device_preferences()
+    scene_device = scene.path_resolve("cycles.device")
     assert available_backends() == expected
-    assert not configure_cycles_device(scene, ComputeBackend.METAL_RT, threads=2)
-    assert (scene.render.engine, scene.render.threads_mode) == ("BLENDER_EEVEE", "AUTO")
-    assert (scene.render.threads, scene.render.compositor_device, scene.path_resolve("cycles.device")) == settings
-    assert (cycles_preferences.path_resolve("compute_device_type"), cycles_preferences.path_resolve("metalrt")) == devices
+    assert device_preferences() == before
+    with configure_cycles_device(scene, ComputeBackend.METAL_RT, threads=2) as configured:
+        assert configured == driver_compatible
+        match configured:
+            case True:
+                assert (scene.render.engine, scene.render.threads_mode, scene.render.threads, scene.render.compositor_device) == ("CYCLES", "FIXED", 2, "GPU")
+                assert scene.path_resolve("cycles.device") == "GPU"
+                assert (cycles_preferences.path_resolve("compute_device_type"), cycles_preferences.path_resolve("metalrt")) == ("METAL", "ON")
+                assert environ["CYCLES_METALRT"] == "1"
+                devices = cycles_preferences.path_resolve("devices")
+                assert isinstance(devices, bpy.types.bpy_prop_collection)
+                assert {entry.id for entry in devices if entry.type in {"METAL", "CPU"} and entry.use} == {"test-rt"}
+            case False:
+                assert device_preferences() == before
+                assert scene.render.engine == "BLENDER_EEVEE"
+    assert device_preferences() == before
+    assert environ["CYCLES_METALRT"] == "0"
+    assert (scene.render.engine, scene.render.threads_mode, scene.render.compositor_device, scene.path_resolve("cycles.device")) == ("BLENDER_EEVEE", "AUTO", "CPU", scene_device)
+    scene.render.threads_mode = "FIXED"
+    assert scene.render.threads == 3
 
 
 @pytest.mark.parametrize("stack", _STACKS)

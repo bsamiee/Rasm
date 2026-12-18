@@ -85,5 +85,6 @@ Decoders write one name per quantity in every language, `snake_case` with a unit
 |  [07]   | `peak_bytes`, `live_bytes`            | Heap peak above entry, bytes retained              |
 |  [08]   | `footprint_bytes`                     | Physical footprint within the measured interval    |
 |  [09]   | `resident_peak_bytes`                 | Resident peak of the process                       |
-|  [10]   | `gpu_bytes`, `gpu_passes`             | Bytes processed and passes of one GPU submission   |
+|  [10]   | `gpu_bytes`, `gpu_passes`             | Submission resource bytes and encoded GPU passes   |
 |  [11]   | `gpu_allocated_bytes`                 | Growth of device allocations across measured calls |
+|  [12]   | `gpu_argument_tables`                 | Argument tables retained for one GPU submission    |

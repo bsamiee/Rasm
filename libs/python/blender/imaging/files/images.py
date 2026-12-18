@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 import contextlib
 from enum import StrEnum
 import functools
+import itertools
 import pathlib
 from types import MappingProxyType
 from typing import Annotated, Final, get_args, Literal, Self
@@ -25,6 +26,7 @@ from .buffers import checked, Coded, Coding, Depth, pixels, unassociated
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Subsampling = Literal["4:4:4", "4:2:2", "4:2:0", "4:1:1"]
+type CicpCode = tuple[int, int, int, int]
 
 
 class Codec(StrEnum):
@@ -37,6 +39,8 @@ class Codec(StrEnum):
     PXR24 = "pxr24"
     B44 = "b44"
     B44A = "b44a"
+    HTJ2K256 = "htj2k256"
+    ZSTD = "zstd"
     LZW = "lzw"
     PACKBITS = "packbits"
     LOSSLESS = "lossless"
@@ -48,17 +52,36 @@ UNTAGGED: Final = ("default_byte", "default_float")
 
 # --- [TABLES] ---------------------------------------------------------------------------
 
-_DEPTH_WRITERS: Final = MappingProxyType({
+DEPTH_WRITERS: Final = MappingProxyType({
     Depth.UINT8: frozenset({"bmp", "dpx", "fits", "ico", "iff", "jpeg", "jpeg2000", "png", "pnm", "rla", "sgi", "targa", "tiff", "webp"}),
     Depth.UINT16: frozenset({"dpx", "iff", "jpeg2000", "png", "pnm", "rla", "sgi", "tiff"}),
     Depth.HALF: frozenset({"openexr", "tiff"}),
     Depth.FLOAT: frozenset({"dpx", "fits", "hdr", "openexr", "pnm", "rla", "tiff"}),
 })
-_CODEC_WRITERS: Final = MappingProxyType({
+CODEC_WRITERS: Final = MappingProxyType({
     Codec.NONE: frozenset({"openexr", "tiff"}),
-    **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A), frozenset({"openexr"})),
+    **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A, Codec.HTJ2K256), frozenset({"openexr"})),
+    Codec.ZSTD: frozenset({"openexr", "tiff"}),
     **dict.fromkeys((Codec.LZW, Codec.PACKBITS), frozenset({"tiff"})),
     Codec.LOSSLESS: frozenset({"webp"}),
+})
+INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
+    "srgb_rec709_display": (1, 13, 0, 1),
+    "srgb_rec709_scene": (1, 13, 0, 1),
+    "srgb_p3d65_display": (12, 13, 0, 1),
+    "srgb_p3d65_scene": (12, 13, 0, 1),
+    "pq_rec2020_display": (9, 16, 0, 1),
+    "pq_p3d65_display": (12, 16, 0, 1),
+    "hlg_rec2020_display": (9, 18, 0, 1),
+    "g22_rec709_display": (1, 4, 0, 1),
+    "g24_rec709_display": (1, 1, 0, 1),
+    "g26_p3d65_display": (12, 17, 0, 1),
+    "lin_rec709_scene": (1, 8, 0, 1),
+    "lin_rec2020_scene": (9, 8, 0, 1),
+    "lin_p3d65_scene": (12, 8, 0, 1),
+    "lin_rec709_display": (1, 8, 0, 1),
+    "lin_rec2020_display": (9, 8, 0, 1),
+    "lin_p3d65_display": (12, 8, 0, 1),
 })
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -73,7 +96,7 @@ class Plain(Case, frozen=True, kw_only=True):
     @property
     def writers(self) -> frozenset[str]:
         """Writers the codec names."""
-        return _CODEC_WRITERS[self.codec]
+        return CODEC_WRITERS[self.codec]
 
     @property
     def lossy(self) -> bool:
@@ -201,7 +224,7 @@ class Format(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def depths(self) -> tuple[Depth, ...]:
         """Depths format writer stores unchanged."""
-        return tuple(depth for depth in Depth if self.name in _DEPTH_WRITERS[depth])
+        return tuple(depth for depth in Depth if self.name in DEPTH_WRITERS[depth])
 
     @property
     def compressions(self) -> tuple[Compression, ...]:
@@ -229,6 +252,22 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     colorspace: str
     header: OpenImageIO.ImageSpec = msgspec.field(default_factory=OpenImageIO.ImageSpec)
 
+    @classmethod
+    def layers(cls, path: pathlib.Path) -> Outcome[tuple[str, ...]]:
+        """Returns distinct layer names declared across all subimage headers at `path` without decoding pixels."""
+
+        def inspected(image: OpenImageIO.ImageInput) -> Outcome[tuple[str, ...]]:
+            specs = tuple(image.spec() for _ in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
+            names = dict.fromkeys(
+                owner if separator else spec.get_string_attribute("name")
+                for spec in specs
+                for channel in spec.channelnames
+                for owner, separator, _ in (channel.rpartition("."),)
+            )
+            return Ok(tuple(names))
+
+        return opened(path, inspected)
+
     @property
     def aspect(self) -> float:
         """Displayed pixel width over height under the written pixel aspect."""
@@ -245,7 +284,15 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             lambda image: pixels(image).map(lambda values: msgspec.structs.replace(self, pixels=values, header=image.spec()))
         )
 
-    def written(self, path: pathlib.Path, storage: Storage, fields: Mapping[str, str], config: PyOpenColorIO.Config) -> Outcome[pathlib.Path]:
+    def written(
+        self,
+        path: pathlib.Path,
+        storage: Storage,
+        fields: Mapping[str, str],
+        config: PyOpenColorIO.Config,
+        *,
+        color_config: OpenImageIO.ColorConfig | None = None,
+    ) -> Outcome[pathlib.Path]:
         """Writes pixels at the storage depth, integer depths coded through its coding, with header, text fields, compression, and colorspace tags to the writer `path` suffix names.
 
         Returns:
@@ -268,7 +315,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 *(
                     ("CICP", OpenImageIO.TypeDesc("int[4]"), (code[0], code[1], 0, 1))
                     for code in identifier
-                    .bind(lambda name: option.of_optional(OpenImageIO.ColorConfig("ocio://default").get_cicp(name)))
+                    .bind(lambda name: cicp_code(name, color_config))
                     .filter(lambda code: tagged and code[1] != bt709_transfer)
                     .to_list()
                 ),
@@ -394,7 +441,15 @@ def written(path: pathlib.Path, write: Callable[[pathlib.Path], object]) -> Outc
     Returns:
         Path, or `UNWRITABLE` fault for folder creation, encoding, or commit.
     """
-    return committed(path, lambda stage: catch(catch(write, exception=OSError), exception=ValueError)(stage).map_error(functools.partial(Fault.of, Reason.UNWRITABLE, path)))
+
+    def encoded(stage: pathlib.Path) -> Outcome[pathlib.Path]:
+        try:
+            write(stage)
+        except (OSError, ValueError) as error:
+            return Error(Fault.of(Reason.UNWRITABLE, path, error))
+        return Ok(path)
+
+    return committed(path, encoded)
 
 
 def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], tuple[Subimage, ...]]) -> Outcome[pathlib.Path]:
@@ -448,6 +503,26 @@ def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsamp
 # --- [COLOR_TAGS]
 
 
+@functools.lru_cache(maxsize=1)
+def default_color_config() -> OpenImageIO.ColorConfig:
+    """Returns a cached default OpenImageIO color configuration."""
+    return OpenImageIO.ColorConfig("ocio://default")
+
+
+def cicp_code(interop_id: str, color_config: OpenImageIO.ColorConfig | None) -> Option[CicpCode]:
+    """Resolves a Color Interop Forum identifier to its ISO/IEC 23091-2 CICP quadruple using the caller's color config or canonical table."""
+
+    def from_config(held: OpenImageIO.ColorConfig) -> Option[CicpCode]:
+        match held.get_cicp(interop_id):
+            case [primaries, transfer, *_]:
+                return Some((int(primaries), int(transfer), 0, 1))
+            case _:
+                return NOTHING
+
+    mapped = option.of_optional(INTEROP_TO_CICP.get(interop_id))
+    return from_config(color_config).or_else(mapped) if color_config is not None else mapped.or_else_with(lambda: from_config(default_color_config()))
+
+
 def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[bytes]]:
     """Reads the ICC profile a colorspace names from config search path.
 
@@ -472,6 +547,7 @@ def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[byt
 
 __all__ = [
     "UNTAGGED",
+    "CicpCode",
     "Codec",
     "Compression",
     "Deflate",

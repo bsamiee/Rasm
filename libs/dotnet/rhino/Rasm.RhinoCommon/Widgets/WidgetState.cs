@@ -63,6 +63,9 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior, NodaTime.Duration
     internal T Sample<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
         => Keyframed ? target : Retargeted(key, target, now, curve);
 
+    internal Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T>
+        => prior.Find(key).Bind(static held => Optional(held as Morph<T>)).Map(static held => held.To);
+
     private T Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T> {
         Morph<T> motion = curve is TimingCurve.Instant
             ? new(target, target, now, curve)
@@ -145,6 +148,8 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public T Sampled<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
         => Transitions.Sample(_scope.Keyed(key), target, now, Theme.Exists(static theme => theme.Motion != MotionLevel.Full) ? s_instant : curve);
+
+    public Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T> => Transitions.Destination<T>(_scope.Keyed(key));
 
     public Option<Fraction> Sampled(Key key, MotionCycle cycle) => Sampled(key, cycle, Transitions.Now);
 

@@ -118,8 +118,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
                     select unit, new Redraw.AllViews())
                 from shown in DarkroomState.Write(doc, view => view.ViewportComparison.Map(static held => held.Session) == expected.Map(static held => held.Session)
                     ? view with { ViewportComparison = None, ShowViewport = true } : view)
-                from page in ViewRows.Page(room, DarkroomInterface.Views)
-                select unit).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
+                select shown).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
 
         IO<Unit> Ready(bool exact)
             => from view in DarkroomState.ViewOf(doc).Read

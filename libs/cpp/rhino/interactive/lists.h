@@ -274,7 +274,8 @@ typedef enum __attribute__((flag_enum)) rhino_presence_flags : uint32_t {
     rhino_presence_flags_dark = 1U << 3U,
     rhino_presence_flags_output = 1U << 4U,
     rhino_presence_flags_waits = 1U << 5U,
-    rhino_presence_flags_observe = 1U << 6U
+    rhino_presence_flags_observe = 1U << 6U,
+    rhino_presence_flags_keyframed = 1U << 7U
 } rhino_presence_flags;
 
 typedef enum rhino_display_pool : uint32_t {

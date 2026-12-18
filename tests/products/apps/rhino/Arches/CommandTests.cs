@@ -212,6 +212,9 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from opened in Macro.Of(WallOpening.Definition).Run(doc)
             from cut in IO.lift(() => {
                 Assert.True(Assert.IsType<RhinoObject>(doc.Objects.FindId(parent), exactMatch: false).IsHidden);
+                RhinoObject owner = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(ring));
+                Arch attached = Arch.Definition.State(owner).ThrowIfFail();
+                Assert.Equal(2d, attached.Wall.ToFin().ThrowIfFail().Depth, doc.ModelAbsoluteTolerance);
                 RhinoObject child = Assert.Single(doc.Objects, obj => !obj.IsHidden && obj.Id != ring);
                 Brep pierced = Assert.IsType<Brep>(child.Geometry);
                 Assert.False(pierced.IsPointInside(new Point3d(-5.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
@@ -228,9 +231,45 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.True(remaining.IsPointInside(new Point3d(-5.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
                 Assert.False(remaining.IsPointInside(new Point3d(7.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
                 RhinoObject arch = Assert.IsType<RhinoObject>(doc.Objects.FindId(ring), exactMatch: false);
-                Assert.Equal(2d, arch.Geometry.GetBoundingBox(accurate: true).Diagonal.Z, doc.ModelAbsoluteTolerance);
+                Assert.Equal(0.5d, arch.Geometry.GetBoundingBox(accurate: true).Diagonal.Z, doc.ModelAbsoluteTolerance);
             }).OnMainThread
             select recut));
+    }
+
+    [Fact]
+    public async Task AWallOpeningCutsOnlyTheLeafTouchingTheArchAndRestoreRecoversBothLeaves() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Arch arch = Springings.Semicircle;
+        Point3d atOpening = new(0d, 1d, -1d);
+        Point3d behindOpening = new(0d, 1d, -11d);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from recording in Scopes.Changed(static () => HistorySettings.RecordingEnabled, static value => HistorySettings.RecordingEnabled = value, value: true)
+            from front in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -2d, 10d, 10d, 0d)))
+            from back in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -12d, 10d, 10d, -10d)))
+            from assembled in IO.lift(() => front.Append(back))
+            let wall = doc.Objects.AddBrep(front)
+            from placed in Arch.Definition.Add(doc, arch)
+            from selected in Calls.Accepted(() => doc.Objects.Select(wall))
+            from cut in Macro.Of(WallOpening.Definition).Run(doc)
+            from freed in IO.lift(() => {
+                RhinoObject owner = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(placed));
+                Arch opened = Arch.Definition.State(owner).ThrowIfFail();
+                Assert.Equal(2d, opened.Wall.ToFin().ThrowIfFail().Depth, doc.ModelAbsoluteTolerance);
+                Brep[] leaves = doc.Objects.Where(static found => !found.IsHidden).Select(static found => found.Geometry).OfType<Brep>().ToArray();
+                Assert.NotEmpty(leaves);
+                Assert.DoesNotContain(leaves, leaf => leaf.IsPointInside(atOpening, doc.ModelAbsoluteTolerance, strictlyIn: true));
+                Assert.Contains(leaves, leaf => leaf.IsPointInside(behindOpening, doc.ModelAbsoluteTolerance, strictlyIn: true));
+            })
+            from restored in WallOpening.For(doc, placed, restore: true)
+            from repaired in IO.lift(() => {
+                RhinoObject source = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(wall));
+                Assert.False(source.IsHidden);
+                Brep whole = Assert.IsType<Brep>(source.Geometry);
+                Assert.True(whole.IsPointInside(atOpening, doc.ModelAbsoluteTolerance, strictlyIn: true));
+                Assert.True(whole.IsPointInside(behindOpening, doc.ModelAbsoluteTolerance, strictlyIn: true));
+                Assert.Equal(new[] { wall, placed }.Order(), doc.Objects.Select(static found => found.Id).Order());
+            })
+            select repaired));
     }
 
     [Fact]

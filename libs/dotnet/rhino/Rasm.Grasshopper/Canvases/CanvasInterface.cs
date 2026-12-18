@@ -44,14 +44,14 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
            from session in Scopes.Acquired(Interface.Open(host, store, layout, Clock))
            select unit;
 
-    private IO<StateSource<SessionLayout>> Layout => IO.lift(() => {
-        SessionLayout fallback = Pinned(new SessionLayout(Interface.Start.IfNone(Key.Slot.Tools)));
-        Option<StateSource<SessionLayout>> source =
-            from key in LayoutKey
-            from node in SettingsNode.Current.ToOption()
-            select Preference.Stored<SessionLayout>(node, key).Map(stored => Pinned(stored.IfNone(fallback)), static layout => Some(Pinned(layout))).State;
-        return source.IfNone(() => StateSource.Held(fallback));
-    });
+    private IO<StateSource<SessionLayout>> Layout
+        => IO.lift(() => (
+                from key in LayoutKey
+                from node in SettingsNode.Current.ToOption()
+                select Preference.Stored<SessionLayout>(node, key).Map(stored => Pinned(stored.IfNone(Fallback)), static layout => Some(Pinned(layout))).State)
+            .IfNone(() => StateSource.Held(Fallback)));
+
+    private SessionLayout Fallback => Pinned(new SessionLayout(Interface.Start.IfNone(Key.Slot.Tools)));
 
     private static SessionLayout Pinned(SessionLayout layout) => layout with { Panel = PanelState.Undocked };
 
@@ -69,9 +69,10 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
 internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, Shaping shaping) : IPaneHost {
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
-    private bool _projected;
+    private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);
     private bool OwnsDocument => ReferenceEquals(canvas.Document, document);
-    private bool Moving => _projected || canvas.FocusObject is PanInteraction or ZoomInteraction;
+    private bool Interacting => canvas.FocusObject is PanInteraction or ZoomInteraction;
+    private bool Moving => _motion.Value.IsSome || Interacting;
 
     public IO<Stage> Stage => docked.Hosted.Stage.Map(Staged);
 
@@ -103,6 +104,10 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
                prior.Exchange(_ => Some(next)).Bind(last => answer(new HostSignal.Staged(next)).Map(unit)
                    .Catch(error => prior.SwapIO(current => current == Some(next) ? last : current).Bind(_ => IO.fail<Unit>(error))).As())).As())
            let restage = Stage.Bind(measure)
+           let settle = IO.lift(() => Interacting).Bind(held => unless(held, Scopes.Clear(_motion)
+               >> IO.lift(() => prior.Value.Exists(stage => stage.Moving != Moving)).Bind(changed => when(changed, restage).As())).As())
+           let moved = IO.lift(() => _motion.Value.IsNone)
+               .Bind(resting => when(resting, Scopes.Replace(_motion, MainLoop.Idle.Within(_ => settle)).Scoped(Some(_scope))).As()) >> restage
            from forwarded in docked.Hosted.Listen(signal => signal switch {
                HostSignal.Staged staged => IO.lift(() => Staged(staged.Stage)).Bind(measure).Map(static _ => false),
                HostSignal.Appeared appeared => OwnsDocument ? answer(new HostSignal.Appeared(Appeared(appeared.Appearance))) : IO.pure(value: false),
@@ -112,12 +117,9 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
                from appeared in CanvasAppearance.Watch(canvas).Within(_ => when(OwnsDocument,
                    Appearance.Bind(appearance => answer(new HostSignal.Appeared(appearance))) >> restage).As())
                from modified in CanvasEvents.ModelChanged(canvas, document).PerTurn().Within(_ => restage)
+               from settled in Scopes.Released(Scopes.Clear(_motion))
                from projected in HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler)
-                   .Within(_ => IO.lift(() => _projected = true) >> restage)
-               from settled in MainLoop.Idle.Within(_ => IO.lift(() => {
-                   _projected = false;
-                   return prior.Value.Exists(stage => stage.Moving != Moving);
-               }).Bind(changed => when(changed, restage).As()))
+                   .Within(_ => moved)
                from resized in when(docked is PaneHost.Raster, Windowed).As()
                select unit).Scoped(Some(_scope))
            from measured in restage

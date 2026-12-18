@@ -12,6 +12,8 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto weighed(const half4 color, const float weight) -> metal::float2x4 { return weight * metal::float2x4(float4(color), float4(1.0F)); }
@@ -70,11 +72,10 @@ struct Kawase_blur {
             };
             const auto ring = [&](const float2 corner) __attribute__((always_inline)) { return shared(corner, 2.0F) + shared(corner + float2(-corner.y, corner.x), 1.0F); };
             const auto octant = [&](const float d, const auto... corner) __attribute__((always_inline)) { return (... + ring(float2(corner) * d)); };
-            const auto pyramid = [&](const auto& self, const float stage, const metal::float2x4 sum) -> float4 {
-                const float d = 0.45F * record.radius * metal::exp2(1.0F - stage);
-                return stage <= record.stages ? self(self, stage + 1.0F, sum + octant(d, int2(1, 1), int2(-1, 1), int2(-1, -1), int2(1, -1))) : blur_average(sum);
+            const auto pyramid = [&](const auto& self, const float stage, const float d, const metal::float2x4 sum) -> float4 {
+                return stage <= record.stages ? self(self, stage + 1.0F, 0.5F * d, sum + octant(d, int2(1, 1), int2(-1, 1), int2(-1, -1), int2(1, -1))) : blur_average(sum);
             };
-            return pyramid(pyramid, 1.0F, shared(float2(0.0F), 4.0F));
+            return pyramid(pyramid, 1.0F, 0.45F * record.radius, shared(float2(0.0F), 4.0F));
         };
         return record.radius >= 0.25F ? displayed(at, filtered()) : at.center();
     }
@@ -127,21 +128,24 @@ struct Bokeh_blur {
     auto operator()(const Layer_site at) const -> half4 {
         const float radius = metal::abs(varied(record.radius, at.place(), [&] { return at.center(); }));
         const auto blurred = [&] {
-            const float pixel = at.site.pixel;
+            const float inv_pixel = 1.0F / at.site.pixel;
+            const float radius_pixels = radius * inv_pixel;
+            const float inv_taps = 1.0F / record.taps;
             const auto outline = iris_outline(record.iris);
             const auto aperture = iris_tap(record.iris, record.fringe);
             const float2 radial = 2.0F * (at.site.uv() - 0.5F);
             const auto vignetted = iris_cat_eye(record.iris, radial * record.cat_eye);
             const float2 axes(1.0F / record.iris.squeeze, 1.0F);
-            const float2 first = rotation(record.swirl * metal::length(radial)) * bearing(0.0F);
+            const float2 first = bearing(record.swirl * metal::fast::length(radial));
             const auto tap = linear_taps(at, shader_blur_edge_clamp);
             const auto total = radial_sum(metal::float2x4(0.0F), first, math_golden_angle, record.taps, [&](const float2 heading, const float index) {
-                const float2 offset = axes * heading * (radius * metal::sqrt((index + 0.5F) / record.taps));
+                const float2 offset = axes * heading * (radius * metal::fast::sqrt((index + 0.5F) * inv_taps));
+                const float2 offset_pixels = offset * inv_pixel;
                 const float4 color = tap(at.site.position + offset, 1.0F)[0];
                 const float luma = metal::max(straight_luma(color), 0.0F);
                 const float gain = 1.0F + record.highlights * luma;
-                const float4 clipped = record.cat_eye > 0.0F ? vignetted(offset / pixel, float4(radius / pixel)) : float4(1.0F);
-                const float4 weights = aperture(outline(offset / pixel), radius / pixel) * clipped * float4(float3(gain), 1.0F);
+                const float4 clipped = record.cat_eye > 0.0F ? vignetted(offset_pixels, float4(radius_pixels)) : float4(1.0F);
+                const float4 weights = aperture(outline(offset_pixels), radius_pixels) * clipped * float4(float3(gain), 1.0F);
                 return metal::float2x4(color * weights, weights);
             });
             const float4 light = safe_div(total[0], total[1], at.site.linear(at.center()));
@@ -174,8 +178,9 @@ struct Kuwahara {
             const float3 across = slope(float2(1.0F, 0.0F));
             const float3 down = slope(float2(0.0F, 1.0F));
             const float2 tensor = float2(metal::length_squared(across) - metal::length_squared(down), 2.0F * metal::dot(across, down));
-            const float2 turn = metal::sqrt(metal::saturate(0.5F + float2(0.5F, -0.5F) * safe_div(tensor.x, metal::length(tensor), 1.0F)));
-            const float anisotropy = metal::saturate(metal::length(tensor));
+            const float tensor_length = metal::fast::length(tensor);
+            const float2 turn = metal::fast::sqrt(metal::saturate(0.5F + float2(0.5F, -0.5F) * safe_div(tensor.x, tensor_length, 1.0F)));
+            const float anisotropy = metal::saturate(tensor_length);
             const float stretch = 1.0F + record.eccentricity * anisotropy;
             const metal::float2x2 sector = metal::max(radius * 0.5F, 0.75F) * metal::float2x2(bearing(-0.11F), 2.0F * bearing(0.11F));
             const metal::float2x2 ellipse(float2(1.0F / stretch, 0.0F), float2(0.0F, stretch));
@@ -183,7 +188,7 @@ struct Kuwahara {
             const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), first, M_PI_4_F, 8.0F, [&](const metal::float2x2 spokes, const float) {
                 const float4 inner = sample(spokes[0]);
                 const float4 outer = sample(spokes[1]);
-                const float contrast = metal::powr(5.0F * metal::distance(inner.rgb, outer.rgb), record.sharpness);
+                const float contrast = metal::fast::powr(5.0F * metal::fast::distance(inner.rgb, outer.rgb), record.sharpness);
                 const float weight = 1.0F / (1.0F + contrast);
                 return metal::float2x4(0.5F * weight * (inner + outer), float4(weight));
             });
@@ -227,21 +232,24 @@ struct Diffraction {
         const device float4* const profile = at.site.items<float4>();
         const float4 center = sample(at.site.position, 1.0F)[0];
         const float3 direct = bright_light(center.rgb, record.threshold * center.a, 0.0F);
-        const auto gather = [=](const auto& self, const uint ray, const uint index, const float3 sum) -> float3 {
-            const float4 energy = profile[index];
-            const float2 axis = profile[record.taps + ray].xy;
-            const float4 light = sample(at.site.position + energy.w * axis, 1.0F)[0];
-            const float3 exposed = bright_light(light.rgb, record.threshold * light.a, 0.0F);
-            const float3 next = metal::fma(exposed - direct, energy.rgb, sum);
-            const uint tap = index + 1U;
-            const uint spoke = ray + uint(tap == record.taps);
-            return spoke < record.rays ? self(self, spoke, tap == record.taps ? 0U : tap, next) : next;
+        const auto gather_spoke = [=](const float2 axis, const float3 initial) -> float3 {
+            const auto step = [&](const auto& self, const uint index, const float3 sum) -> float3 {
+                const float4 energy = profile[index];
+                const float4 light = sample(at.site.position + energy.w * axis, 1.0F)[0];
+                const float3 exposed = bright_light(light.rgb, record.threshold * light.a, 0.0F);
+                const float3 next = metal::fma(exposed - direct, energy.rgb, sum);
+                return index + 1U < record.taps ? self(self, index + 1U, next) : next;
+            };
+            return step(step, 0U, initial);
+        };
+        const auto gather = [&](const auto& self, const uint ray, const float3 sum) -> float3 {
+            return ray < record.rays ? self(self, ray + 1U, gather_spoke(profile[record.taps + ray].xy, sum)) : sum;
         };
         const auto starred = [&] {
-            const float3 halo = gather(gather, 0U, 0U, float3(0.0F));
+            const float3 halo = gather(gather, 0U, float3(0.0F));
             return displayed(at, float4(center.a > 0.0F ? center.rgb + halo : float3(0.0F), center.a));
         };
-        return record.taps > 0U ? starred() : at.center();
+        return record.taps > 0U && record.rays > 0U ? starred() : at.center();
     }
 };
 
@@ -250,7 +258,7 @@ struct Chromatic_fringe {
 
     auto operator()(const Layer_site at) const -> half4 {
         const float2 radial = at.site.uv() * 2.0F - 1.0F;
-        const float radius = metal::length(radial);
+        const float radius = metal::fast::length(radial);
         const float2 axis = metal::any(record.axis != 0.0F) ? record.axis : radius > 0.0F ? radial * (metal::fast::powr(radius * M_SQRT1_2_F, record.order) / radius) : float2(0.0F);
         const float2 shift = record.separation * axis;
         const auto sample = linear_taps(at, shader_blur_edge_clamp);

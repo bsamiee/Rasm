@@ -10,7 +10,7 @@ from expression import Some
 from mathutils import Matrix, Vector
 import pytest
 
-from rasm.blender.data import hit, instances, meshed
+from rasm.blender.data.ids.evaluation import hit, instances, meshed
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
 from rasm.blender_host.plugin import datablock_counts
 from rasm.testing import settled

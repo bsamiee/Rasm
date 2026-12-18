@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using NodaTime;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Render.Frames;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -19,11 +20,14 @@ public sealed record RealtimeDefinition(string Product, TimeProvider Clock) {
     public HashSet<HudPart> Hud { get; init; } = toHashSet(HudPart.Items);
     public bool CaptureProgress { get; init; } = true;
     public bool DynamicMeshes { get; init; }
+    public Seq<RenderChannel> Channels { get; init; } = RenderChannel.Standards.Map(static RenderChannel (standard) => standard);
 }
 
 public sealed record RealtimeTarget(Size Size, bool ForCapture, RenderWindow Window);
 
-public sealed record RealtimeStart(RealtimeTarget Target, RhinoDoc Document, ViewInfo View, ViewportInfo Viewport, SceneFeed Feed);
+public sealed record RealtimeStart(RealtimeTarget Target, RhinoDoc Document, ViewInfo View, ViewportInfo Viewport, SceneFeed Feed) {
+    public required ChannelPlan Channels { get; init; }
+}
 
 public closed record RealtimeControl {
     public sealed record Pause(bool Paused) : RealtimeControl;
@@ -41,10 +45,11 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
     public Option<Instant> PausedAt { get; init; }
     public bool Locked { get; init; }
     public bool Effects { get; init; } = true;
+    public bool Converged { get; init; }
 
-    public bool Completed => !Locked && Frame.IsSome && Limit.Map(limit => Pass >= limit).IfNone(Target.ForCapture);
+    public bool Completed => !Locked && Frame.IsSome && (Converged || Limit.Map(limit => Pass >= limit).IfNone(Target.ForCapture));
 
-    public Option<double> Progress => Limit.Map(limit => limit switch { > 0 => double.Min(1d, (double)Pass / limit), _ => 1d });
+    public Option<double> Progress => Converged ? Some(1d) : Limit.Map(limit => limit switch { > 0 => double.Min(1d, (double)Pass / limit), _ => 1d });
 
     public RealtimeSession With(RealtimeControl control, Instant now)
         => control switch {
@@ -55,11 +60,13 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
             RealtimeControl.Limit { Passes: var passes } => this with { Limit = passes },
         };
 
-    internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None };
+    internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None, Converged = false };
 }
 
 public closed record RealtimeReport {
     public sealed record Pass(int Number, ViewInfo View) : RealtimeReport;
+
+    public sealed record Converged : RealtimeReport;
 
     public sealed record Reset : RealtimeReport;
 

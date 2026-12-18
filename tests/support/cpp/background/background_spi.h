@@ -1,18 +1,11 @@
 #pragma once
 
 #import <AppKit/NSApplication.h>
-#import <AppKit/NSWindow.h>
 
-NS_ASSUME_NONNULL_BEGIN
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-@protocol RASMBackgroundSpi
+@protocol SPIModalWindowOrdering
 @optional
-- (void)_orderFrontModalWindow:(NSWindow*)window relativeToWindow:(nullable NSWindow*)relative;
+- (nonnull instancetype)_orderFrontModalWindow:(nonnull NSWindow*)window relativeToWindow:(nullable NSWindow*)relativeWindow;
 @end
 
-@interface NSApplication (SPI) <RASMBackgroundSpi>
+@interface NSApplication (PrivateModalOrdering) <SPIModalWindowOrdering>
 @end
-
-NS_ASSUME_NONNULL_END

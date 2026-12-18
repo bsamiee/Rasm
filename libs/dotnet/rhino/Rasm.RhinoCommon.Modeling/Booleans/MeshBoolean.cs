@@ -116,7 +116,10 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             + (openCutEnds.IsEmpty ? Seq<Finding>() : Seq<Finding>(new Finding.Located(DefectKind.BadIntersections, openCutEnds)))).Strict();
 
     private static Error WithFindings(Error error, Seq<Finding> findings)
-        => findings.IsEmpty ? error : Error.Many(error, Fault.Of(error is Fault<RhinoReason> { Reason.IsSome: true } fault ? fault.Reason.IfNone(RhinoReason.Declined) : RhinoReason.Declined, findings));
+        => findings.IsEmpty
+            ? error
+            : Error.Many(error, Fault.Of(
+                error is { Count: 1, Head: Fault<RhinoReason> { Reason.IsSome: true } fault } ? fault.Reason.IfNone(RhinoReason.Declined) : RhinoReason.Declined, findings));
 
     private static IO<SimpleArrayMeshPointer> Pointed(Seq<Mesh> meshes)
         => use(static () => new SimpleArrayMeshPointer()).Bind(array => IO.lift(() => meshes.Iter(mesh => array.Add(mesh, asConst: true))).Map(_ => array));

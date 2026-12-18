@@ -213,8 +213,7 @@ auto transfer_pixels(values::One_of<IRhRdkRenderWindow::IChannel, const IRhRdkRe
 template <typename Byte>
 auto transfer_pixels(values::One_of<IRhRdkPostEffectPipeline::IChannel, const IRhRdkPostEffectPipeline::IChannel> auto& channel, const rhino_pixels& block, std::span<Byte> pixels)
     -> std::expected<void, values::Rhino_error> {
-    constexpr values::Overloaded finish{[](IRhRdkPostEffectPipeline::IChannel& target) static { target.Commit(); }, [](const IRhRdkPostEffectPipeline::IChannel&) static noexcept {}};
-    return values::present(channel.CPU(), values::Rhino_error::unsupported).and_then([&](auto cpu) { return transfer_pixels(cpu.get(), block, pixels); }).transform([&] { finish(channel); });
+    return values::present(channel.CPU(), values::Rhino_error::unsupported).and_then([&](auto cpu) { return transfer_pixels(cpu.get(), block, pixels); });
 }
 
 auto use_channel(IRhRdkRenderWindow& window, const ON_UUID& id, auto operate) -> std::expected<void, values::Rhino_error> {

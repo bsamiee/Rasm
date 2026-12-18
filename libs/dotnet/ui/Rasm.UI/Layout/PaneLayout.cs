@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
@@ -33,6 +34,44 @@ public closed record ToneField {
         int Rows,
         ReadOnlyMemory<(float Darkest, float Lightest)> Cells,
         Option<(float Darkest, float Lightest)> Outside = default) : ToneField {
+
+        public Seq<(T Id, UnitPoint At)> Crossings<T>(Seq<(T Id, float Level, UnitPoint Near)> targets, UnitRect area,
+            Func<(float Darkest, float Lightest), Option<float>> sample) where T : notnull
+            => targets.IsEmpty || Columns <= 0 || Rows <= 0 || (long)Columns * Rows != Cells.Length ? []
+                : FindCrossings(targets, area, [.. Enumerable.Range(0, Cells.Length).Select(at => sample(Cells.Span[at]).IfNone(float.NaN))]);
+
+        private Seq<(T Id, UnitPoint At)> FindCrossings<T>(Seq<(T Id, float Level, UnitPoint Near)> targets, UnitRect area, float[] tones) where T : notnull {
+            Vector2 low = area.Low.Vector;
+            Vector2 high = area.High.Vector;
+            int firstColumn = int.Clamp(int.CreateSaturating(float.Floor(low.X * Columns - 0.5f)), 0, Columns - 1);
+            int lastColumn = int.Clamp(int.CreateSaturating(float.Ceiling(high.X * Columns - 0.5f)), firstColumn, Columns - 1);
+            int firstRow = int.Clamp(int.CreateSaturating(float.Floor(low.Y * Rows - 0.5f)), 0, Rows - 1);
+            int lastRow = int.Clamp(int.CreateSaturating(float.Ceiling(high.Y * Rows - 0.5f)), firstRow, Rows - 1);
+            IEnumerable<int> rows = Enumerable.Range(firstRow, lastRow - firstRow + 1);
+            IEnumerable<int> columns = Enumerable.Range(firstColumn, lastColumn - firstColumn + 1);
+            IEnumerable<int> vertical = Enumerable.Range(firstRow, lastRow - firstRow);
+            IEnumerable<int> horizontal = Enumerable.Range(firstColumn, lastColumn - firstColumn);
+            return targets.Filter(static target => float.IsFinite(target.Level)).Choose(target => {
+                Vector2 preferred = target.Near.Vector;
+                IEnumerable<Vector2> points = Edges(1, rows, horizontal, target.Level).Concat(Edges(Columns, vertical, columns, target.Level));
+                (Vector2 point, float distance) = points.Select(at => (At: at, Distance: Vector2.DistanceSquared(at, preferred)))
+                    .DefaultIfEmpty((At: default, Distance: float.PositiveInfinity)).MinBy(static hit => hit.Distance);
+                return float.IsFinite(distance) ? Some((target.Id, UnitPoint.Clamped(point))) : None;
+            }).Strict();
+
+            IEnumerable<Vector2> Edges(int stride, IEnumerable<int> down, IEnumerable<int> across, float level)
+                => from row in down
+                   from column in across
+                   let at = row * Columns + column
+                   let first = tones[at]
+                   let second = tones[at + stride]
+                   where float.IsFinite(first) && float.IsFinite(second) && float.Min(first, second) <= level && float.Max(first, second) > level
+                   let place = Vector2.Lerp(Center(at), Center(at + stride), (level - first) / (second - first))
+                   where place.X >= low.X && place.X <= high.X && place.Y >= low.Y && place.Y <= high.Y
+                   select place;
+
+            Vector2 Center(int at) => new((at % Columns + 0.5f) / Columns, (at / Columns + 0.5f) / Rows);
+        }
 
         internal Option<(float Darkest, float Lightest)> Sampled(SKRect frame) {
             SKRect overlap = SKRect.Intersect(Bounds, frame);

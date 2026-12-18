@@ -39,18 +39,23 @@ internal sealed record PoseFrame(Document Document, WidgetPose Start, WidgetPose
 
     internal bool Holds(Document? document) => ReferenceEquals(Document, document) && (Native is null || ReferenceEquals(Native, Document.Animations.Running));
 
-    internal static double At(long frame, long total) => total > 1L ? (double)long.Clamp(frame, 0L, total - 1L) / (total - 1L) : 0d;
+    internal static double At(long frame, long total)
+        => total switch {
+            > 1L => (double)long.Clamp(frame, 0L, total - 1L) / (total - 1L),
+            _ => 0d,
+        };
 
-    internal static double Delta(Scale scale, double start, double end) {
-        double distance = end - start;
-        return scale.Curve is ScaleCurve.Periodic { Period: > 0d and < double.PositiveInfinity and var period }
-            ? double.Ieee754Remainder(double.IsFinite(distance) ? distance
-                : double.Ieee754Remainder(end, period) - double.Ieee754Remainder(start, period), period) switch {
-                    0d when double.IsFinite(distance) => distance,
+    internal static double Delta(Scale scale, double start, double end)
+        => (scale.Curve, end - start) switch {
+            (ScaleCurve.Periodic { Period: > 0d and < double.PositiveInfinity and var period }, > double.NegativeInfinity and < double.PositiveInfinity and var distance)
+                => double.Ieee754Remainder(distance, period) switch {
+                    0d => distance,
                     var shorter => shorter,
-                }
-            : distance;
-    }
+                },
+            (ScaleCurve.Periodic { Period: > 0d and < double.PositiveInfinity and var period }, _)
+                => double.Ieee754Remainder(double.Ieee754Remainder(end, period) - double.Ieee754Remainder(start, period), period),
+            (_, var distance) => distance,
+        };
 
     internal static Option<(double From, double To)> Between(Option<double> start, Option<double> end)
         => (start || end).Map(from => (from, end.IfNone(from)));
@@ -98,17 +103,16 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
     }
 
     private static HashMap<KnobAt, double> Restored(IReader reader) {
-        bool stable = reader.HasItem(nameof(KnobAt.Port));
-        string[] ports = stable ? reader.StringArray(nameof(KnobAt.Port)) : Ordinals(reader, nameof(KnobOrdinal.Display));
-        string[] links = stable ? reader.StringArray(nameof(KnobAt.Link)) : Ordinals(reader, nameof(KnobOrdinal.Position));
-        string[] branches = stable ? reader.StringArray(nameof(KnobAt.Branch)) : Ordinals(reader, nameof(KnobOrdinal.Twig));
-        int[] items = reader.Integer32Array(nameof(KnobAt.Item));
-        int[] components = reader.Integer32Array(nameof(KnobAt.Component));
-        double[] values = reader.Number64Array(nameof(Values));
-        return (from sized in Fault.Unless(ports.Length == values.Length && links.Length == values.Length && branches.Length == values.Length
-                    && items.Length == values.Length && components.Length == values.Length, RhinoReason.Mismatched, nameof(WidgetPose))
-                from finite in Fault.Unless(Array.TrueForAll(values, double.IsFinite), RhinoReason.Invalid, nameof(Values))
-                let rows = toSeq(values).Map((value, at) => (Key: new KnobAt(ports[at], links[at], branches[at], items[at], components[at]), value)).Strict()
+        (string[] Ports, string[] Links, string[] Branches) labels = reader.HasItem(nameof(KnobAt.Port))
+            ? (reader.StringArray(nameof(KnobAt.Port)), reader.StringArray(nameof(KnobAt.Link)), reader.StringArray(nameof(KnobAt.Branch)))
+            : (Ordinals(reader, nameof(KnobOrdinal.Display)), Ordinals(reader, nameof(KnobOrdinal.Position)), Ordinals(reader, nameof(KnobOrdinal.Twig)));
+        (int[] Items, int[] Components, double[] Values) columns =
+            (reader.Integer32Array(nameof(KnobAt.Item)), reader.Integer32Array(nameof(KnobAt.Component)), reader.Number64Array(nameof(Values)));
+        return (from sized in Fault.Unless(Seq(labels.Ports.Length, labels.Links.Length, labels.Branches.Length, columns.Items.Length, columns.Components.Length)
+                    .ForAll(length => length == columns.Values.Length), RhinoReason.Mismatched, nameof(WidgetPose))
+                from finite in Fault.Unless(Array.TrueForAll(columns.Values, double.IsFinite), RhinoReason.Invalid, nameof(Values))
+                let rows = toSeq(columns.Values).Map((value, at) => (Key: new KnobAt(labels.Ports[at], labels.Links[at], labels.Branches[at],
+                    columns.Items[at], columns.Components[at]), value)).Strict()
                 from unique in Conversions.Unique(rows, static row => row.Key)
                 select toHashMap(unique)).ThrowIfFail();
     }

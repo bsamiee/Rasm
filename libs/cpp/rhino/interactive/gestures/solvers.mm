@@ -485,12 +485,10 @@ auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clo
 
 namespace {
 
-auto encode(const scene::List& list, const Event& event, std::span<const double> values) -> rhino_display_event {
+auto encode(const scene::List& list, const Event& event, std::span<const double> values, std::span<const std::uint32_t> components = {}) -> rhino_display_event {
     constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
     const auto pressed = list.interaction.held().transform([&list](std::uint32_t part) { return list.rows->parts[part].step; }).value_or(rhino_range{});
-    const auto editing = event.kind == rhino_display_event_kind_moved ? list.editing.lock() : nullptr;
-    const bool single = editing && editing->parts.empty() && editing->components.size() == 1U;
-    const auto component = single ? *editing->components.begin() : pressed.count == 0U ? absent : pressed.first;
+    const auto component = pressed.count != 0U ? pressed.first : components.size() == 1U ? components.front() : absent;
     const bool reports_hover = event.kind == rhino_display_event_kind_hovered || event.kind == rhino_display_event_kind_adopted;
     return {
         .values = values.data(),
@@ -504,14 +502,10 @@ auto encode(const scene::List& list, const Event& event, std::span<const double>
         .edit = event.edit,
         .kind = event.kind,
         .held = reports_hover ? list.interaction.hovered.value_or(absent) : component,
-        .parts = nullptr,
-        .part_count = 0U,
+        .parts = components.data(),
+        .part_count = components.size(),
         .scrubbed = nullptr
     };
-}
-
-auto values_for(const scene::List& list, rhino_display_event_kind kind) -> std::vector<double> {
-    return kind == rhino_display_event_kind_moved || kind == rhino_display_event_kind_dropped ? scene::values_of(list, &scene::Value::current) : std::vector<double>{};
 }
 
 auto release(Holding& held, scene::Clock::time_point now) -> void {
@@ -528,7 +522,14 @@ auto abandon(scene::List& list, std::uint32_t document) -> void {
 
 }
 
-auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error> { return list.registration.ask(encode(list, event, values_for(list, event.kind))); }
+auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error> {
+    const bool writes = event.kind == rhino_display_event_kind_moved || event.kind == rhino_display_event_kind_dropped;
+    const auto editing = writes ? list.editing.lock() : nullptr;
+    const auto components = editing ? editing->components | std::views::filter([&list](std::uint32_t component) { return !scene::is_locked(*list.rows, component); })
+                                                               | std::ranges::to<std::vector>() : std::vector<std::uint32_t>{};
+    const auto values = components | std::views::transform([&list](std::uint32_t component) { return list.values[component].current; }) | std::ranges::to<std::vector>();
+    return list.registration.ask(encode(list, event, values, components));
+}
 
 auto scrub(const scene::List& list, std::uint32_t part, double initial, const ON_2dVector& delta, const ON_2dVector& axis) -> std::expected<double, values::Rhino_error> {
     double value = initial;
@@ -551,7 +552,7 @@ auto scrub(const scene::List& list, std::uint32_t part, double initial, const ON
     return list.registration.ask(event).and_then([&value] { return values::valid(value); });
 }
 
-auto notify(const scene::List& list, const Event& event) -> void { list.registration.notify(encode(list, event, values_for(list, event.kind))); }
+auto notify(const scene::List& list, const Event& event) -> void { list.registration.notify(encode(list, event, {})); }
 
 auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result {
     return outcome ? CRhinoCommand::success : outcome.error() == values::Rhino_error::declined ? CRhinoCommand::cancel : CRhinoCommand::failure;

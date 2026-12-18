@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using CsCheck;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Styling;
@@ -27,47 +26,4 @@ public sealed class MotionTimingTests {
     [Fact]
     public void AnInstantCurveStaysInstantAtEveryMotionLevel()
         => Assert.All(Seq(true, false), less => Assert.Equal(new rhino_transition(), Motion.Timed(new TimingCurve.Instant(), less).ThrowIfFail()));
-
-    [Fact]
-    public void EqualKeysShareOneValueWhileItIsHeld()
-        => Gen.Int.Sample(static key => {
-            object first = Interned.Of((Probe: nameof(EqualKeysShareOneValueWhileItIsHeld), key), static _ => new object());
-            object again = Interned.Of((Probe: nameof(EqualKeysShareOneValueWhileItIsHeld), key), static _ => new object());
-            object other = Interned.Of((Probe: nameof(EqualKeysShareOneValueWhileItIsHeld), key ^ 1), static _ => new object());
-
-            Assert.Same(first, again);
-            Assert.NotSame(first, other);
-            GC.KeepAlive(first);
-        });
-
-    [Fact]
-    public void ARefusedBuildIsRetriedOnTheNextRead() {
-        Atom<int> built = Atom(0);
-        (string Probe, int Key) key = (nameof(ARefusedBuildIsRetriedOnTheNextRead), 0);
-
-        Option<object> refused = Interned.Of(key, _ => built.Swap(static count => count + 1) is 1 ? Option<object>.None : Some(new object()));
-        Option<object> accepted = Interned.Of(key, _ => built.Swap(static count => count + 1) is 1 ? Option<object>.None : Some(new object()));
-
-        Assert.True(refused.IsNone);
-        Assert.True(accepted.IsSome);
-        Assert.Equal(2, built.Value);
-    }
-
-    [Fact]
-    public void AReleasedValueIsRebuiltInPlaceOfKeepingItAlive() {
-        (string Probe, int Key) key = (nameof(AReleasedValueIsRebuiltInPlaceOfKeepingItAlive), 0);
-        WeakReference<object> released = Released(key);
-
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-        object rebuilt = Interned.Of(key, static _ => new object());
-
-        Assert.False(released.TryGetTarget(out _));
-        Assert.Same(rebuilt, Interned.Of(key, static _ => new object()));
-        GC.KeepAlive(rebuilt);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference<object> Released((string Probe, int Key) key) => new(Interned.Of(key, static _ => new object()));
 }

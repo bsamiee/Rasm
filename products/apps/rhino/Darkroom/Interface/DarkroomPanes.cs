@@ -191,9 +191,9 @@ internal static class DarkroomPanes {
 
     public static Pane<DarkroomState> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         new Group<DarkroomState> {
-            Content = static (state, session, _, _) => [
+            Content = static (state, session, theme, _) => [
                 Row.Show<DarkroomState>(nameof(Words), room => new View.Flex(PhysicalAxis.Horizontal,
-                    Pill(room, state, session).Filter(row => row.Shown(room)).Map(row => row is Display<DarkroomState>
+                    Pill(room, state, session, theme).Filter(row => row.Shown(room)).Map(row => row is Display<DarkroomState>
                         ? new View.Layers(Form.Button(row, state)) { Align = UnitPoint.Center, Style = new(s_caption) }
                         : Form.Button(row, state))) {
                     Align = UnitPoint.Center,
@@ -246,7 +246,7 @@ internal static class DarkroomPanes {
 
     public static Pane<DarkroomState> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new Metric.Points(18f) },
         new Group<DarkroomState> {
-            Content = static (_, session, _, _) => [
+            Content = static (state, session, _, _) => [
                 new Display<DarkroomState>((room, _) => from frame in room.Picture.Frame
                     from center in session.Spot.Bind(room.Picture.Projected)
                     select room.StackFor(session).Match<View>(Succ: stack => Lens(room, frame, stack, center),
@@ -432,9 +432,9 @@ internal static class DarkroomPanes {
 
     // --- [WORDS]
 
-    private static Seq<Row<DarkroomState>> Pill(DarkroomState room, Snapshot<DarkroomState> state, SessionView session) {
+    private static Seq<Row<DarkroomState>> Pill(DarkroomState room, Snapshot<DarkroomState> state, SessionView session, SolvedTheme theme) {
         CultureInfo culture = state.Format.Culture;
-        return room.View.ViewportComparison.Map(styles => DarkroomStrip.BandWords(room, styles, state.Hovered))
+        return room.View.ViewportComparison.Map(styles => DarkroomStrip.BandWords(room, styles, state))
             .IfNone(() => (room.Walking, room.StoppedBanner) switch {
                 (true, _) => [
                     Said(DarkroomWords.Write(culture, "Pill.WalkedAway")),
@@ -449,7 +449,7 @@ internal static class DarkroomPanes {
                 ],
                 (false, false) => room.View.Tool.Filter(_ => session.Tool == DarkroomInterface.Picture && room.Picture.Active.IsNone).Bind(tool => tool switch {
                     PictureTool.Changes => Some(Changes(room, culture)),
-                    PictureTool.Strip strip => Some(DarkroomStrip.BandWords(room, strip.Bands, state.Hovered)),
+                    PictureTool.Strip strip => Some(DarkroomStrip.BandWords(room, strip.Bands, state, theme)),
                     PictureTool.Part or PictureTool.Vary => Some(PicturePart.Words(room)),
                     PictureTool.HuePick pick => Some(Seq<Row<DarkroomState>>(Said(DarkroomWords.Write(culture, "Picture.PickHue"),
                         room.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),
@@ -678,13 +678,17 @@ internal static class DarkroomPanes {
             Align = UnitPoint.Center, Gap = Gap.Inset,
         });
 
-    private static Display<DarkroomState> MenuFor(Key key, string label, Seq<Row<DarkroomState>> choices, Snapshot<DarkroomState> state)
+    internal static Display<DarkroomState> MenuFor(Key key, string label, Seq<Row<DarkroomState>> choices, Snapshot<DarkroomState> state,
+        Option<string> detail = default)
         => Row.Show<DarkroomState>(key.Identifier, _ => new View.Opening(
-            new View.Flex(PhysicalAxis.Horizontal, new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 },
+            new View.Flex(PhysicalAxis.Horizontal, [
+                new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 },
+                .. detail.Map<View>(static note => new View.Text(note) { Role = TypeRole.Body, Style = new(StyleRole.Caption), MaxLines = 1 }).ToSeq(),
                 new View.Layers {
                     Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(90f) },
                     BoxSizing = new BoxSizing(DarkroomInterface.Fixed(10f), DarkroomInterface.Fixed(10f)),
-                }) {
+                },
+            ]) {
                 Style = new(StyleRole.Button), Align = UnitPoint.Center, Gap = Gap.Inner,
                 Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = label },
             },

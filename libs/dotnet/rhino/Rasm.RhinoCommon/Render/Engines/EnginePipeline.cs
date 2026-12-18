@@ -24,27 +24,58 @@ internal sealed class EnginePipeline : RenderPipeline {
         public override bool ReadyToExecutePostEffect(Guid pep_id) => Session.Run(ready(pep_id)).IfFail(alternative: false);
     }
 
-    private sealed class EngineContext : AsyncRenderContext {
+    private sealed record Progressed(string Text, float Done, int Pass, HashMap<Guid, int> Executed, bool Ready);
+
+    private sealed class EngineContext(string caption) : AsyncRenderContext {
         private readonly CancellationTokenSource _cancellation = new();
         private readonly Ref<Option<Owned<RenderWork>>> _works = Ref(Option<Owned<RenderWork>>.None);
+        private readonly Atom<Option<ExecutionControl>> _control = Atom(Option<ExecutionControl>.None);
+        private readonly Atom<Progressed> _progress = Atom(new Progressed(caption, 0f, 0, [], false));
 
         public Option<RenderWork> Work => _works.Value.Map(static owned => owned.Value);
 
         public IO<bool> Start(RenderWindow window, IO<RenderWork> open, LocalizeStringPair caption)
             => (from work in Scopes.Replace(_works, open).Scoped()
-                from control in work.Ready.Traverse(ready => IO.lift(() => new ExecutionControl(ready))
+                from control in (work.Effects switch {
+                    EffectGate.Always => Option<EffectGate>.None,
+                    EffectGate.PerPass or EffectGate.When => Some(work.Effects),
+                }).Traverse(gate => IO.lift(() => new ExecutionControl(effect => Ready(gate, effect)))
                     .Bind(registered => IO.lift(() => window.RegisterPostEffectExecutionControl(registered)).Map(_ => registered))).As()
-                from started in IO.lift(() => StartRenderThread(() => Rendered(window, work.Render, control, caption.Local), caption.English))
+                from held in _control.SwapIO(_ => control)
+                from started in IO.lift(() => StartRenderThread(() => Rendered(window, work.Render, caption.Local), caption.English))
                 select started)
             .Catch(error => Calls.Each(Seq(IO.lift(StopRendering), Scopes.Clear(_works).Scoped())).Map(static _ => unit) >> IO.fail<bool>(error)).As();
+
+        public IO<Unit> Reported(RenderFrame frame, RenderReport report)
+            => from valid in IO.lift(report switch {
+                   RenderReport.Pass { Number: var number, Of: var of } => Fault.Unless(of > 0 && number >= 0 && number <= of, RhinoReason.OutOfRange, (number, of)),
+                   RenderReport.Portion { Done: var done } => Fault.Unless(done is >= 0d and <= 1d, RhinoReason.OutOfRange, done),
+                   RenderReport.Status => Fin.Succ(unit),
+               })
+               from next in _progress.SwapIO(held => report switch {
+                   RenderReport.Pass { Number: var number, Of: var of } => held with { Done = number / (float)of, Pass = number },
+                   RenderReport.Portion { Done: var done } => held with { Done = (float)done },
+                   RenderReport.Status { Text: var text } => held with { Text = text },
+               })
+               from shown in frame.Progress(next.Text, next.Done)
+               select unit;
+
+        private IO<bool> Ready(EffectGate gate, Guid effect)
+            => gate switch {
+                EffectGate.Always => IO.pure(true),
+                EffectGate.PerPass => _progress.SwapIO(held => held.Pass > 0 && !held.Executed.Find(effect).Exists(seen => seen == held.Pass)
+                    ? held with { Executed = held.Executed.AddOrUpdate(effect, held.Pass), Ready = true }
+                    : held with { Ready = false }).Map(static held => held.Ready),
+                EffectGate.When { Ready: var ready } => ready(effect),
+            };
 
         public override void StopRendering() => ignore(Session.Run(Calls.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering)))));
 
         protected override void Dispose(bool isDisposing)
-            => ignore(Session.Run(Calls.Each((isDisposing ? Seq(Scopes.Clear(_works).Scoped(), IO.lift(_cancellation.Dispose)) : Seq<IO<Unit>>())
+            => ignore(Session.Run(Calls.Each((isDisposing ? Seq(Scopes.Clear(_works).Scoped(), _control.SwapIO(static _ => None).Map(static _ => unit), IO.lift(_cancellation.Dispose)) : Seq<IO<Unit>>())
                 .Add(IO.lift(() => base.Dispose(isDisposing))))));
 
-        private Unit Rendered(RenderWindow window, IO<Unit> render, Option<ExecutionControl> control, string caption)
+        private Unit Rendered(RenderWindow window, IO<Unit> render, string caption)
             => ignore(Session.Run(
                 from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map(_ =>
                     _cancellation.IsCancellationRequested ? rhino_render_outcome.canceled : rhino_render_outcome.completed)
@@ -52,7 +83,6 @@ internal sealed class EnginePipeline : RenderPipeline {
                     | @catch(error => IO.lift(() => Session.Failed(error, caption)).Map(static _ => rhino_render_outcome.failed))
                 from ended in when(answer is rhino_render_outcome.completed, IO.lift(() => window.SetProgress(caption, 1f))).As()
                     .Ensuring(IO.lift(() => Ended(window, answer)))
-                from kept in IO.lift(() => control.Iter(GC.KeepAlive))
                 select unit));
 
         private static Fin<Unit> Ended(RenderWindow window, rhino_render_outcome outcome)
@@ -112,7 +142,7 @@ internal sealed class EnginePipeline : RenderPipeline {
     internal static IO<T> Run<T>(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Option<Region> region, Func<Guid, IO<T>> finished,
         Option<CameraView> camera)
         => (from plugIn in IO.lift(Session.PlugIn)
-            from context in Scopes.Acquired(IO.lift(static () => new EngineContext()), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose).OnMainThread).As())
+            from context in Scopes.Acquired(IO.lift(() => new EngineContext(engine.Caption.Local)), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose).OnMainThread).As())
             from pipeline in Scopes.Acquired(
                 IO.lift(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context, camera)).OnMainThread,
                 static opened => IO.lift(opened.Dispose).OnMainThread)
@@ -123,11 +153,6 @@ internal sealed class EnginePipeline : RenderPipeline {
             from ended in IO.lift(() => pipeline.CommandResult().ToFin(LocalizeRenderReturnCode(code)).Map(_ => pipeline.RenderSessionId)).OnMainThread
             from value in finished(ended)
             select value).Bracket();
-
-    internal static IO<Unit> Requested(RenderFrame frame, Seq<RenderChannel> own, Option<RenderChannel> initial)
-        => frame.RequestedChannels.Bind(channels => frame.Add(toSeq(RenderChannel.Standards.Map(static RenderChannel (standard) => standard).Concat(in own)
-            .Filter(channel => channels.Contains(channel.Id) || initial.Exists(output => output.Id == channel.Id))
-            .DistinctBy(static channel => channel.Id))));
 
     private static Size Sized(RhinoDoc doc, Option<Region> region)
         => region
@@ -184,7 +209,7 @@ internal sealed class EnginePipeline : RenderPipeline {
 
     private IO<RenderWork> Opened(RenderWindow window, RenderFrame frame, Option<Size> quiet, CameraView camera)
         => from size in frame.Size
-           from added in Requested(frame, _engine.RenderChannels, _engine.InitialChannel)
+           from channels in ChannelPlan.Applied(frame, _engine.RenderChannels, _engine.InitialChannel, _engine.HostWireframe)
            from sized in IO.lift(camera.Pixels == size ? camera : camera.Sized(size))
            from view in use(IO.lift(sized.Info))
            from applied in IO.lift(() => window.SetView(view))
@@ -192,6 +217,10 @@ internal sealed class EnginePipeline : RenderPipeline {
                window.AddWireframeChannel(_document, view.Viewport, size, new Rectangle(System.Drawing.Point.Empty, size)))).As()
            from feed in SceneFeed.Of(new FeedSource.Document(_document, view), _engine.Feed)
            from world in feed.World
-           from work in _engine.Open(new EngineStart(_document, _start, _preview, frame, sized, feed) { Quiet = quiet })
+           from work in _engine.Open(new EngineStart(_document, _start, _preview, frame, sized, feed) {
+               Quiet = quiet,
+               Channels = channels,
+               Report = report => _context.Reported(frame, report),
+           })
            select work;
 }

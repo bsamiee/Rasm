@@ -51,12 +51,28 @@ internal sealed partial class Scanner {
 file sealed class ScannedAssembly(Assembly body, Type[] types) : Assembly {
     public override string? FullName => body.FullName;
 
+    public override string Location => body.Location;
+
+    public override AssemblyName GetName() => body.GetName();
+
+    public override AssemblyName GetName(bool copiedName) => body.GetName(copiedName);
+
+    public override object[] GetCustomAttributes(bool inherit) => body.GetCustomAttributes(inherit);
+
+    public override object[] GetCustomAttributes(Type attributeType, bool inherit) => body.GetCustomAttributes(attributeType, inherit);
+
+    public override bool IsDefined(Type attributeType, bool inherit) => body.IsDefined(attributeType, inherit);
+
     public override Type[] GetExportedTypes() => types;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Registrations {
+
+    // --- [STATE]
+
+    private static readonly Atom<(HashSet<Guid> Registered, bool Added)> s_userData = Atom((HashSet<Guid>(), false));
 
     // --- [ASSEMBLY]
 
@@ -87,13 +103,18 @@ public static class Registrations {
             typeof(T).Assembly == plugIn.Assembly && typeof(T).IsVisible && !typeof(T).IsAbstract
                 ? unitIO
                 : from name in IO.lift(Conversions.Required(typeof(T).FullName, subject: typeof(T)))
-                  from registered in IO.lift(() => {
-                      Guid id = Optional(typeof(T).GetCustomAttribute<ClassIdAttribute>(inherit: false))
-                          .Bind(static attribute => Conversions.Present(attribute.Id))
-                          .IfNone(typeof(T).GUID);
-                      RegisterNative(owner: null, name, typeof(T).GUID, id);
-                      RegisterType(owner: null, typeof(T));
-                  })
+                  let id = Optional(typeof(T).GetCustomAttribute<ClassIdAttribute>(inherit: false))
+                      .Bind(static attribute => Conversions.Present(attribute.Id))
+                      .IfNone(typeof(T).GUID)
+                  from claimed in s_userData.SwapIO(state => state.Registered.Contains(id)
+                      ? (state.Registered, false)
+                      : (state.Registered.Add(id), true))
+                  from registered in when(claimed.Added,
+                      IO.lift(() => {
+                          RegisterNative(owner: null, name, typeof(T).GUID, id);
+                          RegisterType(owner: null, typeof(T));
+                      }).OnMainThread
+                      | @catch(error => s_userData.SwapIO(state => (state.Registered.Remove(id), false)) >> IO.fail<Unit>(error))).As()
                   select unit);
 
     public static Registration CustomObject<T>() where T : RhinoObject, new() => new Registration.Direct(static _ => use(static () => new T()).Map(unit).Bracket());

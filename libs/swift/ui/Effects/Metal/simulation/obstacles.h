@@ -2,6 +2,8 @@
 
 #include <metal_stdlib>
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto open_volume(const metal::texture2d<float> obstacles, const float2 point) -> float {

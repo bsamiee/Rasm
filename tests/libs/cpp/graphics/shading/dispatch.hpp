@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "metal/compute_harness.hpp"
@@ -52,11 +53,10 @@ auto run_probe(const Compute_harness& harness, std::string_view entry, std::size
     };
     const auto steps = std::views::indices(passes) | std::views::transform(pass_of) | std::ranges::to<std::vector>();
     auto laid = checked(harness.run(steps).and_then([&](const auto&) { return harness.read<Output>(output); }));
-    if constexpr (passes == 1UZ) {
-        return laid;
-    } else {
+    const auto transpose = [&] {
         return std::views::indices(laid.size()) | std::views::transform([&](std::size_t at) { return laid[((at % passes) * count) + (at / passes)]; }) | std::ranges::to<std::vector>();
-    }
+    };
+    return passes == 1UZ ? std::move(laid) : transpose();
 }
 
 template <typename Output, auto Cases = std::array<std::uint32_t, 0>{}>

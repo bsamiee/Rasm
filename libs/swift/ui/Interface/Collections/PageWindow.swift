@@ -119,6 +119,7 @@ public struct PageIndicator: View {
     private let maxVisibleIndicators: Int
 
     @Environment(\.theme) private var theme
+    @FocusState private var focusedPage: Int?
 
     public init(page: Binding<Int>, pageCount: Int, axis: Axis = .horizontal, maxVisibleIndicators: Int = 7) {
         _page = page
@@ -152,7 +153,9 @@ public struct PageIndicator: View {
                         Circle().fill(number == current ? theme.colors.accent : theme.colors.secondary).frame(width: diameter, height: diameter).frame(
                             width: controls.pageIndicatorHitTarget, height: controls.pageIndicatorHitTarget
                         ).contentShape(.rect)
-                    }.buttonStyle(.plain).accessibilityLabel(Text("Page \(number) of \(count)", bundle: .module)).accessibilityAddTraits(number == current ? .isSelected : [])
+                    }.buttonStyle(.plain).focused($focusedPage, equals: number).focusEffectDisabled().focusVisibleRing(isFocused: focusedPage == number, in: Circle()).accessibilityLabel(
+                        Text("Page \(number) of \(count)", bundle: .module)
+                    ).accessibilityAddTraits(number == current ? .isSelected : [])
                 }
             }.accessibilityElement(children: .contain)
         }

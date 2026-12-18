@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 
@@ -48,9 +49,12 @@ public sealed record NameField(string Key, FieldRole Role, int MinWidth, Option<
 
     public bool Fits(int length) => length >= MinWidth && MaxWidth.ForAll(max => length <= max);
 
-    public Option<int> Rank(ReadOnlySpan<char> value)
-        => !Fits(value.Length) || value.ContainsAnyExcept(Characters) ? None
-        : Role switch {
+    public Option<int> Rank(ReadOnlySpan<char> value) => !Fits(value.Length) || value.ContainsAnyExcept(Characters) ? None : Score(value);
+
+    internal Option<int> Rank(ReadOnlySpan<char> value, SearchValues<char> allowed) => !Fits(value.Length) || value.ContainsAnyExcept(allowed) ? None : Score(value);
+
+    private Option<int> Score(ReadOnlySpan<char> value)
+        => Role switch {
             FieldRole.Code => Some(0),
             FieldRole.Designator => value is [var letter, ..] && s_disciplines.TryGetValue(letter, out int rank) ? Some(rank) : None,
             FieldRole.Sequence => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number >= FirstNumber ? Some(number) : None,
@@ -59,27 +63,41 @@ public sealed record NameField(string Key, FieldRole Role, int MinWidth, Option<
 
 public closed record NameLayout {
     internal abstract (int Kind, char Symbol, Option<char> Suffix) Order { get; }
+    internal abstract bool FitsInPlace(ReadOnlySpan<char> value);
     internal abstract string Compose(Seq<NameField> fields, HashMap<NameField, string> entries);
-    internal abstract Option<Seq<System.Range>> Split(Seq<NameField> fields, string text);
+    internal abstract Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(
+        ImmutableArray<NameField> fields, ImmutableArray<SearchValues<char>> allowed, string text);
 
     public sealed record Delimited(char Separator) : NameLayout {
         internal override (int Kind, char Symbol, Option<char> Suffix) Order => (0, Separator, None);
+        internal override bool FitsInPlace(ReadOnlySpan<char> value) => !value.Contains(Separator);
 
         internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) => string.Join(Separator, fields.Map(entries.Find).Somes());
 
-        internal override Option<Seq<System.Range>> Split(Seq<NameField> fields, string text) {
-            System.Range[] tokens = new System.Range[fields.Count + 1];
+        internal override Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(
+            ImmutableArray<NameField> fields, ImmutableArray<SearchValues<char>> allowed, string text) {
+            Span<System.Range> tokens = fields.Length < 32 ? stackalloc System.Range[fields.Length + 1] : new System.Range[fields.Length + 1];
             int count = text.AsSpan().Split(tokens, Separator);
-            (int taken, Seq<System.Range> slots) = fields.Fold((Next: 0, Slots: Seq<System.Range>()), (state, field) =>
-                state.Next < count && field.Fits(tokens[state.Next].End.Value - tokens[state.Next].Start.Value)
-                    ? (state.Next + 1, state.Slots.Add(tokens[state.Next]))
-                    : (state.Next, state.Slots.Add(default)));
-            return taken == count ? Some(slots) : None;
+            return count <= fields.Length ? MatchTokens(fields, allowed, text.AsSpan(), tokens, count, 0, 0, []) : None;
         }
+
+        private static Option<Seq<(System.Range Slot, Option<int> Rank)>> MatchTokens(
+            ImmutableArray<NameField> fields, ImmutableArray<SearchValues<char>> allowed,
+            ReadOnlySpan<char> text, ReadOnlySpan<System.Range> tokens, int tokenCount,
+            int fieldIndex, int tokenIndex, Seq<(System.Range Slot, Option<int> Rank)> parts)
+            => fieldIndex == fields.Length
+                ? tokenIndex == tokenCount ? Some(parts) : None
+            : tokenIndex < tokenCount && fields[fieldIndex].Rank(text[tokens[tokenIndex]], allowed[fieldIndex]) is { IsSome: true } rank
+                && MatchTokens(fields, allowed, text, tokens, tokenCount, fieldIndex + 1, tokenIndex + 1, parts.Add((tokens[tokenIndex], rank))) is { IsSome: true } matched
+                ? matched
+            : fields[fieldIndex].Obligation is Obligation.Optional
+                ? MatchTokens(fields, allowed, text, tokens, tokenCount, fieldIndex + 1, tokenIndex, parts.Add((default, None)))
+            : None;
     }
 
     public sealed record Positional(char Pad, Option<char> SuffixSeparator = default) : NameLayout {
         internal override (int Kind, char Symbol, Option<char> Suffix) Order => (1, Pad, SuffixSeparator);
+        internal override bool FitsInPlace(ReadOnlySpan<char> value) => value.Length > 0 && value[^1] != Pad;
 
         internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) {
             Seq<Option<string>> values = fields.Map(entries.Find).Strict();
@@ -89,17 +107,39 @@ public closed record NameLayout {
                 : fields[index].MaxWidth.Map(width => entry.Map(text => text.PadRight(width, Pad)).IfNone(() => new string(Pad, width))) | entry));
         }
 
-        internal override Option<Seq<System.Range>> Split(Seq<NameField> fields, string text)
-            => fields.FoldM((Start: 0, Slots: Seq<System.Range>()), (state, field) => (text.Length - state.Start) switch {
-                0 => Some((state.Start, state.Slots.Add(default))),
-                var rest when state.Slots.Count == fields.Count - 1 && SuffixSeparator.Exists(separator => rest is 1 || text[state.Start] != separator) => None,
-                _ when state.Slots.Count == fields.Count - 1 => Some((text.Length, state.Slots.Add((state.Start + SuffixSeparator.Count())..text.Length))),
-                var rest when field.MaxWidth.IfNone(rest) is var width && width <= rest => text.AsSpan(state.Start, width).TrimEnd(Pad).Length switch {
-                    0 when width == rest => None,
-                    var length => Some((state.Start + width, state.Slots.Add(state.Start..(state.Start + length)))),
+        internal override Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(
+            ImmutableArray<NameField> fields, ImmutableArray<SearchValues<char>> allowed, string text)
+            => MatchSlices(fields, allowed, text.AsSpan(), 0, 0, []);
+
+        private Option<Seq<(System.Range Slot, Option<int> Rank)>> MatchSlices(
+            ImmutableArray<NameField> fields, ImmutableArray<SearchValues<char>> allowed,
+            ReadOnlySpan<char> text, int fieldIndex, int start, Seq<(System.Range Slot, Option<int> Rank)> parts)
+            => fieldIndex == fields.Length
+                ? start == text.Length ? Some(parts) : None
+            : text.Length - start switch {
+                0 => fields[fieldIndex].Obligation is Obligation.Optional
+                    ? MatchSlices(fields, allowed, text, fieldIndex + 1, start, parts.Add((default, None)))
+                    : None,
+                var rest when fieldIndex == fields.Length - 1 =>
+                    text[start] switch {
+                        var head when SuffixSeparator.Exists(separator => rest is 1 || head != separator) => None,
+                        _ => fields[fieldIndex].Rank(text[(start + SuffixSeparator.Count())..], allowed[fieldIndex]) is { IsSome: true } rank
+                            ? Some(parts.Add(((start + SuffixSeparator.Count())..text.Length, rank)))
+                            : None,
+                    },
+                var rest => fields[fieldIndex].MaxWidth.IfNone(rest) switch {
+                    var width when width > rest => None,
+                    var width => text.Slice(start, width).TrimEnd(Pad).Length switch {
+                        0 when width == rest => None,
+                        0 => fields[fieldIndex].Obligation is Obligation.Optional
+                            ? MatchSlices(fields, allowed, text, fieldIndex + 1, start + width, parts.Add((start..start, None)))
+                            : None,
+                        var length => fields[fieldIndex].Rank(text.Slice(start, length), allowed[fieldIndex]) is { IsSome: true } rank
+                            ? MatchSlices(fields, allowed, text, fieldIndex + 1, start + width, parts.Add((start..(start + length), rank)))
+                            : None,
+                    },
                 },
-                _ => Option<(int Start, Seq<System.Range> Slots)>.None,
-            }).As().Map(static state => state.Slots);
+            };
     }
 }
 
@@ -107,12 +147,36 @@ public sealed record NamingStandard {
 
     // --- [FIELDS]
 
-    private NamingStandard(string name, NameLayout layout, Seq<NameField> fields)
-        => (Name, Layout, Fields, SequenceAt) = (name, layout, fields.Strict(), fields.TakeWhile(static field => field.Role is not FieldRole.Sequence).Count());
+    private NamingStandard(string name, NameLayout layout, Seq<NameField> fields) {
+        Seq<NameField> strict = fields.Strict();
+        ImmutableArray<NameField> array = [.. strict];
+        (Name, Layout, Fields, FieldArray) = (name, layout, strict, array);
+        Allowed = [.. array.Select(static field => SearchValues.Create(field.Characters))];
+        SequenceAt = strict.TakeWhile(static field => field.Role is not FieldRole.Sequence).Count();
+        DesignatorAt = array.Index().Where(static row => row.Item.Role is FieldRole.Designator).Select(static row => Some(row.Index)).FirstOrDefault();
+        _fieldIndices = array.Index().ToFrozenDictionary(static row => row.Item.Key, static row => row.Index, StringComparer.Ordinal);
+        _hashCode = array.Aggregate(HashCode.Combine(name, layout), static (hash, field) => HashCode.Combine(hash, field));
+    }
+
     public string Name { get; }
     public NameLayout Layout { get; }
     public Seq<NameField> Fields { get; }
+    internal ImmutableArray<NameField> FieldArray { get; }
+    internal ImmutableArray<SearchValues<char>> Allowed { get; }
     internal int SequenceAt { get; }
+    internal Option<int> DesignatorAt { get; }
+    private readonly FrozenDictionary<string, int> _fieldIndices;
+    private readonly int _hashCode;
+
+    public Option<NameField> Field(string key) => _fieldIndices.TryGetValue(key, out int index) ? FieldArray[index] : None;
+    internal Option<int> FieldIndex(string key) => _fieldIndices.TryGetValue(key, out int index) ? Some(index) : None;
+
+    public bool Equals(NamingStandard? other)
+        => other is not null && (ReferenceEquals(this, other)
+            || (_hashCode == other._hashCode && string.Equals(Name, other.Name, StringComparison.Ordinal) && Layout.Equals(other.Layout)
+                && FieldArray.AsSpan().SequenceEqual(other.FieldArray.AsSpan())));
+
+    public override int GetHashCode() => _hashCode;
 
     private const string Upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     private const string Letter = Upper + "abcdefghijklmnopqrstuvwxyz";
@@ -173,27 +237,38 @@ public sealed record NamingStandard {
     // --- [STANDARDS]
 
     [MethodShape]
-    public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields)
-        => (guard<Error>(!string.IsNullOrWhiteSpace(name), () => new DraftingReason.Blank(name)).ToFin(),
-            guard<Error>(!fields.IsEmpty, () => new DraftingReason.NoEntries(name)).ToFin(),
-            guard<Error>(fields.Select(static field => field.Key).ToHashSet(StringComparer.Ordinal).Count == fields.Count
-                && fields.Filter(static field => field.Role is FieldRole.Sequence).Count <= 1, () => new DraftingReason.Repeated(fields.Map(static field => field.Key))).ToFin(),
-            fields.Map(static (field, index) => guard<Error>(
-                field.MinWidth >= 1 && field.MaxWidth.ForAll(max => max >= field.MinWidth)
-                && (field.Role, field.FirstNumber) is (FieldRole.Sequence, >= 0) or (FieldRole.Code or FieldRole.Designator, 0)
-                && !string.IsNullOrWhiteSpace(field.Key) && Enum.IsDefined(field.Obligation),
-                () => new DraftingReason.InvalidField(field, index)).ToFin()).Traverse(static held => held).As())
+    public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields) {
+        Seq<string> duplicateKeys = toSeq(fields.GroupBy(static field => field.Key, StringComparer.Ordinal)
+            .Where(static group => group.Count() > 1)
+            .Select(static group => group.Key)).Strict();
+        Seq<string> sequences = fields.Filter(static field => field.Role is FieldRole.Sequence).Map(static field => field.Key).Strict();
+        Seq<string> repeated = (duplicateKeys + (sequences.Count > 1 ? sequences : [])).Distinct().Strict();
+        return (guard<Error>(!string.IsNullOrWhiteSpace(name), () => new DraftingReason.Blank(name)).ToFin(),
+                guard<Error>(!fields.IsEmpty, () => new DraftingReason.NoEntries(name)).ToFin(),
+                guard<Error>(repeated.IsEmpty, () => new DraftingReason.Repeated(repeated)).ToFin(),
+                fields.Map(static (field, index) => guard<Error>(
+                    field.MinWidth >= 1 && field.MaxWidth.ForAll(max => max >= field.MinWidth)
+                    && field.Characters.Length > 0 && Enum.IsDefined(field.Role)
+                    && (field.Role, field.FirstNumber) is (FieldRole.Sequence, >= 0) or (FieldRole.Code or FieldRole.Designator, 0)
+                    && !string.IsNullOrWhiteSpace(field.Key) && Enum.IsDefined(field.Obligation),
+                    () => new DraftingReason.InvalidField(field, index)).ToFin()).Traverse(static held => held).As())
             .Apply((_, _, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
+    }
 
     internal int CompareTo(NamingStandard other)
         => ReferenceEquals(this, other) ? 0
         : string.CompareOrdinal(Name, other.Name) is var name and not 0 ? name
-        : (Layout.Order, Fields.Count).CompareTo((other.Layout.Order, other.Fields.Count)) is var shape and not 0 ? shape
-        : Fields.AsEnumerable().Zip(other.Fields, static (left, right) =>
-            string.CompareOrdinal(left.Key, right.Key) is var key and not 0 ? key
-            : (left.MinWidth, left.MaxWidth, left.Obligation, left.Role, left.FirstNumber)
-                .CompareTo((right.MinWidth, right.MaxWidth, right.Obligation, right.Role, right.FirstNumber)) is var bounds and not 0 ? bounds
-            : string.CompareOrdinal(left.Characters, right.Characters)).FirstOrDefault(static order => order is not 0);
+        : (Layout.Order, FieldArray.Length).CompareTo((other.Layout.Order, other.FieldArray.Length)) is var shape and not 0 ? shape
+        : CompareFields(FieldArray.AsSpan(), other.FieldArray.AsSpan(), 0);
+
+    private static int CompareFields(ReadOnlySpan<NameField> left, ReadOnlySpan<NameField> right, int index)
+        => index == left.Length ? 0
+        : string.CompareOrdinal(left[index].Key, right[index].Key) is var key and not 0 ? key
+        : (left[index].MinWidth, left[index].MaxWidth, left[index].Obligation, left[index].Role, left[index].FirstNumber)
+            .CompareTo((right[index].MinWidth, right[index].MaxWidth, right[index].Obligation, right[index].Role, right[index].FirstNumber))
+            is var bounds and not 0 ? bounds
+        : string.CompareOrdinal(left[index].Characters, right[index].Characters) is var characters and not 0 ? characters
+        : CompareFields(left, right, index + 1);
 }
 
 public sealed record StandardName : IComparable<StandardName> {
@@ -201,19 +276,25 @@ public sealed record StandardName : IComparable<StandardName> {
     // --- [FIELDS]
 
     private readonly Seq<(System.Range Slot, Option<int> Rank)> _parts;
+    private readonly int _hashCode;
 
-    private StandardName(NamingStandard standard, string text, Seq<(System.Range Slot, Option<int> Rank)> parts) {
+    private StandardName(NamingStandard standard, string text, Seq<(System.Range Slot, Option<int> Rank)> parts, Option<string> prefix = default) {
         (Standard, Text, _parts) = (standard, text, parts);
-        Series = (standard, text[..parts.Take(standard.SequenceAt).Fold(0, static (end, part) => int.Max(end, part.Slot.End.Value))]);
-        Place = parts.At(standard.SequenceAt).Bind(static part => part.Rank).Map(value => (Series, value));
+        Series = (standard, prefix.IfNone(() => text[..PrefixEnd(parts.AsSpan(), standard.SequenceAt, 0, 0)]));
+        Place = standard.SequenceAt < parts.Count ? parts[standard.SequenceAt].Rank.Map(value => (Series, value)) : None;
+        _hashCode = HashCode.Combine(standard, StringComparer.Ordinal.GetHashCode(text));
     }
 
     public NamingStandard Standard { get; }
     public string Text { get; }
 
-    public Seq<(NameField Field, string Value)> Fields => _parts.Choose((index, part) => part.Rank.Map(_ => (Standard.Fields[index], Text[part.Slot]))).Strict();
+    public Seq<(NameField Field, string Value)> Fields => _parts.Choose((index, part) => part.Rank.Map(_ => (Standard.FieldArray[index], Text[part.Slot]))).Strict();
 
-    public Option<string> Find(NameField field) => Standard.Fields.AsSpan().IndexOf(field) is >= 0 and var at && _parts[at].Rank.IsSome ? Text[_parts[at].Slot] : None;
+    public Option<string> Find(NameField field) => Standard.FieldArray.AsSpan().IndexOf(field) is >= 0 and var at && _parts[at].Rank.IsSome ? Text[_parts[at].Slot] : None;
+    public Option<string> Find(string key) => Standard.FieldIndex(key).Filter(at => _parts[at].Rank.IsSome).Map(at => Text[_parts[at].Slot]);
+
+    public Option<Discipline> Designator => Standard.DesignatorAt.Bind(at => _parts[at].Rank).Map(static rank => Discipline.Items[rank]);
+    public Option<int> Sequence => Place.Map(static place => place.Value);
 
     public Seq<StandardName> Path {
         get {
@@ -224,17 +305,44 @@ public sealed record StandardName : IComparable<StandardName> {
         }
     }
 
+    public Fin<StandardName> WithField(NameField field, Option<string> value)
+        => Validated(Standard, value.Match(
+            Some: text => toHashMap(Fields).AddOrUpdate(field, text),
+            None: () => toHashMap(Fields).Remove(field)));
+
+    public Fin<StandardName> WithSequence(int value)
+        => Place.Match<Fin<StandardName>>(
+            Some: place => {
+                int index = Standard.SequenceAt;
+                System.Range slot = _parts[index].Slot;
+                NameField field = Standard.FieldArray[index];
+                int width = slot.End.Value - slot.Start.Value;
+                string digits = value >= 0 ? value.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0') : value.ToString(CultureInfo.InvariantCulture);
+                return digits.Length == width && value >= field.FirstNumber && field.Fits(width)
+                    && !digits.AsSpan().ContainsAnyExcept(Standard.Allowed[index]) && Standard.Layout.FitsInPlace(digits)
+                        ? new StandardName(
+                            Standard,
+                            string.Concat(Text.AsSpan(..slot.Start), digits, Text.AsSpan(slot.End..)),
+                            _parts.Map((part, at) => at == index ? (slot, Some(value)) : part).Strict(),
+                            place.Series.Prefix)
+                        : Validated(Standard, toHashMap(Fields).SetItem(field, digits));
+            },
+            None: () => new DraftingReason.NameBroken(Standard, Text));
+
     [MethodShape]
     public static Fin<StandardName> Validated(NamingStandard standard, HashMap<NameField, string> fields)
         => From(standard, standard.Layout.Compose(standard.Fields, fields)).ToOption().Filter(name => toHashMap(name.Fields) == fields)
             .Match<Fin<StandardName>>(Some: static name => name, None: () => new DraftingReason.Ambiguous(standard, fields));
 
     public static Fin<StandardName> From(NamingStandard standard, string text)
-        => standard.Layout.Split(standard.Fields, text)
-            .Map(slots => slots.Map((slot, index) => (Slot: slot, Rank: standard.Fields[index].Rank(text.AsSpan(slot)))).Strict())
-            .Filter(parts => standard.Fields.Zip(parts).ForAll(static pair => pair.Second.Rank.IsSome
-                || (pair.First.Obligation is Obligation.Optional && pair.Second.Slot.Start.Equals(pair.Second.Slot.End))))
+        => standard.Layout.Parse(standard.FieldArray, standard.Allowed, text)
             .Match<Fin<StandardName>>(Some: parts => new StandardName(standard, text, parts), None: () => new DraftingReason.NameBroken(standard, text));
+
+    public static Option<StandardName> Detect(Seq<NamingStandard> standards, string text)
+        => standards.Choose(standard => From(standard, text).ToOption()).Head;
+
+    private static int PrefixEnd(ReadOnlySpan<(System.Range Slot, Option<int> Rank)> parts, int limit, int index, int end)
+        => index >= limit || index >= parts.Length ? end : PrefixEnd(parts, limit, index + 1, int.Max(end, parts[index].Slot.End.Value));
 
     // --- [SERIES]
 
@@ -251,17 +359,8 @@ public sealed record StandardName : IComparable<StandardName> {
             .ToDictionary();
         (Seq<Error> faults, Seq<(TSheet Sheet, StandardName Number)> renumbered) = ordered.Map(entry => entry.Number.Place
             .Map(place => (place.Value, Next: places[place])).Filter(static move => move.Next != move.Value)
-            .Map(move => {
-                StandardName number = entry.Number;
-                int index = number.Standard.SequenceAt;
-                System.Range slot = number._parts[index].Slot;
-                int width = slot.End.Value - slot.Start.Value;
-                string digits = move.Next.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0');
-                return digits.Length == width
-                    ? From(number.Standard, string.Concat(number.Text.AsSpan(..slot.Start), digits, number.Text.AsSpan(slot.End..)))
-                        .Bind(held => guard<Error>(held._parts[index].Slot.Equals(slot), () => new DraftingReason.NameBroken(number.Standard, held.Text)).ToFin().Map(_ => held))
-                    : Validated(number.Standard, toHashMap(number.Fields).SetItem(number.Standard.Fields[index], digits));
-            }).IfNone(entry.Number).Map(number => (entry.Sheet, Number: number))).Partition();
+            .Map(move => entry.Number.WithSequence(move.Next))
+            .IfNone(entry.Number).Map(number => (entry.Sheet, Number: number))).Partition();
         Dictionary<StandardName, int> taken = renumbered.Map(static entry => entry.Number).Concat(in others).CountBy(static number => number).ToDictionary();
         return faults.IsEmpty
             ? renumbered.Choose((index, entry) => taken[entry.Number] is 1 ? None : Some<Error>(new DraftingReason.NumberTaken(entry.Number, index))) switch {
@@ -279,12 +378,25 @@ public sealed record StandardName : IComparable<StandardName> {
 
     // --- [ORDER]
 
+    public bool Equals(StandardName? other)
+        => other is not null && (ReferenceEquals(this, other)
+            || (_hashCode == other._hashCode && string.Equals(Text, other.Text, StringComparison.Ordinal) && Standard.Equals(other.Standard)));
+
+    public override int GetHashCode() => _hashCode;
+
     public int CompareTo(StandardName? other)
         => other is null ? 1
+        : ReferenceEquals(this, other) ? 0
         : Standard.CompareTo(other.Standard) is var standard and not 0 ? standard
-        : _parts.AsEnumerable().Zip(other._parts, (left, right) => left.Rank.CompareTo(right.Rank) is var rank and not 0
-            ? rank
-            : Text.AsSpan(left.Slot).SequenceCompareTo(other.Text.AsSpan(right.Slot))).FirstOrDefault(static order => order is not 0);
+        : CompareParts(_parts.AsSpan(), other._parts.AsSpan(), Text.AsSpan(), other.Text.AsSpan(), 0);
+
+    private static int CompareParts(
+        ReadOnlySpan<(System.Range Slot, Option<int> Rank)> left, ReadOnlySpan<(System.Range Slot, Option<int> Rank)> right,
+        ReadOnlySpan<char> leftText, ReadOnlySpan<char> rightText, int index)
+        => index == left.Length ? 0
+        : left[index].Rank.CompareTo(right[index].Rank) is var rank and not 0 ? rank
+        : leftText[left[index].Slot].SequenceCompareTo(rightText[right[index].Slot]) is var text and not 0 ? text
+        : CompareParts(left, right, leftText, rightText, index + 1);
 
     public static bool operator <(StandardName? left, StandardName? right) => Comparer<StandardName>.Default.Compare(left, right) < 0;
     public static bool operator <=(StandardName? left, StandardName? right) => Comparer<StandardName>.Default.Compare(left, right) <= 0;

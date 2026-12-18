@@ -206,9 +206,9 @@ internal static class Upscaling {
                 (specular, scaler.SpecularAlbedoTextureUsage, texture => scaler.SpecularAlbedoTexture = texture),
                 (normal, scaler.NormalTextureUsage, texture => scaler.NormalTexture = texture),
                 (roughness, scaler.RoughnessTextureUsage, texture => scaler.RoughnessTexture = texture),
-                (hit.ValueUnsafe(), scaler.SpecularHitDistanceTextureUsage, texture => scaler.SpecularHitDistanceTexture = texture),
-                (strength.ValueUnsafe(), scaler.DenoiseStrengthMaskTextureUsage, texture => scaler.DenoiseStrengthMaskTexture = texture),
-                (transparency.ValueUnsafe(), scaler.TransparencyOverlayTextureUsage, texture => scaler.TransparencyOverlayTexture = texture),
+                (hit, scaler.SpecularHitDistanceTextureUsage, texture => scaler.SpecularHitDistanceTexture = texture),
+                (strength, scaler.DenoiseStrengthMaskTextureUsage, texture => scaler.DenoiseStrengthMaskTexture = texture),
+                (transparency, scaler.TransparencyOverlayTextureUsage, texture => scaler.TransparencyOverlayTexture = texture),
                 (tracked.Exposure, MTLTextureUsage.ShaderRead, texture => scaler.ExposureTexture = texture),
                 (tracked.Reactive, scaler.ReactiveTextureUsage, texture => scaler.ReactiveMaskTexture = texture),
             ], () => {
@@ -220,7 +220,7 @@ internal static class Upscaling {
             }, scaler.Encode)
             select encoded).Bracket();
 
-    private static IO<(TemporalKey Key, IMTLTexture Depth, IMTLTexture Motion, IMTLTexture? Reactive, IMTLTexture? Exposure)> Tracked(
+    private static IO<(TemporalKey Key, IMTLTexture Depth, IMTLTexture Motion, Option<IMTLTexture> Reactive, Option<IMTLTexture> Exposure)> Tracked(
         CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs)
         => from depth in MatchedGuide(scope, inputs.Depth, input)
            from motion in MatchedGuide(scope, inputs.Motion, input)
@@ -228,7 +228,7 @@ internal static class Upscaling {
            from exposure in ExposureHalf(scope, inputs.Exposure)
            select (new TemporalKey(
                inputs.History, input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
-               inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)), depth, motion, reactive.ValueUnsafe(), exposure.ValueUnsafe());
+               inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)), depth, motion, reactive, exposure);
 
     private static IO<Option<IMTLTexture>> MatchedGuide(CommandScope scope, Option<PixelPass> pass, PixelExtent expected) => pass.TraverseM(guide => MatchedGuide(scope, guide, expected)).As();
 
@@ -241,15 +241,13 @@ internal static class Upscaling {
 
     private static IO<Unit> Scaled<T>(
         CommandScope scope, LockedScaler<T> held, MPSImage destination, PixelExtent extent, (MTLTextureUsage Usage, Action<IMTLTexture?> Bind) output,
-        (IMTLTexture? Texture, MTLTextureUsage Usage, Action<IMTLTexture?> Bind)[] inputs, Action configure, Action<IMTLCommandBuffer> encode) where T : IDisposable {
+        (Option<IMTLTexture> Texture, MTLTextureUsage Usage, Action<IMTLTexture?> Bind)[] inputs, Action configure, Action<IMTLCommandBuffer> encode) where T : IDisposable {
         IMTLTexture target = destination.Texture;
-        return from supported in IO.lift<Unit>(() => inputs.FirstOrDefault(input => input.Texture is { } texture && !texture.Supports(scope.Encoder.Device, input.Usage)) switch {
-            ( { } texture, var usage, _) => Fault.Of(ImagingReason.Unsupported, (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage, Required: usage)),
-            _ => unit,
-        })
+        Seq<IMTLTexture> read = toSeq(inputs).Bind(static input => input.Texture.ToSeq()).Strict();
+        return from supported in IO.lift(() => toSeq(inputs).Traverse(input => input.Texture.Map(texture => Fault.Unless(texture.Supports(scope.Encoder.Device, input.Usage),
+                   ImagingReason.Unsupported, (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage, Required: input.Usage))).IfNone(unit)).As())
                from valid in IO.lift(Fault.Unless(target.Supports(scope.Encoder.Device, MTLTextureUsage.Unknown), ImagingReason.Unsupported, target.Label))
-               from encoded in target.StorageMode is MTLStorageMode.Private && target.Usage.HasFlag(output.Usage)
-                   && !inputs.Any(input => input.Texture is { } texture && texture.SharesStorage(target))
+               from encoded in target.StorageMode is MTLStorageMode.Private && target.Usage.HasFlag(output.Usage) && !read.Exists(texture => texture.SharesStorage(target))
                    ? IO.lift(() => Encoded(target))
                    : from scratch in scope.Rented(() => new() {
                        PixelFormat = target.PixelFormat, Width = target.Width, Height = target.Height, Usage = output.Usage, StorageMode = MTLStorageMode.Private,
@@ -263,10 +261,10 @@ internal static class Upscaling {
         Unit Encoded(IMTLTexture written) {
             lock (held.Gate) {
                 ignore(scope.Stream.Settled().Spent((long)extent.Width * extent.Height));
-                ignore(scope.Stream.Claim.Lent(inputs.Select(static input => input.Texture).Append(written)));
+                ignore(scope.Stream.Claim.Lent(read.Add(written)));
                 try {
                     configure();
-                    System.Array.ForEach(inputs, static input => input.Bind(input.Texture));
+                    System.Array.ForEach(inputs, static input => input.Bind(input.Texture.ValueUnsafe()));
                     output.Bind(written);
                     encode(scope.Stream.RootCommandBuffer);
                     return unit;

@@ -575,13 +575,12 @@ public sealed class AnalysisPrepared {
                 return Fault.Of(RhinoReason.Missing, Key);
             Mesh[] copies = new Mesh[topology.Length];
             Color[][] buffers = new Color[topology.Length][];
-            int copied = 0;
             return Try.lift(Fin<AnalysisMeshStorage> () => {
                 for (int index = 0; index < topology.Length; index++) {
                     Mesh? copy = topology[index].DuplicateMesh();
                     if (copy is null)
                         return Fault.Of(RhinoReason.Declined, (Key, index));
-                    copies[copied++] = copy;
+                    copies[index] = copy;
                     buffers[index] = new Color[Scalars[index].Length];
                 }
                 ImmutableArray<Mesh> owned = [.. copies];
@@ -589,7 +588,7 @@ public sealed class AnalysisPrepared {
                 return AnalysisMeshOps.PaintMeshes(owned, Scalars, colorBuffers, lookup)
                     .Map(_ => new AnalysisMeshStorage(Key, palette, owned, colorBuffers, Bounds, Stats));
             }).Run().MapFail(error => {
-                AnalysisMeshOps.DisposeRange(copies, copied);
+                AnalysisMeshOps.DisposeRange(copies, copies.Length);
                 return error;
             });
         } finally {
@@ -624,19 +623,16 @@ public sealed class AnalysisPrepared {
 
 public sealed class AnalysisMeshCache : IDisposable {
     private sealed class CachedEntry(AnalysisPrepared prepared, long lastUsed) {
-        private AnalysisMeshStorage? _painted;
-        private long _lastUsed = lastUsed;
-
         public AnalysisPrepared Prepared { get; } = prepared;
-        public AnalysisMeshStorage? Painted => _painted;
-        public long LastUsed => _lastUsed;
+        public AnalysisMeshStorage? Painted { get; private set; }
+        public long LastUsed { get; private set; } = lastUsed;
 
-        public void Touch(long tick) => _lastUsed = tick;
+        public void Touch(long tick) => LastUsed = tick;
 
         public AnalysisMeshStorage? ReplacePainted(AnalysisMeshStorage next, long tick) {
-            AnalysisMeshStorage? prior = _painted;
-            _painted = next;
-            _lastUsed = tick;
+            AnalysisMeshStorage? prior = Painted;
+            Painted = next;
+            LastUsed = tick;
             return prior;
         }
     }
@@ -667,24 +663,20 @@ public sealed class AnalysisMeshCache : IDisposable {
                 Mesh[] existing = obj.GetMeshes(MeshType.Analysis);
                 if (existing is { Length: > 0 }) {
                     Mesh[] copies = new Mesh[existing.Length];
-                    int copied = 0;
                     for (int index = 0; index < existing.Length; index++) {
                         Mesh? copy = existing[index]?.DuplicateMesh();
                         if (copy is null) {
-                            AnalysisMeshOps.DisposeRange(copies, copied);
+                            AnalysisMeshOps.DisposeRange(copies, index);
                             return Fault.Of(RhinoReason.Declined, (obj.Id, index));
                         }
-                        copies[copied++] = copy;
+                        copies[index] = copy;
                     }
                     return copies;
                 }
+                using MeshingParameters? documentDefault = obj.Document?.GetAnalysisMeshingParameters();
+                return AnalysisMeshOps.Tessellate(obj.Geometry, Optional(documentDefault));
             }
-            return meshing.Match(
-                Some: parameters => AnalysisMeshOps.Tessellate(obj.Geometry, Some(parameters)),
-                None: () => {
-                    using MeshingParameters? documentDefault = obj.Document?.GetAnalysisMeshingParameters();
-                    return AnalysisMeshOps.Tessellate(obj.Geometry, Optional(documentDefault));
-                });
+            return AnalysisMeshOps.Tessellate(obj.Geometry, meshing);
         }, sample, units, retainTopology: true);
     }
 
@@ -782,11 +774,10 @@ public sealed class AnalysisMeshCache : IDisposable {
                     return Fault.Of(RhinoReason.Missing, index);
                 }
                 Fin<double[]> measuredPart = sample(mesh, index).Bind(Fin<double[]> (field) => {
-                    double unitScale = field.Units.Match(
-                        Some: source => !LengthUnit.IsNone(source) && !LengthUnit.IsNone(units)
-                            ? LengthUnit.Scale(in source, in units)
-                            : 1d,
-                        None: static () => 1d);
+                    double unitScale = field.Units
+                        .Filter(source => !LengthUnit.IsNone(source) && !LengthUnit.IsNone(units))
+                        .Map(source => LengthUnit.Scale(in source, in units))
+                        .IfNone(1d);
                     int vertexCount = mesh.Vertices.Count;
                     if (vertexCount is 0) {
                         double[] empty = [];
@@ -810,8 +801,7 @@ public sealed class AnalysisMeshCache : IDisposable {
             ImmutableArray<double[]> scalars = [.. results];
             BoundingBox bounds = BoundingBox.Empty;
             foreach (Mesh mesh in meshes)
-                if (mesh is not null)
-                    bounds = BoundingBox.Union(bounds, mesh.GetBoundingBox(accurate: false));
+                bounds = BoundingBox.Union(bounds, mesh.GetBoundingBox(accurate: false));
             int valid = 0;
             int missing = 0;
             int zeros = 0;

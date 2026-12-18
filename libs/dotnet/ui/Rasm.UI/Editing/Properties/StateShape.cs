@@ -10,7 +10,6 @@ using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Mounting;
-using Thinktecture.Internal;
 using Wacton.Unicolour;
 
 namespace Rasm.UI.Editing.Properties;
@@ -107,7 +106,21 @@ public closed partial record StateShape {
             }))
             : None;
 
-    public static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> Keys<T, TKey>() where T : notnull where TKey : notnull => Keying<T, TKey>.Form;
+    public static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> Keys<T, TKey>() where T : notnull where TKey : notnull => Keys<T, TKey>(CultureInfo.InvariantCulture);
+
+    public static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> Keys<T, TKey>(IFormatProvider? provider) where T : notnull where TKey : notnull
+        => Keying<T, TKey>.For(provider);
+
+    internal static Option<Type> KeyedType(Type type)
+        => IsSmartEnumType(type)
+            ? None
+            : toSeq(type.GetInterfaces())
+                .Find(static iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IKeyedObject<>))
+                .Map(static iface => iface.GenericTypeArguments[0]);
+
+    internal static bool IsSmartEnumType(Type type)
+        => type.IsDefined(typeof(SmartEnumAttribute), inherit: false)
+            || type.GetInterfaces().Any(static iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(ISmartEnum<>));
 
     public Option<Func<TKey, Fin<T>>> Factory<T, TKey>() where T : notnull
         => Factories.Choose(static make => make is Making<T> { Arguments: [{ Parameter.Type: var key }] } typed && key == typeof(TKey) ? Some(typed) : None)
@@ -180,14 +193,7 @@ public closed partial record StateShape {
 
         public override object? VisitObject<T>(IObjectTypeShape<T> objectShape, object? state = null) {
             Facts<T> facts = Looked(objectShape);
-            return Attached(Optional(MetadataLookup.Find(typeof(T))).Bind(metadata => metadata.Switch(
-                    (ITypeShape)objectShape,
-                    keyedValueObject: static (shape, held) => Some(Of(held.KeyType) with { Source = shape }),
-                    keyedSmartEnum: static (shape, held) => Some<StateShape>(Chosen(shape, toSeq(held.Items.Value).Map(static item => (item.Identifier, item.Item)))),
-                    adHocUnion: static (_, _) => Option<StateShape>.None,
-                    complexValueObject: static (_, _) => Option<StateShape>.None,
-                    keylessSmartEnum: static (shape, held) => Some<StateShape>(Chosen(shape, toSeq(held.Items.Value).Map(static item => (item.Identifier, item.Item)))),
-                    regularUnion: static (shape, held) => Some<StateShape>(Cased(shape, toSeq(held.TypeMembers).Filter(static member => !member.IsAbstract).Map(Of), None))))
+            return Attached(Recognized<T>(objectShape)
                 .IfNone(() => typeof(T) switch {
                     { IsConstructedGenericType: true } optional when optional.GetGenericTypeDefinition() == typeof(Option<>)
                         => Of(optional.GenericTypeArguments[0]).Read(new Optioning<T>(objectShape)),
@@ -202,6 +208,39 @@ public closed partial record StateShape {
                     _ when Closed(objectShape) is { IsEmpty: false } cases => Cased(objectShape, cases, None),
                     _ => Membered(objectShape, facts),
                 }), facts);
+        }
+
+        private static Option<StateShape> Recognized<T>(IObjectTypeShape<T> objectShape)
+            => SmartEnumItems(typeof(T)).Map(StateShape (rows) => Chosen(objectShape, rows))
+                || KeyedType(typeof(T)).Map(key => Of(key) with { Source = objectShape })
+                || (typeof(T).IsDefined(typeof(RegularUnionAttribute), inherit: false)
+                    ? Some(RegularUnionVariants(typeof(T)).Map(Of).Strict()).Filter(static variants => !variants.IsEmpty)
+                        .Map(StateShape (variants) => Cased(objectShape, variants, None))
+                    : None);
+
+        private static Option<Seq<(string Identifier, object Item)>> SmartEnumItems(Type type)
+            => (type.GetInterfaces().Any(static iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(ISmartEnum<>))
+                || type.IsDefined(typeof(SmartEnumAttribute), inherit: false))
+                && type.GetProperty("Items", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) is System.Collections.IEnumerable items
+                ? SmartEnumFields(type, items)
+                : None;
+
+        private static Option<Seq<(string Identifier, object Item)>> SmartEnumFields(Type type, System.Collections.IEnumerable items) {
+            Seq<(string Name, object Value)> fields = toSeq(type.GetFields(BindingFlags.Public | BindingFlags.Static))
+                .Filter(field => field.FieldType == type)
+                .Choose(static field => Optional(field.GetValue(null)).Map(value => (field.Name, value)))
+                .Strict();
+            return Some(toSeq(items.Cast<object>()).Map((item, index) => (
+                fields.Find(field => Equals(field.Value, item)).Map(static field => field.Name)
+                    .IfNone(() => index.ToString(CultureInfo.InvariantCulture)), item)).Strict()).Filter(static rows => !rows.IsEmpty);
+        }
+
+        private static Seq<Type> RegularUnionVariants(Type root) {
+            static Seq<Type> Collect(Type owner, Type rootType)
+                => toSeq(owner.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+                    .Filter(nested => nested.IsAssignableTo(rootType))
+                    .Bind(nested => nested.IsAbstract ? Collect(nested, rootType) : Seq(nested));
+            return Collect(root, root);
         }
 
         public override object? VisitEnum<TEnum, TUnderlying>(IEnumTypeShape<TEnum, TUnderlying> enumShape, object? state = null)
@@ -365,7 +404,21 @@ public closed partial record StateShape {
                 Key = KeyOf<T>(),
             };
 
-        private static Option<StateShape> KeyOf<T>() => Optional(MetadataLookup.FindMetadataForConversion(typeof(T), static _ => true, static _ => true)).Map(static held => Of(held.KeyType));
+        private static Option<StateShape> KeyOf<T>() {
+            Seq<Type> interfaces = toSeq(typeof(T).GetInterfaces());
+            Option<Type> keyed = interfaces
+                .Find(static iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IKeyedObject<>))
+                .Map(static iface => iface.GenericTypeArguments[0]);
+            Option<Type> roundTripFactory = interfaces
+                .Filter(static iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IObjectFactory<,,>))
+                .Map(static iface => iface.GenericTypeArguments[1])
+                .Find(valueType => interfaces.Exists(iface =>
+                    iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IConvertible<>) && iface.GenericTypeArguments[0] == valueType));
+            Option<Type> anyFactory = interfaces
+                .Find(static iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IObjectFactory<,,>))
+                .Map(static iface => iface.GenericTypeArguments[1]);
+            return (keyed || roundTripFactory || anyFactory).Map(Of);
+        }
 
         private static Fin<TDeclaringType> Ran<TDeclaringType, TArgumentState, TResult>(MethodInvoker<TDeclaringType?, TArgumentState, TResult> invoke, TArgumentState args)
             where TArgumentState : IArgumentState {
@@ -696,33 +749,59 @@ internal sealed record Optioned<TOptional, TElement>(Func<TOptional> Absent, Fun
         => new StateShape.Maybe(inner) { Source = shape, Instance = inner.Seeded(), Optional = Some<Optioned>(this), Seeded = () => Optional<object>(Empty) };
 }
 
-internal static class Keying<T, TKey> where T : notnull where TKey : notnull {
-    internal static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> Form { get; } =
-        (from metadata in Optional(MetadataLookup.Find(typeof(T)) as Metadata.Keyed)
-         from read in Optional(metadata.ConvertToKey as Func<T, TKey>)
-         select (ToKey: read, FromKey: metadata.Switch(
-             smartEnum: static held => Reader(held.TryGetFromKey, held.ConvertFromKey),
-             valueObject: static held => Reader(held.TryGetFromKey, held.ConvertFromKey))))
-        || Optional(MetadataLookup.FindMetadataForConversion(
-                typeof(T),
-                static factory => factory.ValueType == typeof(TKey) && factory.UseForSerialization.HasFlag(SerializationFrameworks.SystemTextJson),
-                static _ => false))
-            .Filter(static _ => typeof(T).IsAssignableTo(typeof(IConvertible<TKey>)))
-            .Map<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)>(static _ => (
-                static value => ((IConvertible<TKey>)value).ToValue(),
-                static key => Try.lift(() => Optional(System.Text.Json.JsonSerializer.Deserialize<T>(System.Text.Json.JsonSerializer.SerializeToElement(key)))).Run()
-                    .Bind(static made => made.ToFin(Fault.Of(UIReason.Missing, typeof(T))))
-                    .MapFail(failure => Fault.Of(UIReason.Unreadable, key, inner: failure))));
+file static class Keying<T, TKey> where T : notnull where TKey : notnull {
+    private static readonly Option<(Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory)> s_form = BuildForm();
 
-    private static Func<TKey, Fin<T>> Reader(TryGetFromKey? valid, Delegate? make)
-        => (valid, make) switch {
-            ( { } check, _) => key => (check(key, out object? made, out object? error), made) switch {
-                (true, T typed) => typed,
-                _ => Fault.Of(UIReason.Unreadable, (key, error)),
-            },
-            (null, Func<TKey, T> convert) => key => Try.lift(() => convert(key)).Run().MapFail(failure => Fault.Of(UIReason.Unreadable, key, inner: failure)),
-            (null, _) => static _ => Fault.Of(UIReason.Derived, typeof(T)),
+    internal static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> For(IFormatProvider? provider)
+        => s_form.Map(held => (held.ToKey, new Func<TKey, Fin<T>>(key => held.Factory.FromKey(key, provider))));
+
+    private static Option<(Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory)> BuildForm()
+        => typeof(T).IsAssignableTo(typeof(IConvertible<TKey>))
+            ? FindFactory().Map<(Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory)>(static factory => (static value => ((IConvertible<TKey>)value).ToValue(), factory))
+            : None;
+
+    private static Option<IKeyFactory<T, TKey>> FindFactory()
+        => toSeq(typeof(T).GetInterfaces())
+            .Find(static iface => iface.IsGenericType
+                && iface.GetGenericTypeDefinition() == typeof(IObjectFactory<,,>)
+                && iface.GenericTypeArguments[0] == typeof(T)
+                && iface.GenericTypeArguments[1] == typeof(TKey))
+            .Map(static iface => iface.GenericTypeArguments[2])
+            .Match(
+                Some: static errorType => Optional(Activator.CreateInstance(typeof(ObjectFactoryBridge<,,>).MakeGenericType(typeof(T), typeof(TKey), errorType)) as IKeyFactory<T, TKey>),
+                None: static () => typeof(TKey) == typeof(string) && typeof(T).GetInterfaces().Any(static iface => iface.IsGenericType
+                    && iface.GetGenericTypeDefinition() == typeof(IParsable<>) && iface.GenericTypeArguments[0] == typeof(T))
+                    ? Optional(Activator.CreateInstance(typeof(ParsableBridge<>).MakeGenericType(typeof(T))) as IKeyFactory<T, TKey>)
+                    : StateShape.Of<T>().Factory<T, TKey>().Map(static IKeyFactory<T, TKey> (make) => new ShapeFactoryBridge<T, TKey>(make)));
+}
+
+file interface IKeyFactory<T, TKey> where T : notnull where TKey : notnull {
+    public Fin<T> FromKey(TKey key, IFormatProvider? provider);
+}
+
+file sealed class ObjectFactoryBridge<TItem, TValue, TValidationError> : IKeyFactory<TItem, TValue>
+    where TItem : notnull, IObjectFactory<TItem, TValue, TValidationError>
+    where TValue : notnull
+    where TValidationError : class, IValidationError<TValidationError> {
+    public Fin<TItem> FromKey(TValue key, IFormatProvider? provider)
+        => TItem.Validate(key, provider, out TItem? item) switch {
+            null when item is not null => item,
+            Error error => Fault.Of(UIReason.Unreadable, key, inner: error),
+            var error => Fault.Of(UIReason.Unreadable, (key, error)),
         };
+}
+
+file sealed class ParsableBridge<TItem> : IKeyFactory<TItem, string>
+    where TItem : notnull, IParsable<TItem> {
+    public Fin<TItem> FromKey(string key, IFormatProvider? provider)
+        => TItem.TryParse(key, provider, out TItem? item) && item is not null
+            ? item
+            : Fault.Of(UIReason.Unreadable, key);
+}
+
+file sealed class ShapeFactoryBridge<TItem, TValue>(Func<TValue, Fin<TItem>> make) : IKeyFactory<TItem, TValue>
+    where TItem : notnull where TValue : notnull {
+    public Fin<TItem> FromKey(TValue key, IFormatProvider? provider) => make(key);
 }
 
 // --- [OPENINGS] ------------------------------------------------------------------------

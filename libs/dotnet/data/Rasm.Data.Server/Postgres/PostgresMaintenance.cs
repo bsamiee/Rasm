@@ -53,7 +53,7 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
         return mode switch {
             MaintenanceMode.Inspect => rows.Map(found => found.Map(change.Step)),
             MaintenanceMode.Apply => rows.Bind(found => found.MapM(row =>
-                PostgresInterpreter.Run(db, row.Statement).Map(count => change.Step(count < 0 ? row : row with { Count = count }))
+                PostgresInterpreter.Run(db, row.Statement).Map(count => change.Step(count switch { < 0 => row, _ => row with { Count = count } }))
                 | @catch(
                     static error => error.HasException<PostgresException>(),
                     error => IO.pure<MaintenanceStep>(new MaintenanceStep.Finding(row.Subject, error.Message, row.Statement))))),

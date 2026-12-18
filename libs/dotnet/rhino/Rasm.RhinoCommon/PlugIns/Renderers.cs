@@ -41,6 +41,7 @@ public sealed record RendererDefinition {
     public Seq<HostView.Section> SunSections { get; init; }
     public Option<HostView.Page> RenderPage { get; init; }
     public Option<PreviewProvider> Preview { get; init; }
+    public bool PreferBasicContent { get; init; }
 
     internal Seq<HostView> Views => [.. Tabs, .. Panes, .. SettingsSections, .. SunSections];
 }
@@ -54,21 +55,26 @@ public sealed class RenderBody {
     private readonly RendererDefinition _definition;
     private readonly FrozenDictionary<Guid, string> _channels;
     private readonly FrozenSet<RenderPlugIn.RenderFeature> _features;
+    private readonly Lazy<Seq<Guid>> _contentTypes;
 
     internal RenderBody(RendererDefinition definition) {
         _definition = definition;
         _channels = definition.Engine.RenderChannels.OfType<RenderChannel.Custom>().ToFrozenDictionary(static channel => channel.Id, static channel => channel.Name);
-        _features = definition.Features.Append(RenderPlugIn.RenderFeature.RenderBlowup).ToFrozenSet();
+        _features = definition.Features.ToFrozenSet();
+        _contentTypes = new(static () => Session.Run(
+            from product in IO.lift(static () => Session.Product)
+            from types in Scopes.Acquired(Calls.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
+            select types.Filter(type => type.PlugInId == product).Map(static type => type.Id).Strict()).IfFail([]));
     }
 
     // --- [RENDERING]
 
     public OptionsDialogPage? RenderOptionsDialogPage(RhinoDoc doc)
-        => Session.Run(_definition.RenderPage
-            .Map(page => ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc), new CommitMode.Immediate())))
-            .IfNone(IO.pure(Option<OptionsDialogPage>.None)))
-            .IfFail(Option<OptionsDialogPage>.None)
-            .ValueUnsafe();
+        => _definition.RenderPage.Match(
+            Some: page => Session.Run(ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc), new CommitMode.Immediate())))
+                .IfFail(Option<OptionsDialogPage>.None)
+                .ValueUnsafe(),
+            None: static () => null);
 
     public Result Render(RhinoDoc doc, RunMode mode, bool fastPreview) => Rendered(doc, mode, new RenderStart.Full(), fastPreview);
 
@@ -104,10 +110,7 @@ public sealed class RenderBody {
     public bool AllowChooseContent(RenderContent content) => _definition.Engine.Choosable(content);
 
     public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes
-        => inherited => [.. _definition.ContentTypes(toSeq(inherited.Concat(Session.Run(
-            from product in IO.lift(static () => Session.Product)
-            from types in Scopes.Acquired(Calls.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
-            select types.Filter(type => type.PlugInId == product).Map(static type => type.Id).Strict()).IfFail(Seq<Guid>())).Distinct()))];
+        => inherited => [.. _definition.ContentTypes(toSeq(inherited.Concat(_contentTypes.Value).Distinct()))];
 
     public Func<IEnumerable<Guid>, List<Guid>> RenderSettingsSections => inherited => [.. _definition.RenderSections(toSeq(inherited))];
 
@@ -177,6 +180,7 @@ public static partial class PlugInShell {
     public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, HostMembers members, Seq<Registration> registered)
         where TDefinition : IDefined<RendererDefinition> {
         RendererDefinition definition = TDefinition.Definition;
+        host.PerferBasicContent = definition.PreferBasicContent;
         return (new(host, typeof(TDefinition).Assembly, definition.PlugIn with { Views = definition.PlugIn.Views + definition.Views }, members, registered), new(definition));
     }
 }

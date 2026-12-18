@@ -1,24 +1,21 @@
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
-using Grasshopper2.Types.Colour;
-using Grasshopper2.Types.Numeric;
 using Rasm.Grasshopper.Types;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
-using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Data;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record MetaField<T>(MetaName Name) where T : notnull {
-    public Option<T> Read(MetaData? meta) => DecodeEntry(meta, typeof(T)).ToOption().Bind(static value => value.Map(static held => (T)held));
+    public Option<T> Read(MetaData? meta)
+        => DecodeEntry(meta, typeof(T)).ToOption().Bind(static value => value.Bind(static held => Conversions.Cast<T>(held).ToOption()));
 
     public Fin<T> Required(MetaData? meta)
-        => DecodeEntry(meta, typeof(T)).Bind(value => value.ToFin(Fault.Of(RhinoReason.Missing, Name))).Map(static held => (T)held);
+        => DecodeEntry(meta, typeof(T)).Bind(value => value.ToFin(Fault.Of(RhinoReason.Missing, Name))).Bind(static held => Conversions.Cast<T>(held));
 
     internal Fin<Option<object>> DecodeEntry(MetaData? meta, Type type)
         => meta?[Name]?.IntendedData switch {
@@ -31,26 +28,24 @@ public sealed record MetaField<T>(MetaName Name) where T : notnull {
     private Fin<Option<object>> Decoded(object value, Type type)
         => value switch {
             byte[] bytes when type.IsInstanceOfType(bytes) => Fin.Succ(Some<object>(bytes.ToArray())),
-            Colour colour when type == typeof(Eto.Drawing.Color) => Fin.Succ(Some<object>(colour.ToEto())),
-            Colour colour when type == typeof(System.Drawing.Color) => Fin.Succ(Some<object>(System.Drawing.Color.FromArgb(colour.ToEto().ToArgb()))),
-            Colour colour when type == typeof(Unicolour) => Fin.Succ(Some<object>(HostValues.ToUnicolour(colour))),
-            Angle angle when type == typeof(UnitsNet.Angle) => Fin.Succ(Some<object>(UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)))),
-            double number when type == typeof(float) && number.Equals((double)(float)number) => Fin.Succ(Some<object>((float)number)),
             _ when type.IsInstanceOfType(value) => Fin.Succ(Some(value)),
-            _ => Fault.Of(RhinoReason.Mismatched, (Name, Actual: value.GetType(), Expected: type)),
+            double number when type == typeof(float) && number.Equals((double)(float)number) => Fin.Succ(Some<object>((float)number)),
+            _ => HostValues.Paired(type).Filter(pair => pair.Host.IsInstanceOfType(value)).Match<Fin<Option<object>>>(
+                Some: pair => pair.Decoded(value).Map(static held => Some(held)),
+                None: () => Fault.Of(RhinoReason.Mismatched, (Name, Actual: value.GetType(), Expected: type))),
         };
 
     public Fin<MetaData> Write(MetaData meta, T value, MergeBehaviour merge = MergeBehaviour.Overwrite)
         => Encoded(value).Map(entry => meta.Merge(new MetaData((Name, entry)), merge));
 
     internal Fin<MetaValue> Encoded(T value)
-        => MetaValue.TryCreate(value switch {
-            byte[] bytes => bytes.ToArray(),
-            Unicolour colour => HostValues.ToColour(colour),
-            System.Drawing.Color colour => Colour.FromGdi(colour),
-            UnitsNet.Angle angle => Angle.FromRadians(angle.Radians.ToDouble()),
-            _ => (object)value,
-        }, out MetaValue entry, out string failure)
+        => (value switch {
+            byte[] bytes => Fin.Succ<object>(bytes.ToArray()),
+            _ => HostValues.Paired(value.GetType()).Match(Some: pair => pair.Encoded(value), None: () => Fin.Succ<object>(value)),
+        }).Bind(Entry);
+
+    private Fin<MetaValue> Entry(object held)
+        => MetaValue.TryCreate(held, out MetaValue entry, out string failure)
             ? entry
             : Fault.Of(RhinoReason.Declined, Name.ToString(), inner: Error.New(failure));
 

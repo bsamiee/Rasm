@@ -2,27 +2,33 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 
 namespace rhino::events {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-extern const ON_UUID file_open_event __asm__("_RHINO_UI_FILE_OPEN_EVENT");
-extern const ON_UUID file_closed_event __asm__("_RHINO_UI_FILE_CLOSED_EVENT");
-extern const ON_UUID file_macro_new_event __asm__("_RHINO_UI_FILE_MACRO_NEW_EVENT");
-extern const ON_UUID file_macro_delete_event __asm__("_RHINO_UI_FILE_MACRO_DELETE_EVENT");
-extern const ON_UUID file_macro_modified_event __asm__("_RHINO_UI_FILE_MACRO_MODIFIED_EVENT");
+extern "C" {
+extern const ON_UUID RHINO_UI_FILE_OPEN_EVENT;
+extern const ON_UUID RHINO_UI_FILE_CLOSED_EVENT;
+extern const ON_UUID RHINO_UI_FILE_MACRO_NEW_EVENT;
+extern const ON_UUID RHINO_UI_FILE_MACRO_DELETE_EVENT;
+extern const ON_UUID RHINO_UI_FILE_MACRO_MODIFIED_EVENT;
+}
 
 namespace {
 
@@ -82,7 +88,19 @@ public:
 
 template <typename Notification, rhino_event_kind Kind, const ON_UUID*... Identity>
 auto notification(const ON_UUID& product) -> std::shared_ptr<Watcher> {
-    return std::make_shared<Notification_watcher<Notification, Kind, Identity...>>(product);
+    [[clang::no_destroy]] static constinit values::Unfair_lock gate{};
+    [[clang::no_destroy]] static std::map<ON_UUID, std::weak_ptr<Watcher>, std::remove_cv_t<decltype(values::uuid_less)>> products{};
+    return gate.run([&product] {
+        std::erase_if(products, [](const auto& entry) static { return entry.second.expired(); });
+        auto& current = products.try_emplace(product).first->second;
+        auto held = current.lock();
+        const auto install = [&] -> std::shared_ptr<Watcher> {
+            auto watcher = std::make_shared<Notification_watcher<Notification, Kind, Identity...>>(product);
+            current = watcher;
+            return std::shared_ptr<Watcher>{std::move(watcher)};
+        };
+        return held ? std::move(held) : install();
+    });
 }
 
 constexpr std::array notification_sources{
@@ -91,11 +109,11 @@ constexpr std::array notification_sources{
     notification<CRhinoOnBeforePostReadViewUpdate, rhino_event_kind_before_post_read_view_update>,
     notification<CRhinoModelessUserInterfaceDocChanged, rhino_event_kind_modeless_user_interface_doc_changed>,
     notification<CRhinoTargetDocChanged, rhino_event_kind_target_doc_changed>,
-    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_open, &file_open_event>,
-    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_closed, &file_closed_event>,
-    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_new, &file_macro_new_event>,
-    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>,
-    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_open, &RHINO_UI_FILE_OPEN_EVENT>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_closed, &RHINO_UI_FILE_CLOSED_EVENT>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_new, &RHINO_UI_FILE_MACRO_NEW_EVENT>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_delete, &RHINO_UI_FILE_MACRO_DELETE_EVENT>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_modified, &RHINO_UI_FILE_MACRO_MODIFIED_EVENT>
 };
 
 }

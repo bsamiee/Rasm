@@ -6,6 +6,8 @@
 #include "materials/material_field.h"
 #include "surface.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Placement : uint { planar, projected, layered };
@@ -186,10 +188,9 @@ INSTANTIATE_KERNEL("layered_thin_film", material, Thin_film, Placement::layered)
     const device uchar* const payload [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const Material_field field{record.finish, payload};
-    const uint2 last = texture_extent(geometry) - 1U;
     const float4 height = geometry.read(pixel);
-    const float4 ahead = geometry.read(metal::min(pixel + uint2(1, 0), last));
-    const float4 top = geometry.read(metal::min(pixel + uint2(0, 1), last));
+    const float4 ahead = clamped(geometry, int2(pixel) + int2(1, 0));
+    const float4 top = clamped(geometry, int2(pixel) + int2(0, 1));
     const float2 difference = float2(ahead.x - height.x, top.x - height.x) * record.height;
     const bool oriented = record.normals != 0U;
     const float scale = field.finish.scale;

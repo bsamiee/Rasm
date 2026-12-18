@@ -34,11 +34,44 @@ public sealed partial class AnimationQuality {
 public closed record AnimationPath {
     public sealed record FromCurve(Guid CurveId) : AnimationPath {
         public bool Reversed { get; init; }
+
+        public Fin<CurveObject> Find(RhinoDoc doc)
+            => Optional(doc.Objects.FindId(CurveId) as CurveObject)
+                .Filter(static curve => curve.Attributes.Space is ActiveSpace.ModelSpace)
+                .ToFin(Fault.Of(RhinoReason.Missing, CurveId));
     }
 
-    public sealed record FromPoints(Seq<Point3d> Points) : AnimationPath;
+    public sealed record FromPoints(Seq<Point3d> Points) : AnimationPath {
+        public bool Smooth { get; init; }
+
+        internal Seq<Point3d> Vertices => Points.Head.ToSeq() + Points.Zip(Points.Skip(1))
+            .Filter(static pair => pair.First != pair.Second).Map(static pair => pair.Second);
+
+        public Fin<FromPoints> Moved(int index, Point3d destination, double tolerance)
+            => from slot in Conversions.Within(index, Points.Count)
+               let end = Points.Count - 1
+               let closed = end > 1 && Points[0] == Points[end]
+               let seam = closed && (index == 0 || index == end)
+               let changed = Points.Map((point, at) => at == index || seam && (at == 0 || at == end) ? destination : point).Strict()
+               from valid in Fault.Unless(destination.IsValid && tolerance is >= 0d and < double.PositiveInfinity && changed.Zip(changed.Skip(1))
+                   .ForAll(pair => pair.First.DistanceTo(pair.Second) > tolerance), RhinoReason.Invalid, destination)
+               select this with { Points = changed };
+
+        internal Fin<Curve> Interpolated(Seq<Point3d> vertices)
+            => Fault.Unless(vertices.ForAll(static point => point.IsValid), RhinoReason.Invalid, vertices).Bind(_ =>
+                Optional(Curve.CreateInterpolatedCurve(vertices, 3,
+                    vertices[0] == vertices[^1] ? CurveKnotStyle.ChordPeriodic : CurveKnotStyle.Chord))
+                    .ToFin(Fault.Of(RhinoReason.Invalid, vertices)));
+    }
 
     public sealed record FromSamples(Seq<Point3d> Positions) : AnimationPath;
+
+    public AnimationPath ReversedPath()
+        => this switch {
+            FromCurve curve => curve with { Reversed = !curve.Reversed },
+            FromPoints points => points with { Points = points.Points.Rev().Strict() },
+            FromSamples samples => samples with { Positions = samples.Positions.Rev().Strict() },
+        };
 
     internal static Option<AnimationPath> Read(Guid curve, Func<Point3d[]> points)
         => Conversions.Present(curve).Map<AnimationPath>(static id => new FromCurve(id))
@@ -80,6 +113,18 @@ public closed record AnimationKind {
         public Seq<CameraPacing> Departures { get; init; }
 
         public Seq<Option<double>> Stations { get; init; }
+
+        public Seq<(Guid View, CameraPacing Departure, Option<double> Station)> Cues()
+            => Views.Map((id, index) => (View: id,
+                Departure: Departures.At(index).IfNone(CameraPacing.Linear),
+                Station: Stations.At(index).Bind(static station => station))).Strict();
+
+        public Keyframes WithCues(Seq<(Guid View, CameraPacing Departure, Option<double> Station)> cues)
+            => this with {
+                Views = cues.Map(static cue => cue.View).Strict(),
+                Departures = cues.Map(static cue => cue.Departure).Strict(),
+                Stations = cues.Map(static cue => cue.Station).Strict(),
+            };
     }
 
     public sealed record Sun(GeoCoordinate Place, Angle North, SunWindow Window) : AnimationKind;
@@ -124,9 +169,9 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
                 from views in NamedViews.Read(doc, keyframes.Views, view => new CameraSource.Stored(view).Read(doc)).OnMainThread
                 let format = opening.IfNone(() => views[0])
                 from framed in IO.lift(views.Traverse(view => view.Conformed(format)).As())
-                let keys = framed.Map((view, index) => new CameraKeyframe(view) {
-                    Departure = keyframes.Departures.Skip(index).Head.IfNone(CameraPacing.Linear),
-                    Station = keyframes.Stations.Skip(index).Head.Bind(static station => station),
+                let keys = framed.Zip(keyframes.Cues(), static (view, cue) => new CameraKeyframe(view) {
+                    Departure = cue.Departure,
+                    Station = cue.Station,
                 }).Strict()
                 from track in IO.lift(CameraTrack.Through(keys, Frames, keyframes.Interpolation))
                 select track,

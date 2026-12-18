@@ -43,7 +43,7 @@ internal sealed class RhinoFaults(Func<string?> alertLog) {
 
     internal IO<Unit> Checked(string phase, Action<string> write)
         => IO.lift(static () => RhinoApp.CapturedCommandWindowStrings(clearBuffer: true)).OnMainThread
-            .Map(captured => toSeq(captured).Iter(write))
+            .Bind(captured => IO.lift(() => toSeq(captured).Iter(write)))
             .Ensuring(IO.lift(() => Check(phase)));
 
     internal Unit Check(string phase, bool final = false)
@@ -85,47 +85,44 @@ internal sealed class RhinoStartup(Action revoked) {
 
     internal bool Ready => _completion.Task.IsCompletedSuccessfully;
 
-    internal void Initialized(bool canSave) {
-        lock (_gate)
-            Transition(_state switch {
-                State.Permitted => State.Licensed,
-                State.Starting when canSave => State.Licensed,
-                State.Starting or State.Denied => State.Waiting,
-                State.Waiting or State.Licensed or State.Ended => _state,
-            });
-    }
+    internal void Initialized(bool canSave)
+        => Transition(state => (state, canSave) switch {
+            (State.Permitted, _) or (State.Starting, true) => State.Licensed,
+            (State.Starting or State.Denied, _) => State.Waiting,
+            _ => state,
+        });
 
-    internal void LicenseChanged(object? sender, LicenseStateChangedEventArgs args) {
-        lock (_gate)
-            Transition((_state, args.CallingRhinoCommonAllowed) switch {
-                (State.Ended, _) => State.Ended,
-                (State.Waiting or State.Licensed, true) => State.Licensed,
-                (State.Waiting or State.Licensed, false) => State.Waiting,
-                (_, true) => State.Permitted,
-                (_, false) => State.Denied,
-            });
-    }
+    internal void LicenseChanged(object? sender, LicenseStateChangedEventArgs args)
+        => Transition(state => (state, args.CallingRhinoCommonAllowed) switch {
+            (State.Ended, _) => State.Ended,
+            (State.Waiting or State.Licensed, true) => State.Licensed,
+            (State.Waiting or State.Licensed, false) => State.Waiting,
+            (_, true) => State.Permitted,
+            (_, false) => State.Denied,
+        });
 
-    private void Transition(State next) {
-        State previous = _state;
-        _state = next;
-        if (next is State.Licensed)
-            _ = _completion.TrySetResult(unit);
-        else if (previous is State.Licensed)
-            revoked();
+    private void Transition(Func<State, State> next) {
+        lock (_gate) {
+            State previous = _state;
+            _state = next(previous);
+            _ = (previous, _state) switch {
+                (_, State.Licensed) => ignore(_completion.TrySetResult(unit)),
+                (State.Licensed, _) => fun(revoked)(),
+                _ => unit,
+            };
+        }
     }
 
     internal Fin<Unit> Ended(Fin<Unit> outcome) {
         lock (_gate) {
             _state = State.Ended;
-            if (_completion.Task.IsCompleted)
-                return outcome;
-
-            Exception stopped = outcome.Match(
-                Succ: static _ => new InvalidOperationException("Rhino stopped before licensed operations became available."),
-                Fail: static error => error.ToException());
-            _completion.SetException(stopped);
-            return outcome.IsFail ? outcome : Fin.Fail<Unit>(Error.New(stopped));
+            Option<Error> failure = _completion.Task.IsCompleted ? None : Some(outcome.Match(
+                Succ: static _ => Error.New(new InvalidOperationException("Rhino stopped before licensed operations became available.")),
+                Fail: identity));
+            return failure.Match(Some: error => {
+                _completion.SetException(error.ToException());
+                return Fin.Fail<Unit>(error);
+            }, None: () => outcome);
         }
     }
 
@@ -228,37 +225,41 @@ internal static partial class RhinoProcess {
     [STAThread]
     private static int Main(string[] args) {
         string launchDirectory = Environment.CurrentDirectory;
-        int status;
-        bool hosted;
         RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"));
-        using (JoinableTaskContext mainThread = new()) {
-            JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
-            using WaitHandle completed = ((IAsyncResult)run.Task).AsyncWaitHandle;
-            if (WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is not 0 || run.Task.IsCompleted)
-                return run.Join(CancellationToken.None);
-
-            Fin<Option<IDisposable>> profile = Profiled();
-            Fin<Unit> outcome = s_booted.Ended(profile.Bind(_ => Try.lift<Unit>(() => Hosted(run.Task)).Run()));
-            bool stranded = outcome.IsFail && Booted && !s_shutdownRequested.Task.IsCompleted && !run.Task.IsCompleted;
-            Fin<Unit> native = stranded ? outcome.MapFail(static error => Error.New(new InvalidOperationException(
-                $"The Rhino {HostKind} host faulted before its run requested shutdown.", error.ToException()))) : outcome;
-            _ = s_stopped.TrySetResult(native);
-
-            Fin<int> runner = stranded ? 1 : Try.lift(() => run.Join(CancellationToken.None)).Run();
-            Fin<Unit> directory = Try.lift(() => {
-                Environment.CurrentDirectory = launchDirectory;
-            }).Run();
-            Fin<Unit> disposed = Try.lift(() => profile.IfFail(Option<IDisposable>.None).Iter(static held => held.Dispose())).Run();
-            status = (runner, native, directory, disposed).Apply(static (code, _, _, _) => code).As().Match(
-                Succ: static code => code,
-                Fail: error => {
-                    Console.Error.WriteLine(error.ToException());
-                    return runner.IfFail(1) switch { 0 => 1, var code => code };
-                });
-            hosted = profile.IsSucc;
-        }
-
+        (int status, bool hosted) = Run(args, launchDirectory);
         return hosted ? Ended(status) : status;
+    }
+
+    private static (int Status, bool Hosted) Run(string[] args, string launchDirectory) {
+        using JoinableTaskContext mainThread = new();
+        JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
+        using WaitHandle completed = ((IAsyncResult)run.Task).AsyncWaitHandle;
+        return WaitHandle.WaitAny([s_requested.WaitHandle, completed]) switch {
+            0 when !run.Task.IsCompleted => RunHosted(run, launchDirectory),
+            _ => (run.Join(CancellationToken.None), false),
+        };
+    }
+
+    private static (int Status, bool Hosted) RunHosted(JoinableTask<int> run, string launchDirectory) {
+        Fin<Option<IDisposable>> profile = Profiled();
+        Fin<Unit> outcome = s_booted.Ended(profile.Bind(_ => Try.lift<Unit>(() => Hosted(run.Task)).Run()));
+        bool stranded = outcome.IsFail && Booted && !s_shutdownRequested.Task.IsCompleted && !run.Task.IsCompleted;
+        Fin<Unit> native = stranded ? outcome.MapFail(static error => Error.New(new InvalidOperationException(
+            $"The Rhino {HostKind} host faulted before its run requested shutdown.", error.ToException()))) : outcome;
+        _ = s_stopped.TrySetResult(native);
+
+        Fin<int> runner = stranded ? 1 : Try.lift(() => run.Join(CancellationToken.None)).Run();
+        Fin<Unit> directory = Try.lift(() => {
+            Environment.CurrentDirectory = launchDirectory;
+        }).Run();
+        Fin<Unit> disposed = Try.lift(() => profile.IfFail(Option<IDisposable>.None).Iter(static held => held.Dispose())).Run();
+        int status = (runner, native, directory, disposed).Apply(static (code, _, _, _) => code).As().Match(
+            Succ: static code => code,
+            Fail: error => {
+                Console.Error.WriteLine(error.ToException());
+                return runner.IfFail(1) switch { 0 => 1, var code => code };
+            });
+        return (status, profile.IsSucc);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

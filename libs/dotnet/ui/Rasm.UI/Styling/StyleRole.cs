@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Rasm.UI.Styling;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -120,4 +122,10 @@ public sealed class StyleRole {
     public static readonly StyleRole Status = new();
     public static readonly StyleRole Sorter = new();
     public static readonly StyleRole Grip = new();
+
+    public static Seq<StyleRole> Declared { get; } = toSeq(typeof(StyleRole)
+        .GetFields(BindingFlags.Public | BindingFlags.Static))
+        .Filter(static field => field.FieldType == typeof(StyleRole))
+        .Choose(static field => Optional(field.GetValue(null) as StyleRole))
+        .Strict();
 }

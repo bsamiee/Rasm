@@ -80,7 +80,10 @@ public closed record Key {
         internal static Key Overflow { get; } = new Slot();
     }
 
-    public sealed record Path(Seq<Key> Segments) : Key($"{Prefix}{string.Concat(Flattened(Segments).Map(static segment => Joint + segment.Identifier))}") {
+    public sealed record Path(Seq<Key> Segments) : Key($"{Prefix}{string.Concat(Segments.Map(static segment => segment switch {
+        Path path => path.Identifier[1..],
+        Named or Ordinal or Position or Slot => Joint + segment.Identifier,
+    }))}") {
         public Seq<Key> Segments { get; } = Flattened(Segments);
     }
 }

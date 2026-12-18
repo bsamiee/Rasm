@@ -1,17 +1,146 @@
 <Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Grasshopper Manifest" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
+        <_GrasshopperKeywordsFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(TargetName).gh-keywords'))</_GrasshopperKeywordsFile>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Grasshopper Icons">
-        <EmbeddedResource Include="icons/*.ghicon" LogicalName="%(Filename)%(Extension)" />
+        <EmbeddedResource Include="icons/*.ghicon" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
         <EmbeddedResource Include="@(GrasshopperIcon)" LogicalName="grasshopper/%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Grasshopper Deliverables" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
+        <_GrasshopperDocumentation Include="Documentation/**" />
+        <_GrasshopperSnippet Include="snippets/*.ghz" />
+        <_GrasshopperStyle Include="styles/*.ghskin;styles/*.ghdic;styles/*.ghstyle;styles/*.rules" />
+        <None Remove="@(_GrasshopperDocumentation);@(_GrasshopperSnippet);@(_GrasshopperStyle)" />
+        <None Include="@(_GrasshopperDocumentation)" TargetPath="Documentation/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <None Include="@(_GrasshopperSnippet)" TargetPath="Snippets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <None Include="@(_GrasshopperStyle)" TargetPath="Styles/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="DeclareGrasshopperShell" AfterTargets="ResolveAssemblyReferences" BeforeTargets="GenerateMSBuildEditorConfigFileCore" Condition="'@(ReferencePath->WithMetadataValue('Filename', 'Rasm.Grasshopper'))' != ''">
+    <Target Name="ExcludeGrasshopperHostAssemblies" AfterTargets="ResolvePackageAssets" Condition="'$(_IsRhinoShellOutput)' == 'true'">
+        <ItemGroup>
+            <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(RuntimeCopyLocalItems.Filename)' == 'Grasshopper2' or '%(RuntimeCopyLocalItems.Filename)' == 'GrasshopperIO'" />
+            <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.Filename)' == 'Grasshopper2' or '%(RuntimeTargetsCopyLocalItems.Filename)' == 'GrasshopperIO'" />
+            <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'Grasshopper2' or '%(ReferenceCopyLocalPaths.Filename)' == 'GrasshopperIO'" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="DeclareGrasshopperShell" AfterTargets="ResolveAssemblyReferences" BeforeTargets="GenerateMSBuildEditorConfigFileCore;WriteYakManifest" Condition="'@(ReferencePath->WithMetadataValue('Filename', 'Rasm.Grasshopper'))' != ''">
         <PropertyGroup>
-            <PlugInShellTypes>$(PlugInShellTypes)|T:Rasm.Grasshopper.PluginShell+Grasshopper</PlugInShellTypes>
+            <PlugInShellTypes>$(PlugInShellTypes)|T:Rasm.Grasshopper.PluginShell+Grasshopper|T:Rasm.Grasshopper.Framework.ExtensionShell+Grasshopper</PlugInShellTypes>
+            <PlugInShellTypes Condition="'$(GrasshopperStandalone)' == 'true'">$(PlugInShellTypes)|T:Rasm.Grasshopper.Framework.StandaloneShell+Grasshopper</PlugInShellTypes>
             <PlugInRegistrationTypes>$(PlugInRegistrationTypes)|T:Rasm.Grasshopper.Hosting</PlugInRegistrationTypes>
+            <PlugInProjectedFieldTypes>$(PlugInProjectedFieldTypes)|T:Grasshopper2.Settings.Setting|T:Grasshopper2.Settings.Action|T:Grasshopper2.UI.SectionPreview</PlugInProjectedFieldTypes>
         </PropertyGroup>
+        <ItemGroup>
+            <YakKeyword Include="grasshopper2" />
+        </ItemGroup>
+    </Target>
+
+    <UsingTask TaskName="ExtractGrasshopperKeywords" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <AssemblyPath Required="true" />
+            <ExplicitIds ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+            <OutputFile Required="true" />
+        </ParameterGroup>
+        <Task>
+            <Reference Include="System.Reflection.Metadata" />
+            <Using Namespace="System.Reflection.Metadata" />
+            <Using Namespace="System.Reflection.PortableExecutable" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                SortedSet<string> keywords = new SortedSet<string>(StringComparer.Ordinal);
+                if (ExplicitIds != null)
+                {
+                    foreach (ITaskItem item in ExplicitIds)
+                    {
+                        string text = (item.ItemSpec ?? string.Empty).Trim();
+                        if (text.Length == 0)
+                            continue;
+
+                        if (!Guid.TryParse(text, out Guid explicitGuid))
+                        {
+                            Log.LogError("GrasshopperIoId item '{0}' is not a valid GUID.", text);
+                            return false;
+                        }
+
+                        keywords.Add("ioid:" + explicitGuid.ToString("D"));
+                    }
+                }
+
+                if (File.Exists(AssemblyPath))
+                {
+                    using (FileStream stream = File.OpenRead(AssemblyPath))
+                    using (PEReader peReader = new PEReader(stream))
+                    {
+                        if (peReader.HasMetadata)
+                        {
+                            MetadataReader reader = peReader.GetMetadataReader();
+                            foreach (CustomAttributeHandle handle in reader.CustomAttributes)
+                            {
+                                CustomAttribute attribute = reader.GetCustomAttribute(handle);
+                                EntityHandle typeHandle = default;
+                                if (attribute.Constructor.Kind == HandleKind.MemberReference)
+                                    typeHandle = reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent;
+                                else if (attribute.Constructor.Kind == HandleKind.MethodDefinition)
+                                    typeHandle = reader.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).GetDeclaringType();
+
+                                string attrNamespace = string.Empty;
+                                string attrName = string.Empty;
+                                if (typeHandle.Kind == HandleKind.TypeReference)
+                                {
+                                    TypeReference typeRef = reader.GetTypeReference((TypeReferenceHandle)typeHandle);
+                                    attrNamespace = reader.GetString(typeRef.Namespace);
+                                    attrName = reader.GetString(typeRef.Name);
+                                }
+                                else if (typeHandle.Kind == HandleKind.TypeDefinition)
+                                {
+                                    TypeDefinition typeDef = reader.GetTypeDefinition((TypeDefinitionHandle)typeHandle);
+                                    attrNamespace = reader.GetString(typeDef.Namespace);
+                                    attrName = reader.GetString(typeDef.Name);
+                                }
+
+                                if (!string.Equals(attrNamespace, "GrasshopperIO", StringComparison.Ordinal)
+                                    || !string.Equals(attrName, "IoIdAttribute", StringComparison.Ordinal))
+                                    continue;
+
+                                BlobReader blob = reader.GetBlobReader(attribute.Value);
+                                if (blob.RemainingBytes < 3 || blob.ReadUInt16() != 1)
+                                    continue;
+
+                                string rawId = blob.ReadSerializedString();
+                                if (!string.IsNullOrWhiteSpace(rawId) && Guid.TryParse(rawId.Trim(), out Guid parsedGuid))
+                                    keywords.Add("ioid:" + parsedGuid.ToString("D"));
+                            }
+                        }
+                    }
+                }
+
+                string directory = Path.GetDirectoryName(OutputFile);
+                if (!string.IsNullOrEmpty(directory))
+                    Directory.CreateDirectory(directory);
+
+                string content = keywords.Count == 0 ? string.Empty : string.Join("\n", keywords) + "\n";
+                if (!File.Exists(OutputFile) || !string.Equals(File.ReadAllText(OutputFile), content, StringComparison.Ordinal))
+                    File.WriteAllText(OutputFile, content, new UTF8Encoding(false));
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
+    <Target Name="WriteGrasshopperKeywords" AfterTargets="CoreCompile" BeforeTargets="WriteYakManifest"
+            Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true' and ('@(ReferencePath->WithMetadataValue('Filename', 'Rasm.Grasshopper'))' != '' or '@(ReferencePath->WithMetadataValue('Filename', 'GrasshopperIO'))' != '' or '@(GrasshopperIoId)' != '')"
+            Inputs="$(MSBuildAllProjects);@(IntermediateAssembly)"
+            Outputs="$(_GrasshopperKeywordsFile)">
+        <ExtractGrasshopperKeywords AssemblyPath="@(IntermediateAssembly->'%(FullPath)')" ExplicitIds="@(GrasshopperIoId)" OutputFile="$(_GrasshopperKeywordsFile)" />
+        <ItemGroup>
+            <FileWrites Include="$(_GrasshopperKeywordsFile)" />
+            <YakKeywordFile Include="$(_GrasshopperKeywordsFile)" />
+        </ItemGroup>
     </Target>
 </Project>

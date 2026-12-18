@@ -63,11 +63,14 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     internal IO<EffectGraph> Graph(
         PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
         Option<Rectangle> window = default, Option<PixelPass> input = default)
-        => from chain in IO.lift(Planned)
-           let needs = additional is null ? chain.Needs : chain.Needs + additional
-           from context in Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window)
-           from graph in chain.Graph(Windowed(input.IfNone(static () => new PixelPass.Frame()), source, size, Sampling.Lanczos, window), context, Files)
-           select graph;
+        => IO.lift(Planned).Bind(chain => Graph(chain, source, size, held, subject, Optional(additional), window, input));
+
+    private IO<EffectGraph> Graph(EffectChain chain, PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject,
+        Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<PixelPass> input = default) {
+        EffectNeeds needs = additional.Fold(chain.Needs, static (needs, more) => needs + more);
+        return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window).Bind(context =>
+            chain.Graph(Windowed(input.IfNone(static () => new PixelPass.Frame()), source, size, Sampling.Lanczos, window), context, Files));
+    }
 
     private IO<EffectContext> Scene(
         PixelExtent size, PixelExtent source, Seq<GuideRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window)
@@ -146,7 +149,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     internal static PixelPass Scaled(PixelPass pass, PixelExtent source, PixelExtent size, Sampling sampling)
         => source.Equals(size) ? pass : new PixelPass.Filtered(pass, new ImageFilter.Scale(size, sampling));
 
-    internal static Sampling Sampled(GuideRole role) => role.Map(depth: Sampling.Linear, normal: Sampling.Linear, albedo: Sampling.Linear, objectId: Sampling.Nearest, materialId: Sampling.Nearest);
+    internal static Sampling Sampled(GuideRole role)
+        => role.Map(depth: Sampling.Nearest, normal: Sampling.Linear, albedo: Sampling.Linear, objectId: Sampling.Nearest, materialId: Sampling.Nearest);
 
     // --- [PASSES]
 
@@ -155,16 +159,23 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => (this with {
             Position = Some(frame.Position),
             Camera = frame.Camera || Camera,
+            PreviousCamera = frame.PreviousCamera || PreviousCamera,
             Time = frame.Time || Time,
             Rendering = frame.Rendering,
         }).Placed(frame);
 
     [SupportedOSPlatform("macos")]
     private IO<Option<IMTLCommandBuffer>> Placed(EffectFrame<IMTLTexture> frame)
+        => IO.lift(Planned).Bind(chain => chain.Effects.Exists(static effect => effect.Runs)
+            || chain.Unread.Exists(static effect => effect.On && effect.Mix is not 0f)
+                ? Pictured(frame, chain)
+                : IO.pure(Option<IMTLCommandBuffer>.None));
+
+    [SupportedOSPlatform("macos")]
+    private IO<Option<IMTLCommandBuffer>> Pictured(EffectFrame<IMTLTexture> frame, EffectChain chain)
         => from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
-           from chain in IO.lift(Planned)
            let held = chain.Needs.Guides.Filter(role => frame.Guides.ContainsKey(role.Channel.Id)).Strict()
-           from graph in Graph(extent, extent, held, ForegroundMask.Read(frame.Read))
+           from graph in Graph(chain, extent, extent, held, ForegroundMask.Read(frame.Read))
            from buffer in graph.Steps.IsEmpty ? IO.pure(Option<IMTLCommandBuffer>.None) : Pictured(frame, graph, held)
            select buffer;
 
@@ -190,7 +201,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from light in frame.Read(RenderWindow.StandardChannels.RGBA).Map(read => FrameLayers.Framed(read, FrameLayers.Light(Working), extent, extent))
            let held = chain.Needs.Guides.Filter(role => channels.Holds(role.Channel)).Strict()
            from guides in held.MapM(role => frame.Read(role.Channel.Channel).Map(read => (role, FrameLayers.Framed(read, new PixelContent.Values(), extent, extent))))
-           from graph in Graph(extent, target, held, ForegroundMask.Read(light))
+           from graph in Graph(chain, extent, target, held, ForegroundMask.Read(light))
            select (graph, new FramePixels(target) { Frame = light, Guides = toHashMap(guides) });
 }
 

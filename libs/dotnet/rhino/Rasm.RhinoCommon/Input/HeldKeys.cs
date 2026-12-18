@@ -31,13 +31,15 @@ public static class HeldKeys {
         (MouseButtons.Primary, HeldKey.LeftButton), (MouseButtons.Alternate, HeldKey.RightButton), (MouseButtons.Middle, HeldKey.MiddleButton),
     ];
 
-    public static unsafe IO<HeldKey> Read
-        => Native.Available
-            ? IO.lift(static () => Native.Value<rhino_key_flags>(nameof(Read), static keys => HostNative.rhino_held_keys_read(keys)).Map(static keys => (HeldKey)keys)).OnMainThread
+    public static IO<HeldKey> Read => Current.OnMainThread;
+
+    internal static unsafe IO<HeldKey> Current
+        => IO.lift(static () => Native.Available).Bind(native => native
+            ? IO.lift(static () => Native.Value<rhino_key_flags>(nameof(Read), static keys => HostNative.rhino_held_keys_read(keys)).Map(static keys => (HeldKey)keys))
             : IO.lift(static () => (Keyboard.Modifiers, Mouse.Buttons))
                 .Map(static held => (s_modifiers.Filter(row => held.Modifiers.HasFlag(row.Key)).Map(static row => row.Held)
                         + s_buttons.Filter(row => held.Buttons.HasFlag(row.Button)).Map(static row => row.Held))
-                    .Fold(HeldKey.None, static (keys, key) => keys | key)).OnMainThread;
+                    .Fold(HeldKey.None, static (keys, key) => keys | key)));
 
     public static HostEvent<HeldKey> Changed { get; } = new(
         nameof(Changed),

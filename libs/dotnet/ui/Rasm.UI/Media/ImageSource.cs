@@ -33,7 +33,6 @@ public sealed partial class ImageRendering {
     private static readonly SKSamplingOptions s_smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
     private static readonly SKSamplingOptions s_linear = new(SKFilterMode.Linear, SKMipmapMode.None);
     private static readonly SKSamplingOptions s_mitchell = new(SKCubicResampler.Mitchell);
-    private static readonly SKSamplingOptions s_catmullRom = new(SKCubicResampler.CatmullRom);
     private static readonly SKSamplingOptions s_nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
     private static readonly SKSamplingOptions s_anisotropy = new(maxAniso: 16);
 
@@ -41,7 +40,7 @@ public sealed partial class ImageRendering {
     public static readonly ImageRendering HighQuality = new(s_mitchell, s_smooth);
     public static readonly ImageRendering CrispEdges = new(s_nearest, s_nearest);
     public static readonly ImageRendering Pixelated = new(s_nearest, s_smooth);
-    public static readonly ImageRendering Sharp = new(s_linear, s_catmullRom);
+    public static readonly ImageRendering Sharp = new(s_linear, new SKSamplingOptions(SKCubicResampler.CatmullRom));
     public static readonly ImageRendering Anisotropic = new(s_anisotropy, s_anisotropy);
 
     private readonly SKSamplingOptions _magnified;
@@ -49,27 +48,30 @@ public sealed partial class ImageRendering {
 
     internal bool PrefersMipmaps(float density) => density < 0.75f && (_minified.Mipmap is not SKMipmapMode.None || _minified.MaxAniso > 0);
 
-    internal bool WantsDownsample(float density) => density < 0.5f && this != CrispEdges;
+    internal bool WantsDownsample(float density) => density < 0.5f && _minified.Filter is not SKFilterMode.Nearest;
 
-    internal SKSamplingOptions Sampling(float density) => Sampling(density, hasMipmaps: false, isGpu: false);
-
-    internal SKSamplingOptions Sampling(float density, bool hasMipmaps, bool isGpu)
+    internal SKSamplingOptions Sampling(float density, bool hasMipmaps = false)
         => density switch {
-            > 1f => _magnified.MaxAniso > 0 && (!isGpu || !hasMipmaps) ? s_linear : _magnified,
-            _ when hasMipmaps && isGpu => _minified,
-            _ when this == CrispEdges => s_nearest,
-            _ when this == Sharp => s_catmullRom,
+            > 1f => _magnified.MaxAniso > 0 && !hasMipmaps ? s_linear : _magnified,
+            _ when hasMipmaps => _minified,
+            _ when _minified.UseCubic || _minified is { Filter: SKFilterMode.Nearest, MaxAniso: 0 } => _minified,
             < 0.75f => s_mitchell,
             _ => s_linear,
         };
 }
 
 public closed record ImageSource : IDisposable {
-    private static long s_generations;
+    private readonly Atom<long> _references;
+    private readonly Atom<int> _released = Atom(0);
 
-    private protected ImageSource(long generation) => Generation = generation;
+    private protected ImageSource() : this(Atom(1L)) { }
 
-    public long Generation { get; }
+    private protected ImageSource(Atom<long> references) => _references = references;
+
+    internal object Identity => _references;
+
+    private protected Option<T> Retained<T>(Func<Atom<long>, T> copy) where T : ImageSource
+        => _references.Swap(static count => count > 0L ? count + 1L : 0L) > 0L ? Some(copy(_references)) : None;
 
     public abstract SKImageInfo Info { get; }
 
@@ -80,67 +82,60 @@ public closed record ImageSource : IDisposable {
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) { }
+    protected virtual void Dispose(bool disposing) {
+        if (disposing && _released.Swap(static state => int.Min(state + 1, 2)) is 1)
+            Released();
+    }
+
+    private void Released() {
+        if (_references.Swap(static count => count - 1L) is 0L)
+            ReleaseResource();
+    }
+
+    private protected abstract void ReleaseResource();
 
     public sealed record Still : ImageSource {
-        private readonly Atom<long> _references;
-        private readonly Atom<int> _released = Atom(0);
+        public Still(SKImage image) => (Image, Info) = (image, image.Info);
 
-        public Still(SKImage image) : this(image, Atom(1L), Interlocked.Increment(ref s_generations)) { }
-
-        private Still(SKImage image, Atom<long> references, long generation) : base(generation) => (Image, _references) = (image, references);
+        private Still(SKImage image, SKImageInfo info, Atom<long> references) : base(references) => (Image, Info) = (image, info);
 
         public SKImage Image { get; }
 
-        public override SKImageInfo Info => Image.Info;
+        public override SKImageInfo Info { get; }
 
-        public Option<Still> Retain() => _references.Swap(static count => count > 0L ? count + 1L : 0L) > 0L ? new Still(Image, _references, Generation) : None;
+        public Option<Still> Retain() => Retained(references => new Still(Image, Info, references));
 
         public override Option<ImageSource> RetainSource() => Retain().Map<ImageSource>(static held => held);
 
-        protected override void Dispose(bool disposing) {
-            ignore(disposing && _released.Swap(static state => int.Min(state + 1, 2)) is 1
-                && _references.Swap(static count => count > 0L ? count - 1L : 0L) is 0L ? fun(Image.Dispose)() : unit);
-            base.Dispose(disposing);
-        }
+        private protected override void ReleaseResource() => Image.Dispose();
 
-        public bool Equals([NotNullWhen(true)] Still? other) => other is not null && (ReferenceEquals(_references, other._references) || ReferenceEquals(Image, other.Image));
-        public override int GetHashCode() => RuntimeHelpers.GetHashCode(Image);
+        public bool Equals([NotNullWhen(true)] Still? other) => ReferenceEquals(Identity, other?.Identity);
+        public override int GetHashCode() => RuntimeHelpers.GetHashCode(Identity);
     }
 
     public sealed record Backed : ImageSource {
-        private readonly Atom<long> _references;
-        private readonly Atom<int> _released = Atom(0);
+        public Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release) => (Info, Open, Release) = (info, open, release);
 
-        public Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release)
-            : this(info, open, release, Atom(1L), Interlocked.Increment(ref s_generations)) { }
-
-        private Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release, Atom<long> references, long generation)
-            : base(generation) => (Info, Open, Release, _references) = (info, open, release, references);
+        private Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release, Atom<long> references)
+            : base(references) => (Info, Open, Release) = (info, open, release);
 
         public override SKImageInfo Info { get; }
         public Func<PaintDevice, Fin<SKImage>> Open { get; }
         public Action Release { get; }
 
-        public Option<Backed> Retain() => _references.Swap(static count => count > 0L ? count + 1L : 0L) > 0L ? new Backed(Info, Open, Release, _references, Generation) : None;
+        public Option<Backed> Retain() => Retained(references => new Backed(Info, Open, Release, references));
 
         public override Option<ImageSource> RetainSource() => Retain().Map<ImageSource>(static held => held);
 
-        protected override void Dispose(bool disposing) {
-            ignore(disposing && _released.Swap(static state => int.Min(state + 1, 2)) is 1
-                && _references.Swap(static count => count > 0L ? count - 1L : 0L) is 0L ? fun(Release)() : unit);
-            base.Dispose(disposing);
-        }
+        private protected override void ReleaseResource() => Release();
 
-        public bool Equals([NotNullWhen(true)] Backed? other) => ReferenceEquals(_references, other?._references);
-        public override int GetHashCode() => RuntimeHelpers.GetHashCode(_references);
+        public bool Equals([NotNullWhen(true)] Backed? other) => ReferenceEquals(Identity, other?.Identity);
+        public override int GetHashCode() => RuntimeHelpers.GetHashCode(Identity);
     }
 
     public sealed record Encoded : ImageSource {
         private static readonly float[] s_probeScales = [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f, 0.0625f];
 
-        private readonly Atom<long> _references;
-        private readonly Atom<int> _released = Atom(0);
         private readonly Seq<SKSizeI> _supported;
 
         private Encoded(SKData data, SKCodec codec) : this(
@@ -151,11 +146,10 @@ public closed record ImageSource : IDisposable {
             codec.Info.WithSize(Oriented(codec.EncodedOrigin, codec.Info.Size).Shown),
             toSeq(s_probeScales.Select(codec.GetScaledDimensions).Where(static size => size is { Width: > 0, Height: > 0 }).Append(codec.Info.Size)
                 .Distinct().OrderBy(static size => (long)size.Width * size.Height)).Strict(),
-            Atom(1L),
-            Interlocked.Increment(ref s_generations)) { }
+            Atom(1L)) { }
 
-        private Encoded(SKData data, int frameCount, SKEncodedOrigin origin, SKImageInfo rawInfo, SKImageInfo info, Seq<SKSizeI> supported, Atom<long> references, long generation)
-            : base(generation) => (Data, FrameCount, Origin, RawInfo, Info, _supported, _references) = (data, frameCount, origin, rawInfo, info, supported, references);
+        private Encoded(SKData data, int frameCount, SKEncodedOrigin origin, SKImageInfo rawInfo, SKImageInfo info, Seq<SKSizeI> supported, Atom<long> references)
+            : base(references) => (Data, FrameCount, Origin, RawInfo, Info, _supported) = (data, frameCount, origin, rawInfo, info, supported);
 
         public override SKImageInfo Info { get; }
         public SKData Data { get; }
@@ -165,9 +159,7 @@ public closed record ImageSource : IDisposable {
         public bool Animated => FrameCount > 1;
 
         public Option<Encoded> Retain()
-            => _references.Swap(static count => count > 0L ? count + 1L : 0L) > 0L
-                ? new Encoded(Data, FrameCount, Origin, RawInfo, Info, _supported, _references, Generation)
-                : None;
+            => Retained(references => new Encoded(Data, FrameCount, Origin, RawInfo, Info, _supported, references));
 
         public override Option<ImageSource> RetainSource() => Retain().Map<ImageSource>(static held => held);
 
@@ -183,14 +175,10 @@ public closed record ImageSource : IDisposable {
             return Optional(codec).ToFin(Fault.Of(UIReason.Unreadable, data.Size)).Map(read => new Encoded(data, read));
         }
 
-        protected override void Dispose(bool disposing) {
-            ignore(disposing && _released.Swap(static state => int.Min(state + 1, 2)) is 1
-                && _references.Swap(static count => count > 0L ? count - 1L : 0L) is 0L ? fun(Data.Dispose)() : unit);
-            base.Dispose(disposing);
-        }
+        private protected override void ReleaseResource() => Data.Dispose();
 
-        public bool Equals([NotNullWhen(true)] Encoded? other) => ReferenceEquals(_references, other?._references);
-        public override int GetHashCode() => RuntimeHelpers.GetHashCode(_references);
+        public bool Equals([NotNullWhen(true)] Encoded? other) => ReferenceEquals(Identity, other?.Identity);
+        public override int GetHashCode() => RuntimeHelpers.GetHashCode(Identity);
 
         internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored)
             => (origin, Transposed: new SKSizeI(stored.Height, stored.Width), Width: (float)stored.Width, Height: (float)stored.Height) switch {

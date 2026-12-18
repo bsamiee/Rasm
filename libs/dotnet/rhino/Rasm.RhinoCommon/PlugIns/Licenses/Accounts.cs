@@ -36,7 +36,8 @@ public static class Accounts {
 
     public static IO<Option<T>> LoggedInUser<T>(Func<string, Image, T> read)
         => IO.lift(static () => RhinoApp.UserIsLoggedIn ? Conversions.Present(RhinoApp.LoggedInUserName) : Option<string>.None)
-            .Bind(name => name.Traverse(present => use(Calls.Of(static () => RhinoApp.LoggedInUserAvatar)).Map(avatar => read(present, avatar)).Bracket()).As());
+            .Bind(name => name.Traverse(present => use(Calls.Of(static () => RhinoApp.LoggedInUserAvatar)).Map(avatar => read(present, avatar)).Bracket()).As())
+            .OnMainThread;
 
     // --- [TOKENS]
 
@@ -47,12 +48,14 @@ public static class Accounts {
                 None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(static pair => pair.ToValueTuple())));
 
     public static IO<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)> GetAuthTokens(string clientId, string clientSecret, Option<Authorization> request = default)
-        => IO.lift(request.Match(Some: static options => options.Seconds, None: static () => Option<int>.None))
-            .Bind(seconds => Protected((key, token) => request.Match(
-                Some: options => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, options.Scope, options.Prompt.ValueUnsafe(),
-                    seconds.ToNullable(), options.ShowUI, options.Progress.ValueUnsafe(), key, token),
-                None: () => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, key, token))))
-            .Map(static pair => pair.ToValueTuple());
+        => when(request.Exists(static options => options.ShowUI),
+                HostLifecycle.Unattended.Bind(static unattended => IO.lift(guard(!unattended, Errors.Cancelled).ToFin()))).As()
+            >> IO.lift(request.Match(Some: static options => options.Seconds, None: static () => Option<int>.None))
+                .Bind(seconds => Protected((key, token) => request.Match(
+                    Some: options => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, options.Scope, options.Prompt.ValueUnsafe(),
+                        seconds.ToNullable(), options.ShowUI, options.Progress.ValueUnsafe(), key, token),
+                    None: () => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, key, token))))
+                .Map(static pair => pair.ToValueTuple());
 
     public static IO<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)> UpdateOpenIDConnectToken((IOpenIDConnectToken OpenId, IOAuth2Token OAuth) held)
         => Protected((key, token) => RhinoAccountsManager.UpdateOpenIDConnectTokenAsync(held.OpenId, held.OAuth, key, token)).Map(updated => (updated, held.OAuth));
@@ -60,8 +63,10 @@ public static class Accounts {
     public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth) => Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
 
     private static IO<T> Protected<T>(Func<SecretKey, CancellationToken, Task<T>> call)
-        => cancelToken.Bind(token => Calls.Captured<T>(
-            answer => IO.liftAsync(() => RhinoAccountsManager.ExecuteProtectedCodeAsync(async key => answer(await call(key, token).ConfigureAwait(false))).ToUnit())));
+        => Calls.Captured<T>(answer => IO.liftAsync(environment =>
+            RhinoAccountsManager.ExecuteProtectedCodeAsync(async key => answer(await call(key, environment.Token).ConfigureAwait(false)))
+                .WaitAsync(environment.Token)
+                .ToUnit()));
 
     // --- [ENTITLEMENT]
 

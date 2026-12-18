@@ -130,16 +130,9 @@ public closed record Morph {
             Bend or Twist or Maelstrom or Stretch or Taper or Lattice or Function or Host => [],
         };
 
-    private rhino_morph_settings Settings(Conditions conditions)
-        => new() { tolerance = conditions.Tolerances.Absolute, preserve_structure = PreserveStructure, quick_preview = conditions.Fidelity == Fidelity.Draft };
-
     // --- [PREPARATION]
 
-    public IO<PreparedMorph> Prepare(Conditions conditions) {
-        rhino_morph_settings settings = Settings(conditions);
-        Seq<GeometryBase> guides = Guides;
-        return Calls.OnGeometry(guides, Scopes.Owned(Made(conditions, settings)).Map(owned => new PreparedMorph(this, owned, settings, guides)));
-    }
+    public IO<PreparedMorph> Prepare(Conditions conditions) => PreparedMorph.Create(this, conditions);
 
     // --- [APPLICATION]
 
@@ -160,8 +153,20 @@ public closed record Morph {
         private readonly rhino_morph_settings _settings;
         private readonly Seq<GeometryBase> _guides;
 
-        internal PreparedMorph(Morph source, Owned<Built> held, rhino_morph_settings settings, Seq<GeometryBase> guides)
+        private PreparedMorph(Morph source, Owned<Built> held, rhino_morph_settings settings, Seq<GeometryBase> guides)
             => (_source, _held, _settings, _guides) = (source, held, settings, guides);
+
+        internal static IO<PreparedMorph> Create(Morph source, Conditions conditions) {
+            rhino_morph_settings settings = new() {
+                tolerance = conditions.Tolerances.Absolute,
+                preserve_structure = source.PreserveStructure,
+                quick_preview = conditions.Fidelity == Fidelity.Draft,
+            };
+            Seq<GeometryBase> guides = source.Guides;
+            return Calls.OnGeometry(guides, Scopes.Owned(source.Made(conditions, settings)).Map(owned => new PreparedMorph(source, owned, settings, guides)));
+        }
+
+        public IO<Unit> Release => _held.Release;
 
         public unsafe IO<Seq<Point3d>> Points(Seq<Point3d> points)
             => Calls.OnGeometry(_guides, IO.lift(Fin<Seq<Point3d>> () => _held.Value switch {
@@ -197,7 +202,7 @@ public closed record Morph {
             });
 
         private static Error At(Error error, int index)
-            => error is Fault<RhinoReason> { Index.IsNone: true } fault ? fault with { Index = index } : error;
+            => error is { Count: 1, Head: Fault<RhinoReason> { Index.IsNone: true } fault } ? fault with { Index = index } : error;
 
         private static Fin<Plane> MorphPlane(Func<Point3d, Fin<Point3d>> map, Plane source, double tolerance, int index) {
             if (!source.IsValid)
@@ -217,12 +222,10 @@ public closed record Morph {
                    from yTip in map(source.Origin + step * source.YAxis)
                    select Reconstruct(origin, xTip - origin, yTip - origin);
 
-            return (from origin in map(source.Origin)
-                    from primary in Sample(origin, 1d)
-                    from plane in primary.Match(
-                        Some: static reconstructed => Fin.Succ(reconstructed),
-                        None: () => Sample(origin, double.Max(tolerance, 1e-4)).Bind(fallback => fallback.ToFin(Fault.Of(RhinoReason.Declined, source, index))))
-                    select plane)
+            return map(source.Origin).Bind(origin =>
+                Sample(origin, double.Max(tolerance, 1e-4)).Bind(primary => primary.Match(
+                    Some: static Fin<Plane> (reconstructed) => reconstructed,
+                    None: () => Sample(origin, 1d).Bind(fallback => fallback.ToFin(Fault.Of(RhinoReason.Declined, source, index))))))
                 .MapFail(error => At(error, index));
         }
     }
@@ -297,7 +300,8 @@ public closed record Morph {
                            from destination in IO.lift(RailFlow.Of(along.Target.Path, target))
                            select (Built)new Func<Point3d, Fin<Point3d>>(point => origin.Flowed(destination, along.Placement, point).Bind(static moved => Valid(moved))),
             Function function => IO.pure(PointsMap(function.Map)),
-            Host { Value: TwistSpaceMorph twist } => new Twist(twist.TwistAxis, twist.TwistAngleRadians) { Infinite = twist.InfiniteTwist, PreserveStructure = PreserveStructure }.Made(conditions, settings),
+            Host { Value: TwistSpaceMorph twist } => new Twist(twist.TwistAxis, twist.TwistAngleRadians) { Infinite = twist.InfiniteTwist, PreserveStructure = PreserveStructure }
+                .Made(conditions, settings),
             Host host => IO.pure(PointsMap(host.Value.MorphPoint)),
             Sequence sequence => sequence.Parts.MapM(part => part.Made(conditions, settings)).Bind(parts => Composed(sequence, parts, settings)),
         });

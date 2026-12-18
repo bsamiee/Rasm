@@ -5,6 +5,7 @@ public import Foundation
 public import Interface
 public import PaperKit
 public import PencilKit
+@unsafe @preconcurrency internal import QuartzCore
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -46,6 +47,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     override func loadView() {
         layout.orientation = .vertical
         layout.distribution = .fill
+        layout.wantsLayer = true
         view = layout
     }
 
@@ -54,7 +56,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
         windowObservation = (unsafe view.window).map { window in
             WindowObservation(for: window) { [weak self] event, _ in
                 switch event {
-                case .changedScreen, .screenParametersChanged: self?.synchronize()
+                case .changedScreen, .screenParametersChanged, .changedBackingProperties: self?.applyDisplayDynamicRange()
                 default: break
                 }
             }
@@ -101,15 +103,42 @@ public enum PaperMarkupAdornmentEvent: Sendable {
 
     // --- [HOSTING]
 
+    private func authoredFeatureSet(for options: PaperMarkupCanvas<ID>) -> FeatureSet {
+        let base = options.features ?? .latest
+        let authoredLimits = [options.features?.colorMaximumLinearExposure, options.maximumLinearExposure]
+            .compactMap { value in value.flatMap { $0.isFinite ? max(1, $0) : nil } }
+        var features = base
+        features.colorMaximumLinearExposure = authoredLimits.min() ?? base.colorMaximumLinearExposure
+        return features
+    }
+
+    private func applyDisplayDynamicRange() {
+        switch configuration {
+        case nil: ()
+        case let options?:
+            let authoredLimit = authoredFeatureSet(for: options).colorMaximumLinearExposure
+            let screenHeadroom = unsafe view.window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
+            let clampedScreen = screenHeadroom.isFinite ? max(1, screenHeadroom) : 1
+            let clampedAuthored = authoredLimit.isFinite ? max(1, authoredLimit) : 1
+            let effectiveHeadroom = min(clampedAuthored, clampedScreen)
+            let dynamicRange: CALayer.DynamicRange = effectiveHeadroom > 1 ? .high : .standard
+            let layers = [layout.layer, session?.paper.view.layer, toolbar?.view.layer].compactMap(\.self)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layers.forEach { layer in
+                layer.preferredDynamicRange = dynamicRange
+                layer.contentsHeadroom = effectiveHeadroom
+            }
+            CATransaction.commit()
+        }
+    }
+
     private func synchronize() {
         switch (committing || synchronizing, configuration, configuration?.markup.value) {
         case (false, let options?, let markup?):
             synchronizing = true
             defer { synchronizing = false }
-            let featureSet = options.features ?? .latest
-            let exposureLimits = [options.features?.colorMaximumLinearExposure, options.maximumLinearExposure, unsafe view.window?.screen?.maximumExtendedDynamicRangeColorComponentValue]
-            var features = featureSet
-            features.colorMaximumLinearExposure = exposureLimits.compactMap { value in value.flatMap { $0.isFinite ? max(1, $0) : nil } }.min() ?? featureSet.colorMaximumLinearExposure
+            let features = authoredFeatureSet(for: options)
 
             let nativeToolbar = configureToolbar(for: features)
             let paper: PaperMarkupViewController
@@ -156,6 +185,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
             nativeToolbar.view.isHidden = !editingEnabled
             paper.isEditable = editingEnabled
             paper.delegate = self
+            applyDisplayDynamicRange()
         case (false, _, nil):
             removePaper()
             toolbar?.delegate = nil
@@ -213,6 +243,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
         paper.isEditable = editingEnabled
         paper.indirectPointerTouchMode = toolbar.selectedIndirectPointerTouchMode
         paper.drawingTool = toolbar.selectedDrawingTool
+        paper.view.wantsLayer = true
         addChild(paper)
         layout.addArrangedSubview(paper.view)
         paper.view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true

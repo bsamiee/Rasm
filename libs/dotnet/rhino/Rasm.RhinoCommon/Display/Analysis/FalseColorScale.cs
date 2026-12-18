@@ -137,7 +137,7 @@ public closed record AnalysisPalette {
             Continuous { Scale: var scale } => scale.Legend.Map(static ramp => (Legend)ramp),
             Categorical categorical => Validated(categorical).Map(static rows => (Legend)new Legend.Swatches(rows.Map(static row =>
                 new Series(new Key.Ordinal(unchecked((uint)row.Code)), row.Label, new Figure.Region()) {
-                    Color = Some<ColorValue>(new ColorValue.Fixed(RhinoTheme.ToUnicolour(row.Color))),
+                    Color = new ColorValue.Fixed(RhinoTheme.ToUnicolour(row.Color)),
                 }).Strict())),
         };
 
@@ -205,7 +205,7 @@ public sealed class ColorLookup {
             return _above;
         double at = (_mapping!.Project(scaled) - _start) / _span;
         return RhinoMath.IsValidDouble(at)
-            ? _table![int.Clamp((int)Math.Round(at * (_table.Length - 1), MidpointRounding.ToEven), 0, _table.Length - 1)]
+            ? _table![int.Clamp((int)Math.Round(double.Clamp(at, 0d, 1d) * (_table.Length - 1), MidpointRounding.ToEven), 0, _table.Length - 1)]
             : Missing;
     }
 

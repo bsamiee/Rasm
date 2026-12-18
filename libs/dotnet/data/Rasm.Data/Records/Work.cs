@@ -38,9 +38,14 @@ public sealed partial class WorkId : DomainType<WorkId, Guid> {
 public sealed record DeliveryToken(long Fence, Guid Token);
 
 public sealed record WorkerId(string Host, int ProcessId, Instant ProcessStart) {
-    public static IO<WorkerId> Current { get; } = use(Process.GetCurrentProcess)
-        .Map(static self => new WorkerId(Environment.MachineName, Environment.ProcessId, Started(self)))
-        .Bracket();
+    private static readonly Lazy<WorkerId> s_identity = new(static () => {
+        using Process self = Process.GetCurrentProcess();
+        return new WorkerId(Environment.MachineName, self.Id, Started(self));
+    });
+
+    public static IO<WorkerId> Current { get; } = IO.lift(static () => s_identity.Value);
+
+    public bool IsCurrent() => this == s_identity.Value;
 
     public IO<bool> IsLocalAlive()
         => from local in IO.lift(static () => Environment.MachineName)

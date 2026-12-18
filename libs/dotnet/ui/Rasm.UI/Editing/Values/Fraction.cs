@@ -75,7 +75,9 @@ public readonly record struct UnitLine(UnitPoint From, UnitPoint To);
 
 public readonly record struct UnitRect(UnitPoint Low, UnitPoint High) : IInterpolated<UnitRect> {
     public Option<UnitRect> Toward(UnitRect to, float progress)
-        => new UnitRect(UnitPoint.Clamped(Vector2.Lerp(Low.Vector, to.Low.Vector, progress)), UnitPoint.Clamped(Vector2.Lerp(High.Vector, to.High.Vector, progress)));
+        => float.IsFinite(progress)
+            ? Some(new UnitRect(UnitPoint.Clamped(Vector2.Lerp(Low.Vector, to.Low.Vector, progress)), UnitPoint.Clamped(Vector2.Lerp(High.Vector, to.High.Vector, progress))))
+            : None;
 
     public float Distance(UnitRect to) => float.Hypot(Vector2.Distance(Low.Vector, to.Low.Vector), Vector2.Distance(High.Vector, to.High.Vector));
 }

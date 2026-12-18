@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Arches.Profiles;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -19,15 +20,14 @@ internal enum BedPressure {
 }
 
 internal sealed class Standing {
-    private Standing(ThrustLine line, MasonryRing ring, RingSection section, Option<ThrustBand> leastWithin, Complex gravity,
+    private Standing(ThrustLine line, MasonryRing ring, RingSection section, Option<ThrustBand> leastWithin, Complex gravity, Option<WallFill> fill,
         double safetyFactor, Option<(ThrustLine Least, Option<ThrustLine> Greatest)> range) {
         (Line, Weight, LeastWithin) = (line, Complex.Abs(ring.Resultant) / Complex.Abs(gravity), leastWithin);
-        IncludesFill = ring.Blocks.Exists(static loads => loads.Count > 1);
+        Fill = fill.Filter(_ => ring.Blocks.Exists(static loads => loads.Count > 1));
         Mortared = section.Ring is { Joint: > 0d, Count: > 1 };
         SafetyFactor = safetyFactor;
-        _load = Complex.Abs(ring.Resultant);
-        PushRange = range.Map(held => (held.Least.Thrust / _load, held.Greatest.Map(high => high.Thrust / _load)));
-        Beds = line.Joints.Map((joint, ordinal) => new Bed(ordinal, joint, At(joint), line.Joints.Count - 1)).Strict();
+        PushRange = range.Map(held => (held.Least.Thrust / Weight, held.Greatest.Map(high => high.Thrust / Weight)));
+        Beds = line.Joints.Map((joint, ordinal) => new Bed(ordinal, joint, Governing(joint), At(joint), line.Joints.Count - 1)).Strict();
         Limiting = leastWithin.IsSome ? Beds.Max(static bed => bed.Pressure) : BedPressure.Departure;
         _band = new(() => MiddleThird(section));
         _traces = new(() => leastWithin.IsSome ? Traced(line, Beds) : Seq((BedPressure.Departure, line.Polygon.Vertices)));
@@ -40,13 +40,12 @@ internal sealed class Standing {
     private readonly Lazy<Option<(StationedPolyline Path, double Crown)>> _stationing;
     private readonly Lazy<(Seq<Complex> Inside, Seq<Complex> Outside)> _band;
     private readonly Lazy<Seq<(BedPressure Pressure, Seq<Complex> Points)>> _traces;
-    private readonly double _load;
 
     public ThrustLine Line { get; }
 
     public double Weight { get; }
 
-    public bool IncludesFill { get; }
+    public Option<WallFill> Fill { get; }
 
     public bool Mortared { get; }
 
@@ -56,20 +55,21 @@ internal sealed class Standing {
 
     public Option<ThrustBand> LeastWithin { get; }
 
-    public double Push => Line.Thrust / _load;
+    public double Push => Line.Thrust / Weight;
 
     public bool Stands => Limiting != BedPressure.Departure;
 
     public BedPressure Limiting { get; }
 
-    public readonly record struct Bed(int Ordinal, JointThrust Result, BedPressure Pressure, int Last) {
+    public readonly record struct Bed(int Ordinal, JointThrust Result, JointThrust Governing, BedPressure Pressure, int Last) {
         public bool IsBearing => Ordinal == 0 || Ordinal == Last;
-        public JointThrust Governing => Result.Faces.Fold(Result,
-            static (held, face) => (face.Normal <= 0d ? double.PositiveInfinity : double.Abs(face.Eccentricity))
-                > (held.Normal <= 0d ? double.PositiveInfinity : double.Abs(held.Eccentricity)) ? face : held);
         public string Name(System.Globalization.CultureInfo culture) => Ordinal == 0 ? "Left bearing"
             : Ordinal == Last ? "Right bearing" : string.Create(culture, $"Joint {Ordinal}");
     }
+
+    private static JointThrust Governing(JointThrust joint)
+        => joint.Faces.Cons(joint).MaxBy(static face => (face.Normal <= 0d,
+            face.Normal <= 0d ? -face.Normal : double.Abs(face.Eccentricity))) ?? joint;
 
     public Option<Bed> AtBed(int ordinal) => Beds.At(ordinal);
 
@@ -102,8 +102,10 @@ internal sealed class Standing {
 
     private sealed record Section(ArchShape Shape, ArchRing Ring, Option<WallFill> Fill, Complex Gravity, bool UnsupportedWall);
 
-    private static readonly ICache<Section, Fin<Standing>> s_solved =
-        new ConcurrentLruBuilder<Section, Fin<Standing>>().WithCapacity(64).Build();
+    private static readonly ConditionalWeakTable<Arch, InputKey> s_inputs = [];
+    private static readonly Computations<Section, Fin<Standing>> s_solved = new(int.Max(1, Environment.ProcessorCount - 1),
+        static (section, token) => Try.lift(() => Analyze(section, token)).Run().Bind(identity),
+        static () => ignore(Updated.Swap(static revision => revision + 1L)));
 
     public static Atom<long> Updated { get; } = Atom(0L);
 
@@ -113,52 +115,53 @@ internal sealed class Standing {
 
     public static Option<Standing> Of(Arch arch) => Solve(arch).ToOption();
 
+    private sealed record InputKey(Option<Section> Section);
+
+    private static Option<Section> Key(Arch arch)
+        => s_inputs.GetValue(arch, static value => new InputKey(value.Section.Map(section => Input(value, section.Ring)))).Section;
+
+    private static Fin<Standing> Missing => Fault.Of(ArchReason.Line, subject: null);
+
     public static Fin<Standing> Solve(Arch arch)
-        => arch.Section.ToFin(Fault.Of(ArchReason.Line, subject: null)).Bind(section => Solved(Input(arch, section.Ring), section, default));
+        => Key(arch).Map(section => s_solved.Read(section, default).GetAwaiter().GetResult()).IfNone(Missing);
 
-    public static Option<Fin<Standing>> Known(Arch arch) => arch.Section.Match(
-        Some: section => s_solved.TryGet(Input(arch, section.Ring), out Fin<Standing> held) ? Some(held) : None,
-        None: static () => Some(Fin.Fail<Standing>(Fault.Of(ArchReason.Line, subject: null))));
+    public static Option<Fin<Standing>> Known(Arch arch) => Key(arch).Match(
+        Some: s_solved.Known, None: static () => Some(Missing));
 
-    public static Widget Prepare(Arch arch)
-        => arch.Section.Map(section => {
-            Section key = Input(arch, section.Ring);
-            return s_solved.TryGet(key, out _) ? Widget.Empty : Prepare(key, token => ignore(Solved(key, section, token)));
-        }).IfNone(Widget.Empty);
+    public static Widget Prepare(Arch arch) => Request(arch, static _ => Widget.Empty);
 
-    private static Widget Prepare(object key, Func<CancellationToken, Unit> work)
-        => Widget.Deferred(key, IO.liftAsync(env => Task.Run(() => work(env.Token), env.Token)).Map(static _ => Widget.Empty));
+    public static Widget Request(Arch arch, Func<Fin<Standing>, Widget> draw, Func<Widget>? waiting = null)
+        => Key(arch).Match(Some: section => s_solved.Draw(section, draw, waiting), None: () => draw(Missing));
+
+    public static bool SameSection(Arch first, Arch second) => Key(first) == Key(second);
 
     private static Section Input(Arch arch, ArchRing ring) {
         Complex gravity = Gravity(arch);
         double projection = Complex.Abs(gravity);
-        Option<WallFill> fill = arch.Wall.Filter(_ => projection > ArchProfile.Tolerance).Map(wall => new WallFill(
-            wall.CrestElevation.Match(
-                Some: crest => (crest - arch.Facing.Origin.Z) / (arch.Length * projection),
-                None: () => (wall.Top - arch.Stilt) / arch.Length * -gravity.Imaginary / projection),
-            wall.Depth / arch.Ring.Map(static body => body.Depth).IfNone(wall.Depth)));
+        Option<WallFill> fill = arch.Wall.Filter(_ => projection > ArchProfile.Tolerance).Map<WallFill>(wall => {
+            double depth = arch.Ring.Map(static body => body.Depth).IfNone(wall.Depth);
+            double span = arch.Length;
+            double basis = arch.Facing.Origin.Z;
+            double Height(double elevation) => (elevation - basis) / (span * projection);
+            return wall.Stations.IsEmpty
+                ? new WallFill.Uniform(wall.CrestElevation.Map(Height).IfNone(() => (wall.Top - arch.Stilt) * -gravity.Imaginary / (span * projection)),
+                    wall.Depth / depth)
+                : new WallFill.Profile(wall.Stations.Map(station => (station.Across / span, Height(station.CrestElevation), station.Depth / depth)).Strict());
+        });
         return new(arch.Shape, ring, fill, gravity, UnsupportedWall(arch));
     }
 
     private static bool UnsupportedWall(Arch arch) => arch.Wall.IsSome
         && (HasOutOfPlaneGravity(arch) || Gravity(arch).Imaginary >= -ArchProfile.Tolerance);
 
-    private static Fin<Standing> Solved(Section key, RingSection section, CancellationToken token)
-        => s_solved.TryGet(key, out Fin<Standing> held) ? held : Keep(key, Analyze(key, section, token), token);
-
-    private static Fin<Standing> Keep(Section key, Fin<Standing> result, CancellationToken token)
-        => token.IsCancellationRequested || result.Match(Succ: static _ => false, Fail: static error => error.Is(Errors.Cancelled))
-            ? Errors.Cancelled : Published(s_solved.GetOrAdd(key, _ => result));
-
-    private static Fin<Standing> Published(Fin<Standing> result) => ignore(Updated.Swap(static revision => revision + 1L)).Return(result);
-
-    private static Fin<Standing> Analyze(Section key, RingSection section, CancellationToken token)
+    private static Fin<Standing> Analyze(Section key, CancellationToken token)
         => from allowed in Fault.Unless(!key.UnsupportedWall, ArchReason.WallGravityOutsideSection, (object?)null)
+           let section = new RingSection(key.Shape, key.Ring)
            from ring in section.Masonry(key.Fill, key.Gravity, token)
            from assessment in ring.Assess(s_bands, token)
            select assessment switch {
-               ThrustAssessment.Compression held => new Standing(held.Line, ring, section, held.Band, key.Gravity, held.SafetyFactor, Some((held.Least, held.Greatest))),
-               ThrustAssessment.Departure held => new Standing(held.Trial, ring, section, None, key.Gravity, held.SafetyFactor, None),
+               ThrustAssessment.Compression held => new Standing(held.Line, ring, section, held.Band, key.Gravity, key.Fill, held.SafetyFactor, Some((held.Least, held.Greatest))),
+               ThrustAssessment.Departure held => new Standing(held.Trial, ring, section, None, key.Gravity, key.Fill, held.SafetyFactor, None),
            };
 
     public static string Sentence(Arch arch)
@@ -196,36 +199,29 @@ internal sealed class Standing {
 
     // --- [THINNEST]
 
-    private sealed record Thickness(Section Section);
+    private static readonly Computations<Section, Seq<Landmark>> s_thinnest = new(1,
+        static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Landmark>()), static () => { });
 
-    private static readonly ICache<Thickness, Seq<Landmark>> s_thinnest =
-        new ConcurrentLruBuilder<Thickness, Seq<Landmark>>().WithCapacity(64).Build();
+    public static Seq<Landmark> Places(ArchState state)
+        => Family(state).Map(section => Sized(state, s_thinnest.Read(section, default).GetAwaiter().GetResult())).IfNone([]);
 
-    public static Seq<Landmark> Places(ArchState state) => Sized(state, key => Computed(key, default));
+    public static Seq<Landmark> KnownPlaces(ArchState state)
+        => Family(state).Bind(s_thinnest.Known).Map(marks => Sized(state, marks)).IfNone([]);
 
-    public static Seq<Landmark> KnownPlaces(ArchState state) => Sized(state, key => s_thinnest.TryGet(key, out Seq<Landmark> marks) ? marks : []);
+    public static Widget PreparePlaces(ArchState state)
+        => Family(state).Map(section => s_thinnest.Draw(section, static _ => Widget.Empty)).IfNone(Widget.Empty);
 
-    public static Widget PreparePlaces(ArchState state) => Family(state).Map(key => s_thinnest.TryGet(key, out _)
-        ? Widget.Empty : Prepare(key, token => ignore(Computed(key, token)))).IfNone(Widget.Empty);
+    private static Seq<Landmark> Sized(ArchState state, Seq<Landmark> marks) => marks.Map(mark => mark with { At = mark.At * state.Span }).Strict();
 
-    private static Seq<Landmark> Sized(ArchState state, Func<Thickness, Seq<Landmark>> read)
-        => Family(state).Map(key => read(key).Map(mark => mark with { At = mark.At * state.Span }).Strict()).IfNone([]);
-
-    private static Option<Thickness> Family(ArchState state) {
+    private static Option<Section> Family(ArchState state) {
         Section current = Bare(state.Arch, state.Stone);
         Section placed = Bare(state.Placed, state.Placed.Ring.IfNone(state.Stone));
         return current == placed && !current.UnsupportedWall && Complex.Abs(current.Gravity) > ArchProfile.Tolerance
-            ? Some(new Thickness(current)) : None;
+            ? Some(current) : None;
     }
 
     private static Section Bare(Arch arch, ArchRing ring)
         => Input(arch, ring.Facing() with { Crown = 1d, Joint = ring.Joint / arch.Length });
-
-    private static Seq<Landmark> Computed(Thickness key, CancellationToken token)
-        => s_thinnest.TryGet(key, out Seq<Landmark> held) ? held : Remember(key, Thinnest(key.Section, token), token);
-
-    private static Seq<Landmark> Remember(Thickness key, Seq<Landmark> landmarks, CancellationToken token)
-        => token.IsCancellationRequested ? [] : s_thinnest.GetOrAdd(key, _ => landmarks);
 
     private static Seq<Landmark> Thinnest(Section key, CancellationToken token) {
         (ArchShape shape, ArchRing ring, Option<WallFill> fill, Complex gravity, _) = key;
@@ -242,5 +238,82 @@ internal sealed class Standing {
             select crown;
         return (standing.Filter(static crown => crown < 0.5d).Map(static crown => new Landmark(crown, "Thinnest that stands")).ToSeq()
             + third.Map(static crown => new Landmark(crown, "Middle third")).ToSeq()).Strict();
+    }
+
+    private sealed class Computations<TKey, T>(int parallelism, Func<TKey, CancellationToken, T> calculate, Action updated)
+        where TKey : notnull where T : notnull {
+        private readonly Lock _gate = new();
+        private readonly SemaphoreSlim _workers = new(parallelism);
+        private readonly Dictionary<TKey, Flight> _running = [];
+        private readonly ICache<TKey, T> _recent = new ConcurrentLruBuilder<TKey, T>().WithCapacity(64).Build();
+
+        private sealed class Flight(Func<Flight, Task<T>> run) {
+            internal readonly CancellationTokenSource Lifetime = new();
+            internal int Readers { get; set; }
+            internal Task<T> Result => field ??= Task.Run(() => run(this));
+        }
+
+        internal Option<T> Known(TKey key) => _recent.TryGet(key, out T? result) ? Some(result) : None;
+
+        internal Widget Draw(TKey key, Func<T, Widget> draw, Func<Widget>? waiting = null)
+            => Widget.Deferred(key, IO.liftAsync(env => Read(key, env.Token)), draw, Known(key), waiting);
+
+        internal async Task<T> Read(TKey key, CancellationToken caller) {
+            caller.ThrowIfCancellationRequested();
+            (Task<T> work, Flight? flight) = Acquire(key);
+            try {
+                return await work.WaitAsync(caller).ConfigureAwait(false);
+            } catch (OperationCanceledException) when (!caller.IsCancellationRequested) {
+                return await Read(key, caller).ConfigureAwait(false);
+            } finally {
+                Release(key, flight);
+            }
+        }
+
+        private (Task<T> Work, Flight? Flight) Acquire(TKey key) {
+            lock (_gate) {
+                return Known(key).Match(
+                    Some: static result => (Task.FromResult(result), (Flight?)null),
+                    None: () => {
+                        Flight running = _running.TryGetValue(key, out Flight? held) ? held : _running[key] = new Flight(flight => Compute(key, flight));
+                        running.Readers++;
+                        return (running.Result, running);
+                    });
+            }
+        }
+
+        private void Release(TKey key, Flight? flight) {
+            lock (_gate) {
+                bool unused = flight is not null && --flight.Readers == 0;
+                Flight? retired = unused && _running.TryGetValue(key, out Flight? held) && held == flight ? held : null;
+                retired?.Lifetime.Cancel();
+            }
+        }
+
+        private async Task<T> Compute(TKey key, Flight flight) {
+            CancellationToken token = flight.Lifetime.Token;
+            try {
+                await _workers.WaitAsync(token).ConfigureAwait(false);
+                try {
+                    T result = Store(key, calculate(key, token), token);
+                    updated();
+                    return result;
+                } finally {
+                    _workers.Release();
+                }
+            } finally {
+                lock (_gate) {
+                    _running.Remove(key);
+                    flight.Lifetime.Dispose();
+                }
+            }
+        }
+
+        private T Store(TKey key, T result, CancellationToken token) {
+            lock (_gate) {
+                token.ThrowIfCancellationRequested();
+                return _recent.GetOrAdd(key, _ => result);
+            }
+        }
     }
 }

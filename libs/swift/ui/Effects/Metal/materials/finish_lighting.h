@@ -3,6 +3,8 @@
 #include "graphics/effects/lighting.h"
 #include "materials/surface_words.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Surface_material {

@@ -109,7 +109,7 @@ internal static class DarkroomWords {
             (true, var measured, DifferenceGain.Scaled gain) => measured
                 .Map(value => float.Clamp(float.Round(gain.Target / float.Max(value.Quantile, 1f / byte.MaxValue), MidpointRounding.ToEven), gain.Low, gain.High))
                 .Map(shown => Write(culture, "Picture.FilmShown", ("gain", shown)))
-                .IfNone(() => FilmCaption(effect, measured, hovered: false, culture)),
+                .IfNone(() => Write(culture, "Picture.FilmAdaptive")),
         };
 
     public static string LutOmitted(Seq<string> names, CultureInfo culture) => names.IsEmpty ? "" : Write(culture, "Files.LutOmitted", ("effects", FormatList(names, culture)));

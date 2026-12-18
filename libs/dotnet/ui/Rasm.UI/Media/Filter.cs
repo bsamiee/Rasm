@@ -113,14 +113,27 @@ public closed record Filter {
     private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input, SKShaderTileMode blurTile);
 
     internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target, SKRect region, SKShaderTileMode blurTile = SKShaderTileMode.Decal)
-        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => filter.Built(target, input.ValueUnsafe(), blurTile)
-                .Map(built => input.Map(held => held.Using(_ => built)).IfNone(built)) | input)
+        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => Appended(input, filter, target, blurTile))
             .Map(chained => {
                 using SKPaint probe = new() { ImageFilter = chained };
-                return probe.GetFastBounds(target.Frame, out _)
+                return probe.GetFastBounds(region, out _)
                     ? chained
                     : chained.Using(unbounded => SKImageFilter.CreateCrop(Expand(filters, region), blurTile, unbounded));
             });
+
+    private static Option<SKImageFilter> Appended(Option<SKImageFilter> input, Filter filter, PaintTarget target, SKShaderTileMode tile) {
+        try {
+            return filter.Built(target, input.ValueUnsafe(), tile).Match(
+                Some: next => {
+                    input.Filter(previous => !ReferenceEquals(previous, next)).Iter(static previous => previous.Dispose());
+                    return Some(next);
+                },
+                None: () => input);
+        } catch {
+            input.Iter(static previous => previous.Dispose());
+            throw;
+        }
+    }
 
     // --- [CASES]
 

@@ -5,7 +5,7 @@ from functools import partial
 import numpy
 import pytest
 
-from rasm.blender.data import filled, pixels
+from rasm.blender.data.ids.images import filled, pixels
 from rasm.blender_host.bench.scenes import build_hdr_plate_image
 from rasm.blender_host.plugin import datablock_counts
 from rasm.testing import settled

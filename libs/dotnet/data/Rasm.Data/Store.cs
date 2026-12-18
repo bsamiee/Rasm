@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using LanguageExt.Traits;
 using LinqToDB;
 using NodaTime;
 using Rasm.Data.Files;
@@ -41,6 +40,7 @@ public enum StoreCapabilities {
     BatchStreams = 1 << 22,
     StreamRows = 1 << 23,
     StreamInserts = 1 << 24,
+    ReadyWatch = 1 << 25,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -65,16 +65,14 @@ public sealed record Page(Option<string> Prefix = default, Option<string> After 
 }
 
 public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Func<Error, bool>> RetryWhen = default, Option<ActivitySource> Trace = default) {
-    internal bool CanRetry<T>(Operation<T> operation, Error error)
-        => !DataReason.IsCancelled(error)
-            && !DataReason.IsPermanentError(error)
-            && operation.Replay switch {
-                Replay.Once or Replay.Transactional => false,
-                Replay.Atomic => DataReason.Contended.IsCauseOf(error) && RetryWhen.ForAll(retry => retry(error)),
-                Replay.Pure or Replay.Idempotent => RetryWhen.Match(
-                    Some: retry => retry(error),
-                    None: () => DataReason.Any(error, static reason => reason.IsTransient)),
-            };
+    internal bool CanRetry(Replay replay, Error error)
+        => replay switch {
+            Replay.Once or Replay.Transactional => false,
+            Replay.Atomic => DataReason.All(error, static reason => reason == DataReason.Contended) && RetryWhen.ForAll(retry => retry(error)),
+            Replay.Pure or Replay.Idempotent => !DataReason.IsCancelled(error) && RetryWhen.Match(
+                Some: retry => !DataReason.IsPermanentError(error) && retry(error),
+                None: () => DataReason.Any(error, static reason => reason.IsTransient)),
+        };
 }
 
 public abstract record StoreAddress {
@@ -89,106 +87,119 @@ public abstract record StoreAddress {
 
 public sealed class Store : IAsyncDisposable {
     private readonly Option<ExecutionPolicy> _policy;
-    private readonly Option<Scope> _ambient;
+    private readonly Option<(Scope Scope, Atom<bool> Lease)> _ambient;
 
-    internal Store(StoreInterpreter interpreter, Option<ExecutionPolicy> policy, Option<Scope> ambient) => (Interpreter, _policy, _ambient) = (interpreter, policy, ambient);
+    internal Store(StoreInterpreter interpreter, Option<ExecutionPolicy> policy, Option<(Scope Scope, Atom<bool> Lease)> ambient)
+        => (Interpreter, _policy, _ambient) = (interpreter, policy, ambient);
 
     internal StoreInterpreter Interpreter { get; }
 
-    public Fin<Unit> Check<T>(Operation<T> op) => op.Prepare().Check(Interpreter, _ambient, _policy);
+    public Fin<Unit> Check<T>(Operation<T> op) => Try.lift<IO<IO<T>>>(() => Plan(op)).Run().Map(static _ => unit);
+
+    internal static IO<T> Within<T>(StoreInterpreter target, Option<ExecutionPolicy> policy, Scope scope, Func<Store, IO<T>> work)
+        => IO.lift(() => new Store(target, policy, Some((scope, Atom(value: true))))).Using(work);
+
+    private Fin<IO<IO<T>>> Plan<T>(Operation<T> op)
+        => _ambient.ForAll(static held => held.Lease.Value) ? op.Plan(Interpreter, _ambient.Map(static held => held.Scope), _policy) : Errors.Closed;
 
     public IO<T> Run<T>(Operation<T> op) {
         return _policy.Bind(static held => held.Trace).Match(
-            Some: source => IO.liftVAsync(env => source.HasListeners() ? ObservedAsync(source, env) : Planned(op, activity: null).RunAsync(env)),
-            None: () => Planned(op, activity: null));
+            Some: source => IO.liftVAsync(env => source.HasListeners() ? ObservedAsync(source, env) : Planned(op).RunAsync(env)),
+            None: () => Planned(op));
 
         async ValueTask<T> ObservedAsync(ActivitySource source, EnvIO env) {
             using Activity? activity = source.StartActivity($"{nameof(Store)}.{nameof(Run)}", ActivityKind.Client);
-            if (activity is { IsAllDataRequested: true }) {
-                _ = activity.SetTag("store.replay", op.Replay.ToString());
-                _ = activity.SetTag("store.scope", _ambient.Match(
-                    Some: static scope => scope switch {
+            Activity? observed = activity is { IsAllDataRequested: true } ? activity
+                .SetTag("store.replay", op.Replay.ToString())
+                .SetTag("store.scope", _ambient.Match(
+                    Some: static held => held.Scope switch {
                         Scope.ReadTransaction => "read_transaction",
                         Scope.WriteTransaction => "write_transaction",
                         Scope.Batch => "batch",
                     },
-                    None: static () => "none"));
-            }
+                    None: static () => "none"))
+                .SetTag("store.attempts", 0) : null;
 
-            return await Planned(op, activity).RunAsync(env).ConfigureAwait(false);
+            try {
+                return await Planned(op, observed).RunAsync(env).ConfigureAwait(false);
+            } catch (Exception thrown) {
+                _ = observed is null ? unit : Completed(observed, Some(Error.New(thrown)));
+                throw;
+            }
         }
     }
 
-    private IO<T> Planned<T>(Operation<T> op, Activity? activity)
-        => IO.lift(() => op.Prepare().Bind(Interpreter, _ambient, _policy))
-            .IfFail(error => {
-                CompleteActivity(activity, attempts: 0, DataReason.IsCancelled(error) ? "cancelled" : "error", Some(DataReason.TelemetryReason(error)), error);
-                return IO.fail<IO<IO<T>>>(error);
-            })
-            .Bind(stage => IO.lift(() => _policy.Bind(static held => held.Retry).Filter(_ => _ambient.IsNone)
-                    .Match(
-                        Some: static schedule => schedule.Run().GetIterator(),
-                        None: static () => (Iterator<LanguageExt.Duration>)Iterator<LanguageExt.Duration>.Nil.Default))
-                .Using(
-                    initial => Monad.recur<IO, (int Attempt, Iterator<LanguageExt.Duration> Remaining), T>(
-                        (1, initial),
-                        state => stage.Flatten().BracketFail()
-                            .Map(value => {
-                                RecordAttempt(activity, state.Attempt, "ok", None, retrying: false, None);
-                                CompleteActivity(activity, state.Attempt, "ok", None, None);
-                                return Next.Done<(int Attempt, Iterator<LanguageExt.Duration> Remaining), T>(value);
-                            })
-                            .IfFail(error => {
-                                string reason = DataReason.TelemetryReason(error);
-                                string outcome = DataReason.IsCancelled(error) ? "cancelled" : "error";
-                                bool retry = _policy.Exists(held => held.CanRetry(op, error)) && !state.Remaining.IsEmpty;
-                                if (!retry) {
-                                    RecordAttempt(activity, state.Attempt, outcome, Some(reason), retrying: false, None);
-                                    CompleteActivity(activity, state.Attempt, outcome, Some(reason), Some(error));
-                                    return IO.fail<Next<(int Attempt, Iterator<LanguageExt.Duration> Remaining), T>>(error);
-                                }
-
-                                TimeSpan scheduled = (TimeSpan)state.Remaining.Head;
-                                TimeSpan delay = DataReason.RetryDelay(error)
-                                    .Map(static server => server.ToTimeSpan())
-                                    .Match(Some: server => server > scheduled ? server : scheduled, None: () => scheduled);
-                                TimeSpan wait = delay > TimeSpan.Zero ? delay : TimeSpan.Zero;
-                                RecordAttempt(activity, state.Attempt, outcome, Some(reason), retrying: true, Some(wait));
-                                Iterator<LanguageExt.Duration> next = state.Remaining.Tail;
-                                return (wait > TimeSpan.Zero ? IO.yieldFor(wait) : unitIO)
-                                    .Map(_ => Next.Loop<(int Attempt, Iterator<LanguageExt.Duration> Remaining), T>((state.Attempt + 1, next)));
-                            }))
-                        .As(),
-                    static iterator => IO.lift(iterator.Dispose)));
-
-    private static void RecordAttempt(Activity? activity, int attempt, string outcome, Option<string> reason, bool retrying, Option<TimeSpan> delay) {
-        if (activity is not { IsAllDataRequested: true })
-            return;
-
-        ActivityTagsCollection tags = new() {
-            { "attempt", attempt },
-            { "outcome", outcome },
-            { "retrying", retrying },
-        };
-        reason.Iter(text => tags.Add("error.reason", text));
-        delay.Iter(wait => tags.Add("retry.delay_ms", wait.TotalMilliseconds));
-        _ = activity.AddEvent(new ActivityEvent("store.attempt", tags: tags));
+    private IO<T> Planned<T>(Operation<T> op, Activity? activity = null) {
+        IO<IO<IO<T>>> planned = IO.lift(() => Plan(op));
+        return (activity is null ? planned : planned.IfFail(error =>
+                IO.lift(() => Completed(activity, Some(error))) >> IO.fail<IO<IO<T>>>(error)))
+            .Bind(stage => Execute(stage.Flatten().BracketFail(), op.Replay, activity));
     }
 
-    private static void CompleteActivity(Activity? activity, int attempts, string outcome, Option<string> reason, Option<Error> error) {
-        if (activity is not { IsAllDataRequested: true })
-            return;
-
-        _ = activity.SetTag("store.attempts", attempts);
-        _ = activity.SetTag("store.outcome", outcome);
-        reason.Iter(text => _ = activity.SetTag("error.reason", text));
-        if (error.IsNone)
-            _ = activity.SetStatus(ActivityStatusCode.Ok);
-        else if (!error.Exists(DataReason.IsCancelled))
-            _ = activity.SetStatus(ActivityStatusCode.Error, reason.IfNone("error"));
+    private IO<T> Execute<T>(IO<T> effect, Replay replay, Activity? activity) {
+        Option<(ExecutionPolicy Policy, Schedule Schedule)> retry = _policy
+            .Filter(_ => _ambient.IsNone && replay is Replay.Atomic or Replay.Pure or Replay.Idempotent)
+            .Bind(policy => policy.Retry.Map(schedule => (policy, schedule)));
+        return retry.Match(
+            Some: held => IO.lift(() => held.Schedule.Run().GetEnumerator()).Using(delays =>
+                Monad.recur<IO, int, T>(1, attempt => Started(effect, activity, attempt)
+                    .Map(value => {
+                        Recorded(activity, attempt, None, None);
+                        return Next.Done<int, T>(value);
+                    })
+                    .IfFail(error => {
+                        Option<TimeSpan> delay = held.Policy.CanRetry(replay, error) && delays.MoveNext()
+                            ? Some(Delay(error, (TimeSpan)delays.Current))
+                            : None;
+                        Recorded(activity, attempt, Some(error), delay);
+                        return delay.Match(
+                            Some: wait => (wait > TimeSpan.Zero ? IO.yieldFor(wait) : unitIO).Map(_ => Next.Loop<int, T>(checked(attempt + 1))),
+                            None: () => IO.fail<Next<int, T>>(error));
+                    })).As(), static delays => IO.lift(delays.Dispose)),
+            None: () => activity is null ? effect : Started(effect, activity, 1)
+                .Map(value => {
+                    Recorded(activity, 1, None, None);
+                    return value;
+                })
+                .IfFail(error => IO.lift(() => Recorded(activity, 1, Some(error), None)) >> IO.fail<T>(error)));
     }
 
-    public ValueTask DisposeAsync() => _ambient.IsNone ? Interpreter.DisposeAsync() : ValueTask.CompletedTask;
+    private static TimeSpan Delay(Error error, TimeSpan scheduled) {
+        TimeSpan server = DataReason.RetryDelay(error).Match(Some: static delay => delay.ToTimeSpan(), None: static () => TimeSpan.Zero);
+        return server >= scheduled ? server : scheduled;
+    }
+
+    private static IO<T> Started<T>(IO<T> effect, Activity? activity, int attempt)
+        => activity is null ? effect : IO.lift(() => activity.SetTag("store.attempts", attempt)).Bind(_ => effect);
+
+    private static Unit Recorded(Activity? activity, int attempt, Option<Error> error, Option<TimeSpan> delay) {
+        _ = activity?.AddEvent(new ActivityEvent("store.attempt", tags: [
+            new("attempt", attempt),
+            new("outcome", Outcome(error)),
+            new("retrying", delay.IsSome),
+            .. error.Map(static cause => new KeyValuePair<string, object?>("error.reason", DataReason.TelemetryReason(cause))).ToSeq(),
+            .. delay.Map(static wait => new KeyValuePair<string, object?>("retry.delay_ms", wait.TotalMilliseconds)).ToSeq(),
+        ]));
+        return delay.IsNone && activity is not null ? Completed(activity, error) : unit;
+    }
+
+    private static Unit Completed(Activity? activity, Option<Error> error) {
+        (string? reason, ActivityStatusCode status) = error.Match<(string?, ActivityStatusCode)>(
+            Some: static cause => (DataReason.TelemetryReason(cause), DataReason.IsCancelled(cause) ? ActivityStatusCode.Unset : ActivityStatusCode.Error),
+            None: static () => (null, ActivityStatusCode.Ok));
+        return ignore(activity?.SetTag("store.outcome", Outcome(error)).SetTag("error.reason", reason).SetStatus(status, reason));
+    }
+
+    private static string Outcome(Option<Error> error)
+        => error.Match(Some: static cause => DataReason.IsCancelled(cause) ? "cancelled" : "error", None: static () => "ok");
+
+    public ValueTask DisposeAsync()
+        => _ambient.Match(
+            Some: static held => {
+                _ = held.Lease.Swap(static _ => false);
+                return ValueTask.CompletedTask;
+            },
+            None: Interpreter.DisposeAsync);
 }
 
 public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
@@ -218,9 +229,15 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
             DataReason.Unsupported,
             (Engine: GetType(), Scope: scope));
 
-    protected internal virtual IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan) => IO.lift(() => plan(this)).Flatten().Flatten();
+    protected internal virtual IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
+        => scope switch {
+            Scope.Batch => IO.lift(() => plan(this)).Flatten().Flatten(),
+            Scope.ReadTransaction or Scope.WriteTransaction => IO.fail<TResult>(Refused()),
+        };
 
     protected internal virtual Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work) => Refused();
+
+    protected internal virtual Fin<IO<IO<TResult>>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work) => Refused();
 
     // --- [DOCUMENTS]
 
@@ -233,10 +250,9 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page) => Refused();
 
     protected internal virtual Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
-        => ListDocuments(collection, page).Map(stage => stage.Map(read => read.Bind(listed => listed
-            .Traverse(item => IO.lift(GetDocument(collection, item.Key)).Flatten().Flatten())
-            .As()
-            .Map(static found => found.Somes().Strict()))));
+        => ListDocuments(collection, page).Then(listed => listed.FoldM(Seq<Stored<EncodedBytes>>(), (found, item) =>
+            IO.lift(() => GetDocument(collection, item.Key)).Flatten().Flatten()
+                .Map(next => next.Fold(found, static (items, document) => items.Add(document)))));
 
     // --- [VALUES]
 
@@ -346,10 +362,12 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [NOTICES]
 
-    protected internal virtual Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix) => Refused();
+    protected internal virtual Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
+        => OpenWatch(channel, prefix).Map(static stage => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
+            .liftIO<IO, WatchSubscription>(useAsync(stage.Flatten()))
+            .Bind(static subscription => subscription.Notices.runSource)))));
 
-    protected internal virtual Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
-        => Watch(channel, prefix).Map(stage => stage.Map(read => read.Bind(source => WatchSubscription.FromSource(channel, prefix, source, Now))));
+    protected internal virtual Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix) => Refused();
 
     protected internal virtual Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) => Refused();
 

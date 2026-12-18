@@ -25,7 +25,7 @@ import psutil
 import pytest
 
 from rasm.blender.commands.operators import called, Setting
-from rasm.blender.data import Declarations, Identity, Registration, Snapshot
+from rasm.blender.data import Declarations, Identity, Ownership, Registration, Snapshot
 from rasm.blender.render import CameraPose, CompositorEffect, CompositorRecord, Entry, Mix, PreviewScene
 from rasm.blender_host.archive import read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
@@ -159,17 +159,17 @@ class PreviewSampler:
     ) -> NDArray[numpy.float32]:
         """Samples compositor entries, reading alpha through an opaque RGB probe on request."""
         contiguous = numpy.ascontiguousarray(plane, dtype=numpy.float32)
-        if contiguous.ndim != 3 or any(size == 0 for size in contiguous.shape) or contiguous.shape[-1] > 4:
-            raise ValueError(f"Preview plane must have shape (height, width, 1–4 channels), received {contiguous.shape}")
-        result = self._render_stack(entries, contiguous, viewpoint)
-        match alpha, contiguous.shape[2]:
-            case True, 4:
+        match contiguous.shape, alpha:
+            case (height, width, 4), True if height and width:
+                result = self._render_stack(entries, contiguous, viewpoint)
                 with ExitStack() as cleanup:
                     probe = _alpha_probe(cleanup, self.scene)
                     alpha_plane = self._render_stack((*entries, probe), contiguous, viewpoint)
                 return numpy.concatenate((result[..., :3], alpha_plane[..., :1]), axis=-1)
+            case (height, width, channels), _ if height and width and 1 <= channels <= 4:
+                return self._render_stack(entries, contiguous, viewpoint)
             case _:
-                return result
+                raise ValueError(f"Preview plane needs a positive height and width and up to four channels, received {contiguous.shape}")
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -191,7 +191,8 @@ def _alpha_probe(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.Scene
     target = tree.nodes.new(bpy.types.NodeGroupOutput.__name__)
     opacity = separate.outputs["Alpha"]
     tree.links.new(source.outputs["Image"], separate.inputs["Image"])
-    seq.iter(lambda channel: tree.links.new(opacity, combine.inputs[channel]))(("Red", "Green", "Blue"))
+    for channel in ("Red", "Green", "Blue"):
+        tree.links.new(opacity, combine.inputs[channel])
     tree.links.new(combine.outputs["Image"], target.inputs["Image"])
 
     entry = scene.compositor_effects.new(tree.name)
@@ -250,10 +251,19 @@ def assert_no_datablock_leaks(before: Mapping[str, int], after: Mapping[str, int
 
 @contextmanager
 def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ()) -> Generator[None]:
-    """Opens a scope asserting that no net non-excluded Blender IDs remain on normal exit."""
+    """Reports net new Blender IDs and preserves body exceptions when the scope fails."""
     before = datablock_counts()
-    yield
-    assert_no_datablock_leaks(before, datablock_counts(), label=label, ignore=ignore)
+    try:
+        yield
+    except BaseException as failure:
+        match _datablock_leaks(before, datablock_counts(), ignore=ignore):
+            case "":
+                pass
+            case summary:
+                failure.add_note(f"{label}: leaked bpy.data datablocks: {summary}")
+        raise
+    else:
+        assert_no_datablock_leaks(before, datablock_counts(), label=label, ignore=ignore)
 
 
 @contextmanager
@@ -261,7 +271,7 @@ def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_mod
     """Samples through the supplied or a fresh preview service and releases its newly owned runtime data."""
     render = import_module("rasm.blender.render") if render_module is None else render_module
     service: PreviewScene = render.PreviewScene() if preview is None else preview
-    owners = tuple(row for row in service.acquisitions(identity) if isinstance(row, type(service.scene)))
+    owners = tuple(row for row in service.acquisitions(identity) if isinstance(row, Ownership))
 
     def held() -> dict[int, bpy.types.ID]:
         return {block.session_uid: block for owner in owners for block, _ in owner.held(identity) if block.is_runtime_data}
@@ -352,11 +362,7 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
     report = yield
     if report.when != "call":
         return report
-    renders = tuple(
-        row
-        for stream in ("stderr", "stdout")
-        for row in parse_cycles_log("".join(content for name, content in report.sections if name == f"Captured {stream} call"))
-    )
+    renders = tuple(row for stream in ("stderr", "stdout") for row in parse_cycles_log("".join(content for name, content in report.sections if name == f"Captured {stream} call")))
     if renders:
         benchmark = item.funcargs.get("benchmark") if isinstance(item, pytest.Function) else None
         match benchmark:
@@ -502,9 +508,7 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
         with ExitStack() as reset:
             reset.callback(reset_scene)
             handler_leaks = tuple(
-                _handler_changes(name, before_ids, after_ids)
-                for name, entries, before in handlers
-                if (before_ids := tuple(map(id, before))) != (after_ids := tuple(map(id, entries)))
+                _handler_changes(name, before_ids, after_ids) for name, entries, before in handlers if (before_ids := tuple(map(id, before))) != (after_ids := tuple(map(id, entries)))
             )
             restore_handlers()
             runtime_scenes = tuple(sorted(scene.name_full for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes))

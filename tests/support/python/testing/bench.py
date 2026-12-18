@@ -287,8 +287,11 @@ def _idle() -> None:
 
 
 def _positive_calls(calls: int, /) -> None:
-    if calls < 1:
-        raise ValueError("Measurement calls must be positive")
+    match calls:
+        case count if count > 0:
+            return
+        case _:
+            raise ValueError("Measurement calls must be positive")
 
 
 def _repeated(run: Callable[[], object], calls: int, /) -> None:
@@ -312,23 +315,30 @@ def _counted(after: DarwinCounters, before: DarwinCounters, /) -> DarwinCounters
 
 def _change[V](read: Callable[[], V | None], change: Callable[[V, V], V], run: Callable[[], object], calls: int, /) -> V | None:
     with _settled():
-        if (before := read()) is None:
-            return None
-        _repeated(run, calls)
-        after = read()
-    return None if after is None else change(after, before)
+        match read():
+            case None:
+                return None
+            case before:
+                _repeated(run, calls)
+                after = read()
+    return change(after, before) if after is not None else None
 
 
 @_metric
 def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns retired instructions and cycles per call across `calls` calls on Darwin, net of the pass's own reads and loop, failing a pass the efficiency cores ran, and no metric elsewhere."""
     _positive_calls(calls)
-    if sys.platform != "darwin" or (spent := _change(darwin_counters, _counted, run, calls)) is None:
-        return {}
-    if spent.cycles and spent.pcycles < _PCORE_SHARE * spent.cycles:
-        pytest.fail(f"p_core_ratio {spent.pcycles / spent.cycles:.3f} below {_PCORE_SHARE} across {calls} calls", pytrace=False)
-    idle = _change(darwin_counters, _counted, _idle, calls)
-    return {} if idle is None else {"instructions": (spent.instructions - idle.instructions) / calls, "cycles": (spent.cycles - idle.cycles) / calls}
+    match _change(darwin_counters, _counted, run, calls) if sys.platform == "darwin" else None:
+        case None:
+            return {}
+        case DarwinCounters(cycles=cycles, pcycles=performance_cycles) if cycles and performance_cycles < _PCORE_SHARE * cycles:
+            pytest.fail(f"p_core_ratio {performance_cycles / cycles:.3f} below {_PCORE_SHARE} across {calls} calls", pytrace=False)
+        case spent:
+            match _change(darwin_counters, _counted, _idle, calls):
+                case None:
+                    return {}
+                case idle:
+                    return {"instructions": (spent.instructions - idle.instructions) / calls, "cycles": (spent.cycles - idle.cycles) / calls}
 
 
 @_metric
@@ -349,8 +359,11 @@ def _collections() -> tuple[int, ...]:
 @_metric
 def traced(run: Callable[[], object], /) -> dict[str, float]:
     """Returns the Python heap peak and collection counts per generation for one call."""
-    if tracemalloc.is_tracing():
-        raise RuntimeError("A tracemalloc trace is already active")
+    match tracemalloc.is_tracing():
+        case True:
+            raise RuntimeError("A tracemalloc trace is already active")
+        case False:
+            pass
     gc.collect()
     before = _collections()
     tracemalloc.start()
@@ -382,24 +395,22 @@ def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
 @_metric
 def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -> dict[str, float]:
     """Returns a child's peak resident bytes where `os.wait4` is available and reports stderr on failure."""
-    if not command or isinstance(command, str):
-        raise ValueError("A process measurement requires an executable and its argument sequence")
+    match command:
+        case str() | []:
+            raise ValueError("A process measurement requires an executable and its argument sequence")
+        case _:
+            executable = command[0]
     with TemporaryFile() as errors:
         match sys.platform:
             case "win32":
                 code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors).returncode, {}
             case _:
-                redirections = (
-                    (os.POSIX_SPAWN_DUP2, errors.fileno(), 2),
-                    (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
-                    (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0),
-                )
-                executable = command[0]
-                if not os.path.dirname(executable):
-                    if (resolved := which(executable, path=os.pathsep.join(os.get_exec_path(env)))) is None:
+                redirections = ((os.POSIX_SPAWN_DUP2, errors.fileno(), 2), (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0))
+                match executable if os.path.dirname(executable) else which(executable, path=os.pathsep.join(os.get_exec_path(env))):
+                    case None:
                         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), executable)
-                    executable = resolved
-                child = os.posix_spawn(executable, tuple(command), env, file_actions=redirections)
+                    case resolved:
+                        child = os.posix_spawn(resolved, tuple(command), env, file_actions=redirections)
                 try:
                     _, status, usage = os.wait4(child, 0)
                 except BaseException:
@@ -411,11 +422,13 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
                             pass
                     raise
                 code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
-        if code == 0:
-            return metrics
-        errors.seek(max(0, errors.seek(0, os.SEEK_END) - DEFAULT_BUFFER_SIZE))
-        diagnostic = errors.read(DEFAULT_BUFFER_SIZE).decode("utf-8", errors="replace").strip()
-    status_line = f"{command[0]} exited {code}"
+        match code:
+            case 0:
+                return metrics
+            case _:
+                errors.seek(max(0, errors.seek(0, os.SEEK_END) - DEFAULT_BUFFER_SIZE))
+                diagnostic = errors.read(DEFAULT_BUFFER_SIZE).decode("utf-8", errors="replace").strip()
+    status_line = f"{executable} exited {code}"
     pytest.fail(f"{status_line}\n{diagnostic}" if diagnostic else status_line, pytrace=False)
 
 
@@ -494,8 +507,11 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
     """Collects unreachable objects before the measured case sets up its fixtures."""
-    if _measured(item):
-        gc.collect()
+    match _measured(item):
+        case True:
+            gc.collect()
+        case False:
+            pass
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -504,8 +520,11 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
     try:
         return (yield)
     finally:
-        if _measured(item):
-            gc.collect()
+        match _measured(item):
+            case True:
+                gc.collect()
+            case False:
+                pass
 
 
 @pytest.hookimpl(wrapper=True)
@@ -527,12 +546,13 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
             report.outcome, report.longrepr = "failed", f"Measured case skipped: {reason}"
         case _:
             pass
-    match item:
-        case pytest.Function(funcargs=arguments) if isinstance(fixture := arguments.get("benchmark"), pytest_benchmark.fixture.BenchmarkFixture):
-            if report.when == "call" and report.passed and fixture.enabled and (fixture.has_error or not fixture.stats):
-                report.outcome, report.longrepr = "failed", "Benchmark case recorded no timing samples"
-            if report.failed:
-                fixture.has_error = True
+    fixture = item.funcargs.get("benchmark") if isinstance(item, pytest.Function) else None
+    match report, fixture:
+        case pytest.TestReport(outcome="failed"), pytest_benchmark.fixture.BenchmarkFixture() as benchmark:
+            benchmark.has_error = True
+        case pytest.TestReport(outcome="passed", when="call"), pytest_benchmark.fixture.BenchmarkFixture() as benchmark if benchmark.enabled and (benchmark.has_error or not benchmark.stats):
+            report.outcome, report.longrepr = "failed", "Benchmark case recorded no timing samples"
+            benchmark.has_error = True
         case _:
             pass
     return report

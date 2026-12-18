@@ -427,7 +427,7 @@ private:
                 scene::anchor_of(run, ON_2dPoint{pixel.x + (look.extent * dpi), pixel.y}, 0.0, look.row, dpi),
                 look,
                 false,
-                drawing_.transform([](scene::Scene& held) -> viewport::Displays& { return *held.viewport; }));
+                *list_->rows);
         });
     }
 

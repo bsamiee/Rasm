@@ -40,6 +40,15 @@ internal static class ShellReader {
 
     internal static string Identifier(string name) => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None ? name : $"@{name}";
 
+    private static bool IsShellName(string name) {
+        string text = Identifier(name);
+        SyntaxToken token = SyntaxFactory.ParseToken(text);
+        return token.IsKind(SyntaxKind.IdentifierToken)
+            && !token.ContainsDiagnostics
+            && string.Equals(token.Text, text, StringComparison.Ordinal)
+            && !string.Equals(token.ValueText, Entry, StringComparison.Ordinal);
+    }
+
     private static string DiagnosticSignature(ISymbol symbol) => symbol.ToDisplayString(s_diagnostic);
 
     private static string MethodDelegateType(IMethodSymbol method)
@@ -110,30 +119,32 @@ internal static class ShellReader {
             _ => HasGenericAncestor(parent.Parent),
         };
 
-    internal static SyntaxCandidate? ReadSyntaxCandidate(GeneratorSyntaxContext context, CancellationToken token)
-        => context.Node is TypeDeclarationSyntax declaration
-            && context.SemanticModel.GetDeclaredSymbol(declaration, token) is INamedTypeSymbol
-                { IsImplicitlyDeclared: false, IsGenericType: false, IsStatic: false, TypeKind: TypeKind.Class or TypeKind.Struct } symbol
-            ? new(
-                MetadataName(symbol),
-                declaration.SyntaxTree.FilePath,
-                declaration.Identifier.SpanStart,
-                declaration.Identifier.ValueText,
-                IsFileLocalOrNested(symbol),
-                declaration.BaseList is { Types.Count: > 0 })
-            : null;
+    internal static SyntaxCandidate ReadSyntaxCandidate(GeneratorSyntaxContext context, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        TypeDeclarationSyntax declaration = (TypeDeclarationSyntax)context.Node;
+        ImmutableArray<TypeDeclarationSyntax> types = [.. declaration.AncestorsAndSelf().OfType<TypeDeclarationSyntax>().Reverse()];
+        string namespaceName = string.Join(".", declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse()
+            .SelectMany(static space => space.Name.DescendantTokens())
+            .Where(static name => name.IsKind(SyntaxKind.IdentifierToken))
+            .Select(static name => name.ValueText));
+        string typeName = string.Join("+", types.Select(static type => type.Identifier.ValueText));
+        string metadataName = namespaceName.Length is 0 ? typeName : $"{namespaceName}.{typeName}";
+        return new(
+            metadataName,
+            declaration.SyntaxTree.FilePath,
+            declaration.Identifier.SpanStart,
+            declaration.Identifier.ValueText,
+            types.Any(static type => type.Modifiers.Any(SyntaxKind.FileKeyword)));
+    }
 
     internal static EquatableArray<SyntaxCandidate> NormalizeCandidates(ImmutableArray<SyntaxCandidate> collected) {
         IEnumerable<SyntaxCandidate> globalCandidates = collected
             .Where(static candidate => !candidate.IsFileLocal)
             .GroupBy(static candidate => candidate.MetadataName, StringComparer.Ordinal)
-            .Select(static group => {
-                SyntaxCandidate primary = group
-                    .OrderBy(static candidate => candidate.TreePath, StringComparer.Ordinal)
-                    .ThenBy(static candidate => candidate.IdentifierStart)
-                    .First();
-                return primary with { HasBaseList = group.Any(static candidate => candidate.HasBaseList) };
-            });
+            .Select(static group => group
+                .OrderBy(static candidate => candidate.TreePath, StringComparer.Ordinal)
+                .ThenBy(static candidate => candidate.IdentifierStart)
+                .First());
 
         IEnumerable<SyntaxCandidate> fileLocalCandidates = collected
             .Where(static candidate => candidate.IsFileLocal)
@@ -150,23 +161,6 @@ internal static class ShellReader {
         ]);
     }
 
-    private static bool IsFileLocalOrNested(INamedTypeSymbol symbol)
-        => symbol.IsFileLocal || (symbol.ContainingType is { } owner && IsFileLocalOrNested(owner));
-
-    private static string MetadataName(INamedTypeSymbol symbol)
-        => symbol.ContainingType is { } owner
-            ? $"{MetadataName(owner)}+{symbol.MetadataName}"
-            : NamespacePrefix(symbol.ContainingNamespace) is { Length: > 0 } space
-                ? $"{space}.{symbol.MetadataName}"
-                : symbol.MetadataName;
-
-    private static string NamespacePrefix(INamespaceSymbol? space)
-        => space is null or { IsGlobalNamespace: true }
-            ? ""
-            : NamespacePrefix(space.ContainingNamespace) is { Length: > 0 } parent
-                ? $"{parent}.{space.MetadataName}"
-                : space.MetadataName;
-
     // --- [PLANNING]
 
     internal static ShellPlan Plan(
@@ -177,10 +171,22 @@ internal static class ShellReader {
         token.ThrowIfCancellationRequested();
         return options switch {
             { Body.Length: 0, Registrations.IsEmpty: true, OutputKind: HostOutputKind.Unspecified } => ShellPlan.Empty,
-            { Body.Length: > 0 } when compilation.GetTypeByMetadataName(Entry) is { } entry => PlanHost(compilation, entry, options, token),
+            { Body.Length: > 0 } when FindReferencedEntry(compilation, options.Body) is { } entry => PlanHost(compilation, entry, options, token),
             { Shells.IsEmpty: true, Registrations.IsEmpty: true, OutputKind: HostOutputKind.Unspecified } => ShellPlan.Empty,
             _ => PlanBody(compilation, options, candidates, token),
         };
+    }
+
+    private static INamedTypeSymbol? FindReferencedEntry(Compilation compilation, string path) {
+        string bodyName = Path.GetFileNameWithoutExtension(path);
+        INamedTypeSymbol? preferred = compilation.SourceModule.ReferencedAssemblySymbols
+            .Where(assembly => string.Equals(assembly.Identity.Name, bodyName, StringComparison.OrdinalIgnoreCase))
+            .Select(static assembly => assembly.GetTypeByMetadataName(Entry))
+            .FirstOrDefault(static entry => entry is not null);
+        return preferred ?? (compilation.GetTypeByMetadataName(Entry) is { } referenced
+            && !SymbolEqualityComparer.Default.Equals(referenced.ContainingAssembly, compilation.Assembly)
+            ? referenced
+            : null);
     }
 
     private static EquatableArray<ShellFinding> SortFindings(IEnumerable<ShellFinding> findings)
@@ -192,6 +198,95 @@ internal static class ShellReader {
                 .ThenBy(static finding => finding.OrderKey.Start)
                 .ThenBy(static finding => finding.OrderKey.Key, StringComparer.Ordinal),
         ]);
+
+    private static (ImmutableArray<T> Valid, ImmutableArray<ShellFinding> Findings) ValidateOutputContract<T>(
+        Compilation compilation,
+        HostOutputKind outputKind,
+        ImmutableArray<T> items,
+        Func<T, ITypeSymbol> hostOf,
+        Func<T, bool> isExposed,
+        Func<T, string> labelOf,
+        Func<T, SourceSite> siteOf,
+        string missingSubject,
+        string itemNoun) {
+        if (outputKind is HostOutputKind.Unspecified)
+            return (items, []);
+
+        INamedTypeSymbol? skinBase = compilation.GetTypeByMetadataName(SkinMetadataName);
+        INamedTypeSymbol? plugInBase = compilation.GetTypeByMetadataName(PlugInMetadataName);
+        INamedTypeSymbol? ghBase = compilation.GetTypeByMetadataName(GrasshopperPluginMetadataName);
+
+        if (outputKind is HostOutputKind.Skin) {
+            ImmutableArray<T> skins = [.. items.Where(item => !isExposed(item) && DerivesFrom(hostOf(item), skinBase))];
+            ImmutableArray<T> foreign = [.. items.Where(item => isExposed(item) || !DerivesFrom(hostOf(item), skinBase))];
+            ImmutableArray<ShellFinding> foreignFindings = [
+                .. foreign.Select(item => (ShellFinding)new ShellFinding.OutputContract(
+                    nameof(HostOutputKind.Skin),
+                    labelOf(item),
+                    $"Skin output may only emit {SkinMetadataName} shells, not {Name(hostOf(item))}",
+                    siteOf(item))),
+            ];
+            return skins switch {
+                [] => ([], [
+                    .. foreignFindings,
+                    new ShellFinding.OutputContract(
+                        nameof(HostOutputKind.Skin),
+                        missingSubject,
+                        $"Skin output requires exactly one {SkinMetadataName} {itemNoun}, found none",
+                        SourceSite.None),
+                ]),
+                [var single] => ([single], foreignFindings),
+                var multiple => ([], [
+                    .. foreignFindings,
+                    .. multiple.Select(item => {
+                        string names = string.Join(", ", multiple.Select(labelOf).OrderBy(static name => name, StringComparer.Ordinal));
+                        return (ShellFinding)new ShellFinding.OutputContract(
+                            nameof(HostOutputKind.Skin),
+                            labelOf(item),
+                            $"Skin output requires exactly one {SkinMetadataName} {itemNoun}, found {multiple.Length.ToString(CultureInfo.InvariantCulture)}: {names}",
+                            siteOf(item));
+                    }),
+                ]),
+            };
+        }
+
+        ImmutableArray<T> skinInPlugIn = [.. items.Where(item => !isExposed(item) && DerivesFrom(hostOf(item), skinBase))];
+        ImmutableArray<T> plugIns = [.. items.Where(item => !isExposed(item) && DerivesFrom(hostOf(item), plugInBase))];
+        ImmutableArray<T> ghPlugIns = [.. items.Where(item => !isExposed(item) && DerivesFrom(hostOf(item), ghBase))];
+        ImmutableArray<T> rejectedPlugIns = plugIns.Length > 1 ? plugIns : [];
+        ImmutableArray<T> rejectedGhPlugIns = ghPlugIns.Length > 1 ? ghPlugIns : [];
+
+        ImmutableArray<ShellFinding> findings = [
+            .. skinInPlugIn.Select(item => (ShellFinding)new ShellFinding.OutputContract(
+                nameof(HostOutputKind.PlugIn),
+                labelOf(item),
+                $"Plug-in output cannot host {SkinMetadataName}; set RhinoOutputKind to Skin",
+                siteOf(item))),
+            .. rejectedPlugIns.Select(item => {
+                string names = string.Join(", ", rejectedPlugIns.Select(labelOf).OrderBy(static name => name, StringComparer.Ordinal));
+                return (ShellFinding)new ShellFinding.OutputContract(
+                    nameof(HostOutputKind.PlugIn),
+                    labelOf(item),
+                    $"Plug-in output allows at most one {PlugInMetadataName} {itemNoun}, found {rejectedPlugIns.Length.ToString(CultureInfo.InvariantCulture)}: {names}",
+                    siteOf(item));
+            }),
+            .. rejectedGhPlugIns.Select(item => {
+                string names = string.Join(", ", rejectedGhPlugIns.Select(labelOf).OrderBy(static name => name, StringComparer.Ordinal));
+                return (ShellFinding)new ShellFinding.OutputContract(
+                    nameof(HostOutputKind.PlugIn),
+                    labelOf(item),
+                    $"Plug-in output allows at most one {GrasshopperPluginMetadataName} {itemNoun}, found {rejectedGhPlugIns.Length.ToString(CultureInfo.InvariantCulture)}: {names}",
+                    siteOf(item));
+            }),
+        ];
+
+        ImmutableHashSet<string> rejectedLabels = skinInPlugIn.Select(labelOf)
+            .Concat(rejectedPlugIns.Select(labelOf))
+            .Concat(rejectedGhPlugIns.Select(labelOf))
+            .ToImmutableHashSet(StringComparer.Ordinal);
+
+        return ([.. items.Where(item => !rejectedLabels.Contains(labelOf(item)))], findings);
+    }
 
     // --- [BODY]
 
@@ -213,23 +308,16 @@ internal static class ShellReader {
                 id => DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation)
                     .OfType<INamedTypeSymbol>()
                     .ToImmutableArray() switch {
-                        { IsEmpty: true } => default,
+                        { IsEmpty: true } => default(ImmutableArray<IMethodSymbol>),
                         var found => [
                             .. found.SelectMany(static type => type.GetMembers().OfType<IMethodSymbol>())
                                 .Where(static method => method is { MethodKind: MethodKind.Ordinary, IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: false })
-                                .OrderBy(static method => DiagnosticSignature(method), StringComparer.Ordinal),
+                                .OrderBy(DiagnosticSignature, StringComparer.Ordinal),
                         ],
                     },
                 StringComparer.Ordinal);
 
-        ImmutableArray<IMethodSymbol> allMethods = [
-            .. resolvedMethods.Values.Where(static list => !list.IsDefault).SelectMany(static list => list),
-        ];
-        bool requiresExplicitBase = !allMethods.IsEmpty && allMethods.All(static method =>
-            method.TypeParameters[0].ConstraintTypes.Any(static constraint =>
-                constraint.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType)));
-
-        ImmutableArray<INamedTypeSymbol> types = ResolveCandidates(compilation, candidates, requiresExplicitBase, token);
+        ImmutableArray<INamedTypeSymbol> types = ResolveCandidates(compilation, candidates, token);
 
         ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site, ShellFinding? Ambiguity)> bindMatches = [
             .. from binding in activeShells
@@ -257,7 +345,16 @@ internal static class ShellReader {
         ];
 
         (ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site)> validBinds, ImmutableArray<ShellFinding> contractFindings)
-            = ValidateBodyOutputContract(compilation, options.OutputKind, unambiguousBinds);
+            = ValidateOutputContract(
+                compilation,
+                options.OutputKind,
+                unambiguousBinds,
+                static row => row.Bind.Parameters[0].Type,
+                static row => row.Exposed,
+                static row => row.Definition.ToDisplayString(),
+                static row => row.Site,
+                compilation.AssemblyName ?? Entry,
+                "definition");
 
         ImmutableArray<IGrouping<ITypeSymbol, IMethodSymbol>> returnedFamilies = [
             .. owners.Where(owner => !resolvedMethods[owner].IsDefaultOrEmpty)
@@ -267,7 +364,7 @@ internal static class ShellReader {
                 .OrderBy(static group => Name(group.Key), StringComparer.Ordinal),
         ];
 
-        ImmutableArray<(ITypeSymbol Element, string PropertyName, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method, SourceSite Site)> Calls, ImmutableArray<ShellFinding> Ambiguities)> families = [
+        ImmutableArray<RegistrationFamily> families = [
             .. returnedFamilies.Select(group => {
                 string propertyName = RegistrationPropertyName(group.Key, returnedFamilies);
                 ImmutableArray<IMethodSymbol> familyOperations = [.. group];
@@ -278,18 +375,16 @@ internal static class ShellReader {
                        where !specific.IsEmpty
                        select (type, specific, CanonicalSite(type)),
                 ];
-                return (
+                return new RegistrationFamily(
                     group.Key,
                     propertyName,
-                    matched.Where(static item => item.Specific.Length is 1)
-                        .Select(static item => (item.Type, item.Specific[0], item.Site))
-                        .ToImmutableArray(),
-                    matched.Where(static item => item.Specific.Length > 1)
+                    [.. matched.Where(static item => item.Specific.Length is 1)
+                        .Select(static item => (item.Type, item.Specific[0], item.Site))],
+                    [.. matched.Where(static item => item.Specific.Length > 1)
                         .Select(static item => (ShellFinding)new ShellFinding.AmbiguousRegistration(
                             item.Type.ToDisplayString(),
                             string.Join("; ", item.Specific.Select(DiagnosticSignature)),
-                            item.Site))
-                        .ToImmutableArray());
+                            item.Site))]);
             }),
         ];
 
@@ -303,11 +398,11 @@ internal static class ShellReader {
             .. from named in validBinds
                    .Where(row => !unreachable.Contains(row.Definition))
                    .GroupBy(static row => row.Name, StringComparer.Ordinal)
-                   .OrderBy(static registration => registration.Key, StringComparer.Ordinal)
+                   .OrderBy(static entry => entry.Key, StringComparer.Ordinal)
                let ordered = named.OrderBy(static row => Name(row.Definition), StringComparer.Ordinal).ToImmutableArray()
                let first = ordered[0]
                select ordered.Length > 1
-                   ? ((BodyEntryPlan?)null, ImmutableArray.Create<ShellFinding>(new ShellFinding.DuplicateShell(first.Definition.ToDisplayString(), named.Key, first.Site)))
+                   ? ((BodyEntryPlan?)null, (ImmutableArray<ShellFinding>)[new ShellFinding.DuplicateShell(first.Definition.ToDisplayString(), named.Key, first.Site)])
                    : BuildBodyEntry(compilation, first.Definition, first.Bind, named.Key, first.Exposed, first.Site, families),
         ];
 
@@ -341,7 +436,7 @@ internal static class ShellReader {
         ];
 
         BodyPlan? bodyPlan = entries.IsEmpty && registrationSets.IsEmpty ? null : new(new(entries), new(registrationSets));
-        return new(bodyPlan, null, SortFindings(findings));
+        return new(bodyPlan, Host: null, SortFindings(findings));
     }
 
     private static string RegistrationPropertyName(ITypeSymbol element, ImmutableArray<IGrouping<ITypeSymbol, IMethodSymbol>> families) {
@@ -359,90 +454,6 @@ internal static class ShellReader {
             ? string.Join(separator, space.ToDisplayString().Split(['.']).Append(element.Name))
             : element.Name;
 
-    private static (ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site)> Valid, ImmutableArray<ShellFinding> Findings)
-        ValidateBodyOutputContract(
-            Compilation compilation,
-            HostOutputKind outputKind,
-            ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site)> binds) {
-        if (outputKind is HostOutputKind.Unspecified)
-            return (binds, []);
-
-        INamedTypeSymbol? skinBase = compilation.GetTypeByMetadataName(SkinMetadataName);
-        INamedTypeSymbol? plugInBase = compilation.GetTypeByMetadataName(PlugInMetadataName);
-        INamedTypeSymbol? ghBase = compilation.GetTypeByMetadataName(GrasshopperPluginMetadataName);
-
-        if (outputKind is HostOutputKind.Skin) {
-            ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site)> skinBinds = [
-                .. binds.Where(row => !row.Exposed && DerivesFrom(row.Bind.Parameters[0].Type, skinBase)),
-            ];
-            ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site)> foreignBinds = [
-                .. binds.Where(row => row.Exposed || !DerivesFrom(row.Bind.Parameters[0].Type, skinBase)),
-            ];
-            ImmutableArray<ShellFinding> foreignFindings = [
-                .. foreignBinds.Select(row => (ShellFinding)new ShellFinding.OutputContract(
-                    nameof(HostOutputKind.Skin),
-                    row.Definition.ToDisplayString(),
-                    $"Skin output may only emit {SkinMetadataName} shells, not {Name(row.Bind.Parameters[0].Type)}",
-                    row.Site)),
-            ];
-            return skinBinds switch {
-                [] => ([], [.. foreignFindings, new ShellFinding.OutputContract(
-                    nameof(HostOutputKind.Skin),
-                    compilation.AssemblyName ?? Entry,
-                    $"Skin output requires exactly one {SkinMetadataName} definition, found none",
-                    SourceSite.None)]),
-                [var single] => ([single], foreignFindings),
-                var multiple => ([], [
-                    .. foreignFindings,
-                    .. multiple.Select(row => (ShellFinding)new ShellFinding.OutputContract(
-                        nameof(HostOutputKind.Skin),
-                        row.Definition.ToDisplayString(),
-                        $"Skin output requires exactly one {SkinMetadataName} definition, found {multiple.Length.ToString(CultureInfo.InvariantCulture)}: {string.Join(", ", multiple.Select(static item => item.Definition.ToDisplayString()).OrderBy(static name => name, StringComparer.Ordinal))}",
-                        row.Site)),
-                ]),
-            };
-        }
-
-        ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site)> skinInPlugIn = [
-            .. binds.Where(row => !row.Exposed && DerivesFrom(row.Bind.Parameters[0].Type, skinBase)),
-        ];
-        ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site)> plugIns = [
-            .. binds.Where(row => !row.Exposed && DerivesFrom(row.Bind.Parameters[0].Type, plugInBase)),
-        ];
-        ImmutableArray<(INamedTypeSymbol Definition, IMethodSymbol Bind, string Name, bool Exposed, SourceSite Site)> ghPlugIns = [
-            .. binds.Where(row => !row.Exposed && DerivesFrom(row.Bind.Parameters[0].Type, ghBase)),
-        ];
-
-        ImmutableArray<ShellFinding> plugInFindings = [
-            .. skinInPlugIn.Select(row => (ShellFinding)new ShellFinding.OutputContract(
-                nameof(HostOutputKind.PlugIn),
-                row.Definition.ToDisplayString(),
-                $"Plug-in output cannot host {SkinMetadataName}; set RhinoOutputKind to Skin",
-                row.Site)),
-            .. plugIns.Length > 1
-                ? plugIns.Select(row => (ShellFinding)new ShellFinding.OutputContract(
-                    nameof(HostOutputKind.PlugIn),
-                    row.Definition.ToDisplayString(),
-                    $"Plug-in output allows at most one {PlugInMetadataName} definition, found {plugIns.Length.ToString(CultureInfo.InvariantCulture)}: {string.Join(", ", plugIns.Select(static item => item.Definition.ToDisplayString()).OrderBy(static name => name, StringComparer.Ordinal))}",
-                    row.Site))
-                : [],
-            .. ghPlugIns.Length > 1
-                ? ghPlugIns.Select(row => (ShellFinding)new ShellFinding.OutputContract(
-                    nameof(HostOutputKind.PlugIn),
-                    row.Definition.ToDisplayString(),
-                    $"Plug-in output allows at most one {GrasshopperPluginMetadataName} definition, found {ghPlugIns.Length.ToString(CultureInfo.InvariantCulture)}: {string.Join(", ", ghPlugIns.Select(static item => item.Definition.ToDisplayString()).OrderBy(static name => name, StringComparer.Ordinal))}",
-                    row.Site))
-                : [],
-        ];
-
-        ImmutableHashSet<INamedTypeSymbol> rejected = skinInPlugIn.Select(static row => row.Definition)
-            .Concat(plugIns.Length > 1 ? plugIns.Select(static row => row.Definition) : [])
-            .Concat(ghPlugIns.Length > 1 ? ghPlugIns.Select(static row => row.Definition) : [])
-            .ToImmutableHashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-
-        return ([.. binds.Where(row => !rejected.Contains(row.Definition))], plugInFindings);
-    }
-
     private static (BodyEntryPlan? Plan, ImmutableArray<ShellFinding> Findings) BuildBodyEntry(
         Compilation compilation,
         INamedTypeSymbol definition,
@@ -450,10 +461,14 @@ internal static class ShellReader {
         string name,
         bool exposed,
         SourceSite site,
-        ImmutableArray<(ITypeSymbol Element, string PropertyName, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method, SourceSite Site)> Calls, ImmutableArray<ShellFinding> Ambiguities)> families) {
+        ImmutableArray<RegistrationFamily> families) {
+        if (!IsShellName(name))
+            return (null, [new ShellFinding.OutputContract("Body", name, $"Use a C# identifier other than {Entry} for the shell name", site)]);
+
         ITypeSymbol host = bind.Parameters[0].Type;
         HostSurface surface = BuildHostSurface(compilation, host);
         ImmutableHashSet<string> hostClosure = CollectHostClosureAssemblies(compilation, host);
+        INamedTypeSymbol? immutableArray = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableArray`1");
 
         ImmutableArray<(BodyParameterPlan Plan, ImmutableArray<IParameterSymbol> Inputs)> parameterPlans = [
             .. from parameter in bind.Parameters.Skip(1)
@@ -461,12 +476,11 @@ internal static class ShellReader {
                        .OfType<INamedTypeSymbol>()
                        .Any(face => face.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T
                            && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], family.Element)))
-                   .Select(static family => family.PropertyName)
                    .FirstOrDefault()
                let constructor = RecordConstructor(parameter.Type)
                let inputs = constructor?.Parameters ?? [parameter]
                select matchedFamily is not null
-                   ? (new BodyParameterPlan(null, $"[.. {Registered}.{Identifier(matchedFamily)}]"), ImmutableArray<IParameterSymbol>.Empty)
+                   ? (RegistrationArgument(compilation, immutableArray, parameter.Type, matchedFamily), (ImmutableArray<IParameterSymbol>)[])
                    : BuildParameterBinding(parameter, constructor, inputs, host, bind.ContainingAssembly, hostClosure),
         ];
 
@@ -489,7 +503,7 @@ internal static class ShellReader {
         ImmutableArray<ShellFinding> projectionFindings = DetectProjectionCollisions(bind.Name, callbacks, site);
         ImmutableArray<ShellFinding> overrideFindings = exposed
             ? []
-            : ValidateOverrides(compilation, surface, bind.Name, host, callbacks.Where(static callback => callback.Projected).ToImmutableArray(), site);
+            : ValidateOverrides(compilation, surface, bind.Name, host, [.. callbacks.Where(static callback => callback.Projected)], site);
 
         ImmutableArray<ShellFinding> allFindings = [.. inputFindings, .. projectionFindings, .. overrideFindings];
         if (!allFindings.IsEmpty)
@@ -503,7 +517,6 @@ internal static class ShellReader {
             .. callbacks.Select(static callback => new BodyProjectionPlan(callback.Member, callback.TypeText, callback.Path)),
         ];
 
-        bool singleUnprojected = callbacks is [{ Projected: false }];
         return (new BodyEntryPlan(
             name,
             receiver,
@@ -512,7 +525,19 @@ internal static class ShellReader {
             call,
             new([.. parameterPlans.Select(static item => item.Plan)]),
             new(projections),
-            singleUnprojected), []);
+            callbacks is [{ Projected: false }]), []);
+    }
+
+    private static BodyParameterPlan RegistrationArgument(
+        Compilation compilation,
+        INamedTypeSymbol? immutableArray,
+        ITypeSymbol target,
+        RegistrationFamily family) {
+        string access = $"{Registered}.{Identifier(family.PropertyName)}";
+        return new(Declaration: null, immutableArray is not null
+            && compilation.ClassifyCommonConversion(immutableArray.Construct(family.Element), target).IsImplicit
+            ? $"({Name(target)}){access}"
+            : $"[.. {access}]");
     }
 
     private static (BodyParameterPlan Plan, ImmutableArray<IParameterSymbol> Inputs) BuildParameterBinding(
@@ -607,22 +632,36 @@ internal static class ShellReader {
             .OfType<string>()
             .ToImmutableHashSet(StringComparer.Ordinal);
 
-        ImmutableArray<IMethodSymbol> entryMethods = [
-            .. entry.GetMembers()
-                .OfType<IMethodSymbol>()
-                .Where(static method => method is { IsStatic: true, MethodKind: MethodKind.Ordinary, Parameters.Length: > 0 })
-                .OrderBy(static method => method.Name, StringComparer.Ordinal),
+        ImmutableArray<(IMethodSymbol Method, ShellFinding? Finding)> entries = [
+            .. from overloads in entry.GetMembers().OfType<IMethodSymbol>()
+                   .Where(static method => method is { IsStatic: true, MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public })
+                   .GroupBy(static method => method.Name, StringComparer.Ordinal)
+               let method = overloads.First()
+               let finding = overloads.Skip(1).Any()
+                   ? new ShellFinding.DuplicateShell(Entry, method.Name, SourceSite.None)
+                   : ValidateHostEntry(compilation, options.OutputKind, method, exposedNames.Contains(method.Name))
+               select (method, finding),
         ];
+        ImmutableArray<IMethodSymbol> entryMethods = [.. entries.Where(static item => item.Finding is null).Select(static item => item.Method)];
 
         (ImmutableArray<IMethodSymbol> validMethods, ImmutableArray<ShellFinding> contractFindings)
-            = ValidateHostOutputContract(compilation, options.OutputKind, entryMethods, exposedNames);
+            = ValidateOutputContract(
+                compilation,
+                options.OutputKind,
+                entryMethods,
+                static method => method.Parameters[0].Type,
+                method => exposedNames.Contains(method.Name),
+                static method => method.Name,
+                static _ => SourceSite.None,
+                Entry,
+                "class");
 
         ImmutableArray<(HostExportPlan? Export, ImmutableArray<ShellFinding> Findings)> built = [
             .. validMethods.Select(method => {
                 string className = Identifier(method.Name);
                 string bindDelegate = MethodDelegateType(method);
                 return exposedNames.Contains(method.Name)
-                    ? ((HostExportPlan?)new HostExportPlan.Exposed(className, method.Name, bindDelegate), ImmutableArray<ShellFinding>.Empty)
+                    ? ((HostExportPlan?)new HostExportPlan.Exposed(className, method.Name, bindDelegate), [])
                     : BuildHostedClass(compilation, method, className, bindDelegate);
             }),
         ];
@@ -633,12 +672,13 @@ internal static class ShellReader {
         ];
 
         ImmutableArray<ShellFinding> findings = [
+            .. entries.Select(static item => item.Finding).OfType<ShellFinding>(),
             .. contractFindings,
             .. built.SelectMany(static item => item.Findings),
         ];
 
         if (exports.IsEmpty)
-            return new(null, null, SortFindings(findings));
+            return new(Body: null, Host: null, SortFindings(findings));
 
         AssemblyIdentity identity = entry.ContainingAssembly.Identity;
         string publicKeyToken = identity.HasPublicKey
@@ -654,82 +694,49 @@ internal static class ShellReader {
             Entry,
             new(hostAssemblies));
 
-        return new(null, new HostPlan(bodyIdentity, new(exports)), SortFindings(findings));
+        string contextName = UniqueContextName(exports, "ShellContext");
+        return new(Body: null, new HostPlan(bodyIdentity, contextName, new(exports)), SortFindings(findings));
     }
 
-    private static (ImmutableArray<IMethodSymbol> Valid, ImmutableArray<ShellFinding> Findings) ValidateHostOutputContract(
-        Compilation compilation,
-        HostOutputKind outputKind,
-        ImmutableArray<IMethodSymbol> methods,
-        ImmutableHashSet<string> exposedNames) {
-        if (outputKind is HostOutputKind.Unspecified)
-            return (methods, []);
+    private static ShellFinding? ValidateHostEntry(Compilation compilation, HostOutputKind outputKind, IMethodSymbol method, bool exposed) {
+        string? detail = method switch {
+            { Arity: > 0 } => "Body entry methods must be closed",
+            { Parameters.IsEmpty: true } => "Body entry methods must accept a host as the first parameter",
+            { Parameters.Length: > 16 } => "Body entry methods can accept at most sixteen parameters",
+            { ReturnsByRef: true } or { ReturnsByRefReadonly: true } => "Body entry methods must return by value",
+            _ when method.Parameters.Any(static parameter => parameter.RefKind is not RefKind.None) =>
+                "Body entry methods must accept arguments by value",
+            _ when method.ReturnType is IPointerTypeSymbol or IFunctionPointerTypeSymbol
+                || method.Parameters.Any(static parameter => parameter.Type is IPointerTypeSymbol or IFunctionPointerTypeSymbol) =>
+                "Body entry methods must use types representable by System.Func or System.Action",
+            _ when exposed => null,
+            { ReturnsVoid: true } or { ReturnType.IsRefLikeType: true } => "Hosted body entry methods must return storable callbacks",
+            _ => ValidateHostBase(compilation, method.Parameters[0].Type),
+        };
 
-        INamedTypeSymbol? skinBase = compilation.GetTypeByMetadataName(SkinMetadataName);
-        INamedTypeSymbol? plugInBase = compilation.GetTypeByMetadataName(PlugInMetadataName);
-        INamedTypeSymbol? ghBase = compilation.GetTypeByMetadataName(GrasshopperPluginMetadataName);
-
-        if (outputKind is HostOutputKind.Skin) {
-            ImmutableArray<IMethodSymbol> skins = [.. methods.Where(method => !exposedNames.Contains(method.Name) && DerivesFrom(method.Parameters[0].Type, skinBase))];
-            ImmutableArray<IMethodSymbol> foreign = [.. methods.Where(method => exposedNames.Contains(method.Name) || !DerivesFrom(method.Parameters[0].Type, skinBase))];
-            ImmutableArray<ShellFinding> foreignFindings = [
-                .. foreign.Select(method => (ShellFinding)new ShellFinding.OutputContract(
-                    nameof(HostOutputKind.Skin),
-                    method.Name,
-                    $"Skin shell may only emit a concrete {SkinMetadataName} class, not {Name(method.Parameters[0].Type)}",
-                    SourceSite.None)),
-            ];
-            return skins switch {
-                [] => ([], [.. foreignFindings, new ShellFinding.OutputContract(
-                    nameof(HostOutputKind.Skin),
-                    Entry,
-                    $"Skin output requires exactly one concrete {SkinMetadataName} entry, found none",
-                    SourceSite.None)]),
-                [var single] => ([single], foreignFindings),
-                var multiple => ([], [
-                    .. foreignFindings,
-                    .. multiple.Select(method => (ShellFinding)new ShellFinding.OutputContract(
-                        nameof(HostOutputKind.Skin),
-                        method.Name,
-                        $"Skin output requires exactly one concrete {SkinMetadataName} class, found {multiple.Length.ToString(CultureInfo.InvariantCulture)}: {string.Join(", ", multiple.Select(static item => item.Name).OrderBy(static name => name, StringComparer.Ordinal))}",
-                        SourceSite.None)),
-                ]),
-            };
-        }
-
-        ImmutableArray<IMethodSymbol> skinInPlugIn = [.. methods.Where(method => !exposedNames.Contains(method.Name) && DerivesFrom(method.Parameters[0].Type, skinBase))];
-        ImmutableArray<IMethodSymbol> plugIns = [.. methods.Where(method => !exposedNames.Contains(method.Name) && DerivesFrom(method.Parameters[0].Type, plugInBase))];
-        ImmutableArray<IMethodSymbol> ghPlugIns = [.. methods.Where(method => !exposedNames.Contains(method.Name) && DerivesFrom(method.Parameters[0].Type, ghBase))];
-
-        ImmutableArray<ShellFinding> findings = [
-            .. skinInPlugIn.Select(method => (ShellFinding)new ShellFinding.OutputContract(
-                nameof(HostOutputKind.PlugIn),
-                method.Name,
-                $"Plug-in output cannot emit {SkinMetadataName}; set RhinoOutputKind to Skin",
-                SourceSite.None)),
-            .. plugIns.Length > 1
-                ? plugIns.Select(method => (ShellFinding)new ShellFinding.OutputContract(
-                    nameof(HostOutputKind.PlugIn),
-                    method.Name,
-                    $"Plug-in output allows at most one {PlugInMetadataName} class, found {plugIns.Length.ToString(CultureInfo.InvariantCulture)}: {string.Join(", ", plugIns.Select(static item => item.Name).OrderBy(static name => name, StringComparer.Ordinal))}",
-                    SourceSite.None))
-                : [],
-            .. ghPlugIns.Length > 1
-                ? ghPlugIns.Select(method => (ShellFinding)new ShellFinding.OutputContract(
-                    nameof(HostOutputKind.PlugIn),
-                    method.Name,
-                    $"Plug-in output allows at most one {GrasshopperPluginMetadataName} class, found {ghPlugIns.Length.ToString(CultureInfo.InvariantCulture)}: {string.Join(", ", ghPlugIns.Select(static item => item.Name).OrderBy(static name => name, StringComparer.Ordinal))}",
-                    SourceSite.None))
-                : [],
-        ];
-
-        ImmutableHashSet<IMethodSymbol> rejected = skinInPlugIn
-            .Concat(plugIns.Length > 1 ? plugIns : [])
-            .Concat(ghPlugIns.Length > 1 ? ghPlugIns : [])
-            .ToImmutableHashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
-
-        return ([.. methods.Where(method => !rejected.Contains(method))], findings);
+        return detail is null ? null : new ShellFinding.OutputContract(outputKind.ToString(), DiagnosticSignature(method), detail, SourceSite.None);
     }
+
+    private static string? ValidateHostBase(Compilation compilation, ITypeSymbol type)
+        => type switch {
+            not INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: false, IsRecord: false } =>
+                $"Host {Name(type)} must be an inheritable class",
+            INamedTypeSymbol host when !IsPublicHostType(host) =>
+                $"Host {Name(host)} must be publicly accessible",
+            INamedTypeSymbol host when !host.InstanceConstructors.Any(constructor =>
+                    IsAccessibleToDerived(compilation, constructor) && constructor.Parameters.All(static parameter => parameter.IsOptional || parameter.IsParams)) =>
+                $"Host {Name(host)} must have an accessible constructor callable without arguments",
+            _ => null,
+        };
+
+    private static bool IsPublicHostType(INamedTypeSymbol type)
+        => type.DeclaredAccessibility is Accessibility.Public
+            && (type.ContainingType is null || IsPublicHostType(type.ContainingType));
+
+    private static string UniqueContextName(ImmutableArray<HostExportPlan> exports, string preferred)
+        => exports.All(export => !string.Equals(export.ClassName, preferred, StringComparison.Ordinal))
+            ? preferred
+            : UniqueContextName(exports, $"_{preferred}");
 
     private static (HostExportPlan? Export, ImmutableArray<ShellFinding> Findings) BuildHostedClass(
         Compilation compilation,
@@ -743,10 +750,13 @@ internal static class ShellReader {
             .. method.Parameters.Skip(1).Select(parameter => (parameter, MatchInput(compilation, surface, parameter))),
         ];
 
+        string bindingGateName = UniqueGeneratedName(surface, "_shellBindingGate");
+        string bindingFieldName = UniqueGeneratedName(surface, "_shellBinding");
         string boundFieldName = UniqueGeneratedName(surface, "_shellBound");
+        string bindDelegateFieldName = UniqueGeneratedName(surface, "s_shellBind");
         string membersFieldName = UniqueGeneratedName(surface, "_shellMembers");
         string bindMethodName = UniqueGeneratedName(surface, "BindShell");
-        string membersAccess = $"({boundFieldName} ? {membersFieldName} : {bindMethodName}())";
+        string membersAccess = $"this.{bindMethodName}()";
 
         ImmutableArray<CallbackSpec> leaves = [.. LeafCallbacks(method.ReturnType, method.Parameters[0].Name, membersAccess)];
         ImmutableArray<ShellFinding> leafCollisionFindings = DetectProjectionCollisions(className, leaves, SourceSite.None);
@@ -836,7 +846,10 @@ internal static class ShellReader {
             method.Name,
             bindDelegate,
             Name(method.ReturnType),
+            bindingGateName,
+            bindingFieldName,
             boundFieldName,
+            bindDelegateFieldName,
             membersFieldName,
             bindMethodName,
             new(mirrors),
@@ -845,114 +858,83 @@ internal static class ShellReader {
     }
 
     private static string UniqueGeneratedName(HostSurface surface, string preferred)
-        => !surface.ByName.Contains(preferred) ? preferred : UniqueGeneratedName(surface, "_" + preferred);
+        => !surface.ByName.Contains(preferred) ? preferred : UniqueGeneratedName(surface, $"_{preferred}");
+
+    private static IEnumerable<IAssemblySymbol> SingleAssembly(IAssemblySymbol? assembly)
+        => assembly is null ? [] : [assembly];
+
+    private static IEnumerable<IAssemblySymbol> ReferencedAssembliesOfType(ITypeSymbol? type)
+        => type switch {
+            null => [],
+            IArrayTypeSymbol array => ReferencedAssembliesOfType(array.ElementType),
+            IPointerTypeSymbol pointer => ReferencedAssembliesOfType(pointer.PointedAtType),
+            INamedTypeSymbol named => ReferencedAssembliesOfType(named.ContainingType)
+                .Concat(named.TypeArguments.SelectMany(ReferencedAssembliesOfType))
+                .Concat(SingleAssembly(named.ContainingAssembly)),
+            _ => SingleAssembly(type.ContainingAssembly),
+        };
+
+    private static IEnumerable<string> HostClosureNames(Compilation compilation, ITypeSymbol host, IAssemblySymbol? excludedAssembly)
+        => SingleAssembly(compilation.ObjectType.ContainingAssembly)
+            .Select(static assembly => assembly.Identity.Name)
+            .Concat(Bases(host)
+                .Select(static baseType => baseType.ContainingAssembly)
+                .OfType<IAssemblySymbol>()
+                .Where(assembly => excludedAssembly is null || !SymbolEqualityComparer.Default.Equals(assembly, excludedAssembly))
+                .SelectMany(static assembly => assembly.Modules
+                    .SelectMany(static module => module.ReferencedAssemblies)
+                    .Select(static reference => reference.Name)
+                    .Prepend(assembly.Identity.Name)))
+            .Concat(host.AllInterfaces
+                .SelectMany(ReferencedAssembliesOfType)
+                .Where(assembly => excludedAssembly is null || !SymbolEqualityComparer.Default.Equals(assembly, excludedAssembly))
+                .Select(static assembly => assembly.Identity.Name));
 
     private static ImmutableArray<string> CollectSharedHostAssemblies(
         Compilation compilation,
         ImmutableArray<IMethodSymbol> methods,
         IAssemblySymbol bodyAssembly) {
-        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
-        void AddAssembly(IAssemblySymbol? assembly) {
-            if (assembly is not null && !SymbolEqualityComparer.Default.Equals(assembly, bodyAssembly))
-                _ = names.Add(assembly.Identity.Name);
-        }
-
-        void AddType(ITypeSymbol? type) {
-            switch (type) {
-                case null:
-                    break;
-                case IArrayTypeSymbol array:
-                    AddType(array.ElementType);
-                    break;
-                case IPointerTypeSymbol pointer:
-                    AddType(pointer.PointedAtType);
-                    break;
-                case INamedTypeSymbol named:
-                    AddAssembly(named.ContainingAssembly);
-                    foreach (ITypeSymbol argument in named.TypeArguments)
-                        AddType(argument);
-                    break;
-                default:
-                    AddAssembly(type.ContainingAssembly);
-                    break;
-            }
-        }
-
-        AddAssembly(compilation.ObjectType.ContainingAssembly);
-        foreach (IMethodSymbol method in methods) {
-            ITypeSymbol host = method.Parameters[0].Type;
-            foreach (ITypeSymbol baseType in Bases(host)) {
-                AddType(baseType);
-                if (baseType.ContainingAssembly is { } hostAssembly && !SymbolEqualityComparer.Default.Equals(hostAssembly, bodyAssembly))
-                    foreach (AssemblyIdentity reference in hostAssembly.Modules.SelectMany(static module => module.ReferencedAssemblies))
-                        if (!string.Equals(reference.Name, bodyAssembly.Identity.Name, StringComparison.OrdinalIgnoreCase))
-                            _ = names.Add(reference.Name);
-            }
-
-            foreach (INamedTypeSymbol face in host.AllInterfaces)
-                AddType(face);
-
-            foreach (IParameterSymbol parameter in method.Parameters)
-                AddType(parameter.Type);
-
-            AddType(method.ReturnType);
-        }
-
-        return [.. names.OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
+        string bodyName = bodyAssembly.Identity.Name;
+        string? shellName = compilation.AssemblyName;
+        return [
+            .. methods.SelectMany(method => HostClosureNames(compilation, method.Parameters[0].Type, bodyAssembly)
+                    .Concat(method.Parameters.SelectMany(static parameter => ReferencedAssembliesOfType(parameter.Type)).Select(static assembly => assembly.Identity.Name))
+                    .Concat(ReferencedAssembliesOfType(method.ReturnType).Select(static assembly => assembly.Identity.Name)))
+                .Where(name => !string.Equals(name, bodyName, StringComparison.OrdinalIgnoreCase)
+                    && (shellName is null || !string.Equals(name, shellName, StringComparison.OrdinalIgnoreCase)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase),
+        ];
     }
 
-    private static ImmutableHashSet<string> CollectHostClosureAssemblies(Compilation compilation, ITypeSymbol host) {
-        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
-        if (compilation.ObjectType.ContainingAssembly is { } corlib)
-            _ = names.Add(corlib.Identity.Name);
-
-        foreach (ITypeSymbol baseType in Bases(host)) {
-            if (baseType.ContainingAssembly is { } assembly) {
-                _ = names.Add(assembly.Identity.Name);
-                foreach (AssemblyIdentity reference in assembly.Modules.SelectMany(static module => module.ReferencedAssemblies))
-                    _ = names.Add(reference.Name);
-            }
-        }
-
-        foreach (INamedTypeSymbol face in host.AllInterfaces)
-            if (face.ContainingAssembly is { } assembly)
-                _ = names.Add(assembly.Identity.Name);
-
-        return names.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
-    }
+    private static ImmutableHashSet<string> CollectHostClosureAssemblies(Compilation compilation, ITypeSymbol host)
+        => HostClosureNames(compilation, host, excludedAssembly: null)
+            .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
 
     // --- [DECLARATIONS]
 
     private static ImmutableArray<INamedTypeSymbol> ResolveCandidates(
         Compilation compilation,
         EquatableArray<SyntaxCandidate> candidates,
-        bool requiresExplicitBase,
         CancellationToken token) {
         if (candidates.IsEmpty)
             return [];
 
-        Dictionary<string, ImmutableArray<SyntaxTree>>? treesByPath = null;
-        ImmutableArray<INamedTypeSymbol>.Builder resolved = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-        HashSet<INamedTypeSymbol> seen = new(SymbolEqualityComparer.Default);
-
-        foreach (SyntaxCandidate candidate in candidates) {
-            token.ThrowIfCancellationRequested();
-            if (requiresExplicitBase && !candidate.HasBaseList)
-                continue;
-
-            INamedTypeSymbol? symbol = !candidate.IsFileLocal
-                ? compilation.Assembly.GetTypeByMetadataName(candidate.MetadataName)
-                : null;
-            symbol ??= ResolveFromSyntaxTree(compilation, candidate, ref treesByPath, token);
-
-            if (symbol is { IsImplicitlyDeclared: false, IsGenericType: false, IsStatic: false, TypeKind: TypeKind.Class or TypeKind.Struct }
-                && seen.Add(symbol))
-                resolved.Add(symbol);
-        }
+        Lazy<ImmutableDictionary<string, ImmutableArray<SyntaxTree>>> treesByPath = new(() => compilation.SyntaxTrees
+            .GroupBy(static tree => tree.FilePath, StringComparer.Ordinal)
+            .ToImmutableDictionary(static group => group.Key, static group => group.ToImmutableArray(), StringComparer.Ordinal));
 
         return [
-            .. resolved.ToImmutable()
-                .OrderBy(static type => Name(type), StringComparer.Ordinal)
+            .. candidates.Items
+                .Select(candidate => {
+                    token.ThrowIfCancellationRequested();
+                    return (!candidate.IsFileLocal ? compilation.Assembly.GetTypeByMetadataName(candidate.MetadataName) : null)
+                        ?? ResolveFromSyntaxTree(compilation, candidate, treesByPath.Value, token);
+                })
+                .OfType<INamedTypeSymbol>()
+                .Where(static symbol => symbol is { IsImplicitlyDeclared: false, IsGenericType: false, IsStatic: false, TypeKind: TypeKind.Class or TypeKind.Struct })
+                .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+                .OrderBy(Name, StringComparer.Ordinal)
                 .ThenBy(static type => CanonicalSite(type).SortPath, StringComparer.Ordinal)
                 .ThenBy(static type => CanonicalSite(type).Span.Start),
         ];
@@ -961,30 +943,23 @@ internal static class ShellReader {
     private static INamedTypeSymbol? ResolveFromSyntaxTree(
         Compilation compilation,
         SyntaxCandidate candidate,
-        ref Dictionary<string, ImmutableArray<SyntaxTree>>? treesByPath,
-        CancellationToken token) {
-        treesByPath ??= compilation.SyntaxTrees
-            .GroupBy(static tree => tree.FilePath, StringComparer.Ordinal)
-            .ToDictionary(static group => group.Key, static group => group.ToImmutableArray(), StringComparer.Ordinal);
-
-        if (!treesByPath.TryGetValue(candidate.TreePath, out ImmutableArray<SyntaxTree> trees))
-            return null;
-
-        foreach (SyntaxTree tree in trees) {
-            SyntaxNode root = tree.GetRoot(token);
-            if (candidate.IdentifierStart < 0 || candidate.IdentifierStart >= root.FullSpan.End)
-                continue;
-
-            SyntaxToken identifier = root.FindToken(candidate.IdentifierStart);
-            if (identifier.Parent is TypeDeclarationSyntax declaration
-                && declaration.Identifier.SpanStart == candidate.IdentifierStart
-                && string.Equals(declaration.Identifier.ValueText, candidate.SimpleName, StringComparison.Ordinal)
-                && compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration, token) is INamedTypeSymbol named)
-                return named;
-        }
-
-        return null;
-    }
+        ImmutableDictionary<string, ImmutableArray<SyntaxTree>> treesByPath,
+        CancellationToken token)
+        => treesByPath.TryGetValue(candidate.TreePath, out ImmutableArray<SyntaxTree> trees)
+            ? trees.Select(tree => {
+                SyntaxNode root = tree.GetRoot(token);
+                return candidate.IdentifierStart >= 0
+                    && candidate.IdentifierStart < root.FullSpan.End
+                    && root.FindToken(candidate.IdentifierStart).Parent is TypeDeclarationSyntax declaration
+                    && declaration.Identifier.SpanStart == candidate.IdentifierStart
+                    && string.Equals(declaration.Identifier.ValueText, candidate.SimpleName, StringComparison.Ordinal)
+                    && compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration, token) is INamedTypeSymbol named
+                    ? named
+                    : null;
+            })
+                .OfType<INamedTypeSymbol>()
+                .FirstOrDefault()
+            : null;
 
     private static SourceSite CanonicalSite(ISymbol symbol)
         => symbol.Locations
@@ -1020,7 +995,7 @@ internal static class ShellReader {
                 .Where(held => !matched.Any(other => !SymbolEqualityComparer.Default.Equals(other, held)
                     && Implies(compilation, type, other.TypeParameters[0], held.TypeParameters[0])
                     && !Implies(compilation, type, held.TypeParameters[0], other.TypeParameters[0])))
-                .OrderBy(static method => DiagnosticSignature(method), StringComparer.Ordinal),
+                .OrderBy(DiagnosticSignature, StringComparer.Ordinal),
         ];
     }
 
@@ -1036,8 +1011,7 @@ internal static class ShellReader {
                 || (narrow.HasReferenceTypeConstraint && narrow.ReferenceTypeConstraintNullableAnnotation is not NullableAnnotation.Annotated))
             && (!wide.HasReferenceTypeConstraint
                 || narrow.HasReferenceTypeConstraint
-                || narrow.ConstraintTypes.Any(static constraint => constraint is
-                    { TypeKind: TypeKind.Class, SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum) }))
+                || narrow.ConstraintTypes.Any(static constraint => constraint is { TypeKind: TypeKind.Class, SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum) }))
             && wide.ConstraintTypes.All(wanted =>
                 wanted.SpecialType is SpecialType.System_Object
                 || (wanted.SpecialType is SpecialType.System_ValueType && (narrow.HasValueTypeConstraint || narrow.HasUnmanagedTypeConstraint))
@@ -1071,6 +1045,12 @@ internal static class ShellReader {
         };
 
     // --- [CONTRACTS]
+
+    private sealed record RegistrationFamily(
+        ITypeSymbol Element,
+        string PropertyName,
+        ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method, SourceSite Site)> Calls,
+        ImmutableArray<ShellFinding> Ambiguities);
 
     private sealed record HostSurface(ILookup<string, ISymbol> ByName, ImmutableArray<ISymbol> RequiredAbstracts);
 
@@ -1109,9 +1089,9 @@ internal static class ShellReader {
         ImmutableArray<ISymbol> visible = [
             .. Bases(host)
                 .SelectMany(static type => type.GetMembers())
-                .Where(member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol { IsIndexer: false }
+                .Where(member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol or IEventSymbol
                     && IsAccessibleToDerived(compilation, member))
-                .GroupBy(static member => Root(member), SymbolEqualityComparer.Default)
+                .GroupBy(Root, SymbolEqualityComparer.Default)
                 .Select(static slot => slot.First()),
         ];
 
@@ -1119,10 +1099,14 @@ internal static class ShellReader {
         ImmutableArray<ISymbol> abstracts = [
             .. unshadowed
                 .Where(static member => !member.IsStatic && member.IsAbstract)
-                .OrderBy(static member => DiagnosticSignature(member), StringComparer.Ordinal),
+                .OrderBy(DiagnosticSignature, StringComparer.Ordinal),
         ];
 
-        return new(unshadowed.ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase), abstracts);
+        ILookup<string, ISymbol> addressable = unshadowed
+            .Where(static member => member is IMethodSymbol or IPropertySymbol { IsIndexer: false })
+            .ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase);
+
+        return new(addressable, abstracts);
     }
 
     private static bool IsAccessibleToDerived(Compilation compilation, ISymbol member)
@@ -1134,26 +1118,37 @@ internal static class ShellReader {
             _ => false,
         };
 
-    private static ImmutableArray<ISymbol> DeduplicateShadowed(ImmutableArray<ISymbol> members) {
-        HashSet<string> seen = new(StringComparer.Ordinal);
-        ImmutableArray<ISymbol>.Builder kept = ImmutableArray.CreateBuilder<ISymbol>();
-        foreach (ISymbol member in members)
-            if (seen.Add(ShadowKey(member)))
-                kept.Add(member);
-        return kept.ToImmutable();
-    }
+    private static ImmutableArray<ISymbol> DeduplicateShadowed(ImmutableArray<ISymbol> members)
+        => [.. members.GroupBy(ShadowKey, StringComparer.Ordinal).Select(static group => group.First())];
 
     private static string ShadowKey(ISymbol member)
         => member switch {
-            IMethodSymbol method => $"M:{method.Name}`{method.Arity.ToString(CultureInfo.InvariantCulture)}({string.Join(",", method.Parameters.Select(static parameter => $"{parameter.RefKind}:{Name(parameter.Type)}"))})",
+            IMethodSymbol method =>
+                $"M:{method.Name}`{method.Arity.ToString(CultureInfo.InvariantCulture)}({FormatParameterShadow(method.Parameters)})",
+            IPropertySymbol { IsIndexer: true } indexer => $"I:({FormatParameterShadow(indexer.Parameters)})",
             IPropertySymbol property => $"P:{property.Name}",
+            IEventSymbol evt => $"E:{evt.Name}",
             _ => member.Name,
+        };
+
+    private static string FormatParameterShadow(ImmutableArray<IParameterSymbol> parameters)
+        => string.Join(",", parameters.Select(static parameter => $"{RefKindTag(parameter.RefKind)}:{Name(parameter.Type)}"));
+
+    private static string RefKindTag(RefKind kind)
+        => kind switch {
+            RefKind.None => "val",
+            RefKind.Ref => "ref",
+            RefKind.Out => "out",
+            RefKind.In => "in",
+            RefKind.RefReadOnlyParameter => "refro",
+            _ => "other",
         };
 
     private static ISymbol Root(ISymbol member)
         => member switch {
             IMethodSymbol { OverriddenMethod: { } method } => Root(method),
             IPropertySymbol { OverriddenProperty: { } property } => Root(property),
+            IEventSymbol { OverriddenEvent: { } evt } => Root(evt),
             _ => member,
         };
 
@@ -1189,7 +1184,7 @@ internal static class ShellReader {
                     .Where(static symbol => symbol is IMethodSymbol { MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public, IsImplicitlyDeclared: false }
                         or IPropertySymbol { IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public })
                     .OrderBy(static symbol => symbol.Name, StringComparer.Ordinal)
-                    .ThenBy(static symbol => DiagnosticSignature(symbol), StringComparer.Ordinal),
+                    .ThenBy(DiagnosticSignature, StringComparer.Ordinal),
             ]
             : [];
 
@@ -1258,12 +1253,13 @@ internal static class ShellReader {
         => [
             .. callbacks.Where(static callback => callback.Projected)
                 .GroupBy(static callback => callback.Member, StringComparer.Ordinal)
-                .Where(static group => group.Skip(1).Any())
-                .OrderBy(static group => group.Key, StringComparer.Ordinal)
-                .Select(group => (ShellFinding)new ShellFinding.CollidingProjection(
+                .Select(static group => (group.Key, Items: group.ToImmutableArray()))
+                .Where(static pair => pair.Items.Length > 1)
+                .OrderBy(static pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => (ShellFinding)new ShellFinding.CollidingProjection(
                     subject,
-                    group.Key,
-                    string.Join("; ", group.Select(static item => item.SourceSignature).OrderBy(static text => text, StringComparer.Ordinal)),
+                    pair.Key,
+                    string.Join("; ", pair.Items.Select(static item => item.SourceSignature).OrderBy(static text => text, StringComparer.Ordinal)),
                     site)),
         ];
 
@@ -1296,13 +1292,14 @@ internal static class ShellReader {
 
     private static ImmutableArray<ShellFinding> DetectSlotCollisions(string subject, ImmutableArray<OverrideResolution.Matched> matched, SourceSite site)
         => [
-            .. matched.GroupBy<OverrideResolution.Matched, ISymbol>(static item => item.Slot, SymbolEqualityComparer.Default)
-                .Where(static group => group.Skip(1).Any())
-                .OrderBy(static group => DiagnosticSignature(group.Key), StringComparer.Ordinal)
-                .Select(group => (ShellFinding)new ShellFinding.CollidingProjection(
+            .. matched.GroupBy(static item => item.Slot, SymbolEqualityComparer.Default)
+                .Select(static group => (group.Key, Items: group.ToImmutableArray()))
+                .Where(static pair => pair.Items.Length > 1)
+                .OrderBy(static pair => DiagnosticSignature(pair.Key), StringComparer.Ordinal)
+                .Select(pair => (ShellFinding)new ShellFinding.CollidingProjection(
                     subject,
-                    DiagnosticSignature(group.Key),
-                    string.Join(", ", group.Select(static item => item.CallbackMember).OrderBy(static name => name, StringComparer.Ordinal)),
+                    DiagnosticSignature(pair.Key),
+                    string.Join(", ", pair.Items.Select(static item => item.CallbackMember).OrderBy(static name => name, StringComparer.Ordinal)),
                     site)),
         ];
 
@@ -1314,7 +1311,7 @@ internal static class ShellReader {
         SourceSite site) {
         ImmutableHashSet<ISymbol> implemented = matched
             .Select(static item => item.Slot)
-            .ToImmutableHashSet<ISymbol>(SymbolEqualityComparer.Default);
+            .ToImmutableHashSet(SymbolEqualityComparer.Default);
         return [
             .. surface.RequiredAbstracts
                 .Where(required => !implemented.Contains(Root(required)))
@@ -1347,7 +1344,8 @@ internal static class ShellReader {
         IMethodSymbol? invoke)
         => (member, invoke) switch {
             (IMethodSymbol { Arity: 0 }, null) when parameter.Type.SpecialType is SpecialType.System_Delegate => (member, true, false),
-            (IPropertySymbol { GetMethod: not null } property, null) => (member, Accepts(compilation, property.Type, parameter.Type), SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type)),
+            (IPropertySymbol { GetMethod: not null } property, null) =>
+                (member, Accepts(compilation, property.Type, parameter.Type), SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type)),
             (IPropertySymbol { GetMethod: not null } property, { Parameters.IsEmpty: true, ReturnsVoid: false }) =>
                 (member, Accepts(compilation, property.Type, invoke.ReturnType), SymbolEqualityComparer.Default.Equals(property.Type, invoke.ReturnType)),
             (IMethodSymbol { Arity: 0 } method, { }) when method.Parameters.Length == invoke.Parameters.Length
@@ -1380,7 +1378,7 @@ internal static class ShellReader {
         bool hasEtoApplication) {
         ImmutableArray<(ISymbol Slot, HostOverridePlan Plan, bool ExactSignature, int NegSkipped, int ExactParamTypes, string Diagnostic)> candidates = [
             .. Candidates(surface.ByName, callback.Member)
-                .Where(static member => IsOverridableInstanceMember(member))
+                .Where(IsOverridableInstanceMember)
                 .Select(member => EvaluateOverride(compilation, member, callback, isSkinHost, hasEtoApplication))
                 .Where(static item => item.Plan is not null)
                 .Select(static item => (item.Slot!, item.Plan!, item.ExactSignature, item.NegSkipped, item.ExactParamTypes, item.Diagnostic!)),
@@ -1407,9 +1405,16 @@ internal static class ShellReader {
 
     private static bool IsOverridableInstanceMember(ISymbol member)
         => member switch {
-            IMethodSymbol { IsStatic: false, IsSealed: false, Arity: 0 } method => method.IsVirtual || method.IsAbstract || method.IsOverride,
-            IPropertySymbol { IsStatic: false, IsSealed: false, GetMethod: { IsStatic: false, IsSealed: false } getter, SetMethod: not { IsAbstract: true } }
-                => getter.IsVirtual || getter.IsAbstract || getter.IsOverride,
+            IMethodSymbol { IsStatic: false, IsSealed: false, Arity: 0, ReturnsByRef: false, ReturnsByRefReadonly: false } method
+                => method.IsVirtual || method.IsAbstract || method.IsOverride,
+            IPropertySymbol {
+                IsStatic: false,
+                IsSealed: false,
+                ReturnsByRef: false,
+                ReturnsByRefReadonly: false,
+                GetMethod: { IsStatic: false, IsSealed: false } getter,
+                SetMethod: not { IsAbstract: true },
+            } => getter.IsVirtual || getter.IsAbstract || getter.IsOverride,
             _ => false,
         };
 
@@ -1425,10 +1430,10 @@ internal static class ShellReader {
         bool hasOut = parameters.Any(static parameter => parameter.RefKind is RefKind.Out);
 
         string inherited = "base." + Identifier(member.Name) + (member is IMethodSymbol
-            ? $"({string.Join(", ", parameters.Select(static parameter => FormatBaseArgument(parameter)))})"
+            ? $"({string.Join(", ", parameters.Select(FormatBaseArgument))})"
             : "");
 
-        (bool argumentsValid, ImmutableArray<string> arguments, ImmutableHashSet<int> directlyBoundOutputs, int exactParamTypes)
+        (bool argumentsValid, ImmutableArray<string> arguments, ImmutableArray<int> directlyBoundOutputs, int exactParamTypes)
             = MatchCallbackArguments(compilation, member, parameters, target, targetIsVoid, hasOut, inherited, callback.Inputs);
         if (!argumentsValid)
             return default;
@@ -1463,7 +1468,7 @@ internal static class ShellReader {
             _ => "",
         } + Identifier(parameter.Name);
 
-    private static (bool Valid, ImmutableArray<string> Arguments, ImmutableHashSet<int> DirectlyBoundOutputs, int ExactParamTypes) MatchCallbackArguments(
+    private static (bool Valid, ImmutableArray<string> Arguments, ImmutableArray<int> DirectlyBoundOutputs, int ExactParamTypes) MatchCallbackArguments(
         Compilation compilation,
         ISymbol member,
         ImmutableArray<IParameterSymbol> parameters,
@@ -1471,51 +1476,47 @@ internal static class ShellReader {
         bool targetIsVoid,
         bool hasOut,
         string inherited,
-        ImmutableArray<IParameterSymbol> inputs) {
-        if (inputs.IsEmpty)
-            return (true, [], ImmutableHashSet<int>.Empty, 0);
+        ImmutableArray<IParameterSymbol> inputs,
+        int index = 0,
+        int first = 0) {
+        if (index == inputs.Length)
+            return (true, [], [], 0);
 
-        ImmutableArray<string>.Builder args = ImmutableArray.CreateBuilder<string>(inputs.Length);
-        ImmutableHashSet<int>.Builder directOutputs = ImmutableHashSet.CreateBuilder<int>();
-        int first = 0;
-        int exactCount = 0;
+        IParameterSymbol input = inputs[index];
+        IParameterSymbol? matched = parameters.Skip(first).FirstOrDefault(candidate => input.RefKind switch {
+            RefKind.Ref => candidate.RefKind is RefKind.Ref && SymbolEqualityComparer.Default.Equals(candidate.Type, input.Type),
+            RefKind.Out => candidate.RefKind is RefKind.Out && SymbolEqualityComparer.Default.Equals(candidate.Type, input.Type),
+            RefKind.In or RefKind.RefReadOnlyParameter => candidate.RefKind is not RefKind.Out && Accepts(compilation, candidate.Type, input.Type),
+            _ => candidate.RefKind is not RefKind.Out && Accepts(compilation, candidate.Type, input.Type),
+        });
 
-        foreach (IParameterSymbol input in inputs) {
-            IParameterSymbol? matched = parameters.Skip(first).FirstOrDefault(candidate => input.RefKind switch {
-                RefKind.Ref => candidate.RefKind is RefKind.Ref && SymbolEqualityComparer.Default.Equals(candidate.Type, input.Type),
-                RefKind.Out => candidate.RefKind is RefKind.Out && SymbolEqualityComparer.Default.Equals(candidate.Type, input.Type),
-                RefKind.In or RefKind.RefReadOnlyParameter => candidate.RefKind is not RefKind.Out && Accepts(compilation, candidate.Type, input.Type),
-                _ => candidate.RefKind is not RefKind.Out && Accepts(compilation, candidate.Type, input.Type),
-            });
+        if (matched is not null) {
+            (bool restValid, ImmutableArray<string> restArgs, ImmutableArray<int> restOutputs, int restExact)
+                = MatchCallbackArguments(compilation, member, parameters, target, targetIsVoid, hasOut, inherited, inputs, index + 1, matched.Ordinal + 1);
+            if (!restValid)
+                return (false, [], [], 0);
 
-            if (matched is not null) {
-                first = matched.Ordinal + 1;
-                if (SymbolEqualityComparer.Default.Equals(matched.Type, input.Type))
-                    exactCount++;
-
-                if (input.RefKind is RefKind.Ref or RefKind.Out)
-                    _ = directOutputs.Add(matched.Ordinal);
-
-                string prefix = input.RefKind switch {
-                    RefKind.Ref => "ref ",
-                    RefKind.Out => "out ",
-                    RefKind.In or RefKind.RefReadOnlyParameter when matched.RefKind is RefKind.In or RefKind.Ref or RefKind.RefReadOnlyParameter
-                        && SymbolEqualityComparer.Default.Equals(matched.Type, input.Type) => "in ",
-                    _ => "",
-                };
-                args.Add(prefix + Identifier(matched.Name));
-                continue;
-            }
-
-            if (input.RefKind is RefKind.None && !member.IsAbstract && !targetIsVoid && !hasOut && Accepts(compilation, target, input.Type)) {
-                args.Add(inherited);
-                continue;
-            }
-
-            return (false, [], ImmutableHashSet<int>.Empty, 0);
+            string prefix = input.RefKind switch {
+                RefKind.Ref => "ref ",
+                RefKind.Out => "out ",
+                RefKind.In or RefKind.RefReadOnlyParameter when matched.RefKind is RefKind.In or RefKind.Ref or RefKind.RefReadOnlyParameter
+                    && SymbolEqualityComparer.Default.Equals(matched.Type, input.Type) => "in ",
+                _ => "",
+            };
+            int exactDelta = SymbolEqualityComparer.Default.Equals(matched.Type, input.Type) ? 1 : 0;
+            ImmutableArray<int> outputs = input.RefKind is RefKind.Ref or RefKind.Out ? [matched.Ordinal, .. restOutputs] : restOutputs;
+            return (true, [prefix + Identifier(matched.Name), .. restArgs], outputs, restExact + exactDelta);
         }
 
-        return (true, args.MoveToImmutable(), directOutputs.ToImmutable(), exactCount);
+        if (input.RefKind is RefKind.None && !member.IsAbstract && !targetIsVoid && !hasOut && Accepts(compilation, target, input.Type)) {
+            (bool restValid, ImmutableArray<string> restArgs, ImmutableArray<int> restOutputs, int restExact)
+                = MatchCallbackArguments(compilation, member, parameters, target, targetIsVoid, hasOut, inherited, inputs, index + 1, first);
+            return restValid
+                ? (true, [inherited, .. restArgs], restOutputs, restExact)
+                : (false, [], [], 0);
+        }
+
+        return (false, [], [], 0);
     }
 
     private static string? BuildOverrideBody(
@@ -1545,23 +1546,22 @@ internal static class ShellReader {
         }
 
         if (targetIsVoid && unboundOutputs.Any(static output => output.RefKind is RefKind.Out)) {
-            if (unboundOutputs.Length is 1 && result.SpecialType is not SpecialType.System_Void && Accepts(compilation, result, unboundOutputs[0].Type))
-                return $"{{ {Identifier(unboundOutputs[0].Name)} = {call}; }}";
-
-            if (tuple.Length == unboundOutputs.Length
-                && tuple.Zip(unboundOutputs, (field, output) => Accepts(compilation, field.Type, output.Type)).All(static fits => fits))
-                return $"{{ ({string.Join(", ", unboundOutputs.Select(static output => Identifier(output.Name)))}) = {call}; }}";
-
-            return null;
+            return unboundOutputs switch {
+                [var single] when result.SpecialType is not SpecialType.System_Void && Accepts(compilation, result, single.Type) =>
+                    $"{{ {Identifier(single.Name)} = {call}; }}",
+                _ when tuple.Length == unboundOutputs.Length
+                    && tuple.Zip(unboundOutputs, (field, output) => Accepts(compilation, field.Type, output.Type)).All(static fits => fits) =>
+                    $"{{ ({string.Join(", ", unboundOutputs.Select(static output => Identifier(output.Name)))}) = {call}; }}",
+                _ => null,
+            };
         }
 
         if (targetIsVoid) {
-            if (result.SpecialType is not SpecialType.System_Void)
-                return null;
-
-            return isSkinHost && hasEtoApplication && string.Equals(member.Name, "ShowSplash", StringComparison.Ordinal)
-                ? $"{{ if ({EtoApplicationMetadataName}.Instance is not null) {call}; }}"
-                : $"=> {call};";
+            return result.SpecialType is not SpecialType.System_Void
+                ? null
+                : isSkinHost && hasEtoApplication && string.Equals(member.Name, "ShowSplash", StringComparison.Ordinal)
+                    ? $"{{ if ({EtoApplicationMetadataName}.Instance is not null) {call}; }}"
+                    : $"=> {call};";
         }
 
         if (unboundOutputs.Any(static output => output.RefKind is RefKind.Out) || result.SpecialType is SpecialType.System_Void)
@@ -1589,7 +1589,7 @@ internal static class ShellReader {
     private static string UniqueLocalName(ImmutableArray<IParameterSymbol> parameters, string preferred)
         => parameters.All(parameter => !string.Equals(parameter.Name, preferred, StringComparison.Ordinal))
             ? preferred
-            : UniqueLocalName(parameters, "_" + preferred);
+            : UniqueLocalName(parameters, $"_{preferred}");
 
     private static string OverrideAccessibility(Compilation compilation, ISymbol member)
         => member.DeclaredAccessibility switch {

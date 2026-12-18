@@ -255,6 +255,7 @@ public struct Drawer<Content: View>: View {
     @State private var viewport: CGFloat = 0
     @State private var interaction = Interaction.idle
     @State private var scrollHandoff = DrawerScrollHandoff()
+    @FocusState private var isGripFocused: Bool
 
     @Binding private var selection: DrawerExtent
     private let edge: Edge
@@ -350,35 +351,82 @@ public struct Drawer<Content: View>: View {
         let gripThickness = theme.panels.drawerGripThickness
         return Color.clear.overlay {
             Capsule().fill(theme.colors.secondary).frame(maxWidth: vertical ? gripLength : gripThickness, maxHeight: vertical ? gripThickness : gripLength).allowsHitTesting(false)
-        }.contentShape(.interaction, .rect).pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(
-            Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive
-        ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
-            let dismiss = (controls.canDismiss ? overlayContext : nil).map { context in
-                Button {
-                    context.dismiss(reason: .gesture)
-                } label: {
-                    Text("Dismiss", bundle: .module)
+        }.contentShape(.interaction, .rect).pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).focusable(controls.isInteractive).focused($isGripFocused)
+            .focusEffectDisabled().focusVisibleRing(isFocused: isGripFocused, tier: .pill).onKeyPress(
+                keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
+            ) { press in handleGripKey(press, controls: controls) }.onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(
+                Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive
+            ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
+                let dismiss = (controls.canDismiss ? overlayContext : nil).map { context in
+                    Button {
+                        context.dismiss(reason: .gesture)
+                    } label: {
+                        Text("Dismiss", bundle: .module)
+                    }
+                }
+                let stops = controls.stops
+                switch (controls.canResize, controls.canDismiss) {
+                case (true, _):
+                    gripLabel.accessibilityValue(Text(Double(stops.limit > 0 ? stops.selected.extent / stops.limit : 0), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction
+                    { change in
+                        let constraint: (CGFloat) -> Bool =
+                            switch change {
+                            case .increment: { $0 > stops.selected.extent }
+                            case .decrement: { $0 < stops.selected.extent }
+                            @unknown default: { _ in false }
+                            }
+                        switch stops.nearest(to: stops.selected.extent, where: constraint) {
+                        case let target?: selection = target
+                        case nil: break
+                        }
+                    }.accessibilityActions { dismiss }
+                case (false, true): dismiss
+                case (false, false): EmptyView()
                 }
             }
-            let stops = controls.stops
-            switch (controls.canResize, controls.canDismiss) {
-            case (true, _):
-                gripLabel.accessibilityValue(Text(Double(stops.limit > 0 ? stops.selected.extent / stops.limit : 0), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction {
-                    change in
-                    let constraint: (CGFloat) -> Bool =
-                        switch change {
-                        case .increment: { $0 > stops.selected.extent }
-                        case .decrement: { $0 < stops.selected.extent }
-                        @unknown default: { _ in false }
-                        }
-                    switch stops.nearest(to: stops.selected.extent, where: constraint) {
-                    case let target?: selection = target
-                    case nil: break
-                    }
-                }.accessibilityActions { dismiss }
-            case (false, true): dismiss
-            case (false, false): EmptyView()
+    }
+
+    private func handleGripKey(_ press: KeyPress, controls: Controls) -> KeyPress.Result {
+        switch (controls.isInteractive && press.modifiers.isDisjoint(with: [.command, .control, .option]), press.key) {
+        case (true, .escape) where controls.canDismiss:
+            overlayContext?.dismiss(reason: .gesture)
+            return .handled
+        case (true, .home) where controls.canResize:
+            switch controls.stops.resolvedStops.min(by: { lhs, rhs in lhs.extent < rhs.extent })?.detent {
+            case let target?:
+                selection = target
+                return .handled
+            case nil: return .ignored
             }
+        case (true, .end) where controls.canResize:
+            switch controls.stops.resolvedStops.max(by: { lhs, rhs in lhs.extent < rhs.extent })?.detent {
+            case let target?:
+                selection = target
+                return .handled
+            case nil: return .ignored
+            }
+        case (true, let key) where controls.canResize:
+            let stepDirection: Int? =
+                switch (edge, direction, key) {
+                case (.bottom, _, .upArrow), (.top, _, .downArrow): 1
+                case (.bottom, _, .downArrow), (.top, _, .upArrow): -1
+                case (.leading, .leftToRight, .rightArrow), (.leading, .rightToLeft, .leftArrow), (.trailing, .leftToRight, .leftArrow), (.trailing, .rightToLeft, .rightArrow): 1
+                case (.leading, .leftToRight, .leftArrow), (.leading, .rightToLeft, .rightArrow), (.trailing, .leftToRight, .rightArrow), (.trailing, .rightToLeft, .leftArrow): -1
+                default: nil
+                }
+            switch stepDirection {
+            case let delta?:
+                let stops = controls.stops
+                let constraint: (CGFloat) -> Bool = delta > 0 ? { $0 > stops.selected.extent } : { $0 < stops.selected.extent }
+                switch stops.nearest(to: stops.selected.extent, where: constraint) {
+                case let target?:
+                    selection = target
+                    return .handled
+                case nil: return .ignored
+                }
+            case nil: return .ignored
+            }
+        default: return .ignored
         }
     }
 

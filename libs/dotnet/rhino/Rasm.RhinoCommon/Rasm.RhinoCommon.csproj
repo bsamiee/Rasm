@@ -64,6 +64,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
     </ItemGroup>

@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Helpers;
 using Metal;
 using MetalPerformanceShaders;
 using ObjCRuntime;
@@ -126,7 +127,7 @@ internal sealed class PoolClaim(TexturePool textures) {
         return unit;
     }
 
-    internal Unit Lent(IEnumerable<IMTLTexture?> textures) => ignore(_lent = _lent.TryAddRange(textures.OfType<IMTLTexture>().Select(static texture => texture.Handle)));
+    internal Unit Lent(Seq<IMTLTexture> textures) => ignore(_lent = _lent.TryAddRange(textures.Map(static texture => texture.Handle)));
 
     internal Option<IMTLTexture> Found(TextureKey key)
         => _made.TryGetValue(key, out CachedTexture? made)
@@ -299,8 +300,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     private void Discarded(IMTLResource resource, IMTLResource storage) {
         _lent = _lent.Remove(resource.Handle);
         resource.Dispose();
-        if (!ReferenceEquals(resource, storage))
-            storage.Dispose();
+        storage.Dispose();
     }
 
     public void Dispose() {
@@ -345,25 +345,22 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
 
     /// <summary>Copies encoded texels into a shared 2D color texture.</summary>
     /// <remarks>The span starts at the lowest address. A negative stride puts the first image row at the end of the span's strided rows.</remarks>
-    public Fin<TextureLease> Leased(TextureShape shape, ReadOnlySpan<byte> bytes, int bytesPerRow) {
-        if (Bounded(shape.Extent) is Fin<PixelExtent>.Fail(var error))
-            return error;
-
-        int texelBytes = TexelBytes(shape.Format);
-        int rowBytes = shape.Extent.Width * texelBytes;
-        int height = shape.Extent.Height;
-        int stride = height is 1 ? rowBytes : bytesPerRow;
-        long sourceStride = long.Abs(stride);
-        long sourceBytes = (height - 1L) * sourceStride + rowBytes;
-        return (texelBytes, sourceBytes) switch {
-            (0, _) => Fault.Of(ImagingReason.Unsupported, shape.Format),
-            _ when sourceStride < rowBytes || sourceBytes > bytes.Length => Fault.Of(ImagingReason.Range, (bytes.Length, bytesPerRow, shape.Extent, shape.Format)),
-            _ => LeasedLinear(shape, rowBytes) switch {
-                Fin<TextureLease>.Succ(var lease) => Fill(lease, bytes, stride, rowBytes, height),
-                var failure => failure,
-            },
-        };
+    public unsafe Fin<TextureLease> Leased(TextureShape shape, ReadOnlySpan<byte> bytes, int bytesPerRow) {
+        fixed (byte* start = bytes)
+            return Leased(shape, (nint)start, bytes.Length, bytesPerRow);
     }
+
+    private Fin<TextureLease> Leased(TextureShape shape, nint start, int length, int bytesPerRow)
+        => from extent in Bounded(shape.Extent)
+           let texel = TexelBytes(shape.Format)
+           from known in Fault.Unless(texel > 0, ImagingReason.Unsupported, shape.Format)
+           let width = extent.Width * texel
+           let stride = extent.Height is 1 ? width : bytesPerRow
+           from fits in Fault.Unless(long.Abs(stride) >= width && (extent.Height - 1L) * long.Abs(stride) + width <= length, ImagingReason.Range,
+               (length, bytesPerRow, shape.Extent, shape.Format))
+           from lease in LeasedLinear(shape, width)
+           from filled in Filled(lease, start + (stride < 0 ? (nint)((extent.Height - 1L) * -stride) : 0), stride, width, extent.Height)
+           select filled;
 
     public Fin<TextureLease> Mapped(TextureShape shape)
         => TexelBytes(shape.Format) switch {
@@ -379,24 +376,24 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             .Bind(_ => Leased(shape, MTLStorageMode.Shared, stride));
     }
 
-    private static unsafe Fin<TextureLease> Fill(TextureLease lease, ReadOnlySpan<byte> bytes, int stride, int rowBytes, int height) {
-        IMTLTexture texture = lease.Texture;
-        if (texture.Buffer is not { Contents: not 0 and var address }) {
-            lease.Dispose();
-            return Fault.Of(MetalReason.Refused, lease.Shape);
-        }
+    private static Fin<TextureLease> Filled(TextureLease lease, nint first, int stride, int width, int height)
+        => lease.Texture switch {
+            { Buffer.Contents: not 0 and var address } texture => Copied(lease, new RowCopy(first, stride, address + (nint)texture.BufferOffset, (int)texture.BufferBytesPerRow, width), height),
+            _ => Refused(lease),
+        };
 
-        int pitch = (int)texture.BufferBytesPerRow;
-        Span<byte> contents = new((byte*)address + texture.BufferOffset, pitch * height);
-        if (stride == pitch) {
-            bytes[..((height - 1) * pitch + rowBytes)].CopyTo(contents);
-        } else {
-            int origin = stride < 0 ? -(height - 1) * stride : 0;
-            for (int row = 0; row < height; row++)
-                bytes.Slice(origin + row * stride, rowBytes).CopyTo(contents.Slice(row * pitch, rowBytes));
-        }
-
+    private static Fin<TextureLease> Copied(TextureLease lease, RowCopy rows, int height) {
+        ParallelHelper.For(0, height, in rows);
         return lease;
+    }
+
+    private static Fin<TextureLease> Refused(TextureLease lease) {
+        lease.Dispose();
+        return Fault.Of(MetalReason.Refused, lease.Shape);
+    }
+
+    private readonly unsafe struct RowCopy(nint source, int stride, nint target, int pitch, int width) : IAction {
+        public void Invoke(int i) => new ReadOnlySpan<byte>((byte*)source + (nint)i * stride, width).CopyTo(new Span<byte>((byte*)target + (nint)i * pitch, width));
     }
 
     private static int TexelBytes(MTLPixelFormat format) => format switch {

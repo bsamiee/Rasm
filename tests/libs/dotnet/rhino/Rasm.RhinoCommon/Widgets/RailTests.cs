@@ -13,12 +13,12 @@ public sealed class RailTests {
     private static readonly double s_close = ModelGrid.Model.Absolute;
 
     [Fact]
-    public void EqualCirclesShareOneRailAcrossRedraws()
+    public void EqualCirclesKeepTheirGeometryIdentityAcrossRedraws()
         => ModelGrid.Frame.Select(ModelGrid.Size).Sample(static (frame, radius) => {
             Rail first = Rail.Around(new Circle(frame, radius));
 
-            Assert.Same(first, Rail.Around(new Circle(frame, radius)));
-            Assert.NotSame(first, Rail.Around(new Circle(frame, 2d * radius)));
+            Assert.Equal(first.Shape, Rail.Around(new Circle(frame, radius)).Shape);
+            Assert.NotEqual(first.Shape, Rail.Around(new Circle(frame, 2d * radius)).Shape);
         });
 
     [Fact]
@@ -28,8 +28,7 @@ public sealed class RailTests {
                 .Map((at, index) => (At: descending ? -at : at, Point: frame.PointAt(size * index, size * index * index))).Strict();
             Rail rail = Assert.Single(Rail.Through(stations).ToSeq());
 
-            Assert.Same(rail, Assert.Single(Rail.Through(stations).ToSeq()));
-            Assert.All(stations, station => RhinoHost.PointsClose(station.Point, rail.At(ScalarScope.Still, station.At).ThrowIfFail().Origin, s_close));
+            Assert.All(stations, station => RhinoHost.PointsClose(station.Point, rail.At(station.At).ThrowIfFail().Origin, s_close));
             Assert.All(stations, station => Assert.Equal(station.At,
                 rail.Moved(ScalarScope.Still, stations[0].At, stations[0].Point, station.Point, snapped: true).ThrowIfFail(), s_close));
         });
@@ -42,25 +41,27 @@ public sealed class RailTests {
         });
 
     [Fact]
-    public void APathRailEvaluatesOneSharedCurvePerPointSet()
+    public void APathRailReleasesItsTemporaryCurveAndCanBeEvaluatedAgain()
         => ModelGrid.Point.Select(ModelGrid.Offset, ModelGrid.Offset).Sample(static (start, first, second) => {
             Primitive.Path path = new(start, start + first, start + first + second);
-            Curve shaped = new Rail(path, 0d, 1d).Shaped(ScalarScope.Still).ThrowIfFail();
+            Rail rail = new(path, 0d, 1d);
+            Curve shaped = rail.OnCurve(ScalarScope.Still, static curve => Fin.Succ(curve)).ThrowIfFail();
 
-            Assert.Same(shaped, new Rail(path, 0d, 1d).Shaped(ScalarScope.Still).ThrowIfFail());
-            Assert.Same(shaped, new Rail(new Primitive.Path(start, start + first, start + first + second), -1d, 2d).Shaped(ScalarScope.Still).ThrowIfFail());
-            GC.KeepAlive(shaped);
+            Assert.True(shaped.Disposed);
+            RhinoHost.PointsClose(start, rail.At(0d).ThrowIfFail().Origin, s_close);
+            RhinoHost.PointsClose(start + first + second, rail.At(1d).ThrowIfFail().Origin, s_close);
         });
 
     [Fact]
-    public void ADrawnGripKeepsOneGeometryAcrossRedraws() {
+    public void RetiringOneDrawnGripKeepsTheSourceAndTheNextGripUsable() {
         using LineCurve shape = new(Point3d.Origin, new Point3d(4d, 0d, 0d));
         Handle handle = new(new WidgetPart(new Primitive.Path(ScalarPoint.Origin)));
         GeometryBase Drawn() => Assert.IsType<Primitive.Geometry>(Assert.Single(handle.Drawn(shape).Grip.Primitives)).Value;
-        GeometryBase first = Drawn();
+        Drawn().Dispose();
+        using GeometryBase next = Drawn();
 
-        Assert.Same(first, Drawn());
-        RhinoHost.PointsClose(new Point3d(-2d, 0d, 0d), first.GetBoundingBox(accurate: true).Min, s_close);
+        RhinoHost.PointsClose(new Point3d(-2d, 0d, 0d), next.GetBoundingBox(accurate: true).Min, s_close);
+        RhinoHost.PointsClose(Point3d.Origin, shape.PointAtStart, s_close);
     }
 
     [Fact]

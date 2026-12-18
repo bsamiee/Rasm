@@ -140,7 +140,7 @@ auto Entry::refused_plate(CRhinoDisplayPipeline& pipeline, scene::Clock::time_po
         const ON_4fRect box = ComputedRect(&pipeline, false);
         const scene::Run run = scene::measure(std::array{scene::Word{.text = refusal_, .font = look.row.get().font}}, *held.rows, look.row, look.font_size, dpi);
         const ON_2dPoint at{static_cast<double>(box.left), static_cast<double>(box.bottom) + (look.row.get().gap * dpi) + run.max.y};
-        scene::label(pipeline, run, scene::anchor_of(run, at, 0.0, look.row, dpi), look, false, *display->viewport);
+        scene::label(pipeline, run, scene::anchor_of(run, at, 0.0, look.row, dpi), look, false, *held.rows);
     });
 }
 
@@ -174,9 +174,7 @@ auto Entry::refuse(ON_wString reason, scene::Clock::time_point now) -> void {
 
 auto Entry::accept(Overlay& overlay, scene::Clock::time_point now) -> bool {
     const auto keep = [&](const Reading&) {
-        return mouse_at(overlay, DocumentRuntimeSerialNumber())
-            .transform([&](const CRhinoMouseEventArgs& mouse) { return run(overlay, mouse, Committing{.held = std::move(held_)}, now); })
-            .value_or(std::expected<void, values::Rhino_error>{std::unexpect, values::Rhino_error::missing})
+        return commit(overlay, std::move(held_), now)
             .transform_error([](values::Rhino_error) { return ON_wString{refused}; });
     };
     const auto offered = [&](Reading reading) -> std::expected<Reading, ON_wString> {

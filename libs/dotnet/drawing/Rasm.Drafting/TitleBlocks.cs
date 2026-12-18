@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using NodaTime;
 using NodaTime.Text;
@@ -20,14 +21,19 @@ public sealed partial class RevisionAlphabet {
 
     public string Symbols { get; }
     public int MaxLetters { get; }
-    public int Count => Range(0, MaxLetters).Fold(0, (count, _) => (count + 1) * Symbols.Length);
+    public int Count => Capacity(Symbols.Length, MaxLetters, 0);
+
+    private static int Capacity(int radix, int remaining, int total)
+        => remaining <= 0 ? total : Capacity(radix, remaining - 1, (total + 1) * radix);
 }
 
 [ComplexValueObject(SkipToString = true)]
 [ValidationError<DraftingReason>]
-public sealed partial class RevisionIndex {
+public sealed partial class RevisionIndex : IComparable<RevisionIndex> {
     public RevisionAlphabet Alphabet { get; }
     public int Ordinal { get; }
+
+    public static RevisionIndex First(RevisionAlphabet alphabet) => Create(alphabet, 1);
 
     [MethodShape]
     public static Fin<RevisionIndex> Validated(RevisionAlphabet alphabet, int ordinal) => TryCreate(alphabet, ordinal, out RevisionIndex? index, out DraftingReason? fault) ? index : fault;
@@ -36,19 +42,43 @@ public sealed partial class RevisionIndex {
         => validationError = ordinal >= 1 && ordinal <= alphabet.Count ? null : new DraftingReason.RevisionOrdinal(alphabet, ordinal);
 
     public static Fin<RevisionIndex> FromLetters(RevisionAlphabet alphabet, string text)
-        => (text.Length >= 1 && text.Length <= alphabet.MaxLetters
-                ? toSeq(text).FoldM(0, (ordinal, letter) => alphabet.Symbols.IndexOf(char.ToUpperInvariant(letter), StringComparison.Ordinal) is >= 0 and var digit
-                    ? Some(ordinal * alphabet.Symbols.Length + digit + 1)
-                    : Option<int>.None).As()
-                : None)
-            .Match(Some: ordinal => Validated(alphabet, ordinal), None: () => new DraftingReason.RevisionLetters(alphabet, text));
+        => text.Length >= 1 && text.Length <= alphabet.MaxLetters
+            && ParseOrdinal(alphabet.Symbols.AsSpan(), text.AsSpan(), 0, 0) is > 0 and var ordinal
+                ? Create(alphabet, ordinal)
+                : new DraftingReason.RevisionLetters(alphabet, text);
 
-    public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);
+    private static int ParseOrdinal(ReadOnlySpan<char> symbols, ReadOnlySpan<char> text, int index, int ordinal)
+        => index == text.Length ? ordinal
+        : symbols.IndexOf(char.ToUpperInvariant(text[index])) is >= 0 and var digit
+            ? ParseOrdinal(symbols, text, index + 1, ordinal * symbols.Length + digit + 1)
+            : 0;
 
-    public override string ToString()
-        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest > 0 && int.DivRem(rest - 1, Alphabet.Symbols.Length) is (var next, var letter)
-            ? Some((Alphabet.Symbols[letter], next))
-            : None).Reverse());
+    public Fin<RevisionIndex> Next() => Advance(1);
+    public Fin<RevisionIndex> Previous() => Advance(-1);
+
+    public Fin<RevisionIndex> Advance(int steps)
+        => (long)Ordinal + steps is >= 1 and var next && next <= Alphabet.Count
+            ? Create(Alphabet, (int)next)
+            : new DraftingReason.RevisionOrdinal(Alphabet, (int)long.Clamp((long)Ordinal + steps, int.MinValue, int.MaxValue));
+
+    public int CompareTo(RevisionIndex? other)
+        => other is null ? 1
+        : ReferenceEquals(Alphabet, other.Alphabet) ? Ordinal.CompareTo(other.Ordinal)
+        : string.CompareOrdinal(Alphabet.Symbols, other.Alphabet.Symbols) is var alphabet and not 0 ? alphabet
+        : Ordinal.CompareTo(other.Ordinal);
+
+    public static bool operator <(RevisionIndex? left, RevisionIndex? right) => Comparer<RevisionIndex>.Default.Compare(left, right) < 0;
+    public static bool operator <=(RevisionIndex? left, RevisionIndex? right) => Comparer<RevisionIndex>.Default.Compare(left, right) <= 0;
+    public static bool operator >(RevisionIndex? left, RevisionIndex? right) => Comparer<RevisionIndex>.Default.Compare(left, right) > 0;
+    public static bool operator >=(RevisionIndex? left, RevisionIndex? right) => Comparer<RevisionIndex>.Default.Compare(left, right) >= 0;
+
+    public override string ToString() => Format(Alphabet.Symbols, Ordinal);
+
+    private static string Format(string symbols, int remaining)
+        => int.DivRem(remaining - 1, symbols.Length) switch {
+            ( > 0 and var next, var letter) => Format(symbols, next) + symbols[letter],
+            (_, var letter) => symbols[letter].ToString(),
+        };
 }
 
 public readonly union TitleValue(string, RevisionIndex, LocalDate) {
@@ -96,6 +126,10 @@ public closed partial class TitleField {
         public static readonly Iso7200 PageCount = new("Number of pages", Obligation.Optional, TitleValue.FromText);
         public static readonly Iso7200 PaperSize = new("Paper size", Obligation.Optional, TitleValue.FromText);
 
+        public static Seq<TitleField> All => toSeq<TitleField>(Items).Strict();
+        public static Seq<TitleField> Mandatory => toSeq<TitleField>(Items.Where(static field => field.Obligation is Obligation.Mandatory)).Strict();
+        public static Seq<TitleField> Optional => toSeq<TitleField>(Items.Where(static field => field.Obligation is Obligation.Optional)).Strict();
+
         public override string Name => Key;
     }
 
@@ -120,19 +154,61 @@ public closed partial class TitleField {
 }
 
 public sealed record TitleBlock {
-    private TitleBlock(HashMap<TitleField, TitleValue> values) => Values = values;
+    private TitleBlock(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, TitleValue> values)
+        => (Fields, Alphabet, Values) = (fields, alphabet, values);
+
+    public Seq<TitleField> Fields { get; }
+    public RevisionAlphabet Alphabet { get; }
     public HashMap<TitleField, TitleValue> Values { get; }
+    public HashMap<TitleField, string> Texts => Values.Map(static value => value.Text);
+
+    public Option<TitleValue> Find(TitleField field) => Values.Find(field);
+    public Option<string> Text(TitleField field) => Values.Find(field).Map(static value => value.Text);
+
+    public Option<RevisionIndex> Revision
+        => Values.Find(TitleField.Iso7200.RevisionIndex).Bind(static value => value switch {
+            RevisionIndex index => Some(index),
+            string or LocalDate => None,
+        });
+
+    public Option<LocalDate> IssueDate
+        => Values.Find(TitleField.Iso7200.DateOfIssue).Bind(static value => value switch {
+            LocalDate date => Some(date),
+            string or RevisionIndex => None,
+        });
+
+    public Fin<TitleBlock> With(TitleField field, string text)
+        => Fields.Contains(field)
+            ? ReadField(field, Alphabet, Some(text)).Map(value => new TitleBlock(Fields, Alphabet,
+                value.Match(Some: held => Values.AddOrUpdate(field, held), None: () => Values.Remove(field))))
+            : new DraftingReason.TitleUnknown([field]);
+
+    public Fin<TitleBlock> NextIssue(LocalDate issueDate) {
+        TitleField revision = TitleField.Iso7200.RevisionIndex;
+        TitleField date = TitleField.Iso7200.DateOfIssue;
+        Seq<TitleField> unknown = Seq(revision, date).Filter(field => !Fields.Contains(field));
+        return unknown.IsEmpty
+            ? Revision.Match<Fin<RevisionIndex>>(Some: static current => current.Next(), None: () => RevisionIndex.First(Alphabet))
+                .Map(next => new TitleBlock(Fields, Alphabet, Values.AddOrUpdate(revision, next).AddOrUpdate(date, issueDate)))
+            : new DraftingReason.TitleUnknown(unknown);
+    }
 
     [MethodShape]
     public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries) {
-        ILookup<string, TitleField> declared = fields.ToLookup(static field => field.Name, StringComparer.OrdinalIgnoreCase);
-        Seq<TitleField> unknown = toSeq(entries.Keys.Where(field => !declared[field.Name].Contains(field))).Strict();
-        return (guard<Error>(declared.Count == fields.Count, () => new DraftingReason.Repeated(fields.Map(static field => field.Name))).ToFin(),
-                fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
-                    Some: text => field.Read(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => new DraftingReason.TitleInvalid(field, error)),
-                    None: () => guard<Error>(field.Obligation is Obligation.Optional, () => new DraftingReason.TitleMissing(field)).ToFin()
-                        .Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
+        Seq<TitleField> declared = fields.Strict();
+        HashSet<TitleField> allowed = [.. declared];
+        Seq<string> duplicates = toSeq(declared.GroupBy(static field => field.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(static group => group.Skip(1).Any())
+            .Select(static group => group.Key)).Strict();
+        Seq<TitleField> unknown = toSeq(entries.Keys.Where(field => !allowed.Contains(field))).Strict();
+        return (guard<Error>(duplicates.IsEmpty, () => new DraftingReason.Repeated(duplicates)).ToFin(),
+                declared.Traverse(field => ReadField(field, alphabet, entries.Find(field)).Map(value => value.Map(held => (field, held)))).As(),
                 guard<Error>(unknown.IsEmpty, () => new DraftingReason.TitleUnknown(unknown)).ToFin())
-            .Apply(static (_, values, _) => new TitleBlock(toHashMap(values.Somes()))).As();
+            .Apply((_, values, _) => new TitleBlock(declared, alphabet, toHashMap(values.Somes()))).As();
     }
+
+    private static Fin<Option<TitleValue>> ReadField(TitleField field, RevisionAlphabet alphabet, Option<string> value)
+        => value.Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match<Fin<Option<TitleValue>>>(
+            Some: text => field.Read(alphabet, text).Map(static held => Some(held)).MapFail(error => new DraftingReason.TitleInvalid(field, error)),
+            None: () => field.Obligation is Obligation.Optional ? Option<TitleValue>.None : new DraftingReason.TitleMissing(field));
 }

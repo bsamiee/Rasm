@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Contents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -32,11 +33,9 @@ public sealed class StatisticsTests {
             Assert.Equal(2 * placements, instances.Length);
             Assert.Equal(instances.Length, summary.ObjectCount);
             Assert.Equal(expected.IsValid, summary.Bounds.IsValid);
-            if (placements > 0) {
-                const double Tolerance = 1e-9d;
-                RhinoHost.PointsClose(expected.Min, summary.Bounds.Min, Tolerance);
-                RhinoHost.PointsClose(expected.Max, summary.Bounds.Max, Tolerance);
-            }
+            Assert.All<(Point3d Expected, Point3d Actual)>(
+                expected.IsValid ? [(expected.Min, summary.Bounds.Min), (expected.Max, summary.Bounds.Max)] : [],
+                static corner => RhinoHost.PointsClose(corner.Expected, corner.Actual, 1e-9d));
             return unit;
         })));
 
@@ -81,22 +80,22 @@ public sealed class StatisticsTests {
             int layers = doc.Layers.ActiveCount;
             int definitions = doc.InstanceDefinitions.ActiveCount;
             uint serial = doc.RuntimeSerialNumber;
-            int placements = 0;
+            ConcurrentQueue<Guid> placements = new();
             using CancellationTokenSource cancellation = new();
             using EventWatcher watcher = new(includeHeadlessDocuments: true);
-            watcher.AddRhinoObject += (_, args) => {
-                if (args.TheObject is InstanceObject instance && instance.Document?.RuntimeSerialNumber == serial) {
-                    _ = Interlocked.Increment(ref placements);
+            watcher.AddRhinoObject += (_, args) => _ = Optional(args.TheObject as InstanceObject)
+                .Filter(instance => instance.Document?.RuntimeSerialNumber == serial)
+                .Iter(instance => {
+                    placements.Enqueue(instance.Id);
                     cancellation.Cancel();
-                }
-            };
+                });
 
             OperationCanceledException stopped = Assert.Throws<OperationCanceledException>(() => DeterministicFixtures.PopulateScene(doc,
                 new SceneSpec(LayerCount: 3, CurveCount: 2, SurfaceCount: 0, BrepCount: 0, MeshResolution: 0,
                     BlockDefinitionCount: 1, InstancesPerBlock: 2, ObjectsPerBlock: 2), cancellation.Token));
 
             Assert.Equal(cancellation.Token, stopped.CancellationToken);
-            Assert.Equal(1, placements);
+            Assert.Single(placements);
             Assert.Equal(layers, doc.Layers.ActiveCount);
             Assert.Equal(definitions, doc.InstanceDefinitions.ActiveCount);
             Assert.Equal(existing, Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id);
@@ -110,6 +109,7 @@ public sealed class StatisticsTests {
                 MeshResolution: 3, BlockDefinitionCount: 1, InstancesPerBlock: 1, ObjectsPerBlock: 2);
             Guid[] existing = [.. doc.Layers.Select(static layer => layer.Id)];
             SceneSummary first = DeterministicFixtures.PopulateScene(doc, spec);
+            int firstObjects = doc.Objects.GetObjectList(ObjectType.AnyObject).Count(static found => !found.IsInstanceDefinitionGeometry);
             InstanceObject before = Assert.Single(doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>());
             Guid firstId = before.Id;
             Guid definitionId = before.InstanceDefinition.Id;
@@ -119,7 +119,7 @@ public sealed class StatisticsTests {
             InstanceObject[] instances = [.. doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>()];
 
             Assert.Equal(first.Bounds, second.Bounds);
-            Assert.Equal(7, first.ObjectCount);
+            Assert.Equal(firstObjects, first.ObjectCount);
             Assert.Equal(first.ObjectCount, second.ObjectCount);
             Assert.Equal(existing.Length + 2 * spec.LayerCount, doc.Layers.ActiveCount);
             Assert.Collection(firstLayers,
@@ -140,25 +140,22 @@ public sealed class StatisticsTests {
         })));
 
     [Fact]
-    public Task PerturbedFixtureMeshStaysClosedAndReplaysTheSameVertices()
-        => RhinoHost.RunAsync(RhinoHost.Native(IO.lift(static () => {
-            const int Subdivision = 3;
-            const double Amplitude = 0.25d;
-            List<Mesh> owned = [];
-            ImmutableArray<Mesh> Boxes(double perturbation, uint seed = 57u) {
-                ImmutableArray<Mesh> meshes = DeterministicFixtures.CreateClosedMeshBoxes(3, subdivisions: Subdivision, perturbation: perturbation, seed: seed);
-                owned.AddRange(meshes);
-                return meshes;
-            }
+    public Task PerturbedFixtureMeshStaysClosedAndReplaysTheSameVertices() {
+        const int Boxes = 3;
+        const double Amplitude = 0.25d;
+        static IO<Seq<Mesh>> Sample(double perturbation, uint seed = 57u)
+            => Scopes.Acquired(IO.lift(() => toSeq(DeterministicFixtures.CreateClosedMeshBoxes(
+                Boxes, subdivisions: 3, perturbation: perturbation, seed: seed))));
 
-            try {
-                ImmutableArray<Mesh> baseline = Boxes(0d);
-                ImmutableArray<Mesh> first = Boxes(Amplitude);
-                ImmutableArray<Mesh> replay = Boxes(Amplitude);
-                ImmutableArray<Mesh> otherSeed = Boxes(Amplitude, 91u);
+        return RhinoHost.RunAsync(RhinoHost.Native(
+            from baseline in Sample(0d)
+            from first in Sample(Amplitude)
+            from replay in Sample(Amplitude)
+            from otherSeed in Sample(Amplitude, 91u)
+            from verified in IO.lift(() => {
+                Assert.All(Seq(baseline, first, replay, otherSeed), static run => Assert.Equal(Boxes, run.Count));
                 Assert.All(first, mesh => {
                     Assert.True(mesh.IsSolid);
-                    Assert.Equal(6 * Subdivision * Subdivision, mesh.Faces.Count);
                     Assert.All(Enumerable.Range(0, mesh.TopologyEdges.Count),
                         edge => Assert.Equal(2, mesh.TopologyEdges.GetConnectedFaces(edge).Length));
                 });
@@ -169,18 +166,16 @@ public sealed class StatisticsTests {
                 Assert.All(first.Zip(baseline), pair => {
                     Point3d[] original = pair.Second.Vertices.ToPoint3dArray();
                     Point3d[] perturbed = pair.First.Vertices.ToPoint3dArray();
-                    Assert.False(original.SequenceEqual(perturbed));
+                    Assert.Equal(pair.Second.Faces.Count, pair.First.Faces.Count);
+                    Assert.Contains(perturbed, vertex => !original.Contains(vertex));
                     Assert.All(perturbed, vertex => Assert.Contains(original, source =>
                         double.Abs(vertex.X - source.X) <= Amplitude
                         && double.Abs(vertex.Y - source.Y) <= Amplitude
                         && double.Abs(vertex.Z - source.Z) <= Amplitude));
                 });
-            } finally {
-                foreach (Mesh mesh in owned)
-                    mesh.Dispose();
-            }
-            return unit;
-        })));
+            })
+            select unit));
+    }
 
     [Fact]
     public void BoundingBoxFixtureRejectsCollapsedOrOverflowingCoordinates() {

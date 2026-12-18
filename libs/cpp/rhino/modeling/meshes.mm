@@ -1,5 +1,6 @@
 #include "rhino/modeling/meshes.h"
 
+#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -9,18 +10,20 @@
 #include <algorithm>
 #include <bit>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <limits>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "rhino/modeling/traversals.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -36,13 +39,36 @@ namespace rhino::modeling {
 
 namespace {
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Boolean_changed {};
+
+struct Boolean_unchanged {};
+
+struct Boolean_declined {};
+
+struct Edge_counts {
+    int active{};
+    int naked{};
+    int non_manifold{};
+};
+
+struct Vertex_scan {
+    ankerl::unordered_dense::set<int> incident{};
+    ankerl::unordered_dense::set<int> visited{};
+    std::vector<int> queue{};
+    int active{};
+    int isolated{};
+    int non_manifold{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [EDITS]
 
 auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     const auto& data = edit.data;
-    const auto inside = [](int index, int count) static { return index >= 0 && index < count; };
+    const auto inside = [](int index, int count) static noexcept { return index >= 0 && index < count; };
     const auto edited = [&mesh](std::predicate<ON_Mesh&> auto change) { return values::modify(std::make_unique<ON_Mesh>(mesh), change); };
     const auto reshaped = [&edited](std::predicate<ON_Mesh&> auto change) { return edited([&change](ON_Mesh& staged) { return std::invoke(change, staged) && staged.IsValid(); }); };
     return values::visit_enumerator(edit.kind,
@@ -67,7 +93,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
                 const auto& split = data.split;
                 return values::elements_of(split.parameters, split.count)
                     .and_then([&](std::span<const double> parameters) {
-                        return values::require(inside(split.edge, mesh.Topology().m_tope.Count()) && !parameters.empty()
+                        return values::require(inside(split.edge, mesh.Topology().TopEdgeCount()) && !parameters.empty()
                                                    && std::ranges::all_of(parameters, [](double parameter) static { return ON_Interval::ZeroToOne.Includes(parameter); }),
                             values::Rhino_error::out_of_range)
                             .and_then([&] { return values::simple_array_of(parameters); });
@@ -76,7 +102,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
             },
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_weld_edges>) {
                 return values::elements_of(data.weld.edges, data.weld.count).and_then([&](std::span<const std::int32_t> edges) {
-                    return values::require(!edges.empty() && std::ranges::all_of(edges, std::bind_back(inside, mesh.Topology().m_tope.Count())), values::Rhino_error::out_of_range)
+                    return values::require(!edges.empty() && std::ranges::all_of(edges, std::bind_back(inside, mesh.Topology().TopEdgeCount())), values::Rhino_error::out_of_range)
                         .and_then([&] { return values::simple_array_of(edges); })
                         .and_then([&](const ON_SimpleArray<int>& welded) { return values::adopt(std::unique_ptr<ON_Geometry>{RhinoWeldMeshEdges(mesh, welded)}); });
                 });
@@ -116,11 +142,11 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
 // --- [JOINS]
 
 constexpr values::Overloaded fact_of{
-    [](rhino_mesh_boolean_fact_kind kind, const ON_3dPoint& end) static {
+    [](rhino_mesh_boolean_fact_kind kind, const ON_3dPoint& end) static noexcept {
         return rhino_mesh_boolean_fact{.point = std::bit_cast<rhino_point>(end), .first = 0, .second = 0, .kind = kind, .reserved = 0U};
     },
-    [](rhino_mesh_boolean_fact_kind kind, ON_2dex pair) static { return rhino_mesh_boolean_fact{.point = {}, .first = pair.i, .second = pair.j, .kind = kind, .reserved = 0U}; },
-    [](rhino_mesh_boolean_fact_kind kind, int output) static { return rhino_mesh_boolean_fact{.point = {}, .first = output, .second = 0, .kind = kind, .reserved = 0U}; }
+    [](rhino_mesh_boolean_fact_kind kind, ON_2dex pair) static noexcept { return rhino_mesh_boolean_fact{.point = {}, .first = pair.i, .second = pair.j, .kind = kind, .reserved = 0U}; },
+    [](rhino_mesh_boolean_fact_kind kind, int output) static noexcept { return rhino_mesh_boolean_fact{.point = {}, .first = output, .second = 0, .kind = kind, .reserved = 0U}; }
 };
 
 auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
@@ -186,25 +212,31 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                                 values::Rhino_error::failed);
                         })
                         .transform([&, accepted] {
+                            const std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined> outcome = !accepted ? std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined>{Boolean_declined{}}
+                                                                                                               : changed ? std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined>{Boolean_changed{}}
+                                                                                                                         : Boolean_unchanged{};
                             const auto facts_of = [](rhino_mesh_boolean_fact_kind kind, const auto& found) { return found | std::views::transform(std::bind_front(fact_of, kind)); };
                             const auto contributors = std::views::enumerate(sources) | std::views::transform([](const auto& entry) {
                                 const auto& [output, input] = entry;
                                 return input | std::views::transform([output](int index) { return fact_of(rhino_mesh_boolean_fact_kind_contributor, ON_2dex{static_cast<int>(output), index}); });
                             }) | std::views::join;
-                            const auto unchanged = accepted && !changed ? std::optional{fact_of(rhino_mesh_boolean_fact_kind_unchanged, 0)} : std::nullopt;
-                            const auto declined = accepted ? std::nullopt : std::optional{fact_of(rhino_mesh_boolean_fact_kind_declined, 0)};
+                            const auto status_fact = outcome.visit(values::Overloaded{
+                                [](const Boolean_changed&) static noexcept -> std::optional<rhino_mesh_boolean_fact> { return std::nullopt; },
+                                [](const Boolean_unchanged&) static noexcept -> std::optional<rhino_mesh_boolean_fact> { return fact_of(rhino_mesh_boolean_fact_kind_unchanged, 0); },
+                                [](const Boolean_declined&) static noexcept -> std::optional<rhino_mesh_boolean_fact> { return fact_of(rhino_mesh_boolean_fact_kind_declined, 0); }
+                            });
                             const auto facts = std::views::concat(facts_of(rhino_mesh_boolean_fact_kind_open_cut_end, open_cut_ends),
                                                    facts_of(rhino_mesh_boolean_fact_kind_unmerged_pair, unmerged_pairs),
                                                    facts_of(rhino_mesh_boolean_fact_kind_open_result, open_outputs),
                                                    facts_of(rhino_mesh_boolean_fact_kind_failed_pair, failed_pairs),
-                                                   unchanged,
-                                                   declined,
+                                                   status_fact,
                                                    contributors)
                                                | std::ranges::to<std::vector>();
                             values::deliver(receiver, facts);
-                            if (accepted) {
-                                meshes = std::move(made);
-                            }
+                            outcome.visit(values::Overloaded{
+                                [&](const values::One_of<Boolean_changed, Boolean_unchanged> auto&) { meshes = std::move(made); },
+                                [](const Boolean_declined&) static noexcept {}
+                            });
                         });
                 });
         },
@@ -225,119 +257,79 @@ auto laplacian(const ON_Mesh& mesh, std::span<const double> field) -> std::expec
         });
 }
 
+auto edge_faces(const ON_MeshTopologyEdge& edge) noexcept -> std::span<const int> {
+    return edge.m_topfi != nullptr && edge.m_topf_count > 0 ? std::views::counted(edge.m_topfi, edge.m_topf_count) : std::span<const int>{};
+}
+
+auto vertex_edges(const ON_MeshTopologyVertex& vertex) noexcept -> std::span<const int> {
+    return vertex.m_topei != nullptr && vertex.m_tope_count > 0 ? std::views::counted(vertex.m_topei, vertex.m_tope_count) : std::span<const int>{};
+}
+
+auto edge_faces_at(const ON_MeshTopology& topology, int edge_index) noexcept -> std::span<const int> {
+    return edge_index >= 0 && edge_index < topology.m_tope.Count() ? edge_faces(topology.m_tope[edge_index]) : std::span<const int>{};
+}
+
+auto vertex_fan_manifold(const ON_MeshTopology& topology,
+    const ON_MeshTopologyVertex& vertex,
+    const ankerl::unordered_dense::set<int>& incident,
+    ankerl::unordered_dense::set<int>& visited,
+    std::vector<int>& queue) -> bool {
+    visited.clear();
+    queue.clear();
+    const int seed = *incident.begin();
+    visited.emplace(seed);
+    queue.push_back(seed);
+    const auto edges = vertex_edges(vertex);
+    drain(queue, [&](int current) {
+        auto neighbors = edges
+                         | std::views::transform([&topology](int edge_index) { return edge_faces_at(topology, edge_index); })
+                         | std::views::filter([current](std::span<const int> attached) { return std::ranges::contains(attached, current); })
+                         | std::views::join
+                         | std::views::filter([&visited](int neighbor) { return !visited.contains(neighbor); });
+        std::ranges::for_each(neighbors, [&](int neighbor) {
+            visited.emplace(neighbor);
+            queue.push_back(neighbor);
+        });
+    });
+    return queue.size() == incident.size();
+}
+
 auto analyze_topology(const ON_Mesh& mesh) -> rhino_mesh_topology {
     const auto& topology = mesh.Topology();
     const int vertex_count = topology.TopVertexCount();
     const int edge_count = topology.TopEdgeCount();
     const int face_count = topology.TopFaceCount();
-
-    std::vector<int> parents(static_cast<std::size_t>(std::max(face_count, 0)));
-    std::iota(parents.begin(), parents.end(), 0);
-    const auto find_root = [&parents](int index) {
-        int root = index;
-        while (parents[static_cast<std::size_t>(root)] != root) {
-            root = parents[static_cast<std::size_t>(root)];
-        }
-        for (int cursor = index; parents[static_cast<std::size_t>(cursor)] != root;) {
-            const int next = parents[static_cast<std::size_t>(cursor)];
-            parents[static_cast<std::size_t>(cursor)] = root;
-            cursor = next;
-        }
-        return root;
-    };
-
-    int naked_edges{};
-    int non_manifold_edges{};
-    int active_edges{};
-    std::ranges::for_each(std::views::indices(edge_count), [&](int index) {
-        const auto& edge = topology.m_tope[index];
-        if (edge.m_topf_count <= 0) {
-            return;
-        }
-        ++active_edges;
-        if (edge.m_topf_count == 1) {
-            ++naked_edges;
-        } else if (edge.m_topf_count > 2) {
-            ++non_manifold_edges;
-        }
-        const int first_root = find_root(edge.m_topfi[0]);
-        std::ranges::for_each(std::views::iota(1, edge.m_topf_count), [&](int side) {
-            const int other_root = find_root(edge.m_topfi[side]);
-            if (other_root != first_root) {
-                parents[static_cast<std::size_t>(other_root)] = first_root;
-            }
-        });
+    const auto edges = std::ranges::fold_left(topology.m_tope, Edge_counts{}, [](Edge_counts held, const ON_MeshTopologyEdge& edge) static noexcept {
+        const auto attached = edge_faces(edge).size();
+        return Edge_counts{
+            .active = held.active + (attached > 0U ? 1 : 0),
+            .naked = held.naked + (attached == 1U ? 1 : 0),
+            .non_manifold = held.non_manifold + (attached > 2U ? 1 : 0)
+        };
     });
-
-    int active_vertices{};
-    int isolated_vertices{};
-    int non_manifold_vertices{};
-    std::vector<int> incident_faces;
-    std::vector<int> queue;
-    std::vector<std::uint8_t> visited;
-    std::ranges::for_each(std::views::indices(vertex_count), [&](int index) {
-        const auto& vertex = topology.m_topv[index];
-        incident_faces.clear();
-        std::ranges::for_each(std::views::indices(vertex.m_tope_count), [&](int slot) {
-            const auto& edge = topology.m_tope[vertex.m_topei[slot]];
-            std::ranges::for_each(std::views::indices(edge.m_topf_count), [&](int side) {
-                const int face_index = edge.m_topfi[side];
-                if (!std::ranges::contains(incident_faces, face_index)) {
-                    incident_faces.push_back(face_index);
-                }
-            });
-        });
-        if (incident_faces.empty()) {
-            ++isolated_vertices;
-            return;
-        }
-        ++active_vertices;
-        visited.assign(incident_faces.size(), 0U);
-        queue.clear();
-        visited[0] = 1U;
-        queue.push_back(incident_faces[0]);
-        for (std::size_t cursor{}; cursor < queue.size(); ++cursor) {
-            const int current = queue[cursor];
-            std::ranges::for_each(std::views::indices(vertex.m_tope_count), [&](int slot) {
-                const auto& edge = topology.m_tope[vertex.m_topei[slot]];
-                const auto attached = std::views::counted(edge.m_topfi, edge.m_topf_count);
-                if (!std::ranges::contains(attached, current)) {
-                    return;
-                }
-                std::ranges::for_each(attached, [&](int neighbor) {
-                    const auto found = std::ranges::find(incident_faces, neighbor);
-                    if (found != incident_faces.end()) {
-                        const auto position = static_cast<std::size_t>(found - incident_faces.begin());
-                        if (visited[position] == 0U) {
-                            visited[position] = 1U;
-                            queue.push_back(neighbor);
-                        }
-                    }
-                });
-            });
-        }
-        if (queue.size() < incident_faces.size()) {
-            ++non_manifold_vertices;
-        }
+    const auto vertices = std::ranges::fold_left(topology.m_topv, Vertex_scan{}, [&topology](Vertex_scan held, const ON_MeshTopologyVertex& vertex) {
+        held.incident.clear();
+        std::ranges::for_each(
+            vertex_edges(vertex) | std::views::transform([&topology](int edge_index) { return edge_faces_at(topology, edge_index); }) | std::views::join,
+            [&held](int face_index) { held.incident.emplace(face_index); });
+        const bool isolated = held.incident.empty();
+        const bool non_manifold = !isolated && !vertex_fan_manifold(topology, vertex, held.incident, held.visited, held.queue);
+        held.isolated += isolated ? 1 : 0;
+        held.active += isolated ? 0 : 1;
+        held.non_manifold += non_manifold ? 1 : 0;
+        return held;
     });
-
-    int components{};
-    std::ranges::for_each(std::views::indices(face_count), [&](int index) {
-        if (find_root(index) == index) {
-            ++components;
-        }
-    });
-
+    const int components = face_count > 0 ? mesh.GetConnectedComponents(false, true, static_cast<ON_SimpleArray<ON_Mesh*>*>(nullptr)) : 0;
     return rhino_mesh_topology{
         .topology_vertices = vertex_count,
         .topology_edges = edge_count,
         .faces = face_count,
-        .naked_edges = naked_edges,
-        .non_manifold_edges = non_manifold_edges,
-        .non_manifold_vertices = non_manifold_vertices,
-        .isolated_vertices = isolated_vertices,
+        .naked_edges = edges.naked,
+        .non_manifold_edges = edges.non_manifold,
+        .non_manifold_vertices = vertices.non_manifold,
+        .isolated_vertices = vertices.isolated,
         .components = components,
-        .euler_characteristic = active_vertices - active_edges + face_count,
+        .euler_characteristic = vertices.active - edges.active + face_count,
         .invalid_samples = 0,
         .total_angle_defect = std::numeric_limits<double>::quiet_NaN(),
         .has_total_angle_defect = false,
@@ -367,20 +359,16 @@ auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double
             return values::require(samples.Count() == count, values::Rhino_error::mismatched);
         })
         .transform([&] {
-            int invalid_samples{};
-            std::ranges::for_each(samples, [&invalid_samples](double& value) {
-                if (!ON_IsValid(value)) {
-                    value = std::numeric_limits<double>::quiet_NaN();
-                    ++invalid_samples;
-                }
-            });
+            const auto invalid_samples = static_cast<int>(std::ranges::count_if(samples, [](double value) static noexcept { return !ON_IsValid(value); }));
+            std::ranges::transform(samples, samples.begin(), [](double value) static noexcept { return ON_IsValid(value) ? value : std::numeric_limits<double>::quiet_NaN(); });
             auto topology = analyze_topology(mesh);
-            topology.invalid_samples = invalid_samples;
             const bool closed_manifold = topology.faces > 0 && topology.naked_edges == 0 && topology.non_manifold_edges == 0 && topology.non_manifold_vertices == 0;
-            if (field == rhino_mesh_field_gaussian && closed_manifold) {
-                topology.total_angle_defect = ON_IsValid(global_defect) ? global_defect : ON_2PI * static_cast<double>(topology.euler_characteristic);
-                topology.has_total_angle_defect = ON_IsValid(topology.total_angle_defect);
-            }
+            const double defect = field == rhino_mesh_field_gaussian && closed_manifold
+                ? (ON_IsValid(global_defect) ? global_defect : ON_2PI * static_cast<double>(topology.euler_characteristic))
+                : std::numeric_limits<double>::quiet_NaN();
+            topology.invalid_samples = invalid_samples;
+            topology.total_angle_defect = defect;
+            topology.has_total_angle_defect = ON_IsValid(defect);
             result = std::move(samples);
             return topology;
         });

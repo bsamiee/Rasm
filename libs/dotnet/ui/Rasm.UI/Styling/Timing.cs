@@ -17,14 +17,32 @@ public sealed record Timing {
     public TimingCurve Move { get; init; } = new TimingCurve.Spring(NodaTime.Duration.FromMilliseconds(360)) { Bounce = Bounce.Create(0.1f) };
     public TimingCurve Hue { get; init; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(600), Easing.EaseInOut);
     public TimingCurve Throw { get; init; } = new TimingCurve.Decay(NodaTime.Duration.FromMilliseconds(320));
+    public HashMap<StyleRole, TimingCurve> Roles { get; init; }
+
+    public Option<TimingCurve> For(StyleRole role) => role.Lineage.Choose(Roles.Find).Head;
+
+    public TimingCurve For(StyleRole role, TimingCurve fallback) => For(role).IfNone(fallback);
 
     public Timing At(MotionLevel level)
         => level.Switch(
             this,
             full: static timing => timing,
-            less: static timing => timing with { Move = timing.Fade, Throw = timing.Fade },
-            none: static timing => timing with { Tone = s_cut, Fade = s_cut, Move = s_cut, Hue = s_cut, Throw = s_cut });
+            less: static timing => timing with {
+                Move = timing.Fade,
+                Throw = timing.Fade,
+                Roles = timing.Roles.Map(curve => curve.Animates ? timing.Fade : curve),
+            },
+            none: static timing => timing with {
+                Tone = s_cut,
+                Fade = s_cut,
+                Move = s_cut,
+                Hue = s_cut,
+                Throw = s_cut,
+                Roles = timing.Roles.Map(static _ => s_cut),
+            });
 }
+
+public sealed record MotionSample<T>(Key Target, T Value, NodaTime.Duration Elapsed, double Velocity) where T : notnull;
 
 public sealed record MotionCycle {
     private MotionCycle(NodaTime.Duration period, int repetitions) => (Period, Repetitions) = (period, repetitions);
@@ -191,18 +209,42 @@ public sealed partial class Easing {
 
     public Option<(double Progress, double Slope)> At(Fraction time)
         => ((double)(float)time, Orders[0]) switch {
+            ( <= 0d, var (across, up)) when across.Equals(up) => Some((0d, 1d)),
+            ( >= 1d, var (across, up)) when across.Equals(up) => Some((1d, 1d)),
             (var at, var (across, up)) when across.Equals(up) => Some((at, 1d)),
-            (var at, _) when at is 0d or 1d => Some((at, Slope(at))),
-            (var at, var (across, up)) => Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, Precision.DoublePrecision, maxIterations: 100, out double s)
-                ? Some((up.Evaluate(s), Slope(s))) : None,
+            ( <= 0d, _) => Some((0d, Slope(0d))),
+            ( >= 1d, _) => Some((1d, Slope(1d))),
+            (var at, var (across, up)) => Invert(across, at) switch {
+                var s => Some((up.Evaluate(s), Slope(s))),
+            },
         };
 
-    private double Slope(double s)
-        => Orders.Skip(1)
-            .Select(rate => (Run: rate.Across.Evaluate(s), Rise: rate.Up.Evaluate(s)))
-            .Where(static held => held is not (0d, 0d))
-            .Select(static held => held.Rise / held.Run)
-            .First();
+    private static double Invert(Polynomial across, double target)
+        => Brent.TryFindRoot(s => across.Evaluate(s) - target, 0d, 1d, Precision.DoublePrecision, maxIterations: 100, out double root)
+            && double.Abs(across.Evaluate(root) - target) <= 1e-12
+            ? root
+            : Bisect(across, target);
+
+    private static double Bisect(Polynomial across, double target) {
+        double low = 0d;
+        double high = 1d;
+        for (int i = 0; i < 64; i++) {
+            double mid = 0.5d * (low + high);
+            if (across.Evaluate(mid) < target) low = mid;
+            else high = mid;
+        }
+        return 0.5d * (low + high);
+    }
+
+    private double Slope(double s) {
+        foreach ((Polynomial across, Polynomial up) in Orders.Skip(1)) {
+            double run = across.Evaluate(s);
+            double rise = up.Evaluate(s);
+            if (double.Abs(run) > 1e-12 || double.Abs(rise) > 1e-12)
+                return double.Abs(run) <= 1e-12 ? double.CopySign(double.PositiveInfinity, rise) : rise / run;
+        }
+        return 0d;
+    }
 
     private static Polynomial Cubic(double first, double second) => new(0d, 3d * first, 3d * (second - 2d * first), 1d + 3d * (first - second));
 }

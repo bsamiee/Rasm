@@ -418,7 +418,7 @@ internal closed record OutputTarget {
            from pixels in Raster(print.Window, prepared.Pixels, Converted(pass.Pass, pass.Encoding, encoding), encoding)
            select pixels;
 
-    internal IO<PixelFrame> Proof(FramePrint print, EffectChain stack, LayerKey key)
+    internal IO<PixelFrame> Proof(FramePrint print, EffectChain stack, LayerKey key, Option<DifferenceGain> difference = default)
         => (this, key) switch {
             (Exr exr, LayerKey.Beauty or LayerKey.Raw) =>
                 from prepared in Prepared(print, stack.Through(EffectStage.SceneLight), exr.Depth)
@@ -426,6 +426,18 @@ internal closed record OutputTarget {
                 let encoding = graph.Start.Encoding
                 let pass = key is LayerKey.Raw ? new PixelPass.Frame() : Converted(graph.Root, graph.Context.Encoding, encoding)
                 from pixels in Raster(print.Window, prepared.Pixels, pass, encoding)
+                select pixels,
+            (Layered layered, LayerKey.Effect effect) when difference.IsSome =>
+                from gain in IO.lift(difference.ToFin(Fault.Of(DarkroomReason.Missing, effect)))
+                from prepared in Prepared(print, stack, layered.Depth)
+                from current in IO.lift(prepared.Graph.Until(effect.Id))
+                from previous in IO.lift(current.Without(effect.Id))
+                from before in IO.lift(Formed(previous.Root, previous.Context, stack.Formation))
+                from after in IO.lift(Formed(current.Root, current.Context, stack.Formation))
+                let brighter = Converted(after.Pass, after.Encoding, ColorEncoding.Srgb)
+                let reference = Converted(before.Pass, before.Encoding, ColorEncoding.Srgb)
+                let pass = new PixelPass.Positional(brighter, new PositionalOperation.Difference(new PixelPass.Retained(reference), gain))
+                from pixels in Raster(print.Window, prepared.Pixels, pass, ColorEncoding.Srgb)
                 select pixels,
             (Layered layered, LayerKey.Raw or LayerKey.Effect or LayerKey.Stage) =>
                 from prepared in Prepared(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, layered.Depth)
@@ -539,7 +551,9 @@ internal closed record OutputTarget {
            from layer in IO.lift(guides.Head.Bind(row => key is LayerKey.Matte ? row.Mattes.Head
                : row.Planes.Map((plane, index) => (Plane: plane, Key: PlaneKey(row.Channel, index)))
                    .Find(plane => plane.Key == key).Map(static plane => plane.Plane)).ToFin(Fault.Of(DarkroomReason.Missing, key)))
-           select Rebased(layer.Pixels);
+           let pixels = Rebased(layer.Pixels)
+           select pixels.Content is PixelContent.Colors { Stated.IsNone: true }
+               ? pixels.As(pixels.Content.Encoded(Some(new ColorEncoding(run.Working, new Transfer.Linear())))) : pixels;
 
     private static Option<RenderChannel> Supplies(LayerKey key) => key switch {
         LayerKey.Channel channel => Some(channel.Source),

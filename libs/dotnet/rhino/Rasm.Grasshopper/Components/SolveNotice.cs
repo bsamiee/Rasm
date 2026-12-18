@@ -34,15 +34,18 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
 
     public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error) => error.FoldM(leaf => Notice(leaf, absent).ToSeq()).As();
 
+    internal static bool Cancels(Error error) => error.IsCancellation || error.Is(Errors.Cancelled);
+
     private static Option<SolveNotice> Notice(Error leaf, MessageLevel absent)
-        => leaf.IsCancellation || leaf.Is(Errors.Cancelled) ? None : Some(new SolveNotice(
+        => Cancels(leaf) ? None : Some(new SolveNotice(
             leaf.Only(RhinoReason.Missing) ? absent : MessageLevel.Error,
             leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) });
 
     internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error)
-        => error.FoldM(leaf => Notice(leaf, absent).Map(notice => (Leaf: leaf, Notice: notice)).ToSeq()).As()
-            .Iter(row => when(row.Leaf.IsExceptional, IO.lift(() => Session.Failed(row.Leaf))).As() >> IO.lift(() => row.Notice.Sent(access)))
-            .As()
+        => (when(Cancels(error), IO.lift(() => { access.Solution.Cancel(); })).As()
+            >> error.FoldM(leaf => Notice(leaf, absent).Map(notice => (Leaf: leaf, Notice: notice)).ToSeq()).As()
+                .Iter(row => when(row.Leaf.IsExceptional, IO.lift(() => Session.Failed(row.Leaf))).As() >> IO.lift(() => row.Notice.Sent(access)))
+                .As())
             .Run();
 
     internal Unit Sent(IDataAccess access) => Native(access.Solution.Id).Iter(access.AddMessage);

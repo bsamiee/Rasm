@@ -8,7 +8,7 @@ package struct KeyboardLayoutFixture: Sendable {
         case shifted
         case option
         case shiftOption
-        case fallback
+        case command
     }
 
     private enum State: UInt16, CaseIterable, Sendable {
@@ -26,13 +26,13 @@ package struct KeyboardLayoutFixture: Sendable {
     }
 
     private enum TextSequence: UInt16, CaseIterable, Sendable {
-        case letters
+        case multipleGraphemes
         case technologist
         case stackedA
 
         var text: String {
             switch self {
-            case .letters: "ab"
+            case .multipleGraphemes: "€b"
             case .technologist: "👩‍💻"
             case .stackedA: "a\u{0300}\u{0301}"
             }
@@ -65,13 +65,9 @@ package struct KeyboardLayoutFixture: Sendable {
         damage.map { field, edit in (field, data.prefix(edit.offset) + Data(edit.replacement) + data.dropFirst(edit.offset + edit.replacement.count)) }
     }
 
-    package static let usANSI: Self = {
+    package static let ansi: Self = {
         let ordinary = Dictionary(
-            uniqueKeysWithValues: rows.flatMap { keys, base, shifted in
-                let unshifted = Array(base.utf16)
-                let uppercase = Array(shifted.utf16)
-                return keys.enumerated().map { index, key in (key, (base: unshifted[index], shifted: uppercase[index])) }
-            })
+            uniqueKeysWithValues: rows.flatMap { keys, base, shifted in zip(keys, zip(base.utf16, shifted.utf16)).map { key, glyphs in (key, (base: glyphs.0, shifted: glyphs.1)) } })
         let vowels: [(key: Int, acute: String, grave: String)] = [(kVK_ANSI_A, "áÁ", "àÀ"), (kVK_ANSI_E, "éÉ", "èÈ"), (kVK_ANSI_I, "íÍ", "ìÌ"), (kVK_ANSI_O, "óÓ", "òÒ"), (kVK_ANSI_U, "úÚ", "ùÙ")]
         let triggers: [(table: Table, key: Int, bytes: [UInt8])] = [
             (.option, kVK_ANSI_E, terminalRecord(output: noOutput, next: .acute, entries: [])),
@@ -85,66 +81,74 @@ package struct KeyboardLayoutFixture: Sendable {
                     case let glyphs?: glyphs
                     case nil: preconditionFailure("Missing ANSI mapping for virtual key \(key)")
                     }
-                return [Table.base, .shifted].enumerated().map { index, table in
-                    let output = table == .base ? glyphs.base : glyphs.shifted
-                    let pair: [(State, UInt16)] = [(.acute, Array(acute.utf16)[index]), (.grave, Array(grave.utf16)[index])]
+                let variants = [(Table.base, glyphs.base), (.shifted, glyphs.shifted)]
+                return zip(variants, zip(acute.utf16, grave.utf16)).map { variant, accents in
+                    let (table, output) = variant
+                    let pair: [(State, UInt16)] = [(.acute, accents.0), (.grave, accents.1)]
                     let entries = key == kVK_ANSI_A && table == .base ? pair + [(.stacked, TextSequence.stackedA.reference)] : pair
                     return (table, key, terminalRecord(output: output, entries: entries))
                 }
             }
         let keyCount = 128
+        let commandPositions = [kVK_ANSI_A: kVK_ANSI_Q, kVK_ANSI_Q: kVK_ANSI_A]
         let tables = Table.allCases.map { table in
             let references = Dictionary(
                 uniqueKeysWithValues: records.enumerated().compactMap { index, record in record.table == table ? (record.key, UInt16(kUCKeyOutputStateIndexMask) | UInt16(index)) : nil })
             return words(
                 (0..<keyCount).map { key in
-                    let output: UInt16 =
-                        switch (table, key) {
-                        case (.base, _): ordinary[key]?.base ?? noOutput
-                        case (.shifted, _): ordinary[key]?.shifted ?? noOutput
-                        case (.option, kVK_ANSI_Q): TextSequence.letters.reference
-                        case (.option, kVK_ANSI_X): TextSequence.technologist.reference
-                        case (.fallback, kVK_ANSI_A): UInt16(0x03B1)
-                        default: noOutput
-                        }
-                    return references[key] ?? output
+                    switch (references[key], table, key) {
+                    case (let reference?, _, _): reference
+                    case (nil, .base, _): ordinary[key]?.base ?? noOutput
+                    case (nil, .shifted, _): ordinary[key]?.shifted ?? noOutput
+                    case (nil, .command, _): ordinary[commandPositions[key] ?? key]?.base ?? noOutput
+                    case (nil, .option, kVK_ANSI_Q): TextSequence.multipleGraphemes.reference
+                    case (nil, .option, kVK_ANSI_X): TextSequence.technologist.reference
+                    default: noOutput
+                    }
                 })
         }
 
+        let command = cmdKey >> 8
         let shift = shiftKey >> 8
         let option = optionKey >> 8
-        let tableNumbers = (0..<(2 * option)).map { modifiers in
-            switch (modifiers & shift != 0, modifiers & option != 0) {
-            case (false, false): Table.base
-            case (true, false): .shifted
-            case (false, true): .option
-            case (true, true): .shiftOption
+        let tableNumbers = (0..<(controlKey >> 8)).map { modifiers in
+            switch (modifiers & command != 0, modifiers & shift != 0, modifiers & option != 0) {
+            case (false, false, false): Table.base
+            case (false, true, false): .shifted
+            case (false, false, true): .option
+            case (false, true, true): .shiftOption
+            case (true, _, _): .command
             }
         }
         let firstHeader = position(\UCKeyboardLayout.keyboardTypeList)
         let ansiHeader = firstHeader + MemoryLayout<UCKeyboardTypeHeader>.stride
-        let fallbackOffset = ansiHeader + MemoryLayout<UCKeyboardTypeHeader>.stride
-        let fallback = modifiers([.fallback], default: .fallback)
-        let modifierOffset = fallbackOffset + fallback.count
+        let featureOffset = ansiHeader + MemoryLayout<UCKeyboardTypeHeader>.stride
+        let sequences = TextSequence.allCases.map { words(Array($0.text.utf16)) }
+        let longestSequence = (sequences.map(\.count).max() ?? 0) / MemoryLayout<UniChar>.stride
+        let features = words([UInt16(kUCKeyLayoutFeatureInfoFormat), 0]) + words([UInt32(longestSequence + 1)])
+        let fallbackOffset = featureOffset + features.count
+        let fallbackModifiers = modifiers([.base], default: .base)
+        let fallbackCharacterOffset = fallbackOffset + fallbackModifiers.count
+        let fallbackOutputs: [UInt16] = (0...kVK_ANSI_A).map { $0 == kVK_ANSI_A ? 0x03B1 : noOutput }
+        let fallbackCharacters = characterIndex([words(fallbackOutputs)], keyCount: fallbackOutputs.count, at: fallbackCharacterOffset)
+        let modifierOffset = fallbackCharacterOffset + fallbackCharacters.bytes.count
         let ansiModifiers = modifiers(tableNumbers, default: .base)
         let characterOffset = modifierOffset + ansiModifiers.count
-        let characters = absoluteIndex(tables, prefix: words([UInt16(kUCKeyToCharTableIndexFormat), UInt16(keyCount)]) + words([UInt32(tables.count)]), at: characterOffset)
+        let characters = characterIndex(tables, keyCount: keyCount, at: characterOffset)
         let stateOffset = characterOffset + characters.bytes.count
         let states = absoluteIndex(records.map(\.bytes), prefix: words([UInt16(kUCKeyStateRecordsIndexFormat), UInt16(records.count)]), at: stateOffset)
         let terminatorOffset = stateOffset + states.bytes.count
         let terminators = padded(words([UInt16(kUCKeyStateTerminatorsFormat), UInt16(State.allCases.count)] + State.allCases.map(\.terminator)))
         let sequenceOffset = terminatorOffset + terminators.count
-        let sequences = TextSequence.allCases.map { words(Array($0.text.utf16)) }
         let sequencePrefix = words([UInt16(kUCKeySequenceDataIndexFormat), UInt16(sequences.count)])
         let sequenceBounds = boundaries(sequences, startingAt: sequencePrefix.count + (sequences.count + 1) * MemoryLayout<UInt16>.size)
         let sequenceIndex = padded(sequencePrefix + words(sequenceBounds.map(UInt16.init)) + sequences.joined())
-        let featureOffset = sequenceOffset + sequenceIndex.count
-        let longestSequence = TextSequence.allCases.map { $0.text.utf16.count }.max() ?? 0
-        let features = words([UInt16(kUCKeyLayoutFeatureInfoFormat), 0]) + words([UInt32(longestSequence + 1)])
-        let commonOffsets = [characterOffset, stateOffset, terminatorOffset, sequenceOffset].map(UInt32.init)
-        let typeHeaders = words([0, 0, UInt32(fallbackOffset)] + commonOffsets) + words([mappedKeyboardTypes.lowerBound, mappedKeyboardTypes.upperBound, UInt32(modifierOffset)] + commonOffsets)
-        let header = words([UInt16(kUCKeyLayoutHeaderFormat), 0x0100]) + words([UInt32(featureOffset), UInt32(typeHeaders.count / MemoryLayout<UCKeyboardTypeHeader>.stride)])
-        let data = Data([header, typeHeaders, fallback, ansiModifiers, characters.bytes, states.bytes, terminators, sequenceIndex, features].joined())
+        let typeHeaders: [[UInt32]] = [
+            [0, 0, UInt32(fallbackOffset), UInt32(fallbackCharacterOffset), 0, 0, 0],
+            [mappedKeyboardTypes.lowerBound, mappedKeyboardTypes.upperBound] + [modifierOffset, characterOffset, stateOffset, terminatorOffset, sequenceOffset].map(UInt32.init)
+        ]
+        let header = words([UInt16(kUCKeyLayoutHeaderFormat), 0x0100]) + words([UInt32(featureOffset), UInt32(typeHeaders.count)])
+        let data = Data([header, typeHeaders.flatMap(words), features, fallbackModifiers, fallbackCharacters.bytes, ansiModifiers, characters.bytes, states.bytes, terminators, sequenceIndex].joined())
 
         func outside(_ field: KeyPath<UCKeyboardTypeHeader, UInt32>) -> (Int, [UInt8]) { (position(field, at: ansiHeader), words([UInt32(data.count)])) }
         let damage: [(field: String, edit: (offset: Int, replacement: [UInt8]))] = [
@@ -173,8 +177,10 @@ package struct KeyboardLayoutFixture: Sendable {
         }
     }
 
-    private static func words<Word: FixedWidthInteger>(_ values: [Word]) -> [UInt8] {
-        values.flatMap { value in (0..<MemoryLayout<Word>.size).map { byte in UInt8(truncatingIfNeeded: value >> (byte * UInt8.bitWidth)) } }
+    private static func words<Word: FixedWidthInteger & ConvertibleToBytes>(_ values: [Word]) -> [UInt8] {
+        let ordered = values.map(\.littleEndian)
+        let bytes = ordered.span.bytes
+        return bytes.byteOffsets.map { bytes[$0] }
     }
 
     private static func padded(_ bytes: [UInt8]) -> [UInt8] {
@@ -194,6 +200,10 @@ package struct KeyboardLayoutFixture: Sendable {
     private static func absoluteIndex(_ sections: [[UInt8]], prefix: [UInt8], at address: Int) -> (bytes: [UInt8], starts: [Int]) {
         let starts = Array(boundaries(sections, startingAt: address + prefix.count + sections.count * MemoryLayout<UInt32>.size).dropLast())
         return (padded(prefix + words(starts.map(UInt32.init)) + sections.joined()), starts)
+    }
+
+    private static func characterIndex(_ tables: [[UInt8]], keyCount: Int, at address: Int) -> (bytes: [UInt8], starts: [Int]) {
+        absoluteIndex(tables, prefix: words([UInt16(kUCKeyToCharTableIndexFormat), UInt16(keyCount)]) + words([UInt32(tables.count)]), at: address)
     }
 
     private static func terminalRecord(output: UInt16, next: State? = nil, entries: [(State, UInt16)]) -> [UInt8] {

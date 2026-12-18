@@ -10,6 +10,7 @@
 #include <memory>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "bench/oracle.hpp"
@@ -134,7 +135,7 @@ auto expected_at(const Frame& frame, std::size_t pixel) -> Pixel_truth {
         return rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(mesh), .mesh_parameters = nullptr, .id = ramp_id + static_cast<std::uint32_t>(index), .reserved = 0U};
     }) | std::ranges::to<std::vector>();
     const ON_Viewport projection = projection_of(frame);
-    std::unique_ptr<rhino_depth_scene, Releases<rhino_depth_scene_destroy>> scene;
+    std::unique_ptr<rhino_depth_scene, std::constant_wrapper<rhino_depth_scene_destroy>> scene;
     const auto created = rhino_depth_scene_create(&projection, frame.width, frame.height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
     verify_oracle(state, created == rhino_status_done, "rhino_depth_scene_create refused the multi-object ramp scene");
     const auto rendered = measure(state, [&] {

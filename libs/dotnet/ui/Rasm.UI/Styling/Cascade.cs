@@ -1,6 +1,6 @@
-using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using BitFaster.Caching.Lru;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rasm.UI.Typography;
@@ -19,7 +19,7 @@ internal sealed record RoleStyle {
 
     private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
     private static readonly Shape s_rounded = new Shape.Rounded();
-    private static readonly ConditionalWeakTable<RoleStyle, ConditionalWeakTable<ColorValue, StrongBox<Option<SKColorF>>>> s_inks = [];
+    private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<ColorValue, Option<SKColorF>>> s_inks = [];
 
     // --- [CONSTRUCTION]
 
@@ -80,8 +80,9 @@ internal sealed record RoleStyle {
     internal ViewStyle Cascaded { get; }
     internal SolvedType Type { get; }
     internal TextFace Face { get; }
-    internal Option<TimingCurve> Transition => Cascaded.Transition.Filter(_ => Motion != MotionLevel.None)
+    internal Option<TimingCurve> Transition => (Cascaded.Transition || Solved.Timing.For(Role)).Filter(_ => Motion != MotionLevel.None)
         .Map(curve => Motion == MotionLevel.Full || !curve.Animates ? curve : Solved.Timing.Fade);
+    internal TimingCurve StateTransition(TimingCurve fallback) => Transition.IfNone(() => Motion == MotionLevel.None ? new TimingCurve.Instant() : fallback);
     internal MotionLevel Motion { get; }
     internal float Opacity { get; }
     internal float Overhang { get; }
@@ -128,12 +129,9 @@ internal sealed record RoleStyle {
 
     // --- [COLORS]
 
-    internal Option<SKColorF> Color(ColorValue value) {
-        ConditionalWeakTable<ColorValue, StrongBox<Option<SKColorF>>> inks = s_inks.GetValue(this, static _ => []);
-        return inks.TryGetValue(value, out StrongBox<Option<SKColorF>>? held)
-            ? held.Value
-            : inks.GetValue(value, ink => new StrongBox<Option<SKColorF>>(Color(ink, []))).Value;
-    }
+    internal Option<SKColorF> Color(ColorValue value)
+        => s_inks.GetValue(this, static _ => new FastConcurrentLru<ColorValue, Option<SKColorF>>(capacity: 64))
+            .GetOrAdd(value, static (ink, style) => style.Color(ink, []), this);
 
     private Option<SKColorF> Color(ColorValue value, Seq<ColorValue> path)
         => path.Exists(held => ReferenceEquals(held, value)) ? None : ResolvedColor(value, value.Cons(path));
@@ -174,20 +172,22 @@ internal sealed record RoleStyle {
 }
 
 internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {
-    private readonly ConcurrentDictionary<(StyleRole Role, HashSet<StyleState> States, Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type),
-        RoleStyle> _resolved = new();
-    private readonly ConcurrentDictionary<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs, Option<Angle> Tint, Option<MotionLevel> Motion,
-        Option<TypeRole> Type), Cascade> _entered = new();
+    private const int CacheCapacity = 512;
+
+    private readonly FastConcurrentLru<(StyleRole Role, HashSet<StyleState> States, Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type),
+        RoleStyle> _resolved = new(CacheCapacity);
+    private readonly FastConcurrentLru<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs, Option<Angle> Tint, Option<MotionLevel> Motion,
+        Option<TypeRole> Type), Cascade> _entered = new(CacheCapacity);
 
     private Cascade(Cascade original)
         => (Theme, Colors, Sheet, Enclosing, Background, _resolved, _entered)
-            = (original.Theme, original.Colors, original.Sheet, original.Enclosing, original.Background, new(), new());
+            = (original.Theme, original.Colors, original.Sheet, original.Enclosing, original.Background, new(CacheCapacity), new(CacheCapacity));
 
     public bool Equals([NotNullWhen(true)] Cascade? other)
         => ReferenceEquals(this, other)
             || (other is not null && Background == other.Background && Theme == other.Theme && Colors == other.Colors && Enclosing == other.Enclosing && Sheet == other.Sheet);
 
-    public override int GetHashCode() => HashCode.Combine(Background, Enclosing.Role);
+    public override int GetHashCode() => HashCode.Combine(Background, Enclosing.Role, Theme.Host.Format.Culture, Theme.Host.Choices.Count, Theme.Motion, Colors.Ground);
 
     internal static Cascade Root(SolvedTheme theme, PaneColors colors, Tier tier) {
         StyleSheet sheet = theme.Sheet;
@@ -201,23 +201,22 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
             Key: (node.Style.Role, node.Style.States, Inherits: node.InheritsStates, Backs: node.AcceptsBackground, node.Style.Tint, node.Style.Motion,
                 Type: node.Case<View.Text>().Bind(static text => text.Role))) switch {
                     (var sheeted, { Type.IsNone: true }) when node.Style is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } => sheeted,
-                    (var sheeted, var key) when sheeted._entered.TryGetValue(key, out Cascade? held) => held,
-                    (var sheeted, var key) => sheeted._entered[key] = (key.Role.IsSome, key.Backs,
-                            sheeted.Resolved(key.Role.IfNone(sheeted.Enclosing.Role), key.Inherits ? key.States.Union(sheeted.Enclosing.States) : key.States, key.Tint, key.Motion,
-                                key.Type)) switch {
-                                    (false, _, var style) => sheeted with { Enclosing = style },
-                                    (true, var backs, var style) => sheeted with {
+                    (var sheeted, var key) => sheeted._entered.GetOrAdd(key, static (entry, scope) => (entry.Role.IsSome, entry.Backs,
+                            scope.Resolved(entry.Role.IfNone(scope.Enclosing.Role), entry.Inherits ? entry.States.Union(scope.Enclosing.States) : entry.States, entry.Tint, entry.Motion,
+                                entry.Type)) switch {
+                                    (false, _, var style) => scope with { Enclosing = style },
+                                    (true, var backs, var style) => scope with {
                                         Sheet = style.Cascaded.Within switch {
-                                    { IsEmpty: true } => sheeted.Sheet,
-                                            var within => sheeted.Sheet.Combine(new StyleSheet(within)),
+                                            { IsEmpty: true } => scope.Sheet,
+                                            var within => scope.Sheet.Combine(new StyleSheet(within)),
                                         },
                                         Enclosing = style,
                                         Background = backs
-                                    ? style.Solid.Bind(style.Color).Map(color => color.ToUnicolour().Blend(sheeted.Background.ToUnicolour(), BlendMode.Normal).ToSKColorF())
-                                        .IfNone(sheeted.Background)
-                                    : sheeted.Background,
+                                            ? style.Solid.Bind(style.Color).Map(color => color.ToUnicolour().Blend(scope.Background.ToUnicolour(), BlendMode.Normal).ToSKColorF())
+                                                .IfNone(scope.Background)
+                                            : scope.Background,
                                     },
-                                },
+                                }, sheeted),
                 };
 
     private RoleStyle Resolved(StyleRole role, HashSet<StyleState> states, Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type)

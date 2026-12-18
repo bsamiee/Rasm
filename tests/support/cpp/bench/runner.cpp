@@ -270,7 +270,9 @@ struct Measurement::Session {
             const auto growth = ended[Quantity::footprint_bytes] - began[Quantity::footprint_bytes];
             footprint_complete = footprint_complete && std::isfinite(growth);
             const auto next = total.after(began, ended.with(Quantity::footprint_bytes, growth), Reading::none());
-            return footprint_complete ? next : next.with(Quantity::footprint_bytes, std::numeric_limits<double>::quiet_NaN());
+            constexpr auto unavailable = std::numeric_limits<double>::quiet_NaN();
+            return next.with(Quantity::footprint_bytes, footprint_complete ? next[Quantity::footprint_bytes] : unavailable)
+                .with(Quantity::peak_bytes, std::isfinite(next[Quantity::live_bytes]) ? next[Quantity::peak_bytes] : unavailable);
         }
     };
 
@@ -350,29 +352,38 @@ auto Measurement::publish() -> void {
     const auto* const hardware = std::get_if<Session::Hardware>(&session_->meter);
     const double iterations = static_cast<double>(state_.iterations());
     const auto total = session_->total.with(Quantity::iterations, iterations);
-    std::ranges::for_each(published, [&](const Published& row) {
-        const double denominator = row.per.transform([&total](Quantity per) { return total[per]; }).value_or(1.0);
-        const double value = denominator > 0.0 ? total[row.value] / denominator : std::numeric_limits<double>::quiet_NaN();
-        if (std::isfinite(value)) {
-            state_.counters[std::string{row.metric.name}] = benchmark::Counter{value, hardware && row.per ? benchmark::Counter::kAvgThreads : benchmark::Counter::kDefaults};
-        }
+    const auto publish = [&] {
+        std::ranges::for_each(published, [&](const Published& row) {
+            const double denominator = row.per.transform([&total](Quantity per) { return total[per]; }).value_or(1.0);
+            const double value = denominator > 0.0 ? total[row.value] / denominator : std::numeric_limits<double>::quiet_NaN();
+            if (std::isfinite(value)) {
+                state_.counters[std::string{row.metric.name}] = benchmark::Counter{value, hardware && row.per ? benchmark::Counter::kAvgThreads : benchmark::Counter::kDefaults};
+            }
+        });
+        const std::array defects{
+            Defect_check{
+                .triggered = state_.threads() == 1 && total[Quantity::cycles] > settled_cycles
+                             && total[Quantity::performance_cycles] < minimum_performance_share * total[Quantity::cycles],
+                .defect = Defect::efficiency_core
+            },
+            Defect_check{.triggered = hardware && hardware->interrupted, .defect = Defect::host_stopped_counting},
+            Defect_check{.triggered = hardware && thermal_state() != hardware->thermal, .defect = Defect::thermal_change}
+        };
+        const Note note{
+            .defects = defects | std::views::filter(&Defect_check::triggered) | std::views::transform(&Defect_check::defect) | std::ranges::to<std::vector>(),
+            .sites = hardware == nullptr ? call_sites(iterations) : std::vector<Call_site>{}
+        };
+        state_.counters["invalid"] = note.defects.empty() ? 0.0 : 1.0;
+        const auto label = !note.defects.empty() || !note.sites.empty() ? std::optional{glz::ex::write_json(note)} : std::nullopt;
+        std::ranges::for_each(label, [this](const std::string& value) { state_.SetLabel(value); });
+    };
+    constexpr std::array required{Quantity::alloc_count, Quantity::alloc_bytes, Quantity::live_bytes};
+    const auto missing = hardware != nullptr ? published.end() : std::ranges::find_if(published, [&](const Published& row) {
+        return std::ranges::contains(required, row.value) && !std::isfinite(total[row.value]);
     });
-    const std::array defects{
-        Defect_check{
-            .triggered = state_.threads() == 1 && total[Quantity::cycles] > settled_cycles
-                         && total[Quantity::performance_cycles] < minimum_performance_share * total[Quantity::cycles],
-            .defect = Defect::efficiency_core
-        },
-        Defect_check{.triggered = hardware && hardware->interrupted, .defect = Defect::host_stopped_counting},
-        Defect_check{.triggered = hardware && thermal_state() != hardware->thermal, .defect = Defect::thermal_change}
-    };
-    const Note note{
-        .defects = defects | std::views::filter(&Defect_check::triggered) | std::views::transform(&Defect_check::defect) | std::ranges::to<std::vector>(),
-        .sites = hardware ? std::vector<Call_site>{} : call_sites(iterations)
-    };
-    state_.counters["invalid"] = note.defects.empty() ? 0.0 : 1.0;
-    const auto label = !note.defects.empty() || !note.sites.empty() ? std::optional{glz::ex::write_json(note)} : std::nullopt;
-    std::ranges::for_each(label, [this](const std::string& value) { state_.SetLabel(value); });
+    return missing == published.end()
+               ? publish()
+               : state_.SkipWithError(std::format("Allocation trace could not report {}. Check allocator logger ownership and whether the allocator exposes block sizes.", missing->metric.name));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

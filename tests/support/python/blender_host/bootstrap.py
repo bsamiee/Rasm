@@ -15,7 +15,7 @@ import sys
 from tempfile import NamedTemporaryFile
 import time
 import tomllib
-from traceback import format_exception, print_exc, print_exception
+from traceback import format_exception
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -42,15 +42,14 @@ def collect_ui_cases(collector: "pytest.Module | pytest.Class", name: str, funct
 
 
 def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, int]:
-    import pytest
-
     from _pytest.capture import CaptureManager
     from _pytest.config import _prepareconfig, ConftestImportFailure, PluginImportFailure, print_conftest_import_error, print_plugin_import_error, print_usage_error
     from _pytest.logging import caplog_handler_key, caplog_records_key, LoggingPlugin
-    from _pytest.outcomes import Exit
+    from _pytest.outcomes import Exit, TEST_OUTCOME
     from _pytest.runner import call_and_report, check_interactive_exception, get_reraise_exceptions, show_test_item
     from _pytest.timing import Instant
     from _pytest.warnings import catch_warnings_for_item
+    import pytest
 
     @dataclass(slots=True)
     class TimerCall:
@@ -144,9 +143,11 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
         finally:
             del item.stash[resume]
             if (steps := timer.steps) is not None and inspect.getgeneratorstate(steps) == inspect.GEN_SUSPENDED:
-                failure = sys.exception()
-                if failure is None and call is not None and call.excinfo is not None:
-                    failure = call.excinfo.value
+                match (sys.exception(), call):
+                    case (None, pytest.CallInfo(excinfo=pytest.ExceptionInfo() as error)):
+                        failure = error.value
+                    case (failure, _):
+                        pass
                 try:
                     close_call(item, timer, steps)
                 except BaseException as cleanup_failure:
@@ -177,8 +178,8 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
         try:
             with logging_for(item.session), warnings_for(item):
                 setup = call_and_report(item, "setup")
-                setup_only = item.config.getoption("setuponly", False)
-                if setup.passed and item.config.getoption("setupshow", False):
+                setup_only = item.config.getoption("setuponly", default=False)
+                if setup.passed and item.config.getoption("setupshow", default=False):
                     show_test_item(item, add_space=not setup_only)
             if setup.passed and not setup_only:
                 yield from stepped(item)
@@ -195,6 +196,24 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
             finally:
                 item.funcargs.clear()
 
+    def run_collected_items(session: pytest.Session, /) -> Generator[float]:
+        if session.config.option.collectonly or (session.testsfailed and not session.config.option.continue_on_collection_errors):
+            session.config.hook.pytest_runtestloop(session=session)
+            return
+
+        for index, item in enumerate(session.items, start=1):
+            following = session.items[index] if index < len(session.items) else None
+            yield from run_item(item, following)
+            match session.shouldfail, session.shouldstop:
+                case reason, _ if reason:
+                    raise session.Failed(reason)
+                case _, reason if reason:
+                    raise session.Interrupted(reason)
+                case _ if following is not None:
+                    yield 0.0
+                case _:
+                    pass
+
     def run_session(config: pytest.Config, /) -> Generator[float, None, int]:
         session = pytest.Session.from_config(config)
         session.exitstatus = pytest.ExitCode.OK
@@ -204,27 +223,20 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
             config.hook.pytest_sessionstart(session=session)
             started = True
             config.hook.pytest_collection(session=session)
-            if config.option.collectonly or (session.testsfailed and not config.option.continue_on_collection_errors):
-                config.hook.pytest_runtestloop(session=session)
-            else:
-                for index, item in enumerate(session.items, start=1):
-                    yield from run_item(item, session.items[index] if index < len(session.items) else None)
-                    if session.shouldfail:
-                        raise session.Failed(session.shouldfail)
-                    if session.shouldstop:
-                        raise session.Interrupted(session.shouldstop)
-                    if index < len(session.items):
-                        yield 0.0
-            if session.testsfailed:
-                session.exitstatus = pytest.ExitCode.TESTS_FAILED
-            elif not session.testscollected:
-                session.exitstatus = pytest.ExitCode.NO_TESTS_COLLECTED
+            yield from run_collected_items(session)
+            match session.testsfailed, session.testscollected:
+                case 0, 0:
+                    session.exitstatus = pytest.ExitCode.NO_TESTS_COLLECTED
+                case 0, _:
+                    pass
+                case _:
+                    session.exitstatus = pytest.ExitCode.TESTS_FAILED
         except session.Failed:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
         except (KeyboardInterrupt, Exit) as interrupted:
             session.exitstatus = interrupted.returncode if isinstance(interrupted, Exit) and interrupted.returncode is not None else pytest.ExitCode.INTERRUPTED
             if not started:
-                print_exception(interrupted)
+                sys.stderr.writelines(format_exception(interrupted))
             config.hook.pytest_keyboard_interrupt(excinfo=pytest.ExceptionInfo.from_current())
         except pytest.UsageError:
             session.exitstatus = pytest.ExitCode.USAGE_ERROR
@@ -232,7 +244,7 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
         except GeneratorExit:
             session.exitstatus = pytest.ExitCode.INTERNAL_ERROR
             raise
-        except BaseException:
+        except (*TEST_OUTCOME, BaseExceptionGroup, SystemExit):
             session.exitstatus = pytest.ExitCode.INTERNAL_ERROR
             try:
                 config.notify_exception(pytest.ExceptionInfo.from_current(), config.option)
@@ -273,13 +285,11 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
         except PluginImportFailure as error:
             print_plugin_import_error(error, sys.stderr)
             return pytest.ExitCode.INTERNAL_ERROR
-        except GeneratorExit:
-            raise
-        except KeyboardInterrupt:
-            print_exc()
+        except KeyboardInterrupt as failure:
+            sys.stderr.writelines(format_exception(failure))
             return pytest.ExitCode.INTERRUPTED
-        except BaseException:
-            print_exc()
+        except (*TEST_OUTCOME, BaseExceptionGroup, SystemExit) as failure:
+            sys.stderr.writelines(format_exception(failure))
             return pytest.ExitCode.INTERNAL_ERROR
 
 
@@ -387,24 +397,14 @@ def main() -> None:
             package, origins_dict = load_archive(path)
 
     import msgspec
+    import psutil
     import pytest
 
     full_args = [
         "-p",
         "rasm_blender_host",
         *(
-            (
-                "-p",
-                "benchmark",
-                f"--benchmark-storage={artifacts}",
-                "-p",
-                "rasm.testing.bench",
-                "-p",
-                "no:randomly",
-                "-p",
-                "no:timeout",
-                *(("-p", "no:memray") if sys.platform != "win32" else ()),
-            )
+            ("-p", "benchmark", f"--benchmark-storage={artifacts}", "-p", "rasm.testing.bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "no:memray") if sys.platform != "win32" else ()))
             if measured
             else ()
         ),
@@ -462,32 +462,32 @@ def main() -> None:
                     return next(steps)
             except StopIteration as completed:
                 code = completed.value
-            except BaseException as failure:
+            except (GeneratorExit, KeyboardInterrupt, OSError, ReferenceError, RuntimeError, TypeError, ValueError) as failure:
                 code = pytest.ExitCode.INTERRUPTED if isinstance(failure, KeyboardInterrupt) else pytest.ExitCode.INTERNAL_ERROR
                 if inspect.getgeneratorstate(steps) == inspect.GEN_SUSPENDED:
                     try:
                         steps.throw(failure)
                     except StopIteration as completed:
                         code = completed.value
-                    except BaseException as cleanup_failure:
+                    except (GeneratorExit, OSError) as cleanup_failure:
                         if cleanup_failure is not failure:
                             failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
-                        print_exception(failure)
+                        sys.stderr.writelines(format_exception(failure))
                 else:
-                    print_exception(failure)
+                    sys.stderr.writelines(format_exception(failure))
 
             try:
                 _record_verdict(code)
-            except BaseException:
+            except (ImportError, KeyboardInterrupt, OSError, ReferenceError, RuntimeError, TypeError, ValueError, psutil.Error) as failure:
                 code = pytest.ExitCode.INTERNAL_ERROR
-                print_exc()
+                sys.stderr.writelines(format_exception(failure))
 
             try:
                 with bpy.context.temp_override(window=window()):
                     if "FINISHED" in bpy.ops.wm.quit_blender():
                         return None
-            except Exception:
-                print_exc()
+            except (ReferenceError, RuntimeError, ValueError) as failure:
+                sys.stderr.writelines(format_exception(failure))
             sys.exit(code or pytest.ExitCode.INTERNAL_ERROR)
 
         bpy.app.timers.register(tick, persistent=True)

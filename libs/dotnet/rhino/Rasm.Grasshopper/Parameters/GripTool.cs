@@ -1,3 +1,4 @@
+using Grasshopper2.Components;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
@@ -75,13 +76,30 @@ public static class GripTool {
     private static bool Active(RhinoDoc model) => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == model.RuntimeSerialNumber;
 
     private static bool Visible(Document document, AbstractParameter owner)
-        => ReferenceEquals(document, owner.Document) && document.State is not (DocumentState.Closed or DocumentState.Closing)
-            && document.Display is { Enabled: true, DrawWires: true } display && display.IsDrawn(owner.FoundingObject);
+        => ReferenceEquals(document, owner.Document)
+            && document.State is not (DocumentState.Closed or DocumentState.Closing)
+            && document.Display is { Enabled: true, DrawWires: true } display
+            && display.IsDrawn(owner.FoundingObject)
+            && (ReferenceEquals(owner.FoundingObject, owner)
+                || (owner is { Activity: ObjectActivity.Enabled, Display: ObjectDisplay.Visible }
+                    && (owner.Kind is not Kind.Input
+                        || owner.FoundingObject is not ModularComponent modular
+                        || modular.ModularInputs.IsVisible(modular.Parameters.IndexOfInput(owner)))));
 
-    private static Unit Draw(DisplayPipeline pipeline, DragHit hit) => fun(() => {
-        System.Drawing.Color color = AppearanceSettings.FeedbackColor;
-        Optional(hit.HintingCurves).Iter(curves => toSeq(curves).Iter(curve => pipeline.DrawCurve(curve, color)));
-        Optional(hit.SmallPoints).Iter(points => pipeline.DrawPoints(points, PointStyle.RoundControlPoint, 3f, color));
-        Optional(hit.LargePoints).Iter(points => pipeline.DrawPoints(points, PointStyle.RoundActivePoint, 5f, AppearanceSettings.SelectedObjectColor));
-    })();
+    private static Unit Draw(DisplayPipeline pipeline, DragHit hit) {
+        System.Drawing.Color feedback = AppearanceSettings.FeedbackColor;
+        System.Drawing.Color active = AppearanceSettings.SelectedObjectColor;
+        DisplayPen guide = new() { Color = feedback, Thickness = 2f, PatternLengthInWorldUnits = false };
+        guide.SetPattern([5f, 10f]);
+        pipeline.PushDepthTesting(false);
+        try {
+            _ = Optional(hit.HintingCurves).Iter(curves => toSeq(curves).Iter(curve => pipeline.DrawCurve(curve, guide)));
+            _ = Optional(hit.ActiveCurves).Iter(curves => toSeq(curves).Iter(curve => pipeline.DrawCurve(curve, active, 4)));
+            _ = Optional(hit.SmallPoints).Iter(points => pipeline.DrawPoints(points, PointStyle.RoundControlPoint, 3f, feedback));
+            _ = Optional(hit.LargePoints).Iter(points => pipeline.DrawPoints(points, PointStyle.RoundActivePoint, 5f, active));
+            return unit;
+        } finally {
+            pipeline.PopDepthTesting();
+        }
+    }
 }

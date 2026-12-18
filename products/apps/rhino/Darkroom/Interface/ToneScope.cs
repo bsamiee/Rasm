@@ -28,28 +28,35 @@ internal sealed partial class WaveformSignal {
     public static readonly WaveformSignal Green = new(1);
     public static readonly WaveformSignal Blue = new(2);
     public static readonly WaveformSignal Luma = new(3);
+    public static readonly WaveformSignal Rgb = new(4);
 }
 
 internal static class ToneScope {
     private static readonly Key s_picture = new Key.Named(nameof(LevelsReading.PictureHistogram));
-    private static readonly Key s_source = new Key.Named(nameof(LevelsReading.PlainHistogram));
+    private static readonly Key s_source = new Key.Named(nameof(LevelsReading.Luma));
     private static readonly Key s_field = new Key.Named(nameof(LevelsReading.ScopePlot));
     private static readonly Notation s_stops = new Notation.Number(0) { Signed = true };
-    private static readonly Notation s_probeStops = new Notation.Number { Signed = true };
+    private static readonly Notation s_probeStops = new Notation.Number(3) { Signed = true };
     private static readonly Notation s_count = new Notation.Number(0);
     private static readonly StyleRole s_plot = new();
     private static readonly StyleRole s_density = new(StyleRole.Series);
+    private static readonly StyleRole s_channel = new(StyleRole.Series);
     private static readonly StyleRole s_signal = new(StyleRole.Series);
     private static readonly StyleRole s_sourceLine = new(StyleRole.Series);
     private static readonly StyleRole s_reference = new(StyleRole.Grid);
     private static readonly StyleRole s_white = new(StyleRole.Grid);
-    private static readonly StyleRole s_exposure = new(StyleRole.Grid);
     private static readonly StyleRole s_probe = new(StyleRole.Crosshair);
     private static readonly StyleRole s_target = new();
+    private static readonly StyleRole s_targetGamut = new();
+    private static readonly Seq<WaveformSignal> s_channels = [WaveformSignal.Red, WaveformSignal.Green, WaveformSignal.Blue];
+    private static readonly ColorValue s_red = ChannelInk("#EF8E83", "#A32D21");
+    private static readonly ColorValue s_green = ChannelInk("#A4D092", "#39652C");
+    private static readonly ColorValue s_blue = ChannelInk("#89B8EF", "#24588E");
     private static readonly Seq<(ScopeKind Kind, WaveformSignal Signal)> s_modes = [
         (ScopeKind.Histogram, WaveformSignal.Luma),
+        (ScopeKind.Histogram, WaveformSignal.Rgb),
         (ScopeKind.Waveform, WaveformSignal.Luma),
-        .. toSeq(WaveformSignal.Items).Filter(static signal => signal != WaveformSignal.Luma).Map(static signal => (ScopeKind.Waveform, signal)),
+        .. s_channels.Map(static signal => (ScopeKind.Waveform, signal)),
         (ScopeKind.Vectorscope, WaveformSignal.Luma),
         (ScopeKind.Chromaticity, WaveformSignal.Luma),
     ];
@@ -71,9 +78,8 @@ internal static class ToneScope {
                 }),
             ],
         }),
-        (s_density, ViewStyle.Unpainted with {
-            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.4f)))),
-        }),
+        (s_density, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.52f)))) }),
+        (s_channel, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Data())), Lengths = [(StyleLength.Stroke, new Metric.Stems(1.5f))] }),
         (s_signal, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Data())) }),
         (s_sourceLine, Line(0.81f, 1f)),
         (s_reference, Line(0.44f, 0.85f)),
@@ -82,13 +88,9 @@ internal static class ToneScope {
                 Cap = SKStrokeCap.Butt, Patterns = [Seq<PathEffect>(PathEffect.Dash.Validated([1f, 2f]).ThrowIfFail())],
             }),
         }),
-        (s_exposure, Line(0.78f, 1f) with {
-            Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.78f))) {
-                Cap = SKStrokeCap.Butt, Patterns = [Seq<PathEffect>(PathEffect.Dash.Validated([3f, 2f]).ThrowIfFail())],
-            }),
-        }),
         (s_probe, Line(0.68f, 1f)),
         (s_target, ViewStyle.Unpainted with { Text = DarkroomInterface.Inked(Fraction.Create(0.78f)) }),
+        (s_targetGamut, Line(0.29f, 1f)),
     ]);
 
     private static ViewStyle Line(float opacity, float width) => ViewStyle.Unpainted with {
@@ -112,88 +114,117 @@ internal static class ToneScope {
                     Control = new FieldForm<float>.Drawn(exposure => Expanded(room, levels, exposure, size)),
                 },
                 None: () => Row.Show<DarkroomState>(Title(LocalText.Culture, (room.View.Scope, room.View.Waveform)),
-                    _ => Measuring(LocalText.Culture) with { BoxSizing = new BoxSizing(DarkroomInterface.Fixed(size.Width), DarkroomInterface.Fixed(size.Height)) })),
+                    _ => Status(room.Picture, LocalText.Culture) with { BoxSizing = new BoxSizing(DarkroomInterface.Fixed(size.Width), DarkroomInterface.Fixed(size.Height)) })),
             Row.Change(DarkroomWords.Write(LocalText.Culture, "Pill.Done"), static (DarkroomState state) => state.Tooled(None)),
         ];
 
-    internal static View HighlightSummary(LevelsReading levels, CultureInfo culture)
-        => levels.Clipped.Map<View>(share => new View.Text(DarkroomWords.Write(culture, "Levels.Clipped",
-            ("percent", double.Round(100d * (float)share, 1, MidpointRounding.AwayFromZero)))) {
-            Role = TypeRole.Note,
-            MaxLines = 1,
-            Behavior = Behavior.None with {
-                Help = new View.Text(DarkroomWords.Write(culture, "Levels.HighlightHint")),
-            },
-        }).IfNone(static () => new View.Layers());
+    internal static Seq<View> Clipping(PictureReading picture, CultureInfo culture, bool compact = false)
+        => picture.LevelsPending ? [Status(picture, culture)]
+            : picture.Levels.Bind(static levels => levels.Clipping).Map(clipped =>
+                compact ? Seq(Clipped("Levels.Highlights", clipped.Highlights, culture))
+                    : Seq(Clipped("Levels.Shadows", clipped.Shadows, culture), Clipped("Levels.Highlights", clipped.Highlights, culture))).IfNone([]);
 
-    internal static Chart Histogram(LevelsReading levels, Bound<float> exposure, bool columns, Option<IO<Unit>> activated = default) {
+    private static View Clipped(string key, Fraction share, CultureInfo culture) {
+        double percent = 100d * (float)share;
+        return new View.Text(DarkroomWords.Write(culture, key, ("percent", percent is > 0d and < 0.1d
+            ? DarkroomWords.Write(culture, "Levels.LessThan", ("limit", 0.1d))
+            : double.Round(percent, 1, MidpointRounding.AwayFromZero).ToString("0.#", culture)))) {
+            Role = TypeRole.Note, MaxLines = 1,
+            Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(culture, "Levels.ClippingHint")) },
+        };
+    }
+
+    internal static Scale ExposureScale(Domain<float> domain)
+        => (domain is Domain<float>.Measured measured ? measured.Scale : PicturePart.LightStops) with {
+            Notation = PicturePart.Stops with { Decimals = 2 }, Step = 0.01d,
+        };
+
+    internal static Chart Histogram(LevelsReading levels, Bound<float> exposure, bool compact, Option<IO<Unit>> activated = default,
+        bool rgb = false) {
         CultureInfo culture = exposure.Format.Culture;
-        AxisRange stops = levels.Stops;
-        Samples picture = levels.PictureHistogram;
-        Samples reference = Smooth(levels.PlainHistogram);
-        float peak = Peak(picture.Reach.Joined(reference.Reach));
+        AxisRange stops = compact ? ScopeKind.Stops : ScopeKind.HistogramStops;
+        int bins = int.CreateChecked(stops.Span * ScopeKind.BinsPerStop);
+        float half = 0.5f / ScopeKind.BinsPerStop;
+        AxisRange centers = AxisRange.Validated(stops.From + half, stops.To - half).ThrowIfFail();
+        (Samples picture, Samples reference) = levels.Luma(compact);
+        Seq<(Key Key, string Name, Samples Counts, Option<ColorValue> Color)> channels = rgb
+            ? s_channels.Choose(signal => levels.PictureHistogram.At(signal.Key).Map(counts => (
+                (Key)new Key.Ordinal((uint)signal.Key), DarkroomWords.Write(culture, SignalName(signal)), counts, Some(SignalInk(signal))))).Strict()
+            : [];
+        float peak = rgb ? channels.Map(static channel => Peak(channel.Counts.Reach)).DefaultIfEmpty(1f).Max()
+            : Peak(picture.Reach.Joined(reference.Reach));
         AxisRange heights = AxisRange.Validated(0f, peak).ThrowIfFail();
         PlotPlane.Cartesian plane = new(new Axis.Linear(stops) { Notation = s_stops },
             new Axis.Linear(heights) { Exponent = Factor.Clamped(0.5f), Notation = s_count });
-        Scale light = exposure.Domain is Domain<float>.Measured measured
-            ? measured.Scale with { Notation = PicturePart.LightStops.Notation, Step = PicturePart.LightStops.Step }
-            : PicturePart.LightStops;
-        Figure density = columns
-            ? new Figure.Bars(Centers(picture), picture) { Width = Fraction.Create(0.7f), MinimumPixels = Factor.Clamped(1.5f) }
-            : new Figure.Curve(Centers(picture), picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
-        return new Chart(
-            new Series(s_picture, DarkroomWords.Write(culture, "Strip.Picture"), density) { Role = s_density },
-            new Series(s_source, DarkroomWords.Write(culture, "Strip.Render"),
-                new Figure.Curve(Centers(reference), reference) { Interpolation = Interpolation.Monotone }) { Role = s_sourceLine }) {
+        Scale light = ExposureScale(exposure.Domain);
+        Figure density = compact
+            ? new Figure.Bars(centers, picture) { MinimumPixels = Factor.Clamped(1.4f) }
+            : new Figure.Curve(centers, picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
+        Seq<Series> series = rgb ? channels.Map(channel => new Series(channel.Key, channel.Name, new Figure.Curve(centers, channel.Counts) {
+                Interpolation = Interpolation.Monotone,
+            }) { Role = s_channel, Color = channel.Color }) : [
+            new Series(s_picture, DarkroomWords.Write(culture, "Levels.Current"), density) { Role = s_density },
+            new Series(s_source, DarkroomWords.Write(culture, "Levels.Formation"), new Figure.Curve(centers, reference) {
+                Interpolation = Interpolation.Monotone,
+            }) { Role = s_sourceLine },
+        ];
+        return new Chart(series) {
             Plane = plane,
             Guides = Some(Seq(new Guide(PhysicalAxis.Horizontal) {
                 Ticks = toSeq(Range(int.CreateChecked(stops.Low), int.CreateChecked(stops.Span) + 1))
-                    .Map(static stop => (Value: (float)stop, Major: stop % ScopeKind.ContourInterval == 0)),
-                Format = Some<Func<float, string>>(at => at is 0f && !columns ? DarkroomWords.Write(culture, "Strip.MiddleGrayAxis") : exposure.Format.Write(s_stops, at)),
+                    .Map(stop => (Value: (float)stop, Major: stop % (compact ? ScopeKind.ContourInterval : 2 * ScopeKind.ContourInterval) == 0)),
+                Format = Some<Func<float, string>>(at => exposure.Format.Write(s_stops, at)),
             })),
             Annotations = [
                 Pin(plane, Grid(PhysicalAxis.Horizontal, 0f, s_reference)),
                 Pin(plane, Grid(PhysicalAxis.Horizontal, LevelsReading.DisplayWhite, s_white)),
-                .. exposure.Value.Filter(at => float.Abs(at) >= stops.Span / int.Max(2, picture.Values.Length))
-                    .Map(at => Pin(plane, Grid(PhysicalAxis.Horizontal, at, s_exposure))).ToSeq(),
             ],
             PlotStyle = new(s_plot) { Rules = s_styles },
             ShowLegend = false,
             Probe = Some<Func<PlotPlane, Nearest, View>>((frame, nearest) =>
-                (nearest.Data.Find(s_picture).Map(static sample => sample.Value) || nearest.Data.Find(s_source).Map(static sample => sample.Value))
-                    .Map<View>(at => Readout(frame, at, DarkroomWords.Write(culture, "Levels.HistogramReading",
-                        ("stop", exposure.Format.Write(s_probeStops, at.X)),
-                        ("picture", Count(picture, at.X, stops).Map(value => exposure.Format.Write(s_count, value)).IfNone("—")),
-                        ("source", Count(levels.PlainHistogram, at.X, stops).Map(value => exposure.Format.Write(s_count, value)).IfNone("—"))), horizontal: false))
-                    .IfNone(static () => new View.Layers())),
+                (nearest.Position || series.Choose(line => nearest.Data.Find(line.Key).Map(static sample => sample.Value)).Head)
+                .Map(at => int.Clamp(int.CreateSaturating((at.X - stops.Low) * ScopeKind.BinsPerStop), 0, bins - 1))
+                .Map(bin => Readout(frame, new Vector2(centers.Low + (float)bin / ScopeKind.BinsPerStop, 0f), Reading(bin), horizontal: false))
+                .IfNone(static () => new View.Layers())),
             Interaction = new Part.Drag<float>(exposure with { Domain = new Domain<float>.Measured(light) }, new Grips<float>(
-                value => [new Grip(Key.Slot.Handle, new Vector2(float.Clamp(value, stops.Low, stops.High), heights.Mid))],
-                (value, moved, _) => (moved.Head.Map(static grip => grip.At.X).IfNone(value), [])) {
+                _ => [new Grip(Key.Slot.Handle, new Vector2(0f, heights.Mid))],
+                (value, moved, _) => (moved.Head.Map(grip => (float)light.Nearest(value + grip.At.X).At).IfNone(value), [])) {
                 Placed = static (value, _, _) => Some((value, Key.Slot.Handle)),
                 Incremented = Some<Func<float, Key, int, Gear, Option<float>>>((value, _, steps, gear) => Some((float)light.Nudged(value, steps, gear))),
                 Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => Some((float)light.Nearest(value).At)),
             }) {
                 Activated = activated.Map<Func<SKRect, IO<Unit>>>(run => _ => run),
                 Ground = CursorShape.Resizing(PhysicalAxis.Horizontal),
-                Face = static (_, _) => new View.Layers(),
+                Face = (_, _) => new View.Layers { Spoken = Accessible.Derived with {
+                    Role = AccessRole.Slider,
+                    Value = exposure.Value.Map<AccessValue>(value => new AccessValue.Ranged(value, light.Limits.Low, light.Limits.High) {
+                        Description = exposure.Format.Write(light.Notation, value),
+                    }),
+                } },
             },
         };
 
-        AxisRange Centers(Samples samples) {
-            float half = stops.Span / (2f * int.Max(2, samples.Values.Length));
-            return AxisRange.Validated(stops.From + half, stops.To - half).ThrowIfFail();
-        }
-    }
+        View Reading(int bin) => new View.Flex(PhysicalAxis.Vertical, [
+            Note(BinName(bin)),
+            .. (rgb ? channels.Choose(channel => Label(channel.Name, channel.Counts, bin)) :
+                Seq(Label(DarkroomWords.Write(culture, "Levels.Look"), picture, bin),
+                    Label(DarkroomWords.Write(culture, "Levels.Source"), reference, bin)).Somes()).Map(Note),
+        ]) { Style = new(StyleRole.Readout), Gap = Gap.Inner };
 
-    private static Samples Smooth(Samples samples) {
-        float Sample(int index) => samples.Values.Span[int.Clamp(index, 0, samples.Values.Length - 1)];
-        return new Samples(Enumerable.Range(0, samples.Values.Length).Select(index =>
-            (Sample(index - 2) + 2f * Sample(index - 1) + 3f * Sample(index) + 2f * Sample(index + 1) + Sample(index + 2)) / 9f).ToArray());
-    }
+        string BinName(int bin) => (bin, compact) switch {
+            (0, _) => Describe("Levels.BelowStop", stops.Low + 2f * half),
+            (_, false) when bin == bins - 1 => Describe("Levels.AtOrAboveStop", stops.High - 2f * half),
+            _ => Describe("Levels.HistogramReading", centers.Low + (float)bin / ScopeKind.BinsPerStop),
+        };
 
-    private static Option<float> Count(Samples samples, float stop, AxisRange stops)
-        => samples.Values.IsEmpty ? None : Some(samples.Values.Span[int.Clamp(
-            int.CreateSaturating((stop - stops.Low) / stops.Span * samples.Values.Length), 0, samples.Values.Length - 1)]);
+        string Describe(string key, float stop) => DarkroomWords.Write(culture, key, ("stop", exposure.Format.Write(s_probeStops, stop)));
+
+        Option<string> Label(string signal, Samples samples, int bin)
+            => Conversions.Present(bin >= 0 && bin < samples.Values.Length, bin)
+                .Map(index => DarkroomWords.Write(culture, "Levels.Count", ("signal", signal), ("count", exposure.Format.Write(s_count, samples.Values.Span[index]))));
+
+        static View Note(string text) => new View.Text(text) { Role = TypeRole.Note, MaxLines = 1 };
+    }
 
     internal static Fin<Figure.Field> Density(int columns, int rows, ReadOnlyMemory<float> values) {
         Samples counts = new(values);
@@ -206,26 +237,32 @@ internal static class ToneScope {
     private static View Expanded(DarkroomState room, LevelsReading levels, Bound<float> exposure, SKSize size) {
         ScopeKind scope = room.View.Scope;
         CultureInfo culture = exposure.Format.Culture;
-        View chart = scope == ScopeKind.Histogram ? Histogram(levels, exposure, columns: false) with {
-                Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(culture, "Levels.HistogramHint")) },
+        bool rgb = room.View.Waveform == WaveformSignal.Rgb;
+        View chart = scope == ScopeKind.Histogram ? Histogram(levels, exposure, compact: false, rgb: rgb) with {
+                Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(culture, rgb ? "Levels.RgbHint" : "Levels.HistogramHint")) },
             }
             : levels.ScopePlot.Filter(held => held.Kind == scope).Bind(held => held.Fields
                 .At(held.Specification is Scope.Waveform ? room.View.Waveform.Key : 0)
                 .Map<View>(plot => FieldChart(room, held.Specification, plot, exposure.Format)))
-                .IfNone(() => Measuring(culture));
+                .IfNone(() => Status(room.Picture, culture));
+        Seq<View> info = Clipping(room.Picture, culture).Cons(new View.Text(Title(culture, (scope, room.View.Waveform))) {
+            Role = TypeRole.Note, MaxLines = 1,
+        }.Stretched(PhysicalAxis.Horizontal));
+        View captions = new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, info) { Align = UnitPoint.Center, Gap = Gap.Inset },
+            new View.Flex(PhysicalAxis.Vertical, info) { Gap = Gap.Inner }) { Along = PhysicalAxis.Horizontal };
         return new View.Flex(PhysicalAxis.Vertical,
-            chart with { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(size.Height)) },
-            new View.Flex(PhysicalAxis.Horizontal,
-                new View.Text(Title(culture, (scope, room.View.Waveform))) { Role = TypeRole.Note, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
-                HighlightSummary(levels, culture)) { Align = UnitPoint.Center, Gap = Gap.Inner }) {
+            chart with { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(size.Height)) }, captions) {
             BoxSizing = new BoxSizing(DarkroomInterface.Fixed(size.Width), Sizing.Content),
             Gap = Gap.Inner,
         };
     }
 
-    internal static View Measuring(CultureInfo culture)
-        => new View.Flex(PhysicalAxis.Horizontal, new View.Text(DarkroomWords.Write(culture, "Levels.Measuring")) {
-            Role = TypeRole.Note,
+    internal static View Status(PictureReading picture, CultureInfo culture)
+        => Status(culture, picture.Frame.IsNone ? "Levels.NoPicture" : picture.LevelsPending ? "Levels.Waiting" : "Levels.Unavailable");
+
+    internal static View Status(CultureInfo culture, string key)
+        => new View.Flex(PhysicalAxis.Horizontal, new View.Text(DarkroomWords.Write(culture, key)) {
+            Role = TypeRole.Note, MaxLines = 2,
             Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
         }) { Align = UnitPoint.Center };
 
@@ -265,8 +302,10 @@ internal static class ToneScope {
             Probe = Some<Func<PlotPlane, Nearest, View>>((plane, nearest) =>
                 (from sample in nearest.Data.Find(s_field)
                  from count in plot.Cell(sample.Index)
-                 select Readout(plane, sample.Value, DarkroomWords.Write(format.Culture, "Levels.Cell",
-                     ("coordinates", plane.Spoken(sample.Value, format)), ("count", format.Write(s_count, count))), horizontal: true))
+                 select Readout(plane, sample.Value, new View.Text(DarkroomWords.Write(format.Culture, "Levels.Cell",
+                     ("coordinates", plane.Spoken(sample.Value, format)), ("count", format.Write(s_count, count)))) {
+                         Role = TypeRole.Note, Style = new(StyleRole.Readout),
+                     }, horizontal: true))
                     .IfNone(static () => new View.Layers())),
         };
     }
@@ -274,14 +313,15 @@ internal static class ToneScope {
     private static Seq<Pinned> Targets(Scope.Vectorscope scope, PlotPlane.Cartesian plane) {
         const float ReferenceSignal = 0.75f;
         Seq<(Vector2 At, string Label)> points = Seq(
-            (Vector3.UnitX, "R"), (Vector3.UnitY, "G"), (Vector3.UnitZ, "B"),
-            (Vector3.One - Vector3.UnitX, "Cy"), (Vector3.One - Vector3.UnitY, "Mg"), (Vector3.One - Vector3.UnitZ, "Ye")).Map(target => {
+            (Vector3.UnitX, "R"), (Vector3.One - Vector3.UnitZ, "Ye"), (Vector3.UnitY, "G"), (Vector3.One - Vector3.UnitX, "Cy"),
+            (Vector3.UnitZ, "B"), (Vector3.One - Vector3.UnitY, "Mg")).Map(target => {
             Vector4 encoded = Vector4.Transform(new Vector4(ReferenceSignal * target.Item1, 1f), scope.ToYpbpr);
             return (new Vector2(encoded.Y, encoded.Z), target.Item2);
         }).Strict();
         return [
             Pin(plane, Grid(PhysicalAxis.Horizontal, 0f, s_reference)),
             Pin(plane, Grid(PhysicalAxis.Vertical, 0f, s_reference)),
+            Pin(plane, new View.Mark(new Figure.Path(points.Map(static target => target.At)) { Closed = true }) { Style = new(s_targetGamut), Inspect = false }),
             Pin(plane, new Figure.Points(points.Map(static target => target.At).Add(Vector2.Zero))),
             .. points.Map(static target => new Pinned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = new(s_target) }) {
                 Align = target.At.X >= 0f ? UnitPoint.BottomTrailing : UnitPoint.BottomLeading,
@@ -299,7 +339,7 @@ internal static class ToneScope {
         ];
     }
 
-    private static View Readout(PlotPlane plane, Vector2 at, string value, bool horizontal) {
+    private static View Readout(PlotPlane plane, Vector2 at, View value, bool horizontal) {
         Axis x = plane.Dimension(PhysicalAxis.Horizontal).IfNone(PlotPlane.Cartesian.Unit.X);
         Axis y = plane.Dimension(PhysicalAxis.Vertical).IfNone(PlotPlane.Cartesian.Unit.Y);
         bool trailing = x.Fraction(at.X) < 0.5f;
@@ -307,7 +347,7 @@ internal static class ToneScope {
         return new View.Plotted(plane, [
             Pin(plane, Grid(PhysicalAxis.Horizontal, at.X, s_probe)),
             .. horizontal ? Seq(Pin(plane, Grid(PhysicalAxis.Vertical, at.Y, s_probe))) : [],
-            new Pinned(corner, new View.Text(value) { Role = TypeRole.Note, Style = new(StyleRole.Readout) }) {
+            new Pinned(corner, value) {
                 Align = trailing ? UnitPoint.TopTrailing : UnitPoint.Start,
             },
         ]) { Style = new(None) { Rules = s_styles } }.Grown();
@@ -326,18 +366,18 @@ internal static class ToneScope {
     private static AxisRange Symmetric(float span) => AxisRange.Validated(-span, span).ThrowIfFail();
 
     private static string Title(CultureInfo culture, (ScopeKind Kind, WaveformSignal Signal) mode) => mode.Kind.Map(
-        histogram: DarkroomWords.Write(culture, "Levels.Histogram"),
+        histogram: DarkroomWords.Write(culture, mode.Signal == WaveformSignal.Rgb ? "Levels.RgbHistogram" : "Levels.Histogram"),
         waveform: DarkroomWords.Write(culture, "Levels.WaveformSignal", ("scope", DarkroomWords.Write(culture, "Levels.Waveform")),
             ("signal", DarkroomWords.Write(culture, SignalName(mode.Signal)))),
         vectorscope: DarkroomWords.Write(culture, "Levels.Vectorscope"),
         chromaticity: DarkroomWords.Write(culture, "Levels.Chromaticity"));
 
     private static string SignalName(WaveformSignal signal) => signal.Map(
-        red: "Levels.Red", green: "Levels.Green", blue: "Levels.Blue", luma: "Levels.Signal");
+        red: "Levels.Red", green: "Levels.Green", blue: "Levels.Blue", luma: "Levels.Signal", rgb: "Levels.Rgb");
 
     private static ColorValue SignalInk(WaveformSignal signal) => signal.Map<ColorValue>(
-        red: ChannelInk("#EF8E83", "#A32D21"), green: ChannelInk("#A4D092", "#39652C"), blue: ChannelInk("#89B8EF", "#24588E"),
-        luma: DarkroomInterface.Inked(Fraction.Create(0.74f)));
+        red: s_red, green: s_green, blue: s_blue,
+        luma: DarkroomInterface.Inked(Fraction.Create(0.74f)), rgb: DarkroomInterface.Inked(Fraction.Create(0.74f)));
 
     private static ColorValue ChannelInk(string onDark, string onLight)
         => new ColorValue.Contrasting(new ColorValue.Ground(), [new ColorValue.Fixed(new Unicolour(onDark)), new ColorValue.Fixed(new Unicolour(onLight))]);

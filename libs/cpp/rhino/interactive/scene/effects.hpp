@@ -18,6 +18,10 @@ enum Gradient_mode : uint32_t { gradient_mode_linear, gradient_mode_radial };
 
 enum Inset_annotations : uint32_t { inset_annotations_none, inset_annotations_top_down, inset_annotations_bottom_up };
 
+enum Stroke_cap : uint32_t { stroke_cap_flat, stroke_cap_round };
+
+enum Stroke_ends : uint32_t { stroke_ends_joined = 0U, stroke_ends_start = 1U, stroke_ends_finish = 2U, stroke_ends_both = 3U };
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Surface_vertex {
@@ -26,10 +30,10 @@ struct Surface_vertex {
     packed_float2 plane;
 };
 
-struct Stroke_vertex {
+struct Stroke_point {
     simd_float4 clip;
     packed_float3 coord;
-    float distance;
+    float along;
 };
 
 struct Gradient_stop {
@@ -38,11 +42,22 @@ struct Gradient_stop {
 };
 
 struct Stroke_uniforms {
-    packed_float4 color;
+    simd_float4 color;
+    simd_float4 halo;
+    simd_float2 port;
+    float width;
+    float taper_width;
+    float end_width;
+    float taper_position;
+    float total;
+    float spread;
     float dash_on;
     float dash_cycle;
     float repeat;
     uint32_t stop_count;
+    uint32_t count;
+    Stroke_ends ends;
+    Stroke_cap cap;
     Gradient_mode mode;
 };
 
@@ -80,20 +95,32 @@ static_assert(sizeof(Surface_vertex) == 36U && alignof(Surface_vertex) == 4U);
 static_assert(__builtin_offsetof(Surface_vertex, clip) == 0U);
 static_assert(__builtin_offsetof(Surface_vertex, world) == 16U);
 static_assert(__builtin_offsetof(Surface_vertex, plane) == 28U);
-static_assert(sizeof(Stroke_vertex) == 32U && alignof(Stroke_vertex) == 16U);
-static_assert(__builtin_offsetof(Stroke_vertex, clip) == 0U);
-static_assert(__builtin_offsetof(Stroke_vertex, coord) == 16U);
-static_assert(__builtin_offsetof(Stroke_vertex, distance) == 28U);
+static_assert(sizeof(Stroke_cap) == 4U && sizeof(Stroke_ends) == 4U);
+static_assert(sizeof(Stroke_point) == 32U && alignof(Stroke_point) == 16U);
+static_assert(__builtin_offsetof(Stroke_point, clip) == 0U);
+static_assert(__builtin_offsetof(Stroke_point, coord) == 16U);
+static_assert(__builtin_offsetof(Stroke_point, along) == 28U);
 static_assert(sizeof(Gradient_stop) == 20U && alignof(Gradient_stop) == 4U);
 static_assert(__builtin_offsetof(Gradient_stop, color) == 0U);
 static_assert(__builtin_offsetof(Gradient_stop, position) == 16U);
-static_assert(sizeof(Stroke_uniforms) == 36U && alignof(Stroke_uniforms) == 4U);
+static_assert(sizeof(Stroke_uniforms) == 96U && alignof(Stroke_uniforms) == 16U);
 static_assert(__builtin_offsetof(Stroke_uniforms, color) == 0U);
-static_assert(__builtin_offsetof(Stroke_uniforms, dash_on) == 16U);
-static_assert(__builtin_offsetof(Stroke_uniforms, dash_cycle) == 20U);
-static_assert(__builtin_offsetof(Stroke_uniforms, repeat) == 24U);
-static_assert(__builtin_offsetof(Stroke_uniforms, stop_count) == 28U);
-static_assert(__builtin_offsetof(Stroke_uniforms, mode) == 32U);
+static_assert(__builtin_offsetof(Stroke_uniforms, halo) == 16U);
+static_assert(__builtin_offsetof(Stroke_uniforms, port) == 32U);
+static_assert(__builtin_offsetof(Stroke_uniforms, width) == 40U);
+static_assert(__builtin_offsetof(Stroke_uniforms, taper_width) == 44U);
+static_assert(__builtin_offsetof(Stroke_uniforms, end_width) == 48U);
+static_assert(__builtin_offsetof(Stroke_uniforms, taper_position) == 52U);
+static_assert(__builtin_offsetof(Stroke_uniforms, total) == 56U);
+static_assert(__builtin_offsetof(Stroke_uniforms, spread) == 60U);
+static_assert(__builtin_offsetof(Stroke_uniforms, dash_on) == 64U);
+static_assert(__builtin_offsetof(Stroke_uniforms, dash_cycle) == 68U);
+static_assert(__builtin_offsetof(Stroke_uniforms, repeat) == 72U);
+static_assert(__builtin_offsetof(Stroke_uniforms, stop_count) == 76U);
+static_assert(__builtin_offsetof(Stroke_uniforms, count) == 80U);
+static_assert(__builtin_offsetof(Stroke_uniforms, ends) == 84U);
+static_assert(__builtin_offsetof(Stroke_uniforms, cap) == 88U);
+static_assert(__builtin_offsetof(Stroke_uniforms, mode) == 92U);
 static_assert(sizeof(Burst_uniforms) == 32U && alignof(Burst_uniforms) == 8U);
 static_assert(__builtin_offsetof(Burst_uniforms, center) == 0U);
 static_assert(__builtin_offsetof(Burst_uniforms, extent) == 8U);

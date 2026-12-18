@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 
@@ -41,7 +42,8 @@ public class NamingStandardBenchmarks {
             .. Enumerable.Range(0, BatchSize).Select(index =>
                 Schema.Format(Discipline.Items[index % Discipline.Items.Count], index % 6 + 1, index % 90 + 1)),
         ];
-        _names = new DeterministicLcg(DeterministicLcg.DefaultSeed).Shuffle(generated).Shuffled;
+        _ = new DeterministicLcg(DeterministicLcg.DefaultSeed).ShuffleInPlace(generated.AsSpan());
+        _names = ImmutableCollectionsMarshal.AsImmutableArray(generated);
         _expectedCharacters = _names.Sum(static name => name.Length);
         _expectedDigest = BatchDigest();
         DigestValidator.Require(nameof(Parse), StandardName.From(_standard, Schema.Broken).IsFail);

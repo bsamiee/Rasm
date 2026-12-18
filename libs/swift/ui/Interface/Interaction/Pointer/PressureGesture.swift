@@ -75,6 +75,17 @@ public struct PressureStageMachine: Equatable, Sendable {
     var minimumStage = 2
     private var observation: WindowObservation?
 
+    override var isEnabled: Bool {
+        didSet {
+            switch isEnabled {
+            case false: reset()
+            case true: break
+            }
+        }
+    }
+
+    isolated deinit { observation = nil }
+
     override func location(in view: NSView?) -> NSPoint { sample.map { event in view?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow } ?? super.location(in: view) }
 
     override func mouseDown(with event: NSEvent) {

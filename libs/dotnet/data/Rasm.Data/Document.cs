@@ -26,6 +26,41 @@ public closed record Envelope<T, TRaw> {
 
 public sealed record Stored<T>(string Key, T Value, Revision Revision, Instant UpdatedAt, long ByteCount, Option<int> SchemaVersion);
 
+public closed record DocumentEntry<T> {
+    public sealed record Decoded(Stored<T> Stored) : DocumentEntry<T>;
+
+    public sealed record Newer(Stored<EncodedBytes> Raw) : DocumentEntry<T>;
+
+    public sealed record Older(Stored<EncodedBytes> Raw) : DocumentEntry<T>;
+
+    public sealed record Corrupt(Stored<Unit> Metadata, Error Error) : DocumentEntry<T>;
+
+    public sealed record Missing(string MissingKey) : DocumentEntry<T>;
+
+    public string Key
+        => this switch {
+            Decoded { Stored: var stored } => stored.Key,
+            Newer { Raw: var raw } => raw.Key,
+            Older { Raw: var raw } => raw.Key,
+            Corrupt { Metadata: var metadata } => metadata.Key,
+            Missing { MissingKey: var key } => key,
+        };
+
+    public Option<Stored<T>> Present
+        => this switch {
+            Decoded { Stored: var stored } => Some(stored),
+            Newer or Older or Corrupt or Missing => None,
+        };
+}
+
+public closed record UpdateOutcome<T> {
+    public sealed record Updated(T Value, Revision Revision) : UpdateOutcome<T>;
+
+    public sealed record Incompatible(Stored<EncodedBytes> Raw) : UpdateOutcome<T>;
+
+    public sealed record Conflicted(Stored<T> Remote, MergeOutcome<T>.Conflicted Conflict) : UpdateOutcome<T>;
+}
+
 public closed record MergeOutcome<T> {
     public sealed record Merged(T Value) : MergeOutcome<T>;
 
@@ -91,20 +126,34 @@ public static class Document {
     // --- [OPERATIONS]
 
     public static Fin<Envelope<T, TRaw>> Decode<T, TRaw>(TRaw raw, Func<TRaw, Fin<T>> decode, Option<int> version, Option<int> maximum, Option<int> minimum = default)
-        => version switch {
+        => ValidRange(minimum, maximum).Bind(_ => version switch {
             _ when version.Exists(stored => maximum.Exists(limit => stored > limit)) => new Envelope<T, TRaw>.Newer(raw),
             _ when version.Exists(stored => minimum.Exists(limit => stored < limit)) => new Envelope<T, TRaw>.Absent(),
             _ => decode(raw).Map<Envelope<T, TRaw>>(static value => new Envelope<T, TRaw>.Decoded(value)),
-        };
+        });
 
-    public static Operation<Envelope<Stored<T>, Stored<EncodedBytes>>> Get<T>(string collection, string key, StoreCodec<T> codec, Option<int> maxSchemaVersion = default)
-        => new(Replay.Idempotent, (target, _, _) => target.GetDocument(collection, key).Then(found => IO.lift(found.Match(
-            Some: stored => Decode(
-                stored,
-                raw => codec.Decode(raw.Value).Map(value => new Stored<T>(raw.Key, value, raw.Revision, raw.UpdatedAt, raw.ByteCount, raw.SchemaVersion)),
-                stored.SchemaVersion,
-                maxSchemaVersion),
-            None: static () => new Envelope<Stored<T>, Stored<EncodedBytes>>.Absent()))));
+    public static Fin<DocumentEntry<T>> Interpret<T>(Stored<EncodedBytes> stored, StoreCodec<T> codec,
+        Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default)
+        => ValidRange(minSchemaVersion, maxSchemaVersion).Map(_ => InterpretValid(stored, codec, maxSchemaVersion, minSchemaVersion));
+
+    public static Operation<Envelope<Stored<T>, Stored<EncodedBytes>>> Get<T>(string collection, string key, StoreCodec<T> codec,
+        Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default)
+        => ValidRange(minSchemaVersion, maxSchemaVersion)
+            .Reading((target, _) => target.GetDocument(collection, key).Then(found => IO.lift(found.Match(
+                Some: stored => Decode(
+                    stored,
+                    raw => codec.Decode(raw.Value).Map(value => new Stored<T>(raw.Key, value, raw.Revision, raw.UpdatedAt, raw.ByteCount, raw.SchemaVersion)),
+                    stored.SchemaVersion,
+                    maxSchemaVersion,
+                    minSchemaVersion),
+                None: static () => new Envelope<Stored<T>, Stored<EncodedBytes>>.Absent()))));
+
+    public static Operation<DocumentEntry<T>> Read<T>(string collection, string key, StoreCodec<T> codec,
+        Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default)
+        => ValidRange(minSchemaVersion, maxSchemaVersion)
+            .Reading((target, _) => target.GetDocument(collection, key).Then(found => IO.pure(found.Match<DocumentEntry<T>>(
+                Some: stored => InterpretValid(stored, codec, maxSchemaVersion, minSchemaVersion),
+                None: () => new DocumentEntry<T>.Missing(key)))));
 
     public static Operation<Revision> Put<T>(string collection, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<int> schemaVersion = default)
         => Precondition.Change(when, () => codec.Encode(value), (target, content) => target.PutDocument(collection, key, content, schemaVersion, when));
@@ -115,6 +164,84 @@ public static class Document {
     public static Operation<bool> Delete(string collection, string key, Option<Precondition> when = default) => Precondition.Delete(when, target => target.DeleteDocument(collection, key, when));
 
     public static Operation<Seq<Stored<Unit>>> List(string collection, Option<Page> page = default) => Page.Listed(page, (target, stated) => target.ListDocuments(collection, stated));
+
+    public static Operation<Seq<DocumentEntry<T>>> ListValues<T>(string collection, StoreCodec<T> codec, Option<Page> page = default,
+        Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default)
+        => (Fault.Unless(page.Bind(static held => held.Limit).ForAll(static limit => limit >= 1), DataReason.Invalid, page),
+                ValidRange(minSchemaVersion, maxSchemaVersion))
+            .Apply((_, _) => page.IfNone(static () => new Page()))
+            .As()
+            .Reading((target, stated) => target.ListDocumentValues(collection, stated)
+                .Then(rows => IO.pure(rows.Map(stored => InterpretValid(stored, codec, maxSchemaVersion, minSchemaVersion)).Strict())));
+
+    public static IO<UpdateOutcome<T>> Update<T>(Store store, string collection, string key, StoreCodec<T> codec, Func<Option<T>, Fin<T>> edit,
+        Option<int> schemaVersion = default, Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default, int maxAttempts = 8)
+        => IO.lift((Fault.Unless(maxAttempts >= 1, DataReason.Invalid, (Collection: collection, Key: key, MaxAttempts: maxAttempts)),
+                ValidRange(minSchemaVersion, maxSchemaVersion)).Apply(static (_, _) => unit).As())
+            .Bind(_ => Monad.recur<IO, int, UpdateOutcome<T>>(1, attempt => store.Run(Read(collection, key, codec, maxSchemaVersion, minSchemaVersion)).Bind(entry => entry switch {
+                DocumentEntry<T>.Newer { Raw: var raw } => IO.pure(Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Incompatible(raw))),
+                DocumentEntry<T>.Older { Raw: var raw } => IO.pure(Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Incompatible(raw))),
+                DocumentEntry<T>.Corrupt { Error: var error } => IO.fail<Next<int, UpdateOutcome<T>>>(error),
+                DocumentEntry<T>.Missing => IO.lift(edit(None))
+                    .Bind(value => store.Run(Put(collection, key, value, codec, Some<Precondition>(new Precondition.Absent()), schemaVersion))
+                        .Map(revision => Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Updated(value, revision)))
+                        .IfFail(error => attempt < maxAttempts && IsCasContention(error)
+                            ? IO.pure(Next.Loop<int, UpdateOutcome<T>>(attempt + 1))
+                            : IO.fail<Next<int, UpdateOutcome<T>>>(error))),
+                DocumentEntry<T>.Decoded { Stored: var current } => IO.lift(edit(Some(current.Value)))
+                    .Bind(value => store.Run(Put(collection, key, value, codec, Some<Precondition>(new Precondition.Matching(current.Revision)), schemaVersion || current.SchemaVersion))
+                        .Map(revision => Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Updated(value, revision)))
+                        .IfFail(error => attempt < maxAttempts && IsCasContention(error)
+                            ? IO.pure(Next.Loop<int, UpdateOutcome<T>>(attempt + 1))
+                            : IO.fail<Next<int, UpdateOutcome<T>>>(error))),
+            })).As());
+
+    public static IO<UpdateOutcome<T>> Update<T>(Store store, string collection, Stored<T> ancestor, T local, StoreCodec<T> codec, JsonTypeInfo<T> info,
+        Seq<KeyRule<T>> keyRules = default, Option<int> schemaVersion = default, Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default, int maxAttempts = 8)
+        => IO.lift((Fault.Unless(maxAttempts >= 1, DataReason.Invalid, (Collection: collection, ancestor.Key, MaxAttempts: maxAttempts)),
+                ValidRange(minSchemaVersion, maxSchemaVersion)).Apply(static (_, _) => unit).As())
+            .Bind(_ => Monad.recur<IO, (int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>(
+                (1, local, ancestor.Revision, ancestor.SchemaVersion),
+                state => store.Run(Put(collection, ancestor.Key, state.Candidate, codec, Some<Precondition>(new Precondition.Matching(state.Expected)), schemaVersion || state.Version))
+                    .Map(revision => Next.Done<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>(new UpdateOutcome<T>.Updated(state.Candidate, revision)))
+                    .IfFail(error => state.Attempt >= maxAttempts || !IsCasContention(error)
+                        ? IO.fail<Next<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>>(error)
+                        : store.Run(Read(collection, ancestor.Key, codec, maxSchemaVersion, minSchemaVersion)).Bind(entry => entry switch {
+                            DocumentEntry<T>.Newer { Raw: var raw }
+                                => IO.pure(Next.Done<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>(new UpdateOutcome<T>.Incompatible(raw))),
+                            DocumentEntry<T>.Older { Raw: var raw }
+                                => IO.pure(Next.Done<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>(new UpdateOutcome<T>.Incompatible(raw))),
+                            DocumentEntry<T>.Corrupt { Error: var corrupt }
+                                => IO.fail<Next<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>>(corrupt),
+                            DocumentEntry<T>.Missing
+                                => IO.fail<Next<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>>(Fault.Of(DataReason.NotFound, (Collection: collection, ancestor.Key))),
+                            DocumentEntry<T>.Decoded { Stored: var remote }
+                                => IO.lift(Merge(ancestor.Value, local, remote.Value, info, keyRules)).Map(outcome => outcome switch {
+                                    MergeOutcome<T>.Merged { Value: var merged }
+                                        => Next.Loop<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>((state.Attempt + 1, merged, remote.Revision, remote.SchemaVersion)),
+                                    MergeOutcome<T>.Conflicted conflict
+                                        => Next.Done<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>(new UpdateOutcome<T>.Conflicted(remote, conflict)),
+                                }),
+                        }))).As());
+
+    private static Fin<Unit> ValidRange(Option<int> minimum, Option<int> maximum)
+        => Fault.Unless(
+            !minimum.Exists(low => maximum.Exists(high => low > high)),
+            DataReason.Invalid,
+            (MinSchemaVersion: minimum, MaxSchemaVersion: maximum));
+
+    private static bool IsCasContention(Error error)
+        => DataReason.All(error, static reason => reason == DataReason.Conflict || reason == DataReason.Taken || reason == DataReason.NotFound || reason == DataReason.Contended);
+
+    private static DocumentEntry<T> InterpretValid<T>(Stored<EncodedBytes> stored, StoreCodec<T> codec,
+        Option<int> maxSchemaVersion, Option<int> minSchemaVersion)
+        => stored.SchemaVersion switch {
+            _ when stored.SchemaVersion.Exists(version => maxSchemaVersion.Exists(limit => version > limit)) => new DocumentEntry<T>.Newer(stored),
+            _ when stored.SchemaVersion.Exists(version => minSchemaVersion.Exists(limit => version < limit)) => new DocumentEntry<T>.Older(stored),
+            _ => codec.Decode(stored.Value).Match<DocumentEntry<T>>(
+                Succ: value => new DocumentEntry<T>.Decoded(new Stored<T>(stored.Key, value, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion)),
+                Fail: error => new DocumentEntry<T>.Corrupt(new Stored<Unit>(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion), error)),
+        };
 
     // --- [MERGES]
 
@@ -132,28 +259,57 @@ public static class Document {
                .Run()
                .MapFail(error => Fault.Of(DataReason.Unreadable, typeof(T), inner: error))
                .Bind(found => found.ToFin(Fault.Of(DataReason.Unreadable, typeof(T))))
-           select merged.Output switch {
+           select merged.Conflicts switch {
                { IsEmpty: true } => (MergeOutcome<T>)new MergeOutcome<T>.Merged(draft),
                var conflicts => new MergeOutcome<T>.Conflicted(draft, conflicts),
            };
 
-    private static Writer<Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)>, Side> Merged(
+    private static Trampoline<(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts)> Merged(
         Map<string, string> rules, string pointer, Option<string> schema, Side ancestor, Side local, Side remote)
-        => (Keyed(schema.Bind(rules.Find), schema, ancestor, local, remote) || Fields(schema, ancestor, local, remote))
-            .Map(split => split.Children
-                .Traverse(child => Merged(rules, $"{pointer}/{KeyRule.Escaped(child.Name)}", split.Schema(child.Name), child.Ancestor, child.Local, child.Remote)
-                    .Map(draft => (child.Name, Draft: draft)))
-                .As()
-                .Map(Side (drafts) => new Side.Held(split.Rebuild(drafts.Choose(static draft => draft.Draft switch {
-                    Side.Held { Value: var value } => Some((draft.Name, Node: value)),
-                    Side.Absent => None,
-                })))))
-            .IfNone(() => Writer.write<Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)>, Side>(
+        => (Keyed(schema.Bind(rules.Find), schema, ancestor, local, remote) ||
+                (from mine in Properties(local)
+                 from theirs in Properties(remote)
+                 from held in Based(ancestor, Properties)
+                 let children = Aligned((held + mine + theirs).Map(static row => row.Name), toHashMap(held), toHashMap(mine), toHashMap(theirs))
+                 where children
+                     .Filter(static child => child.Name is ['$', ..])
+                     .ForAll(child => child.Local.Same(child.Remote) && (ancestor is Side.Absent || child.Ancestor.Same(child.Local)))
+                 select new Split(
+                     children,
+                     name => schema.Map(path => $"{path}/{KeyRule.Escaped(name)}"),
+                     static drafts => new JsonObject(drafts.Map(static draft => KeyValuePair.Create(draft.Name, draft.Node))))))
+            .Map(split => MergedChildren(rules, pointer, split, 0, [], []))
+            .IfNone(() => Trampoline.Pure<(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts)>(
                 (local.Same(ancestor), remote.Same(ancestor) || remote.Same(local)) switch {
                     (_, true) => (local.Cloned, []),
                     (true, false) => (remote.Cloned, []),
                     (false, false) => (local.Cloned, [(pointer, ancestor.Text, local.Text, remote.Text)]),
                 }));
+
+    private static Trampoline<(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts)> MergedChildren(
+        Map<string, string> rules,
+        string pointer,
+        Split split,
+        int index,
+        Seq<(string Name, JsonNode? Node)> kept,
+        Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> conflicts)
+        => index >= split.Children.Count
+            ? Trampoline.Pure<(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts)>(
+                (new Side.Held(split.Rebuild(kept)), conflicts))
+            : Trampoline.More(() => {
+                (string name, Side childAncestor, Side childLocal, Side childRemote) = split.Children[index];
+                return Merged(rules, $"{pointer}/{KeyRule.Escaped(name)}", split.Schema(name), childAncestor, childLocal, childRemote)
+                    .Bind(child => MergedChildren(
+                        rules,
+                        pointer,
+                        split,
+                        index + 1,
+                        child.Value switch {
+                            Side.Held { Value: var value } => kept.Add((name, value)),
+                            Side.Absent => kept,
+                        },
+                        conflicts + child.Conflicts));
+            });
 
     private static Option<Split> Keyed(Option<string> key, Option<string> schema, Side ancestor, Side local, Side remote)
         => from name in key
@@ -168,19 +324,6 @@ public static class Document {
                    toHashMap(theirs)),
                _ => schema,
                static drafts => new JsonArray([.. drafts.Map(static draft => draft.Node)]));
-
-    private static Option<Split> Fields(Option<string> schema, Side ancestor, Side local, Side remote)
-        => from mine in Properties(local)
-           from theirs in Properties(remote)
-           from held in Based(ancestor, Properties)
-           let children = Aligned((held + mine + theirs).Map(static row => row.Name), toHashMap(held), toHashMap(mine), toHashMap(theirs))
-           where children
-               .Filter(static child => child.Name is ['$', ..])
-               .ForAll(child => child.Local.Same(child.Remote) && (ancestor is Side.Absent || child.Ancestor.Same(child.Local)))
-           select new Split(
-               children,
-               name => schema.Map(path => $"{path}/{KeyRule.Escaped(name)}"),
-               static drafts => new JsonObject(drafts.Map(static draft => KeyValuePair.Create(draft.Name, draft.Node))));
 
     private static Option<Seq<(string Name, Side Child)>> Based(Side ancestor, Func<Side, Option<Seq<(string Name, Side Child)>>> read)
         => ancestor switch {

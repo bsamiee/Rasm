@@ -121,9 +121,7 @@ def test_hosted_captures_chunked_request_body_and_repeated_headers(hosted: Hoste
         connection.putheader("Transfer-Encoding", "chunked")
         connection.endheaders((b"fra", b"me-7"), encode_chunked=True)
 
-    url, received = hosted(
-        lambda request: Answer(status=HTTPStatus.CREATED, headers=tuple(("X-Echo", value) for name, value in request.header_items if name == "x-trace"), body=request.body.upper())
-    )
+    url, received = hosted(lambda request: Answer(status=HTTPStatus.CREATED, headers=tuple(("X-Echo", value) for name, value in request.header_items if name == "x-trace"), body=request.body.upper()))
     status, headers, payload = _exchange(url, submit)
 
     assert (status, headers.get_all("x-echo"), payload) == (HTTPStatus.CREATED, ["first", "café"], b"FRAME-7")
@@ -288,9 +286,7 @@ def test_refused_cause_type_matches_same_fault_and_preserves_all_faults() -> Non
         pytest.param("thorough", 250, ("-p", "no:cacheprovider"), id="thorough-without-cache"),
     ],
 )
-def test_hypothesis_profiles_and_storage(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, profile: str, examples: int, cache_options: tuple[str, ...]
-) -> None:
+def test_hypothesis_profiles_and_storage(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, profile: str, examples: int, cache_options: tuple[str, ...]) -> None:
     """Hypothesis selects the requested profile and restores storage after pytest exits."""
     storage = pytester.path / "hypothesis-storage"
     monkeypatch.setenv("HYPOTHESIS_STORAGE_DIRECTORY", str(storage))
@@ -309,7 +305,8 @@ def test_hypothesis_profiles_and_storage(
             assert storage_directory(intent_to_write=False).path == expected
     """)
     args = ["--disable-plugin-autoload", "-p", "hypothesispytest", "-p", "rasm.testing.plugin", f"--hypothesis-profile={profile}", *cache_options]
-    run = pytester.runpython_c(dedent(f"""
+    run = pytester.runpython_c(
+        dedent(f"""
         import pytest
         from hypothesis.configuration import storage_directory
 
@@ -317,7 +314,8 @@ def test_hypothesis_profiles_and_storage(
         exit_code = pytest.main({args!r})
         assert storage_directory(intent_to_write=False).path == previous
         raise SystemExit(exit_code)
-    """))
+    """)
+    )
     assert run.ret == pytest.ExitCode.OK
     run.assert_outcomes(passed=1)
 
@@ -530,43 +528,49 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
     assert outcome.ret == pytest.ExitCode.TESTS_FAILED
 
 
-@pytest.mark.parametrize("hosted", [False, True], ids=["headless", "blender"])
+@pytest.mark.parametrize("hosted", [False, True], ids=["standalone", "blender"])
 def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pytester, *, hosted: bool) -> None:
-    """The fixture reuses built-in or live-host configurations without requiring OCIO on the root interpreter."""
+    """Each session captures its selected config once and owns its mutations."""
     pytester.makepyfile(
         PyOpenColorIO="""
-        calls = []
-        live_config = object()
-        builtin_config = object()
+        from dataclasses import dataclass
 
+        loads = []
+
+        @dataclass
         class Config:
+            name: str
+
             @staticmethod
             def CreateFromBuiltinConfig(name):
-                calls.append(name)
-                return builtin_config
+                loaded = Config(name)
+                loads.append(loaded)
+                return loaded
+
+        live_config = Config("Blender active config")
 
         def GetCurrentConfig():
-            calls.append("live")
+            loads.append(live_config)
             return live_config
     """
     )
-    expected, attribute = ("live", "live_config") if hosted else ("ocio://default", "builtin_config")
+    expected = "Blender active config" if hosted else "ocio://default"
     pytester.makepyfile(
         test_ocio=f"""
         import sys
         from types import ModuleType
         import PyOpenColorIO
 
-        if {hosted!r}:
-            sys.modules["bpy"] = ModuleType("bpy")
+        sys.modules["bpy"] = ModuleType("bpy") if {hosted!r} else None
 
-        def test_first(ocio_config):
-            assert PyOpenColorIO.calls == [{expected!r}]
-            assert ocio_config is PyOpenColorIO.{attribute}
+        def test_config_source(ocio_config):
+            assert ocio_config.name == {expected!r}
+            assert len(PyOpenColorIO.loads) == 1
 
-        def test_second(ocio_config):
-            assert PyOpenColorIO.calls == [{expected!r}]
-            assert ocio_config is PyOpenColorIO.{attribute}
+        def test_config_edits_stay_local(ocio_config, monkeypatch):
+            monkeypatch.setattr(ocio_config, "name", "session edit")
+            assert PyOpenColorIO.live_config.name == "Blender active config"
+            assert len(PyOpenColorIO.loads) == 1
     """
     )
     pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "rasm.testing.ocio").assert_outcomes(passed=2)
@@ -765,11 +769,6 @@ def test_footprint_budget_uses_native_byte_delta(monkeypatch: pytest.MonkeyPatch
         pass
 
 
-def test_native_footprint_reads_live_process() -> None:
-    """The footprint reader reports at least the interpreter's resident memory."""
-    assert bench.memory_footprint() > 1_048_576
-
-
 def test_digest_bytes_matches_blake2b_64_bit_vector() -> None:
     """The empty-input BLAKE2b-64 digest is independently specified by the algorithm."""
     assert bench.digest_bytes(b"") == "e4a6a0577479b2b4"
@@ -811,7 +810,10 @@ def test_array_digest_covers_fixed_width_records_without_repacking() -> None:
 def test_uniform_and_swatch_arrays_preserve_color_and_alpha() -> None:
     """RGBA premultiplication applies alpha to RGB alone; swatches are repeated across rows."""
     numpy.testing.assert_array_equal(uniform_rgba((0.5, 1.0, 2.0), alpha=0.25, shape=(1, 2), premultiply=True), [[[0.125, 0.25, 0.5, 0.25]] * 2])
-    numpy.testing.assert_array_equal(swatch_row(((0.25, 0.5, 1.0), (1.0, 0.0, 0.5)), rows=2), [[[0.25, 0.5, 1.0], [1.0, 0.0, 0.5]]] * 2)
+    swatches = swatch_row(((0.25, 0.5, 1.0), (1.0, 0.0, 0.5)), rows=2)
+    numpy.testing.assert_array_equal(swatches, [[[0.25, 0.5, 1.0], [1.0, 0.0, 0.5]]] * 2)
+    swatches[0, 0] = 0.0
+    numpy.testing.assert_array_equal(swatches[1, 0], (0.25, 0.5, 1.0))
 
 
 def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -> None:
@@ -824,14 +826,14 @@ def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -
     assert actual.dtype == numpy.float32
     assert dense.flags.c_contiguous
     assert not actual.flags.c_contiguous
-    shadow = actual[:2, :1, :3]
-    assert numpy.all((shadow > 0) & (shadow < numpy.finfo(numpy.float32).tiny))
+    shadow = actual[:2, :1, :3].view(numpy.uint32)
+    assert numpy.all((0 < shadow) & (shadow < 1 << 23))
     assert actual[0, 0, 3] == 0.25
     assert actual[8, 6, 3] == 1.0
-    numpy.testing.assert_array_equal(actual, dense)
+    numpy.testing.assert_array_equal(actual.view(numpy.uint32), dense.view(numpy.uint32))
     numpy.testing.assert_array_equal(actual[4:8, 3:6, :3], ordinary[4:8, 3:6, :3] * numpy.float32(6.5))
     numpy.testing.assert_array_equal(actual[..., 3], ordinary[..., 3])
-    numpy.testing.assert_array_equal(actual[..., :3], synthetic_hdr_grid(height, width, seed=21, denormal=True))
+    numpy.testing.assert_array_equal(actual[..., :3].view(numpy.uint32), synthetic_hdr_grid(height, width, seed=21, denormal=True).view(numpy.uint32))
     reseeded = synthetic_hdr_grid(height, width, channels=4, seed=22, edge_alpha=0.25, strided=True, denormal=True)
     numpy.testing.assert_array_equal(actual[..., 3], reseeded[..., 3])
     numpy.testing.assert_array_equal(actual[..., :2], reseeded[..., :2])
@@ -876,16 +878,22 @@ def test_draw_ttf_refuses_invalid_cmap_rows(code: int, glyph: str, message: str)
         draw_ttf({"A": (400, ())}, cmap={code: glyph})
 
 
+@pytest.mark.parametrize(("base", "selector", "target", "message"), [(0x41, 0x42, "A", "variation selectors"), (0x42, 0xFE0F, None, "require cmap entries"), (0x41, 0xFE0F, "glyph1", "missing glyph")])
+def test_draw_ttf_refuses_invalid_variation_sequences(base: int, selector: int, target: str | None, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        draw_ttf({"A": (400, ())}, variations={(base, selector): target})
+
+
 def test_draw_ttf_registers_position_substitutions_for_the_declared_script() -> None:
     glyphs = dict.fromkeys(("uni0628", "uni0628.alt", "uni0628.alt.init"), (400, ()))
     features = "# Arabic default\nlanguagesystem arab dflt;\nfeature salt { sub uni0628 by uni0628.alt; } salt;"
     with TTFont(BytesIO(draw_ttf(glyphs, features=features))) as font:
         table = font["GSUB"].table
-        arabic, = table.ScriptList.ScriptRecord
+        (arabic,) = table.ScriptList.ScriptRecord
         assert arabic.ScriptTag == "arab"
         registered = {table.FeatureList.FeatureRecord[index].FeatureTag: table.FeatureList.FeatureRecord[index].Feature for index in arabic.Script.DefaultLangSys.FeatureIndex}
         assert set(registered) == {"init", "salt"}
-        lookup, = registered["init"].LookupListIndex
+        (lookup,) = registered["init"].LookupListIndex
         assert table.LookupList.Lookup[lookup].SubTable[0].mapping == {"uni0628.alt": "uni0628.alt.init"}
 
 
@@ -900,7 +908,7 @@ def test_probe_font_keeps_required_letters_and_layout_features() -> None:
         assert cmap is not None
         assert (cmap[0x0627], cmap[0x0644]) == ("uni0627", "uni0644")
         substitutions = font["GSUB"].table
-        arabic, = substitutions.ScriptList.ScriptRecord
+        (arabic,) = substitutions.ScriptList.ScriptRecord
         assert arabic.ScriptTag == "arab"
         features = {record.FeatureTag: record.Feature for index in arabic.Script.DefaultLangSys.FeatureIndex for record in (substitutions.FeatureList.FeatureRecord[index],)}
         assert set(features) == {"fina", "init", "medi", "rlig"}

@@ -123,8 +123,13 @@ static inline auto spherical_color(const device float4* coefficients, const floa
 
 [[fragment]] float4 viewport_splat_fragment(
     const Splat_vertex in [[stage_in]], const metal::texture2d<float, metal::access::read> opaque [[texture(0)]], const constant shader_splat_view& settings [[buffer(0)]]) {
-    const float4 world = opaque.read(uint2(in.position.xy));
-    const float rim = metal::fast::exp(-0.5F * settings.extent.z * settings.extent.z);
-    const float alpha = in.color.a * metal::max(0.0F, (metal::fast::exp(-0.5F * metal::length_squared(in.gaussian)) - rim) / (1.0F - rim));
-    return viewport::with_coverage(float4(in.color.rgb, 1.0F), in.position.z <= viewport::scene_depth(settings.camera.projection, world) ? alpha : 0.0F);
+    const float r2 = metal::length_squared(in.gaussian);
+    const float limit2 = settings.extent.z * settings.extent.z;
+    const auto shaded = [&] {
+        const float4 world = opaque.read(uint2(in.position.xy));
+        const float rim = metal::fast::exp(-0.5F * limit2);
+        const float alpha = in.color.a * (metal::fast::exp(-0.5F * r2) - rim) / (1.0F - rim);
+        return viewport::with_coverage(float4(in.color.rgb, 1.0F), in.position.z <= viewport::scene_depth(settings.camera.projection, world) ? alpha : 0.0F);
+    };
+    return r2 < limit2 ? shaded() : float4(0.0F);
 }

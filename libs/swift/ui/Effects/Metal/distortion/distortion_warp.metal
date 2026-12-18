@@ -11,9 +11,31 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant uint sort_register_limit = 64U;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Radix_buckets {
+    uint4 c0;
+    uint4 c1;
+    uint4 c2;
+    uint4 c3;
+    int4 s0;
+    int4 s1;
+    int4 s2;
+    int4 s3;
+};
+
+struct Radix_choice {
+    uint bucket;
+    uint skipped;
+    uint count;
+    int last_seen;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -119,7 +141,7 @@ struct Lens_warp {
     shader_lens_warp record;
 
     auto operator()(const Site at) const -> float2 {
-        const float radius = metal::length(at.half_size());
+        const float radius = metal::fast::length(at.half_size());
         const float2 point = float2(record.center) + (at.centered() / radius) * float2(record.scale);
         const float2 bent = record.inverse != 0U ? undistorted(record.lens, point) : distorted(record.lens, point);
         return swiftui_rect_center(at.bounds) + bent * radius;
@@ -222,8 +244,8 @@ struct Ripple {
         const float2 position = at.site.position - at.site.bounds.xy;
         const auto waved = [&](const shader_ripple_wave wave) {
             const float2 delta = position - wave.origin;
-            const float lag = metal::length(delta) - wave.speed * wave.elapsed;
-            const float ring = metal::exp(-metal::abs(lag) * wave.decay);
+            const float lag = metal::fast::length(delta) - wave.speed * wave.elapsed;
+            const float ring = metal::fast::exp(-metal::abs(lag) * wave.decay);
             const auto [crest, slope] = bearing(lag * wave.frequency);
             return ring * float3(safe_normalize(delta) * (wave.amplitude * slope), wave.crest * metal::max(crest, 0.0F));
         };
@@ -286,8 +308,8 @@ struct Pixel_sort {
             const auto select_small = [&]() -> int {
                 metal::array<ulong, sort_register_limit> keys;
                 const auto fill = [&](const auto& self, const int index) -> int {
-                    const float value = index == current ? own : metric(sample(index));
-                    keys[uint(index - low)] = (sort_key_order(value, record.low, record.high, descending) << 31U) | ulong(uint(index - low));
+                    const ulong ordered = index == current ? own_key : sort_key_order(metric(sample(index)), record.low, record.high, descending);
+                    keys[uint(index - low)] = (ordered << 31U) | ulong(uint(index - low));
                     return index < high ? self(self, index + 1) : 0;
                 };
                 static_cast<void>(fill(fill, low));
@@ -329,33 +351,59 @@ struct Pixel_sort {
                     };
                     return scan(scan, low, 0U);
                 };
-                metal::array<uint, 16> counts;
-                metal::array<int, 16> last_seen;
-                const auto clear_buckets = [&](const auto& step, const uint bucket) -> uint {
-                    counts[bucket] = 0U;
-                    last_seen[bucket] = current;
-                    return bucket < 15U ? step(step, bucket + 1U) : 0U;
-                };
-                const auto tally = [&](const auto& step, const int index, const uint shift, const ulong prefix) -> int {
+                const auto tally = [&](const auto& step, const int index, const uint shift, const ulong prefix, const Radix_buckets state) -> Radix_buckets {
                     const ulong key = index == current ? own_key : sort_key_order(metric(sample(index)), record.low, record.high, descending);
                     const bool matched = (key >> (shift + 4U)) == prefix;
                     const uint bucket = uint((key >> shift) & 0xFULL);
-                    counts[bucket] += uint(matched);
-                    last_seen[bucket] = matched ? index : last_seen[bucket];
-                    return index < high ? step(step, index + 1, shift, prefix) : 0;
+                    const bool4 active(matched);
+                    const uint4 slot(bucket);
+                    const bool4 h0 = active && (uint4(0U, 1U, 2U, 3U) == slot);
+                    const bool4 h1 = active && (uint4(4U, 5U, 6U, 7U) == slot);
+                    const bool4 h2 = active && (uint4(8U, 9U, 10U, 11U) == slot);
+                    const bool4 h3 = active && (uint4(12U, 13U, 14U, 15U) == slot);
+                    const Radix_buckets next{
+                        state.c0 + uint4(h0),
+                        state.c1 + uint4(h1),
+                        state.c2 + uint4(h2),
+                        state.c3 + uint4(h3),
+                        metal::select(state.s0, int4(index), h0),
+                        metal::select(state.s1, int4(index), h1),
+                        metal::select(state.s2, int4(index), h2),
+                        metal::select(state.s3, int4(index), h3)
+                    };
+                    return index < high ? step(step, index + 1, shift, prefix, next) : next;
                 };
-                const auto pick = [&](const auto& step, const uint bucket, const uint cumulative, const uint remaining) -> uint2 {
-                    const uint next = cumulative + counts[bucket];
-                    return next > remaining || bucket == 15U ? uint2(bucket, cumulative) : step(step, bucket + 1U, next, remaining);
+                const auto pick = [](const Radix_buckets b, const uint remaining) -> Radix_choice {
+                    const uint q0 = b.c0.x + b.c0.y + b.c0.z + b.c0.w;
+                    const uint q1 = q0 + b.c1.x + b.c1.y + b.c1.z + b.c1.w;
+                    const uint q2 = q1 + b.c2.x + b.c2.y + b.c2.z + b.c2.w;
+                    const bool in0 = remaining < q0;
+                    const bool in1 = !in0 && remaining < q1;
+                    const bool in2 = !in0 && !in1 && remaining < q2;
+                    const uint quarter = in0 ? 0U : in1 ? 1U : in2 ? 2U : 3U;
+                    const uint base_sum = in0 ? 0U : in1 ? q0 : in2 ? q1 : q2;
+                    const uint4 c = in0 ? b.c0 : in1 ? b.c1 : in2 ? b.c2 : b.c3;
+                    const int4 s = in0 ? b.s0 : in1 ? b.s1 : in2 ? b.s2 : b.s3;
+                    const uint r = remaining - base_sum;
+                    const uint e0 = c.x;
+                    const uint e1 = e0 + c.y;
+                    const uint e2 = e1 + c.z;
+                    const bool l0 = r < e0;
+                    const bool l1 = !l0 && r < e1;
+                    const bool l2 = !l0 && !l1 && r < e2;
+                    return {
+                        quarter * 4U + (l0 ? 0U : l1 ? 1U : l2 ? 2U : 3U),
+                        base_sum + (l0 ? 0U : l1 ? e0 : l2 ? e1 : e2),
+                        l0 ? c.x : l1 ? c.y : l2 ? c.z : c.w,
+                        l0 ? s.x : l1 ? s.y : l2 ? s.z : s.w
+                    };
                 };
                 const auto refine = [&](const auto& self, const uint shift, const ulong prefix, const uint remaining) -> int {
-                    static_cast<void>(clear_buckets(clear_buckets, 0U));
-                    static_cast<void>(tally(tally, low, shift, prefix));
-                    const uint2 chosen_bucket = pick(pick, 0U, 0U, remaining);
-                    const ulong next_prefix = (prefix << 4U) | ulong(chosen_bucket.x);
-                    const uint next_remaining = remaining - chosen_bucket.y;
-                    const bool unique = counts[chosen_bucket.x] == 1U;
-                    return unique || shift == 0U ? (unique ? last_seen[chosen_bucket.x] : find_exact(next_prefix, next_remaining)) : self(self, shift - 4U, next_prefix, next_remaining);
+                    const Radix_buckets empty{uint4(0U), uint4(0U), uint4(0U), uint4(0U), int4(current), int4(current), int4(current), int4(current)};
+                    const Radix_choice chosen = pick(tally(tally, low, shift, prefix, empty), remaining);
+                    const ulong next_prefix = (prefix << 4U) | ulong(chosen.bucket);
+                    const uint next_remaining = remaining - chosen.skipped;
+                    return chosen.count == 1U ? chosen.last_seen : shift == 0U ? find_exact(next_prefix, next_remaining) : self(self, shift - 4U, next_prefix, next_remaining);
                 };
                 const uint top = diff == 0ULL ? 0U : (63U - uint(metal::clz(diff))) & ~3U;
                 return diff == 0ULL ? current : refine(refine, top, bounds.x >> (top + 4U), uint(rank));
@@ -432,7 +480,7 @@ struct Pixel_sort {
     constant uint& padded_length [[buffer(4)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const uint2 extent = uint2(output.get_width(), output.get_height());
-    const Layer_site at = texture_site(pixel, extent, source, {}, frame, nullptr, nullptr);
+    const Layer_site at = texture_layer_site(pixel, extent, source, {}, frame, nullptr, nullptr);
     const Limit_share share = share_of(at, limit, image);
     const auto moved = [&] {
         const bool vertical = record.vertical != 0U;

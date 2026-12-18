@@ -40,38 +40,55 @@ public sealed partial class DataReason : IFaultReason {
         => Fault.Of(this, delay > NodaTime.Duration.Zero ? new RetryAfter(subject, delay) : subject, inner: inner);
 
     public static Option<NodaTime.Duration> RetryDelay(Error error)
-        => error.FoldM(static leaf => leaf is Fault<DataReason> { Subject: RetryAfter { Delay: var delay } } && delay > NodaTime.Duration.Zero ? Seq(delay) : [])
-            .As()
-            .Fold(Option<NodaTime.Duration>.None, static (best, next) => best.Match(Some: current => Some(current >= next ? current : next), None: () => Some(next)));
+        => Optional(Delay(error)).Filter(static delay => delay > NodaTime.Duration.Zero);
 
-    internal static bool Any(Error error, Func<DataReason, bool> predicate) => Reasons(error).Exists(predicate);
+    private static NodaTime.Duration Delay(Error error)
+        => error switch {
+            ManyErrors group => group.Errors.Fold(NodaTime.Duration.Zero, static (longest, cause) => NodaTime.Duration.Max(longest, Delay(cause))),
+            Fault<DataReason> { Subject: RetryAfter { Delay: var delay } } => delay,
+            _ => NodaTime.Duration.Zero,
+        };
+
+    internal static bool Any(Error error, Func<DataReason, bool> predicate)
+        => error switch {
+            ManyErrors group => group.Errors.Exists(cause => Any(cause, predicate)),
+            Fault<DataReason> fault => fault.Reason.Exists(predicate),
+            _ => false,
+        };
+
+    internal static bool All(Error error, Func<DataReason, bool> predicate)
+        => error switch {
+            ManyErrors group => !group.Errors.IsEmpty && group.Errors.ForAll(cause => All(cause, predicate)),
+            Fault<DataReason> fault => fault.Reason.Exists(predicate),
+            _ => false,
+        };
 
     internal static bool IsCancelled(Error error)
-        => error.Is(Errors.Cancelled)
-            || !error.FoldM(static leaf => leaf is not Fault<DataReason> && (leaf.Is(Errors.Cancelled) || leaf.Exception.Exists(static ex => ex is OperationCanceledException)) ? Seq(unit) : [])
-                .As()
-                .IsEmpty;
+        => error switch {
+            ManyErrors group => group.Errors.Exists(IsCancelled),
+            Fault<DataReason> => false,
+            _ => error.Is(Errors.Cancelled) || error.HasException<OperationCanceledException>(),
+        };
 
-    internal static bool IsPermanentError(Error error) {
-        Seq<DataReason> reasons = Reasons(error);
-        return reasons.IsEmpty
-            ? !error.FoldM(static leaf => leaf.Exception.Exists(static ex => ex is ArgumentException
-                    or NotSupportedException
-                    or UnauthorizedAccessException
-                    or FormatException
-                    or InvalidDataException
-                    or ObjectDisposedException)
-                    ? Seq(unit)
-                    : [])
-                .As()
-                .IsEmpty
-            : !reasons.Exists(static reason => reason.IsRetryable);
-    }
+    internal static bool IsPermanentError(Error error)
+        => Any(error, static _ => true) ? !Any(error, static reason => reason.IsRetryable) : HasPermanentException(error);
+
+    private static bool HasPermanentException(Error error)
+        => error switch {
+            ManyErrors group => group.Errors.Exists(HasPermanentException),
+            _ => error.Exception.Exists(static ex => ex is ArgumentException or NotSupportedException or UnauthorizedAccessException or FormatException
+                or InvalidDataException or ObjectDisposedException),
+        };
 
     internal static string TelemetryReason(Error error)
         => IsCancelled(error)
             ? "cancelled"
-            : Reasons(error).Head.Map(static reason => reason.Key).IfNone(error.IsExceptional ? "exceptional" : "expected");
+            : FirstReason(error).Map(static reason => reason.Key).IfNone(error.IsExceptional ? "exceptional" : "expected");
 
-    private static Seq<DataReason> Reasons(Error error) => error.FoldM(static leaf => leaf is Fault<DataReason> fault ? fault.Reason.ToSeq() : []).As();
+    private static Option<DataReason> FirstReason(Error error)
+        => error switch {
+            ManyErrors group => group.Errors.Choose(FirstReason).Head,
+            Fault<DataReason> fault => fault.Reason,
+            _ => None,
+        };
 }

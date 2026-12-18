@@ -49,6 +49,8 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
                 => IO.pure(Next.Loop<(TState Current, Seq<TState> Earlier), T>((undone.State, trail.Earlier.Tail))),
             StageStep<TState, T>.Next next
                 => IO.pure(Next.Loop<(TState Current, Seq<TState> Earlier), T>((next.State, next.Undoable ? trail.Current.Cons(trail.Earlier) : trail.Earlier))),
+            StageStep<TState, T>.Retry { Reason: var reason } when RhinoApp.IsRunningUnattended
+                => IO.fail<Next<(TState Current, Seq<TState> Earlier), T>>(reason),
             StageStep<TState, T>.Retry { Reason: var reason }
                 => IO.lift(() => RhinoApp.WriteLine(reason.Message)).Map(_ => Next.Loop<(TState Current, Seq<TState> Earlier), T>(trail)),
             StageStep<TState, T>.Done { Value: var value } => IO.pure(Next.Done<(TState Current, Seq<TState> Earlier), T>(value)),

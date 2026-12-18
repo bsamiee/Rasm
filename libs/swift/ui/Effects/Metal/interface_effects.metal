@@ -6,6 +6,8 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Veil_light : uint { sampled, mapped };
@@ -226,18 +228,19 @@ struct Voice_orb {
         const float radius = metal::max(1.0F, metal::min(at.bounds.z, at.bounds.w) * 0.5F - record.rim);
         const float2 position = at.centered() / radius;
         const float sq = metal::dot(position, position);
-        const float dist_unit = metal::sqrt(sq);
+        const float dist_unit = metal::fast::sqrt(sq);
         const float distance = (dist_unit - 1.0F) * radius;
         const float coverage = sdf_aa_fill(distance, at.pixel);
         const float halo = record.halo_gain * sdf_analytic_shadow(metal::max(0.0F, distance), metal::max(record.rim * 1.15F, at.pixel)) * (1.0F - coverage) * (0.38F + 0.62F * record.level);
         const auto lit = [&] {
-            const float facing = metal::sqrt(metal::max(0.0F, 1.0F - sq));
+            const float facing = metal::fast::sqrt(metal::max(0.0F, 1.0F - sq));
             const float3 normal = float3(position, facing);
             const float turn = 2.0F * record.phase;
+            const float2 turn_phase = float2(metal::cospi(turn), metal::sinpi(turn));
             const float swirl_angle = turn * (1.0F + 2.2F * record.agitation) + (1.0F - facing) * (1.4F + 2.4F * record.agitation);
             const float2 spun = rotation(swirl_angle) * position;
-            const float3 sample_a = float3(spun, facing) * (record.frequency * (1.15F + 1.4F * record.agitation)) + float3(0.0F, metal::cospi(turn), metal::sinpi(turn));
-            const float3 sample_b = float3(position.yx, facing) * (record.frequency * 2.1F) - float3(metal::sinpi(turn), 0.0F, metal::cospi(turn));
+            const float3 sample_a = float3(spun, facing) * (record.frequency * (1.15F + 1.4F * record.agitation)) + float3(0.0F, turn_phase.x, turn_phase.y);
+            const float3 sample_b = float3(position.yx, facing) * (record.frequency * 2.1F) - float3(turn_phase.y, 0.0F, turn_phase.x);
             const float n1 = record.turbulence > 0.0F ? gradient_noise(sample_a, record.seed) : 0.0F;
             const float n2 = record.turbulence > 0.0F ? gradient_noise(sample_b, branch(record.seed, 1U)) : 0.0F;
             const float ribbon_a = metal::fast::powr(0.5F + 0.5F * metal::sinpi(2.4F * spun.y + turn + 1.6F * record.turbulence * n1), 2.5F);
@@ -277,7 +280,8 @@ struct Pixel_loupe {
             const float2 cell = metal::floor(grid);
             const float2 low = metal::min(float2(pixel * 0.5F), site.bounds.zw * 0.5F);
             const half4 color = at.layer.sample(site.bounds.xy + metal::clamp((cell + 0.5F) * pixel, low, site.bounds.zw - low));
-            const float2 edge = metal::min(metal::fract(grid), 1.0F - metal::fract(grid)) * (pixel * record.zoom);
+            const float2 fraction = grid - cell;
+            const float2 edge = metal::min(fraction, 1.0F - fraction) * (pixel * record.zoom);
             const float line = (1.0F - metal::smoothstep(0.0F, pixel, metal::min(edge.x, edge.y))) * metal::smoothstep(5.0F, 7.0F, pixel * record.zoom);
             const bool marked = metal::all(cell == metal::floor(record.center / pixel) + record.marked);
             const float4 inside = over(premultiply(marked ? record.mark : record.grid, line), site.linear(color));
@@ -330,7 +334,7 @@ struct Hold_fill {
     auto operator()(const Site at) const -> half4 {
         const float2 local = at.position - at.bounds.xy;
         const float distance = region_distance(local, record.region);
-        const float radial = metal::length(local - record.press) - record.radius;
+        const float radial = metal::fast::length(local - record.press) - record.radius;
         const float mask = sdf_aa_fill(distance, at.pixel);
         const float fill = record.progress <= 0.0F ? 0.0F : record.progress >= 1.0F ? mask : sdf_aa_fill(metal::max(distance, radial), at.pixel);
         const float active = float(record.progress > 0.0F && record.progress < 1.0F);
@@ -361,7 +365,8 @@ struct Scan_reveal {
                 const uint key = as_type<uint>(region);
                 const float tint = key != 0U ? unit_draws(pcg(uint3(key, 0U, 0U))).x : 0.0F;
                 const float2 coordinate = (at.position - at.bounds.xy) / record.grid;
-                const float2 grid = metal::min(metal::fract(coordinate), 1.0F - metal::fract(coordinate)) * record.grid;
+                const float2 fraction = metal::fract(coordinate);
+                const float2 grid = metal::min(fraction, 1.0F - fraction) * record.grid;
                 const float guide = 1.0F - metal::smoothstep(0.0F, at.pixel, metal::min(grid.x, grid.y));
                 return over(premultiply(record.color, guide * record.guides), premultiply(record.tint, tint)) * decay;
             };

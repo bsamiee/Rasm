@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
@@ -15,250 +14,148 @@ using Wacton.Unicolour;
 
 namespace Rasm.UI.Rendering;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal interface ISlot : IDisposable {
-    public void Evict();
-}
-
-// --- [LEASES] --------------------------------------------------------------------------
-
 public sealed class ResourceLease : IDisposable {
-    private readonly ConcurrentQueue<IDisposable> _held = new();
-    private int _disposed;
+    private static readonly AsyncLocal<ResourceLease?> s_current = new();
+    private readonly Lock _gate = new();
+    private Dictionary<object, IDisposable>? _held = [with(ReferenceEqualityComparer.Instance)];
 
-    internal void Pin(IDisposable resource) {
-        if (Volatile.Read(ref _disposed) is 0) _held.Enqueue(resource);
-        else resource.Dispose();
+    internal static ResourceLease? Current => s_current.Value;
+
+    internal IDisposable Scope() {
+        ResourceLease? prior = s_current.Value;
+        s_current.Value = this;
+        return new Binding(prior);
+    }
+
+    internal void Pin(IDisposable resource) => Pin(resource, resource);
+
+    internal void Pin(IDisposable resource, object identity) {
+        bool retained;
+        lock (_gate)
+            retained = _held?.TryAdd(identity, resource) is true;
+
+        if (!retained)
+            resource.Dispose();
     }
 
     public void Dispose() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0) return;
-        while (_held.TryDequeue(out IDisposable? held)) held.Dispose();
-    }
-}
-
-internal sealed class CacheEntry<TValue>(TValue value, long bytes, Action<TValue> release, Action? relinquish, Action<long> account) : IDisposable {
-    private long _touchedTick = Environment.TickCount64;
-    private long _touchedGeneration;
-    private int _disposed;
-
-    internal TValue Value => value;
-    internal long Bytes => bytes;
-    internal long TouchedTick => Volatile.Read(ref _touchedTick);
-    internal long TouchedGeneration => Volatile.Read(ref _touchedGeneration);
-
-    internal void Touch(long generation) {
-        Volatile.Write(ref _touchedTick, Environment.TickCount64);
-        Volatile.Write(ref _touchedGeneration, generation);
-    }
-
-    public void Dispose() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0) return;
-        try {
-            release(value);
-        } finally {
-            try {
-                relinquish?.Invoke();
-            } finally {
-                account(-bytes);
-            }
+        Dictionary<object, IDisposable>? held;
+        lock (_gate) {
+            held = _held;
+            _held = null;
         }
+
+        Optional(held).Iter(resources => toSeq(resources.Values).Iter(static resource => resource.Dispose()));
+    }
+
+    private sealed class Binding(ResourceLease? prior) : IDisposable {
+        public void Dispose() => s_current.Value = prior;
     }
 }
 
-internal sealed record DigestKey<TKey>(TKey Key) where TKey : notnull {
-    private readonly int _hash = Key.GetHashCode();
+internal sealed class CacheEntry<TValue>(TValue value, Action release) : IDisposable {
+    internal TValue Value { get; } = value;
 
-    public bool Equals(DigestKey<TKey>? other) => other is not null && _hash == other._hash && EqualityComparer<TKey>.Default.Equals(Key, other.Key);
-
-    public override int GetHashCode() => _hash;
+    public void Dispose() => release();
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-internal sealed class Slot<TKey, TValue> : ISlot where TKey : notnull where TValue : notnull {
-    private static readonly AsyncLocal<ResourceLease?> s_activeLease = new();
-
+internal sealed class Slot<TKey, TValue> : IDisposable where TKey : notnull where TValue : notnull {
     private readonly Action<TValue> _release;
-    private readonly Action<TKey>? _relinquish;
     private readonly Func<TValue, long> _weight;
     private readonly long _maxBytes;
-    private readonly long _maxIdleMs;
-    private readonly long _maxIdleGenerations;
-    private readonly IScopedCache<DigestKey<TKey>, CacheEntry<TValue>> _cache;
+    private readonly IScopedCache<TKey, CacheEntry<TValue>> _cache;
     private long _totalBytes;
-    private long _generation;
 
-    internal Slot(Action<TValue> release, Action<TKey>? relinquish = null, int capacity = 512, long maxBytes = 64L * 1024L * 1024L,
-        long maxIdleMs = 30_000L, long maxIdleGenerations = 4L, Func<TValue, long>? weight = null) {
-        (_release, _relinquish, _maxBytes, _maxIdleMs, _maxIdleGenerations) = (release, relinquish, maxBytes, maxIdleMs, maxIdleGenerations);
-        _weight = weight ?? Estimate;
-        _cache = new ConcurrentLruBuilder<DigestKey<TKey>, CacheEntry<TValue>>()
-            .WithCapacity(int.Max(8, capacity))
+    internal Slot(Action<TValue> release, int capacity = 512, long maxBytes = 64L * 1024L * 1024L, long maxIdleMs = 30_000L, Func<TValue, long>? weight = null) {
+        (_release, _maxBytes) = (release, maxBytes);
+        _weight = weight ?? (static value => value switch {
+            SKImage image => image.Info.BytesSize64,
+            SKPicture picture => picture.ApproximateBytesUsed,
+            SKPath path => path.PointCount * 8L + path.VerbCount + 128L,
+            Outline outline => outline.ApproximateBytes,
+            Decoded decoded => decoded.ApproximateBytes,
+            LoadedMedia media => media.ApproximateBytes,
+            SKTextBlob => 2048L,
+            SKImageFilter => 512L,
+            _ => 256L,
+        });
+        _cache = new ConcurrentLruBuilder<TKey, CacheEntry<TValue>>()
+            .WithCapacity(capacity)
+            .WithExpireAfterAccess(TimeSpan.FromMilliseconds(maxIdleMs))
             .AsScopedCache()
             .WithAtomicGetOrAdd()
             .Build();
     }
 
-    internal long TotalBytes => Volatile.Read(ref _totalBytes);
+    internal bool Contains(TKey key) {
+        if (!_cache.ScopedTryGet(key, out Lifetime<CacheEntry<TValue>>? lease))
+            return false;
 
-    internal static IDisposable BindLease(ResourceLease lease) {
-        ResourceLease? prior = s_activeLease.Value;
-        s_activeLease.Value = lease;
-        return new LeaseBinding(prior);
+        lease.Dispose();
+        return true;
     }
 
-    internal Option<TValue> Find(TKey key)
-        => TryLease(key).Map(static lease => HoldOrRelease(lease));
-
-    internal Option<Lifetime<CacheEntry<TValue>>> TryLease(TKey key) {
-        if (!_cache.ScopedTryGet(new DigestKey<TKey>(key), out Lifetime<CacheEntry<TValue>>? lease)) return None;
-        lease.Value.Touch(Volatile.Read(ref _generation));
-        return Some(lease);
-    }
-
-    internal TValue GetOrAdd(TKey key, Func<TValue> make) => HoldOrRelease(LeaseOrAdd(key, make));
-
-    internal Lifetime<CacheEntry<TValue>> LeaseOrAdd(TKey key, Func<TValue> make) {
-        long gen = Volatile.Read(ref _generation);
-        DigestKey<TKey> hashed = new(key);
-        Lifetime<CacheEntry<TValue>> lease = _cache.ScopedGetOrAdd(hashed, _ => {
-            TValue made = make();
-            long bytes = Math.Max(64L, _weight(made));
-            Interlocked.Add(ref _totalBytes, bytes);
-            CacheEntry<TValue> entry = new(made, bytes, _release, _relinquish is { } drop ? () => drop(key) : null, Account);
-            entry.Touch(gen);
-            return new Scoped<CacheEntry<TValue>>(entry);
-        });
-        lease.Value.Touch(gen);
-        TrimIfHeavy();
-        return lease;
-    }
+    internal TValue GetOrAdd(TKey key, Func<TValue> make)
+        => Hold(_cache.ScopedGetOrAdd(key, _ => new Scoped<CacheEntry<TValue>>(Entry(make()))));
 
     internal Fin<TValue> GetOrAdd(TKey key, Func<Fin<TValue>> make)
-        => TryLease(key).Match(
-            Some: static lease => Fin.Succ(HoldOrRelease(lease)),
-            None: () => make().Map(made => HoldOrRelease(LeaseOrAdd(key, () => made))));
+        => Try.lift(() => Hold(_cache.ScopedGetOrAdd(key, _ => new Scoped<CacheEntry<TValue>>(Entry(make().ThrowIfFail()))))).Run();
 
-    internal Fin<TValue> GetOrAdd(TKey key, Func<TKey, Fin<TKey>> acquire, Func<TKey, Fin<TValue>> make)
-        => TryLease(key).Match(
-            Some: static lease => Fin.Succ(HoldOrRelease(lease)),
-            None: () => acquire(key).Bind(owner =>
-                Try.lift(() => make(owner)).Run().BiMap(
-                    Succ: value => InsertOwned(owner, value),
-                    Fail: error => {
-                        _relinquish?.Invoke(owner);
-                        return error;
-                    })));
+    internal Fin<TValue> GetOrAdd<TOwner>(TKey key, Func<TKey, Fin<TOwner>> acquire, Func<TOwner, Fin<TValue>> make)
+        where TOwner : IDisposable
+        => Try.lift(() => Hold(_cache.ScopedGetOrAdd(key, lookup => new Scoped<CacheEntry<TValue>>(
+            acquire(lookup).Bind(owner => Try.lift(() => make(owner)).Run().BiMap(
+                Succ: value => Entry(value, owner),
+                Fail: error => owner.Using(_ => error))).ThrowIfFail())))).Run();
 
-    private TValue InsertOwned(TKey owner, TValue made) {
-        long gen = Volatile.Read(ref _generation);
-        DigestKey<TKey> hashed = new(owner);
-        bool inserted = false;
-        Lifetime<CacheEntry<TValue>> lease = _cache.ScopedGetOrAdd(hashed, _ => {
-            inserted = true;
-            long bytes = Math.Max(64L, _weight(made));
-            Interlocked.Add(ref _totalBytes, bytes);
-            CacheEntry<TValue> entry = new(made, bytes, _release, _relinquish is { } drop ? () => drop(owner) : null, Account);
-            entry.Touch(gen);
-            return new Scoped<CacheEntry<TValue>>(entry);
-        });
-        if (!inserted) {
-            try { _release(made); } finally { _relinquish?.Invoke(owner); }
+    internal void Store(TKey key, TValue value) {
+        bool adopted = false;
+        try {
+            using Lifetime<CacheEntry<TValue>> lease = _cache.ScopedGetOrAdd(key, _ => {
+                adopted = true;
+                return new Scoped<CacheEntry<TValue>>(Entry(value));
+            });
+        } finally {
+            if (!adopted)
+                _release(value);
         }
-        lease.Value.Touch(gen);
-        TrimIfHeavy();
-        return HoldOrRelease(lease);
     }
 
-    internal bool TryInsert(TKey key, TValue made) {
-        long gen = Volatile.Read(ref _generation);
-        DigestKey<TKey> hashed = new(key);
-        bool inserted = false;
-        using Lifetime<CacheEntry<TValue>> lease = _cache.ScopedGetOrAdd(hashed, _ => {
-            inserted = true;
-            long bytes = Math.Max(64L, _weight(made));
-            Interlocked.Add(ref _totalBytes, bytes);
-            CacheEntry<TValue> entry = new(made, bytes, _release, _relinquish is { } drop ? () => drop(key) : null, Account);
-            entry.Touch(gen);
-            return new Scoped<CacheEntry<TValue>>(entry);
-        });
-        if (!inserted) _release(made);
-        else TrimIfHeavy();
-        return inserted;
-    }
-
-    public void Evict() {
-        long gen = Interlocked.Increment(ref _generation);
-        long now = Environment.TickCount64;
-        List<(DigestKey<TKey> Key, long Tick)> candidates = [];
-        foreach (KeyValuePair<DigestKey<TKey>, Scoped<CacheEntry<TValue>>> pair in _cache) {
-            if (!pair.Value.TryCreateLifetime(out Lifetime<CacheEntry<TValue>>? probe)) continue;
-            using (probe) {
-                long idleGen = gen - probe.Value.TouchedGeneration;
-                long idleMs = now - probe.Value.TouchedTick;
-                if (idleGen >= _maxIdleGenerations || idleMs >= _maxIdleMs)
-                    _cache.TryRemove(pair.Key);
-                else
-                    candidates.Add((pair.Key, probe.Value.TouchedTick));
+    private CacheEntry<TValue> Entry(TValue value, IDisposable? owner = null) {
+        long bytes = long.Max(64L, _weight(value));
+        _ = Interlocked.Add(ref _totalBytes, bytes);
+        return new(value, () => {
+            try {
+                _release(value);
+            } finally {
+                owner?.Dispose();
+                _ = Interlocked.Add(ref _totalBytes, -bytes);
             }
-        }
-        if (TotalBytes <= _maxBytes) return;
-        candidates.Sort(static (a, b) => a.Tick.CompareTo(b.Tick));
-        long target = _maxBytes * 3L / 4L;
-        foreach ((DigestKey<TKey> key, long _) in candidates) {
-            if (TotalBytes <= target) break;
-            _cache.TryRemove(key);
-        }
+        });
     }
 
-    private void TrimIfHeavy() {
-        if (TotalBytes <= _maxBytes) return;
-        List<(DigestKey<TKey> Key, long Tick)> entries = [];
-        foreach (KeyValuePair<DigestKey<TKey>, Scoped<CacheEntry<TValue>>> pair in _cache) {
-            if (!pair.Value.TryCreateLifetime(out Lifetime<CacheEntry<TValue>>? probe)) continue;
-            using (probe) entries.Add((pair.Key, probe.Value.TouchedTick));
-        }
-        entries.Sort(static (a, b) => a.Tick.CompareTo(b.Tick));
-        long target = _maxBytes * 3L / 4L;
-        foreach ((DigestKey<TKey> key, long _) in entries) {
-            if (TotalBytes <= target) break;
-            _cache.TryRemove(key);
-        }
+    private static TValue Hold(Lifetime<CacheEntry<TValue>> lease) {
+        CacheEntry<TValue> entry = lease.Value;
+        if (ResourceLease.Current is { } active)
+            active.Pin(lease, entry);
+        else
+            lease.Dispose();
+
+        return entry.Value;
+    }
+
+    internal void Trim() {
+        long live = Volatile.Read(ref _totalBytes);
+        if (live > _maxBytes && _cache.Policy.Eviction is { HasValue: true, Value: { } eviction })
+            eviction.Trim((int)Math.Ceiling(_cache.Count * (1d - (double)_maxBytes / live)));
     }
 
     public void Dispose() => _cache.Clear();
 
-    private void Account(long delta) => Interlocked.Add(ref _totalBytes, delta);
 
-    private static TValue HoldOrRelease(Lifetime<CacheEntry<TValue>> lease) {
-        TValue value = lease.Value.Value;
-        if (s_activeLease.Value is { } active) active.Pin(lease);
-        else lease.Dispose();
-        return value;
-    }
-
-    private static long Estimate(TValue value)
-        => value switch {
-            SKImage image => Math.Max(1024L, image.Info.BytesSize64),
-            SKPicture picture => Math.Max(1024L, picture.ApproximateBytesUsed),
-            SKPath path => Math.Max(256L, (long)path.PointCount * 8L + path.VerbCount + 128L),
-            Outline outline => outline.ApproximateBytes,
-            Decoded decoded => decoded.ApproximateBytes,
-            LoadedMedia media => media.ApproximateBytes,
-            SKTextBlob => 2048L,
-            SKPaint => 256L,
-            SKImageFilter => 512L,
-            _ => 256L,
-        };
-
-    private sealed class LeaseBinding(ResourceLease? prior) : IDisposable {
-        public void Dispose() => s_activeLease.Value = prior;
-    }
 }
 
-internal sealed record SubtreePictureKey(LayoutNode Root, SKColorSpace Space, SKPixelGeometry Geometry, float Headroom);
+internal sealed record SubtreePictureKey(LayoutNode Root, float Headroom, SKMatrix Device);
 
 internal sealed class PaintCache : IDisposable {
 
@@ -266,52 +163,47 @@ internal sealed class PaintCache : IDisposable {
 
     private static readonly SKImageFilter s_source = SKImageFilter.CreateOffset(0f, 0f);
     private static readonly SKSamplingOptions s_mitchell = new(SKCubicResampler.Mitchell);
-    internal static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
 
-    private readonly PaintDevice _device;
     private readonly SKImageInfo _target;
     private readonly SKSurfaceProperties _properties;
     private readonly ConditionalWeakTable<Shaping, Decoding> _media = [];
-    private readonly ConcurrentDictionary<DecodedKey, CancellationTokenSource> _inflight = new();
-    private readonly Seq<ISlot> _independentSlots;
-    private readonly Seq<ISlot> _deviceSlots;
-    private readonly Seq<ISlot> _frameSlots;
-    private Option<(Seq<LayoutNode> Roots, float Scale, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> Art, Seq<Unicolour> Series)> _retained;
-    private ColorBoundary _boundary;
+    private readonly Lock _decodeGate = new();
+    private readonly System.Collections.Generic.HashSet<DecodedKey> _inflight = [];
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly CancellationToken _stopping;
+    private bool _disposed;
+    private readonly Seq<IDisposable> _slots;
+    private Option<SceneAssets> _retained;
 
     internal PaintCache(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties) {
-        (_device, _target, _properties) = (device, target, properties);
-        Space = target.ColorSpace ?? s_srgb;
-        _boundary = ColorBoundary.Of(Space, target.ColorType, 1f);
+        (Device, _target, _properties, _stopping) = (device, target, properties, _shutdown.Token);
+        Space = target.ColorSpace ?? SkiaColors.Srgb;
+        Boundary = ColorBoundary.Of(Space, target.ColorType, 1f);
         Raster = new TextRasterOptions(
             Edging: properties.PixelGeometry is SKPixelGeometry.Unknown ? SKFontEdging.Antialias : SKFontEdging.SubpixelAntialias,
             Hinting: properties.IsUseDeviceIndependentFonts ? SKFontHinting.None : SKFontHinting.Slight,
             SubpixelPositioning: true);
-        _independentSlots = [TextOutlines, Outlines, Interiors, Contours, Levels, Arts, Decoded, SubtreePictures];
-        _deviceSlots = [Sprites, Labels, Slopes, Pictures, Uploads, Downsamples];
-        _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Glyphs, MotionFrames, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids,
+        _slots = [TextOutlines, Outlines, Interiors, Contours, Levels, Arts, Decoded, SubtreePictures, Sprites, Labels, Slopes, Pictures, Uploads, Downsamples,
+            Filters, Brushes, Valued, Dots, Stamps, Fields, Glyphs, MotionFrames, Shadows, Casts, Strokes, Fades, LayerPaints, Tints, Solids,
             Drafts, TextBlobs, GlyphPaints, TextRules, BackdropFilters, GlassRims];
     }
 
-    internal PaintDevice Device => _device;
+    internal PaintDevice Device { get; }
     internal TextRasterOptions Raster { get; }
     internal SKColorSpace Space { get; }
-    internal ColorBoundary Boundary => _boundary;
-    internal int TargetBytesPerPixel => _target.BytesPerPixel;
-    internal bool SupportsLcdText => _properties.PixelGeometry is not SKPixelGeometry.Unknown;
-    internal SKPixelGeometry PixelGeometry => _properties.PixelGeometry;
-    internal SKCanvasSaveLayerRecFlags Precision => _target.BytesPerPixel < 8 && _boundary.NeedsExtendedLayer ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
-    internal Seq<Unicolour> Series => _retained.Map(static held => held.Series).IfNone([]);
+    internal ColorBoundary Boundary { get; private set; }
+    internal SKCanvasSaveLayerRecFlags Precision => _target.BytesPerPixel < 8 && Boundary.NeedsExtendedLayer ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
 
     internal void ConfigureHeadroom(float headroom) {
-        float clamped = float.Max(1f, headroom);
-        if (_boundary.Headroom.CompareTo(clamped) is not 0) _boundary = ColorBoundary.Of(Space, _target.ColorType, clamped);
+        float clamped = headroom is > 1f and < float.PositiveInfinity ? headroom : 1f;
+        if (Boundary.Headroom.CompareTo(clamped) is not 0)
+            Boundary = ColorBoundary.Of(Space, _target.ColorType, clamped);
     }
 
     internal Option<SKTextBlob> Blob(Typeset.Run run) => TextBlobs.GetOrAdd(run, () => Positioned(run));
 
     private Option<SKTextBlob> Positioned(Typeset.Run run) {
-        using SKFont font = new(run.Typeface, run.FontSize) { Edging = Raster.Edging, Hinting = Raster.Hinting, Subpixel = Raster.SubpixelPositioning };
+        using SKFont font = new(run.Typeface, run.FontSize) { Edging = Raster.Edging, Hinting = Raster.Hinting, Subpixel = Raster.SubpixelPositioning, LinearMetrics = true };
         using SKTextBlobBuilder builder = new();
         builder.AddPositionedRun(run.Glyphs.Span, font, run.Positions.Span);
         return Optional(builder.Build());
@@ -319,63 +211,57 @@ internal sealed class PaintCache : IDisposable {
 
     // --- [SCALE-INDEPENDENT SLOTS]
 
-    internal Slot<Typeset, SKPath> TextOutlines { get; } = new(Release, capacity: 256, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 30_000L, maxIdleGenerations: 6L);
-    internal Slot<OutlineKey, Outline> Outlines { get; } = new(Release, capacity: 1024, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L, maxIdleGenerations: 6L);
-    internal Slot<MarkKey, Outline.Traced> Interiors { get; } = new(Release, capacity: 256, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L, maxIdleGenerations: 6L);
-    internal Slot<MarkKey, Outline.Traced> Contours { get; } = new(Release, capacity: 256, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L, maxIdleGenerations: 6L);
+    internal Slot<Typeset, SKPath> TextOutlines { get; } = new(Release, capacity: 256, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 30_000L);
+    internal Slot<OutlineKey, Outline> Outlines { get; } = new(Release, capacity: 1024, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L);
+    internal Slot<MarkKey, Outline.Traced> Interiors { get; } = new(Release, capacity: 256, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L);
+    internal Slot<MarkKey, Outline.Traced> Contours { get; } = new(Release, capacity: 256, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L);
     internal Slot<MarkKey, Seq<(int Step, Outline.Traced Cells)>> Levels { get; } = new(
         static value => value.Iter(static level => level.Cells.Dispose()),
-        capacity: 128, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L, maxIdleGenerations: 6L,
+        capacity: 128, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L,
         weight: static value => value.Sum(static item => item.Cells.ApproximateBytes));
-    private Slot<ArtKey, LoadedMedia> Arts { get; } = new(Release, capacity: 256, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 60_000L, maxIdleGenerations: 8L);
-    private Slot<DecodedKey, Decoded> Decoded { get; } = new(Release, capacity: 128, maxBytes: 128L * 1024L * 1024L, maxIdleMs: 60_000L, maxIdleGenerations: 8L);
-    internal Slot<SubtreePictureKey, SKPicture> SubtreePictures { get; } = new(Release, capacity: 128, maxBytes: 48L * 1024L * 1024L, maxIdleMs: 30_000L, maxIdleGenerations: 6L);
+    private Slot<(Shaping Shaping, ArtKey Key), LoadedMedia> Arts { get; } = new(Release, capacity: 256, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 60_000L);
+    private Slot<DecodedKey, Decoded> Decoded { get; } = new(Release, capacity: 128, maxBytes: 128L * 1024L * 1024L, maxIdleMs: 60_000L);
+    internal Slot<SubtreePictureKey, SKPicture> SubtreePictures { get; } = new(Release, capacity: 128, maxBytes: 48L * 1024L * 1024L, maxIdleMs: 30_000L);
 
     // --- [DEVICE-SPECIFIC SLOTS]
 
-    private Slot<Typeset.Run, Option<SKTextBlob>> TextBlobs { get; } = new(Release, capacity: 1024, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 15_000L, maxIdleGenerations: 3L,
+    private Slot<Typeset.Run, Option<SKTextBlob>> TextBlobs { get; } = new(Release, capacity: 1024, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 15_000L,
         weight: static held => held.Map(static _ => 2048L).IfNone(64L));
-    internal Slot<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Scale), Option<SKImage>> Sprites { get; } = new(Release, capacity: 256, maxBytes: 32L * 1024L * 1024L,
-        maxIdleMs: 20_000L, maxIdleGenerations: 4L, weight: static held => held.Map(static img => img.Info.BytesSize64).IfNone(64L));
-    internal Slot<(Typeset Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, capacity: 256, maxBytes: 8L * 1024L * 1024L, maxIdleMs: 20_000L, maxIdleGenerations: 4L);
+    internal Slot<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Scale, NodaTime.Duration At), Option<SKImage>> Sprites { get; } = new(Release, capacity: 256, maxBytes: 32L * 1024L * 1024L,
+        maxIdleMs: 20_000L, weight: static held => held.Map(static img => img.Info.BytesSize64).IfNone(64L));
+    internal Slot<(Typeset Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, capacity: 256, maxBytes: 8L * 1024L * 1024L, maxIdleMs: 20_000L);
     internal Slot<(Outline Shape, float Scale), Option<Material.Image>> Slopes { get; } = new(
         static value => value.Iter(static map => map.Source.Dispose()),
-        capacity: 64, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 20_000L, maxIdleGenerations: 4L,
+        capacity: 64, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 20_000L,
         weight: static held => held.Map(static map => map.Source.Info.BytesSize64).IfNone(64L));
-    private Slot<ImageSource.Backed, SKImage> Pictures { get; } = new(Release, Release, capacity: 64, maxBytes: 128L * 1024L * 1024L, maxIdleMs: 20_000L, maxIdleGenerations: 4L);
-    private Slot<(long Generation, uint ImageId, bool Mipmapped), Option<SKImage>> Uploads { get; } = new(Release, capacity: 128, maxBytes: 128L * 1024L * 1024L,
-        maxIdleMs: 15_000L, maxIdleGenerations: 4L, weight: static held => held.Map(static img => img.Info.BytesSize64 * 4L / 3L).IfNone(64L));
-    private Slot<(long Generation, uint ImageId, SKSizeI Pixels), Option<SKImage>> Downsamples { get; } = new(Release, capacity: 128, maxBytes: 64L * 1024L * 1024L,
-        maxIdleMs: 15_000L, maxIdleGenerations: 4L, weight: static held => held.Map(static img => img.Info.BytesSize64).IfNone(64L));
-    internal Slot<FillKey, Option<SKImageFilter>> Filters { get; } = new(Release, capacity: 256, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    internal Slot<FillKey, Option<SKPaint>> Brushes { get; } = new(Release, capacity: 512, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    internal Slot<(LayoutNode Layout, SKImage Source, SKRect Target, SKSamplingOptions Sampling), Option<SKPaint>> Valued { get; } = new(Release, capacity: 128, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    internal Slot<(MarkKey Mark, Seq<SKPaint> Paints), SKPicture> Dots { get; } = new(Release, capacity: 128, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 15_000L, maxIdleGenerations: 2L);
-    internal Slot<(LayoutNode Layout, MarkKey Mark, Option<Marker> Marker, SKColorF Color), Option<SKPicture>> Stamps { get; } = new(Release, capacity: 128, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 15_000L, maxIdleGenerations: 2L,
-        weight: static held => held.Map(static pic => pic.ApproximateBytesUsed).IfNone(64L));
-    internal Slot<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead), Option<SKPicture>> Fields { get; } = new(Release, capacity: 128, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 15_000L, maxIdleGenerations: 2L,
-        weight: static held => held.Map(static pic => pic.ApproximateBytesUsed).IfNone(64L));
-    private Slot<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, capacity: 512, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 15_000L, maxIdleGenerations: 3L);
-    private Slot<(Animation Motion, NodaTime.Duration At), SKPicture> MotionFrames { get; } = new(Release, capacity: 64, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 5_000L, maxIdleGenerations: 2L);
-    private Slot<(Shadow Shadow, SKColorF Color), SKPaint> Shadows { get; } = new(Release, capacity: 256, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    private Slot<(Seq<(Shadow Shadow, SKColorF Color)> Stack, SKColorSpace Space), SKPaint> Casts { get; } = new(Release, capacity: 128, maxBytes: 8L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    private Slot<(Stroke Stroke, SKColorF Color, float Width, uint Ordinal, float Clock, Option<SKBlender> Blend), SKPaint> Strokes { get; } = new(Release, capacity: 512, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    private Slot<(SKPoint From, SKPoint To, float Start, float End), SKPaint> Fades { get; } = new(Release, capacity: 128, maxBytes: 2L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    private Slot<(float Alpha, Option<SKImageFilter> Filter), SKPaint> Opacities { get; } = new(Release, capacity: 256, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    private Slot<SKColorF, SKPaint> Tints { get; } = new(Release, capacity: 256, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    private Slot<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(Release, capacity: 512, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    private Slot<(LayoutNode.Text Layout, TextSelection Selection), (Typeset Set, Inking Ink)> Drafts { get; } = new(static _ => { }, capacity: 64, maxBytes: 8L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    private Slot<(SKColorF Color, float Width, float Blur, float Dash), SKPaint> GlyphPaints { get; } = new(Release, capacity: 512, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
+    private Slot<ImageSource.Backed, SKImage> Pictures { get; } = new(Release, capacity: 64, maxBytes: 128L * 1024L * 1024L, maxIdleMs: 20_000L);
+    private Slot<(object Source, uint ImageId), Option<SKImage>> Uploads { get; } = new(Release, capacity: 128, maxBytes: 128L * 1024L * 1024L,
+        maxIdleMs: 15_000L, weight: static held => held.Map(static img => img.Info.BytesSize64 * 4L / 3L).IfNone(64L));
+    private Slot<(object Source, uint ImageId, SKSizeI Pixels), Option<SKImage>> Downsamples { get; } = new(Release, capacity: 128, maxBytes: 64L * 1024L * 1024L,
+        maxIdleMs: 15_000L, weight: static held => held.Map(static img => img.Info.BytesSize64).IfNone(64L));
+    internal Slot<FillKey, Option<SKImageFilter>> Filters { get; } = new(Release, capacity: 256, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 10_000L);
+    internal Slot<FillKey, Option<SKPaint>> Brushes { get; } = new(Release, capacity: 512, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 10_000L);
+    internal Slot<(LayoutNode Layout, SKImage Source, SKRect Crop, SKRect Target, SKSamplingOptions Sampling), Option<SKPaint>> Valued { get; } = new(Release, capacity: 128, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 10_000L);
+    internal Slot<(MarkKey Mark, Seq<SKPaint> Paints), SKPicture> Dots { get; } = new(Release, capacity: 128, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 15_000L);
+    internal Slot<(LayoutNode Layout, MarkKey Mark, Option<Marker> Marker, SKColorF Color, NodaTime.Duration At), Option<SKPicture>> Stamps { get; } = new(Release, capacity: 128, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 15_000L,
+        weight: static held => held.Map(static pic => 1L * pic.ApproximateBytesUsed).IfNone(64L));
+    internal Slot<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead), Option<SKPicture>> Fields { get; } = new(Release, capacity: 128, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 15_000L,
+        weight: static held => held.Map(static pic => 1L * pic.ApproximateBytesUsed).IfNone(64L));
+    private Slot<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, capacity: 512, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 15_000L);
+    private Slot<(Animation Motion, double Frame), SKPicture> MotionFrames { get; } = new(Release, capacity: 64, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 5_000L);
+    private Slot<(Shadow Shadow, SKColorF Color), SKPaint> Shadows { get; } = new(Release, capacity: 256, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L);
+    private Slot<Seq<(Shadow Shadow, SKColorF Color)>, SKPaint> Casts { get; } = new(Release, capacity: 128, maxBytes: 8L * 1024L * 1024L, maxIdleMs: 10_000L);
+    private Slot<(Stroke Stroke, SKColorF Color, float Width, uint Ordinal, float Clock, Option<SKBlender> Blend), SKPaint> Strokes { get; } = new(Release, capacity: 512, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L);
+    private Slot<(SKPoint From, SKPoint To, float Start, float End), SKPaint> Fades { get; } = new(Release, capacity: 128, maxBytes: 2L * 1024L * 1024L, maxIdleMs: 10_000L);
+    private Slot<(float Alpha, Option<SKImageFilter> Filter, Option<SKBlender> Blend), SKPaint> LayerPaints { get; } = new(Release, capacity: 256, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L);
+    private Slot<SKColorF, SKPaint> Tints { get; } = new(Release, capacity: 256, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L);
+    private Slot<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(Release, capacity: 512, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L);
+    private Slot<(LayoutNode.Text Layout, TextSelection Selection), (Typeset Set, Inking Ink)> Drafts { get; } = new(static _ => { }, capacity: 64, maxBytes: 8L * 1024L * 1024L, maxIdleMs: 10_000L);
+    private Slot<(SKColorF Color, float Width, float Blur, float Dash), SKPaint> GlyphPaints { get; } = new(Release, capacity: 512, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L);
     internal Slot<(Typeset Set, int Run, UnderlineStyle Underline, StrikeThroughStyle Strike),
-        Seq<(float Position, float Weight, bool Dashed, bool Underline, Seq<(float Start, float End)> Segments)>> TextRules { get; } = new(static _ => { }, capacity: 512, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    internal Slot<(FillKey Fill, Backdrop Backdrop, Option<Material.Image> Map), Option<SKImageFilter>> BackdropFilters { get; } = new(Release, capacity: 128, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-    internal Slot<(GlassStyle Style, bool Dark, Material.Image Map, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release, capacity: 128, maxBytes: 8L * 1024L * 1024L, maxIdleMs: 10_000L, maxIdleGenerations: 2L);
-
-    internal static Lifetime<CacheEntry<TValue>> LeaseGeometry<TKey, TValue>(Slot<TKey, TValue> slot, TKey key, Func<TValue> make) where TKey : notnull where TValue : notnull
-        => slot.LeaseOrAdd(key, make);
-
-    internal static Lifetime<CacheEntry<TValue>> LeasePaint<TKey, TValue>(Slot<TKey, TValue> slot, TKey key, Func<TValue> make) where TKey : notnull where TValue : notnull
-        => slot.LeaseOrAdd(key, make);
+        Seq<(float Position, float Weight, bool Dashed, bool Underline, Seq<(float Start, float End)> Segments)>> TextRules { get; } = new(static _ => { }, capacity: 512, maxBytes: 4L * 1024L * 1024L, maxIdleMs: 10_000L);
+    internal Slot<(FillKey Fill, Backdrop Backdrop, Option<Material.Image> Map), Option<SKImageFilter>> BackdropFilters { get; } = new(Release, capacity: 128, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 10_000L);
+    internal Slot<(GlassStyle Style, bool Dark, Material.Image Map, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release, capacity: 128, maxBytes: 8L * 1024L * 1024L, maxIdleMs: 10_000L);
 
     private static void Release(IDisposable held) => held.Dispose();
 
@@ -383,21 +269,27 @@ internal sealed class PaintCache : IDisposable {
 
     // --- [LAYERS]
 
-    internal Option<SKPaint> Opacity(float alpha, Option<SKImageFilter> filter)
-        => alpha < 1f || filter.IsSome ? Some(Opacities.GetOrAdd((alpha, filter),
-            () => SkiaColors.Tagged(new SKPaint { ImageFilter = filter.ValueUnsafe() }, new SKColorF(0f, 0f, 0f, alpha)))) : None;
-
-    internal Option<SKCanvasSaveLayerRecFlags> IsolationFlags(Painting painting)
-        => painting.Blends ? Some(Layering.FlagsFor(this, 1f, hasFilter: false, hasBackdrop: false, None, opaqueCompatible: false)) : None;
+    internal void Group(SKCanvas canvas, SKRect hint, float alpha = 1f, Option<SKImageFilter> filter = default, Option<SKBlender> blend = default,
+        bool isolate = false) {
+        Option<SKPaint> paint = alpha < 1f || filter.IsSome || blend.IsSome
+            ? Some(LayerPaints.GetOrAdd((alpha, filter, blend), () => SkiaColors.Tagged(
+                new SKPaint { ImageFilter = filter.ValueUnsafe(), Blender = blend.ValueUnsafe() }, new SKColorF(0f, 0f, 0f, alpha))))
+            : None;
+        if (isolate || paint.IsSome)
+            Layering.Enter(canvas, hint, paint.ValueUnsafe(), Precision);
+    }
 
     internal Option<SKPaint> Cast(Seq<(Shadow Shadow, SKColorF Color)> stack)
-        => Some(stack).Filter(static held => !held.IsEmpty).Map(_ => Casts.GetOrAdd((stack, Space), () => {
+        => Some(stack).Filter(static held => !held.IsEmpty).Map(_ => Casts.GetOrAdd(stack, () => {
             (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(static held => held.Shadow.Inside);
-            Seq<SKImageFilter> graph = outside.Map(held => held.Shadow.Filtered(held.Color, _boundary)).Strict().Add(s_source)
-                + inside.Map(held => held.Shadow.Filtered(held.Color, _boundary)).Strict();
-            using SKImageFilter merged = SKImageFilter.CreateMerge([.. graph]);
-            graph.Filter(static filter => !ReferenceEquals(filter, s_source)).Iter(static filter => filter.Dispose());
-            return new SKPaint { ImageFilter = merged };
+            Seq<SKImageFilter> graph = outside.Map(held => held.Shadow.Filtered(held.Color)).Strict().Add(s_source)
+                + inside.Map(held => held.Shadow.Filtered(held.Color)).Strict();
+            try {
+                using SKImageFilter merged = SKImageFilter.CreateMerge([.. graph]);
+                return new SKPaint { ImageFilter = merged };
+            } finally {
+                graph.Filter(static filter => !ReferenceEquals(filter, s_source)).Iter(static filter => filter.Dispose());
+            }
         }));
 
     internal SKPaint Shadowed((Shadow Shadow, SKColorF Color) held)
@@ -456,42 +348,75 @@ internal sealed class PaintCache : IDisposable {
 
     // --- [IMAGES]
 
-    internal (SKImage Image, SKRect SourceRect, SKSamplingOptions Sampling) PrepareImage(ImageSource origin, SKImage source, SKRect sourceRect, SKSize deviceSize,
-        ImageRendering rendering, bool hasScaleShader) {
-        float density = sourceRect is { Width: > 0f, Height: > 0f } ? MathF.Min(deviceSize.Width / sourceRect.Width, deviceSize.Height / sourceRect.Height) : 1f;
-        bool isGpu = _device is PaintDevice.Graphite or PaintDevice.Ganesh;
-        if (isGpu && rendering.PrefersMipmaps(density)) {
-            Option<SKImage> mipmapped = Uploads.GetOrAdd((origin.Generation, source.UniqueId, true), () => _device switch {
-                PaintDevice.Graphite { Recorder: var recorder } => Optional(source.ToTextureImage(recorder, mipmapped: true)),
-                PaintDevice.Ganesh { Context: GRContext context } => Optional(source.ToTextureImage(context, mipmapped: true, budgeted: true)),
-                PaintDevice.Ganesh or PaintDevice.Raster => None,
-            });
-            if (mipmapped.IsSome) {
-                SKImage gpu = mipmapped.ValueUnsafe();
-                return (gpu, sourceRect, rendering.Sampling(density, hasMipmaps: true, isGpu: true));
-            }
-        }
-        bool fullSource = sourceRect.Left.CompareTo(0f) is 0 && sourceRect.Top.CompareTo(0f) is 0
-            && float.Abs(sourceRect.Width - source.Width) < 0.5f && float.Abs(sourceRect.Height - source.Height) < 0.5f;
-        if (!isGpu && !hasScaleShader && fullSource && rendering.WantsDownsample(density)) {
-            SKSizeI targetPixels = new(int.Clamp((int)MathF.Ceiling(deviceSize.Width), 1, source.Width), int.Clamp((int)MathF.Ceiling(deviceSize.Height), 1, source.Height));
-            if (targetPixels.Width < source.Width || targetPixels.Height < source.Height) {
-                Option<SKImage> resized = Downsamples.GetOrAdd((origin.Generation, source.UniqueId, targetPixels), () => Downsampled(source, targetPixels));
-                if (resized.IsSome) {
-                    SKImage small = resized.ValueUnsafe();
-                    return (small, SKRect.Create(small.Width, small.Height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
-                }
-            }
-        }
-        return (source, sourceRect, rendering.Sampling(density, hasMipmaps: false, isGpu));
+    internal (SKImage Image, SKRect SourceRect, SKSamplingOptions Sampling) PrepareImage(ImageSource origin, SKImage source, SKRect crop, SKRect target,
+        SKMatrix device, ImageRendering rendering, bool resample) {
+        SKMatrix map = device.PreConcat(ImageFit.Mapping(crop, target));
+        (float density, SKSize axes) = SamplingScale(map, crop);
+        Option<(SKImage Image, SKRect SourceRect, SKSamplingOptions Sampling)> preferred = Device switch {
+            PaintDevice.Raster when resample && crop == SKRect.Create(source.Width, source.Height) && rendering.WantsDownsample(density)
+                => RasterTier(origin, source, axes),
+            PaintDevice.Raster => None,
+            PaintDevice.Ganesh or PaintDevice.Graphite when rendering.PrefersMipmaps(density) => Mipmapped(origin, source)
+                .Map(image => (image, crop, rendering.Sampling(density, hasMipmaps: true))),
+            PaintDevice.Ganesh or PaintDevice.Graphite => None,
+        };
+        return preferred.IfNone((source, crop, rendering.Sampling(density)));
+    }
+
+    private Option<SKImage> Mipmapped(ImageSource origin, SKImage source)
+        => Uploads.GetOrAdd((origin.Identity, source.UniqueId), () => Optional(Device switch {
+            PaintDevice.Graphite { Recorder: var recorder } => source.ToTextureImage(recorder, mipmapped: true),
+            PaintDevice.Ganesh { Context: GRContext context } => source.ToTextureImage(context, mipmapped: true, budgeted: true),
+            PaintDevice.Ganesh or PaintDevice.Raster => null,
+        }).Filter(upload => !ReferenceEquals(upload, source))) || Optional(source).Filter(static held => held.IsTextureBacked);
+
+    private Option<(SKImage Image, SKRect SourceRect, SKSamplingOptions Sampling)> RasterTier(ImageSource origin, SKImage source, SKSize axes) {
+        SKSizeI pixels = new(Tier(source.Width, axes.Width), Tier(source.Height, axes.Height));
+        return source.Info.Size == pixels
+            ? None
+            : Downsamples.GetOrAdd((origin.Identity, source.UniqueId, pixels), () => Downsampled(source, pixels))
+                .Map(image => (image, SKRect.Create(image.Width, image.Height), new SKSamplingOptions(SKFilterMode.Linear)));
+    }
+
+    private static int Tier(int width, float density)
+        => density switch {
+            > 0f and < 0.5f => int.Max(1, (int)float.Ceiling(float.ScaleB(width, 1 + float.ILogB(density)))),
+            _ => width,
+        };
+
+    private static (float Minimum, SKSize Axes) SamplingScale(SKMatrix map, SKRect rect)
+        => map switch {
+            { Persp0: 0f, Persp1: 0f, Persp2: 1f } => ScaleOf(new SKPoint(map.ScaleX, map.SkewY), new SKPoint(map.SkewX, map.ScaleY)),
+            _ => Seq(rect.Location, new SKPoint(rect.Right, rect.Top), new SKPoint(rect.Left, rect.Bottom), new SKPoint(rect.Right, rect.Bottom),
+                    new SKPoint(rect.MidX, rect.MidY)).Map(at => {
+                SKPoint center = map.MapPoint(at);
+                return ScaleOf(map.MapPoint(at.X + 1f, at.Y) - center, map.MapPoint(at.X, at.Y + 1f) - center);
+            }).Fold((1f, new SKSize(0f, 0f)), static (extent, sample) =>
+                (float.Min(extent.Item1, sample.Minimum), new SKSize(float.Max(extent.Item2.Width, sample.Axes.Width),
+                    float.Max(extent.Item2.Height, sample.Axes.Height)))),
+        };
+
+    private static (float Minimum, SKSize Axes) ScaleOf(SKPoint x, SKPoint y) {
+        float sum = float.Hypot(x.X + y.Y, x.Y - y.X);
+        float difference = float.Hypot(x.X - y.Y, x.Y + y.X);
+        float largest = (sum + difference) * 0.5f;
+        float determinant = float.Abs(x.X * y.Y - x.Y * y.X);
+        return largest is > 0f and < float.PositiveInfinity
+            ? (determinant / largest, new SKSize(x.Length, y.Length))
+            : (1f, new SKSize(1f, 1f));
     }
 
     private static Option<SKImage> Downsampled(SKImage source, SKSizeI targetPixels) {
-        SKImageInfo info = source.Info.WithSize(targetPixels);
-        using SKBitmap bitmap = new(info);
-        if (!source.ScalePixels(bitmap.PeekPixels(), s_mitchell)) return None;
-        bitmap.SetImmutable();
-        return Optional(SKImage.FromBitmap(bitmap));
+        using SKBitmap bitmap = new();
+        return bitmap.TryAllocPixels(source.Info.WithSize(targetPixels)) ? Scaled(source, bitmap) : None;
+    }
+
+    private static Option<SKImage> Scaled(SKImage source, SKBitmap bitmap) {
+        using SKPixmap? pixmap = bitmap.PeekPixels();
+        return Optional(pixmap).Filter(held => source.ScalePixels(held, s_mitchell)).Bind(_ => {
+            bitmap.SetImmutable();
+            return Optional(SKImage.FromBitmap(bitmap));
+        });
     }
 
     // --- [OFFSCREENS]
@@ -513,7 +438,7 @@ internal sealed class PaintCache : IDisposable {
     }
 
     private SKSurface? Offscreen(SKImageInfo info)
-        => _device switch {
+        => Device switch {
             PaintDevice.Raster => SKSurface.Create(info, _properties),
             PaintDevice.Ganesh { Context: var context } => SKSurface.Create(context, budgeted: true, info, _properties),
             PaintDevice.Graphite { Recorder: var recorder } => SKSurface.Create(recorder, info, _properties),
@@ -521,71 +446,92 @@ internal sealed class PaintCache : IDisposable {
 
     // --- [RETENTION]
 
-    internal Task PrefetchAsync(Painting painting, float scale, Action? invalidate = null, CancellationToken cancellation = default) {
-        Seq<LayoutNode> drawn = painting.Roots.Bind(static layout => layout.Preorder).Strict();
-        Seq<DecodedKey> requests = drawn
-            .Choose(layout => layout.View.Case<View.Image>().Bind(image => image.Source is ImageSource.Encoded { Animated: false } encoded
-                ? Some(Decoding.Requested(layout, image, encoded, scale))
-                : None))
-            .Distinct()
-            .Strict();
-        List<Task> tasks = [];
-        foreach (DecodedKey key in requests) {
-            if (Decoded.Find(key).IsSome) continue;
-            CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            if (!_inflight.TryAdd(key, linked)) {
-                linked.Dispose();
-                continue;
-            }
-            tasks.Add(RunDecodeAsync(key, linked, invalidate));
-        }
-        return tasks.Count is 0 ? Task.CompletedTask : Task.WhenAll(tasks);
+    internal async Task PrefetchAsync(Painting painting, float scale, Action? invalidate, CancellationToken cancellation) {
+        using ResourceLease lease = painting.Retain();
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _stopping);
+        await Parallel.ForEachAsync(
+            painting.Roots.Bind(static root => root.Preorder)
+                .Choose(layout => layout.View is View.Image { Source: ImageSource.Encoded { Animated: false } encoded } image
+                    ? Some(Decoding.Requested(layout, image, encoded, scale))
+                    : None).Distinct(),
+            linked.Token,
+            (key, stopping) => PrefetchOneAsync(key, invalidate, stopping)).ConfigureAwait(false);
+    }
 
-        async Task RunDecodeAsync(DecodedKey key, CancellationTokenSource cts, Action? notify) {
-            try {
-                Fin<Decoded> result = await Decoding.DecodeCpuAsync(key, cancellation: cts.Token).ConfigureAwait(false);
-                if (result.IsSucc && !cts.Token.IsCancellationRequested) {
-                    _ = Decoded.TryInsert(key, result.ThrowIfFail());
-                    notify?.Invoke();
+    private async ValueTask PrefetchOneAsync(DecodedKey key, Action? invalidate, CancellationToken cancellation) {
+        bool started;
+        lock (_decodeGate)
+            started = !_disposed && !cancellation.IsCancellationRequested && !Decoded.Contains(key) && _inflight.Add(key);
+
+        if (!started)
+            return;
+
+        try {
+            Fin<Decoded> result = await Decoding.DecodeCpuAsync(key, cancellation).ConfigureAwait(false);
+            result.Iter(decoded => {
+                bool published;
+                lock (_decodeGate) {
+                    published = !_disposed && !cancellation.IsCancellationRequested;
+                    if (published)
+                        Decoded.Store(key, decoded);
                 }
-            } finally {
-                if (_inflight.TryRemove(key, out CancellationTokenSource? owned)) owned.Dispose();
-            }
+
+                if (published)
+                    invalidate?.Invoke();
+                else
+                    decoded.Dispose();
+            });
+        } finally {
+            lock (_decodeGate)
+                _inflight.Remove(key);
         }
     }
 
-    internal Fin<Unit> Retain(Painting painting, float scale) {
+    internal Fin<PaintAssets> Retain(Painting painting, float scale) {
         ConfigureHeadroom(painting.Root.Cascade.Theme.Host.Headroom);
+        TrimPictures();
         Seq<LayoutNode> roots = painting.Roots;
-        return _retained.Exists(held => held.Roots == roots && held.Scale.CompareTo(scale) is 0) ? unit : Retained(painting, roots, scale);
+        SceneAssets scene = _retained.Filter(held => held.Roots == roots).IfNone(() => Scene(painting, roots));
+        _retained = Some(scene);
+        Decoding media = _media.GetValue(painting.Shaping, shaping => new Decoding(_target, shaping, info => Optional(Offscreen(info))));
+        HashMap<LayoutNode, DecodedKey> requests = toHashMap(scene.Images.Choose(held =>
+            from encoded in Optional(held.Image.Source as ImageSource.Encoded)
+            select (held.Layout, Decoding.Requested(held.Layout, held.Image, encoded, scale))));
+        return (scene.Art.Values.ToSeq().Distinct().Traverse(key => Arts.GetOrAdd((painting.Shaping, key), () => media.Load(key)).Map(art => (key, art))).As(),
+                requests.Values.ToSeq().Distinct().Traverse(key => DecodedFor(key, media).Map(frames => (key, frames))).As(),
+                scene.Images.Choose(static held => Optional(held.Image.Source as ImageSource.Backed)).Distinct()
+                    .Traverse(source => Pictures.GetOrAdd(source, static backed => backed.Retain().ToFin(Fault.Of(UIReason.Unreadable, backed.Info)),
+                        lease => lease.Open(Device)).Map(image => (source, image))).As(),
+                PinStillImages(scene.Images))
+            .Apply((arts, decoded, opened, _) => {
+                HashMap<ArtKey, LoadedMedia> loaded = toHashMap(arts);
+                HashMap<DecodedKey, Decoded> frames = toHashMap(decoded);
+                return new PaintAssets(
+                    toHashMap(scene.Art.AsIterable().ToSeq().Choose(pair => loaded.Find(pair.Value).Map(art => (pair.Key, art)))),
+                    toHashMap(requests.AsIterable().ToSeq().Choose(pair => frames.Find(pair.Value).Map(image => (pair.Key, image)))),
+                    toHashMap(opened), scene.Series);
+            }).As();
     }
 
-    private Fin<Unit> Retained(Painting painting, Seq<LayoutNode> roots, float scale) {
-        Seq<LayoutNode> drawn = roots.Bind(static layout => layout.Preorder).Strict();
-        _retained = None;
-        (_independentSlots + _deviceSlots).Iter(static slot => slot.Evict());
-        Decoding media = _media.GetValue(painting.Shaping, shaping => new Decoding(_target, shaping, info => Optional(Offscreen(info))));
-        Seq<((LayoutNode Layout, Icon.Art Source) Shown, Fin<LoadedMedia> Media)> arts = (
-            from layout in drawn
-            from art in Icons(layout).Choose(static icon => icon switch {
-                Icon.Art art => Some(art),
-                Icon.Outlined => None,
-            }).Distinct()
-            let key = Keyed(layout, art)
-            select (Shown: (layout, art), Media: Arts.GetOrAdd(key, () => media.Load(key)))).Strict();
-        Seq<(LayoutNode Layout, View.Image Image)> images = drawn.Choose(layout => layout.View.Case<View.Image>().Map(image => (layout, image))).Strict();
-        Seq<Fin<Decoded>> decoded = images.Choose(held =>
-            from encoded in Optional(held.Image.Source as ImageSource.Encoded)
-            let key = Decoding.Requested(held.Layout, held.Image, encoded, scale)
-            select Decoded.GetOrAdd(key, () => media.Decode(key))).Strict();
-        Fin<Seq<SKImage>> opened = toSeq(images.Choose(static held => Optional(held.Image.Source as ImageSource.Backed)).Distinct())
-            .Traverse(source => Pictures.GetOrAdd(source,
-                static backed => backed.Retain().ToFin(Fault.Of(UIReason.Unreadable, backed.Info)), lease => lease.Open(_device))).As();
-        Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.Style.Shape is not (Shape.Rounded or Shape.Capsule))
-            .Map(layout => Outline.Of(Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
-        Seq<Unicolour> series = painting.Root.Cascade.Theme.Series((int)drawn.Choose(static layout => layout.View.Style.Series).Map(static held => held.Ordinal + 1u).Max(0u));
-        return (arts.Traverse(static held => held.Media).As(), decoded.Traverse(static held => held).As(), opened, outlines.Traverse(static held => held).As())
-            .Apply((loaded, _, _, _) => ignore(_retained = (roots, scale, toHashMap(arts.Map(static held => held.Shown).Zip(loaded)), series))).As();
+    private Fin<Decoded> DecodedFor(DecodedKey key, Decoding media) {
+        lock (_decodeGate)
+            return Decoded.GetOrAdd(key, () => media.Decode(key));
+    }
+
+    private static Fin<Unit> PinStillImages(Seq<(LayoutNode Layout, View.Image Image)> images)
+        => ResourceLease.Current is { } lease
+            ? images.Choose(static held => Optional(held.Image.Source as ImageSource.Still)).Distinct().FoldM(unit, (_, still) => still.Retain()
+                .ToFin(Fault.Of(UIReason.Unreadable, still.Info)).Map(held => fun(() => lease.Pin(held))())).As()
+            : unit;
+
+    private static SceneAssets Scene(Painting painting, Seq<LayoutNode> roots) {
+        Seq<LayoutNode> drawn = roots.Bind(static root => root.Preorder).Strict();
+        return new(roots,
+            toHashMap(from layout in drawn
+                      from art in Icons(layout).Choose(static icon => Optional(icon as Icon.Art)).Distinct()
+                      select ((layout, art), Keyed(layout, art))),
+            drawn.Choose(layout => layout.View.Case<View.Image>().Map(image => (layout, image))).Strict(),
+            painting.Root.Cascade.Theme.Series((int)drawn.Choose(static layout => layout.View.Style.Series).Map(static held => held.Ordinal + 1u).Max(0u)));
     }
 
     private static Seq<Icon> Icons(LayoutNode layout)
@@ -603,38 +549,72 @@ internal sealed class PaintCache : IDisposable {
                           from keyword in row.Keywords
                           select (keyword, (SKColor)color)));
 
-    internal Unit Framed() => _frameSlots.Iter(static slot => slot.Evict());
+    internal void TrimPictures() {
+        lock (_decodeGate)
+            Decoded.Trim();
 
-    internal Option<LoadedMedia> Art(LayoutNode layout, Icon.Art source) => _retained.Bind(held => held.Art.Find((layout, source)));
+        Pictures.Trim();
+        Uploads.Trim();
+        Downsamples.Trim();
+        SubtreePictures.Trim();
+    }
 
-    internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art source, NodaTime.Duration now)
-        => Art(layout, source).Bind(held => {
-            if (held is LoadedMedia.Lottie { Motion: var motion }) return Some(MotionFrames.GetOrAdd((motion, now), () => {
-                SKRect bounds = SKRect.Create(motion.Size);
-                held.Seek(now);
-                return Recorded(bounds, canvas => motion.Render(canvas, bounds));
-            }));
-            _ = held.Seek(now);
-            return held.Still;
-        });
+    internal Option<SKPicture> ArtFrame(LoadedMedia media, NodaTime.Duration now)
+        => media switch {
+            LoadedMedia.Lottie lottie => MotionFrame(lottie, now),
+            LoadedMedia.Svg svg => SvgFrame(svg, now),
+        };
 
+    private Option<SKPicture> MotionFrame(LoadedMedia.Lottie lottie, NodaTime.Duration now) {
+        double frame = lottie.FrameAt(now);
+        return Some(MotionFrames.GetOrAdd((lottie.Motion, frame), () => {
+            SKRect bounds = SKRect.Create(lottie.Motion.Size);
+            lottie.Motion.SeekFrame(frame);
+            return Recorded(bounds, canvas => lottie.Motion.Render(canvas, bounds));
+        }));
+    }
+
+    private static Option<SKPicture> SvgFrame(LoadedMedia.Svg svg, NodaTime.Duration now) {
+        _ = svg.Seek(now);
+        return svg.Still;
+    }
+
+    internal void RequireLive() {
+        lock (_decodeGate)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+
+    public void Dispose() {
+        lock (_decodeGate) {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+        }
+
+        _shutdown.Cancel();
+        _shutdown.Dispose();
+        _slots.Iter(static slot => slot.Dispose());
+    }
+}
+
+internal sealed record SceneAssets(
+    Seq<LayoutNode> Roots,
+    HashMap<(LayoutNode Layout, Icon.Art Source), ArtKey> Art,
+    Seq<(LayoutNode Layout, View.Image Image)> Images,
+    Seq<Unicolour> Series);
+
+internal sealed record PaintAssets(
+    HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> Art,
+    HashMap<LayoutNode, Decoded> Encoded,
+    HashMap<ImageSource.Backed, SKImage> Backed,
+    Seq<Unicolour> Series) {
     internal Option<SKImage> Frame(LayoutNode layout, View.Image image, NodaTime.Duration now)
         => image.Source switch {
             ImageSource.Still { Image: var still } => Some(still),
-            ImageSource.Backed backed => Pictures.Find(backed),
-            ImageSource.Encoded encoded => from kept in _retained
-                                           from frames in Decoded.Find(Decoding.Requested(layout, image, encoded, kept.Scale))
-                                           select frames.At(now),
+            ImageSource.Backed backed => Backed.Find(backed),
+            ImageSource.Encoded => Encoded.Find(layout).Map(frames => frames.At(now)),
         };
-
-    public void Dispose() {
-        foreach (KeyValuePair<DecodedKey, CancellationTokenSource> entry in _inflight) {
-            entry.Value.Cancel();
-            entry.Value.Dispose();
-        }
-        _inflight.Clear();
-        (_independentSlots + _deviceSlots + _frameSlots).Iter(static slot => slot.Dispose());
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

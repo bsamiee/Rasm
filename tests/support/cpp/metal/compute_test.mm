@@ -75,50 +75,64 @@ TEST_CASE("Each active slot requires exactly one aligned binding with room for i
     }
 }
 
-TEST_CASE("Threadgroup memory reaches its kernel at the stated index and stays within the device budget", "[gpu]") {
+TEST_CASE("Two sparse threadgroup allocations serve full and partial groups within the padded device budget", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
-        constexpr NSUInteger lanes = 4U;
-        constexpr NSUInteger staged = lanes * sizeof(int);
-        constexpr std::array original{0, 1, 2, 3, 4, 5, 6, 7};
-        const auto sequence = checked(harness.upload(original));
-        const auto reversal = [&](std::vector<Threadgroup_memory> memory) {
-            return std::array<Step, 1>{Dispatch{
-                .entry = "group_reversal",
-                .grid = MTLSizeMake(original.size(), 1U, 1U),
-                .buffers = {{.index = 0U, .buffer = sequence}},
+        constexpr NSUInteger lanes = 5U;
+        constexpr std::array source{2, 3, 5, 7, 11, 13, 17, 19, 23, 29};
+        constexpr int sentinel = std::numeric_limits<int>::min();
+        constexpr std::array untouched{sentinel, sentinel, sentinel, sentinel};
+        const std::vector initial(source.size(), untouched);
+        const auto input = checked(harness.upload(source));
+        const auto exact_output = checked(harness.upload(initial));
+        const auto grouped_output = checked(harness.upload(initial));
+        constexpr Threadgroup_memory reversed{.index = 0U, .length = lanes * sizeof(int)};
+        constexpr Threadgroup_memory rotated{.index = 3U, .length = lanes * sizeof(std::array<int, 2>)};
+        constexpr std::array first_group{std::array{11, -3, 1, 2}, std::array{7, -5, 2, 2}, std::array{5, -7, 3, 2}, std::array{3, -11, 4, 2}, std::array{2, -2, 0, 2}};
+        constexpr std::array partial_group{std::array{19, -17, 6, 8}, std::array{17, -19, 7, 8}, std::array{13, -13, 5, 8}, untouched, untouched};
+        constexpr std::array last_group{std::array{29, -17, 6, 8}, std::array{23, -19, 7, 8}, std::array{19, -23, 8, 8}, std::array{17, -29, 9, 8}, std::array{13, -13, 5, 8}};
+        const auto permutation = [&](id<MTLBuffer> _Nonnull output, std::vector<Threadgroup_memory> memory, std::optional<MTLSize> groups = std::nullopt) {
+            return Step{Dispatch{
+                .entry = "group_permutation",
+                .grid = groups ? MTLSize{} : MTLSizeMake(source.size() - 2U, 1U, 1U),
+                .buffers = {{.index = 0U, .buffer = input}, {.index = 7U, .buffer = output}},
                 .threadgroup_memory = std::move(memory),
-                .threadgroup = MTLSizeMake(lanes, 1U, 1U)
+                .threadgroup = MTLSizeMake(lanes, 1U, 1U),
+                .threadgroups = groups
             }};
         };
-        const auto reversed = checked(harness.run(reversal({{.index = 0U, .length = staged}})).and_then([&](const Commit_timing&) { return harness.read<int>(sequence); }));
-        CHECK_THAT(reversed, Catch::Matchers::RangeEquals(std::array{3, 2, 1, 0, 7, 6, 5, 4}));
-
-        const std::array<std::vector<Threadgroup_memory>, 3> invalid_bindings{{{}, {{.index = 1U, .length = staged}}, {{.index = 0U, .length = staged}, {.index = 0U, .length = staged}}}};
-        std::ranges::for_each(invalid_bindings, [&](const auto& memory) {
-            const auto slots = memory | std::views::transform(&Threadgroup_memory::index) | std::ranges::to<std::vector>();
-            CAPTURE(slots);
-            const auto result = harness.compile(reversal(memory));
-            REQUIRE_FALSE(result.has_value());
-            CHECK(result.error().kind == Compute_failure::binding);
-        });
-
+        const auto exact = permutation(exact_output, {rotated, reversed});
+        const auto compiled = checked(harness.compile(std::array{exact}));
+        const NSUInteger static_bytes = std::get<Kernel>(compiled.front()).pipeline.staticThreadgroupMemoryLength;
         const NSUInteger limit = harness.device().maxThreadgroupMemoryLength;
         constexpr NSUInteger allocation_granule = 16U;
-        const NSUInteger aligned_limit = limit - limit % allocation_granule;
+        constexpr NSUInteger rotated_allocation = ((rotated.length + allocation_granule - 1U) / allocation_granule) * allocation_granule;
+        CAPTURE(limit, static_bytes);
+        REQUIRE(static_bytes > 0U);
+        const NSUInteger dynamic_limit = limit - static_bytes;
+        const NSUInteger aligned_limit = dynamic_limit - dynamic_limit % allocation_granule;
+        const NSUInteger remaining = aligned_limit - rotated_allocation;
+        const auto grouped = permutation(grouped_output, {{.index = reversed.index, .length = remaining}, rotated}, MTLSizeMake(source.size() / lanes, 1U, 1U));
+        checked(harness.run(std::array{exact, grouped}));
+        CHECK_THAT(checked(harness.read<std::array<int, 4>>(exact_output)), Catch::Matchers::RangeEquals(std::views::concat(first_group, partial_group)));
+        CHECK_THAT(checked(harness.read<std::array<int, 4>>(grouped_output)), Catch::Matchers::RangeEquals(std::views::concat(first_group, last_group)));
+
         constexpr NSUInteger maximum = std::numeric_limits<NSUInteger>::max();
         constexpr NSUInteger half_range = maximum / 2U + 1U;
-        checked(harness.compile(reversal({{.index = 0U, .length = aligned_limit - staged}, {.index = 1U, .length = staged}})));
-        const std::array<std::vector<Threadgroup_memory>, 4> over_budget{
-            {{{.index = 0U, .length = limit + staged}},
-                {{.index = 0U, .length = aligned_limit - staged + 1U}, {.index = 1U, .length = staged - 1U}},
-                {{.index = 0U, .length = maximum}},
-                {{.index = 0U, .length = half_range}, {.index = 1U, .length = half_range + staged}}}
-        };
-        std::ranges::for_each(over_budget, [&](const auto& memory) {
-            const auto lengths = memory | std::views::transform(&Threadgroup_memory::length) | std::ranges::to<std::vector>();
-            CAPTURE(limit, lengths);
-            const auto result = harness.compile(reversal(memory));
+        const std::array<std::vector<Threadgroup_memory>, 8> invalid{{
+            {reversed},
+            {rotated},
+            {reversed, {.index = 1U, .length = rotated.length}},
+            {reversed, rotated, reversed},
+            {{.index = reversed.index, .length = aligned_limit}, rotated},
+            {{.index = reversed.index, .length = remaining + 1U}, {.index = rotated.index, .length = rotated_allocation - 1U}},
+            {{.index = reversed.index, .length = maximum}, rotated},
+            {{.index = reversed.index, .length = half_range}, {.index = rotated.index, .length = half_range + rotated_allocation}}
+        }};
+        std::ranges::for_each(invalid, [&](const auto& memory) {
+            const auto allocations = memory | std::views::transform([](Threadgroup_memory allocation) { return std::pair{allocation.index, allocation.length}; }) | std::ranges::to<std::vector>();
+            CAPTURE(allocations);
+            const auto result = harness.compile(std::array{permutation(exact_output, memory)});
             REQUIRE_FALSE(result.has_value());
             CHECK(result.error().kind == Compute_failure::binding);
         });
@@ -200,29 +214,50 @@ TEST_CASE("A draw blends its color into the cleared target through separate colo
     }
 }
 
-TEST_CASE("Reordered function constants reuse a pipeline and changes to either slot alter GPU output", "[gpu]") {
+TEST_CASE("Constant ordering reuses a pipeline while presence and value control output and bindings", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         constexpr NSUInteger addend_slot = 0U;
         constexpr NSUInteger stride_slot = 3U;
+        constexpr NSUInteger shifts_enabled_slot = 4U;
+        constexpr NSUInteger shifts_slot = 5U;
         constexpr Function_constant addend{.index = addend_slot, .value = -41};
         constexpr Function_constant stride{.index = stride_slot, .value = -5};
+        constexpr Function_constant zero_stride{.index = stride_slot, .value = 0};
         const std::array constants{
             std::vector{addend, stride},
             std::vector{stride, addend},
             std::vector{Function_constant{.index = addend_slot, .value = 23}, stride},
-            std::vector{addend, Function_constant{.index = stride_slot, .value = 0}},
+            std::vector{addend, zero_stride},
             std::vector{addend}
         };
-        constexpr NSUInteger width = 3U;
-        const auto output = checked(harness.upload(std::vector(constants.size() * width, std::numeric_limits<int>::min())));
-        const auto steps = std::views::indices(constants.size()) | std::views::transform([&](std::size_t at) {
+        constexpr int sentinel = std::numeric_limits<int>::min();
+        constexpr std::array shifts{2, -3, 4};
+        constexpr std::array expected{
+            std::array{-39, -49, -47, sentinel},
+            std::array{-39, -49, -47, sentinel},
+            std::array{25, 15, 17, sentinel},
+            std::array{-39, -44, -37, sentinel},
+            std::array{-41, -40, -39, sentinel}
+        };
+        const auto output = checked(harness.upload(std::vector(expected.size() * expected.front().size(), sentinel)));
+        const auto input = checked(harness.upload(shifts));
+        const auto progression = [&](std::span<const Function_constant> values, NSUInteger offset, std::optional<Buffer_binding> shift_binding) {
+            const Buffer_binding destination{.index = 0U, .buffer = output, .offset = offset};
+            const auto supplied = std::ranges::contains(values, stride_slot, &Function_constant::index);
+            const auto enabled = std::views::single(Function_constant{.index = shifts_enabled_slot, .value = supplied});
             return Step{Dispatch{
                 .entry = "constant_probe",
-                .grid = MTLSizeMake(width, 1, 1),
-                .buffers = {{.index = 0U, .buffer = output, .offset = at * width * sizeof(int)}},
-                .constants = constants[at]
+                .grid = MTLSizeMake(shifts.size(), 1U, 1U),
+                .buffers = std::views::concat(std::views::single(destination), shift_binding) | std::ranges::to<std::vector>(),
+                .constants = std::views::concat(values, enabled) | std::ranges::to<std::vector>()
             }};
+        };
+        const auto steps = std::views::indices(constants.size()) | std::views::transform([&](std::size_t at) {
+            const auto& values = constants[at];
+            const auto supplied = std::ranges::contains(values, stride_slot, &Function_constant::index);
+            const auto shifts_argument = supplied ? std::optional{Buffer_binding{.index = shifts_slot, .buffer = input}} : std::nullopt;
+            return progression(values, at * sizeof(expected.front()), shifts_argument);
         }) | std::ranges::to<std::vector>();
 
         const auto commands = checked(harness.compile(steps));
@@ -234,7 +269,11 @@ TEST_CASE("Reordered function constants reuse a pipeline and changes to either s
 
         const auto resident = checked(harness.residency_scope(std::span{&commands, 1U}));
         checked(checked(harness.commit(commands, resident)).wait());
-        CHECK_THAT(checked(harness.read<int>(output)), Catch::Matchers::RangeEquals(std::array{-41, -46, -51, -41, -46, -51, 23, 18, 13, -41, -41, -41, -41, -40, -39}));
+        CHECK_THAT(checked(harness.read<std::array<int, shifts.size() + 1U>>(output)), Catch::Matchers::RangeEquals(expected));
+
+        const auto result = harness.compile(std::array{progression(std::array{addend, zero_stride}, 0U, std::nullopt)});
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().kind == Compute_failure::binding);
     }
 }
 

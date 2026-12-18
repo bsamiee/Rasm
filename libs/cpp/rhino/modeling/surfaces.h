@@ -128,7 +128,9 @@ typedef struct rhino_surface_crossing {
     rhino_vector2d uv_a;
     rhino_vector2d uv_b;
     rhino_surface_crossing_kind kind;
-    int32_t curve_index;
+    int32_t curve_3d;
+    int32_t curve_a;
+    int32_t curve_b;
 } rhino_surface_crossing;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

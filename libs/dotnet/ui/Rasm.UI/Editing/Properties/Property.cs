@@ -30,12 +30,16 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public Func<TState, Option<T>> Read { get; }
     public Option<Func<TState, T, Fin<TState>>> Write { get; init; }
     public Func<TState, Domain<T>> Domain { get; init; } = static _ => new Domain<T>.Any();
-    public Option<Func<TState, T>> Default { get; init; }
+    public Option<Func<TState, Option<T>>> Default { get; init; }
 
     public Bound<T> In(Snapshot<TState> state) {
         Option<TState> first = state.Targets.Head;
-        Option<T> value = first.Bind(Read);
-        bool mixed = state.Targets.Tail.Exists(target => Read(target) != value);
+        Seq<Option<T>> values = state.Targets.Map(Read);
+        Option<T> value = values.Head.Bind(static current => current);
+        bool mixed = values.Tail.Exists(current => current != value);
+        Seq<T> samples = mixed ? values.Choose(static current => current) : [];
+        Option<T> sharedDefault = state.Default.Bind(Read);
+        Option<T> DefaultAt(TState target) => sharedDefault || Default.Bind(read => read(target));
         return new(Key, Name, mixed ? None : value, edit => {
             Edit<TState> lifted = edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
             return state.Edited(this, edit.Phase == EditPhase.Preview || edit.Phase == EditPhase.Begin
@@ -50,11 +54,14 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Help = Help,
             Settable = Write.IsSome && !state.Locked.Exists(Key.Within),
             Mixed = mixed,
-            Reference = mixed ? value : None,
+            Reference = mixed ? value || samples.Head : None,
+            Samples = samples,
             Refused = state.Refused.Find(Key),
             Format = state.Format,
             Domain = first.Map(Domain).IfNone(() => new Domain<T>.Any()),
-            Default = state.Default.Bind(Read) || value.Bind(_ => first.Bind(target => Default.Map(rest => rest(target)))),
+            Default = sharedDefault || first.Bind(DefaultAt),
+            Restored = Write.Map(_ => state.Edited(this, new Edit<TState>(EditPhase.Commit,
+                target => DefaultAt(target).Match<Fin<TState>>(Some: rest => Written(target, rest), None: () => target)))),
         };
     }
 
@@ -91,7 +98,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         => new(Key, Name, state => Read(state).Map(read)) {
             Help = Help,
             Write = Write.Map<Func<TState, TOther, Fin<TState>>>(_ => (state, value) => write(value).Bind(original => Written(state, original))),
-            Default = Default.Map<Func<TState, TOther>>(rest => state => read(rest(state))),
+            Default = Default.Map<Func<TState, Option<TOther>>>(rest => state => rest(state).Map(read)),
         };
 
     public Property<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
@@ -100,7 +107,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Write = Write.Map<Func<TOuter, T, Fin<TOuter>>>(own => (outer, value) =>
                 read(outer).ToFin(Fault.Of(UIReason.Missing, Key)).Bind(state => own(state, value)).Bind(next => write(outer, next))),
             Domain = outer => read(outer).Map(Domain).IfNone(() => new Domain<T>.Any()),
-            Default = Default.Map<Func<TOuter, T>>(own => outer => read(outer).Map(own).ToFin(Fault.Of(UIReason.Missing, Key)).ThrowIfFail()),
+            Default = Default.Map<Func<TOuter, Option<T>>>(own => outer => read(outer).Bind(own)),
         };
 
     public Property<TState, T> Rescaled(Func<TState, double> factor)
@@ -108,7 +115,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Help = Help,
             Write = Write.Map<Func<TState, T, Fin<TState>>>(own => (state, value) => Domain<T>.Multiplied(value, 1d / Times(state, factor)).Bind(held => own(state, held))),
             Domain = state => Domain(state).Rescaled(Times(state, factor)),
-            Default = Default.Map<Func<TState, T>>(own => state => Domain<T>.Multiplied(own(state), Times(state, factor)).ThrowIfFail()),
+            Default = Default.Map<Func<TState, Option<T>>>(own => state => own(state).Bind(rest => Domain<T>.Multiplied(rest, Times(state, factor)).ToOption())),
         };
 
     private double Times(TState state, Func<TState, double> factor) => Domain(state).Times(factor(state)).IfNone(1d);
@@ -149,19 +156,42 @@ public abstract record Bound(Key Key, string Name) {
     public abstract TResult Read<TResult>(IShapeReader<TResult> reader);
 }
 
+public closed record FieldValue<T> where T : notnull {
+    public sealed record Uniform(T Value) : FieldValue<T>;
+    public sealed record Mixed(Seq<T> Samples, Option<T> Reference) : FieldValue<T> {
+        public Option<(double Low, double High)> Range
+            => Samples.Choose(Domain<T>.Number).Filter(double.IsFinite)
+                .Fold((Low: double.PositiveInfinity, High: double.NegativeInfinity),
+                    static (ends, value) => (double.Min(ends.Low, value), double.Max(ends.High, value))) switch {
+                (double.PositiveInfinity, _) => None,
+                var ends => Some(ends),
+            };
+    }
+
+    public sealed record Absent : FieldValue<T>;
+}
+
 public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T>, IO<Unit>> Edited) : Bound(Key, Name) where T : notnull {
     public Domain<T> Domain { get; init; } = new Domain<T>.Any();
     public Option<T> Default { get; init; }
     internal Option<T> Reference { get; init; }
+    internal Seq<T> Samples { get; init; }
+    internal Option<IO<Unit>> Restored { get; init; }
+
+    public FieldValue<T> ValueState
+        => Value.Match<FieldValue<T>>(Some: static value => new FieldValue<T>.Uniform(value),
+            None: () => Mixed ? new FieldValue<T>.Mixed(Samples, Reference) : new FieldValue<T>.Absent());
 
     public override bool Changed => Default.Exists(rest => Some(rest) != Value);
 
     public override Option<string> Text => Value.Map(value => Domain.Written(Format, value));
 
-    public override IO<Unit> Reset => Default.Map(rest => Write(EditPhase.Commit, rest)).IfNone(unitIO);
+    public override IO<Unit> Reset => Restored.IfNone(() => Default.Map(rest => Write(EditPhase.Commit, rest)).IfNone(unitIO));
 
     public override IO<Unit> Stepped(int steps, Gear gear)
-        => Value.Bind(value => Domain.Nudged(value, steps, gear)).Map(moved => IO.lift(moved).Bind(next => Write(EditPhase.Step, next))).IfNone(unitIO);
+        => steps is 0 || !Settable || Domain is not Domain<T>.Measured
+            ? unitIO
+            : Edited(new Edit<T>(EditPhase.Step, value => Domain.Nudged(value, steps, gear).IfNone(() => value)));
 
     public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
 
@@ -175,6 +205,7 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
             CoordinateScale = CoordinateScale,
             Default = Default.Bind(read),
             Reference = Reference.Bind(read),
+            Samples = Samples.Choose(read),
         };
 
     public Bound<T> Above(Bound<T> low) => Scaled(scale => low.Value.Bind(Domain<T>.Number).Map(end => scale.Above(end)).IfNone(scale));
@@ -200,9 +231,10 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
     public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Bound<T>? other)
-        => other is not null && base.Equals(other) && Value == other.Value && Default == other.Default && Domain == other.Domain;
+        => other is not null && base.Equals(other) && Value == other.Value && Default == other.Default && Domain == other.Domain
+            && Reference == other.Reference && Samples == other.Samples;
 
-    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Value, Default, Domain);
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Value, Default, Domain, Reference, Samples);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -291,7 +323,7 @@ public static class Property {
                     Help = Help,
                     Write = Write,
                     Domain = Domained(Rulings, Typical<TOwner>(Shape, Range)),
-                    Default = Default.Map<Func<TState, TOwner>>(static rest => _ => rest),
+                    Default = Default.IsSome ? Some<Func<TState, Option<TOwner>>>(_ => Default) : None,
                 });
     }
 

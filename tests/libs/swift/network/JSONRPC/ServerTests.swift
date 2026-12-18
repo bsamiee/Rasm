@@ -4,7 +4,7 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import JSONRPC
-import Search
+internal import Search
 internal import System
 internal import TestSupport
 internal import Testing
@@ -33,22 +33,23 @@ private struct Session: Sendable {
         case cancelled(Int)
     }
 
-    let input: AsyncThrowingStream<Data, any Error>.Continuation
-    let output: AsyncStream<JSONValue>
+    let transport: LineTransport
     let events: AsyncStream<Event>
     let serving: Task<Void, any Error>
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
 
     private init() {
-        let transport = LineTransport(of: JSONValue.self)
+        let transport = LineTransport()
         let (events, event) = AsyncStream<Event>.makeStream()
-        (input, output, self.events) = (transport.input, transport.messages, events)
+        (self.transport, self.events) = (transport, events)
         serving = Task {
             defer {
                 transport.finishWriting()
                 event.finish()
             }
             try await Server.serve(
-                reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { failure in Issue.record(failure) },
+                reading: transport.lines, writing: transport.write, onDrop: { failure in Issue.record(failure) },
                 { (request: Request) async throws -> Server.Response in
                     switch request {
                     case .subtract(let left, let right): return .value(left - right)
@@ -56,7 +57,7 @@ private struct Session: Sendable {
                     case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
                     case .deep: throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: JSONRPCError(.atCapacity)))))
                     case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
-                    case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
+                    case .count(let limit): return .stream(stride(from: 1, through: limit, by: 1).async)
                     case .waitInStream(let id):
                         let held = AsyncStream<Int>(unfolding: {
                             event.yield(.started(id))
@@ -77,14 +78,14 @@ private struct Session: Sendable {
     static func run(_ exercise: (Self) async throws -> Void) async throws {
         let session = Self()
         let test = await Result { try await exercise(session) }
-        session.input.finish()
+        session.transport.input.finish()
         session.serving.cancel()
         let stopped = await session.serving.result
         try test.get()
         try stopped.get()
     }
 
-    func send(_ message: JSONValue) throws { input.yield(try JSONLines.encode(message, using: JSONEncoder())) }
+    func send(_ message: JSONValue) throws { transport.input.yield(try encoder.encode(message) + [UInt8(ascii: "\n")]) }
 
     func call(_ id: Int, _ method: String, _ params: [String: JSONValue]) throws {
         try send(.object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "method": .string(method), "params": .object(params)]))
@@ -93,17 +94,16 @@ private struct Session: Sendable {
     func control(_ method: String, _ id: Int) throws { try send(.object(["jsonrpc": .string("2.0"), "method": .string(method), "params": .object(["requestId": .integer(Int128(id))])])) }
 
     func reply() async throws -> JSONValue {
-        var replies = output.makeAsyncIterator()
-        switch await replies.next(isolation: nil) {
-        case let reply?: return reply
-        case nil: throw CancellationError()
-        }
+        let line = try #require(await transport.written.first { _ in true }, "Expected a response from the server")
+        return try decoder.decode(JSONValue.self, from: line)
     }
 
-    func event() async -> Event? {
-        var iterator = events.makeAsyncIterator()
-        return await iterator.next(isolation: nil)
+    func reply(afterAcknowledging id: Int) async throws -> JSONValue {
+        try control("@effect/rpc/Ack", id)
+        return try await reply()
     }
+
+    func event() async -> Event? { await events.first { _ in true } }
 
     func failure(_ id: Int, _ method: String, _ params: [String: JSONValue]) async throws -> (id: JSONValue?, reasons: [[String: JSONValue]], rest: [JSONValue]) {
         try call(id, method, params)
@@ -112,9 +112,9 @@ private struct Session: Sendable {
     }
 
     func closed() async throws -> [JSONValue] {
-        input.finish()
+        transport.input.finish()
         try await serving.value
-        return await Array(output)
+        return try await Array(transport.written.map { try decoder.decode(JSONValue.self, from: $0) })
     }
 }
 
@@ -162,20 +162,21 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
     }
 
     @Test func decodesScalarMethodParametersBeyond64BitsAndLeavesOtherKeysAbsent() async throws {
-        let transport = LineTransport(of: JSONValue.self)
+        let transport = LineTransport()
         async let server: Void = {
             defer { transport.finishWriting() }
             try await Server.serve(
-                reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { Issue.record($0) },
+                reading: transport.lines, writing: transport.write, onDrop: { Issue.record($0) },
                 { (request: WideRequest) in .value([request.wide.description, request.absent?.description]) })
         }()
         defer { transport.input.finish() }
-        transport.input.yield(Data(#"{"jsonrpc":"2.0","id":1,"method":"wide","params":18446744073709551617}"#.utf8))
-        var replies = transport.messages.makeAsyncIterator()
-        let reply = try #require(await replies.next(isolation: nil))
+        let call = #"{"jsonrpc":"2.0","id":1,"method":"wide","params":18446744073709551617}"#
+        transport.input.yield(Data((call + "\n").utf8))
         transport.input.finish()
         try await server
-        expectNoDifference(reply, answer(1, .array([.string("18446744073709551617"), .null])))
+        let decoder = JSONDecoder()
+        let replies = try await Array(transport.written.map { try decoder.decode(JSONValue.self, from: $0) })
+        expectNoDifference(replies, [answer(1, .array([.string("18446744073709551617"), .null]))])
     }
 
     @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")]) func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(
@@ -202,9 +203,8 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
 
     @Test(arguments: [nil, JSONValue.null]) func decodesZeroArgumentCallsWithAbsentOrNullParams(params: JSONValue?) async throws {
         try await Session.run { session in
-            var fields: [String: JSONValue] = ["jsonrpc": .string("2.0"), "id": .integer(15), "method": .string("unreadable")]
-            fields["params"] = params
-            try session.send(.object(fields))
+            let fields: [String: JSONValue?] = ["jsonrpc": .string("2.0"), "id": .integer(15), "method": .string("unreadable"), "params": params]
+            try session.send(.object(fields.compactMapValues(\.self)))
             let failed = cause(of: try await session.reply())
             expectNoDifference(failed.id, .integer(15))
             expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
@@ -279,17 +279,14 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
     @Test func sendsEachStreamChunkOnlyAfterTheAckOfThePreviousOne() async throws {
         try await Session.run { session in
             try session.call(4, "count", ["to": .integer(3)])
-            let first = try await session.reply()
+            try #require(try await session.reply() == chunk(4, 1))
             try session.control("@effect/rpc/Ack", 40)
             try session.call(5, "subtract", ["left": .integer(3), "right": .integer(1)])
-            let concurrent = try await session.reply()
-            let acknowledged = try await Array(
-                (1...3).async.map { _ in
-                    try session.control("@effect/rpc/Ack", 4)
-                    return try await session.reply()
-                })
-            let closed = try await session.closed()
-            expectNoDifference([first, concurrent] + acknowledged + closed, [chunk(4, 1), answer(5, .integer(2)), chunk(4, 2), chunk(4, 3), answer(4, .null)])
+            try #require(try await session.reply() == answer(5, .integer(2)))
+            try #require(try await session.reply(afterAcknowledging: 4) == chunk(4, 2))
+            try #require(try await session.reply(afterAcknowledging: 4) == chunk(4, 3))
+            try #require(try await session.reply(afterAcknowledging: 4) == answer(4, .null))
+            expectNoDifference(try await session.closed(), [])
         }
     }
 
@@ -335,7 +332,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         try await Session.run { session in
             try session.call(13, "wait", ["id": .integer(13)])
             let started = await session.event()
-            session.input.finish()
+            session.transport.input.finish()
             session.serving.cancel()
             try await session.serving.value
             let events = await Array(session.events.map(Optional.some))
@@ -348,19 +345,20 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         case open
     }
 
-    @Test(arguments: [InputEnd.closed, .open]) func endsWithTheWriterFailureWhetherOrNotTheInputCloses(closing: InputEnd) async throws {
-        let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
-        try [11, 12].forEach { id in
-            let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "method": .string("subtract"), "params": .object(["left": .integer(2), "right": .integer(1)])])
-            input.yield(try JSONLines.encode(call, using: JSONEncoder()))
-        }
-        switch closing {
-        case .closed: input.finish()
-        case .open: break
-        }
+    @Test(arguments: [InputEnd.closed, .open]) func aBrokenPipeCancelsAnActiveCallWhetherOrNotInputCloses(input: InputEnd) async throws {
         let ended = try await #require(throws: JSONRPCError.self) {
-            try await Server.serve(reading: lines, writing: { _ in throw POSIXError(.EPIPE) }, onDrop: { failure in Issue.record(failure) }, { (_: Request) in Server.Response.value(nil) })
+            try await Session.run { session in
+                try session.call(11, "wait", ["id": .integer(11)])
+                try #require(await session.event() == .started(11))
+                session.transport.finishWriting()
+                try session.call(12, "subtract", ["left": .integer(2), "right": .integer(1)])
+                switch input {
+                case .closed: session.transport.input.finish()
+                case .open: ()
+                }
+                expectNoDifference(await Array(session.events), [.cancelled(11)])
+            }
         }
-        expectNoDifference(((ended.reason[case: \.transport] as (any Error)?) as? POSIXError)?.code, .EPIPE)
+        expectNoDifference(ended.reason[case: \.system], .brokenPipe)
     }
 }

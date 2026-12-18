@@ -201,11 +201,12 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
                         None: static () => unitIO,
                         Some: pair => Selection.Read(pair.doc).Bind(live => {
                             Seq<RhinoObject> objects = Conversions.Rows(GetSelectedObjects(SupportedTypes)).Strict();
-                            HashSet<Guid> allowed = toHashSet(objects.Map(static item => item.Id));
+                            (Seq<RhinoObject> grips, Seq<RhinoObject> items) = objects.Partition(static found => found is GripObject);
+                            HashSet<Guid> allowed = toHashSet(items.Map(static item => item.Id));
                             Selection scoped = new(
                                 live.Objects.Filter(row => allowed.Contains(row.Id)).Strict(),
                                 SupportsSubObjects ? live.SubObjects.Filter(row => allowed.Contains(row.ObjectId)).Strict() : [],
-                                live.Grips.Filter(row => allowed.Contains(row.OwnerId)).Strict());
+                                toSeq(grips.OfType<GripObject>()).Choose(GripReference.Of).Strict());
                             PageContext refreshed = pair.current with { Objects = objects, Selection = scoped };
                             return pair.current.SameTargets(refreshed)
                                 ? unitIO

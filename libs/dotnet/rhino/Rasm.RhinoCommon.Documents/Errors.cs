@@ -27,6 +27,7 @@ public sealed partial class RhinoReason : IFaultReason {
     public static readonly RhinoReason Unqualified = new("malformed");
     public static readonly RhinoReason OutOfMemory = new("out of memory");
     public static readonly RhinoReason Failed = new("failed");
+    public static readonly RhinoReason Busy = new("busy");
 
     public string Message { get; }
 }
@@ -41,6 +42,8 @@ public static class RhinoResults {
         (Result.Nothing, Some(RhinoReason.Nothing)),
         (Result.UnknownCommand, Some(RhinoReason.Unknown)),
     ];
+
+    private static readonly FrozenSet<RhinoReason> s_endingReasons = s_endings.Choose(static ending => ending.Reason).ToFrozenSet();
 
     extension(Result result) {
         public Fin<Unit> ToFin(object subject)
@@ -62,18 +65,30 @@ public static class RhinoResults {
     }
 
     extension(Error error) {
-        public bool Only(params Seq<RhinoReason> reasons)
-            => error.Count > 0 && error.FoldM(leaf => guard<Seq>(leaf is not Fault<RhinoReason> { Reason: var reason } ||
-                reason.ForAll(held => reasons.ForAll(wanted => wanted != held)))).As().IsEmpty;
+        public bool Only(params Seq<RhinoReason> reasons) => error.Count > 0 && AllMatch(error, reasons);
 
-        public bool EndsCommand
-            => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<RhinoReason> fault &&
-                fault.Reason.IsSome && s_endings.Exists(ending => ending.Reason == fault.Reason))).As().IsEmpty;
+        public bool EndsCommand => HasEnding(error);
     }
 
-    private static Fin<Result> Ending(Error error) {
-        HashSet<RhinoReason> reasons = toHashSet(error.FoldM(static leaf => leaf is Fault<RhinoReason> { Reason: var reason } ? reason.ToSeq() : []).As());
-        return s_endings.Find(ending => ending.Reason.Match(Some: reasons.Contains, None: () => error.Is(Errors.Cancelled)))
+    private static bool AllMatch(Error error, Seq<RhinoReason> reasons) => error switch {
+        ManyErrors many => !many.Errors.IsEmpty && many.Errors.ForAll(child => AllMatch(child, reasons)),
+        Fault<RhinoReason> { Reason: var reason } => reason.Exists(held => reasons.Exists(wanted => wanted == held)),
+        _ => false,
+    };
+
+    private static bool HasEnding(Error error) => error switch {
+        ManyErrors many => many.Errors.Exists(HasEnding),
+        Fault<RhinoReason> { Reason: var reason } => reason.Exists(s_endingReasons.Contains),
+        _ => false,
+    };
+
+    private static bool ContainsReason(Error error, RhinoReason wanted) => error switch {
+        ManyErrors many => many.Errors.Exists(child => ContainsReason(child, wanted)),
+        Fault<RhinoReason> { Reason: var reason } => reason.Exists(held => held == wanted),
+        _ => false,
+    };
+
+    private static Fin<Result> Ending(Error error)
+        => s_endings.Find(ending => ending.Reason.Match(Some: wanted => ContainsReason(error, wanted), None: () => error.Is(Errors.Cancelled)))
             .Map(static ending => ending.Status).ToFin(error);
-    }
 }

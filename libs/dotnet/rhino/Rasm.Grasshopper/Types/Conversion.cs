@@ -13,38 +13,32 @@ namespace Rasm.Grasshopper.Types;
 public abstract record Conversion(Merit Merit) {
     internal abstract (Type Source, Type Target) Route { get; }
     internal abstract IO<Unit> Registered { get; }
+
+    internal Fin<Conversion> Supported
+        => Fault.Unless(Route.Source != Route.Target && Merit is Merit.Direct or Merit.Fair or Merit.Plausible or Merit.Strange or Merit.Weird,
+            RhinoReason.Unsupported, (Route, Merit)).Map(_ => this);
 }
 
 public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin<TTarget>> Convert) : Conversion(Merit)
     where TSource : notnull where TTarget : notnull {
-    private static readonly Lock s_gate = new();
     private static readonly Atom<Option<Func<TSource, Fin<TTarget>>>> s_converter = Atom(Option<Func<TSource, Fin<TTarget>>>.None);
 
     internal override (Type Source, Type Target) Route => (typeof(TSource), typeof(TTarget));
 
     internal override IO<Unit> Registered
-        => IO.lift(() => {
-            lock (s_gate)
-                return Merit switch {
-                    Merit.Direct => Register(Direct),
-                    Merit.Fair => Register(Fair),
-                    Merit.Plausible => Register(Plausible),
-                    Merit.Strange => Register(Strange),
-                    Merit.Weird => Register(Weird),
-                    Merit.Zilch => Fault.Of(RhinoReason.Declined, (Route, Merit)),
-                    _ => Fault.Of(RhinoReason.Unsupported, (Route, Merit)),
-                };
-        });
+        => Merit switch {
+            Merit.Direct => Registering(Direct),
+            Merit.Fair => Registering(Fair),
+            Merit.Plausible => Registering(Plausible),
+            Merit.Strange => Registering(Strange),
+            Merit.Weird => Registering(Weird),
+            Merit.Zilch => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, (Route, Merit))),
+        };
 
-    private Fin<Unit> Register(ConversionDelegate<TSource, TTarget> method)
-        => s_converter.Value.IsSome ? Fault.Of(RhinoReason.Taken, Route)
-            : Try.lift(() => {
-                _ = s_converter.Swap(_ => Some(Convert));
-                return Fault.Unless(ConversionServer.TryAddConversion(method.Method), RhinoReason.Declined, (Route, Merit));
-            }).Run().MapFail(error => {
-                _ = s_converter.Swap(static _ => None);
-                return error;
-            });
+    private IO<Unit> Registering(ConversionDelegate<TSource, TTarget> method)
+        => from added in IO.lift(() => Fault.Unless(ConversionServer.TryAddConversion(method.Method), RhinoReason.Declined, (Route, Merit)))
+           from held in s_converter.SwapIO(_ => Some(Convert))
+           select unit;
 
     // --- [MERITS]
 
@@ -64,68 +58,85 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
     private static void Weird(TSource source, out TTarget target) => target = Converted(source);
 
     private static TTarget Converted(TSource source)
-        => s_converter.Value.Match(
-            Some: convert => convert(source).IfFail(static TTarget (error) => throw ConversionRepository.CustomError(typeof(TSource), typeof(TTarget), "{0}", nameA: error.Message)),
-            None: static () => throw ConversionRepository.CustomError(typeof(TSource), typeof(TTarget), "The conversion is unavailable."));
+        => s_converter.Value.ToFin(Fault.Of(RhinoReason.Missing, (typeof(TSource), typeof(TTarget))))
+            .Bind(convert => convert(source))
+            .IfFail(static TTarget (error) => throw ConversionRepository.CustomError(typeof(TSource), typeof(TTarget), "{0}", nameA: error.Message));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class DerivedConversions {
-    internal static Fin<Seq<Conversion>> Of<T>(TypeDefinition<T> definition) where T : notnull {
-        Seq<Grasshopper2.Parameters.Preset<T>> presets = definition.Presets.Strict();
-        Seq<T> values = presets.Map(static preset => preset.Value).Strict();
-        Option<Data.KeyForm> keyed = DerivedDefaults<T>.Keyed;
-        Seq<Conversion> choices = StateShape.Of<T>() is not StateShape.Choice || values.IsEmpty ? [] :
-            (keyed.Exists(static key => key.KeyType == typeof(string)) ? Seq<Conversion>() : Pair<T, string>(
-                name => DerivedDefaults<T>.Choice(presets, name).ToFin(Fault.Of(RhinoReason.Missing, name)),
-                value => Conversions.Present(values.IndexOf(value)).Map(index => presets[index].Name).ToFin(Fault.Of(RhinoReason.Missing, value))))
-            + Pair<T, int>(
-                index => Conversions.Within(index, values.Count).Map(_ => values[index]),
-                value => Conversions.Present(values.IndexOf(value)).ToFin(Fault.Of(RhinoReason.Missing, value)));
-        Seq<Conversion> derived = keyed.Map(key => StateShape.Of(key.KeyType).Read(new Keys<T>(choices))).IfNone(choices)
+    internal static Fin<Seq<Conversion>> Of<T>(TypeDefinition<T> definition) where T : notnull
+        => from overrides in Conversions.Unique(definition.Conversions, static conversion => conversion.Route)
+           from supported in overrides.Traverse(static conversion => conversion.Supported).As()
+           select toSeq((supported + Derived(definition)).DistinctBy(static conversion => conversion.Route)).Strict();
+
+    private static Seq<Conversion> Derived<T>(TypeDefinition<T> definition) where T : notnull
+        => DerivedDefaults<T>.Keyed.Map(key => StateShape.Of(key.KeyType).Read(new Keys<T>(Choices(definition.Presets)))).IfNone(() => Choices(definition.Presets))
             + Projected(definition.Curve)
             + Projected(definition.Surface)
-            + (definition.Geometry.IsSome && !typeof(T).IsAssignableTo(typeof(GeometryBase)) ? Seq<Conversion>(new Conversion<T, GeometryBase>(Merit.Plausible,
-                value => definition.Parts(value) switch {
+            + definition.Geometry
+                .Filter(static _ => !typeof(T).IsAssignableTo(typeof(GeometryBase)))
+                .Map(static role => Seq<Conversion>(new Conversion<T, GeometryBase>(Merit.Plausible, value => role.Parts(value) switch {
                     [var part] => part,
                     var parts => Fault.Of(RhinoReason.Mismatched, (typeof(T), parts.Count)),
-                })) : []);
-        return from overrides in Conversions.Unique(definition.Conversions, static conversion => conversion.Route)
-               from supported in overrides.Traverse(static conversion => Fault.Unless(conversion.Route.Source != conversion.Route.Target
-                   && Enum.IsDefined(conversion.Merit) && conversion.Merit < Merit.Zilch, RhinoReason.Unsupported, (conversion.Route, conversion.Merit))).As()
-               select toSeq((overrides + derived).DistinctBy(static conversion => conversion.Route)).Strict();
-    }
+                })))
+                .IfNone([]);
+
+    private static Seq<Conversion> Choices<T>(Seq<Preset<T>> presets) where T : notnull
+        => StateShape.Of<T>() switch {
+            StateShape.Choice when !presets.IsEmpty => Pair<T, string>(
+                    name => DerivedDefaults<T>.Choice(presets, name).ToFin(Fault.Of(RhinoReason.Missing, name)),
+                    value => Placed(presets, value).Map(index => presets[index].Name))
+                + Pair<T, int>(
+                    index => Conversions.Within(index, presets.Count).Map(_ => presets[index].Value),
+                    value => Placed(presets, value)),
+            StateShape.Choice or StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
+        };
+
+    private static Fin<int> Placed<T>(Seq<Preset<T>> presets, T value) where T : notnull
+        => Conversions.Present(presets.Map(static preset => preset.Value).IndexOf(value)).ToFin(Fault.Of(RhinoReason.Missing, value));
 
     private static Seq<Conversion> Projected<T, TGeometry>(Option<Func<T, TGeometry>> project) where T : notnull where TGeometry : GeometryBase
-        => typeof(TGeometry).IsAssignableFrom(typeof(T)) ? [] : project.Map(projection => Seq<Conversion>(new Conversion<T, TGeometry>(Merit.Fair,
-            value => Optional(projection(value)).ToFin(Fault.Of(RhinoReason.Invalid, typeof(TGeometry)))))).IfNone([]);
+        => project
+            .Filter(static _ => !typeof(TGeometry).IsAssignableFrom(typeof(T)))
+            .Map(static projection => Seq<Conversion>(new Conversion<T, TGeometry>(Merit.Fair,
+                value => Optional(projection(value)).ToFin(Fault.Of(RhinoReason.Invalid, typeof(TGeometry))))))
+            .IfNone([]);
 
     private static Seq<Conversion> Pair<T, TCarrier>(Func<TCarrier, Fin<T>> read, Func<T, Fin<TCarrier>> write, Merit merit = Merit.Direct)
         where T : notnull where TCarrier : notnull => [new Conversion<TCarrier, T>(merit, read), new Conversion<T, TCarrier>(merit, write)];
 
     private sealed record Keys<T>(Seq<Conversion> Choices) : IShapeReader<Seq<Conversion>> where T : notnull {
         public Seq<Conversion> Read<TKey>() where TKey : notnull
-            => StateShape.Keys<T, TKey>().Map(form => Pair(form.FromKey, value => form.ToKey(value))
-                + Choices + (Domain.Numbered<TKey>(None, 0d).IsSome ? Numeric(form) : [])).IfNone(Choices);
+            => StateShape.Keys<T, TKey>()
+                .Map(form => Pair(form.FromKey, value => form.ToKey(value)) + Choices + (Domain.Numbered<TKey>(None, 0d).IsSome ? Numeric(form) : []))
+                .IfNone(Choices);
 
-        private static Seq<Conversion> Numeric<TKey>((Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey) form) where TKey : notnull {
-            bool integral = Type.GetTypeCode(typeof(TKey)) is >= TypeCode.SByte and <= TypeCode.UInt64;
-            bool exactInteger = integral || typeof(TKey) == typeof(decimal);
-            Fin<T> Read(double number)
-                => Domain.Numbered<TKey>(None, number).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TKey)))
-                    .Bind(static made => made).Bind(form.FromKey);
-            Fin<double> Number(T value) => Domain.Number(form.ToKey(value)).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TKey)));
-            return Pair<T, double>(number => Read(integral ? double.Round(number, MidpointRounding.AwayFromZero) : number), Number, Merit.Fair)
-                + Pair<T, int>(number => Read(number), value => Number(value).Bind(static number => Try.lift(() => {
-                    IntegerConversions.Convert(number, out int whole);
-                    return whole;
-                }).Run()), Merit.Fair)
-                + Pair<T, BigInteger>(number => exactInteger ? Try.lift(() => (TKey)Convert.ChangeType((decimal)number, typeof(TKey), CultureInfo.InvariantCulture)).Run().Bind(form.FromKey)
-                        : Read((double)number),
-                    value => exactInteger && form.ToKey(value) is IConvertible whole
+        private static Seq<Conversion> Numeric<TKey>((Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey) form) where TKey : notnull
+            => Pair<T, double>(number => Numbered(form, Integral<TKey>() ? double.Round(number, MidpointRounding.AwayFromZero) : number), value => Number(form, value), Merit.Fair)
+                + Pair<T, int>(number => Numbered(form, number), value => Number(form, value).Bind(static number => Try.lift(() => Whole(number)).Run()), Merit.Fair)
+                + Pair<T, BigInteger>(
+                    number => Exact<TKey>()
+                        ? Try.lift(() => Convert.ChangeType((decimal)number, typeof(TKey), CultureInfo.InvariantCulture)).Run().Bind(static made => Conversions.Cast<TKey>(made)).Bind(form.FromKey)
+                        : Numbered(form, (double)number),
+                    value => Exact<TKey>() && form.ToKey(value) is IConvertible whole
                         ? new BigInteger(whole.ToDecimal(CultureInfo.InvariantCulture))
-                        : Number(value).Bind(static number => Try.lift(() => new BigInteger(number)).Run()), Merit.Fair);
+                        : Number(form, value).Bind(static number => Try.lift(() => new BigInteger(number)).Run()), Merit.Fair);
+
+        private static bool Integral<TKey>() => Type.GetTypeCode(typeof(TKey)) is >= TypeCode.SByte and <= TypeCode.UInt64;
+
+        private static bool Exact<TKey>() => Integral<TKey>() || typeof(TKey) == typeof(decimal);
+
+        private static Fin<T> Numbered<TKey>((Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey) form, double number) where TKey : notnull
+            => Domain.Numbered<TKey>(None, number).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TKey))).Bind(static made => made).Bind(form.FromKey);
+
+        private static Fin<double> Number<TKey>((Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey) form, T value) where TKey : notnull
+            => Domain.Number(form.ToKey(value)).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TKey)));
+
+        private static int Whole(double number) {
+            IntegerConversions.Convert(number, out int whole);
+            return whole;
         }
     }
 }

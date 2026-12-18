@@ -192,8 +192,9 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
             const auto blend = [&]() {
                 const auto filtered = [&]() {
                     const float2 sample = prior - 0.5F;
-                    const int2 first = int2(metal::floor(sample));
-                    const float2 weights = metal::fract(sample);
+                    const float2 base = metal::floor(sample);
+                    const int2 first = int2(base);
+                    const float2 weights = sample - base;
                     const float4 row_a = metal::mix(clamped(previous, first), clamped(previous, first + int2(1, 0)), weights.x);
                     const float4 row_b = metal::mix(clamped(previous, first + int2(0, 1)), clamped(previous, first + int2(1, 1)), weights.x);
                     return metal::mix(row_a, row_b, weights.y);
@@ -201,7 +202,7 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
                 const float4 historic = history_resting ? previous.read(p) : filtered();
                 const auto bounded = [&]() {
                     const auto tap = [&](const int index) { return clamped(current, int2(p) + int2(index % 3 - 1, index / 3 - 1)); };
-                    const metal::array<float4, 9> neighborhood{tap(0), tap(1), tap(2), tap(3), tap(4), tap(5), tap(6), tap(7), tap(8)};
+                    const metal::array<float4, 9> neighborhood{tap(0), tap(1), tap(2), tap(3), present, tap(5), tap(6), tap(7), tap(8)};
                     const auto bound = [&](const auto reduce) {
                         return reduce(reduce(reduce(neighborhood[0], neighborhood[1]), reduce(neighborhood[2], neighborhood[3])),
                             reduce(reduce(neighborhood[4], neighborhood[5]), reduce(neighborhood[6], reduce(neighborhood[7], neighborhood[8]))));

@@ -399,6 +399,7 @@
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.macOS"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for macOS -->
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.Win32"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for Windows -->
         <PackageVersion Include="ICU4N"                                                   Version="60.1.0-alpha.440" />                  <!-- Unicode line break iteration with locale tailoring -->
+        <PackageVersion Include="Meziantou.Framework.Unicode"                             Version="2.0.19" />                            <!-- Resolves Unicode bidirectional levels, script runs, and grapheme clusters -->
         <PackageVersion Include="SkiaSharp.HarfBuzz"                                      Version="4.159.0" />                           <!-- Shaped text drawing on Skia canvases -->
         <PackageVersion Include="Topten.RichTextKit"                                      Version="0.7.178" />                           <!-- Rich text layout, measurement, and rendering for Skia -->
         <PackageVersion Include="UnicodeInformation"                                      Version="2.7.1" />                             <!-- Unicode names, categories, blocks, and emoji properties per character -->

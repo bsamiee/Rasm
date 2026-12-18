@@ -314,8 +314,14 @@ internal static class DarkroomStrip {
                     Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.All"), _ => ApplySharedLook(room, held) >> DarkroomState.Write(room.Document, view =>
                         view with { Preview = None, Wall = new WallState.Every(view.Wall.Seen) })),
                     Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.Copy"), _ =>
-                        ViewRows.Page(room, DarkroomInterface.Picture) >> ApplySharedLook(room, held) >> DarkroomState.Write(room.Document, view =>
-                            view with { Preview = None, Naming = Some(new LookDraft(DarkroomWords.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))), LookPlace.Document)) })),
+                        from page in ViewRows.Page(room, DarkroomInterface.Picture)
+                        from applied in ApplySharedLook(room, held)
+                        from snapshot in DarkroomSnapshot.Read(room.Document)
+                        from drafted in DarkroomState.Write(room.Document, view => view with {
+                            Preview = None, Naming = Some(LookDraft.Of(DarkroomWords.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))),
+                                LookPlace.Document, snapshot.Stack)),
+                        })
+                        select unit),
                     Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.Export"), _ => DarkroomCommands.Export(room.Document, held)),
                     .. Writable(held),
         ];

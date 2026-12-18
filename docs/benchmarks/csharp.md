@@ -46,10 +46,10 @@ tests/
 
 ## [03]-[CASES]
 
-Harness validators refuse a benchmark without a category, more than 16 cases per job, and duplicate arguments. `DeterministicLcg` seeds inputs, and `DigestValidator.RequireEqual` compares result digests:
+Harness validators refuse uncategorized benchmarks and jobs with duplicate arguments. `DeterministicLcg` seeds inputs, and `DigestValidator.RequireEqual` compares result digests:
 - Jobs force tier 1, run one launch of at most 20 iterations at 250 ms, and warm up on Metal alone
 - Category `Interface` marks Rhino cases needing a visible window and an awake display
-- `CpuCounterDiagnoser.ProcessCounters` counts the whole process for work on other threads, always in Rhino
+- On macOS, Rhino cases and workloads returning `Task` or `ValueTask` count the whole process. Use `CpuCounterDiagnoser.ProcessCounters` for synchronous workloads that dispatch to other threads
 - Cases counted on one thread refuse a run with under 98% of cycles on performance cores
 - Metal cases state command buffers through `MetalGpuDiagnoser.ExpectCommandBuffers`, and a missing or failed buffer fails the case
 
@@ -74,7 +74,7 @@ Runs on macOS hold the machine awake through `caffeinate`, and each report repla
 |  [02]   | `alloc_count`                                           | EventPipe allocation samples, an estimate          |
 |  [03]   | `work_items`, `lock_contentions`                        | Threading diagnoser                                |
 |  [04]   | `exceptions`                                            | Exception diagnoser, with no growth tolerated      |
-|  [05]   | `instructions`, `cycles`, `energy_nj`                   | `CpuCounterDiagnoser` per iteration, macOS alone   |
+|  [05]   | `instructions`, `cycles`, `energy_nj`                   | macOS CPU counters, plus package energy on Linux when readable |
 |  [06]   | `live_bytes`                                            | `NativeMemoryCollector`, managed live growth       |
 |  [07]   | `footprint_growth_bytes`                                | Footprint change less managed commitment change    |
 |  [08]   | `footprint_bytes`                                       | Memory peak above stage entry                      |
@@ -82,6 +82,8 @@ Runs on macOS hold the machine awake through `caffeinate`, and each report repla
 |  [10]   | `gpu_ns`, `schedule_ns`                                 | `MetalGpuDiagnoser`, GPU run and driver scheduling |
 
 `NativeMemoryCollector` runs in the final launch and samples memory after a full collection at both ends of the stage, resetting the high-water mark after the first sample. macOS reads physical footprint, Linux reads resident set size through a writable `/proc/self/clear_refs`, and other platforms report `live_bytes` alone.
+
+Linux energy samples sum package counters from one powercap driver and include all work on those packages during each iteration.
 
 Hosted sessions too long for a case (Rhino load, document open) take `dotnet-counters` and `dotnet-trace` attached by process id.
 

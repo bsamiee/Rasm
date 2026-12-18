@@ -17,46 +17,61 @@ using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Types;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal abstract record HostPair {
+    internal abstract Type Host { get; }
+    internal abstract Wire Wire { get; }
+    internal abstract Fin<object> Decoded(object held);
+    internal abstract Fin<object> Encoded(object value);
+}
+
+internal sealed record HostPair<THost, TValue>(Func<THost, Fin<TValue>> Read, Func<TValue, Fin<THost>> Write) : HostPair where THost : notnull where TValue : notnull {
+    internal override Type Host => typeof(THost);
+    internal override Wire Wire { get; } = new Wire<THost>().Map(Read, Write);
+    internal override Fin<object> Decoded(object held) => Conversions.Cast<THost>(held).Bind(Read).Map(static object (value) => value);
+    internal override Fin<object> Encoded(object value) => Conversions.Cast<TValue>(value).Bind(Write).Map(static object (held) => held);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class HostValues {
-    private static readonly HashMap<Type, Wire> s_written = toHashMap(Seq<(Type, Wire)>(
-        (typeof(PlanarRegion), new Wire<Region>().Map(
+    private static readonly HashMap<Type, HostPair> s_paired = toHashMap(Seq<(Type, HostPair)>(
+        (typeof(PlanarRegion), new HostPair<Region, PlanarRegion>(
             static region => Fault.Unless(region.OuterCount is 1, RhinoReason.Mismatched, region.OuterCount).Bind(_ => ReadRegion(region, 0)),
             static planar => CheckedRegion(Region.CreateFromCurves(planar.Boundary, [.. planar.Holes]), 1, planar.Holes.Count))),
-        (typeof(PlanarSubject), new Wire<Region> { Pins = [AbsoluteTolerancePin.Id] }.Map(
-            static (_, region) => toSeq(Enumerable.Range(0, region.OuterCount))
-                .Traverse(index => ReadRegion(region, index)).As().Map(regions => new PlanarSubject(region.Plane) { Regions = regions }),
-            static (at, planar) => at.Tolerance.Bind(tolerance => WriteRegion(planar, tolerance.Absolute)))),
-        (typeof(Decomposition), new Wire<Transform>().Map<Decomposition>(
+        (typeof(Decomposition), new HostPair<Transform, Decomposition>(
             static value => Decomposition.Of(value, RhinoMath.ZeroTolerance),
             static value => Matrix(value.Composed))),
-        (typeof(BezierVolume), new Wire<Cage>().Map(
+        (typeof(BezierVolume), new HostPair<Cage, BezierVolume>(
             static cage => BezierVolume.Validated(cage.UCount - 1, cage.VCount - 1, cage.WCount - 1, toSeq(
                 from w in Enumerable.Range(0, cage.WCount)
                 from v in Enumerable.Range(0, cage.VCount)
                 from u in Enumerable.Range(0, cage.UCount)
                 select cage[u, v, w].ToVector3D()).Strict()),
-            static volume => {
-                (int width, int height, int depth) = (volume.UDegree + 1, volume.VDegree + 1, volume.WDegree + 1);
-                return new Cage(width, height, depth, [
-                    .. from u in Enumerable.Range(0, width)
-                       from v in Enumerable.Range(0, height)
-                       select Enumerable.Range(0, depth).Select(w => volume[u, v, w].ToPoint3d()).ToArray(),
-                ]);
-            })),
-        (typeof(UnitsNet.Angle), new Wire<Grasshopper2.Types.Numeric.Angle>().Map<UnitsNet.Angle>(
+            static volume => new Cage(volume.UDegree + 1, volume.VDegree + 1, volume.WDegree + 1, [
+                .. from u in Enumerable.Range(0, volume.UDegree + 1)
+                   from v in Enumerable.Range(0, volume.VDegree + 1)
+                   select Enumerable.Range(0, volume.WDegree + 1).Select(w => volume[u, v, w].ToPoint3d()).ToArray(),
+            ]))),
+        (typeof(UnitsNet.Angle), new HostPair<Grasshopper2.Types.Numeric.Angle, UnitsNet.Angle>(
             static angle => UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)),
             static angle => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble()))),
-        (typeof(Quaternion), new Wire<Transform>().Map(
+        (typeof(Quaternion), new HostPair<Transform, Quaternion>(
             static transform => transform is { IsValid: true, IsRotation: true } ? Conversions.Turn(transform) : Fault.Of(RhinoReason.Mismatched, transform),
             static rotation => rotation is { IsValid: true, IsZero: false } && rotation.GetRotation(out Transform transform)
                 ? Matrix(transform) : Fault.Of(RhinoReason.Mismatched, rotation))),
-        (typeof(Unicolour), new Wire<Colour>().Map<Unicolour>(static colour => ToUnicolour(colour), static colour => ToColour(colour))),
-        (typeof(Eto.Drawing.Color), new Wire<Colour>().Map<Eto.Drawing.Color>(static colour => colour.ToEto(), static color => Colour.FromEto(color))),
-        (typeof(System.Drawing.Color), new Wire<Colour>().Map<System.Drawing.Color>(
+        (typeof(Unicolour), new HostPair<Colour, Unicolour>(static colour => ToUnicolour(colour), static colour => ToColour(colour))),
+        (typeof(Eto.Drawing.Color), new HostPair<Colour, Eto.Drawing.Color>(static colour => colour.ToEto(), static color => Colour.FromEto(color))),
+        (typeof(System.Drawing.Color), new HostPair<Colour, System.Drawing.Color>(
             static colour => System.Drawing.Color.FromArgb(colour.ToEto().ToArgb()),
-            static color => Colour.FromGdi(color))),
+            static color => Colour.FromGdi(color)))));
+
+    private static readonly HashMap<Type, Wire> s_written = toHashMap(Seq<(Type, Wire)>(
+        (typeof(PlanarSubject), new Wire<Region> { Pins = [AbsoluteTolerancePin.Id] }.Map(
+            static (_, region) => toSeq(Enumerable.Range(0, region.OuterCount))
+                .Traverse(index => ReadRegion(region, index)).As().Map(regions => new PlanarSubject(region.Plane) { Regions = regions }),
+            static (at, planar) => at.Tolerance.Bind(tolerance => WriteRegion(planar, tolerance.Absolute)))),
         (typeof(UnitsNet.Length), Quantity(1, UnitsNet.Length.FromMeters, static length => length.Meters)),
         (typeof(UnitsNet.Area), Quantity(2, UnitsNet.Area.FromSquareMeters, static area => area.SquareMeters)),
         (typeof(UnitsNet.Volume), Quantity(3, UnitsNet.Volume.FromCubicMeters, static volume => volume.CubicMeters))));
@@ -77,19 +92,20 @@ internal static class HostValues {
     // --- [WIRES]
 
     internal static Option<Wire> For(Side side, Type value)
-        => s_written.Find(value) || (side switch {
+        => Paired(value).Map(static pair => pair.Wire) || s_written.Find(value) || (side switch {
             Side.Input => s_read.Find(value),
             Side.Output => None,
         });
 
-    internal static Unicolour ToUnicolour(Colour colour) {
-        Colour oklab = colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab);
-        return new Unicolour(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
-    }
+    internal static Option<HostPair> Paired(Type value) => s_paired.Find(value);
+
+    internal static Unicolour ToUnicolour(Colour colour) => Oklab(colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab));
 
     internal static Colour ToColour(Unicolour colour) => Colour.FromOklab(colour.Oklab.L, colour.Oklab.A, colour.Oklab.B, (float)colour.Alpha.A);
 
     // --- [ROWS]
+
+    private static Unicolour Oklab(Colour oklab) => new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
 
     private static Wire<TValue> Reading<THost, TValue>(Func<Solving, THost, Fin<TValue>> read) where THost : notnull where TValue : notnull
         => new Wire<THost>().Map(read, static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)));
@@ -112,25 +128,28 @@ internal static class HostValues {
             : Fault.Of(RhinoReason.OutOfRange, (source, destination));
 
     private static Fin<PlanarRegion> ReadRegion(Region region, int index)
-        => region.ToCurves(index) is { Length: > 0 } curves
-            ? PlanarRegion.Validated(curves[0], toSeq(curves.Skip(1))).MapFail(error => {
-                curves.Iter(static curve => curve.Dispose());
-                return error;
-            })
-            : Fault.Of(RhinoReason.Missing, region, index);
+        => region.ToCurves(index) switch {
+            [var boundary, .. var holes] curves => PlanarRegion.Validated(boundary, toSeq(holes))
+                .MapFail(error => curves.Iter(static curve => curve.Dispose()).Return(error)),
+            _ => Fault.Of(RhinoReason.Missing, region, index),
+        };
 
     private static Fin<Region> WriteRegion(PlanarSubject planar, double tolerance)
         => from supported in Fault.Unless(planar.Points.IsEmpty && planar.Curves.IsEmpty, RhinoReason.Unsupported, planar)
            from valid in Fault.Unless(planar.Plane.IsValid, RhinoReason.Invalid, planar.Plane)
            let local = Transform.PlaneToPlane(planar.Plane, Plane.WorldXY)
-           from coplanar in planar.Regions.Traverse((PlanarRegion region) => (Seq(region.Boundary) + region.Holes).Traverse(curve => {
-               BoundingBox bounds = curve.GetBoundingBox(local);
-               return Fault.Unless(bounds.IsValid && double.Max(double.Abs(bounds.Min.Z), double.Abs(bounds.Max.Z)) <= tolerance, RhinoReason.OutOfRange, curve);
-           }).As()).As()
+           from coplanar in planar.Regions.Traverse((PlanarRegion region) => (Seq(region.Boundary) + region.Holes)
+               .Traverse(curve => Coplanar(curve, local, tolerance)).As()).As()
            from region in planar.Regions.IsEmpty ? Fin.Succ(Region.Empty(planar.Plane)) : CheckedRegion(Region.CreateFromCurves(planar.Plane,
                [.. planar.Regions.Map(static row => row.Boundary)], [.. planar.Regions.Map(static row => row.Holes.ToArray())]),
                planar.Regions.Count, planar.Regions.Sum(static row => row.Holes.Count))
            select region;
+
+    private static Fin<Unit> Coplanar(Curve curve, Transform local, double tolerance)
+        => curve.GetBoundingBox(local) switch {
+            { IsValid: true } bounds when double.Max(double.Abs(bounds.Min.Z), double.Abs(bounds.Max.Z)) <= tolerance => unit,
+            _ => Fault.Of(RhinoReason.OutOfRange, curve),
+        };
 
     private static Fin<Region> CheckedRegion(Region? region, int outerCount, int innerCount)
         => region is { } held && held.OuterCount == outerCount && held.InnerCount == innerCount

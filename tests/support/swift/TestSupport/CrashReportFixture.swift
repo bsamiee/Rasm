@@ -36,6 +36,9 @@ package enum CrashReportFixture {
             bundleInfo: bundleIdentifier.map { identifier in [kCFBundleIdentifierKey as String: identifier] }, isSimulated: isSimulated ? 1 : nil)
         let encoder = JSONEncoder()
         try (encoder.encode(metadata) + Data([UInt8(ascii: "\n")]) + encoder.encode(payload)).write(to: file, options: .atomic)
-        if let modifiedAt { try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path(percentEncoded: false)) }
+        switch modifiedAt {
+        case let date?: try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path(percentEncoded: false))
+        case nil: ()
+        }
     }
 }

@@ -33,13 +33,15 @@ constexpr constant uint luma_max_simdgroups = 32U;
     const float2 moment = metal::all(sampling.grid == extent) ? read(gid) : bounded();
 
     const float2 partial = metal::simd_sum(moment);
-    static_cast<void>(lane == 0U ? (partials[simd_idx] = partial) : partial);
+    static_cast<void>(metal::simd_is_first() ? (partials[simd_idx] = partial) : partial);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 
-    const float2 total = metal::simd_sum(lane < simd_count ? partials[lane] : float2(0.0F));
-    const bool publishing = simd_idx == 0U && lane == 0U;
-    const auto publish = [&](device metal::atomic_float& sum, const float part) {
-        return publishing && part > 0.0F ? metal::atomic_fetch_add_explicit(&sum, part, metal::memory_order_relaxed) : 0.0F;
+    const auto reduce_threadgroup = [&]() {
+        const float2 total = metal::simd_sum(lane < simd_count ? partials[lane] : float2(0.0F));
+        const auto publish = [&](device metal::atomic_float& sum, const float part) {
+            return metal::simd_is_first() && part > 0.0F ? metal::atomic_fetch_add_explicit(&sum, part, metal::memory_order_relaxed) : 0.0F;
+        };
+        return float2(publish(result.sum_luma, total.x), publish(result.sum_weight, total.y));
     };
-    static_cast<void>(float2(publish(result.sum_luma, total.x), publish(result.sum_weight, total.y)));
+    static_cast<void>(simd_idx == 0U ? reduce_threadgroup() : float2(0.0F));
 }

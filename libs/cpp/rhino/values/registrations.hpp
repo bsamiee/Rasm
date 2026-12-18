@@ -1,11 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <type_traits>
 
 #include "rhino/values/arguments.hpp"

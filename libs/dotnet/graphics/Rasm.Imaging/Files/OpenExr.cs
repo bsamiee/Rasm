@@ -32,6 +32,10 @@ public sealed partial class ExrChannels {
 
 public sealed record ExrLayer<TPixels>(Option<string> Name, TPixels Pixels, ExrChannels Channels) where TPixels : notnull;
 
+public sealed record ExrPlane(int Part, Option<string> PartName, Option<string> Layer, Seq<string> Channels, bool Deep, PixelContent Content) {
+    public Option<PixelExtent> DisplayExtent { get; init; }
+}
+
 public sealed class ChannelNaming(string beautyLayer, string depthLayer, string positionLayer, Matrix4x4 fromZUp, Matrix4x4 viewAxes) {
     public ExrLayer<PixelFrame> Beauty(PixelFrame beauty, bool alpha) => new(beautyLayer, beauty, alpha ? ExrChannels.Rgba : ExrChannels.Rgb);
 
@@ -90,6 +94,9 @@ internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan
 
     private static (Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples) Renamed(string name, Channel channel)
         => (new Channel(name, channel.PixelType, channel.XSampling, channel.YSampling, channel.PerceptuallyLinear), level => level.GetChannel(channel.Name).Data);
+
+    internal static ExrLayout Scalar(Channel channel)
+        => new(Seq(Renamed("0", channel), Renamed("1", channel), Renamed("2", channel), Constant("3", Half.One)), Color: false);
 
     private static (Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples) Constant(string name, Half value)
         => (new Channel(name, PixelType.Half), level => {
@@ -284,18 +291,51 @@ internal static class OpenExr {
             ? (Some(channel.Name[..dot]), channel.Name[(dot + 1)..], channel)
             : (None, channel.Name, channel);
 
+    internal static IO<Seq<ExrPlane>> Planes(Stream stream)
+        => Parsed(stream, static reader => IO.pure(toSeq(Range(0, reader.NumParts)).Bind(index => {
+            Header header = reader.GetHeader(index);
+            return Groups(header).Map(group => new ExrPlane(index, PartName(header),
+                group.Key, toSeq(group.Select(static channel => channel.Channel.Name)).Strict(), header.IsDeep,
+                ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name, channel.Channel))).Strict())
+                    .Map(layout => ContentOf(header, layout)).IfNone(static () => new PixelContent.Values())) { DisplayExtent = Extent(header.DisplayWindow).ToOption() });
+        }).Strict()));
+
+    private static Option<string> PartName(Header header) => Optional(header.Name).Filter(static name => name.Length > 0);
+
+    private static Seq<IGrouping<Option<string>, (Option<string> Prefix, string Name, Channel Channel)>> Groups(Header header)
+        => toSeq(header.Channels.Select(Named).GroupBy(static channel => channel.Prefix).OrderBy(static group => group.Key.IsSome));
+
     internal static IO<PixelFrame> Loaded(Stream stream, string path, Option<string> layer)
         => Parsed(stream, reader =>
             from chosen in IO.lift(Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer))
-            let data = chosen.Header.DataWindow
-            let display = chosen.Header.DisplayWindow
-            from extent in IO.lift(Extent(display))
-            from size in IO.lift(Extent(data))
-            from frame in PixelFrame.Filled(
-                new Point(int.CreateSaturating((long)data.MinX - display.MinX), int.CreateSaturating((long)data.MinY - display.MinY)),
-                size, extent, ContentOf(chosen.Header, chosen.Layout),
-                canvas => Painted(reader, path, chosen, canvas))
+            from frame in Decoded(reader, path, chosen.Index, chosen.Header, chosen.Layout)
             select frame);
+
+    internal static IO<PixelFrame> Loaded(Stream stream, string path, ExrPlane plane, Option<string> channel)
+        => Parsed(stream, reader =>
+            from present in IO.lift(Fault.Unless(plane.Part >= 0 && plane.Part < reader.NumParts, ImagingReason.NoSamples, plane))
+            let header = reader.GetHeader(plane.Part)
+            from flat in IO.lift(Fault.Unless(!header.IsDeep, ImagingReason.Unsupported, header.Name))
+            from channels in IO.lift(Groups(header).Find(group => group.Key == plane.Layer)
+                .Map(static group => toSeq(group.Select(static named => (named.Name, named.Channel))).Strict())
+                .ToFin(Fault.Of(ImagingReason.NoSamples, plane)))
+            from current in IO.lift(Fault.Unless(PartName(header) == plane.PartName
+                && channels.Map(static held => held.Channel.Name).Strict() == plane.Channels, ImagingReason.Mismatch, plane))
+            from layout in IO.lift(channel.Match(
+                Some: name => channels.Find(held => string.Equals(held.Channel.Name, name, StringComparison.Ordinal)).Map(static held => ExrLayout.Scalar(held.Channel)),
+                None: () => ExrLayout.Of(channels) || channels.Head.Map(static held => ExrLayout.Scalar(held.Channel)))
+                .ToFin(Fault.Of(ImagingReason.NoSamples, (plane, channel))))
+            from frame in Decoded(reader, path, plane.Part, header, layout)
+            select frame);
+
+    private static IO<PixelFrame> Decoded(ExrReader reader, string path, int index, Header header, ExrLayout layout)
+        => from extent in IO.lift(Extent(header.DisplayWindow))
+           from size in IO.lift(Extent(header.DataWindow))
+           from frame in PixelFrame.Filled(
+               new Point(int.CreateSaturating((long)header.DataWindow.MinX - header.DisplayWindow.MinX),
+                   int.CreateSaturating((long)header.DataWindow.MinY - header.DisplayWindow.MinY)),
+               size, extent, ContentOf(header, layout), canvas => Painted(reader, path, (index, header, layout), canvas))
+           select frame;
 
     internal static IO<FileMetadata> Described(Stream stream) => Parsed(stream, static reader => IO.pure(Stated(reader.GetHeader(0))));
 
@@ -348,7 +388,7 @@ internal static class OpenExr {
 
     private static Fin<(int Index, Header Header, ExrLayout Layout)> Chosen(Seq<Header> headers, Option<string> layer)
         => toSeq(headers.Map(static (header, index) => (Index: index, Header: header))
-                .Bind(static part => toSeq(part.Header.Channels.Select(Named).GroupBy(static channel => channel.Prefix).OrderBy(static group => group.Key.IsSome))
+                .Bind(static part => Groups(part.Header)
                     .Choose(group => ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name, channel.Channel))).Strict())
                         .Map(layout => (Prefix: group.Key, part.Index, part.Header, Layout: layout))))
                 .Filter(row => layer.ForAll(name => row.Prefix == Some(name) || string.Equals(row.Header.Name, name, StringComparison.Ordinal)))

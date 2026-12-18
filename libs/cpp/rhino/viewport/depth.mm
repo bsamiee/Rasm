@@ -105,14 +105,14 @@ struct Band {
     }
 
     auto shade(const ON_DepthImagePixel& pixel, ON__UINT_PTR id, double depth) noexcept -> bool {
-        if (pixel.m_i >= width || pixel.m_j < lower || pixel.m_j > upper || interrupted()) {
-            return false;
-        }
-        const auto index = (std::size_t{upper - pixel.m_j} * width) + pixel.m_i;
-        const bool nearer = depth < depths[index];
-        depths[index] = nearer ? depth : depths[index];
-        ids[index] = nearer ? static_cast<std::uint32_t>(id) : ids[index];
-        return true;
+        const auto address = pixel.m_i < width && pixel.m_j >= lower && pixel.m_j <= upper && !interrupted()
+            ? std::optional{std::size_t{upper - pixel.m_j} * width + pixel.m_i} : std::nullopt;
+        std::ranges::for_each(address, [&](std::size_t index) {
+            const bool nearer = depth < depths[index];
+            depths[index] = nearer ? depth : depths[index];
+            ids[index] = nearer ? static_cast<std::uint32_t>(id) : ids[index];
+        });
+        return address.has_value();
     }
 };
 
@@ -130,13 +130,11 @@ auto depth_area(const CRhinoDisplayPipeline& pipeline, int frame_height, rhino_r
 }
 
 auto with_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rhino_region area, std::size_t count, auto&& receive) -> std::expected<void, values::Rhino_error> {
-    float sample = 0.0F;
-    const auto held = count == 1U ? nullptr : std::make_unique_for_overwrite<float[]>(count);
-    float* const pixels = held ? held.get() : &sample;
-    return values::elements_of(pixels, count).and_then([&](std::span<float> transferred) {
-        return values::require(pipeline.GetDepthBuffer(transferred.data(), area.x, frame_height - area.y - area.height, area.width, area.height), values::Rhino_error::declined)
-            .transform([&] { std::invoke(receive, transferred); });
-    });
+    std::array<float, 1> sample{};
+    std::vector<float> storage(count == sample.size() ? 0U : count);
+    const auto transferred = storage.empty() ? std::span<float>{sample} : std::span<float>{storage};
+    return values::require(pipeline.GetDepthBuffer(transferred.data(), area.x, frame_height - area.y - area.height, area.width, area.height), values::Rhino_error::declined)
+        .transform([&] { std::invoke(receive, transferred); });
 }
 
 auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rhino_region area, std::span<float> pixels, std::optional<float&> nearest, std::optional<float&> farthest)
@@ -165,9 +163,9 @@ auto inverse_of(ON_Viewport camera, ON_2iSize frame) -> std::expected<ON_Xform, 
     });
 }
 
-auto read_depth_frame(CRhinoDisplayPipeline& pipeline, const rhino_region* _Nullable region, bool color, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto read_depth_frame(CRhinoDisplayPipeline& pipeline, std::optional<const rhino_region&> region, bool color, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const ON_2iSize frame = pipeline.GetFrameSize();
-    const auto area = region == nullptr ? rhino_region{.x = 0, .y = 0, .width = frame.cx, .height = frame.cy} : *region;
+    const auto area = region ? *region : rhino_region{.x = 0, .y = 0, .width = frame.cx, .height = frame.cy};
     return values::build_from(
         [&](std::size_t count, const ON_Xform& inverse) {
             const auto transfer = [&](const rhino_pixels* _Nullable picture) {
@@ -178,16 +176,15 @@ auto read_depth_frame(CRhinoDisplayPipeline& pipeline, const rhino_region* _Null
                         }});
                 });
             };
-            if (!color) {
-                return transfer(nullptr);
-            }
-            CRhinoDib picture;
-            return values::require(pipeline.CopyBackBufferTo(picture), values::Rhino_error::declined).and_then([&] {
-                return values::read_dib_pixels(picture, [&](const rhino_pixels& pixels) {
-                    return values::require(pixels.region.width == frame.cx && pixels.region.height == frame.cy, values::Rhino_error::mismatched)
-                        .and_then([&] { return transfer(&pixels); });
-                }, rhino_pixel_format_bgra8);
-            });
+            return color ? [&] {
+                CRhinoDib picture;
+                return values::require(pipeline.CopyBackBufferTo(picture), values::Rhino_error::declined).and_then([&] {
+                    return values::read_dib_pixels(picture, [&](const rhino_pixels& pixels) {
+                        return values::require(pixels.region.width == frame.cx && pixels.region.height == frame.cy, values::Rhino_error::mismatched)
+                            .and_then([&] { return transfer(&pixels); });
+                    }, rhino_pixel_format_bgra8);
+                });
+            }() : transfer(nullptr);
         },
         depth_area(pipeline, frame.cy, area),
         inverse_of(pipeline.VP(), frame));
@@ -195,7 +192,9 @@ auto read_depth_frame(CRhinoDisplayPipeline& pipeline, const rhino_region* _Null
 
 auto frame_pipeline(CRhinoViewport& shown) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
     return values::present(shown.DisplayPipeline(), values::Rhino_error::missing).and_then([&](CRhinoDisplayPipeline& pipeline) {
-        return values::require(pipeline.GetRhinoVP() == &shown, values::Rhino_error::mismatched).transform([&] { return std::ref(pipeline); });
+        return values::require(pipeline.GetRhinoVP() == &shown, values::Rhino_error::mismatched)
+            .and_then([&] { return values::require(!pipeline.RequiresCompleteDraw(), values::Rhino_error::declined); })
+            .transform([&] { return std::ref(pipeline); });
     });
 }
 
@@ -299,7 +298,7 @@ auto capture(const ON_DepthImage& image, const ON_Brep& brep, const ON_MeshParam
 
 auto capture(const ON_DepthImage& image, const ON_Extrusion& extrusion, const ON_MeshParameters& parameters, bool use_render_mesh) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     const auto tessellated = [&] { return capture_mesh(image, std::unique_ptr<ON_Mesh>{ON_Extrusion{extrusion}.CreateMesh(parameters)}); };
-    const auto* mesh = use_render_mesh ? extrusion.Mesh(ON::render_mesh) : nullptr;
+    const auto* const mesh = use_render_mesh ? extrusion.Mesh(ON::render_mesh) : nullptr;
     return mesh == nullptr ? tessellated() : capture_meshes(image, std::array{values::borrowed(mesh)}).or_else([&](values::Rhino_error) { return tessellated(); });
 }
 
@@ -470,7 +469,7 @@ extern "C" rhino_status rhino_depth_view_read(uint32_t document, rhino_uuid view
                 .and_then([&](CRhinoViewport& shown) {
                     return values::require(shown.DocumentRuntimeSerialNumber() == document, values::Rhino_error::mismatched)
                         .and_then([&] { return frame_pipeline(shown); })
-                        .and_then([&](CRhinoDisplayPipeline& pipeline) { return read_depth_frame(pipeline, region, color, receiver); });
+                        .and_then([&](CRhinoDisplayPipeline& pipeline) { return read_depth_frame(pipeline, values::borrowed(region), color, receiver); });
                 });
         },
         values::receiver_of(frames));

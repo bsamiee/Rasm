@@ -50,22 +50,27 @@ public struct RulerDial: View {
     private let majorTickStride: Int
     private let requestedSpacing: CGFloat?
     private let format: FloatingPointFormatStyle<Double>
+    private let commitPolicy: NumericCommitPolicy
+    private let hapticPolicy: NumericHapticPolicy
     private let onEditingChanged: (@MainActor (Bool) -> Void)?
 
     @Environment(\.theme) private var theme
     @Environment(\.rulerDialMetrics) private var metrics
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.hapticGate) private var hapticGate
     @FocusState private var isFocused: Bool
     @State private var lastHapticMark: Double?
+    @State private var previewEdit: (origin: Double, current: Double)?
 
     public init(
         _ title: LocalizedStringResource, value: Binding<Double>, scale: NumericScale, axis: Axis = .horizontal, majorTickStride: Int = 5, tickSpacing: CGFloat? = nil,
-        format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)), onEditingChanged: (@MainActor (Bool) -> Void)? = nil
+        commitPolicy: NumericCommitPolicy = .continuous, hapticPolicy: NumericHapticPolicy = .detents, format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)),
+        onEditingChanged: (@MainActor (Bool) -> Void)? = nil
     ) {
         self.title = title
         _value = value
@@ -73,6 +78,8 @@ public struct RulerDial: View {
         self.axis = axis
         self.majorTickStride = max(1, majorTickStride)
         requestedSpacing = tickSpacing.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        self.commitPolicy = commitPolicy
+        self.hapticPolicy = hapticPolicy
         self.format = format
         self.onEditingChanged = onEditingChanged
     }
@@ -84,7 +91,8 @@ public struct RulerDial: View {
     public var body: some View {
         let shape = theme.surfaceShape(.control)
         let resolved = theme.colors.resolved(for: colorScheme, contrast: contrast)
-        let clamped = scale.clamp(value)
+        let activeValue = commitPolicy == .onEnd ? (previewEdit?.current ?? value) : value
+        let clamped = scale.clamp(activeValue)
         let readout = Text(verbatim: scale.formatted(clamped, as: format))
         let horizontal = axis == .horizontal
         let breadth = metrics.breadth ?? (theme.spacing.xl + 2 * theme.spacing.sm)
@@ -103,25 +111,56 @@ public struct RulerDial: View {
             ).surface(.control(), in: shape).accessibilityElement(children: .ignore).accessibilityLabel(Text(title)).accessibilityValue(readout).focusVisibleRing(isFocused: isFocused, in: shape)
                 .focusable(isEnabled).focused($isFocused).focusEffectDisabled().valueScrubbing(
                     Binding(
-                        get: { value },
+                        get: { commitPolicy == .onEnd ? (previewEdit?.current ?? value) : value },
                         set: { updated, transaction in
-                            $value.transaction(transaction).wrappedValue = updated
-                            let mark = closestMark(to: scale.clamp(value))
-                            switch lastHapticMark {
-                            case let previous? where previous != mark:
-                                lastHapticMark = mark
-                                _ = HapticGate.shared.trigger(.alignment, policy: motionPolicy)
-                            case .some, nil: ()
+                            switch commitPolicy {
+                            case .continuous: $value.transaction(transaction).wrappedValue = updated
+                            case .onEnd: previewEdit = (previewEdit?.origin ?? value, updated)
+                            }
+                            let mark = hapticMark(for: scale.clamp(updated))
+                            switch (mark, lastHapticMark) {
+                            case (let next?, let previous?) where previous != next:
+                                lastHapticMark = next
+                                _ = (hapticGate ?? .shared).trigger(policy: motionPolicy)
+                            case (let next?, nil):
+                                lastHapticMark = next
+                                _ = (hapticGate ?? .shared).trigger(policy: motionPolicy)
+                            case (nil, _): lastHapticMark = nil
+                            default: ()
                             }
                         }), scale: scale, axis: axis, pointsPerStep: tickSpacing,
                     onEditingChanged: { editing in
-                        lastHapticMark = editing ? closestMark(to: scale.clamp(value)) : nil
+                        switch editing {
+                        case true:
+                            previewEdit = commitPolicy == .onEnd ? (value, value) : nil
+                            lastHapticMark = hapticMark(for: scale.clamp(value))
+                        case false:
+                            switch previewEdit.take() {
+                            case let draft? where commitPolicy == .onEnd && draft.current.bitPattern != draft.origin.bitPattern:
+                                value = draft.current
+                            default: ()
+                            }
+                            lastHapticMark = nil
+                        }
                         onEditingChanged?(editing)
                     })
         }
     }
 
     // --- [RENDERING]
+
+    private func hapticMark(for value: Double) -> Double? {
+        switch hapticPolicy {
+        case .disabled: nil
+        case .endpoints:
+            switch (scale.boundedRange, scale.neutralDetent) {
+            case (let limits?, _) where value == limits.lowerBound || value == limits.upperBound: value
+            case (_, let detent?) where value == detent.value: detent.value
+            default: nil
+            }
+        case .detents: closestMark(to: value)
+        }
+    }
 
     private func closestMark(to value: Double) -> Double {
         let coordinate = (value - scale.origin) / scale.increment

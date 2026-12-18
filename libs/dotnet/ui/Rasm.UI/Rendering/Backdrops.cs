@@ -42,10 +42,11 @@ internal static class Backdrops {
         uniform float2 end;
         half4 main(half4 src, half4 dst) {
             float3 c = float3(toLinearSrgb(dst.a > 0.0 ? dst.rgb / dst.a : half3(0.0)));
-            float3 lms = pow(max(float3(
+            float3 lmsRaw = float3(
                 dot(float3(0.4122214708, 0.5363325363, 0.0514459929), c),
                 dot(float3(0.2119034982, 0.6806995451, 0.1073969566), c),
-                dot(float3(0.0883024619, 0.2817188376, 0.6299787005), c)), 0.0), float3(1.0 / 3.0));
+                dot(float3(0.0883024619, 0.2817188376, 0.6299787005), c));
+            float3 lms = sign(lmsRaw) * pow(abs(lmsRaw), float3(1.0 / 3.0));
             float3 lab = float3(
                 dot(float3(0.2104542553, 0.7936177850, -0.0040720468), lms),
                 dot(float3(1.9779984951, -2.4285922050, 0.4505937099), lms),
@@ -122,7 +123,8 @@ internal static class Backdrops {
                                                          select (Filter)new Filter.Displace(map, refraction)).ToSeq(),
                 Backdrop.Solid => [],
             };
-            return Filter.Chained(filters, fill.Target, fill.Frame);
+            SKRect expanded = Filter.ExpandInput(filters, fill.Frame);
+            return Filter.Chained(filters, fill.Target, expanded, SKShaderTileMode.Clamp);
         });
 
     private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKShader behind, Backdrop.Glass glass, float scale) {

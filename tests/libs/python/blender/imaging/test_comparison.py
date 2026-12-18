@@ -35,7 +35,15 @@ _BOUNDED = (
                 native_caches=(
                     ("PyArray_NewFromDescr_int", "get_view_from_index", "array_subscript", "crop", "structural_similarity"),
                     ("_PyObject_GC_New", "PySlice_New", "slice_new", "type_call", "<genexpr>", "gen_iternext", "PySequence_Tuple", "crop"),
-                    ("PyArray_NewFromDescr_int", "PyArray_NewFromDescr", "PyUFunc_GenericFunctionInternal", "ufunc_generic_fastcall", "object_vacall", "PyObject_CallFunctionObjArgs", "array_subtract"),
+                    (
+                        "PyArray_NewFromDescr_int",
+                        "PyArray_NewFromDescr",
+                        "PyUFunc_GenericFunctionInternal",
+                        "ufunc_generic_fastcall",
+                        "object_vacall",
+                        "PyObject_CallFunctionObjArgs",
+                        "array_subtract",
+                    ),
                     ("PyArray_NewFromDescr_int", "PyArray_Zeros_int", "array_zeros", "cfunction_vectorcall_FASTCALL_KEYWORDS", "_get_output"),
                 ),
             ),

@@ -90,8 +90,11 @@ private:
 template <std::move_constructible Work>
     requires std::invocable<Work&>
 auto post(Work work) -> void {
-    dispatch_async_f(dispatch_get_main_queue(), std::make_unique<Work>(std::move(work)).release(), [](void* _Nullable context) noexcept {
-        contain([held = std::unique_ptr<Work>{static_cast<Work*>(context)}] { std::invoke(*held); });
+    dispatch_async_f(dispatch_get_main_queue(), std::make_unique<Work>(std::move(work)).release(), [](void* _Nullable context) static noexcept {
+        contain([context] {
+            const std::unique_ptr<Work> held{static_cast<Work*>(context)};
+            std::invoke(*held);
+        });
     });
 }
 

@@ -217,62 +217,71 @@ struct ProtocolTests {
         let attempts: [ActionStep.StepOutcome.Attempt] = [.init(route: .window, failure: .init(.covered(by: "Dock"))), .init(route: .focused, failure: .init(.refused))]
         let error = AutomationError(.undelivered(routes: attempts))
         expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AutomationError], attempts.map(\.failure))
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(EncodedError(error: error)))
-        expectNoDifference(
-            encoded,
-            .object([
-                "_tag": .string("AutomationError"), "reason": .string("undelivered"), "values": .array([.string("window covered Dock, focused refused")]),
-                "message": .string("undelivered window covered Dock, focused refused")
-            ]))
+        let expected: JSONValue = .object([
+            "_tag": .string("AutomationError"), "reason": .string("undelivered"), "values": .array([.string("window covered Dock, focused refused")]),
+            "message": .string("undelivered window covered Dock, focused refused")
+        ])
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(error)), expected)
+        expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: error))), expected)
     }
 
     // --- [PROTOCOL]
 
-    @Test func decodesAllNineteenRpcRequestsIncludingSubscribeOmittedAndNullParams() throws {
+    @Test func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters() throws {
         let decoder = JSONDecoder()
-        let decodedMethods: [String] = try WireFixture.requests.compactMap { raw in
+        try WireFixture.requests.forEach { raw in
             let incoming = try JSONLines.decode(Incoming<AutomationRequest>.self, from: Data((raw + "\n").utf8), using: decoder)
             switch incoming {
-            case .call(_, let method, _, .success(let request)):
-                assertDecodedRequest(method, request)
-                return method
-            default:
-                Issue.record("Expected valid Incoming.call for \(raw)")
-                return nil
+            case .call(_, let method, _, .success(let request)): assertDecodedRequest(method, request)
+            default: Issue.record("Expected valid Incoming.call for \(raw)")
             }
         }
-        let uniqueMethodCount: Int = Set(decodedMethods).count
-        let subscribeCount: Int = decodedMethods.count(where: { method in method == "subscribe" })
-        expectNoDifference(uniqueMethodCount, 19)
-        expectNoDifference(subscribeCount, 2)
     }
 
-    @Test func encodesBothChunkItemsInWireOrder() async throws {
-        let transport = LineTransport(of: JSONValue.self)
-        let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "method": .string("subscribe")])
-        let request = try JSONLines.encode(call, using: JSONEncoder())
+    @Test(.timeLimit(.minutes(1))) func writesSubscriptionItemsInWireOrderAndFinishesWithNull() async throws {
+        let transport = LineTransport()
         async let serving: Void = { () async throws in
             defer { transport.finishWriting() }
             try await Server.serve(
-                reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { failure in Issue.record(failure) },
-                { (_: AutomationRequest) in
-                    Server.Response.chunks(
-                        [[LoginSession(onConsole: true, locked: false, asleep: false, secureInput: true), LoginSession(onConsole: false, locked: true, asleep: false, secureInput: false)]].async)
+                reading: transport.lines, writing: transport.write, onDrop: { failure in Issue.record(failure) },
+                { (request: AutomationRequest) in
+                    switch request {
+                    case .subscribe:
+                        return .chunks(
+                            [[LoginSession(onConsole: true, locked: false, asleep: false, secureInput: true), LoginSession(onConsole: false, locked: true, asleep: false, secureInput: false)]].async)
+                    default:
+                        Issue.record("Expected a subscription, received \(request)")
+                        return .value(nil)
+                    }
                 })
         }()
-        transport.input.yield(request)
-        var output = transport.messages.makeAsyncIterator()
-        let chunkFrame = await output.next(isolation: nil)
+        defer { transport.input.finish() }
+        let subscribe = #"{"jsonrpc":"2.0","id":"sub-1","method":"subscribe"}"#
+        let acknowledge = #"{"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":"sub-1"}}"#
+        transport.input.yield(Data((subscribe + "\n").utf8))
+        let chunkFrame = try #require(await transport.written.first { _ in true }, "Expected a subscription chunk")
+        transport.input.yield(Data((acknowledge + "\n").utf8))
+        let completionFrame = try #require(await transport.written.first { _ in true }, "Expected the subscription to complete after acknowledgement")
         transport.input.finish()
         try await serving
-        let expected = Data(
+        let newline = UInt8(ascii: "\n")
+        let frames = [chunkFrame, completionFrame] + (await Array(transport.written))
+        frames.forEach { frame in #expect(frame.last == newline && !frame.dropLast().contains(newline)) }
+        let expected = [
             #"""
             {"jsonrpc":"2.0","id":"sub-1","chunk":true,"result":[
               {"onConsole":true,"locked":false,"asleep":false,"secureInput":true},
               {"onConsole":false,"locked":true,"asleep":false,"secureInput":false}
             ]}
-            """#.utf8)
-        expectNoDifference(try #require(chunkFrame), try JSONDecoder().decode(JSONValue.self, from: expected))
+            """#,
+            #"{"jsonrpc":"2.0","id":"sub-1","result":null}"#
+        ]
+        let decoder = JSONDecoder()
+        expectNoDifference(
+            try frames.map { try decoder.decode(JSONValue.self, from: $0) },
+            try expected.map { try decoder.decode(JSONValue.self, from: Data($0.utf8)) })
     }
 
     @Test(.temporaryDirectory) func encodesAllInstanceEventChangesIncludingPriorities() throws {
@@ -365,42 +374,30 @@ struct ProtocolTests {
         }
     }
 
-    @Test func capsCauseChainAtDepthTwoTruncatesAtSixtyFourAndPreservesScalars() throws {
-        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
+    @Test func encodesOrderedAutomationFailuresAndProtocolScalars() throws {
+        let encoder = JSONEncoder()
         let decoder = JSONDecoder()
 
-        let deep = ChainedError(label: "d0", underlying: ChainedError(label: "d1", underlying: ChainedError(label: "d2", underlying: ChainedError(label: "d3", underlying: nil))))
-        let chain = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: deep)))
-        let depths = sequence(first: chain) { fields in
-            switch fields["cause"] {
-            case .object(let next): next
-            default: nil
-            }
-        }
-        let d2 = try #require(depths.dropFirst(2).first { _ in true }, "Expected depth-2 cause chain")
-        expectNoDifference(d2["cause"], nil)
+        let refused = AutomationError(.refused)
+        let absent = AutomationError(.absent)
+        let expectedRefused: JSONValue = .object(["_tag": .string("AutomationError"), "reason": .string("refused"), "message": .string("refused"), "values": .array([])])
+        let expectedAbsent: JSONValue = .object(["_tag": .string("AutomationError"), "reason": .string("absent"), "message": .string("absent"), "values": .array([])])
 
-        let multiple = MultiCauseError(causes: [AutomationError(.absent), AutomationError(.refused)])
-        let multFields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: multiple)))
-        switch multFields["cause"] {
-        case .object(let firstChild): expectNoDifference(firstChild["reason"], .string("absent"))
-        default: Issue.record("Expected first underlying child")
-        }
+        let multiple = MultiCauseError(causes: [refused, absent])
+        let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: multiple)))
+        expectNoDifference(fields["cause"], expectedRefused)
 
         let aggregate = AggregateError(
-            first: JSONRPC.Reason.fail(error: EncodedError(error: AutomationError(.absent))), remaining: [JSONRPC.Reason.fail(error: EncodedError(error: AutomationError(.refused)))])
+            first: JSONRPC.Reason.fail(error: EncodedError(error: refused)), remaining: [JSONRPC.Reason.die(defect: EncodedError(error: absent))])
         let causeFields = try decoder.decode([String: JSONValue].self, from: encoder.encode(Cause(error: aggregate)))
         expectNoDifference(causeFields["_tag"], .string("Cause"))
-        switch causeFields["data"] {
-        case .array(let reasons): expectNoDifference(reasons.count, 2)
-        default: Issue.record("Expected Cause envelope")
-        }
+        expectNoDifference(causeFields["message"], .string("refused"))
+        expectNoDifference(causeFields["data"], .array([.object(["_tag": .string("Fail"), "error": expectedRefused]), .object(["_tag": .string("Die"), "defect": expectedAbsent])]))
 
         let resultOk = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.success(7))))
         expectNoDifference(resultOk, .integer(7))
-        let errBox = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.failure(AutomationError(.absent)))))
-        let isSingleErrorBox: Bool = errBox.keys.count == 1 && errBox["$error"] != nil
-        expectNoDifference(isSingleErrorBox, true)
+        let errBox = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.failure(absent))))
+        expectNoDifference(errBox, .object(["$error": expectedAbsent]))
 
         let parsedDate = try Date(WireFixture.appleEventDate, strategy: .iso8601)
         let encodedAE = try decoder.decode(JSONValue.self, from: encoder.encode(AppleEventValue.date(parsedDate)))

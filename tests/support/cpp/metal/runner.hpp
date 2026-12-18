@@ -37,17 +37,6 @@
 
 namespace bench {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-template <typename Value>
-struct Is_compute_expected : std::false_type {};
-
-template <typename Value>
-struct Is_compute_expected<std::expected<Value, test::metal::Compute_error>> : std::true_type {};
-
-template <typename Value>
-concept Compute_expected = Is_compute_expected<std::remove_cvref_t<Value>>::value;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Extent {
@@ -91,7 +80,13 @@ auto settle(Submit& submit) -> std::expected<double, std::string> {
     constexpr double warm_agreement = 0.05;
     const auto window = [&submit] {
         constexpr std::size_t warm_window = 8U;
-        return test::metal::collected(std::views::indices(warm_window) | std::views::transform([&submit](std::size_t) { return std::invoke(submit); })).transform([](std::vector<double> samples) {
+        const auto times = std::views::indices(warm_window) | std::views::transform([&submit](std::size_t) {
+            return std::invoke(submit).and_then([](double elapsed) -> std::expected<double, std::string> {
+                return std::isfinite(elapsed) && elapsed > 0.0 ? std::expected<double, std::string>{elapsed}
+                                                             : std::unexpected{std::string{"GPU warmup returned an invalid interval"}};
+            });
+        });
+        return test::metal::collected(times).transform([](std::vector<double> samples) {
             const auto middle = samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2U);
             std::ranges::nth_element(samples, middle);
             return std::midpoint(*std::ranges::max_element(samples.begin(), middle), *middle);
@@ -99,8 +94,7 @@ auto settle(Submit& submit) -> std::expected<double, std::string> {
     };
     const auto from = [&window](const auto& self, std::optional<double> previous, std::size_t left) -> std::expected<double, std::string> {
         return left == 0U ? std::expected<double, std::string>{std::unexpect, "GPU time never settled within the warmup windows"} : window().and_then([&](double current) {
-            return previous && current > 0.0 && std::isfinite(current) && std::abs(current - *previous) <= warm_agreement * *previous ? std::expected<double, std::string>{current}
-                                                                                                                                      : self(self, current, left - 1U);
+            return previous && std::abs(current - *previous) <= warm_agreement * *previous ? std::expected<double, std::string>{current} : self(self, current, left - 1U);
         });
     };
     return from(from, std::nullopt, warm_windows);
@@ -122,22 +116,17 @@ auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, cons
 auto record_throughput(benchmark::State& state, std::size_t pixels, std::size_t bytes, std::size_t complexity) -> void;
 
 template <typename Transform, typename... Values>
-    requires(sizeof...(Values) > 0U) && std::invocable<Transform, Values...> && Compute_expected<std::invoke_result_t<Transform, Values...>>
-auto lift(Transform&& transform, std::expected<Values, test::metal::Compute_error>... parts) -> std::invoke_result_t<Transform, Values...> {
-    const auto failure = [](const auto& part) { return part ? nullptr : &part.error(); };
+    requires(sizeof...(Values) > 0U) && std::invocable<Transform, Values...>
+auto lift(Transform&& transform, std::expected<Values, test::metal::Compute_error>... parts) {
+    const auto failure = [](auto& part) { return part ? nullptr : &part.error(); };
     const std::array errors{failure(parts)...};
     const auto refused = std::ranges::find_if(errors, std::identity{});
-    return refused == errors.end() ? std::invoke(std::forward<Transform>(transform), *std::move(parts)...) : std::unexpected{**refused};
-}
-
-template <typename Transform, typename... Values>
-    requires(sizeof...(Values) > 0U) && std::invocable<Transform, Values...> && (!Compute_expected<std::invoke_result_t<Transform, Values...>>)
-auto lift(Transform&& transform, std::expected<Values, test::metal::Compute_error>... parts) -> std::expected<std::invoke_result_t<Transform, Values...>, test::metal::Compute_error> {
-    const auto failure = [](const auto& part) { return part ? nullptr : &part.error(); };
-    const std::array errors{failure(parts)...};
-    const auto refused = std::ranges::find_if(errors, std::identity{});
-    return refused == errors.end() ? std::expected<std::invoke_result_t<Transform, Values...>, test::metal::Compute_error>{std::invoke(std::forward<Transform>(transform), *std::move(parts)...)}
-                                   : std::unexpected{**refused};
+    auto ready = refused == errors.end() ? std::expected<void, test::metal::Compute_error>{} : std::unexpected{std::move(**refused)};
+    const auto invoke = [&] -> decltype(auto) { return std::invoke(std::forward<Transform>(transform), *std::move(parts)...); };
+    return test::metal::Overloaded{
+        [&]<typename Value>(std::type_identity<std::expected<Value, test::metal::Compute_error>>) { return std::move(ready).and_then(invoke); },
+        [&](auto) { return std::move(ready).transform(invoke); }
+    }(std::type_identity<std::invoke_result_t<Transform, Values...>>{});
 }
 
 auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_workload& workload) -> std::expected<void, std::string>;

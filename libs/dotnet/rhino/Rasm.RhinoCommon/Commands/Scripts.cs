@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using Rasm.Data.Files;
@@ -242,16 +241,15 @@ public static class Scripts {
         }.Run(doc);
 
     public static Seq<NodePort> Inputs(ComponentFunctionInfo node) {
-        IReadOnlyList<string> names = node.InputNames;
-        IReadOnlyList<string> descriptions = node.InputDescriptions;
-        IReadOnlyList<string> types = node.InputTypeNames;
-        IReadOnlyList<bool> optionals = node.InputsOptional;
-        return toSeq(Enumerable.Range(0, names.Count)).Map(index => new NodePort(
+        Seq<string> descriptions = toSeq(node.InputDescriptions).Strict();
+        Seq<string> types = toSeq(node.InputTypeNames).Strict();
+        Seq<bool> optionals = toSeq(node.InputsOptional).Strict();
+        return toSeq(node.InputNames).Map((name, index) => new NodePort(
             index,
-            Conversions.Unset(Conversions.Present(names[index])),
-            index < descriptions.Count ? Conversions.Present(descriptions[index]) : None,
-            index < types.Count ? Conversions.Present(types[index]) : None,
-            index < optionals.Count && optionals[index])).Strict();
+            Conversions.Unset(Conversions.Present(name)),
+            descriptions.At(index).Bind(Conversions.Present),
+            types.At(index).Bind(Conversions.Present),
+            optionals.At(index).IfNone(false))).Strict();
     }
 
     public static IO<NodeEvaluation> Evaluate(ComponentFunctionInfo node, Seq<Option<object>> inputs, NodeTree tree = NodeTree.Flattened)
@@ -276,19 +274,19 @@ public static class Scripts {
             from outputs in Optional(evaluated.Values).ToFin(warnings.IsEmpty
                 ? Fault.Of(RhinoReason.Declined, node.ComponentGuid)
                 : Fault.Of(RhinoReason.Declined, node.ComponentGuid, inner: Error.Many(warnings.Map(Error.New))))
-            let names = node.OutputNames
-            let descriptions = node.OutputDescriptions
-            let types = node.OutputTypeNames
+            let names = toSeq(node.OutputNames).Strict()
+            let descriptions = toSeq(node.OutputDescriptions).Strict()
+            let types = toSeq(node.OutputTypeNames).Strict()
             from count in Fault.Unless(outputs.Length == names.Count, RhinoReason.Mismatched, (node.ComponentGuid, outputs.Length, names.Count))
             select new NodeEvaluation(
                 node.ComponentGuid,
                 mode,
-                toSeq(Enumerable.Range(0, outputs.Length)).Map(index => new NodeOutput(
+                toSeq(outputs).Map((value, index) => new NodeOutput(
                     index,
-                    Conversions.Unset(Conversions.Present(names[index])),
-                    index < descriptions.Count ? Conversions.Present(descriptions[index]) : None,
-                    index < types.Count ? Conversions.Present(types[index]) : None,
-                    Optional(outputs[index]),
+                    Conversions.Unset(names.At(index).Bind(Conversions.Present)),
+                    descriptions.At(index).Bind(Conversions.Present),
+                    types.At(index).Bind(Conversions.Present),
+                    Optional(value),
                     mode)).Strict(),
                 warnings));
 

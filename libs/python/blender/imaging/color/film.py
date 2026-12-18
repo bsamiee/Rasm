@@ -1,4 +1,4 @@
-"""Negative and print-stock development into a display-linear film formation."""
+"""Negative and print-stock development into a display-linear film formation with OCIO `GroupTransform` and `Lut3DTransform` export."""
 
 from functools import partial
 import math
@@ -16,12 +16,12 @@ from scipy.special import exprel
 from rasm.records import AtLeastOne, Fault, Finite, NonNegative, Outcome, Positive, Reason, Unit
 
 from .luts import Lattice, Logarithmic
-from .processors import REC709_SCENE
+from .processors import bracketed, REC709_SCENE, WorkingSpace
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Share = Annotated[float, msgspec.Meta(ge=sys.float_info.min, lt=1.0)]
-type _Rotation = Annotated[float, msgspec.Meta(gt=-math.pi / 6.0, lt=math.pi / 6.0)]
+type Share = Annotated[float, msgspec.Meta(ge=sys.float_info.min, lt=1.0)]
+type Rotation = Annotated[float, msgspec.Meta(gt=-math.pi / 6.0, lt=math.pi / 6.0)]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -42,18 +42,18 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [STATE]
 
-    space: ClassVar[str] = REC709_SCENE
+    space: ClassVar[WorkingSpace] = WorkingSpace(name="Linear Rec.709 (sRGB)", interop_id=REC709_SCENE)
     pre_exposure: Finite = 4.3
     pre_filter: tuple[Unit, Unit, Unit] = (1.0, 1.0, 1.0)
     scales: tuple[AtLeastOne, AtLeastOne, AtLeastOne] = (1.05, 1.12, 1.045)
-    rotations: tuple[_Rotation, _Rotation, _Rotation] = (math.radians(0.5), math.radians(2.0), math.radians(0.1))
+    rotations: tuple[Rotation, Rotation, Rotation] = (math.radians(0.5), math.radians(2.0), math.radians(0.1))
     gains: tuple[Positive, Positive, Positive] = (1.0, 1.0, 1.0)
     low: Finite = -10.0
     span: Positive = 22.0 - low
-    toe_x: _Share = 0.44
-    toe_y: _Share = 0.28
-    across: _Share = (0.591 - toe_x) / (1.0 - toe_x)
-    up: _Share = (0.779 - toe_y) / (1.0 - toe_y)
+    toe_x: Share = 0.44
+    toe_y: Share = 0.28
+    across: Share = (0.591 - toe_x) / (1.0 - toe_x)
+    up: Share = (0.779 - toe_y) / (1.0 - toe_y)
     negative: FilmStock = FilmStock()
     backlight: tuple[Positive, Positive, Positive] = (1.0, 1.0, 1.0)
     positive: FilmStock = FilmStock(density=27.5)
@@ -61,7 +61,7 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
     post_filter: tuple[Unit, Unit, Unit] = (1.0, 1.0, 1.0)
     saturation: NonNegative = 1.02
     weights: tuple[Positive, Positive, Positive] = (0.3, 0.5, 0.2)
-    lattice: Lattice = Lattice(size=80, spacing=Logarithmic())
+    lattice: Lattice = Lattice(size=80, shaper=Logarithmic())
 
     # --- [DEVELOPMENT]
 
@@ -144,9 +144,17 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [TABLES]
 
+    def lut3d(self) -> Outcome[PyOpenColorIO.Lut3DTransform]:
+        """Builds the tetrahedral OCIO `Lut3DTransform` of `developed` over the lattice."""
+        return self.lattice.samples().bind(self.developed).map(self.lattice.lut3d)
+
     def transform(self) -> Outcome[PyOpenColorIO.GroupTransform]:
-        """Builds the tetrahedral table of `developed` over the lattice."""
+        """Builds the shaper and tetrahedral OCIO `GroupTransform` of `developed` over the lattice."""
         return self.lattice.samples().bind(self.developed).map(self.lattice.transform)
+
+    def in_working_space(self, config: PyOpenColorIO.Config, working: WorkingSpace) -> Outcome[PyOpenColorIO.GroupTransform]:
+        """Builds a compositor-ready OCIO `GroupTransform` bracketing film formation from and back to `working`, resolving `Film.space` via `interop_id`."""
+        return self.transform().bind(lambda group: bracketed(config, self.space, group, working=working))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

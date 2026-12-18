@@ -9,7 +9,7 @@ namespace Rasm.Data.Server.TieredCache;
 internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered, Option<Func<ValueTask>> release = default)
     : StoreInterpreter(now) {
     internal const StoreCapabilities ValkeyCapabilities =
-        StoreCapabilities.Batch | StoreCapabilities.Cache | StoreCapabilities.Watch | StoreCapabilities.Publish;
+        StoreCapabilities.Batch | StoreCapabilities.Cache | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Publish;
 
     protected override StoreCapabilities Capabilities => tiered.Valkey.IsSome ? ValkeyCapabilities : StoreCapabilities.Cache;
 
@@ -45,8 +45,8 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
     private static IO<IO<Unit>> Evicted(string name, Func<string, CancellationToken, ValueTask> remove)
         => IO.pure(IO.liftVAsync(env => remove(name, env.Token).ToUnit()).MapFail(ValkeyConnection.Faulted));
 
-    protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => tiered.Valkey.Match(Some: connection => connection.Watch(Now, channel, prefix), None: () => base.Watch(channel, prefix));
+    protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
+        => tiered.Valkey.Match(Some: connection => connection.OpenWatch(Now, channel, prefix), None: () => base.OpenWatch(channel, prefix));
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
         => tiered.Valkey.Match(

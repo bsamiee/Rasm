@@ -195,7 +195,8 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 
     // --- [LIFECYCLE]
 
-    protected override StoreCapabilities Capabilities => StoreCapabilities.Values | (address.Owner.IsSome ? StoreCapabilities.Watch : StoreCapabilities.None);
+    protected override StoreCapabilities Capabilities
+        => StoreCapabilities.Values | (address.Owner.IsSome ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
 
     // --- [VALUES]
 
@@ -246,10 +247,11 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 
     // --- [NOTICES]
 
-    protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => address.Owner.Match<Fin<IO<IO<Source<ChangeNotice>>>>>(
-            Some: plugIn => IO.pure(IO.pure(SettingsAddress.Saves(plugIn).Feed
-                .Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at))))),
+    protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
+        => address.Owner.Match<Fin<IO<IO<WatchSubscription>>>>(
+            Some: plugIn => WatchSubscription.FromSource(channel, prefix, SettingsAddress.Saves(plugIn).OpenFeed().Map(feed =>
+                feed.Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at))))
+                .Map(IO.pure),
             None: () => Fault.Of(DataReason.Unsupported, (address, Channel: channel)));
 }
 

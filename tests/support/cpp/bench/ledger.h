@@ -48,11 +48,6 @@ typedef struct bench_site_extent {
 // --- [RECORDING] -----------------------------------------------------------------------
 
 void bench_contended(void) BENCH_NOEXCEPT;
-#ifdef __APPLE__
-void bench_resizing(size_t size) BENCH_NOEXCEPT;
-#elifdef __linux__
-void bench_moved(size_t taken, size_t released) BENCH_NOEXCEPT;
-#endif
 
 // --- [READING] -------------------------------------------------------------------------
 

@@ -24,6 +24,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Runtime Diagnostics">
+        <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
         <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
     </ItemGroup>
 

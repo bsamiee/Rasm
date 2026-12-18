@@ -138,7 +138,9 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
             const auto moves = [&](const auto& entry) {
                 const auto [component, target] = entry;
                 const Value& value = list.values[component];
-                return (!edit || !edit->components.contains(component)) && !(equal(value.current, target) && equal(value.requested, target) && equal(value.initial, target));
+                const bool retargeted = !equal(value.requested, target) || !equal(value.initial, target);
+                const bool snapped = transition.seconds == 0.0 && !equal(value.current, target);
+                return (!edit || !edit->components.contains(component)) && (retargeted || snapped);
             };
             const auto moved = std::views::zip(std::views::iota(first), values) | std::views::filter(moves) | std::views::keys | std::ranges::to<std::vector>();
             const double duration = moved.empty() ? 0.0 : span_of(transition);

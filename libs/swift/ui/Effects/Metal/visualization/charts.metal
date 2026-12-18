@@ -225,14 +225,14 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
                 const float inradius = sqrt_three * 0.5F;
                 const float projection = metal::max(p.x, metal::dot(p, float2(0.5F, inradius)));
                 const float radius = inradius * metal::mix(1.0F, metal::fast::sqrt(metal::saturate(level)), style.z);
-                return sdf_aa_fill((projection - radius + style.y * 0.5F) * grid.z, metal::max(metal::length(pixel), FLT_MIN));
+                return sdf_aa_fill((projection - radius + style.y * 0.5F) * grid.z, metal::max(metal::fast::length(pixel), FLT_MIN));
             };
             const auto rect_coverage = [&]() {
                 const float2 p = metal::abs(local - (cell + 0.5F));
                 const float half_side = 0.5F * metal::mix(1.0F, metal::fast::sqrt(metal::saturate(level)), style.z);
                 const float2 size = metal::max(float2(half_side - style.y * 0.5F), float2(0.0F));
                 const float radius = style.y > 0.0F || style.z > 0.0F ? metal::min(size.x, size.y) * 0.14F : 0.0F;
-                return style.y > 0.0F || style.z > 0.0F ? sdf_aa_fill(sdf_rounded_box(p, size, radius) * grid.z, metal::max(metal::length(pixel), FLT_MIN)) : 1.0F;
+                return style.y > 0.0F || style.z > 0.0F ? sdf_aa_fill(sdf_rounded_box(p, size, radius) * grid.z, metal::max(metal::fast::length(pixel), FLT_MIN)) : 1.0F;
             };
             return premultiply(visualization_ramp(ramp, counts.z, level), hexagonal ? hex_coverage() : rect_coverage());
         };

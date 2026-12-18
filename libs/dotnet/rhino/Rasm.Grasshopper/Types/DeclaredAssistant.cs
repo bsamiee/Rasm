@@ -17,16 +17,13 @@ namespace Rasm.Grasshopper.Types;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> text)
+internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> text, Seq<string> constructors)
     : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant where T : notnull {
     // --- [IDENTITY]
 
     public override IIcon Icon => definition.Icon.IfNone(() => base.Icon);
 
-    public override IEnumerable<string> Constructors => ConstructorNames(text);
-
-    internal static Seq<string> ConstructorNames(Option<TextForm<T>> form)
-        => form.Map(held => held.Constructors.IsEmpty ? Seq(typeof(T).Name.Split('`', 2)[0].ToLowerInvariant()) : held.Constructors).IfNone([]);
+    public override IEnumerable<string> Constructors => constructors;
 
     // --- [VALUES]
 
@@ -66,28 +63,22 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     public override bool Write(IWriter writer, Name location, T instance)
         => definition.Storage.Write(writer, location, instance).Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(anything: false));
 
-    public override bool Read(IReader reader, Name location, out T instance) {
-        (bool loaded, T value) = definition.Storage.Read(reader, location).Match(
-            Succ: static held => (true, held),
-            Fail: static error => Session.Failed(error).Return((false, default(T)!)));
-        instance = value;
-        return loaded;
-    }
+    public override bool Read(IReader reader, Name location, out T instance)
+        => Answered(definition.Storage.Read(reader, location).Match(
+            Succ: static held => Some(held),
+            Fail: static error => Session.Failed(error).Return(Option<T>.None)), default!, out instance);
 
     // --- [HOST]
 
     public override bool Pick(Pear<T> existing, out Pear<T> pear)
         => Answered(definition.Pick.Bind(pick => Session.Run(pick(Optional(existing))).ToOption().Bind(static picked => picked)), existing, out pear);
 
-    public override LinkResult Link(Pear<T> existing, out IPear relinked, RhinoDoc document) {
-        (LinkResult result, IPear value) = definition.Link.Match(
+    public override LinkResult Link(Pear<T> existing, out IPear relinked, RhinoDoc document)
+        => Answered(definition.Link.Match(
             Some: link => link(existing, document).Match(
                 Succ: found => found.Match<(LinkResult, IPear)>(Some: static held => (LinkResult.Relinked, held), None: () => (LinkResult.Unchanged, existing)),
-                Fail: error => Session.Failed(error).Return((LinkResult.Failed, existing))),
-            None: () => (base.Link(existing, out IPear fallback, document), fallback));
-        relinked = value;
-        return result;
-    }
+                Fail: error => Session.Failed(error).Return<(LinkResult, IPear)>((LinkResult.Failed, existing))),
+            None: () => (base.Link(existing, out IPear fallback, document), fallback)), out relinked);
 
     // --- [GEOMETRY]
 
@@ -190,17 +181,21 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             .Map(static hit => hit.Point);
 
     private bool Centroid(Metric metric, T instance, out double size, out Point3d centroid) {
-        Option<(double Size, Point3d Centroid)> measured = definition.Measures(metric)
-            ? Some(definition.Parts(instance)).Filter(parts => metric != Metric.Volume || definition.Geometry.IsSome || parts.ForAll(static part => part is Brep { IsSolid: true }))
-                .Bind(metric.Measured)
-            : None;
-        (size, centroid) = measured.IfNone((0d, Point3d.Origin));
-        return measured.IsSome;
+        bool measured = Answered(Measured(metric, instance), (0d, Point3d.Origin), out (double Size, Point3d Centroid) held);
+        (size, centroid) = held;
+        return measured;
     }
 
-    private static bool Answered<TValue>(Option<TValue> found, TValue absent, out TValue value) {
-        value = found.IfNone(absent);
-        return found.IsSome;
+    private Option<(double Size, Point3d Centroid)> Measured(Metric metric, T instance)
+        => Some(metric).Filter(definition.Measures).Map(_ => definition.Parts(instance))
+            .Filter(parts => metric != Metric.Volume || definition.Geometry.IsSome || parts.ForAll(static part => part is Brep { IsSolid: true }))
+            .Bind(metric.Measured);
+
+    private static bool Answered<TValue>(Option<TValue> found, TValue absent, out TValue value) => Answered((found.IsSome, found.IfNone(absent)), out value);
+
+    private static TResult Answered<TResult, TValue>((TResult Result, TValue Value) answer, out TValue value) {
+        value = answer.Value;
+        return answer.Result;
     }
 }
 

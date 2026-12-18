@@ -3,6 +3,32 @@ public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public struct ChartSeriesStyle: Equatable, Hashable, Sendable {
+    public enum Symbol: Equatable, Hashable, CaseIterable, Sendable {
+        case circle
+        case square
+        case diamond
+        case triangle
+        case cross
+        case plus
+    }
+
+    public var color: Color?
+    public var lineWidth: CGFloat?
+    public var dash: [CGFloat]?
+    public var symbol: Symbol?
+
+    public init(color: Color? = nil, lineWidth: CGFloat? = nil, dash: [CGFloat]? = nil, symbol: Symbol? = nil) {
+        self.color = color
+        self.lineWidth = lineWidth.flatMap { width in width.isFinite && width > 0 ? width : nil }
+        self.dash = dash.flatMap { pattern in
+            let valid = pattern.filter { segment in segment.isFinite && segment > 0 }
+            return valid.isEmpty ? nil : valid
+        }
+        self.symbol = symbol
+    }
+}
+
 public struct ChartStyle: Equatable, Hashable, Sendable {
     public struct Heatmap: Equatable, Hashable, Sendable {
         public static let standard = Self()

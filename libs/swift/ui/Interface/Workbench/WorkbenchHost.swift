@@ -1289,6 +1289,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics) private var metrics
+    @FocusState private var isHeaderFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1313,7 +1314,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                     Text(panel.title).lineLimit(1)
                     panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-            }.buttonStyle(.plain).draggable(SplitDropPayload.self) { drag() }
+            }.buttonStyle(.plain).focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload.self) { drag() }
 
             panel.isPinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
             panel.isPinned
@@ -1379,12 +1380,16 @@ struct WorkbenchZoneDrop: ViewModifier {
         }.onDropSessionUpdated { session in
             let zone = SplitDropZone.resolve(session, layoutDirection: direction, edgeFraction: edgeFraction)
             let token = session.localSession?.draggedItemIDs(for: UUID.self).first
-            preview =
+            let next: SplitDropZone? =
                 switch session.phase {
                 case .entering, .active: validate(token, zone) ? zone : nil
                 case .exiting, .ended, .dataTransferCompleted: nil
                 @unknown default: nil
                 }
+            switch preview == next {
+            case false: preview = next
+            case true: break
+            }
         }.dropConfiguration { session in
             let zone = SplitDropZone.resolve(session, layoutDirection: direction, edgeFraction: edgeFraction)
             let token = session.localSession?.draggedItemIDs(for: UUID.self).first

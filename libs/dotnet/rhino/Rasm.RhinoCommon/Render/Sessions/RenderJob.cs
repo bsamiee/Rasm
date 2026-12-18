@@ -96,6 +96,8 @@ public sealed record MaterialOverride(Action<Material> Shade, Guid Provider) {
             select value).Bracket();
 }
 
+public sealed record JobSnapshot(RhinoDoc Document, RenderJob Job, Option<RenderSession> Session, Option<RenderSessionState> State);
+
 public sealed unsafe record RenderJob {
 
     // --- [STATE]
@@ -129,6 +131,8 @@ public sealed unsafe record RenderJob {
 
     public Option<NodaTime.Duration> Time { get; init; }
 
+    public Option<CameraView> PreviousCamera { get; init; }
+
     public Option<MaterialOverride> Material { get; init; }
 
     internal Seq<Step<RenderSettings>> Steps => [.. View.Map(static view => view.Chosen).ToSeq(), .. Size.Map(static size => size.Chosen).ToSeq(), .. Settings];
@@ -146,17 +150,46 @@ public sealed unsafe record RenderJob {
             .Bind(found => found.Traverse(static held => held.Current).As())
             .Map(static found => found.Flatten());
 
+    internal static IO<Option<(RenderJob Job, RenderSession Session)>> Observed(RhinoDoc doc, RenderSession session)
+        => from active in IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber)
+               .Bind(invocation => invocation.Open.Map(open => (invocation.Job, open.Session, open.Watch))))
+           from found in active.Traverse(open => open.Watch.Current(open.Session)
+               .Map(id => Conversions.Present(id == session.Id, id).Map(_ => (open.Job, Session: open.Watch.Framed(session))))).As()
+           select found.Flatten();
+
     // --- [RUNS]
 
+    public static IO<Seq<JobSnapshot>> Jobs
+        => IO.lift(static () => toSeq(s_running.Value)).Bind(static rows => rows.Traverse(static row =>
+            from session in row.Value.Current
+            from state in session.Traverse(static held => held.State).As()
+                | @catch(static error => error.Only(RhinoReason.Declined, RhinoReason.Missing), static _ => IO.pure(Option<RenderSessionState>.None))
+            select Optional(RhinoDoc.FromRuntimeSerialNumber(row.Key)).Map(document => new JobSnapshot(document, row.Value.Job, session, state))).As())
+            .Map(static rows => rows.Somes().Strict());
+
+    public static IO<Option<RenderSessionState>> Control(RhinoDoc doc, SessionControl control)
+        => from active in IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber).ToFin(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)))
+           from session in active.Current
+           from state in session.Match(
+               Some: held => held.Control(control),
+               None: () => control switch {
+                   SessionControl.Stop or SessionControl.Close => IO.liftAsync(() => active.Scope.CancelAsync().ToUnit()).Map(static _ => Option<RenderSessionState>.None)
+                       | @catch(static error => error.HasException<ObjectDisposedException>(), static _ => IO.pure(Option<RenderSessionState>.None)),
+                   SessionControl.Pause or SessionControl.Resume => IO.fail<Option<RenderSessionState>>(Fault.Of(RhinoReason.Unavailable, (doc.RuntimeSerialNumber, control))),
+               })
+           select state;
+
     public IO<T> Run<T>(RhinoDoc doc, Func<RenderSession, IO<T>> finished)
-        => Scopes.Acquired(
-                Calls.Of(() => new Invocation(this)).Bind(active => s_running.SwapIO(jobs => jobs.TryAdd(doc.RuntimeSerialNumber, active))
-                    .Bind(jobs => IO.lift(jobs.Find(doc.RuntimeSerialNumber).Filter(held => held.Ticket == active.Ticket)
-                        .ToFin(Fault.Of(RhinoReason.Taken, doc.RuntimeSerialNumber))))),
-                active => s_running.SwapIO(jobs => jobs.Find(doc.RuntimeSerialNumber).Exists(held => held.Ticket == active.Ticket)
-                    ? jobs.Remove(doc.RuntimeSerialNumber) : jobs).Map(unit))
-            .Bind(invocation => RenderSettingsSource.Within(doc, Steps, Prepared(doc, invocation, finished)))
-            .Bracket();
+        => IO.env.Bind(parent => Scopes.Transfer(() => EnvIO.New(token: parent.Token), scope =>
+            Scopes.Acquired(
+                    Calls.Of(() => new Invocation(this, scope.Source)).Bind(active => s_running.SwapIO(jobs => jobs.TryAdd(doc.RuntimeSerialNumber, active))
+                        .Bind(jobs => IO.lift(jobs.Find(doc.RuntimeSerialNumber).Filter(held => held.Ticket == active.Ticket)
+                            .ToFin(Fault.Of(RhinoReason.Taken, doc.RuntimeSerialNumber))))),
+                    active => s_running.SwapIO(jobs => jobs.Find(doc.RuntimeSerialNumber).Exists(held => held.Ticket == active.Ticket)
+                        ? jobs.Remove(doc.RuntimeSerialNumber) : jobs).Map(unit))
+                .Bind(invocation => RenderSettingsSource.Within(doc, Steps, Prepared(doc, invocation, finished)))
+                .Bracket()
+                .Scoped(Some(scope))));
 
     private IO<T> Prepared<T>(RhinoDoc doc, Invocation invocation, Func<RenderSession, IO<T>> finished)
         => IO.lift(Fault.Unless(Overscan is >= 0d and <= 1d && (Overscan is 0d || Start is RenderStart.Full), RhinoReason.OutOfRange, (Start, Overscan)))
@@ -210,7 +243,7 @@ public sealed unsafe record RenderJob {
                 .Ensuring(when(Closes, watch.Read(started).Bind(static held => held.Traverse(static session => session.Close).As().Map(unit))).As()))
             select value).Bracket();
 
-    private sealed record Invocation(RenderJob Job) {
+    private sealed record Invocation(RenderJob Job, CancellationTokenSource Scope) {
         internal Guid Ticket { get; } = Guid.NewGuid();
         internal Option<(Guid Session, RenderObservations Watch)> Open { get; init; }
         internal IO<Option<RenderSession>> Current => Open.Match(Some: static run => run.Watch.Read(run.Session), None: static () => IO.pure(Option<RenderSession>.None));
@@ -250,8 +283,10 @@ public sealed unsafe record RenderJob {
 
         internal IO<Guid> Current(Guid session) => _changes.ValueIO.Map(held => Traced(held.Moved, session));
 
+        internal RenderSession Framed(RenderSession session) => frame(session);
+
         internal IO<Option<RenderSession>> Read(Guid session)
-            => Current(session).Bind(RenderSession.Find).Map(found => found.Map(frame));
+            => Current(session).Bind(RenderSession.Find).Map(found => found.Map(Framed));
 
         internal IO<RenderSession> Follow(Guid session)
             => (from held in _changes.ValueIO
@@ -273,7 +308,7 @@ public sealed unsafe record RenderJob {
                     (state.Canceled || state.Status is RenderStatus.Canceled, held.Ended.Find(current.Id).Exists(static succeeded => !succeeded), state.Status) switch {
                         (true, _, _) => IO.pure(Some(frame(current))),
                         (_, true, _) => IO.fail<Option<RenderSession>>(Fault.Of(RhinoReason.Unfinished, (current.Id, state.Status))),
-                        (_, _, RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused or RenderStatus.Waiting or RenderStatus.Quiescent) =>
+                        (_, _, var status) when status.Live =>
                             Session.Waited(token => _turns.WaitAsync(token).ToUnit()).Map(static _ => Option<RenderSession>.None),
                         _ => IO.pure(Some(frame(current))),
                     }

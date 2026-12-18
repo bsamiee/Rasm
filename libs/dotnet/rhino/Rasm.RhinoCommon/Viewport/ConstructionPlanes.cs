@@ -89,9 +89,11 @@ public sealed class ConstructionPlanes : NamedTable {
     private static NamedEntry Entry(ConstructionPlane plane) => new(Table, plane.Name, None);
 
     private static IO<Option<NamedEntry>> Shown(RhinoDoc doc, Guid viewport)
-        => from plane in Viewports.With(doc, new ViewportTarget.Id(viewport), static row => IO.lift(() => row.Viewport.ConstructionPlane()))
-           from tolerances in Tolerances.Read(doc, Space.Model)
-           select Conversions.Rows(doc.NamedConstructionPlanes).Find(stored => tolerances.Matches(stored.Plane, plane)).Map(Entry);
+        => Viewports.With(doc, new ViewportTarget.Id(viewport), row =>
+            from plane in IO.lift(row.Viewport.ConstructionPlane)
+            from tolerances in Tolerances.Read(doc, Viewports.SpaceIn(row.Viewport))
+            from entry in IO.lift(() => Conversions.Rows(doc.NamedConstructionPlanes).Find(stored => tolerances.Matches(stored.Plane, plane)).Map(Entry))
+            select entry);
 
     // --- [WRITES]
 
@@ -132,23 +134,23 @@ public sealed class ConstructionPlanes : NamedTable {
     public static IO<ConstructionPlane> Read(ViewInfo view)
         => IO.lift(() => {
             ConstructionPlane plane = view.GetConstructionPlane();
-            plane.ShowZAxis = view.ShowConstructionZAxis;
+            (plane.ShowGrid, plane.ShowAxes, plane.ShowZAxis) = (view.ShowConstructionGrid, view.ShowConstructionAxes, view.ShowConstructionZAxis);
             return plane;
         });
 
     public static IO<Unit> Write(ViewInfo view, ConstructionPlane plane)
         => IO.lift(Validated(plane)) >> IO.lift(() => {
             view.SetConstructionPlane(plane);
-            view.ShowConstructionZAxis = plane.ShowZAxis;
+            (view.ShowConstructionGrid, view.ShowConstructionAxes, view.ShowConstructionZAxis) = (plane.ShowGrid, plane.ShowAxes, plane.ShowZAxis);
         });
 
     // --- [VIEWPORTS]
 
-    public static IO<ConstructionPlane> Read(RhinoViewport viewport) => use(() => new ViewInfo(viewport)).Bind(static view => Read(view)).Bracket();
+    public static IO<ConstructionPlane> Read(RhinoViewport viewport) => use(() => new ViewInfo(viewport)).Bind(static view => Read(view)).Bracket().OnMainThread;
 
-    public static IO<Unit> Write(RhinoViewport viewport, ConstructionPlane plane)
+    public static IO<Unit> Write(RhinoViewport viewport, ConstructionPlane plane, bool record = false)
         => (IO.lift(Validated(plane)) >> ShowZAxis(viewport, plane.ShowZAxis)
-            >> IO.lift(() => viewport.PushConstructionPlane(plane))
+            >> (record ? IO.lift(() => viewport.PushConstructionPlane(plane)) : IO.lift(() => viewport.SetConstructionPlane(plane)))
             >> ViewportLook.Grid.Write(viewport, plane.ShowGrid)
             >> ViewportLook.Axes.Write(viewport, plane.ShowAxes)).OnMainThread;
 
@@ -156,13 +158,17 @@ public sealed class ConstructionPlanes : NamedTable {
         => Viewports.Edit(doc, viewports, viewport => Write(viewport, plane), redraw);
 
     internal static unsafe IO<Unit> ShowZAxis(RhinoViewport viewport, bool visible)
-        => IO.lift(() => Native.Value<Unit>(viewport.Id, _ => {
-            rhino_status changed = HostNative.rhino_construction_z_axis_set((void*)Interop.NativeNonConstPointer(viewport), visible);
-            GC.KeepAlive(viewport);
-            return changed;
-        })).OnMainThread;
+        => (Native.Available
+            ? IO.lift(() => Native.Value<Unit>(viewport.Id, _ => HostNative.rhino_construction_z_axis_set((void*)Interop.NativeNonConstPointer(viewport), visible), viewport))
+            : IO.lift(() => {
+                ignore(Interop.NativeNonConstPointer(viewport));
+                using ViewInfo view = new(viewport);
+                view.ShowConstructionZAxis = visible;
+            })).OnMainThread;
 
-    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default) => Viewports.Held(doc, set, Read, Write, apply);
+    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default)
+        => Viewports.Held(doc, set, static row => Read(row.Viewport), static (row, state) => Write(row.Viewport, state),
+            apply.Map<Func<ViewportRef, IO<Unit>>>(edit => row => edit(row.Viewport)));
 
     // --- [EXCHANGE]
 

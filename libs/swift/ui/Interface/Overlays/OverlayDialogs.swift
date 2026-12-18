@@ -1,3 +1,5 @@
+internal import AppKit
+internal import Color
 internal import Foundation
 internal import SwiftUI
 
@@ -115,9 +117,12 @@ private struct DialogCancel: View {
     @Environment(\.overlayContext) private var context
 
     let title: LocalizedStringResource
+    var allowsCancelShortcut = true
     let action: @MainActor () -> Void
 
-    var body: some View { Button(title, role: .cancel, action: action).keyboardShortcut(context?.requiresTwoStageEscape == true || context?.hasCloseVeto == true ? nil : .cancelAction) }
+    var body: some View {
+        Button(title, role: .cancel, action: action).keyboardShortcut(!allowsCancelShortcut || context?.requiresTwoStageEscape == true || context?.hasCloseVeto == true ? nil : .cancelAction)
+    }
 }
 
 struct ConfirmDialogCard: View {
@@ -137,9 +142,16 @@ struct ConfirmDialogCard: View {
 
 struct PromptDialogCard: View {
     @Environment(\.theme) private var theme
+    @Environment(\.overlayContext) private var overlayContext
+    @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.locale) private var locale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     let configuration: OverlayPromptConfiguration
     let handle: OverlayHandle<String>
     @State private var text: String
+    @State private var isFocused = false
+    @State private var isComposing = false
 
     init(configuration: OverlayPromptConfiguration, handle: OverlayHandle<String>) {
         self.configuration = configuration
@@ -148,13 +160,33 @@ struct PromptDialogCard: View {
     }
 
     var body: some View {
+        let font = theme.typography.body.resolve(in: fontContext).ctFont as NSFont
+        let ink = NSColor(cgColor: theme.colors.resolved(for: colorScheme, contrast: contrast)[.primary].cgColor) ?? .labelColor
         DialogCard(title: configuration.title, message: configuration.message, width: theme.panels.promptWidthRange) {
-            TextField(text: $text, prompt: configuration.placeholder.map { Text($0) }) { Text(configuration.title) }.textFieldStyle(.bordered).textInputBorderShape(.roundedRectangle).onSubmit {
-                handle.complete(text)
-            }
+            NativeSingleLineField(
+                text: $text, accessibilityLabel: configuration.title.resolved(in: locale), font: font, textColor: ink, initiallyFocused: true, isFocused: $isFocused, isComposing: $isComposing,
+                commands: NativeFieldCommands(
+                    onSubmit: { _ in
+                        handle.complete(text)
+                        return true
+                    },
+                    onCancel: {
+                        let defersEscape = overlayContext?.requiresTwoStageEscape == true || overlayContext?.hasCloseVeto == true
+                        switch defersEscape {
+                        case true: return false
+                        case false:
+                            handle.dismiss()
+                            return true
+                        }
+                    })
+            ).overlay(alignment: .leading) {
+                (text.isEmpty && !isComposing ? configuration.placeholder.map { Text($0) } : nil).map { prompt in
+                    prompt.font(theme.typography.body).foregroundStyle(theme.colors.secondary).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }.modifier(FieldChromeModifier(chrome: .inset, isFocused: isFocused))
         } actions: {
-            DialogCancel(title: configuration.cancelLabel, action: handle.dismiss)
-            Button(configuration.submitLabel) { handle.complete(text) }.keyboardShortcut(.defaultAction)
+            DialogCancel(title: configuration.cancelLabel, allowsCancelShortcut: !isComposing, action: handle.dismiss)
+            Button(configuration.submitLabel) { handle.complete(text) }.keyboardShortcut(isComposing ? nil : .defaultAction)
         }
     }
 }
@@ -164,6 +196,7 @@ struct ChoiceDialogCard<Item: Identifiable & Sendable, Row: View>: View {
     let configuration: OverlayChoiceConfiguration<Item>
     let handle: OverlayHandle<Item>
     let row: @MainActor (Item) -> Row
+    @FocusState private var focusedItem: Item.ID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
@@ -175,7 +208,7 @@ struct ChoiceDialogCard<Item: Identifiable & Sendable, Row: View>: View {
                             handle.complete(item)
                         } label: {
                             row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).focused($focusedItem, equals: item.id).focusEffectDisabled().focusVisibleRing(isFocused: focusedItem == item.id)
                     }
                 }.padding(.horizontal, theme.spacing.sm)
             }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .vertical).concentricScrollIndicators(edges: .bottom).frame(maxHeight: theme.panels.choiceMaxHeight)

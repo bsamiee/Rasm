@@ -93,8 +93,9 @@ public closed record WidgetHost {
 
     // --- [NEEDS]
 
-    internal WidgetNeeds Needs(Widget widget, bool deletesGrips)
-        => Seq(
+    internal WidgetNeeds Needs(Widget widget, bool deletesGrips) {
+        Seq<WidgetStyle> styles = widget.Styles(WidgetStyleSheet.Empty).Strict();
+        return Seq(
                 (this is DocumentObject, WidgetNeeds.DocumentObject),
                 (this is Unselectable, WidgetNeeds.UnselectableObject),
                 (this is Grips, WidgetNeeds.GripStatus),
@@ -102,8 +103,8 @@ public closed record WidgetHost {
                 (this is Grips && widget.Parts.Exists(static part => part.Input is PartInput.Hold { Drag: var drag }
                     && (drag.Guide.Constraint.IsSome || drag.Motions.Exists(static motion => Handles.Ranged(motion.By).IsSome))), WidgetNeeds.GripConstraint),
                 (widget.Parts.Exists(static part => part.Step.IsSome || part.Scroll.IsSome || !part.Fields.IsEmpty), WidgetNeeds.Wheel),
-                (widget.Parts.Exists(static part => part.Input is not PartInput.Passive), WidgetNeeds.Keys),
-                (widget.Styles.Exists(static style => style.Depth.IsSome || style.OccludedOpacity.Exists(static opacity => opacity > 0d) || style.GhostedOpacity.Exists(static opacity => opacity > 0d)),
+                (widget.Parts.Exists(static part => part.Input is not PartInput.Passive || part.Click.IsSome || part.Secondary.IsSome), WidgetNeeds.Keys),
+                (styles.Exists(static style => style.Depth.IsSome || style.OccludedOpacity.Exists(static opacity => opacity > 0d) || style.GhostedOpacity.Exists(static opacity => opacity > 0d)),
                     WidgetNeeds.DepthOrder),
                 (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Geometry geometry
                     && (geometry.Display != default || geometry.Material.IsSome))), WidgetNeeds.SurfacePreview),
@@ -113,8 +114,9 @@ public closed record WidgetHost {
                     WidgetNeeds.Metal),
                 (widget.Output, WidgetNeeds.Output),
                 (widget.Parts.Exists(static part => part.Input is PartInput.Carry), WidgetNeeds.Cursor),
-                (widget.Styles.Exists(static style => style.Transition.IsSome || style.States.Values.Exists(static state => state.Transition.IsSome)), WidgetNeeds.Transition),
-                (widget.Styles.Exists(static style => style.Tracking.IsSome || style.Uppercase.Exists(static held => held)), WidgetNeeds.KernedText))
+                (styles.Exists(static style => style.Transition.IsSome || style.Leave.IsSome || style.States.Values.Exists(static state => state.Transition.IsSome)), WidgetNeeds.Transition),
+                (styles.Exists(static style => style.Tracking.IsSome || style.Uppercase.Exists(static held => held)), WidgetNeeds.KernedText))
             .Filter(static row => row.Item1)
             .Fold(WidgetNeeds.None, static (needs, row) => needs | row.Item2);
+    }
 }

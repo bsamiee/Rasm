@@ -17,7 +17,9 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 internal static class Paintings {
     private static readonly Key s_pane = new Key.Named(nameof(Primitive.Painting));
-    private static readonly ConditionalWeakTable<Rasm.UI.View, Atom<Option<(SolvedTheme Theme, SKSize Size, DisplayImage.Pixels Image, Mount Mount)>>> s_painted = [];
+    private sealed record Raster(SolvedTheme Theme, float Width, float Scale, SKSize Size, DisplayImage.Pixels Image, Mount Mount);
+
+    private static readonly ConditionalWeakTable<Rasm.UI.View, Atom<Option<Raster>>> s_painted = [];
 
     internal static IO<Widget> Mounted(Widget widget, Option<SolvedTheme> theme, Option<SessionView> session)
         => widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Painting))
@@ -36,9 +38,8 @@ internal static class Paintings {
 
     private static IO<WidgetPart> Painted(WidgetPart part, Primitive.Painting painting, SolvedTheme theme, float scale) {
         float width = (float)painting.Width.Value(ScalarScope.Still);
-        Atom<Option<(SolvedTheme Theme, SKSize Size, DisplayImage.Pixels Image, Mount Mount)>> cached =
-            s_painted.GetValue(painting.View, static _ => Atom(Option<(SolvedTheme Theme, SKSize Size, DisplayImage.Pixels Image, Mount Mount)>.None));
-        return cached.Value.Filter(row => ReferenceEquals(row.Theme, theme) && row.Size.Width == width && row.Mount.Stage.Scale == scale)
+        Atom<Option<Raster>> cached = s_painted.GetValue(painting.View, static _ => Atom(Option<Raster>.None));
+        return cached.Value.Filter(row => ReferenceEquals(row.Theme, theme) && row.Width == width && row.Scale == scale)
             .Match(Some: row => IO.pure(Shown(row.Size, row.Image, row.Mount)), None: () => Drawn().Bracket());
 
         WidgetPart Shown(SKSize size, DisplayImage image, Mount mount)
@@ -63,7 +64,7 @@ internal static class Paintings {
                from texture in use(new Composition(size, (pane.Painting, SKRect.Create(size), pane.Opacity))
                    .Image(new SKImageInfo(0, 0, SKColorType.Bgra8888, SKAlphaType.Premul), scale))
                from image in IO.lift(() => DisplayImage.Pixels.Of(texture))
-               from saved in cached.SwapIO(_ => Some((theme, size, image, mounted.Next)))
+               from saved in cached.SwapIO(_ => Some(new Raster(theme, width, scale, size, image, mounted.Next)))
                select Shown(size, image, mounted.Next);
     }
 

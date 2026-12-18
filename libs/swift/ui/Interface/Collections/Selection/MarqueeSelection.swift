@@ -22,7 +22,17 @@ public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
     public func resolvedSelection(in items: [(id: ID, frame: CGRect)]) -> Set<ID> {
         let bounds = rect
         let hitIDs = Set(items.lazy.filter { item in item.frame.intersects(bounds) }.map(\.id))
-        return switch (modifiers.contains(.command), modifiers.contains(.shift)) {
+        return combine(hits: hitIDs)
+    }
+
+    public func resolvedSelection(in index: SpatialIndex<ID>, filter: (SpatialEntry<ID>) -> Bool = { _ in true }) -> Set<ID> {
+        let bounds = rect
+        let hitIDs = Set(index.entriesIntersecting(bounds).lazy.filter { entry in entry.bounds.intersects(bounds) && filter(entry) }.map(\.id))
+        return combine(hits: hitIDs)
+    }
+
+    private func combine(hits hitIDs: Set<ID>) -> Set<ID> {
+        switch (modifiers.contains(.command), modifiers.contains(.shift)) {
         case (true, _): baselineSelection.symmetricDifference(hitIDs)
         case (false, true): baselineSelection.union(hitIDs)
         case (false, false): hitIDs
@@ -38,15 +48,31 @@ extension View {
         isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil
     ) -> some View {
         modifier(
-            MarqueeSelectionModifier(selection: selection, itemFrames: itemFrames, coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
+            MarqueeSelectionModifier(
+                selection: selection, source: .frames(itemFrames), coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
+    }
+
+    public func marqueeSelection<ID: Hashable & Sendable>(
+        selection: Binding<Set<ID>>, spatialIndex: @escaping @MainActor () -> SpatialIndex<ID>, isSelectable: @escaping @MainActor (SpatialEntry<ID>) -> Bool = { _ in true },
+        coordinateSpace: some CoordinateSpaceProtocol = .local, minimumDistance: CGFloat = 3, isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil
+    ) -> some View {
+        modifier(
+            MarqueeSelectionModifier(
+                selection: selection, source: .index(spatialIndex, isSelectable), coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled,
+                shouldBegin: shouldBegin))
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: CoordinateSpaceProtocol>: ViewModifier {
+    enum Source {
+        case frames(@MainActor () -> [(id: ID, frame: CGRect)])
+        case index(@MainActor () -> SpatialIndex<ID>, @MainActor (SpatialEntry<ID>) -> Bool)
+    }
+
     @Binding var selection: Set<ID>
-    let itemFrames: @MainActor () -> [(id: ID, frame: CGRect)]
+    let source: Source
     let coordinateSpace: Space
     let minimumDistance: CGFloat
     let isEnabled: Bool
@@ -55,6 +81,7 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
     @Environment(\.isEnabled) private var environmentEnabled
     @Environment(\.theme) private var theme
     @State private var marquee: MarqueeState<ID>?
+    @State private var cachedIndex: (signature: Int, index: SpatialIndex<ID>)?
 
     func body(content: Content) -> some View {
         let activeEnabled = isEnabled && environmentEnabled
@@ -66,6 +93,16 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
                 Rectangle().fill(theme.colors[.highlight]).hairlineBorder(theme.colors.accent, in: Rectangle()).frame(width: rect.width, height: rect.height).offset(x: rect.minX, y: rect.minY)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
+        }.onChange(of: activeEnabled) { _, enabled in
+            switch enabled {
+            case false:
+                marquee = nil
+                cachedIndex = nil
+            case true: break
+            }
+        }.onDisappear {
+            marquee = nil
+            cachedIndex = nil
         }
     }
 
@@ -75,14 +112,48 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
             let baseline = marquee?.baselineSelection ?? selection
             let updated = MarqueeState(origin: sample.startLocation, current: sample.location, baselineSelection: baseline, modifiers: sample.modifiers)
             marquee = transition.phase == .active ? updated : nil
-            selection = updated.resolvedSelection(in: itemFrames())
+            selection = resolve(updated)
+            switch transition.phase {
+            case .ended: cachedIndex = nil
+            default: break
+            }
         case (.cancelled, _):
+            cachedIndex = nil
             switch marquee.take() {
             case let state?: selection = state.baselineSelection
             case nil: break
             }
-        case (.ended, nil): marquee = nil
+        case (.ended, nil):
+            marquee = nil
+            cachedIndex = nil
         case (.idle, _), (.pending, _), (.active, nil): break
+        }
+    }
+
+    private func resolve(_ state: MarqueeState<ID>) -> Set<ID> {
+        switch source {
+        case .index(let provide, let filter):
+            return state.resolvedSelection(in: provide(), filter: filter)
+        case .frames(let provide):
+            let items = provide()
+            let signature = items.reduce(into: Hasher()) { hasher, item in
+                hasher.combine(item.id)
+                hasher.combine(item.frame.origin.x.bitPattern)
+                hasher.combine(item.frame.origin.y.bitPattern)
+                hasher.combine(item.frame.size.width.bitPattern)
+                hasher.combine(item.frame.size.height.bitPattern)
+            }.finalize()
+            let index: SpatialIndex<ID> =
+                switch cachedIndex {
+                case let cached? where cached.signature == signature: cached.index
+                default:
+                    {
+                        let built = SpatialIndex(items.lazy.map { (id: $0.id, bounds: $0.frame) })
+                        cachedIndex = (signature, built)
+                        return built
+                    }()
+                }
+            return state.resolvedSelection(in: index)
         }
     }
 }

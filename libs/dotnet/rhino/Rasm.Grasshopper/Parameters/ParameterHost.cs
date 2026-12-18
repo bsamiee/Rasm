@@ -12,6 +12,7 @@ using Grasshopper2.Types;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
+using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Data;
@@ -32,9 +33,12 @@ internal interface IDefaultPin<out T> where T : notnull {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IGripSource, IBakeAware
+internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IGripSource, IParameterModifiers, IBakeAware
     where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly ParameterDefinition<T> s_definition = (ParameterDefinition<T>)TMarker.Definition;
+    private static readonly FrozenSet<string> s_modifierKeys = s_definition.Modifiers
+        .Map(static modifier => modifier.Key.ToString())
+        .ToFrozenSet(StringComparer.InvariantCultureIgnoreCase);
 
     // --- [CONSTRUCTION]
 
@@ -52,6 +56,10 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     private void AttachDefinition() {
         _ = (s_definition.Presets + TypeDefinition.Declared<T>().Map(static type => type.Presets).IfNone([]))
             .Iter(preset => ignore(Presets.Add(preset)));
+        _ = Conversions.Present(!s_modifierKeys.IsEmpty, CustomValues).Iter(values => {
+            values.ValueChanged += ModifierChanged;
+            values.ValueDeleted += ModifierChanged;
+        });
         _ = s_definition.Attach(this);
     }
 
@@ -100,24 +108,45 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
             from document in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: typeof(T)))
             from started in IO.lift(() => Fault.Unless(Editor.BeginRhinoGetter(document), RhinoReason.Declined, typeof(T)))
             from value in pick
-            select value).OnMainThread).ToOption();
+            select value).OnMainThread).Match(
+                Succ: Some,
+                Fail: static error => (error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error)).Return(Option<TResult>.None));
 
     private static ITree? Listed(IO<Option<Tree<T>>> pick) => Picked(pick).Bind(static items => items).ValueUnsafe();
 
     public override void AppendToInputPanel(InputPanel panel) {
         base.AppendToInputPanel(panel);
-        s_definition.Grip.Iter(_ => panel.Add(GripButton()));
+        _ = s_definition.Grip.Iter(_ => ignore(panel.AddBar(drawCategoryLabels: false,
+            new PushButton(icon: null, new Nomen("Move Grip…", "Move a viewport grip of this parameter."), () =>
+                _ = Session.Run(
+                    from model in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: InstanceId))
+                    from edited in GripTool.Edit(model, this)
+                    select edited).Map(unit).IfFail(static error => error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error))) {
+                CloseOnActivate = true,
+                Enabled = CanDrag,
+            })));
         _ = s_definition.Panelled(this, panel, []);
     }
 
     // --- [MODIFIERS]
 
+    bool IParameterModifiers.HasActiveModifiers => s_definition.Modifiers.Exists(On);
+
     protected override void AppendCustomModifiers(InputPanel panel) {
         base.AppendCustomModifiers(panel);
-        if (!s_definition.Modifiers.IsEmpty) {
+        _ = Conversions.Present(!s_definition.Modifiers.IsEmpty, s_definition.Modifiers).Iter(modifiers => {
             using IDisposable category = panel.BeginCategory(nameof(Modifiers));
-            s_definition.Modifiers.Iter(modifier => ignore(panel.AddCheck(modifier.Nomen.Name, On(modifier), on => Toggled(modifier, on), modifier.Nomen.Info)));
-        }
+            _ = panel.AddBar(drawCategoryLabels: false, [.. modifiers.Map<BarItem>(modifier =>
+                new RadioToggle(modifier.Icon, modifier.Nomen, On(modifier), on => _ = On(modifier) == on ? unit : fun(() => {
+                    string key = modifier.Key.ToString();
+                    AddUndoRecord(new VerbNoun("Toggle", modifier.Nomen.Name), new CustomValueAction(this, key, Effects.ExpireSolution | Effects.ExpireLayout));
+                    CustomValues.Set(key, on);
+                    Solutions.Schedule(this);
+                })()) {
+                    Optional = true,
+                    OnColour = modifier.Colour.ToNullable(),
+                })]);
+        });
     }
 
     protected override ModifierIcons AppendModifierIcons(ModifierIcons icons)
@@ -138,14 +167,12 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     private bool On(ParameterModifier<T> modifier) => CustomValues.Get(modifier.Key.ToString(), @default: false);
 
-    private void Toggled(ParameterModifier<T> modifier, bool on) {
-        if (On(modifier) == on) return;
-
-        AddUndoRecord(new VerbNoun("Toggle", modifier.Nomen.Name), new CustomValueAction(this, modifier.Key.ToString()));
-        CustomValues.Set(modifier.Key.ToString(), on);
-        Expire();
-        Solutions.Schedule(Document);
-    }
+    private void ModifierChanged(object? sender, KeyValueEventArgs args)
+        => _ = Conversions.Present(args.Key is { } key && s_modifierKeys.Contains(key), unit).Iter(_ => {
+            ClearModifierIcons();
+            FoundingObject?.Attributes?.InvalidateLayout();
+            OnLayoutChanged();
+        });
 
     // --- [DRAGGING]
 
@@ -153,16 +180,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     private readonly ConditionalWeakTable<Tree<T>, GripBounds> _gripBounds = [];
 
-    public bool CanDrag => s_definition.Grip.IsSome && !this.IsDriven() && !s_definition.Modifiers.Exists(On);
-
-    private Button GripButton() {
-        Button button = new() { Text = "Move Grip…", Enabled = CanDrag };
-        button.Click += (_, _) => ignore(Session.Run(
-            from model in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: InstanceId))
-            from edited in GripTool.Edit(model, this)
-            select edited));
-        return button;
-    }
+    public bool CanDrag => s_definition.Grip.IsSome && !this.IsDriven();
 
     public BoundingBox DragBounds
         => s_definition.Grip
@@ -200,8 +218,9 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     // --- [CONSTRUCTION]
 
     public PinHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), ""))) {
+        _ = s_definition.Code.Iter(code => FallbackName = code);
         LoadNewPersistentData(s_definition.Fallback);
-        _ = s_definition.Attach(this);
+        AttachDefinition();
     }
 
     public PinHost(GrasshopperIO.IReader reader) : base(reader) {
@@ -209,6 +228,12 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
             LoadNewPersistentData(reader.HasItemOrNode(nameof(Value))
                 ? s_storage.Read(reader, nameof(Value)).IfFail(static error => Session.Failed(error).Return(s_definition.Fallback))
                 : s_definition.Fallback));
+        AttachDefinition();
+    }
+
+    private void AttachDefinition() {
+        _ = (s_definition.Presets + TypeDefinition.Declared<T>().Map(static type => type.Presets).IfNone([]))
+            .Iter(preset => ignore(Presets.Add(preset)));
         _ = s_definition.Attach(this);
     }
 
@@ -222,23 +247,24 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
 
     public T Fallback => s_definition.Fallback;
 
-    private T Value => toSeq(PersistentData.NonNullItems).Head.IfNone(Fallback);
-
     protected override IIcon IconInternal
         => s_definition.Iconed(typeof(TMarker), () => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
 
     protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
 
+    public override Control CreateValueControl()
+        => (s_definition.Control || TypeDefinition.Declared<T>().Bind(static type => type.Control)).Map(control => control(this)).IfNone(base.CreateValueControl);
+
     public override void AppendToInputPanel(InputPanel panel) {
         base.AppendToInputPanel(panel);
-        TypeDefinition.Declared<T>().Bind(static type => type.Control).Iter(control => panel.Add(control(this)));
+        _ = (s_definition.Control || TypeDefinition.Declared<T>().Bind(static type => type.Control)).Iter(control => panel.Add(control(this)));
         _ = s_definition.Panelled(this, panel, []);
     }
 
     public override void Store(GrasshopperIO.IWriter writer) {
         _ = Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsReadWrite).Match(
             Some: static _ => unit,
-            None: () => s_storage.Write(writer, nameof(Value), Value).IfFail(static error => Session.Failed(error)));
+            None: () => s_storage.Write(writer, nameof(Value), toSeq(PersistentData.NonNullItems).Head.IfNone(Fallback)).IfFail(static error => Session.Failed(error)));
         base.Store(writer);
     }
 }

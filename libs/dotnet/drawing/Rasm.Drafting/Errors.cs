@@ -43,6 +43,11 @@ public closed record DraftingReason(string Message, Option<Error> Inner = defaul
     public sealed record Extent(UnitsNet.Length Width, UnitsNet.Length Height, DraftingConvention Convention)
         : DraftingReason("Sheet dimensions must be finite and leave a drawing field in both orientations");
 
+    public sealed record ZoneAlphabet(string Symbols) : DraftingReason("Sheet zone rows require letters");
+
+    public sealed record PixelDensity(double Density, UnitsNet.Length Width, UnitsNet.Length Height)
+        : DraftingReason(string.Create(CultureInfo.InvariantCulture, $"Cannot rasterize {Width} by {Height} at {Density} DPI"));
+
     public sealed record InvalidField(NameField Definition, int Index)
         : DraftingReason(string.Create(CultureInfo.InvariantCulture, $"Invalid field {Definition.Key} at index {Index}"));
 

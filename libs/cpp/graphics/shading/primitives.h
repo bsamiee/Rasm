@@ -17,6 +17,7 @@ extern "C" {
 
 #ifdef __METAL_VERSION__
 typedef metal::texture2d<float, metal::access::read> metal_table_texture;
+typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
 #else
 #if !__STDC_HOSTED__ || !__has_include(<simd/packed.h>)
 typedef struct packed_float2 {
@@ -41,6 +42,10 @@ typedef struct packed_float3 {
 typedef struct metal_table_texture {
     uint64_t handle;
 } metal_table_texture;
+
+typedef struct metal_table_texture_3d {
+    uint64_t handle;
+} metal_table_texture_3d;
 #endif
 
 typedef packed_float4 metal_packed_quaternion;
@@ -136,6 +141,7 @@ static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
 static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
 static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
 static_assert(sizeof(metal_table_texture) == 8U && alignof(metal_table_texture) == 8U);
+static_assert(sizeof(metal_table_texture_3d) == 8U && alignof(metal_table_texture_3d) == 8U);
 static_assert(sizeof(metal_packed_float3x2) == 24U && alignof(metal_packed_float3x2) == 4U);
 static_assert(sizeof(metal_packed_float3x3) == 36U && alignof(metal_packed_float3x3) == 4U);
 static_assert(sizeof(metal_packed_float4x4) == 64U && alignof(metal_packed_float4x4) == 4U);
@@ -233,6 +239,12 @@ template <typename Body>
 [[gnu::always_inline]] static inline auto each(const uint first, const uint limit, const uint stride, const Body body) -> uint {
     const auto visit = [&](const auto& self, const uint index) -> uint { return index < limit ? (body(index), self(self, index + stride)) : index; };
     return visit(visit, first);
+}
+
+template <typename State, typename Step>
+[[gnu::always_inline]] static inline auto fold(const uint first, const uint limit, const uint stride, const State initial, const Step step) -> State {
+    const auto visit = [&](const auto& self, const uint index, const State state) -> State { return index < limit ? self(self, index + stride, step(index, state)) : state; };
+    return visit(visit, first, initial);
 }
 
 template <typename Predicate>

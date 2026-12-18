@@ -116,18 +116,19 @@ TEST_CASE("Row sorting orders each span by seam phase then key, holds gaps, and 
         std::ranges::for_each(std::views::indices(rows), [&](std::size_t row) {
             CAPTURE(row);
             const auto offset = row * width;
-            auto order = std::views::iota(offset, offset + width) | std::ranges::to<std::vector>();
-            if (channel == 0) {
-                const auto member = [&](std::size_t pixel) { return keys[pixel][1] != 0; };
-                auto spans = order | std::views::chunk_by([&](std::size_t left, std::size_t right) { return member(left) && member(right); });
-                std::ranges::for_each(spans, [&](auto span) {
-                    std::ranges::stable_sort(span, {}, [&](std::size_t pixel) { return std::pair{keys[pixel][2], keys[pixel][0]}; });
+            const auto whole_row = channel != 0;
+            const auto lane = static_cast<std::size_t>(whole_row ? (channel < 0 ? -channel : channel) - 1 : 0);
+            const auto group = [&](std::size_t left, std::size_t right) { return whole_row || (keys[left][1] != 0 && keys[right][1] != 0); };
+            const auto ordered = [&](auto segment) {
+                auto order = segment | std::ranges::to<std::vector>();
+                std::ranges::stable_sort(order, {}, [&](std::size_t pixel) {
+                    const auto& key = keys[pixel];
+                    return whole_row ? std::pair{0.0F, channel < 0 ? -key[lane] : key[lane]} : std::pair{key[2], key[0]};
                 });
-            } else {
-                const auto lane = static_cast<std::size_t>(channel < 0 ? -channel - 1 : channel - 1);
-                std::ranges::stable_sort(order, {}, [&](std::size_t pixel) { return channel < 0 ? -keys[pixel][lane] : keys[pixel][lane]; });
-            }
-            const auto expected = order | std::views::transform([&](std::size_t pixel) { return input[pixel]; });
+                return order;
+            };
+            const auto expected = std::views::iota(offset, offset + width) | std::views::chunk_by(group) | std::views::transform(ordered) | std::views::join
+                                  | std::views::transform([&](std::size_t pixel) { return input[pixel]; }) | std::ranges::to<std::vector>();
             CHECK_THAT(std::span{actual}.subspan(offset, width), Catch::Matchers::RangeEquals(expected));
         });
     }

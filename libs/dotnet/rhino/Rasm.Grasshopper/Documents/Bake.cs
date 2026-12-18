@@ -1,3 +1,4 @@
+using System.Globalization;
 using Grasshopper2.Bake;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
@@ -17,16 +18,12 @@ using Rhino.FileIO;
 
 namespace Rasm.Grasshopper.Documents;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly union BakeTarget(RhinoDoc, File3dm) {
     private const string LocationKey = BakeKey.BakeObjectHash + nameof(Point.Location);
     private static readonly Seq<string> s_keys = [
         LocationKey,
         BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
     ];
-
-    // --- [ATTRIBUTES]
 
     internal IO<ObjectAttributes> Attributes(Bake bake, EnvIO staging)
         => from layer in Conversions.Present(bake.Pattern.Layer).Traverse(path => LayerNamed(path, staging)).As()
@@ -62,7 +59,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                                     .ToFin(Fault.Of(RhinoReason.Declined, (path, name)))),
                                     index => IO.lift(() => Fault.Unless(file.AllLayers.Delete(index), RhinoReason.Declined, index))).Scoped(Some(staging))
                                 from layer in IO.lift(() => Conversions.Required(file.AllLayers.FindIndex(created), subject: (path, name)))
-                                select (layer.Id, layer.Index)))).As().Map(static layer => layer.Index))),
+                                select (layer.Id, layer.Index)))).Map(static layer => layer.Index))),
         };
 
     internal IO<Unit> LayerAt(int index, EnvIO staging) {
@@ -71,11 +68,11 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         IO<Unit> Fill(int count, Func<IO<int>> add)
             => index < count ? IO.fail<Unit>(Fault.Of(RhinoReason.Declined, index)) :
                 from last in toSeq(Enumerable.Range(count, checked(index - count + 1)))
-                    .FoldM(count - 1, (added, _) => added >= index ? IO.pure(added) : add()).As()
+                    .FoldM(count - 1, (added, _) => added >= index ? IO.pure(added) : add())
                 from found in IO.lift(() => Fault.Unless(last == index, RhinoReason.Declined, index))
                 select unit;
 
-        return this switch {
+        return IO.lift(() => this switch {
             RhinoDoc document when document.Layers.FindIndex(index) is { IsDeleted: false } => unitIO,
             File3dm file when file.AllLayers.FindIndex(index) is { IsDeleted: false } => unitIO,
             RhinoDoc document => Fill(document.Layers.Count, () => IO.lift(() => Checked(document.Layers.Add()))),
@@ -85,7 +82,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                     : file.AllLayers.AddLayer($"{nameof(Layer)} {file.AllLayers.Count}",
                         toSeq(file.AllLayers).Find(static layer => !layer.IsDeleted).Map(static layer => layer.Color).IfNone(System.Drawing.Color.Black)))),
                     added => IO.lift(() => Fault.Unless(file.AllLayers.Delete(added), RhinoReason.Declined, added))).Scoped(Some(staging))),
-        };
+        }).Flatten();
     }
 
     internal IO<Unit> Group(ObjectAttributes attributes, EnvIO staging) {
@@ -97,8 +94,6 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 index => IO.lift(() => Fault.Unless(file.AllGroups.Delete(index), RhinoReason.Declined, index))).Scoped(Some(staging)),
         }).Bind(index => IO.lift(() => attributes.AddToGroup(index)));
     }
-
-    // --- [OBJECTS]
 
     private static BakeDataState StateOf(BakeDataState state, ObjectAttributes attributes, GeometryBase shape)
         => state is BakeDataState.Valid && attributes.UserDictionary.TryGetPoint3d(LocationKey, out Point3d original)
@@ -113,6 +108,9 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
         return (key, obj.Id, StateOf(state, obj.Attributes, obj.Geometry));
     }
+
+    public IO<Seq<(BakeKey Key, Guid Id, BakeDataState State)>> Baked(params Seq<Guid> sources)
+        => IO.lift(() => Baked(toHashSet(sources.Filter(static id => id != Guid.Empty)))).OnMainThread;
 
     internal Seq<(BakeKey Key, Guid Id, BakeDataState State)> Baked(HashSet<Guid> sources)
         => sources.IsEmpty ? [] : (this switch {
@@ -130,27 +128,40 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         }).Filter(static row => row.State is BakeDataState.Valid or BakeDataState.Expired).Strict();
 
     internal IO<Guid> Write(BakeKey key, GeometryBase shape, ObjectAttributes styled, Option<Guid> prior, EnvIO staging)
-        => IO.lift(() => {
-            ArchivableDictionary data = styled.UserDictionary;
-            return Fault.Unless(shape is Point point ? data.Set(LocationKey, point.Location) : !data.ContainsKey(LocationKey) || data.Remove(LocationKey),
-                RhinoReason.Declined, key);
-        }) >> (this switch {
-            RhinoDoc document =>
-                from written in prior.Match(
-                    Some: held => ObjectEdits.Replace(document, held, shape, ObjectModes.Ignored)
-                        .Bind(replaced => IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(replaced, styled, quiet: true), RhinoReason.Declined, key).Map(_ => replaced))),
-                    None: () => ObjectEdits.Add(document, [new GeometryPair(shape, Some(styled))]).Bind(added => IO.lift(added.Head.ToFin(Fault.Of(RhinoReason.Declined, key)))))
-                from found in IO.lift(() => Conversions.Required(document.Objects.FindId(written), subject: key))
-                from keyed in IO.lift(() => key.AssignToObject(found))
-                select written,
-            File3dm file =>
-                from written in Scopes.Acquired(
-                    IO.lift(() => Conversions.Present(file.Objects.Add(shape, styled)).ToFin(Fault.Of(RhinoReason.Declined, key))),
-                    id => IO.lift(() => Fault.Unless(file.Objects.Delete(id), RhinoReason.Declined, id))).Scoped(Some(staging))
-                from found in IO.lift(() => Conversions.Required(file.Objects.FindId(written), subject: key))
-                from keyed in IO.lift(() => key.AssignToObject(found))
-                select written,
-        });
+        => (from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(styled.Duplicate(), subject: key)))
+            from located in IO.lift(() => {
+                ArchivableDictionary data = attributes.UserDictionary;
+                return Fault.Unless(shape is Point point ? data.Set(LocationKey, point.Location) : !data.ContainsKey(LocationKey) || data.Remove(LocationKey),
+                    RhinoReason.Declined, key);
+            })
+            from written in this switch {
+                RhinoDoc document =>
+                    from id in prior.Match(
+                        Some: held => ObjectEdits.Replace(document, held, shape, ObjectModes.Ignored)
+                            .Bind(replaced => IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(replaced, attributes, quiet: true), RhinoReason.Declined, key).Map(_ => replaced))),
+                        None: () => ObjectEdits.Add(document, [new GeometryPair(shape, Some(attributes))]).Bind(added => IO.lift(added.Head.ToFin(Fault.Of(RhinoReason.Declined, key)))))
+                    from found in IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: key))
+                    from keyed in IO.lift(() => {
+                        using ObjectAttributes? copy = found.Attributes.Duplicate();
+                        return Conversions.Required(copy, subject: key).Bind(updated => {
+                            key.AssignToDictionary(updated.UserDictionary);
+                            return Fault.Unless(
+                                updated.UserDictionary.Set(BakeKey.BakeObjectGuid, found.Id)
+                                && updated.UserDictionary.Set(BakeKey.BakeObjectHash, found.Geometry.DataCRC(0u).ToString(CultureInfo.InvariantCulture))
+                                && document.Objects.ModifyAttributes(found, updated, quiet: true),
+                                RhinoReason.Declined, key);
+                        });
+                    })
+                    select id,
+                File3dm file =>
+                    from id in Scopes.Acquired(
+                        IO.lift(() => Conversions.Present(file.Objects.Add(shape, attributes)).ToFin(Fault.Of(RhinoReason.Declined, key))),
+                        added => IO.lift(() => Fault.Unless(file.Objects.Delete(added), RhinoReason.Declined, added))).Scoped(Some(staging))
+                    from found in IO.lift(() => Conversions.Required(file.Objects.FindId(id), subject: key))
+                    from keyed in IO.lift(() => key.AssignToObject(found))
+                    select id,
+            }
+            select written).Bracket();
 
     internal IO<Unit> Deleted(Seq<Guid> ids)
         => this switch {
@@ -193,8 +204,6 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     public static Bake Named(string process, ITree values) => new(process, GeometryStashObject.NameToGuid(process), values);
 
-    // --- [RECONCILIATION]
-
     public IO<Seq<Guid>> Into(BakeTarget target) => Into(target, Process, this);
 
     public static string[] Shapes(Func<Bake, Option<Bake>> rule, BakeContext context, BakeUpdateMode mode, params Seq<(Guid Source, ITree Values)> outputs)
@@ -216,14 +225,13 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
         IO<Seq<Guid>> work = IO.env.Bind(environment => (
             from valid in IO.lift(() => bakes.Traverse(static bake => (Conversions.Known(bake.Mode), Conversions.Known(bake.Edited))
                 .Apply(static (_, _) => unit).As()).As())
-            let sources = bakes.Choose(static bake => bake.Traced).Strict()
-            from distinct in IO.lift(() => Fault.Unless(sources.Count == sources.Distinct().Count, RhinoReason.Repeated, sources))
+            from sources in IO.lift(() => Conversions.Unique(bakes.Choose(static bake => bake.Traced).Strict(), identity))
             let existing = target.Baked(toHashSet(sources)).ToLookup(static row => row.Key.ProcessGuid)
             let assistants = memoUnsafe(static (Type type) => Optional(TypeAssistantServer.FindByType(type)).Filter(static assistant => assistant.ZupportsBake))
             from staging in IO.env
             from batches in bakes.MapM(bake => bake.Reconciled(target, bake.Traced.ToSeq().Bind(id => toSeq(existing[id])), assistants, staging))
                 .Scoped(Some(environment))
-            from severed in batches.Bind(static batch => batch.Detach).FoldM(unit, (_, id) => target.Severed(id, staging)).As()
+            from severed in batches.Bind(static batch => batch.Detach).IterM(id => target.Severed(id, staging))
                 .Scoped(Some(environment))
             from active in IO.lift(() => environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : Fin.Succ(unit))
             let stale = batches.Bind(static batch => batch.Prune).Strict()
@@ -240,7 +248,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
     private IO<(Seq<Guid> Written, Seq<Guid> Detach, Seq<Guid> Prune)> Reconciled(
         BakeTarget target, Seq<(BakeKey Key, Guid Id, BakeDataState State)> earlier, Func<Type, Option<ITypeAssistant>> assistants, EnvIO staging)
         => (from baseline in target.Attributes(this, staging)
-            from layered in when(baseline.LayerIndex >= 0, IO.lift(() => target.LayerAt(baseline.LayerIndex, staging)).Flatten()).As()
+            from layered in when(baseline.LayerIndex >= 0, target.LayerAt(baseline.LayerIndex, staging)).As()
             let slots = toHashMap(
                 from groupRows in earlier.GroupBy(static row => (row.Key.TwigIndex, row.Key.ItemIndex, row.Key.PartIndex))
                 let rows = toSeq(groupRows)

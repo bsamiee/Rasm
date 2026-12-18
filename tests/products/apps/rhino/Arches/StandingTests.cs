@@ -53,6 +53,7 @@ public sealed class StandingTests {
     public void NinetyNineDryVoussoirsLoseEquilibriumAtThePublishedLeastThickness() {
         Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } };
         ArchState state = new(arch, [], 1d);
+        _ = Standing.Places(state);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchGuides.Ring.Domain(state)).Scale;
         Landmark least = Assert.Single(scale.Landmarks, static mark => mark.Name is "Thinnest that stands");
         Assert.Equal(0.0568, least.At / arch.Length, 0.0001);
@@ -143,8 +144,13 @@ public sealed class StandingTests {
         Arch arch = Springings.Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
         using Brep wall = Brep.CreateFromBox(new BoundingBox(-10d, 0d, -2d, 10d, 10d, 0d));
         Assert.NotNull(wall);
-        Arch loaded = arch with { Wall = Some(WallOpening.Around(wall, arch)) };
-        Arch taller = arch with { Wall = Some(new ArchWall(13d, 2d)) };
+        ArchWall fit = WallFit.Around(wall, arch, ModelGrid.Model).ToFin().ThrowIfFail();
+        Arch loaded = arch with { Wall = Some(fit) };
+        Arch taller = arch with { Wall = Some(fit with {
+            Top = fit.Top + 3d,
+            CrestElevation = fit.CrestElevation.Map(static crest => crest + 3d),
+            Stations = fit.Stations.Map(static station => station with { CrestElevation = station.CrestElevation + 3d }).Strict(),
+        }) };
         double lower = Standing.Of(loaded).ToFin().ThrowIfFail().Weight * 100d;
         double upper = Standing.Of(taller).ToFin().ThrowIfFail().Weight * 100d;
         double missingSectors = 49d * (double.Pi - 40d * double.SinPi(1d / 40d));

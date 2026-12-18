@@ -1,13 +1,12 @@
 #include "rhino/events/watchers.hpp"
 
-#include <boost/scope/scope_exit.hpp>
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
 #include <atomic>
 #include <bit>
-#include <concepts>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -41,8 +40,9 @@ constexpr auto callback_kinds = bit_for(rhino_event_kind_before_post_read_view_u
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto origin_of(std::uint32_t document) -> rhino_headless_flags {
-    const bool headless = document != CRhinoDoc::NullRuntimeSerialNumber && values::document_of(document).transform(&CRhinoDoc::IsHeadless).value_or(true);
+auto origin_of(const Event& event) -> rhino_headless_flags {
+    const bool headless = event.headless_document ? *event.headless_document
+                                                  : event.document != CRhinoDoc::NullRuntimeSerialNumber && values::document_of(event.document).transform(&CRhinoDoc::IsHeadless).value_or(true);
     return static_cast<rhino_headless_flags>(
         (RhinoApp().IsHeadless() ? rhino_headless_flags_application : rhino_headless_flags_none) | (headless ? rhino_headless_flags_documents : rhino_headless_flags_none));
 }
@@ -76,11 +76,20 @@ public:
 
     auto inline_delivery() const noexcept -> bool { return inline_; }
 
-    auto notify(const rhino_event& event) const noexcept -> void { registration_->notify(event); }
+    auto notify(const rhino_event& event) const noexcept -> void {
+        const auto current = registration();
+        std::ranges::for_each(current, [&event](const auto& held) { held.notify(event); });
+    }
 
-    auto answer(const rhino_event& event) const noexcept -> bool { return registration_->ask(event).has_value() && active(); }
+    auto answer(const rhino_event& event) const noexcept -> bool {
+        return registration().transform([&event](const auto& held) { return held.ask(event).has_value(); }).value_or(false) && active();
+    }
 
 private:
+    auto registration() const noexcept -> std::optional<const values::Registration<rhino_watch_callbacks>&> {
+        return active() ? std::optional<const values::Registration<rhino_watch_callbacks>&>{*registration_} : std::nullopt;
+    }
+
     std::uint64_t kinds_;
     std::shared_ptr<const std::atomic<bool>> open_;
     std::optional<values::Registration<rhino_watch_callbacks>> registration_;
@@ -119,9 +128,6 @@ auto Watcher::publish(std::shared_ptr<const Listeners> listeners) noexcept -> vo
 }
 
 auto Watcher::prune() noexcept -> void {
-    if (wanted_.load(std::memory_order_acquire) == 0U) {
-        return;
-    }
     std::shared_ptr<const Listeners> inactive;
     const auto wanted = gate_.run([&] noexcept {
         const auto kinds = listeners_ ? listeners_->kinds() : 0U;
@@ -129,7 +135,8 @@ auto Watcher::prune() noexcept -> void {
         wanted_.store(kinds, std::memory_order_release);
         return kinds;
     });
-    values::contain([&] { enable(wanted != 0U); });
+    const auto enabled = attached_ ? std::optional{wanted != 0U || needed()} : std::nullopt;
+    std::ranges::for_each(enabled, [this](bool value) noexcept { values::contain([&] { enable(value); }); });
 }
 
 auto Watcher::recipients(const Listeners& listeners [[clang::lifetimebound]], rhino_event_kind kind, rhino_headless_flags origin, Delivery delivery) {
@@ -153,44 +160,61 @@ struct Watcher::Notice {
 class Watcher::Queue {
 public:
     static auto in_host_callback() noexcept -> bool {
-        return queue.gate_.run([] noexcept { return queue.inline_; });
+        auto& queue = instance();
+        return queue.gate_.run([&queue] noexcept { return queue.inline_depth_ != 0U; });
     }
 
-    template <std::invocable Work>
-    static auto synchronous(Work work) {
-        const values::Protected_region region;
-        const auto prior = queue.gate_.run([] noexcept { return std::exchange(queue.inline_, true); });
-        const auto restore = boost::scope::make_scope_exit([prior] noexcept {
-            queue.gate_.run([prior] noexcept {
-                queue.inline_ = prior;
-                queue.schedule();
-            });
+    static auto enter() noexcept -> void {
+        auto& queue = instance();
+        queue.gate_.run([&queue] noexcept { ++queue.inline_depth_; });
+    }
+
+    static auto leave() noexcept -> void {
+        auto& queue = instance();
+        queue.gate_.run([&queue] noexcept {
+            --queue.inline_depth_;
+            queue.schedule();
         });
-        return std::invoke(work);
     }
 
     static auto post(Notice notice) -> void {
+        auto& queue = instance();
         queue.gate_.run([&] {
             queue.pending_.push_back(std::move(notice));
             queue.schedule();
         });
     }
 
-private:
-    auto schedule() noexcept -> void {
-        constexpr auto enqueue = [](Queue& target) static noexcept {
-            dispatch_async_f(dispatch_get_main_queue(), &target, [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); });
+    static auto send(Notice notice, rhino_headless_flags origin, bool post_first) -> void {
+        const Callback callback;
+        const auto enqueue = [&] {
+            auto& queue = instance();
+            return queue.gate_.run([&] { return std::cref(queue.pending_.emplace_back(std::move(notice))); });
         };
-        constexpr auto quiet = [](Queue&) static noexcept {};
-        (!pending_.empty() && !inline_ && !std::exchange(scheduled_, true) ? enqueue : quiet)(*this);
+        const auto& held = (post_first ? values::contain(std::cref(notice), enqueue) : std::cref(notice)).get();
+        Notice::send(*held.listeners, held.event.encode(held.kind), origin, Delivery::inline_only);
+    }
+
+private:
+    static auto instance() noexcept -> Queue& {
+        [[clang::no_destroy]] static Queue queue{};
+        return queue;
+    }
+
+    auto schedule() noexcept -> void {
+        const auto ready = !pending_.empty() && inline_depth_ == 0U && !scheduled_ ? std::optional{std::ref(*this)} : std::nullopt;
+        std::ranges::for_each(ready, [](Queue& target) static noexcept {
+            target.scheduled_ = true;
+            dispatch_async_f(dispatch_get_main_queue(), &target, [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); });
+        });
     }
 
     auto drain() noexcept -> void {
         const values::Protected_region region;
-        const auto batch = gate_.run([this] noexcept { return inline_ ? std::vector<Notice>{} : std::exchange(pending_, {}); });
+        const auto batch = gate_.run([this] noexcept { return inline_depth_ == 0U ? std::exchange(pending_, {}) : std::deque<Notice>{}; });
         std::ranges::for_each(batch, [](const Notice& notice) static {
             values::contain([&notice] {
-                const auto origin = notice.origin ? *notice.origin : origin_of(notice.event.document);
+                const auto origin = notice.origin ? *notice.origin : origin_of(notice.event);
                 Notice::send(*notice.listeners, notice.event.encode(notice.kind), origin, notice.delivery);
             });
         });
@@ -200,15 +224,15 @@ private:
         });
     }
 
-    std::vector<Notice> pending_{};
-    values::Unfair_lock gate_;
+    std::deque<Notice> pending_{};
+    values::Unfair_lock gate_{};
+    std::uint32_t inline_depth_{};
     bool scheduled_{};
-    bool inline_{};
-
-    [[clang::no_destroy]] static constinit Queue queue;
 };
 
-constinit Watcher::Queue Watcher::Queue::queue{};
+Watcher::Callback::Callback() noexcept { Queue::enter(); }
+
+Watcher::Callback::~Callback() noexcept { Queue::leave(); }
 
 auto Watcher::ensure_attached() -> std::expected<void, values::Rhino_error> {
     return attached_ ? std::expected<void, values::Rhino_error>{}
@@ -216,14 +240,16 @@ auto Watcher::ensure_attached() -> std::expected<void, values::Rhino_error> {
 }
 
 auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhino_event_kind kind, Event event) -> void {
-    const auto origin = values::on_main_thread() ? std::optional{origin_of(event.document)} : std::nullopt;
-    const bool synchronous = origin && (callback_kinds & bit_for(kind)) != 0U;
-    const auto delivery = synchronous ? Delivery::posted_only : Delivery::all;
-    const auto post = [&] { values::contain([&] { Queue::post({.listeners = listeners, .event = synchronous ? event : std::move(event), .kind = kind, .origin = origin, .delivery = delivery}); }); };
-    const auto send = [&] { Queue::synchronous([&] { Notice::send(*listeners, event.encode(kind), *origin, Delivery::inline_only); }); };
-    constexpr auto skip = [] static noexcept {};
-    !origin || !recipients(*listeners, kind, *origin, delivery).empty() ? post() : skip();
-    synchronous ? send() : skip();
+    const auto origin = values::on_main_thread() ? std::optional{origin_of(event)} : std::nullopt;
+    const bool bracket = (callback_kinds & bit_for(kind)) != 0U;
+    const auto inline_origin =
+        origin.and_then([&](rhino_headless_flags source) { return bracket && !recipients(*listeners, kind, source, Delivery::inline_only).empty() ? std::optional{source} : std::nullopt; });
+    const auto delivery = origin && bracket ? Delivery::posted_only : Delivery::all;
+    const bool post = !origin || !recipients(*listeners, kind, *origin, delivery).empty();
+    Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .origin = origin, .delivery = delivery};
+    const auto posted = post && !inline_origin ? std::optional{std::ref(notice)} : std::nullopt;
+    std::ranges::for_each(posted, [](Notice& held) static { Queue::post(std::move(held)); });
+    std::ranges::for_each(inline_origin, [&](rhino_headless_flags source) { Queue::send(std::move(notice), source, post); });
 }
 
 auto Watcher::vote(std::span<const std::int32_t> layers, const Event& event) -> std::optional<std::vector<std::int32_t>> {
@@ -231,25 +257,27 @@ auto Watcher::vote(std::span<const std::int32_t> layers, const Event& event) -> 
     const auto held = values::on_main_thread() ? receiving(rhino_event_kind_delete_layer_check) : nullptr;
     const auto watcher = held ? weak_from_this().lock() : nullptr;
     return values::borrowed(watcher ? held.get() : nullptr).and_then([&](const Listeners& listeners) {
-        const auto origin = origin_of(event.document);
-        return Queue::synchronous([&] {
+        const auto origin = origin_of(event);
+        auto voters = recipients(listeners, rhino_event_kind_delete_layer_check, origin, Delivery::inline_only);
+        const auto collect = [&] {
+            const Callback callback;
             std::optional<std::vector<std::int32_t>> kept;
             std::vector<std::int32_t> ballot(layers.size());
             const auto offered = event.encode(rhino_event_kind_delete_layer_check, ballot);
-            std::ranges::for_each(recipients(listeners, rhino_event_kind_delete_layer_check, origin, Delivery::inline_only), [&](const auto& row) {
+            std::ranges::for_each(voters, [&](const auto& row) {
                 std::ranges::copy(layers, ballot.begin());
-                const auto apply = [&] {
+                const auto accepted = row->answer(offered) ? std::optional{std::span{ballot}} : std::nullopt;
+                std::ranges::for_each(accepted, [&](std::span<const std::int32_t> changes) {
                     auto& retained = kept ? *kept : kept.emplace(std::from_range, layers);
-                    std::ranges::transform(std::views::zip(layers, ballot, retained), retained.begin(), [](const auto& positions) static {
+                    std::ranges::transform(std::views::zip(layers, changes, retained), retained.begin(), [](const auto& positions) static {
                         const auto [original, vote, prior] = positions;
                         return vote == original ? prior : -1;
                     });
-                };
-                constexpr auto skip = [] static noexcept {};
-                row->answer(offered) ? apply() : skip();
+                });
             });
             return kept;
-        });
+        };
+        return voters.empty() ? std::nullopt : collect();
     });
 }
 
@@ -291,30 +319,36 @@ Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool)
     sources_.push_back(rendering_watcher());
 }
 
-Watchers::~Watchers() {
-    close();
-    std::ranges::for_each(subscriptions_.entries() | std::views::values, [](const auto& subscription) static { subscription->release(); });
-    std::ranges::for_each(sources_, [](auto& source) static {
+auto Watchers::Binding::release() noexcept -> void {
+    const values::Protected_region region;
+    subscription->release();
+    std::ranges::for_each(sources, [](auto& source) static {
         source->prune();
         values::Protected_region::end(std::move(source));
     });
 }
 
+Watchers::~Watchers() {
+    close();
+    std::ranges::for_each(subscriptions_.entries() | std::views::values, &Binding::release);
+    std::ranges::for_each(sources_, [](auto& source) static { values::Protected_region::end(std::move(source)); });
+}
+
 auto Watchers::close() noexcept -> void { open_->store(false, std::memory_order_release); }
 
 auto Watchers::targets(const rhino_watch& watch, const ON_UUID& subject) -> std::expected<std::vector<std::shared_ptr<Watcher>>, values::Rhino_error> {
-    auto held = sources_ | std::views::filter([&](const auto& source) { return source->subject_ == subject && (source->covers_ & watch.kinds) != 0U; }) | std::ranges::to<std::vector>();
     const auto use_existing = [&] {
+        auto held = sources_ | std::views::filter([&](const auto& source) { return (source->covers_ & watch.kinds) != 0U; }) | std::ranges::to<std::vector>();
         const auto covered = std::ranges::fold_left(held | std::views::transform([](const auto& source) static { return source->covers_; }), std::uint64_t{}, std::bit_or{});
         return values::require((watch.kinds & ~covered) == 0U, values::Rhino_error::declined)
             .and_then([&] { return values::each(held, [](const auto& source) static { return source->ensure_attached(); }); })
             .transform([&held] { return std::move(held); });
     };
-    const auto create_window = [&] {
-        auto source = render_window_watcher(subject);
-        return source->ensure_attached().transform([&] { return std::vector{std::move(source)}; });
+    const auto use_window = [&] {
+        return render_window_watcher(subject).and_then(
+            [](std::shared_ptr<Watcher>&& source) static { return source->ensure_attached().transform([&source] { return std::vector{std::move(source)}; }); });
     };
-    return ON_UuidIsNil(subject) || !held.empty() ? use_existing() : create_window();
+    return ON_UuidIsNil(subject) ? use_existing() : use_window();
 }
 
 auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
@@ -330,17 +364,10 @@ auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) 
         .and_then([&](const std::vector<std::shared_ptr<Watcher>>& held) {
             auto subscription = std::make_shared<Subscription>(watch, callbacks, open_);
             const auto prepared = held | std::views::transform([&](const auto& source) { return source->including(subscription); }) | std::ranges::to<std::vector>();
-            const auto created = !ON_UuidIsNil(subject) && !std::ranges::contains(sources_, held.front()) ? held.front() : nullptr;
-            sources_.reserve(sources_.size() + (created ? 1U : 0U));
-            return subscriptions_
-                .add([&](rhino_handle) {
-                    subscription->adopt();
-                    return std::move(subscription);
-                })
+            return values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing)
+                .and_then([&] { return subscriptions_.emplace(Binding{.subscription = subscription, .sources = held}); })
                 .transform([&](rhino_handle handle) {
-                    const auto record = [&] { sources_.push_back(created); };
-                    constexpr auto skip = [] static noexcept {};
-                    created ? record() : skip();
+                    subscription->adopt();
                     std::ranges::for_each(std::views::zip(held, prepared), [](const auto& target) static {
                         const auto& [source, listeners] = target;
                         source->publish(listeners);
@@ -352,20 +379,15 @@ auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) 
 }
 
 auto Watchers::continue_main_loop() -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::require_main_thread().and_then([this] { return loops_.add([](rhino_handle) static { return Continuous_loop::acquire(); }); });
+    return values::all(values::require_main_thread(), values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing)).and_then([this] {
+        return loops_.add([](rhino_handle) static { return Continuous_loop::acquire(); });
+    });
 }
 
 auto Watchers::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
     const bool looping = handle.pool == loops_.serial();
     return values::all(values::require(looping || handle.pool == subscriptions_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] {
-        return looping ? loops_.remove(handle) : subscriptions_.take(handle).transform([this](const std::shared_ptr<Subscription>& subscription) noexcept {
-            const values::Protected_region region;
-            subscription->release();
-            std::ranges::for_each(sources_, [](const auto& source) static { source->prune(); });
-            const auto idle = std::ranges::partition(sources_, [](const auto& source) static { return ON_UuidIsNil(source->subject_) || source->wanted_.load(std::memory_order_acquire) != 0U; });
-            std::ranges::for_each(idle, [](const auto& source) static { values::Protected_region::end(source); });
-            sources_.erase(idle.begin(), idle.end());
-        });
+        return looping ? loops_.remove(handle) : subscriptions_.take(handle).transform([](Binding&& bound) static noexcept { bound.release(); });
     });
 }
 

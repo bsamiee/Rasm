@@ -143,7 +143,7 @@ private struct FileDropBorderModifier: ViewModifier {
 
     @Environment(\.theme) private var theme
     @Environment(\.fileDropZoneMetrics) private var metrics
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let targetedWidth = metrics.targetedBorderWidth ?? theme.controls.focusRingWidth(for: contrast)

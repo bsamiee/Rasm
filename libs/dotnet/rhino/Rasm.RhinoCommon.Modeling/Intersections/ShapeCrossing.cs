@@ -54,17 +54,17 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
 }
 
 public closed record SurfaceContact {
-    public sealed record Crossing(ContactKind Kind, Curve Space, Curve OnFirst, Curve OnSecond) : SurfaceContact;
-    public sealed record Overlap(Curve Space, Curve OnFirst, Curve OnSecond) : SurfaceContact;
-    public sealed record Point(ContactKind Kind, Point3d At, Point2d OnFirst, Point2d OnSecond) : SurfaceContact;
+    public sealed record Crossing(ContactKind Kind, Option<Curve> Space, Option<Curve> OnFirst, Option<Curve> OnSecond) : SurfaceContact;
+    public sealed record Overlap(Option<Curve> Space, Option<Curve> OnFirst, Option<Curve> OnSecond) : SurfaceContact;
+    public sealed record Point(ContactKind Kind, Point3d At, Option<Point2d> OnFirst, Option<Point2d> OnSecond) : SurfaceContact;
     public sealed record Unknown : SurfaceContact;
 }
 
 public sealed record SurfaceContacts(Seq<SurfaceContact> Contacts) : Shapes {
     public override Seq<GeometryBase> Geometry
         => Contacts.Bind(static contact => contact switch {
-            SurfaceContact.Crossing crossing => Seq<GeometryBase>(crossing.Space, crossing.OnFirst, crossing.OnSecond),
-            SurfaceContact.Overlap overlap => Seq<GeometryBase>(overlap.Space, overlap.OnFirst, overlap.OnSecond),
+            SurfaceContact.Crossing crossing => (crossing.Space.ToSeq() + crossing.OnFirst.ToSeq() + crossing.OnSecond.ToSeq()).Map(static GeometryBase (curve) => curve),
+            SurfaceContact.Overlap overlap => (overlap.Space.ToSeq() + overlap.OnFirst.ToSeq() + overlap.OnSecond.ToSeq()).Map(static GeometryBase (curve) => curve),
             SurfaceContact.Point or SurfaceContact.Unknown => [],
         }).Strict();
 }
@@ -103,17 +103,33 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
                 (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, *crossings, (void*)curves.NonConstPointer());
         }, subject.First, subject.Second, curves);
         Curve[] made = curves.ToNonConstArray();
-        return rows.Map(found => new SurfaceContacts(found.Map(row => Contact(row, made)).Strict()))
+        return rows.Bind(found => Calls.Each(found, (row, index) => Contact(row, made, index)))
+            .Map(static contacts => new SurfaceContacts(contacts))
             .MapFail(error => toSeq(made).Iter(static curve => curve.Dispose()).Return(error));
     }
 
-    private static SurfaceContact Contact(rhino_surface_crossing row, Curve[] curves)
-        => row.kind switch {
-            rhino_surface_crossing_kind.transverse => new SurfaceContact.Crossing(ContactKind.Transverse, curves[row.curve_index], curves[row.curve_index + 1], curves[row.curve_index + 2]),
-            rhino_surface_crossing_kind.tangent => new SurfaceContact.Crossing(ContactKind.Tangent, curves[row.curve_index], curves[row.curve_index + 1], curves[row.curve_index + 2]),
-            rhino_surface_crossing_kind.overlap => new SurfaceContact.Overlap(curves[row.curve_index], curves[row.curve_index + 1], curves[row.curve_index + 2]),
-            rhino_surface_crossing_kind.transverse_point => new SurfaceContact.Point(ContactKind.Transverse, row.point, new Point2d(row.uv_a), new Point2d(row.uv_b)),
-            rhino_surface_crossing_kind.tangent_point => new SurfaceContact.Point(ContactKind.Tangent, row.point, new Point2d(row.uv_a), new Point2d(row.uv_b)),
-            rhino_surface_crossing_kind.unknown => new SurfaceContact.Unknown(),
+    private static Fin<Option<Curve>> CurveAt(int curveIndex, Curve[] curves, int rowIndex)
+        => curveIndex switch {
+            < 0 => Option<Curve>.None,
+            var at when at < curves.Length => Optional(curves[at]),
+            _ => Fault.Of(RhinoReason.OutOfRange, curveIndex, rowIndex),
         };
+
+    private static Option<Point2d> ParameterAt(Vector2d uv) => new Point2d(uv) is { IsValid: true } valid ? Some(valid) : None;
+
+    private static Fin<SurfaceContact> Contact(rhino_surface_crossing row, Curve[] curves, int index)
+        => Conversions.Known(row.kind).Bind(Fin<SurfaceContact> (kind) => kind switch {
+            rhino_surface_crossing_kind.transverse or rhino_surface_crossing_kind.tangent =>
+                (CurveAt(row.curve_3d, curves, index), CurveAt(row.curve_a, curves, index), CurveAt(row.curve_b, curves, index))
+                    .Apply((space, first, second) => (SurfaceContact)new SurfaceContact.Crossing(
+                        kind is rhino_surface_crossing_kind.transverse ? ContactKind.Transverse : ContactKind.Tangent, space, first, second)).As(),
+            rhino_surface_crossing_kind.overlap =>
+                (CurveAt(row.curve_3d, curves, index), CurveAt(row.curve_a, curves, index), CurveAt(row.curve_b, curves, index))
+                    .Apply(static (space, first, second) => (SurfaceContact)new SurfaceContact.Overlap(space, first, second)).As(),
+            rhino_surface_crossing_kind.transverse_point =>
+                new SurfaceContact.Point(ContactKind.Transverse, row.point, ParameterAt(row.uv_a), ParameterAt(row.uv_b)),
+            rhino_surface_crossing_kind.tangent_point =>
+                new SurfaceContact.Point(ContactKind.Tangent, row.point, ParameterAt(row.uv_a), ParameterAt(row.uv_b)),
+            rhino_surface_crossing_kind.unknown => new SurfaceContact.Unknown(),
+        });
 }

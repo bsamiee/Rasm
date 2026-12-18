@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Settings;
 using Rhino;
@@ -60,6 +61,7 @@ public static class RenderEnvironments {
             from workflow in use(() => settings.LinearWorkflow)
             select ContentKeys.Of(nameof(RenderEnvironments), stream => stream
                 .Integer((int)settings.BackgroundStyle).Integer(workflow.Hash)
+                .Integer(settings.AmbientLight.ToArgb()).Integer(Convert.ToInt32(settings.UseHiddenLights))
                 .Integer(sun.Hash).Integer(Convert.ToInt32(skylight.Enabled)).Number(skylight.ShadowIntensity)
                 .Integer(Convert.ToInt32(ground.Enabled)).Integer(Convert.ToInt32(ground.AutoAltitude))
                 .Integer(Convert.ToInt32(ground.ShadowOnly)).Integer(Convert.ToInt32(ground.ShowUnderside))
@@ -71,13 +73,5 @@ public static class RenderEnvironments {
                     .Rows(Optional(settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering)).ToSeq(),
                         static (key, environment) => key.Integer(environment.RenderHash)))
                 .Rows(toSeq(Conversions.Rows(doc.Lights).AsEnumerable().Where(static row => !row.IsDeleted).OrderBy(static row => row.Id)),
-                    static (held, row) => {
-                        Light light = row.LightGeometry;
-                        return held.Id(row.Id).Integer((int)light.LightStyle).Integer(Convert.ToInt32(light.IsEnabled))
-                            .Integer(light.Diffuse.ToArgb()).Integer(light.Ambient.ToArgb()).Integer(light.Specular.ToArgb())
-                            .Number(light.Intensity).Number(light.PowerWatts).Number(light.Radius)
-                            .Number(light.SpotAngleRadians).Number(light.HotSpot).Number(light.ShadowIntensity)
-                            .Rows(Seq(new Vector3d(light.Location), light.Direction, light.Length, light.Width, light.AttenuationVector),
-                                static (axes, axis) => axes.Number(axis.X).Number(axis.Y).Number(axis.Z));
-                    }))).Bracket());
+                    static (held, row) => held.Id(row.Id).Integer(Convert.ToInt32(row.Visible)).Integer(Lights.AppearanceKey(row.LightGeometry))))).Bracket());
 }

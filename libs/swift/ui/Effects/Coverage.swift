@@ -218,7 +218,13 @@ public struct EffectLimit: Equatable, Sendable {
     public let mix: Double
     public let blend: ShaderBlendMode
 
-    internal func record(at time: Double) -> LimitRecord { LimitRecord(coverage: coverage.record(at: time), mix: Float(min(max(mix, 0), 1)), mode: blend) }
+    public init(coverage: Coverage = .whole, mix: Double = 1, blend: ShaderBlendMode = .normal) {
+        self.coverage = coverage
+        self.mix = mix.isFinite ? min(max(mix, 0), 1) : 0
+        self.blend = blend
+    }
+
+    internal func record(at time: Double) -> LimitRecord { LimitRecord(coverage: coverage.record(at: time), mix: Float(mix), mode: blend) }
 }
 
 public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, FiniteSurfaceEffect {

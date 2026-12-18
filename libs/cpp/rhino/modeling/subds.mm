@@ -8,7 +8,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -22,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/modeling/traversals.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -52,6 +52,22 @@ struct Edit_report {
     rhino_subd_correspondence_kind correspondence{rhino_subd_correspondence_kind_exact};
 };
 
+struct Seed_face {
+    std::reference_wrapper<const ON_SubDFace> face;
+    rhino_component_index source;
+};
+
+struct Edge_pair {
+    std::reference_wrapper<const ON_SubDEdge> first;
+    std::reference_wrapper<const ON_SubDEdge> second;
+};
+
+struct Separate_scan {
+    ankerl::unordered_dense::set<unsigned> seen_edges{};
+    ankerl::unordered_dense::set<unsigned> seen_vertices{};
+    std::vector<rhino_subd_change> changes{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SERIALIZATION]
@@ -69,55 +85,119 @@ auto component_record(const ON_COMPONENT_INDEX& index) noexcept -> rhino_compone
 
 auto component_key(const ON_COMPONENT_INDEX& index) noexcept -> std::uint64_t { return std::bit_cast<std::uint64_t>(index); }
 
-auto visit_components(const ON_SubD& subd, std::invocable<ON_SubDComponentPtr> auto step) -> void {
+constexpr auto added_change(rhino_component_index target, std::optional<rhino_component_index> source = std::nullopt) noexcept -> rhino_subd_change {
+    return {.source = source.value_or(rhino_component_index{}), .target = target, .added = true, .paired = source.has_value(), .reserved = {}};
+}
+
+constexpr auto updated_change(rhino_component_index source, rhino_component_index target) noexcept -> rhino_subd_change {
+    return {.source = source, .target = target, .added = false, .paired = true, .reserved = {}};
+}
+
+auto correspondence_of(std::span<const rhino_subd_change> changes) noexcept -> rhino_subd_correspondence_kind {
+    const auto paired = static_cast<std::size_t>(std::ranges::count_if(changes, &rhino_subd_change::paired));
+    return changes.empty() || paired == changes.size() ? rhino_subd_correspondence_kind_exact
+           : paired > 0U                               ? rhino_subd_correspondence_kind_partial
+                                                       : rhino_subd_correspondence_kind_unknown;
+}
+
+auto components_of(const ON_SubD& subd) -> std::vector<ON_SubDComponentPtr> {
     const auto total = std::size_t{subd.VertexCount()} + subd.EdgeCount() + subd.FaceCount();
+    std::vector<ON_SubDComponentPtr> items;
+    items.reserve(total);
     ON_SubDComponentIterator cursor{subd};
     cursor.FirstComponent();
-    std::ranges::for_each(std::views::indices(total), [&](auto) { std::invoke(step, ++cursor); });
+    std::ranges::for_each(std::views::indices(total), [&](auto) { items.push_back(++cursor); });
+    std::erase_if(items, [](ON_SubDComponentPtr component) static noexcept { return component.IsNull(); });
+    return items;
 }
 
 auto snapshot_components(const ON_SubD& subd) -> ankerl::unordered_dense::set<std::uint64_t> {
-    ankerl::unordered_dense::set<std::uint64_t> ids;
-    ids.reserve(std::size_t{subd.VertexCount()} + subd.EdgeCount() + subd.FaceCount());
-    visit_components(subd, [&](ON_SubDComponentPtr component) { ids.emplace(component_key(component.ComponentIndex())); });
-    return ids;
+    return components_of(subd)
+           | std::views::transform([](ON_SubDComponentPtr component) static noexcept { return component_key(component.ComponentIndex()); })
+           | std::ranges::to<ankerl::unordered_dense::set<std::uint64_t>>();
+}
+
+auto endpoint_ids_of(const auto& edges) -> ankerl::unordered_dense::set<unsigned> {
+    return edges
+           | std::views::transform([](const auto& item) static { return values::borrowed(item.Edge()); })
+           | std::views::join
+           | std::views::transform([](const ON_SubDEdge& edge) static {
+                 return std::views::indices(2U)
+                        | std::views::transform([&edge](unsigned end) { return values::borrowed(edge.Vertex(end)); })
+                        | std::views::join
+                        | std::views::transform([](const ON_SubDVertex& vertex) static noexcept { return vertex.m_id; });
+             })
+           | std::views::join
+           | std::views::common | std::ranges::to<ankerl::unordered_dense::set<unsigned>>();
 }
 
 auto unknown_added(const ON_SubD& subd, const ankerl::unordered_dense::set<std::uint64_t>& existing) -> Edit_report {
-    Edit_report report{.correspondence = rhino_subd_correspondence_kind_unknown};
-    visit_components(subd, [&](ON_SubDComponentPtr component) {
-        const auto id = component.ComponentIndex();
-        if (!existing.contains(component_key(id))) {
-            report.changes.push_back({.source = {}, .target = component_record(id), .added = true, .paired = false, .reserved = {}});
-        }
-    });
-    return report;
+    return {
+        .changes = components_of(subd)
+                   | std::views::transform(&ON_SubDComponentPtr::ComponentIndex)
+                   | std::views::filter([&existing](const ON_COMPONENT_INDEX& id) { return !existing.contains(component_key(id)); })
+                   | std::views::transform([](const ON_COMPONENT_INDEX& id) static noexcept { return added_change(component_record(id)); })
+                   | std::ranges::to<std::vector>(),
+        .correspondence = rhino_subd_correspondence_kind_unknown
+    };
 }
 
 auto symmetry_report(const ON_SubD& subd, const ankerl::unordered_dense::set<std::uint64_t>& existing) -> Edit_report {
-    Edit_report report{};
-    std::size_t paired{};
-    ON_SimpleArray<ON_SubDComponentPtr> set;
-    visit_components(subd, [&](ON_SubDComponentPtr component) {
-        const auto id = component.ComponentIndex();
-        if (existing.contains(component_key(id))) {
-            return;
-        }
-        set.SetCount(0);
-        const bool matched = subd.GetSymmetrySet(component, true, set) >= 2U && set[0].IsNotNull() && set[0].ComponentIndex() != id && existing.contains(component_key(set[0].ComponentIndex()));
-        paired += matched ? 1UZ : 0UZ;
-        report.changes.push_back({
-            .source = matched ? component_record(set[0].ComponentIndex()) : rhino_component_index{},
-            .target = component_record(id),
-            .added = true,
-            .paired = matched,
-            .reserved = {}
+    auto changes = components_of(subd)
+                   | std::views::filter([&existing](ON_SubDComponentPtr component) { return !existing.contains(component_key(component.ComponentIndex())); })
+                   | std::views::transform([&](ON_SubDComponentPtr component) {
+                         ON_SimpleArray<ON_SubDComponentPtr> set;
+                         const auto id = component.ComponentIndex();
+                         const bool matched = subd.GetSymmetrySet(component, true, set) >= 2U && set[0].IsNotNull() && set[0].ComponentIndex() != id
+                                              && existing.contains(component_key(set[0].ComponentIndex()));
+                         return added_change(component_record(id), matched ? std::optional{component_record(set[0].ComponentIndex())} : std::nullopt);
+                     })
+                   | std::ranges::to<std::vector>();
+    const auto correspondence = correspondence_of(changes);
+    return {.changes = std::move(changes), .correspondence = correspondence};
+}
+
+auto expand_patch_frontier(std::vector<std::reference_wrapper<const ON_SubDFace>>& frontier,
+    ankerl::unordered_dense::set<unsigned>& seen_faces,
+    ankerl::unordered_dense::set<unsigned>& seen_edges,
+    ankerl::unordered_dense::set<unsigned>& seen_vertices,
+    const ankerl::unordered_dense::set<unsigned>& boundary_edges,
+    const ankerl::unordered_dense::set<unsigned>& boundary_vertices,
+    Edit_report& report) -> void {
+    drain(frontier, [&](std::reference_wrapper<const ON_SubDFace> entry) {
+        const auto& face = entry.get();
+        const auto face_edges = [&face] {
+            return std::views::indices(face.EdgeCount())
+                   | std::views::transform([&face](unsigned index) { return values::borrowed(face.Edge(index)); })
+                   | std::views::join;
+        };
+        auto new_edges = face_edges() | std::views::filter([&](const ON_SubDEdge& edge) { return !boundary_edges.contains(edge.m_id) && !seen_edges.contains(edge.m_id); });
+        std::ranges::for_each(new_edges, [&](const ON_SubDEdge& edge) {
+            seen_edges.emplace(edge.m_id);
+            report.changes.push_back(added_change(component_record(edge.ComponentIndex())));
+        });
+        auto neighbor_faces = face_edges()
+                              | std::views::transform([](const ON_SubDEdge& edge) static {
+                                    return std::views::indices(edge.FaceCount())
+                                           | std::views::transform([&edge](unsigned side) { return values::borrowed(edge.Face(side)); })
+                                           | std::views::join;
+                                })
+                              | std::views::join
+                              | std::views::filter([&](const ON_SubDFace& neighbor) { return neighbor.Mark() && !seen_faces.contains(neighbor.m_id); });
+        std::ranges::for_each(neighbor_faces, [&](const ON_SubDFace& neighbor) {
+            seen_faces.emplace(neighbor.m_id);
+            frontier.push_back(std::cref(neighbor));
+            report.changes.push_back(added_change(component_record(neighbor.ComponentIndex())));
+        });
+        auto new_vertices = std::views::indices(face.EdgeCount())
+                            | std::views::transform([&face](unsigned index) { return values::borrowed(face.Vertex(index)); })
+                            | std::views::join
+                            | std::views::filter([&](const ON_SubDVertex& vertex) { return !boundary_vertices.contains(vertex.m_id) && !seen_vertices.contains(vertex.m_id); });
+        std::ranges::for_each(new_vertices, [&](const ON_SubDVertex& vertex) {
+            seen_vertices.emplace(vertex.m_id);
+            report.changes.push_back(added_change(component_record(vertex.ComponentIndex())));
         });
     });
-    report.correspondence = report.changes.empty() || paired == report.changes.size() ? rhino_subd_correspondence_kind_exact
-                            : paired > 0U                                             ? rhino_subd_correspondence_kind_partial
-                                                                                      : rhino_subd_correspondence_kind_unknown;
-    return report;
 }
 
 auto patch_report(const ON_SimpleArray<ON_SubDEdgePtr>& boundary,
@@ -127,88 +207,68 @@ auto patch_report(const ON_SimpleArray<ON_SubDEdgePtr>& boundary,
     ankerl::unordered_dense::set<unsigned> seen_faces;
     ankerl::unordered_dense::set<unsigned> seen_edges;
     ankerl::unordered_dense::set<unsigned> seen_vertices;
-    std::vector<const ON_SubDFace*> frontier;
-    const auto enqueue_face = [&](const ON_SubDFace* face) {
-        if (face != nullptr && face->Mark() && seen_faces.emplace(face->m_id).second) {
-            frontier.push_back(face);
-        }
-    };
-    std::ranges::for_each(boundary, [&](ON_SubDEdgePtr edge_ptr) {
-        if (const auto* const edge = edge_ptr.Edge(); edge != nullptr) {
-            const auto source = component_record(edge->ComponentIndex());
-            std::ranges::for_each(std::views::indices(edge->FaceCount()), [&](unsigned index) {
-                if (const auto* const face = edge->Face(index); face != nullptr && face->Mark()) {
-                    const bool first_seen = seen_faces.emplace(face->m_id).second;
-                    if (first_seen) {
-                        frontier.push_back(face);
-                    }
-                    report.changes.push_back({.source = source, .target = component_record(face->ComponentIndex()), .added = first_seen, .paired = true, .reserved = {}});
-                }
-            });
-        }
+    const auto seeded = boundary
+                        | std::views::transform([](ON_SubDEdgePtr edge_ptr) static { return values::borrowed(edge_ptr.Edge()); })
+                        | std::views::join
+                        | std::views::transform([](const ON_SubDEdge& edge) static {
+                              const auto source = component_record(edge.ComponentIndex());
+                              return std::views::indices(edge.FaceCount())
+                                     | std::views::transform([&edge](unsigned index) { return values::borrowed(edge.Face(index)); })
+                                     | std::views::join
+                                     | std::views::filter(&ON_SubDFace::Mark)
+                                     | std::views::transform([source](const ON_SubDFace& face) { return Seed_face{.face = std::cref(face), .source = source}; });
+                          })
+                        | std::views::join
+                        | std::ranges::to<std::vector>();
+    report.changes.reserve(seeded.size());
+    std::ranges::for_each(seeded, [&](const Seed_face& seed) {
+        const auto& face = seed.face.get();
+        const bool first_seen = seen_faces.emplace(face.m_id).second;
+        report.changes.push_back({.source = seed.source, .target = component_record(face.ComponentIndex()), .added = first_seen, .paired = true, .reserved = {}});
     });
-    for (std::size_t cursor{}; cursor < frontier.size(); ++cursor) {
-        const auto* const face = frontier[cursor];
-        std::ranges::for_each(std::views::indices(face->EdgeCount()), [&](unsigned index) {
-            if (const auto* const edge = face->Edge(index); edge != nullptr) {
-                if (!boundary_edges.contains(edge->m_id) && seen_edges.emplace(edge->m_id).second) {
-                    report.changes.push_back({.source = {}, .target = component_record(edge->ComponentIndex()), .added = true, .paired = false, .reserved = {}});
-                }
-                std::ranges::for_each(std::views::indices(edge->FaceCount()), [&](unsigned side) { enqueue_face(edge->Face(side)); });
-            }
-            if (const auto* const vertex = face->Vertex(index); vertex != nullptr && !boundary_vertices.contains(vertex->m_id) && seen_vertices.emplace(vertex->m_id).second) {
-                report.changes.push_back({.source = {}, .target = component_record(vertex->ComponentIndex()), .added = true, .paired = false, .reserved = {}});
-            }
-        });
-    }
-    std::ranges::for_each(frontier, [&](const ON_SubDFace* face) {
-        const auto target = component_record(face->ComponentIndex());
-        const bool already_emitted = std::ranges::any_of(
-            report.changes, [&target](const rhino_subd_change& row) { return row.added && row.target.type == target.type && row.target.index == target.index; });
-        if (!already_emitted) {
-            report.changes.push_back({.source = {}, .target = target, .added = true, .paired = false, .reserved = {}});
-        }
-    });
-    const bool has_pairs = std::ranges::any_of(report.changes, &rhino_subd_change::paired);
-    const bool all_paired = std::ranges::all_of(report.changes, &rhino_subd_change::paired);
-    report.correspondence = report.changes.empty() || all_paired ? rhino_subd_correspondence_kind_exact
-                            : has_pairs                          ? rhino_subd_correspondence_kind_partial
-                                                                 : rhino_subd_correspondence_kind_unknown;
+    auto frontier = std::views::zip(seeded, report.changes)
+                    | std::views::filter([](const auto& pair) static noexcept { return std::get<1>(pair).added; })
+                    | std::views::transform([](const auto& pair) static noexcept { return std::get<0>(pair).face; })
+                    | std::ranges::to<std::vector>();
+    expand_patch_frontier(frontier, seen_faces, seen_edges, seen_vertices, boundary_edges, boundary_vertices, report);
+    report.correspondence = correspondence_of(report.changes);
     return report;
 }
 
 auto separate_report(const ON_SimpleArray<ON_SubDComponentPtrPair>& separated, const ankerl::unordered_dense::set<unsigned>& original_vertices) -> Edit_report {
-    Edit_report report{.correspondence = rhino_subd_correspondence_kind_exact};
-    ankerl::unordered_dense::set<unsigned> seen_edges;
-    ankerl::unordered_dense::set<unsigned> seen_vertices;
-    std::ranges::for_each(separated, [&](const ON_SubDComponentPtrPair& pair) {
-        const auto* const first = pair.First().Edge();
-        const auto* const second = pair.Second().Edge();
-        if (first == nullptr || second == nullptr) {
-            return;
-        }
-        const bool added_edge = seen_edges.emplace(second->m_id).second;
-        report.changes.push_back({.source = component_record(first->ComponentIndex()), .target = component_record(second->ComponentIndex()), .added = added_edge, .paired = true, .reserved = {}});
-        std::ranges::for_each(std::array{0U, 1U}, [&](unsigned end) {
-            const auto* const candidate = second->Vertex(end);
-            if (candidate == nullptr || original_vertices.contains(candidate->m_id) || !seen_vertices.emplace(candidate->m_id).second) {
-                return;
-            }
-            const auto* const v0 = first->Vertex(0U);
-            const auto* const v1 = first->Vertex(1U);
-            const auto* const origin = v0 != nullptr && (v1 == nullptr || candidate->ControlNetPoint().DistanceTo(v0->ControlNetPoint()) <= candidate->ControlNetPoint().DistanceTo(v1->ControlNetPoint()))
-                ? v0
-                : v1;
-            report.changes.push_back({
-                .source = origin != nullptr ? component_record(origin->ComponentIndex()) : rhino_component_index{},
-                .target = component_record(candidate->ComponentIndex()),
-                .added = true,
-                .paired = origin != nullptr,
-                .reserved = {}
-            });
+    auto valid_pairs = separated
+                       | std::views::transform([](const ON_SubDComponentPtrPair& pair) static -> std::optional<Edge_pair> {
+                             const auto first = values::borrowed(pair.First().Edge());
+                             const auto second = values::borrowed(pair.Second().Edge());
+                             return first && second ? std::optional{Edge_pair{.first = std::cref(*first), .second = std::cref(*second)}} : std::nullopt;
+                         })
+                       | std::views::join;
+    auto scan = std::ranges::fold_left(valid_pairs, Separate_scan{}, [&original_vertices](Separate_scan held, const Edge_pair& pair) {
+        const auto& first = pair.first.get();
+        const auto& second = pair.second.get();
+        const bool added_edge = held.seen_edges.emplace(second.m_id).second;
+        held.changes.push_back({.source = component_record(first.ComponentIndex()), .target = component_record(second.ComponentIndex()), .added = added_edge, .paired = true, .reserved = {}});
+        auto added_vertices = std::views::indices(2U)
+                              | std::views::transform([&second](unsigned end) { return values::borrowed(second.Vertex(end)); })
+                              | std::views::join
+                              | std::views::filter([&](const ON_SubDVertex& candidate) { return !original_vertices.contains(candidate.m_id) && !held.seen_vertices.contains(candidate.m_id); });
+        std::ranges::for_each(added_vertices, [&](const ON_SubDVertex& candidate) {
+            held.seen_vertices.emplace(candidate.m_id);
+            const auto origin = std::ranges::fold_left_first(
+                std::views::indices(2U)
+                    | std::views::transform([&first](unsigned slot) { return values::borrowed(first.Vertex(slot)); })
+                    | std::views::join
+                    | std::views::transform([](const ON_SubDVertex& vertex) static noexcept { return std::cref(vertex); }),
+                [&candidate](std::reference_wrapper<const ON_SubDVertex> best, std::reference_wrapper<const ON_SubDVertex> next) {
+                    return candidate.ControlNetPoint().DistanceTo(next.get().ControlNetPoint()) < candidate.ControlNetPoint().DistanceTo(best.get().ControlNetPoint()) ? next : best;
+                })
+                .transform([](std::reference_wrapper<const ON_SubDVertex> found) static noexcept { return component_record(found.get().ComponentIndex()); });
+            held.changes.push_back(added_change(component_record(candidate.ComponentIndex()), origin));
         });
+        return held;
     });
-    return report;
+    const auto correspondence = correspondence_of(scan.changes);
+    return {.changes = std::move(scan.changes), .correspondence = correspondence};
 }
 
 auto component_of(const ON_SubD& subd, rhino_subd_component row) -> std::expected<ON_SubDComponentPtr, values::Rhino_error> {
@@ -220,7 +280,7 @@ auto component_of(const ON_SubD& subd, rhino_subd_component row) -> std::expecte
 }
 
 auto edges_of(std::span<const ON_SubDComponentPtr> components) -> std::expected<ON_SimpleArray<ON_SubDEdgePtr>, values::Rhino_error> {
-    return values::require(!components.empty() && std::ranges::all_of(components, [](ON_SubDComponentPtr component) { return component.EdgePtr().IsNotNull(); }), values::Rhino_error::mismatched)
+    return values::require(!components.empty() && std::ranges::all_of(components, [](ON_SubDComponentPtr component) static { return component.EdgePtr().IsNotNull(); }), values::Rhino_error::mismatched)
         .and_then([&] { return values::simple_array_of(components, &ON_SubDComponentPtr::EdgePtr); });
 }
 
@@ -296,21 +356,11 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                 return values::build_from(
                     [&](const ON_SimpleArray<ON_SubDEdgePtr>& edges, ON_SubD::PatchStyle style, ON_SubDEdgeTag tag) -> std::expected<Edit_report, values::Rhino_error> {
                         return values::require(style != ON_SubD::PatchStyle::Unset && std::ranges::all_of(rows, boundary_edge), values::Rhino_error::invalid).and_then([&] {
-                            ankerl::unordered_dense::set<unsigned> boundary_edges;
-                            ankerl::unordered_dense::set<unsigned> boundary_vertices;
-                            if (report) {
-                                subd.ClearComponentMarks();
-                                std::ranges::for_each(edges, [&](ON_SubDEdgePtr edge_ptr) {
-                                    if (const auto* const edge = edge_ptr.Edge(); edge != nullptr) {
-                                        boundary_edges.emplace(edge->m_id);
-                                        std::ranges::for_each(std::array{0U, 1U}, [&](unsigned end) {
-                                            if (const auto* const vertex = edge->Vertex(end); vertex != nullptr) {
-                                                boundary_vertices.emplace(vertex->m_id);
-                                            }
-                                        });
-                                    }
-                                });
-                            }
+                            subd.ClearComponentMarks();
+                            const auto boundary_edges = report
+                                ? (edges | std::views::transform(&ON_SubDEdgePtr::EdgeId) | std::ranges::to<ankerl::unordered_dense::set<unsigned>>())
+                                : ankerl::unordered_dense::set<unsigned>{};
+                            const auto boundary_vertices = report ? endpoint_ids_of(edges) : ankerl::unordered_dense::set<unsigned>{};
                             return values::require(subd.AutoMultiPatch(style, tag, edges, report) > 0U, values::Rhino_error::declined).transform([&] {
                                 subd.ClearEvaluationCache();
                                 return report ? patch_report(edges, boundary_edges, boundary_vertices) : Edit_report{};
@@ -368,18 +418,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                     !rows.empty() && std::ranges::all_of(rows, [](ON_SubDComponentPtr row) static { return row.Edge() != nullptr && row.Edge()->FaceCount() == 2U; }), values::Rhino_error::invalid)
                     .and_then([&] { return values::simple_array_of(rows); })
                     .and_then([&](const ON_SimpleArray<ON_SubDComponentPtr>& edges) {
-                        ankerl::unordered_dense::set<unsigned> original_vertices;
-                        if (report) {
-                            std::ranges::for_each(rows, [&](ON_SubDComponentPtr row) {
-                                if (const auto* const edge = row.Edge(); edge != nullptr) {
-                                    std::ranges::for_each(std::array{0U, 1U}, [&](unsigned end) {
-                                        if (const auto* const vertex = edge->Vertex(end); vertex != nullptr) {
-                                            original_vertices.emplace(vertex->m_id);
-                                        }
-                                    });
-                                }
-                            });
-                        }
+                        const auto original_vertices = report ? endpoint_ids_of(rows) : ankerl::unordered_dense::set<unsigned>{};
                         ON_SimpleArray<ON_SubDComponentPtrPair> separated;
                         return values::require(subd.SeparateInteriorEdges(edges, report ? &separated : nullptr) > 0U, values::Rhino_error::declined).transform([&] {
                             subd.ClearEvaluationCache();
@@ -402,19 +441,18 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                         const auto source = component_record(edge.Edge()->ComponentIndex());
                         const auto inserted = subd.SplitEdge(edge, at, 1U);
                         return values::require(inserted.IsNotNull(), values::Rhino_error::declined).transform([&] {
-                            subd.ClearEvaluationCache();
                             subd.UpdateEdgeSectorCoefficients(true);
-                            Edit_report result{};
-                            if (report) {
-                                result.changes.push_back({.source = source, .target = source, .added = false, .paired = true, .reserved = {}});
-                                if (const auto* const vertex = inserted.RelativeVertex(0); vertex != nullptr) {
-                                    result.changes.push_back({.source = source, .target = component_record(vertex->ComponentIndex()), .added = true, .paired = true, .reserved = {}});
-                                }
-                                if (const auto* const added_edge = inserted.Edge(); added_edge != nullptr) {
-                                    result.changes.push_back({.source = source, .target = component_record(added_edge->ComponentIndex()), .added = true, .paired = true, .reserved = {}});
-                                }
-                            }
-                            return result;
+                            subd.ClearEvaluationCache();
+                            const auto build_report = [&] {
+                                const auto vertex =
+                                    values::borrowed(inserted.RelativeVertex(0)).transform([source](const ON_SubDVertex& held) { return added_change(component_record(held.ComponentIndex()), source); });
+                                const auto added_edge =
+                                    values::borrowed(inserted.Edge()).transform([source](const ON_SubDEdge& held) { return added_change(component_record(held.ComponentIndex()), source); });
+                                return Edit_report{
+                                    .changes = std::views::concat(std::views::single(updated_change(source, source)), vertex, added_edge) | std::ranges::to<std::vector>()
+                                };
+                            };
+                            return report ? build_report() : Edit_report{};
                         });
                     },
                     placed(params.point),
@@ -426,11 +464,14 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                     const auto spun = subd.SpinEdge(edge, params.clockwise);
                     return values::require(spun.IsNotNull(), values::Rhino_error::declined).transform([&] {
                         subd.ClearEvaluationCache();
-                        Edit_report result{};
-                        if (report && spun.Edge() != nullptr) {
-                            result.changes.push_back({.source = source, .target = component_record(spun.Edge()->ComponentIndex()), .added = false, .paired = true, .reserved = {}});
-                        }
-                        return result;
+                        const auto build_report = [&] {
+                            return Edit_report{
+                                .changes = values::borrowed(spun.Edge())
+                                               .transform([source](const ON_SubDEdge& held) { return updated_change(source, component_record(held.ComponentIndex())); })
+                                               | std::ranges::to<std::vector>()
+                            };
+                        };
+                        return report ? build_report() : Edit_report{};
                     });
                 });
             },
@@ -443,22 +484,19 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                         const auto inserted = subd.SplitFace(&face, from, to, 1U);
                         return values::require(inserted.IsNotNull(), values::Rhino_error::declined).transform([&] {
                             subd.ClearEvaluationCache();
-                            Edit_report result{};
-                            if (report) {
-                                result.changes.push_back({.source = source, .target = source, .added = false, .paired = true, .reserved = {}});
-                                if (const auto* const added_edge = inserted.Edge(); added_edge != nullptr) {
-                                    result.changes.push_back({.source = source, .target = component_record(added_edge->ComponentIndex()), .added = true, .paired = true, .reserved = {}});
-                                }
-                                const auto* const side_one = inserted.RelativeFace(1);
-                                const auto* const side_zero = inserted.RelativeFace(0);
-                                const auto* const added_face = side_one != nullptr && side_one->m_id != original_id ? side_one
-                                                               : side_zero != nullptr && side_zero->m_id != original_id ? side_zero
-                                                                                                                        : nullptr;
-                                if (added_face != nullptr) {
-                                    result.changes.push_back({.source = source, .target = component_record(added_face->ComponentIndex()), .added = true, .paired = true, .reserved = {}});
-                                }
-                            }
-                            return result;
+                            const auto build_report = [&] {
+                                const auto added_edge =
+                                    values::borrowed(inserted.Edge()).transform([source](const ON_SubDEdge& held) { return added_change(component_record(held.ComponentIndex()), source); });
+                                const auto distinct_face = [original_id](const ON_SubDFace& held) { return held.m_id != original_id ? std::optional<const ON_SubDFace&>{held} : std::nullopt; };
+                                const auto added_face = values::borrowed(inserted.RelativeFace(1))
+                                                            .and_then(distinct_face)
+                                                            .or_else([&] { return values::borrowed(inserted.RelativeFace(0)).and_then(distinct_face); })
+                                                            .transform([source](const ON_SubDFace& held) { return added_change(component_record(held.ComponentIndex()), source); });
+                                return Edit_report{
+                                    .changes = std::views::concat(std::views::single(updated_change(source, source)), added_edge, added_face) | std::ranges::to<std::vector>()
+                                };
+                            };
+                            return report ? build_report() : Edit_report{};
                         });
                     });
                 });
@@ -493,22 +531,20 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                         const auto* const hub = subd.ReplaceFaceWithTriangleFan(&face, at, false);
                         return values::require(hub != nullptr, values::Rhino_error::declined).transform([&] {
                             subd.ClearEvaluationCache();
-                            Edit_report result{};
-                            if (report) {
-                                result.changes.push_back({.source = source, .target = source, .added = false, .paired = true, .reserved = {}});
-                                result.changes.push_back({.source = source, .target = component_record(hub->ComponentIndex()), .added = true, .paired = true, .reserved = {}});
-                                std::ranges::for_each(std::views::indices(hub->EdgeCount()), [&](unsigned index) {
-                                    if (const auto* const spoke = hub->Edge(index); spoke != nullptr) {
-                                        result.changes.push_back({.source = source, .target = component_record(spoke->ComponentIndex()), .added = true, .paired = true, .reserved = {}});
-                                    }
-                                });
-                                std::ranges::for_each(std::views::indices(hub->FaceCount()), [&](unsigned index) {
-                                    if (const auto* const triangle = hub->Face(index); triangle != nullptr && triangle->m_id != original_id) {
-                                        result.changes.push_back({.source = source, .target = component_record(triangle->ComponentIndex()), .added = true, .paired = true, .reserved = {}});
-                                    }
-                                });
-                            }
-                            return result;
+                            const auto build_report = [&] {
+                                const std::array head{updated_change(source, source), added_change(component_record(hub->ComponentIndex()), source)};
+                                auto spokes = std::views::indices(hub->EdgeCount())
+                                              | std::views::transform([hub](unsigned index) { return values::borrowed(hub->Edge(index)); })
+                                              | std::views::join
+                                              | std::views::transform([source](const ON_SubDEdge& spoke) { return added_change(component_record(spoke.ComponentIndex()), source); });
+                                auto triangles = std::views::indices(hub->FaceCount())
+                                                 | std::views::transform([hub](unsigned index) { return values::borrowed(hub->Face(index)); })
+                                                 | std::views::join
+                                                 | std::views::filter([original_id](const ON_SubDFace& triangle) { return triangle.m_id != original_id; })
+                                                 | std::views::transform([source](const ON_SubDFace& triangle) { return added_change(component_record(triangle.ComponentIndex()), source); });
+                                return Edit_report{.changes = std::views::concat(head, std::move(spokes), std::move(triangles)) | std::ranges::to<std::vector>()};
+                            };
+                            return report ? build_report() : Edit_report{};
                         });
                     },
                     placed(params.point),
@@ -521,13 +557,18 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                     const auto merged = subd.MergeConsecutiveEdges(edges[0], edges[1]);
                     return values::require(merged.IsNotNull(), values::Rhino_error::declined).transform([&] {
                         subd.ClearEvaluationCache();
-                        Edit_report result{};
-                        if (report && merged.Edge() != nullptr) {
-                            const auto target = component_record(merged.Edge()->ComponentIndex());
-                            result.changes.push_back({.source = first, .target = target, .added = false, .paired = true, .reserved = {}});
-                            result.changes.push_back({.source = second, .target = target, .added = false, .paired = true, .reserved = {}});
-                        }
-                        return result;
+                        const auto build_report = [&] {
+                            return Edit_report{
+                                .changes = values::borrowed(merged.Edge())
+                                               .transform([first, second](const ON_SubDEdge& held) {
+                                                   const auto target = component_record(held.ComponentIndex());
+                                                   return std::array{updated_change(first, target), updated_change(second, target)};
+                                               })
+                                               | std::views::join
+                                               | std::ranges::to<std::vector>()
+                            };
+                        };
+                        return report ? build_report() : Edit_report{};
                     });
                 });
             },
@@ -561,18 +602,21 @@ auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<cons
     return values::traverse(rows, [&](rhino_subd_component row) { return component_of(subd, row); }).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
         const auto marked = [&] {
             ON_SimpleArray<ON_SubDComponentPtr> components;
-            subd.GetMarkedComponents(true, 0, true, true, true, components);
+            subd.GetMarkedComponents(true, ON__UINT8{0}, true, true, true, components);
             return components | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();
         }();
-        const auto restore = boost::scope::make_scope_exit([&] noexcept {
+        const auto restore = boost::scope::scope_exit{[&] noexcept {
             values::contain([&] {
                 subd.ClearComponentMarks();
-                std::ranges::for_each(marked | std::views::transform([&](const ON_COMPONENT_INDEX& id) {
-                    return subd.ComponentPtrFromComponentIndex(id);
-                }) | std::views::filter([](ON_SubDComponentPtr component) static { return component.IsNotNull(); }),
-                    [](ON_SubDComponentPtr component) static { component.SetMark(true); });
+                auto surviving = marked
+                                 | std::views::transform([&subd](const ON_COMPONENT_INDEX& id) {
+                                       const auto component = subd.ComponentPtrFromComponentIndex(id);
+                                       return component.IsNotNull() ? std::optional{component} : std::nullopt;
+                                   })
+                                 | std::views::join;
+                std::ranges::for_each(surviving, [](ON_SubDComponentPtr component) static { component.SetMark(true); });
             });
-        });
+        }};
         return perform_edit(subd, request, selected, report);
     });
 }
@@ -580,6 +624,7 @@ auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<cons
 // --- [SYMMETRY]
 
 auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rhino_subd_symmetry_state, values::Rhino_error> {
+    const std::scoped_lock serialized{subd_lock_for(subd)};
     const auto& symmetry = subd.Symmetry();
     const auto axis = symmetry.RotationAxis();
     return values::require(symmetry.IsSet(), values::Rhino_error::declined)
@@ -602,6 +647,7 @@ auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rhino_subd_symmetry
 }
 
 auto symmetry_sets_of(const ON_SubD& subd, std::span<const rhino_component_index> components) -> std::expected<std::vector<rhino_component_index>, values::Rhino_error> {
+    const std::scoped_lock serialized{subd_lock_for(subd)};
     return values::simple_array_of(components, [](const rhino_component_index& row) static {
         return std::bit_cast<ON_COMPONENT_INDEX>(row);
     }).transform([&](ON_SimpleArray<ON_COMPONENT_INDEX> listed) {
@@ -625,6 +671,7 @@ auto show_subd(const CRhinoSubDObject& target, CRhinoDoc& doc, std::optional<std
 // --- [PATCHES]
 
 auto patches_of(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, ON_SimpleArray<int>& regions, ON_SimpleArray<ON_Geometry*>& surfaces) -> std::expected<void, values::Rhino_error> {
+    const std::scoped_lock serialized{subd_lock_for(subd)};
     ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
     const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface); }};
     subd.GetSurfaceNurbs(kind, patches);

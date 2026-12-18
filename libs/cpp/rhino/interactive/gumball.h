@@ -61,6 +61,8 @@ typedef enum rhino_gumball_drag_kind : uint32_t { rhino_gumball_drag_kind_steppe
 
 typedef enum rhino_gumball_object_snap : uint32_t { rhino_gumball_object_snap_host, rhino_gumball_object_snap_off, rhino_gumball_object_snap_on } rhino_gumball_object_snap;
 
+typedef enum rhino_gumball_drag_style : uint32_t { rhino_gumball_drag_style_host, rhino_gumball_drag_style_smooth, rhino_gumball_drag_style_snappy } rhino_gumball_drag_style;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [FRAMES]
@@ -112,7 +114,8 @@ typedef struct rhino_gumball_drag {
 } rhino_gumball_drag;
 
 typedef struct rhino_gumball_preview {
-    rhino_status (*_Nullable draw)(void* _Nullable context, const rhino_gumball_drag* drag, void* pipeline);
+    rhino_status (*_Nullable update)(void* _Nullable context, const rhino_gumball_drag* drag);
+    rhino_status (*_Nullable draw)(void* _Nullable context, void* pipeline);
     void* _Nullable context;
 } rhino_gumball_preview;
 
@@ -130,8 +133,9 @@ typedef struct rhino_gumball {
     rhino_gumball_menu_flags menu;
     rhino_gumball_drag_kind kind;
     rhino_gumball_object_snap object_snap;
+    rhino_gumball_drag_style style;
     bool prefer_geometry;
-    uint8_t reserved[7];
+    uint8_t reserved[3];
     rhino_gumball_preview preview;
     const rhino_xform* _Nullable pre_transform;
     rhino_text prompt;

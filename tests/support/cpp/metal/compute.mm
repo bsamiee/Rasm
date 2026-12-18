@@ -958,12 +958,12 @@ auto pipeline_key(const Dispatch& dispatch) -> std::string {
     const auto key = [&](std::span<const Function_constant> constants) {
         return std::format("{:?}|{}|{}", dispatch.entry, graph, constants | std::views::transform(encoded));
     };
-    if (std::ranges::is_sorted(dispatch.constants, {}, &Function_constant::index)) {
-        return key(dispatch.constants);
-    }
-    auto ordered = dispatch.constants;
-    std::ranges::stable_sort(ordered, {}, &Function_constant::index);
-    return key(ordered);
+    const auto ordered = [&] {
+        auto constants = dispatch.constants;
+        std::ranges::stable_sort(constants, {}, &Function_constant::index);
+        return key(constants);
+    };
+    return std::ranges::is_sorted(dispatch.constants, {}, &Function_constant::index) ? key(dispatch.constants) : ordered();
 }
 
 auto pipeline_key(const Render_draw& draw, std::span<const MTLPixelFormat> color_formats) -> std::string {

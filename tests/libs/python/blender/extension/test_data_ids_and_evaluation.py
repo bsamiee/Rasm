@@ -1,4 +1,4 @@
-"""Session `Handle` survival across undo and embedded trees, `IdName` lookup, `evaluation` (`meshed`, `instances`, `hit`, `Update`), and `images` (`aspect`, `Tag`, `normalized`) oracles."""
+"""Session `Handle` survival across undo and embedded trees, `IdName` lookup, `evaluation` (`meshed`, `instances`, `hit`, `Update`), and host-only `images` (`aspect`, `Tag`, `ImageTag`, `read_pixels_into`, `load_imbuf`) oracles."""
 
 from pathlib import Path
 
@@ -6,10 +6,15 @@ import bpy
 from expression import NOTHING, Ok, Some
 from mathutils import Matrix, Vector
 import numpy
-import PyOpenColorIO
 import pytest
 
-from rasm.blender.data import aspect, Change, Handle, Handler, hit, holder, IdName, instances, meshed, normalized, Refusal, retained, Tag, Update, written
+from rasm.blender.data.ids.evaluation import hit, instances, meshed, Update
+from rasm.blender.data.ids.ids import Handle, holder, IdName, retained
+from rasm.blender.data.ids.images import aspect, filled, ImageTag, load_imbuf, pixels, read_pixels_into, Tag
+from rasm.blender.data.lifecycle.events import Change
+from rasm.blender.data.lifecycle.registration import DepsgraphHandler
+from rasm.blender.data.rna.descriptors import written
+from rasm.blender.errors import HostReason
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import digest_scene_geometry
 from rasm.blender_host.plugin import Registered
@@ -145,7 +150,7 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
         _ = len(captured[0].vertices)
 
     with meshed(empty, depsgraph) as empty_mesh:
-        refused(empty_mesh, Refusal.REFUSED)
+        refused(empty_mesh, HostReason.REFUSED)
 
     copied = instances(depsgraph)
     cube_instances = tuple(item for item in copied if item.source == cube)
@@ -170,14 +175,14 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
         seen_updates.extend(entry for item in dg.updates for entry in Update.of(item).to_list() if entry.handle == Handle.of(cube))
         return Ok(None)
 
-    registered((Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=_capture),))
+    registered((DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=_capture),))
     cube.location.z = 9.0
     depsgraph.update()
     assert any(Change.TRANSFORM in entry.changes for entry in seen_updates)
 
 
-def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_path: Path, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene) -> None:
-    """`normalized` flips bottom-first Blender buffers to top-first, linearizes sRGB without leaking scenes, preserves `is_data` images, and unconditionally refuses `MULTILAYER` images with `UNMET`."""
+def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_path: Path, camera_scene: bpy.types.Scene) -> None:
+    """`read_pixels_into`, `ImageTag`, `filled`, and `load_imbuf` transfer host pixels with zero temp scenes and refuse `MULTILAYER` with `UNMET`."""
     data_img = bpy.data.images.new("DataProbe", width=3, height=2, alpha=True, float_buffer=True)
     settled(written(data_img.colorspace_settings, ("name",), "Non-Color"))
     bottom_first = numpy.array(
@@ -187,24 +192,39 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
     data_img.display_aspect = (2.0, 1.0)
     assert settled(aspect(data_img)) == pytest.approx(3.0)
 
-    data_out = settled(normalized(data_img, ocio_config))
-    assert data_out.colorspace == "Non-Color"
-    numpy.testing.assert_allclose(data_out.pixels, bottom_first[::-1], atol=1e-6)
+    tag = settled(ImageTag.of(data_img))
+    assert (tag.colorspace, tag.is_data) == ("Non-Color", True)
+    assert bool(tag.working_space)
 
-    refused(Tag(space=Some("NoSuchColorSpaceXYZ")).members(Some(ocio_config)), Reason.ABSENT)
+    buf = numpy.empty((2, 3, 4), dtype=numpy.float32)
+    scenes_before = len(bpy.data.scenes)
+    read_out = settled(read_pixels_into(data_img, buf))
+    assert len(bpy.data.scenes) == scenes_before
+    assert read_out is buf
+    numpy.testing.assert_allclose(read_out, bottom_first, atol=1e-6)
+
+    refused(Tag(space=Some("NoSuchColorSpaceXYZ")).applied(data_img), HostReason.REFUSED)
     settled(Tag(alpha=Some("PREMUL"), view_as_render=Some(True)).applied(data_img))
     assert (data_img.alpha_mode, data_img.use_view_as_render) == ("PREMUL", True)
 
     byte_img = bpy.data.images.new("ByteProbe", width=2, height=1, alpha=True, float_buffer=False)
     byte_img.alpha_mode = "STRAIGHT"
-    byte_img.pixels.foreach_set(numpy.array([0.5, 0.25, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0], dtype=numpy.float32))
-    scenes_before = len(bpy.data.scenes)
-    linearized = settled(normalized(byte_img, ocio_config))
+    top_first = numpy.array([[[0.5, 0.25, 1.0, 0.5], [0.0, 0.0, 0.0, 0.0]]], dtype=numpy.float32)
+    settled(filled(byte_img, top_first))
+    read_byte = settled(pixels(byte_img))
     assert len(bpy.data.scenes) == scenes_before
-    assert linearized.pixels.shape == (1, 2, 4)
-    assert numpy.all(numpy.isfinite(linearized.pixels))
-    assert linearized.pixels[0, 0, 0] > linearized.pixels[0, 0, 1]
-    assert linearized.pixels[0, 1, 3] == pytest.approx(0.0, abs=1e-4)
+    assert read_byte.shape == (1, 2, 4)
+    assert numpy.all(numpy.isfinite(read_byte))
+    assert read_byte[0, 1, 3] == pytest.approx(0.0, abs=1e-4)
+
+    single_path = tmp_path / "single.exr"
+    data_img.filepath_raw = str(single_path)
+    data_img.file_format = "OPEN_EXR"
+    data_img.save()
+    imbuf_plane = settled(load_imbuf(single_path))
+    assert imbuf_plane.shape == (2, 3, 4)
+    assert len(bpy.data.scenes) == scenes_before
+    refused(load_imbuf(Path("relative.exr")), Reason.INVALID)
 
     multi_path = tmp_path / "layered.exr"
     configure_cycles_cpu(camera_scene, resolution=(8, 8))
@@ -216,4 +236,5 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
     multi_img = bpy.data.images.load(str(multi_path))
     size = tuple(multi_img.size)
     assert multi_img.type == "MULTILAYER", size
-    refused(normalized(multi_img, ocio_config), Reason.UNMET)
+    refused(ImageTag.of(multi_img), Reason.UNMET)
+    refused(pixels(multi_img), Reason.UNMET)

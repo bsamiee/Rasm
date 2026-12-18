@@ -205,7 +205,7 @@ struct Displays {
                                                       : settings.take(handle).and_then([](const std::unique_ptr<Settings>& held) static noexcept { return held->restore(); });
     }
 
-    data::handles::Slot_map<Drawing, rhino_handle, values::Rhino_error> drawings;
+    data::handles::Slot_map<std::shared_ptr<Drawing>, rhino_handle, values::Rhino_error> drawings;
     data::handles::Slot_map<std::shared_ptr<Pipeline>, rhino_handle, values::Rhino_error> pipelines;
     data::handles::Slot_map<std::shared_ptr<Realtime_mode>, rhino_handle, values::Rhino_error> modes;
     data::handles::Slot_map<std::unique_ptr<Settings>, rhino_handle, values::Rhino_error> settings;
@@ -218,7 +218,7 @@ struct Displays {
 
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
 
-auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& mask)
+auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& request)
     -> std::expected<void, values::Rhino_error>;
 
 // --- [DRAWINGS]
@@ -257,7 +257,9 @@ auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expec
 
 auto draw(Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
-auto draw_framed(Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error>;
+auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
+
+auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error>;
 
 // --- [PIPELINES]
 

@@ -35,7 +35,7 @@ public sealed record SolvedTheme {
             false => MotionLevel.Full,
         });
         Timing = theme.Timing.At(Motion);
-        Sheet = StyleSheet.Base
+        Sheet = StyleSheet.For(theme.Icons)
             .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(StyleLength.Inset, Tiered(held).Inset)] })))))
             .Combine(theme.Rules);
         double luminance = Surface.Ground.RelativeLuminance;

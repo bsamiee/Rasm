@@ -42,7 +42,8 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     // --- [LIFECYCLE]
 
-    protected override StoreCapabilities Capabilities => StoreCapabilities.Values | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch : StoreCapabilities.None);
+    protected override StoreCapabilities Capabilities
+        => StoreCapabilities.Values | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
 
     // --- [VALUES]
 
@@ -76,26 +77,28 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     // --- [NOTICES]
 
-    protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
+    protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
         => Placed(channel, "").Bind(place => {
             string root = place.Section.Map(static name => $"{name}{KeyName.Separator}").IfNone("") + place.Entry;
-            Fin<Source<Seq<(string Key, ChangeKind Kind)>>> changes = owner switch {
-                RhinoDoc doc => DocumentEvents.UserTextChanged.In(doc).Feed
-                    .Map(static args => Seq((args.Key, Kind(Conversions.Present(args.Document.Strings.GetValue(args.Key)).IsSome)))),
-                RhinoObject held => DocumentEvents.AttributesChanged.In(held.Document).Feed
-                    .Filter(args => args.RhinoObject.Id == held.Id)
-                    .Map(static args => (Before: UserText.Of(args.OldAttributes.GetUserStrings()), After: UserText.Of(args.NewAttributes.GetUserStrings())))
-                    .Map(static change => toSeq(Enumerable.Union(change.Before.Keys, change.After.Keys, StringComparer.OrdinalIgnoreCase))
-                        .Filter(key => change.Before.Find(key) != change.After.Find(key))
-                        .Map(key => (key, Kind(change.After.ContainsKey(key))))),
+            Fin<HostEvent<Seq<(string Key, ChangeKind Kind)>>> changes = owner switch {
+                RhinoDoc doc => DocumentEvents.UserTextChanged.In(doc)
+                    .Choose(static args => Some(Seq((args.Key, Kind(Conversions.Present(args.Document.Strings.GetValue(args.Key)).IsSome))))),
+                RhinoObject held => DocumentEvents.AttributesChanged.In(held.Document).Choose(args => args.RhinoObject.Id == held.Id
+                    ? Some(Changed(UserText.Of(args.OldAttributes.GetUserStrings()), UserText.Of(args.NewAttributes.GetUserStrings())))
+                    : None),
                 File3dm or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
                     or InstanceDefinitionGeometry or File3dmNamedSnapshot
                     => Fault.Of(DataReason.Unsupported, (owner, Channel: channel)),
             };
-            return changes.Map(feed => IO.pure(IO.pure(feed.Bind(rows => MonadIO.liftIO<Source, Instant>(Now)
-                .Bind(at => Source.lift(rows
-                    .Filter(row => row.Key.StartsWith(root + prefix.IfNone(""), StringComparison.OrdinalIgnoreCase))
-                    .Map(row => new ChangeNotice(channel, row.Key[root.Length..], row.Kind, None, at))))))));
+            return changes.Map(source => WatchSubscription.FromSource(channel, prefix, source.OpenFeed().Map(feed => feed.Bind(rows => MonadIO.liftIO<Source, Instant>(Now)
+                    .Bind(at => Source.lift(rows.Filter(row => row.Key.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                        .Map(row => new ChangeNotice(channel, row.Key[root.Length..], row.Kind, None, at))))), comparison: StringComparison.OrdinalIgnoreCase)
+                .Map(IO.pure));
+
+            static Seq<(string Key, ChangeKind Kind)> Changed(HashMap<EqStringOrdinalIgnoreCase, string, string> before, HashMap<EqStringOrdinalIgnoreCase, string, string> after)
+                => toSeq(Enumerable.Union(before.Keys, after.Keys, StringComparer.OrdinalIgnoreCase))
+                    .Filter(key => before.Find(key) != after.Find(key))
+                    .Map(key => (Key: key, Kind: Kind(after.ContainsKey(key))));
         });
 
     private static ChangeKind Kind(bool present) => present ? ChangeKind.Upserted : ChangeKind.Deleted;

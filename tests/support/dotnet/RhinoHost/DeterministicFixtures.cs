@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Geometry.Collections;
@@ -25,37 +26,36 @@ public static class DeterministicFixtures {
     public static NurbsCurve CreateNurbsCurve(int controlPointCount = 200, int degree = 3, double span = 100d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfLessThan(degree, 1);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(controlPointCount, degree);
-        RequireDistance(span);
-        return BuildCurve(new DeterministicLcg(seed), controlPointCount, degree, span, Vector3d.Zero).Shape;
+        return BuildCurve(new DeterministicLcg(seed), controlPointCount, degree, Distance(span), Vector3d.Zero).Shape;
     }
 
     public static Mesh CreateGridMesh(int xCount, int yCount, double extent = 100d, double perturbation = 0d, uint seed = DeterministicLcg.DefaultSeed) {
         ValidateGrid(xCount, yCount);
-        RequireDistance(extent);
-        RequireDistance(perturbation, allowZero: true);
-        RequireMeshRange(extent / int.Max(xCount, yCount), extent, perturbation, nameof(extent));
-        Interval range = new(0d, extent);
-        return PrepareMesh(Mesh.CreateFromPlane(Plane.WorldXY, range, range, xCount, yCount), new DeterministicLcg(seed), perturbation);
+        double span = Distance(extent);
+        double amplitude = Distance(perturbation, allowZero: true);
+        RequireMeshRange(span / int.Max(xCount, yCount), span, amplitude, nameof(extent));
+        Interval range = new(0d, span);
+        return PrepareMesh(Mesh.CreateFromPlane(Plane.WorldXY, range, range, xCount, yCount), new DeterministicLcg(seed), amplitude);
     }
 
     public static ImmutableArray<Mesh> CreateClosedMeshBoxes(
         int count, int subdivisions = 4, double cellSize = 10d, double perturbation = 0.25d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(subdivisions);
-        RequireDistance(cellSize);
-        RequireDistance(perturbation, allowZero: true);
+        double size = Distance(cellSize);
+        double amplitude = Distance(perturbation, allowZero: true);
         _ = checked(6 * subdivisions * subdivisions);
         int columns = GridColumns(count);
-        double pitch = cellSize * 1.35d;
-        double minimumSize = cellSize * 0.6d;
-        double maximum = columns > 1 ? (columns - 1) * pitch + cellSize : cellSize;
-        RequireMeshRange(minimumSize / subdivisions, maximum, perturbation, nameof(cellSize));
+        double pitch = size * 1.35d;
+        double minimumSize = size * 0.6d;
+        double maximum = columns > 1 ? (columns - 1) * pitch + size : size;
+        RequireMeshRange(minimumSize / subdivisions, maximum, amplitude, nameof(cellSize));
         return GenerateGeometry(new DeterministicLcg(seed), count, (rng, index) => {
             Vector3d offset = GridOffset(index, columns, pitch);
-            (double scale, DeterministicLcg next) = rng.NextRange(minimumSize, cellSize);
+            (double scale, DeterministicLcg next) = rng.NextRange(minimumSize, size);
             Point3d origin = Point3d.Origin + offset;
             BoundingBox bounds = new(origin, origin + new Vector3d(scale, scale, scale));
-            Mesh mesh = PrepareMesh(Mesh.CreateFromBox(bounds, subdivisions, subdivisions, subdivisions), new DeterministicLcg(~next.State), perturbation, solid: true);
+            Mesh mesh = PrepareMesh(Mesh.CreateFromBox(bounds, subdivisions, subdivisions, subdivisions), new DeterministicLcg(~next.State), amplitude, solid: true);
             return (mesh, next);
         }).Shapes;
     }
@@ -63,17 +63,19 @@ public static class DeterministicFixtures {
     public static ImmutableArray<BoundingBox> CreateBoundingBoxes(
         int count, double spread = 500d, double minSize = 1d, double maxSize = 25d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        RequireDistance(spread, allowZero: true);
-        RequireDistance(minSize);
-        RequireDistance(maxSize);
-        ArgumentOutOfRangeException.ThrowIfZero(minSize * 0.5d, nameof(minSize));
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxSize, minSize);
-        if (!double.IsFinite(spread + maxSize * 0.5d))
-            throw new ArgumentOutOfRangeException(nameof(spread), spread, "Fixture bounds must fit in finite coordinates.");
+        double centerRange = Distance(spread, allowZero: true);
+        double minimum = Distance(minSize);
+        double maximum = Distance(maxSize);
+        ArgumentOutOfRangeException.ThrowIfZero(minimum * 0.5d, nameof(minSize));
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximum, minimum, nameof(maxSize));
+        double centers = (centerRange + maximum * 0.5d) switch {
+            < double.PositiveInfinity => centerRange,
+            _ => throw new ArgumentOutOfRangeException(nameof(spread), spread, "Fixture bounds must fit in finite coordinates."),
+        };
 
         return new DeterministicLcg(seed).Generate(count, (rng, _) => {
-            (Point3d center, DeterministicLcg centered) = SamplePoint(rng, spread);
-            (Vector3d size, DeterministicLcg next) = SampleVector(centered, minSize, maxSize);
+            (Point3d center, DeterministicLcg centered) = SamplePoint(rng, centers);
+            (Vector3d size, DeterministicLcg next) = SampleVector(centered, minimum, maximum);
             Vector3d half = size * 0.5d;
             BoundingBox bounds = new(center - half, center + half);
             Vector3d span = bounds.Diagonal;
@@ -171,13 +173,14 @@ public static class DeterministicFixtures {
                         cancellationToken.ThrowIfCancellationRequested();
                         return BuildBox(rng, GridOffset(index, columns, 4d * 1.4d), 4d, 0.5d);
                     });
+                (DeterministicLcg Rng, BoundingBox Bounds) placed;
                 try {
                     cancellationToken.ThrowIfCancellationRequested();
                     (int id, string name) = edits.AddDefinition(parts);
                     Point3d[] memberCorners = spec.InstancesPerBlock == 0
                         ? []
                         : [.. parts.SelectMany(static part => part.GetBoundingBox(accurate: false).GetCorners())];
-                    (DeterministicLcg placements, BoundingBox bounds) = Enumerable.Range(0, spec.InstancesPerBlock)
+                    placed = Enumerable.Range(0, spec.InstancesPerBlock)
                         .Aggregate((Rng: state.Placements, state.Bounds), (current, index) => {
                             cancellationToken.ThrowIfCancellationRequested();
                             (Point3d origin, DeterministicLcg point) = SamplePoint(current.Rng, 120d);
@@ -188,69 +191,54 @@ public static class DeterministicFixtures {
                             edits.AddObject(place(id, pose, placement), name, index);
                             return (after, BoundingBox.Union(current.Bounds, new BoundingBox(memberCorners, pose)));
                         });
-                    return (definitions, placements, bounds);
-                } finally {
-                    foreach (Brep part in parts)
-                        part.Dispose();
+                } catch (Exception failure) {
+                    Recover(Released(parts), failure);
+                    throw;
                 }
+
+                _ = Released(parts).Run();
+                return (definitions, placed.Rng, placed.Bounds);
             }).Bounds;
     }
 
     private sealed class SceneEdits(RhinoDoc doc) {
-        private readonly List<Guid> _objects = [];
-        private readonly List<int> _definitions = [];
-        private readonly List<int> _layers = [];
+        private readonly Stack<IO<Unit>> _undo = new();
 
-        internal void AddObject(Guid id, string name, int index) {
-            if (id == Guid.Empty)
-                throw new InvalidOperationException(FormattableString.Invariant($"Rhino declined fixture object {index} ({name})."));
-            _objects.Add(id);
-        }
+        internal void AddObject(Guid id, string name, int index)
+            => _ = Tracked(id != Guid.Empty ? id : throw new InvalidOperationException(
+                    FormattableString.Invariant($"Rhino declined fixture object {index} ({name}).")),
+                "object", key => doc.Objects.FindId(key) is not { } found || doc.Objects.Delete(found, quiet: true, ignoreModes: true));
 
-        internal int AddLayer(Layer layer, int index) {
-            int added = doc.Layers.Add(layer);
-            if (added < 0)
-                throw new InvalidOperationException(FormattableString.Invariant($"Rhino declined fixture layer {index}."));
-            _layers.Add(added);
-            return added;
-        }
+        internal int AddLayer(Layer layer, int index)
+            => Tracked(doc.Layers.Add(layer) switch {
+                < 0 => throw new InvalidOperationException(FormattableString.Invariant($"Rhino declined fixture layer {index}.")),
+                var added => added,
+            }, "layer", key => doc.Layers.Delete(key, quiet: true));
 
         internal (int Index, string Name) AddDefinition(IEnumerable<GeometryBase> parts) {
             string name = doc.InstanceDefinitions.GetUnusedInstanceDefinitionName();
-            int added = doc.InstanceDefinitions.Add(name, string.Empty, Point3d.Origin, parts);
-            if (added < 0)
-                throw new InvalidOperationException($"Rhino declined fixture block '{name}'.");
-            _definitions.Add(added);
-            return (added, name);
+            return (Tracked(doc.InstanceDefinitions.Add(name, string.Empty, Point3d.Origin, parts) switch {
+                < 0 => throw new InvalidOperationException($"Rhino declined fixture block '{name}'."),
+                var added => added,
+            }, "block definition", key => doc.InstanceDefinitions.Delete(key, deleteReferences: false, quiet: true)), name);
         }
 
-        internal void Rollback(Exception failure) {
-            List<Exception> errors = [failure];
-            void Remove<T>(List<T> ids, string kind, Func<T, bool> remove) {
-                ids.Reverse();
-                foreach (T id in ids) {
-                    try {
-                        if (!remove(id))
-                            errors.Add(new InvalidOperationException(FormattableString.Invariant($"Rhino could not remove fixture {kind} {id}.")));
-                    } catch (Exception cleanup) {
-                        errors.Add(cleanup);
-                    }
-                }
-            }
-
-            Remove(_objects, "object", id => doc.Objects.FindId(id) is not { } found || doc.Objects.Delete(found, quiet: true, ignoreModes: true));
-            Remove(_definitions, "block definition", index => doc.InstanceDefinitions.Delete(index, deleteReferences: false, quiet: true));
-            Remove(_layers, "layer", index => doc.Layers.Delete(index, quiet: true));
-            if (errors.Count > 1)
-                throw new AggregateException(errors);
+        private T Tracked<T>(T id, string kind, Func<T, bool> remove) {
+            _undo.Push(IO.lift(() => remove(id) ? unit : throw new InvalidOperationException(
+                FormattableString.Invariant($"Rhino could not remove fixture {kind} {id}."))));
+            return id;
         }
+
+        internal void Rollback(Exception failure) => Recover(Calls.Each(toSeq(_undo)), failure);
     }
 
     private static (NurbsCurve Shape, DeterministicLcg Next) BuildCurve(DeterministicLcg rng, int count, int degree, double span, Vector3d offset) {
         double step = span / (count - 1);
-        double jitter = step * 0.35d;
-        if (step == 0d || !double.IsFinite(span + jitter))
-            throw new ArgumentOutOfRangeException(nameof(span), span, "Fixture control point spacing and extent must fit in finite coordinates.");
+        double displacement = step * 0.35d;
+        double jitter = (step, span + displacement) switch {
+            (> 0d, < double.PositiveInfinity) => displacement,
+            _ => throw new ArgumentOutOfRangeException(nameof(span), span, "Fixture control point spacing and extent must fit in finite coordinates."),
+        };
 
         (ImmutableArray<Point3d> points, DeterministicLcg next) = rng.Generate(count, (cursor, index) => {
             double t = index / (double)(count - 1);
@@ -283,13 +271,9 @@ public static class DeterministicFixtures {
     private static Mesh PrepareMesh(Mesh? created, DeterministicLcg rng, double amplitude, bool solid = false) {
         Mesh mesh = created ?? throw new InvalidOperationException("Rhino could not construct the fixture mesh.");
         try {
-            if (amplitude > 0d) {
-                if (solid)
-                    _ = mesh.Vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true);
-
-                PerturbMesh(mesh.Vertices, rng, amplitude);
-            }
-
+            _ = when(amplitude > 0d,
+                when(solid, IO.lift(() => ignore(mesh.Vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true)))).As() >>
+                IO.lift(() => PerturbMesh(mesh.Vertices, rng, amplitude))).As().Run();
             return mesh.Compact() && mesh.Normals.ComputeNormals() && mesh.IsValid && (!solid || mesh.IsSolid)
                 ? mesh
                 : throw new InvalidOperationException("Rhino could not finish the fixture mesh.");
@@ -300,13 +284,11 @@ public static class DeterministicFixtures {
     }
 
     private static void PerturbMesh(MeshVertexList vertices, DeterministicLcg rng, double amplitude)
-        => _ = Enumerable.Range(0, vertices.Count).Aggregate(rng, (cursor, index) => {
-            (Vector3d delta, DeterministicLcg next) = SampleVector(cursor, -1d, 1d);
-            Point3d point = vertices.Point3dAt(index) + delta * amplitude;
-            return vertices.SetVertex(index, point)
-                ? next
-                : throw new InvalidOperationException(FormattableString.Invariant($"Rhino declined displacement of fixture vertex {index}."));
-        });
+        => _ = toSeq(LanguageExt.List.unfold(rng, static cursor => Some(SampleVector(cursor, -1d, 1d)))
+                .Take(vertices.Count).Index())
+            .Iter(row => ignore(vertices.SetVertex(row.Index, vertices.Point3dAt(row.Index) + row.Item * amplitude)
+                ? unit
+                : throw new InvalidOperationException(FormattableString.Invariant($"Rhino declined displacement of fixture vertex {row.Index}."))));
 
     private static (ImmutableArray<T> Shapes, DeterministicLcg Next) GenerateGeometry<T>(
         DeterministicLcg seed, int count, Func<DeterministicLcg, int, (T Shape, DeterministicLcg Next)> build) where T : GeometryBase {
@@ -314,13 +296,18 @@ public static class DeterministicFixtures {
         try {
             DeterministicLcg next = seed.Generate(shapes.AsSpan(), build);
             return (ImmutableCollectionsMarshal.AsImmutableArray(shapes), next);
-        } catch {
-            foreach (T? shape in shapes)
-                shape?.Dispose();
-
+        } catch (Exception failure) {
+            Recover(Released(shapes.OfType<T>()), failure);
             throw;
         }
     }
+
+    private static IO<Unit> Released<T>(IEnumerable<T> shapes) where T : GeometryBase
+        => Calls.Each(toSeq(shapes).Map(static shape => IO.lift(shape.Dispose))).Map(unit);
+
+    private static void Recover<T>(IO<T> cleanup, Exception failure)
+        => _ = cleanup.RunSafe().Match(Succ: static _ => unit,
+            Fail: errors => throw new AggregateException(errors.AsIterable().Select(static error => error.ToException()).Prepend(failure)));
 
     private static T RequireGeometry<T>(T? geometry) where T : GeometryBase {
         try {
@@ -331,10 +318,12 @@ public static class DeterministicFixtures {
         }
     }
 
-    private static void RequireDistance(double value, bool allowZero = false, [CallerArgumentExpression(nameof(value))] string? parameter = null) {
-        if (value is not (>= 0d and < double.PositiveInfinity) || (!allowZero && value == 0d))
-            throw new ArgumentOutOfRangeException(parameter, value, "Fixture distances must be finite and within range.");
-    }
+    private static double Distance(double value, bool allowZero = false, [CallerArgumentExpression(nameof(value))] string? parameter = null)
+        => value switch {
+            > 0d and < double.PositiveInfinity => value,
+            0d when allowZero => value,
+            _ => throw new ArgumentOutOfRangeException(parameter, value, "Fixture distances must be finite and within range."),
+        };
 
     private static void ValidateGrid(int xCount, int yCount) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(xCount);
@@ -342,12 +331,14 @@ public static class DeterministicFixtures {
         _ = checked((xCount + 1) * (yCount + 1));
     }
 
-    private static void RequireMeshRange(double step, double maximum, double perturbation, string extentParameter) {
-        if ((float)step <= 0f || !float.IsFinite((float)maximum))
-            throw new ArgumentOutOfRangeException(extentParameter, "Fixture mesh coordinates must fit in single precision.");
-        if (!float.IsFinite((float)(maximum + perturbation)))
-            throw new ArgumentOutOfRangeException(nameof(perturbation), perturbation, "Displaced fixture mesh coordinates must fit in single precision.");
-    }
+    private static void RequireMeshRange(double step, double maximum, double perturbation, string extentParameter)
+        => _ = ((float)step, float.IsFinite((float)maximum), float.IsFinite((float)(maximum + perturbation))) switch {
+            (<= 0f, _, _) or (_, false, _) =>
+                throw new ArgumentOutOfRangeException(extentParameter, "Fixture mesh coordinates must fit in single precision."),
+            (_, _, false) =>
+                throw new ArgumentOutOfRangeException(nameof(perturbation), perturbation, "Displaced fixture mesh coordinates must fit in single precision."),
+            _ => unit,
+        };
 
     private static int GridColumns(int count) => (int)double.Ceiling(double.Sqrt(count));
 

@@ -104,9 +104,13 @@ class Sessions {
 public:
     static auto open(const ON_UUID& product) -> std::expected<rhino_session*, values::Rhino_error> {
         auto& sessions = registry();
-        const auto next = sessions.next_pool_ + decltype(pools)::ends.back();
-        return values::require(std::in_range<std::uint32_t>(next - 1U), values::Rhino_error::out_of_range).transform([&] {
-            const auto first = static_cast<std::uint32_t>(std::exchange(sessions.next_pool_, next));
+        const auto reserved = sessions.gate_.run([&] -> std::expected<std::uint32_t, values::Rhino_error> {
+            const auto next = sessions.next_pool_ + decltype(pools)::ends.back();
+            return values::require(std::in_range<std::uint32_t>(next - 1U), values::Rhino_error::out_of_range).transform([&] {
+                return static_cast<std::uint32_t>(std::exchange(sessions.next_pool_, next));
+            });
+        });
+        return reserved.transform([&](std::uint32_t first) {
             const auto owner = std::make_shared<rhino_session>(product, first);
             const auto identity = static_cast<std::uintptr_t>(first);
             sessions.gate_.run([&] { sessions.live_.emplace(identity, owner); });
@@ -143,8 +147,8 @@ private:
     }
 
     std::uint64_t next_pool_{1U};
-    values::Unfair_lock gate_{};
     ankerl::unordered_dense::map<std::uintptr_t, std::shared_ptr<rhino_session>> live_{};
+    values::Unfair_lock gate_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -200,6 +204,22 @@ extern "C" void rhino_close(rhino_session* _Nullable session) noexcept {
 }
 
 extern "C" rhino_status rhino_release(rhino_session* session, rhino_handle handle) noexcept { return entry(session_key_of(session), std::bind_back(pools, handle)); }
+
+// --- [DOCUMENTS]
+
+extern "C" rhino_status rhino_documents_read(rhino_documents* documents) noexcept {
+    return values::boundary(values::borrowed(documents), [] static {
+        return values::require_main_thread().transform(
+            [] static { return rhino_documents{.modeless = CRhinoDoc::ModelessUserInterfaceDocSerialNumber(), .target = CRhinoDoc::TargetDocSerialNumber()}; });
+    });
+}
+
+extern "C" rhino_status rhino_document_close(uint32_t document) noexcept {
+    return values::boundary([=] {
+        return document::document_at(document).and_then(
+            [=](const CRhinoDoc& held) { return values::require(held.IsClosing() || CRhinoDoc::CloseDocument(document), values::Rhino_error::declined); });
+    });
+}
 
 // --- [HOLDS]
 

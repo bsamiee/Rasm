@@ -20,7 +20,7 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effects) {
+public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effects) : IRenderedFrame {
 
     // --- [CONSTANTS]
 
@@ -44,6 +44,22 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
             .Filter(channel => !channel.Wireframe && channel.Components.ForAll(component => Planes.ContainsKey(RenderWindow.ChannelId(component))))
             .Map(static channel => channel.Channel)
             .Strict();
+
+    IO<Size> IRenderedFrame.Size => IO.pure(Size);
+
+    IO<FrameChannels> IRenderedFrame.Channels
+        => IO.lift(() => Available.Map(RenderWindow.ChannelId).Strict()).Map(static channels => new FrameChannels(channels, toHashSet(channels), None));
+
+    IO<Memory2D<float>> IRenderedFrame.Read(RenderWindow.StandardChannels channel, Option<Rectangle> region)
+        => Read(channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, Size)));
+
+    public IO<Unit> Write(FrameSave save, FilePath path)
+        => save switch {
+            FrameSave.Frame => FilePublication.Write(path, target => use(() => File.OpenRead(Path))
+                .Bind(source => IO.liftAsync(scope => source.CopyToAsync(target, scope.Token).ToUnit())).Bracket(), FileWriteMode.CreateNew),
+            FrameSave.Encoded encoded => encoded.Written(this, path),
+            FrameSave.Image => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (save, path))),
+        };
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel) => Read(channel, new Rectangle(System.Drawing.Point.Empty, Size));
 
@@ -69,7 +85,7 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
         return from read in Filled(file, lead, plane.At)
                from marked in Fault.Unless(Ascii.Equals(lead.AsSpan(0, PlaneMark.Length), PlaneMark) && new Guid(lead.AsSpan(PlaneMark.Length)) == plane.Id,
                    RhinoReason.Mismatched, plane)
-               from copied in Copy(file, plane.At + lead.Length, region, samples)
+               from copied in Copy(file, checked(plane.At + lead.Length), region, samples)
                select copied;
     }
 
@@ -112,7 +128,7 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
         using MemoryOwner<byte> header = MemoryOwner<byte>.Allocate(length + sizeof(char) + BodyMark.Length);
         return from read in Filled(file, header.Span, start)
                from marked in Fault.Unless(Ascii.Equals(header.Span[(length + sizeof(char))..], BodyMark), RhinoReason.Missing, BodyMark)
-               select (XElement.Parse(new string(MemoryMarshal.Cast<byte, char>(header.Span[..length]))), start + header.Length);
+               select (XElement.Parse(Encoding.Unicode.GetString(header.Span[..length])), start + header.Length);
     }
 
     // --- [XML]
@@ -120,11 +136,7 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
     private static Fin<FrameFile> Decoded(FilePath path, XElement xml, long body)
         => from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
            from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, size)
-           from listed in Conversions.Required(xml.Element("post-effects-new"), subject: "post-effects-new")
-           from effects in Calls.Each(
-                   toSeq(listed.Elements()).Choose(static stage => s_stages.Find(stage.Name.LocalName).Map(type => (Stage: stage, Type: type))).Strict(),
-                   (row, _) => Stage(listed, row.Stage, row.Type))
-               .Map(static stages => stages.Flatten())
+           from effects in Optional(xml.Element("post-effects-new")).Traverse(Stages).As().Map(static found => found.IfNone([]))
            from planes in Calls.Each(
                toSeq(xml.Element("channels")?.Elements("channel")),
                (channel, index) => (Value<Guid>(channel, "uuid"), Value<long>(channel, "start"))
@@ -135,6 +147,10 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
                Parameters = toHashMap(effects.Map(static row => (row.Effect.Id, row.Fields))),
                Planes = toHashMap(planes),
            };
+
+    private static Fin<Seq<(EffectEntry Effect, HashMap<string, string> Fields)>> Stages(XElement listed)
+        => toSeq(listed.Elements()).Choose(stage => s_stages.Find(stage.Name.LocalName).Map(type => (Stage: stage, Type: type)))
+            .Traverse(row => Stage(listed, row.Stage, row.Type)).As().Map(static rows => rows.Flatten());
 
     private static Fin<Seq<(EffectEntry Effect, HashMap<string, string> Fields)>> Stage(XElement effects, XElement stage, PostEffectType type)
         => (type is PostEffectType.ToneMapping

@@ -15,12 +15,12 @@ internal static class MenuElements {
     public static Fin<RuiElement> Extended(RuiDocument document, Seq<MenuExtension> extensions)
         => from _ in extensions.Traverse(static extension => Unlinked(extension.Groups, extension.Text)).As()
            from rows in extensions.Traverse(extension => Rows(document, MenuEntry.Of(document.Id, extension), Some(extension.Text), extension.Platforms)).As()
-           select Parent(new XElement("menu", new XAttribute("guid", RuiFile.ExtensionsId(document.Id))), rows.Flatten().Map(static row => row.Element));
+           select Parent(children => new XElement("menu", new XAttribute("guid", RuiFile.ExtensionsId(document.Id)), children), rows.Flatten().Map(static row => row.Element));
 
     public static Fin<Option<RuiElement>> Menu(RuiDocument document, CommandItem<Macro>.Menu menu)
         => Unlinked(menu.Groups, menu.Presentation.Name)
             .Bind(_ => Rows(document, MenuEntry.Of(document.Id, menu), None, menu.Presentation.Platforms))
-            .Map(rows => Coverage(Hosts(menu.Presentation.Platforms).Filter(platform => On(rows, platform)))
+            .Map(rows => Coverage(ToolbarElements.Hosted(menu.Presentation.Platforms).Filter(platform => On(rows, platform)))
                 .Map(scope => Element(document, RuiFile.MenuId(document.Id, menu), [], menu, scope, rows.Map(static row => row.Element))));
 
     private static Fin<Unit> Unlinked(Seq<Seq<CommandItem<Macro>>> groups, string subject)
@@ -36,12 +36,11 @@ internal static class MenuElements {
             subject);
 
     private static RuiElement Element(RuiDocument document, Guid id, Seq<XAttribute> placed, CommandItem<Macro>.Menu menu, HostPlatforms scope, Seq<RuiElement> rows)
-        => Parent(new XElement("menu", new XAttribute("guid", id), placed, ToolbarElements.Platforms(scope), document.Text.Of("text", menu.Presentation.Caption)), rows);
+        => Parent(children => new XElement("menu", new XAttribute("guid", id), placed, ToolbarElements.Platforms(scope), document.Text.Of("text", menu.Presentation.Caption),
+            children), rows);
 
-    private static RuiElement Parent(XElement parent, Seq<RuiElement> children) {
-        parent.Add(children.Map(static row => row.Element));
-        return new RuiElement(parent, children.Bind(static row => row.Scripts), []);
-    }
+    private static RuiElement Parent(Func<Seq<XElement>, XElement> parent, Seq<RuiElement> children)
+        => new(parent(children.Map(static row => row.Element)), children.Bind(static row => row.Scripts), []);
 
     private sealed record MenuRow(HostPlatforms Scope, RuiElement Element);
 
@@ -53,7 +52,7 @@ internal static class MenuElements {
                .As()
            let visible = groups.Filter(static group => !group.Rows.IsEmpty).Strict()
            let gaps = toHashMap(toSeq(
-               from platform in Hosts(scope).AsEnumerable()
+               from platform in ToolbarElements.Hosted(scope).AsEnumerable()
                from gap in visible.Filter(group => On(group.Rows, platform)).Skip(1).Choose(static group => group.Gap)
                group platform by gap into placement
                select (placement.Key, Coverage(placement).IfNone(scope))))
@@ -81,11 +80,9 @@ internal static class MenuElements {
             MenuEntry<Macro>.Submenu submenu => submenu.Menu.Presentation.Platforms.Within(scope)
                 .Traverse(platform => Rows(document, submenu.Children, None, platform).Map(children => (Platform: platform, Children: children))).As()
                 .Map(held => from row in held
-                             from visible in Coverage(Hosts(row.Platform).Filter(platform => On(row.Children, platform)))
+                             from visible in Coverage(ToolbarElements.Hosted(row.Platform).Filter(platform => On(row.Children, platform)))
                              select new MenuRow(visible, Element(document, submenu.Id, Placed(path), submenu.Menu, visible, row.Children.Map(static child => child.Element)))),
         };
-
-    private static Seq<HostPlatforms> Hosts(HostPlatforms scope) => scope == HostPlatforms.All ? ToolbarElements.Hosts : Seq(scope);
 
     private static bool On(Seq<MenuRow> rows, HostPlatforms platform) => rows.Exists(row => row.Scope.Within(platform).IsSome);
 

@@ -242,8 +242,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 (_, []) => current,
                 (true, [var first, _, ..]) => PastRange(first, shown.Last.IfNone(first)),
                 _ => numbers.Written(current, shown.Map((held, index) => Primary.ForAll(channel => channel == index)
-                    ? scale.HasStep ? scale.Nudged(held, sign, Gear.Normal)
-                        : scale.Nearest(scale.AtShare((float)scale.Share(held) + sign * Scale.Percent.Step)).At
+                    ? scale.Nudged(held, sign, Gear.Normal)
                     : held)),
             };
 

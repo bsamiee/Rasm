@@ -65,7 +65,7 @@ public static class Licensing {
         => Callbacks(license).Bind(callbacks => IO.lift(() => guard(license.Request switch {
             LicenseRequest.Capabilities { Of: var capabilities, TextMask: var mask } => members.GetLicense(capabilities, mask.ValueUnsafe(), callbacks.Validate, callbacks.Lease),
             LicenseRequest.Build { Of: var build } => members.GetLicenseByBuildType(build, callbacks.Validate, callbacks.Lease),
-        }, Errors.Cancelled).ToFin()));
+        }, Errors.Cancelled).ToFin())).OnMainThread;
 
     // --- [STATUS]
 
@@ -73,10 +73,10 @@ public static class Licensing {
         => HostEvent.Of<LicenseStateChangedEventArgs>(static handler => RhinoApp.LicenseStateChanged += handler, static handler => RhinoApp.LicenseStateChanged -= handler)
             .Choose(args => Some(args.CallingRhinoCommonAllowed ? Optional(LicenseUtils.GetOneLicenseStatus(product)) : Option<LicenseStatus>.None));
 
-    public static IO<Seq<LicenseStatus>> All => IO.lift(static () => Conversions.Rows(LicenseUtils.GetLicenseStatus()));
+    public static IO<Seq<LicenseStatus>> All => IO.lift(static () => Conversions.Rows(LicenseUtils.GetLicenseStatus())).OnMainThread;
 
     public static IO<Option<(string Name, string Organization)>> Owner
-        => Bound.Bind(static bound => IO.lift(() => bound.Members.GetLicenseOwner(out string owner, out string organization) ? Some((owner, organization)) : None));
+        => Bound.Bind(static bound => IO.lift(() => bound.Members.GetLicenseOwner(out string owner, out string organization) ? Some((owner, organization)) : None)).OnMainThread;
 
     // --- [OPERATIONS]
 
@@ -87,30 +87,33 @@ public static class Licensing {
 
         IO<Unit> ForProduct(Func<Guid, bool> request) => target.Bind(id => Decided(operation, () => request(id)));
 
-        return operation switch {
+        return (operation switch {
             LicenseOperation.Return when product.IsNone => Bound.Bind(bound => Decided(operation, bound.Members.ReturnLicense)),
             LicenseOperation.Return => ForProduct(LicenseUtils.ReturnLicense),
-            LicenseOperation.Enter { Build: var build, Standalone: var standalone } =>
+            LicenseOperation.Enter { Build: var build, Standalone: var standalone } => Attended(
                 from bound in Bound
                 from license in IO.lift(bound.License.ToFin(Fault.Of(RhinoReason.Missing, typeof(LicenseDefinition))))
                 from callbacks in Callbacks(license)
                 from entered in Decided(operation, () => bound.Members.AskUserForLicense(
                     build, standalone, license.Request is LicenseRequest.Capabilities request ? request.TextMask.ValueUnsafe() : null,
                     RhinoEtoApp.MainWindow, callbacks.Validate, callbacks.Lease))
-                select entered,
+                select entered),
             LicenseOperation.SetCapabilities { Capabilities: var capabilities, TextMask: var mask, License: var license }
                 => Bound.Bind(bound => IO.lift(() => bound.Members.SetLicenseCapabilities(mask.ValueUnsafe(), capabilities, license))),
-            LicenseOperation.Validate { Cdkey: var cdkey } => Decided(operation, () => LicenseUtils.ShowLicenseValidationUi(cdkey)),
-            LicenseOperation.LogIn => Decided(operation, LicenseUtils.LoginToCloudZoo),
-            LicenseOperation.LogOut => Decided(operation, LicenseUtils.LogoutOfCloudZoo),
+            LicenseOperation.Validate { Cdkey: var cdkey } => Attended(Decided(operation, () => LicenseUtils.ShowLicenseValidationUi(cdkey))),
+            LicenseOperation.LogIn => Attended(Decided(operation, LicenseUtils.LoginToCloudZoo)),
+            LicenseOperation.LogOut => Attended(Decided(operation, LicenseUtils.LogoutOfCloudZoo)),
             LicenseOperation.CheckOut => ForProduct(LicenseUtils.CheckOutLicense),
             LicenseOperation.CheckIn => ForProduct(LicenseUtils.CheckInLicense),
             LicenseOperation.Convert => ForProduct(LicenseUtils.ConvertLicense),
             LicenseOperation.Delete => ForProduct(LicenseUtils.DeleteLicense),
-            LicenseOperation.ChangeKey => ForProduct(RhinoApp.ChangeLicenseKey),
-            LicenseOperation.Buy => target.Bind(static id => IO.lift(() => LicenseUtils.ShowBuyLicenseUi(id))),
-        };
+            LicenseOperation.ChangeKey => Attended(ForProduct(RhinoApp.ChangeLicenseKey)),
+            LicenseOperation.Buy => Attended(target.Bind(static id => IO.lift(() => LicenseUtils.ShowBuyLicenseUi(id)))),
+        }).OnMainThread;
     }
+
+    private static IO<Unit> Attended(IO<Unit> interactive)
+        => HostLifecycle.Unattended.Bind(unattended => unattended ? IO.fail<Unit>(Errors.Cancelled) : interactive);
 
     private static IO<Unit> Decided(LicenseOperation operation, Func<bool> call) => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, operation));
 

@@ -75,7 +75,8 @@ public sealed record MeshFieldTopology(
         int Root(int index) {
             int root = index;
             while (parents[root] != root) root = parents[root];
-            for (int cursor = index; parents[cursor] != root;) {
+            int cursor = index;
+            while (parents[cursor] != root) {
                 int next = parents[cursor];
                 parents[cursor] = root;
                 cursor = next;
@@ -110,7 +111,9 @@ public sealed record MeshFieldTopology(
             int connected = mesh.TopologyVertices.ConnectedEdgesCount(index);
             incidentFaces.Clear();
             for (int slot = 0; slot < connected; slot++) {
-                int[] attached = edgeFaces[mesh.TopologyVertices.ConnectedEdge(index, slot)];
+                int edgeIndex = mesh.TopologyVertices.ConnectedEdge(index, slot);
+                if (edgeIndex < 0 || edgeIndex >= edges) continue;
+                int[] attached = edgeFaces[edgeIndex];
                 foreach (int faceIndex in attached)
                     if (!incidentFaces.Contains(faceIndex)) incidentFaces.Add(faceIndex);
             }
@@ -126,8 +129,10 @@ public sealed record MeshFieldTopology(
             for (int cursor = 0; cursor < queue.Count; cursor++) {
                 int current = queue[cursor];
                 for (int slot = 0; slot < connected; slot++) {
-                    int[] attached = edgeFaces[mesh.TopologyVertices.ConnectedEdge(index, slot)];
-                    if (!attached.Contains(current)) continue;
+                    int edgeIndex = mesh.TopologyVertices.ConnectedEdge(index, slot);
+                    if (edgeIndex < 0 || edgeIndex >= edges) continue;
+                    int[] attached = edgeFaces[edgeIndex];
+                    if (Array.IndexOf(attached, current) < 0) continue;
                     foreach (int neighbor in attached) {
                         int position = incidentFaces.IndexOf(neighbor);
                         if (position >= 0 && !visited[position]) {
@@ -172,7 +177,10 @@ public sealed record MeshField {
 
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<Option<double>> samples)
         => (Counted(mesh, space, samples.Count),
-                FiniteOptional(samples))
+                toSeq(samples.Index().Where(static row => row.Item.Exists(static value => !double.IsFinite(value)))).Strict() switch {
+                    [] => (Fin<Seq<double>>)samples.Map(static sample => sample.IfNone(double.NaN)).Strict(),
+                    var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item.IfNone(double.NaN), row.Index))),
+                })
             .Apply((_, normalized) => new MeshField(space, normalized, None, MeshFieldTopology.Of(mesh))).As();
 
     private static Fin<Unit> Counted(Mesh mesh, MeshVertexSpace space, int count) {
@@ -184,12 +192,6 @@ public sealed record MeshField {
         => toSeq(values.Index().Where(static row => !double.IsFinite(row.Item))).Strict() switch {
             [] => unit,
             var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item, row.Index))),
-        };
-
-    private static Fin<Seq<double>> FiniteOptional(Seq<Option<double>> samples)
-        => toSeq(samples.Index().Where(static row => row.Item.Exists(static value => !double.IsFinite(value)))).Strict() switch {
-            [] => samples.Map(static sample => sample.IfNone(double.NaN)).Strict(),
-            var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item.IfNone(double.NaN), row.Index))),
         };
 
     public static unsafe IO<MeshField> Of(Mesh mesh, MeshFieldKind kind)

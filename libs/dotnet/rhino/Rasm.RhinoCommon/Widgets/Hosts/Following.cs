@@ -39,6 +39,8 @@ internal static class Following {
                Targets = widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Targets).As())
                 .Map(static targets => targets.Fold(HashMap<Key, Point3d>(), static (all, held) => all + held)),
                Painted = pipeline => widgets.Bind(shown => shown.Traverse(owned => owned.Value.Draw(pipeline)).As()).Map(static _ => unit),
+               Refreshed = widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Refresh()).As()).Map(static _ => unit),
+               IsAdopting = () => children.Value.Values.Any(static owned => !owned.Value.IsPresented),
            };
 
     private static IO<Unit> Merged(Seq<Owned<ShownWidget>> rows, Atom<HashMap<uint, CameraSample>> pictures) {
@@ -62,10 +64,10 @@ internal static class Following {
         RhinoDoc doc, WidgetDefinition<TState> definition, WidgetSource<TState>.Following following, Ref<HashMap<(uint Document, Guid Owner), Owned<ShownWidget>>> widgets)
         where TState : notnull
         => (from owners in new ObjectTarget.Selected(GripTargets.Owners).In(doc)
-            let selected = owners.Filter(following.Owns).Map(static owner => owner.Id).Distinct().Strict()
-            let shown = toSeq(widgets.Value.Keys).Filter(key => key.Document == doc.RuntimeSerialNumber)
-            from removed in shown.Filter(key => !selected.Exists(id => id == key.Owner)).Traverse(key => Scopes.Clear(widgets, key)).As()
-            from added in selected.Filter(id => !shown.Exists(key => key.Owner == id))
+            let selected = toHashSet(owners.Filter(following.Owns).Map(static owner => owner.Id))
+            let shown = toHashSet(widgets.Value.Keys.Where(key => key.Document == doc.RuntimeSerialNumber).Select(static key => key.Owner))
+            from removed in toSeq(shown).Filter(id => !selected.Contains(id)).Traverse(id => Scopes.Clear(widgets, (doc.RuntimeSerialNumber, id))).As()
+            from added in toSeq(selected).Filter(id => !shown.Contains(id))
                 .Traverse(id => Scopes.Replace(widgets, (doc.RuntimeSerialNumber, id), definition.Shown(following.In(doc, id))))
                 .As()
             select unit).OnMainThread;

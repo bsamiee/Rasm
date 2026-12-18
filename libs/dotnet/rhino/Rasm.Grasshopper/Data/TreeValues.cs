@@ -4,6 +4,7 @@ using Grasshopper2.Data.Rules;
 using Grasshopper2.Types.Assistant;
 using Grasshopper2.Types.Conversion;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Data;
@@ -31,14 +32,10 @@ public readonly union Sites(SiteRule, string) {
 
 public static class TreeValues {
     extension<T>(Tree<T> tree) where T : notnull {
-        public Fin<Tree<T>> Matching(Sites sites)
-            => from rule in sites.Rule
-               let matched = tree.Paths.Forwards.Index().Where(row => rule.IsMatch(row.Item)).ToArray()
-               select matched.Length == tree.PathCount && !rule.HasItemRule
-                   ? tree
-                   : Garden.TreeFromTwigs(new Paths(matched.Select(static row => row.Item)), matched.Select(row => rule.HasItemRule
-                       ? tree.Twigs[row.Index].RemovePattern(Enumerable.Range(0, tree.Twigs[row.Index].LeafCount).Select(rule.IsMatch), RemovalMethod.RemoveWhenFalse)
-                       : tree.Twigs[row.Index]));
+        public Fin<Tree<T>> Matching(Sites sites) => sites.Rule.Map(rule => Selected(tree, rule, RemovalMethod.RemoveWhenFalse));
+
+        public Fin<(Tree<T> Matched, Tree<T> Rest)> Partitioned(Sites sites)
+            => sites.Rule.Map(rule => (Selected(tree, rule, RemovalMethod.RemoveWhenFalse), Selected(tree, rule, RemovalMethod.RemoveWhenTrue)));
 
         public IO<Tree<TOut>> Each<TOut>(Func<T, IO<TOut>> body) where TOut : notnull
             => tree.Each<TOut>((_, pear) => body(pear.Item).Map(value => Garden.Pear(value, pear.Meta)));
@@ -75,7 +72,7 @@ public static class TreeValues {
                from capacity in Fault.Unless(growth.Sum(row => long.Max(0, 1L + row.Last - (row.Branch < 0 ? 0 : tree.Twigs[row.Branch].LeafCount))) <= int.MaxValue - (long)tree.LeafCount,
                    RhinoReason.OutOfRange, tree.LeafCount)
                let added = edits.Select(static group => group.Key).Where(path => !tree.Paths.Exists(path)).ToArray()
-               select Replaced(tree, added.Length == 0 ? tree.Paths : new Paths(tree.Paths.Forwards.Concat(added).Order()), edits);
+               select Replaced(tree, added.Length == 0 ? tree.Paths : Paths.FromUnsorted(tree.Paths.Forwards.Concat(added)), edits);
 
         public IO<Tree<T>> Modified(Func<Modifiers, Modifiers> modifiers) => IO.lift(environment => modifiers(Modifiers.Empty).Apply(tree, environment.Token));
     }
@@ -105,10 +102,8 @@ public static class TreeValues {
                     ? Fin.Succ(moved)
                     : Fault.Of(RhinoReason.Declined, (site, pear.Type))).Run(), cancellationToken));
 
-        public Fin<Tree<T>> Converted<T>(CancellationToken cancellationToken = default, Merit maximum = Merit.Weird) where T : notnull {
-            cancellationToken.ThrowIfCancellationRequested();
-            return tree is Tree<T> typed ? typed : tree.MapPears<T>((site, pear) => pear.Converted<T>(site, maximum), cancellationToken);
-        }
+        public Fin<Tree<T>> Converted<T>(CancellationToken cancellationToken = default, Merit maximum = Merit.Weird) where T : notnull
+            => tree is Tree<T> typed ? typed : tree.MapPears<T>((site, pear) => pear.Converted<T>(site, maximum), cancellationToken);
     }
 
     extension(IPear pear) {
@@ -120,41 +115,46 @@ public static class TreeValues {
                         inner: Optional(explanation).Map(static reason => Error.New(reason)));
     }
 
-    private static Tree<T> Replaced<T>(Tree<T> tree, Paths paths, ILookup<Grasshopper2.Data.Path, (Site Site, Pear<T>? Pear)> edits) where T : notnull
-        => edits.Count == 0 ? tree : Garden.TreeFromTwigs(paths, paths.Forwards.Index().Select(row => {
-            int index = ReferenceEquals(paths, tree.Paths) ? row.Index : tree.Paths.Index(row.Item);
-            Twig<T> twig = index < 0 ? Garden.TwigEmpty<T>() : tree.Twigs[index];
-            return edits.Contains(row.Item) ? Replaced(twig, edits[row.Item].ToDictionary(static edit => edit.Site.Item, static edit => edit.Pear)) : twig;
-        }).ToArray());
+    private static Tree<T> Selected<T>(Tree<T> tree, SiteRule rule, RemovalMethod removal) where T : notnull
+        => toSeq(tree.Paths.Forwards.Index()).Choose(row => (rule.IsMatch(row.Item), rule.HasItemRule, removal) switch {
+            (true, true, _) => Some((Path: row.Item, Twig: tree.Twigs[row.Index].RemovePattern(Enumerable.Range(0, tree.Twigs[row.Index].LeafCount).Select(rule.IsMatch), removal))),
+            (true, false, RemovalMethod.RemoveWhenFalse) or (false, _, RemovalMethod.RemoveWhenTrue) => Some((Path: row.Item, Twig: tree.Twigs[row.Index])),
+            (true, false, RemovalMethod.RemoveWhenTrue) or (false, _, RemovalMethod.RemoveWhenFalse) => None,
+        }).Strict() switch {
+            var kept when kept.Count == tree.PathCount && !rule.HasItemRule => tree,
+            var kept => Garden.TreeFromTwigs(Paths.FromSortedUnchecked([.. kept.Map(static row => row.Path)]), kept.Map(static row => row.Twig)),
+        };
 
-    private static Twig<T> Replaced<T>(Twig<T> twig, Dictionary<int, Pear<T>?> edits) where T : notnull {
-        int count = int.Max(twig.LeafCount, edits.Keys.Max() + 1);
-        return twig.ItemCount == 0 && edits.Values.All(static pear => pear is null) ? Garden.TwigNulls<T>(count)
-            : Garden.TwigFromPears(Enumerable.Range(0, count).Select(item => edits.TryGetValue(item, out Pear<T>? pear)
+    private static Tree<T> Replaced<T>(Tree<T> tree, Paths paths, ILookup<Grasshopper2.Data.Path, (Site Site, Pear<T>? Pear)> edits) where T : notnull
+        => edits.Count == 0 ? tree : Garden.TreeFromTwigs(paths, paths.Forwards.Index().Select(row =>
+            (ReferenceEquals(paths, tree.Paths) ? Some(row.Index) : Conversions.Present(tree.Paths.Index(row.Item)))
+                .Match(Some: index => tree.Twigs[index], None: Garden.TwigEmpty<T>) switch {
+                    var twig when edits.Contains(row.Item) => Replaced(twig, edits[row.Item].ToDictionary(static edit => edit.Site.Item, static edit => edit.Pear)),
+                    var twig => twig,
+                }).ToArray());
+
+    private static Twig<T> Replaced<T>(Twig<T> twig, Dictionary<int, Pear<T>?> edits) where T : notnull
+        => (Count: int.Max(twig.LeafCount, edits.Keys.Max() + 1), Blank: twig.ItemCount == 0 && edits.Values.All(static pear => pear is null)) switch {
+            { Blank: true } shape => Garden.TwigNulls<T>(shape.Count),
+            var shape => Garden.TwigFromPears(Enumerable.Range(0, shape.Count).Select(item => edits.TryGetValue(item, out Pear<T>? pear)
                 ? pear
-                : item < twig.LeafCount ? twig[item] : null));
-    }
+                : item < twig.LeafCount ? twig[item] : null)),
+        };
 
     private static Fin<Twig<TOut>> MapTwig<TIn, TOut>(ITwig twig, IEnumerable<TIn?> pears, Func<int, TIn, Fin<Pear<TOut>>> map, CancellationToken cancellationToken)
-        where TIn : class, IPear where TOut : notnull {
-        cancellationToken.ThrowIfCancellationRequested();
-        return twig.ItemCount == 0 ? Garden.TwigNulls<TOut>(twig.LeafCount)
-            : Mapped(pears, map, cancellationToken).Map(static held => Garden.TwigFromPears(held));
-    }
+        where TIn : class, IPear where TOut : notnull
+        => twig.ItemCount == 0 ? Garden.TwigNulls<TOut>(twig.LeafCount) : Mapped(pears, map, cancellationToken).Map(static held => Garden.TwigFromPears(held));
 
     private static Fin<TTree> Mapped<TTwig, TTree>(Paths paths, Func<Grasshopper2.Data.Path, int, Fin<TTwig>> branch, Func<Paths, IEnumerable<TTwig>, TTree> built,
-        CancellationToken cancellationToken) {
-        cancellationToken.ThrowIfCancellationRequested();
-        return toSeq(paths.Forwards.Index()).Traverse(row => {
-            cancellationToken.ThrowIfCancellationRequested();
-            return branch(row.Item, row.Index);
-        }).As().Map(twigs => built(paths, twigs));
-    }
+        CancellationToken cancellationToken)
+        => Settled(cancellationToken, toSeq(paths.Forwards.Index().TakeWhile(_ => !cancellationToken.IsCancellationRequested))
+            .Traverse(row => branch(row.Item, row.Index)).As()).Map(twigs => built(paths, twigs));
 
     private static Fin<Seq<TOut?>> Mapped<TIn, TOut>(IEnumerable<TIn?> pears, Func<int, TIn, Fin<TOut>> map, CancellationToken cancellationToken)
         where TIn : class, IPear where TOut : class, IPear
-        => toSeq(pears.Index()).Traverse(row => {
-            cancellationToken.ThrowIfCancellationRequested();
-            return row.Item is { } pear ? map(row.Index, pear).Map(static TOut? (held) => held) : Fin.Succ<TOut?>(value: null);
-        }).As();
+        => Settled(cancellationToken, toSeq(pears.Index().TakeWhile(_ => !cancellationToken.IsCancellationRequested))
+            .Traverse(row => row.Item is { } pear ? map(row.Index, pear).Map(static TOut? (held) => held) : Fin.Succ<TOut?>(value: null)).As());
+
+    private static Fin<TResult> Settled<TResult>(CancellationToken cancellationToken, Fin<TResult> result)
+        => cancellationToken.IsCancellationRequested ? Errors.Cancelled : result;
 }

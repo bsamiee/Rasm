@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -28,6 +29,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -292,18 +294,26 @@ auto target_texel(const Surface& surface, metal_denoise_kind kind) noexcept -> s
 }
 
 auto write_texel(id<MTLBuffer> _Nonnull buffer, std::size_t pixel_index, const std::array<float, 4>& values, metal_pixel_format format) -> void {
-    const std::size_t offset = pixel_index * channels_per_pixel;
-    const auto write = [&]<typename Channel>(std::span<Channel> channels) {
-        std::ranges::transform(values, channels.subspan(offset, channels_per_pixel).begin(), [](float level) { return static_cast<Channel>(level); });
-    };
-    format == metal_pixel_format_half4 ? write(buffer_span<_Float16>(buffer)) : write(buffer_span<float>(buffer));
+    const auto half = format == metal_pixel_format_half4;
+    const auto narrowed = half ? std::apply([](auto... channel) { return std::array{static_cast<_Float16>(channel)...}; }, values) : std::array<_Float16, channels_per_pixel>{};
+    const auto texel = half ? std::span<const std::byte>{std::as_bytes(std::span{narrowed})} : std::span<const std::byte>{std::as_bytes(std::span{values})};
+    const auto destination = buffer_span<std::byte>(buffer).subspan(pixel_index * texel.size(), texel.size());
+    std::ranges::copy(texel, destination.begin());
 }
 
-auto read_output_floats(const Scene& scene) -> std::vector<float> {
-    const std::size_t count = scene.clean.size();
-    return scene.spec.format == metal_pixel_format_half4
-               ? (buffer_span<const _Float16>(scene.output).first(count) | std::views::transform([](_Float16 val) { return static_cast<float>(val); }) | std::ranges::to<std::vector>())
-               : (buffer_span<const float>(scene.output).first(count) | std::ranges::to<std::vector>());
+auto read_output_floats(const Scene& scene) -> std::expected<std::vector<float>, std::string> {
+    const auto bytes = buffer_span<const std::byte>(scene.output);
+    const auto read = [&]<typename Channel> -> std::expected<std::vector<float>, std::string> {
+        const auto count = bytes.size() / sizeof(Channel);
+        const auto decoded = std::views::indices(count) | std::views::transform([bytes](std::size_t index) {
+            std::array<std::byte, sizeof(Channel)> representation{};
+            std::ranges::copy(bytes.subspan(index * representation.size(), representation.size()), representation.begin());
+            return static_cast<float>(std::bit_cast<Channel>(representation));
+        });
+        return bytes.size() % sizeof(Channel) == 0U && count == scene.clean.size() ? std::expected<std::vector<float>, std::string>{std::ranges::to<std::vector>(decoded)}
+                                                                                   : std::unexpected{std::string{"Expected a shared OIDN output buffer with the scene's byte length"}};
+    };
+    return scene.spec.format == metal_pixel_format_half4 ? read.template operator()<_Float16>() : read.template operator()<float>();
 }
 
 auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -> std::expected<Scene, std::string> {
@@ -313,7 +323,8 @@ auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -
     const std::size_t plane_bytes = pixels * bpp;
     return test::metal::collected(std::views::indices(3U + alternating_frames) | std::views::transform([device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
         const id<MTLBuffer> plane = [device newBufferWithLength:plane_bytes options:MTLResourceStorageModeShared];
-        return plane == nil ? std::expected<id<MTLBuffer>, std::string>{std::unexpect, "Cannot allocate shared HDR and AOV buffers"} : std::expected<id<MTLBuffer>, std::string>{plane};
+        return plane != nil && buffer_span<const std::byte>(plane).size() == plane_bytes ? std::expected<id<MTLBuffer>, std::string>{plane}
+                                                                                         : std::unexpected{std::string{"Cannot allocate shared HDR and AOV buffers"}};
     })).transform([&](const std::vector<id<MTLBuffer>>& planes) {
         const auto plane = [&planes](std::size_t at) { return static_cast<id<MTLBuffer> _Nonnull>(planes[at]); };
         auto noise = std::views::indices(alternating_frames) | std::views::transform([&](std::size_t frame) {
@@ -399,16 +410,17 @@ auto request_of(const Scene& scene, const Frame& frame) noexcept -> metal_denois
 }
 
 auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, std::string> {
-    const std::vector<float> output = read_output_floats(scene);
-    const double squared = std::ranges::fold_left(std::views::indices(scene.pixels() * 3U), 0.0, [&](double held, std::size_t channel) {
-        const std::size_t at = ((channel / 3U) * channels_per_pixel) + (channel % 3U);
-        const double error = static_cast<double>(output[at]) - static_cast<double>(scene.clean[at]);
-        return held + (error * error);
+    return read_output_floats(scene).and_then([&](const std::vector<float>& output) -> std::expected<Oracle, std::string> {
+        const double squared = std::ranges::fold_left(std::views::indices(scene.pixels() * 3U), 0.0, [&](double held, std::size_t channel) {
+            const std::size_t at = ((channel / 3U) * channels_per_pixel) + (channel % 3U);
+            const double error = static_cast<double>(output[at]) - static_cast<double>(scene.clean[at]);
+            return held + (error * error);
+        });
+        const Oracle oracle{.digest = digest(output), .denoised_mse = squared / static_cast<double>(scene.pixels() * 3U)};
+        return std::ranges::all_of(output, [](float level) { return std::isfinite(level); }) && oracle.denoised_mse < frame.initial_mse * 0.55
+                   ? std::expected<Oracle, std::string>{oracle}
+                   : std::unexpected{std::string{"OIDN output is not finite or did not reduce input error"}};
     });
-    const Oracle oracle{.digest = digest(output), .denoised_mse = squared / static_cast<double>(scene.pixels() * 3U)};
-    return std::ranges::all_of(output, [](float level) { return std::isfinite(level); }) && oracle.denoised_mse < frame.initial_mse * 0.55
-               ? std::expected<Oracle, std::string>{oracle}
-               : std::unexpected{std::string{"OIDN output is not finite or did not reduce input error"}};
 }
 
 auto execute_request(const Session& session, const metal_denoise_request& request) -> std::expected<void, std::string> {

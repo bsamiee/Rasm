@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rhino;
 using Rhino.UI;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Toolbars;
 
@@ -120,29 +121,23 @@ public static class MenuEntry {
             .Flatten()
             .Strict();
 
-    private static Seq<MenuEntry<TAction>> Visible<TAction>(Seq<MenuEntry<TAction>> entries) where TAction : notnull {
-        Seq<MenuEntry<TAction>> filtered = entries.Choose(static entry => entry switch {
-            MenuEntry<TAction>.Separator separator => Some<MenuEntry<TAction>>(separator),
-            MenuEntry<TAction>.Item { Run.Presentation.Platforms.IsCurrent: true } item => Some<MenuEntry<TAction>>(item),
-            MenuEntry<TAction>.Item => Option<MenuEntry<TAction>>.None,
-            MenuEntry<TAction>.Submenu { Menu.Presentation.Platforms.IsCurrent: true } submenu
-                => Visible(submenu.Children) switch {
-                    { IsEmpty: false } children => Some<MenuEntry<TAction>>(submenu with { Children = children }),
-                    _ => Option<MenuEntry<TAction>>.None,
-                },
-            MenuEntry<TAction>.Submenu => Option<MenuEntry<TAction>>.None,
-        }).Strict();
+    private static Seq<MenuEntry<TAction>> Visible<TAction>(Seq<MenuEntry<TAction>> entries) where TAction : notnull
+        => toSeq(entries.Segment(static entry => entry is MenuEntry<TAction>.Separator))
+            .Map(static run => (Gap: toSeq(run).Head.Filter(static head => head is MenuEntry<TAction>.Separator), Rows: toSeq(run).Choose(Shown<TAction>).Strict()))
+            .Filter(static run => !run.Rows.IsEmpty)
+            .Map(static (run, index) => index is 0 ? run.Rows : run.Gap.ToSeq() + run.Rows)
+            .Flatten()
+            .Strict();
 
-        (Seq<MenuEntry<TAction>> Rows, Option<MenuEntry<TAction>.Separator> Pending) separated = filtered.Fold(
-            (Rows: Seq<MenuEntry<TAction>>(), Pending: Option<MenuEntry<TAction>.Separator>.None),
-            static (acc, entry) => entry switch {
-                MenuEntry<TAction>.Separator separator => acc.Rows.IsEmpty ? acc : (acc.Rows, Some(separator)),
-                MenuEntry<TAction>.Item or MenuEntry<TAction>.Submenu => (acc.Pending.Match(
-                    Some: pending => acc.Rows.Add(pending).Add(entry),
-                    None: () => acc.Rows.Add(entry)), None),
-            });
-        return separated.Rows.Strict();
-    }
+    private static Option<MenuEntry<TAction>> Shown<TAction>(MenuEntry<TAction> entry) where TAction : notnull
+        => entry switch {
+            MenuEntry<TAction>.Item { Run.Presentation.Platforms.IsCurrent: true } item => Some<MenuEntry<TAction>>(item),
+            MenuEntry<TAction>.Submenu { Menu.Presentation.Platforms.IsCurrent: true } submenu => Visible(submenu.Children) switch {
+                { IsEmpty: false } children => Some<MenuEntry<TAction>>(submenu with { Children = children }),
+                _ => None,
+            },
+            MenuEntry<TAction>.Separator or MenuEntry<TAction>.Item or MenuEntry<TAction>.Submenu => None,
+        };
 
     private static Seq<MenuEntry<TAction>> Presses<TAction>(Guid menu, Guid id, CommandItem<TAction>.Run run, MenuMark mark) where TAction : notnull
         => [

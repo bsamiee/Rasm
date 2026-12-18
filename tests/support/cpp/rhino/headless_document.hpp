@@ -7,6 +7,9 @@
 #include <rhinoSdkApp.h>
 #include <rhinoSdkDoc.h>
 
+#include <algorithm>
+#include <optional>
+
 namespace test {
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -20,16 +23,14 @@ class Headless_document {
     };
 
     struct Close {
+        static auto close(unsigned int serial) noexcept -> void {
+            const auto* const doc = on_main_thread() ? CRhinoDoc::FromRuntimeSerialNumber(serial) : nullptr;
+            std::ranges::for_each(doc != nullptr && !doc->IsClosing() ? std::optional{serial} : std::nullopt, CRhinoDoc::CloseDocument);
+        }
+
         static auto operator()(unsigned int serial) noexcept -> void {
-            const auto close = [serial] noexcept {
-                if (!on_main_thread()) {
-                    return;
-                }
-                if (const auto* doc = CRhinoDoc::FromRuntimeSerialNumber(serial); doc != nullptr && !doc->IsClosing()) {
-                    (void)CRhinoDoc::CloseDocument(serial);
-                }
-            };
-            pthread_main_np() != 0 ? close() : dispatch_async(dispatch_get_main_queue(), ^{ close(); });
+            const auto schedule = pthread_main_np() != 0 ? close : +[](unsigned int retired) static noexcept { dispatch_async(dispatch_get_main_queue(), ^{ close(retired); }); };
+            schedule(serial);
         }
     };
 
@@ -54,14 +55,14 @@ public:
 
 private:
     const boost::scope::unique_resource<unsigned int, Close, Serial> ownership_{[] static {
-        if (!on_main_thread()) {
-            return CRhinoDoc::NullRuntimeSerialNumber;
-        }
-        ON::Begin();
-        CRhinoCreateDocumentOptions options;
-        options.SetCreateHeadless(true);
-        options.SetCreateDefaultViews(false);
-        return CRhinoDoc::CreateDocument(nullptr, &options);
+        const auto create = [] static {
+            ON::Begin();
+            CRhinoCreateDocumentOptions options;
+            options.SetCreateHeadless(true);
+            options.SetCreateDefaultViews(false);
+            return CRhinoDoc::CreateDocument(nullptr, &options);
+        };
+        return on_main_thread() ? create() : CRhinoDoc::NullRuntimeSerialNumber;
     }()};
 };
 

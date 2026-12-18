@@ -30,6 +30,7 @@
 #include <array>
 #include <bit>
 #include <latch>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -51,25 +52,39 @@ struct Sheet_reply {
     auto operator==(const Sheet_reply&) const -> bool = default;
 };
 
+struct Sheet_replies {
+    std::mutex mutex;
+    std::vector<Sheet_reply> values;
+};
+
 }
 
-@interface SheetDelegate : NSObject {
-    std::mutex mutex_;
-    std::vector<Sheet_reply> replies_;
-}
+@interface SheetDelegate : NSObject
 - (void)sheetDidEnd:(id)sender returnCode:(NSInteger)response contextInfo:(void*)context;
 - (std::vector<Sheet_reply>)replies;
 @end
 
+@interface SheetDelegate ()
+@property(nonatomic) std::shared_ptr<Sheet_replies> observation;
+@end
+
 @implementation SheetDelegate
+- (instancetype)init {
+    self = [super init];
+    self.observation = self != nil ? std::make_shared<Sheet_replies>() : nullptr;
+    return self;
+}
+
 - (void)sheetDidEnd:(id)sender returnCode:(NSInteger)response contextInfo:(void*)context {
-    const std::scoped_lock lock{mutex_};
-    replies_.emplace_back(sender, response, context, NSThread.isMainThread != NO);
+    const auto observation = self.observation;
+    const std::scoped_lock lock{observation->mutex};
+    observation->values.emplace_back(sender, response, context, NSThread.isMainThread != NO);
 }
 
 - (std::vector<Sheet_reply>)replies {
-    const std::scoped_lock lock{mutex_};
-    return replies_;
+    const auto observation = self.observation;
+    const std::scoped_lock lock{observation->mutex};
+    return observation->values;
 }
 @end
 
@@ -229,9 +244,10 @@ TEST_CASE("Named Foundation writes replace and remove the isolated persistent do
         CFPreferencesSetMultiple((__bridge CFDictionaryRef)initial, nullptr, domain, user, host);
         CFPreferencesSetValue((__bridge CFStringRef)profile.alerts, (__bridge CFStringRef)unrelated.directory, other_domain, user, host);
 
-        CHECK([initial isEqualToDictionary:[profile.original persistentDomainForName:application]]);
+        CHECK([[profile.original persistentDomainForName:application] isEqualToDictionary:initial]);
         [profile.original setPersistentDomain:replacement forName:application];
-        CHECK([replacement isEqualToDictionary:CFBridgingRelease(CFPreferencesCopyMultiple(nullptr, domain, user, host))]);
+        NSDictionary<NSString*, id>* const stored = CFBridgingRelease(CFPreferencesCopyMultiple(nullptr, domain, user, host));
+        CHECK([stored isEqualToDictionary:replacement]);
         CHECK([[NSUserDefaults.standardUserDefaults stringForKey:profile.alerts] isEqualToString:unrelated.alerts]);
 
         [profile.original removePersistentDomainForName:application];
@@ -462,7 +478,7 @@ TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "
         NSWindow* const window = make_window();
         window.title = profile.domain;
         background_license_progress_set(1);
-        [app _orderFrontModalWindow:window relativeToWindow:nil];
+        CHECK([app _orderFrontModalWindow:window relativeToWindow:nil] == app);
         background_license_progress_set(0);
         REQUIRE_FALSE([NSFileManager.defaultManager fileExistsAtPath:profile.alerts]);
 
@@ -475,7 +491,7 @@ TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "
             background_license_progress_set(0);
         }};
         enabled.wait();
-        [app _orderFrontModalWindow:window relativeToWindow:nil];
+        CHECK([app _orderFrontModalWindow:window relativeToWindow:nil] == app);
         observed.count_down();
         CHECK([profile.log() containsString:window.title]);
     }

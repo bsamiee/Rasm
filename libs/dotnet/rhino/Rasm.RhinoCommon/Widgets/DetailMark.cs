@@ -56,10 +56,14 @@ public closed record DetailMark {
             double gap = style.Map(held => double.Min(double.Abs(Offset), held.ExtensionOffset * size)).IfNone(Witness.Gap);
             double overrun = style.Map(held => held.ExtensionOverrun * size).IfNone(Witness.Overrun);
             double arrowLength = style.Map(held => double.Min(span.Length / 3d, held.ArrowLength * size)).IfNone(0d);
+            Seq<Point2d> witnesses = Offset is not 0d && Witness.Weight > 0d && double.Abs(Offset) + overrun > gap
+                ? Seq((Point: From, Hidden: style.Exists(static held => held.SuppressExtension1)),
+                    (Point: To, Hidden: style.Exists(static held => held.SuppressExtension2)))
+                    .Filter(static end => !end.Hidden).Map(static end => end.Point)
+                : [];
             return Seq<DetailMark>(new Path([start, end], Ink, Width) { Dash = Dash })
-                + (Offset is not 0d && Witness.Weight > 0d && double.Abs(Offset) + overrun > gap ? Seq(From, To) : [])
-                    .Map(at => (DetailMark)new Path([at + normal * (side * gap), at + normal * (Offset + side * overrun)],
-                        Witness.Ink.IfNone(Ink), Witness.Weight * Width))
+                + witnesses.Map(at => (DetailMark)new Path([at + normal * (side * gap), at + normal * (Offset + side * overrun)],
+                    Witness.Ink.IfNone(Ink), Witness.Weight * Width))
                 + Terminal(start, tangent, Start.Length, Start.Weight, Start.Ink.IfNone(Ink), StartTerminator, style.Bind(static held => held.Start))
                 + Terminal(end, -tangent, End.Length, End.Weight, End.Ink.IfNone(Accent), EndTerminator, style.Bind(static held => held.End))
                 + Caption.Map(caption => (DetailMark)new Label(start + span / 2d + normal * (side * CaptionGap.IfNone(
@@ -70,12 +74,11 @@ public closed record DetailMark {
                 }).ToSeq();
 
             Seq<DetailMark> Terminal(Point2d tip, Vector2d direction, double length, double weight, ColorBinding color,
-                Option<Terminator> form, Option<TerminatorShape> inherited)
-                => form.Match(
-                    Some: terminal => Terminated(tip, direction, length, weight * Width, color, terminal.Shape),
-                    None: () => inherited.Match(
-                        Some: terminal => Terminated(tip, direction, arrowLength, weight * Width, color, terminal),
-                        None: () => Terminated(tip, direction, length, weight * Width, color, s_tick)));
+                Option<Terminator> form, Option<TerminatorShape> inherited) {
+                (double spanLength, TerminatorShape shape) = form.Map(terminal => (length, terminal.Shape))
+                    .IfNone(() => inherited.Map(terminal => (arrowLength, terminal)).IfNone((length, s_tick)));
+                return Terminated(tip, direction, spanLength, weight * Width, color, shape);
+            }
         }
     }
 
@@ -134,7 +137,8 @@ public closed record DetailMark {
             Seq<DetailMark> Spaced() {
                 double stride = double.Clamp(double.Ceiling(divisions * MinimumSpacing / double.Min(length, 2d * radius)), 1d, divisions);
                 Vector2d normal = new Vector2d(-along.Y, along.X) / length;
-                return toSeq(Range(1, (int)double.Ceiling(divisions / stride) - 1))
+                int count = int.Max(0, (int)double.Ceiling(divisions / stride - 1e-9d) - 1);
+                return toSeq(Range(1, count))
                     .Map(index => (At: From + along * (index * stride / divisions), Mark: Appearance((int)(index * stride))))
                     .Filter(static tick => double.IsFinite(tick.Mark.Length) && tick.Mark.Length is not 0d && tick.Mark.Width is > 0d and < double.PositiveInfinity)
                     .Map(tick => (DetailMark)new Path([tick.At, tick.At + normal * tick.Mark.Length], tick.Mark.Ink, tick.Mark.Width));
@@ -159,7 +163,7 @@ public closed record DetailMark {
                 double phase = double.Ieee754Remainder(origin, step);
                 int first = (int)double.Ceiling((-radius - phase) / step);
                 int last = (int)double.Floor((radius - phase) / step);
-                return toSeq(Range(first, last - first + 1)).Map(index => double.FusedMultiplyAdd(index, step, phase));
+                return toSeq(Range(first, int.Max(0, last - first + 1))).Map(index => double.FusedMultiplyAdd(index, step, phase));
             }
         }
     }
@@ -194,27 +198,49 @@ public closed record DetailMark {
 public sealed record DetailDimensionStyle(
     double ArrowLength, double TextGap, double ExtensionOffset, double ExtensionOverrun, Option<TerminatorShape> Start, Option<TerminatorShape> End) {
     private static readonly TerminatorShape.Blank s_blank = new();
+    private static readonly TerminatorShape.Path s_shortArrow = new([(0.75d, -0.35d), (0d, 0d), (0.75d, 0.35d)], Filled: true);
+    private static readonly TerminatorShape.Path s_longArrow = new([(1.25d, -0.2d), (0d, 0d), (1.25d, 0.2d)], Filled: true);
+    private static readonly TerminatorShape.Path s_longerArrow = new([(1.5d, -0.15d), (0d, 0d), (1.5d, 0.15d)], Filled: true);
+    private static readonly TerminatorShape.Path s_datumTriangle = new([(0.866d, -0.5d), (0d, 0d), (0.866d, 0.5d)], Filled: true);
+    private static readonly TerminatorShape.Path s_rectangle = new([(0d, -0.25d), (1d, -0.25d), (1d, 0.25d), (0d, 0.25d)], Filled: true);
 
-    public static Option<DetailDimensionStyle> From(DimensionStyle style) {
-        double height = style.TextHeight;
-        double arrow = style.ArrowLength / height;
-        double textGap = style.TextGap / height;
-        double offset = style.ExtensionLineOffset / height;
-        double overrun = style.ExtensionLineExtension / height;
-        return height is > 0d and < double.PositiveInfinity
-            && arrow is >= 0d and < double.PositiveInfinity && textGap is >= 0d and < double.PositiveInfinity
-            && offset is >= 0d and < double.PositiveInfinity && overrun is >= 0d and < double.PositiveInfinity
-            ? new DetailDimensionStyle(arrow, textGap, offset, overrun, Shape(style.ArrowType1), Shape(style.ArrowType2))
-            : None;
-    }
+    public bool SuppressExtension1 { get; init; }
+    public bool SuppressExtension2 { get; init; }
+
+    public static Option<DetailDimensionStyle> From(DimensionStyle style)
+        => style.TextHeight switch {
+            > 0d and < double.PositiveInfinity and var height => (
+                Arrow: style.ArrowLength / height,
+                TextGap: style.TextGap / height,
+                Offset: style.ExtensionLineOffset / height,
+                Overrun: style.ExtensionLineExtension / height) switch {
+                    var (arrow, textGap, offset, overrun) when arrow is >= 0d and < double.PositiveInfinity
+                        && textGap is >= 0d and < double.PositiveInfinity
+                        && offset is >= 0d and < double.PositiveInfinity
+                        && overrun is >= 0d and < double.PositiveInfinity
+                        => new DetailDimensionStyle(arrow, textGap, offset, overrun,
+                            style.SuppressArrow1 ? Some<TerminatorShape>(s_blank) : Shape(style.ArrowType1),
+                            style.SuppressArrow2 ? Some<TerminatorShape>(s_blank) : Shape(style.ArrowType2)) {
+                            SuppressExtension1 = style.SuppressExtension1,
+                            SuppressExtension2 = style.SuppressExtension2,
+                        },
+                    _ => None,
+                },
+            _ => None,
+        };
 
     private static Option<TerminatorShape> Shape(DimensionStyle.ArrowType type)
         => type switch {
             DimensionStyle.ArrowType.None => s_blank,
             DimensionStyle.ArrowType.SolidTriangle => Terminator.ClosedArrow.Shape,
+            DimensionStyle.ArrowType.ShortTriangle => s_shortArrow,
+            DimensionStyle.ArrowType.LongTriangle => s_longArrow,
+            DimensionStyle.ArrowType.LongerTriangle => s_longerArrow,
+            DimensionStyle.ArrowType.SolidDatumTriangle => s_datumTriangle,
             DimensionStyle.ArrowType.OpenArrow => Terminator.OpenArrow.Shape,
             DimensionStyle.ArrowType.Tick => Terminator.Oblique.Shape,
             DimensionStyle.ArrowType.Dot => Terminator.Dot.Shape,
-            _ => None,
+            DimensionStyle.ArrowType.Rectangle => s_rectangle,
+            DimensionStyle.ArrowType.UserBlock => None,
         };
 }

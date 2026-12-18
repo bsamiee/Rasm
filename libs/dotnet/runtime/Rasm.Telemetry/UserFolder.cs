@@ -23,19 +23,23 @@ public sealed partial class UserFolder {
     public static readonly UserFolder Runtime = new("RUNTIME_DIR", identity, static name =>
         Path.Join(OperatingSystem.IsLinux() ? Based("XDG_RUNTIME_DIR", Path.Join(Path.GetTempPath(), Environment.UserName)) : Path.GetTempPath(), name));
 
+    private static readonly Lazy<Seq<string>> s_settings = new(static () => Items.Select(static folder => folder.Setting).Distinct(StringComparer.Ordinal).ToSeq().Strict());
+
     private static UserFolder Rendered(string kind) => new(OutputSetting, root => Path.Join(root, kind), name => Path.Join(Cached(name), kind));
 
-    private readonly string _setting;
+    public string Setting { get; }
 
     // --- [PATHS]
 
-    public string Of(IConfiguration settings, string name) => Resolve(Root(settings, _setting).Path, name);
+    public string Of(IConfiguration settings, string name) => Resolved(settings, name).Path;
 
-    internal static (string Directory, Seq<SettingRejection> Rejected) Read(IConfiguration settings, string name) {
-        FrozenDictionary<string, (Option<string> Path, Option<SettingRejection> Rejection)> roots = Items.Select(static folder => folder._setting)
-            .Distinct(StringComparer.Ordinal).ToFrozenDictionary(static key => key, key => Root(settings, key), StringComparer.Ordinal);
-        return (Log.Resolve(roots[Log._setting].Path, name), toSeq(roots.Values).Choose(static root => root.Rejection));
+    public (string Path, Option<SettingRejection> Rejection) Resolved(IConfiguration settings, string name) {
+        (Option<string> root, Option<SettingRejection> rejection) = Root(settings, Setting);
+        return (root.Match(Some: Within, None: () => Fallback(name)), rejection);
     }
+
+    internal static (string Directory, Seq<SettingRejection> Rejected) Read(IConfiguration settings, string name)
+        => (Log.Of(settings, name), s_settings.Value.Choose(key => Root(settings, key).Rejection).Strict());
 
     private static (Option<string> Path, Option<SettingRejection> Rejection) Root(IConfiguration settings, string key)
         => settings[key] switch {
@@ -43,8 +47,6 @@ public sealed partial class UserFolder {
             var path when Path.IsPathFullyQualified(path) => (path, None),
             var path => (None, new SettingRejection(key, path, "a fully qualified folder path")),
         };
-
-    private string Resolve(Option<string> root, string name) => root.Match(Some: Within, None: () => Fallback(name));
 
     [UseDelegateFromConstructor]
     private partial string Within(string root);

@@ -164,10 +164,11 @@ file sealed class IterationSampleExporter(string source, Func<BenchmarkReport, O
 
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class IterationEngineFactory : IEngineFactory {
-    public IEngine Create(EngineParameters engineParameters) => new IterationEngine(new EngineFactory().Create(engineParameters));
+    public IEngine Create(EngineParameters engineParameters)
+        => new IterationEngine(new EngineFactory().Create(engineParameters), BenchProfile.UsesHostThread(engineParameters.TargetJob));
 }
 
-file sealed class IterationEngine(IEngine engine) : IEngine {
+file sealed class IterationEngine(IEngine engine, bool usesHostThread) : IEngine {
     private static readonly AsyncLocal<IterationEngine?> Active = new();
     private readonly List<IDisposable> _recorders = [];
 
@@ -175,7 +176,14 @@ file sealed class IterationEngine(IEngine engine) : IEngine {
 
     internal void Track(IDisposable recorder) => _recorders.Add(recorder);
 
-    public async ValueTask<RunResults> RunAsync() {
+    public ValueTask<RunResults> RunAsync() => usesHostThread ? ValueTask.FromResult(RunOnHostThread()) : RunCoreAsync();
+
+    private RunResults RunOnHostThread() {
+        using BenchmarkSynchronizationContext context = BenchmarkSynchronizationContext.CreateAndSetCurrent();
+        return context.ExecuteUntilComplete(RunCoreAsync());
+    }
+
+    private async ValueTask<RunResults> RunCoreAsync() {
         IterationEngine? parent = Active.Value;
         Active.Value = this;
         try {

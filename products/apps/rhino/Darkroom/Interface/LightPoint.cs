@@ -96,7 +96,7 @@ internal static class LightPoint {
                 }))).Map(stack => room with { Stack = stack });
         }
         return setting.Under<DarkroomState>(Read, Apply) with {
-            Default = Some<Func<DarkroomState, TValue>>(_ => setting.Read(basis).ToFin(Fault.Of(DarkroomReason.Missing, setting.Key)).ThrowIfFail()),
+            Default = Some<Func<DarkroomState, Option<TValue>>>(_ => setting.Read(basis)),
         };
     }
 
@@ -170,7 +170,6 @@ internal static class LightPoint {
             Shown = static current => Neutral(current, Read(current)).IsSome,
         },
         SceneLighting.AimAtSample,
-        SceneLighting.Choose,
     ];
 
     private static Option<FrameSample> Read(DarkroomState room)

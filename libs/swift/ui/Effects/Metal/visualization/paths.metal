@@ -57,7 +57,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
         const float4 end = vertices[metal::min(piece.y + 1U, last)];
         const float4 tip = metal::mix(start, end, metal::saturate((visible - start.w) / metal::max(end.w - start.w, FLT_MIN)));
         const float2 offset = tip.xy - start.xy;
-        const float travel = metal::length(offset);
+        const float travel = metal::fast::length(offset);
         const float2 along = travel > 0.0F ? offset / travel : float2(1.0F, 0.0F);
         const float reach = metal::max(start.z, tip.z) + 1.0F;
         const float2 at = metal::mix(start.xy - along * reach, tip.xy + along * reach, side.x) + float2(-along.y, along.x) * (reach * (2.0F * side.y - 1.0F));

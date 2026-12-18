@@ -102,6 +102,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            let shownInterface = new ShownInterface<TState>(session, model, control, area, dock, scope)
            from registered in when(panel.IsSome, declared.Register(doc, shownInterface)
                >> DocumentEvents.Closing.In(doc).Within(_ => IO.lift(shownInterface.Dispose))).As()
+           from observed in when(panel.IsSome, declared.Observe(doc, new(view.ValueIO, HostEvent.Of(view).Signal().Feed))).As()
            select shownInterface;
 
     // --- [PICTURES]

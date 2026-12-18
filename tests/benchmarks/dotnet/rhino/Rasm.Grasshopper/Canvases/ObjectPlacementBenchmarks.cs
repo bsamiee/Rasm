@@ -37,12 +37,12 @@ internal sealed class SumStage : IDefined<ObjectDefinition> {
 
 [BenchmarkCategory("Canvases")]
 public class ObjectPlacementBenchmarks {
+    private sealed record PlacementCase(IO<Seq<(IDocumentObject Object, PointF Pivot)>> Arrange, HashMap<Guid, PointF> Expected);
+
     private const int Rows = 10;
     private RhinoBenchHost.Scope? _scope;
-    private IO<Seq<(IDocumentObject Object, PointF Pivot)>>? _arrange;
-    private HashMap<Guid, (PointF Pivot, RectangleF Bounds)> _initial;
-    private Seq<(Guid Source, Guid Target)> _edges;
-    private ulong _expected;
+    private PlacementCase? _case;
+    private Seq<(IDocumentObject Object, PointF Pivot)> _moves;
 
     [Params(3, 10, 32, 100)]
     public int Columns { get; init; }
@@ -55,12 +55,13 @@ public class ObjectPlacementBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
+        _moves = [];
         Seq<ObjectPlacement> placements = Layout switch {
             PlacementRegime.Tidy => [new ObjectPlacement.Tidy()],
             PlacementRegime.Layered => [new ObjectPlacement.Layered()],
         };
-        _scope = RhinoBenchHost.OpenSession(Cancellation,
-            from document in Grasshopper2BenchPlugIn.Loaded >> GrasshopperHost.Inert
+        (_case, _scope) = RhinoBenchHost.OpenSession(Cancellation,
+            from document in GrasshopperHost.Loaded >> GrasshopperHost.Inert
             let head = new ModularHost<AffineStage>()
             let tail = new ModularHost<SumStage>()
             let chains = toSeq(Range(0, Rows)).Map(_ => toSeq(Range(0, Columns)).Map(static _ => new ModularHost<AffineStage>()).Strict()).Strict()
@@ -86,36 +87,41 @@ public class ObjectPlacementBenchmarks {
             let objects = toSeq(document.Objects.Forwards).Strict()
             let initial = toHashMap(objects.Map(static item => (item.InstanceId, (item.Attributes.Pivot, item.Attributes.AggregateBounds))))
             let edges = links.Map(static link => (link.Source.InstanceId, link.Target.InstanceId)).Strict()
-            select (IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread, initial, edges),
-            (prepared, cancellation) => {
-                (_arrange, _initial, _edges) = prepared;
-                _expected = Digest(cancellation);
-            }).Scope;
+            let arrange = IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread
+            from baseline in arrange
+            select new PlacementCase(arrange, Validated(initial, edges, baseline)));
     }
 
     [Benchmark]
-    public Seq<(IDocumentObject Object, PointF Pivot)> Arranged() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_arrange));
+    public Seq<(IDocumentObject Object, PointF Pivot)> Arranged()
+        => _moves = DigestValidator.Required(_scope).Run(DigestValidator.Required(_case).Arrange);
 
     [GlobalCleanup]
     public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(environment => {
-            DigestValidator.RequireEqual(nameof(Arranged), _expected, Digest(environment.Token));
-            return unit;
-        }));
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => {
+            HashMap<Guid, PointF> expected = DigestValidator.Required(_case).Expected;
+            HashMap<Guid, PointF> actual = Pivots(_moves);
+            DigestValidator.Require("Measured placement retained the validated object-to-pivot correspondence",
+                _moves.Count == expected.Count && actual == expected);
+        }).OnMainThread);
 
     private static (Component Source, Component Target, int Input) Link(Component source, Component target, int input) => (source, target, input);
 
-    private ulong Digest(CancellationToken cancellation) {
-        Seq<(IDocumentObject Object, PointF Pivot)> moves = RhinoBenchHost.Run(DigestValidator.Required(_arrange), cancellation);
-        HashMap<Guid, PointF> moved = toHashMap(moves.Map(static move => (move.Object.InstanceId, move.Pivot)));
-        HashMap<Guid, RectangleF> placed = _initial.Map((id, start) => start.Bounds + moved.Find(id).Map(pivot => pivot - start.Pivot).IfNone(PointF.Empty));
-        RectangleF[] boxes = [.. placed.Values];
-        bool ordered = Layout is not PlacementRegime.Layered
-            || _edges.ForAll(edge => placed.Find(edge.Source).Exists(source => placed.Find(edge.Target).Exists(target => source.Right < target.Left)));
-        bool separated = boxes.Index().All(entry => boxes.Skip(entry.Index + 1).All(other =>
-            entry.Item.Right <= other.Left || other.Right <= entry.Item.Left || entry.Item.Bottom <= other.Top || other.Bottom <= entry.Item.Top));
-        DigestValidator.Require(nameof(Arranged), !moves.IsEmpty && moves.Count == moved.Count && ordered && separated
-            && moves.ForAll(move => _initial.ContainsKey(move.Object.InstanceId) && float.IsFinite(move.Pivot.X) && float.IsFinite(move.Pivot.Y)));
-        return DigestValidator.RequireNonZeroDigest(nameof(Arranged), DigestValidator.HashSpan([.. moves.Map(static move => move.Pivot)]));
+    private static HashMap<Guid, PointF> Pivots(Seq<(IDocumentObject Object, PointF Pivot)> moves)
+        => toHashMap(moves.Map(static move => (move.Object.InstanceId, move.Pivot)));
+
+    private HashMap<Guid, PointF> Validated(HashMap<Guid, (PointF Pivot, RectangleF Bounds)> initial,
+        Seq<(Guid Source, Guid Target)> edges, Seq<(IDocumentObject Object, PointF Pivot)> moves) {
+        HashMap<Guid, PointF> moved = Pivots(moves);
+        DigestValidator.Require("Placement moved distinct fixture objects to finite pivots", !moves.IsEmpty && moves.Count == moved.Count
+            && moved.ForAll((id, pivot) => initial.ContainsKey(id) && float.IsFinite(pivot.X) && float.IsFinite(pivot.Y)));
+        HashMap<Guid, RectangleF> placed = initial.Map((id, start) => start.Bounds + moved.Find(id).Map(pivot => pivot - start.Pivot).IfNone(PointF.Empty));
+        RectangleF[] boxes = [.. placed.Values.OrderBy(static box => box.Left)];
+        DigestValidator.Require("Layered placement ordered every wire left to right", Layout is not PlacementRegime.Layered
+            || edges.ForAll(edge => placed[edge.Source].Right < placed[edge.Target].Left));
+        DigestValidator.Require("Placement separated all fixture bounds", boxes.Index().All(entry => boxes.Skip(entry.Index + 1)
+            .TakeWhile(other => other.Left < entry.Item.Right)
+            .All(other => other.Right <= entry.Item.Left || entry.Item.Bottom <= other.Top || other.Bottom <= entry.Item.Top)));
+        return moved;
     }
 }

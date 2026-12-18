@@ -1,4 +1,4 @@
-"""Multipart OpenEXR files holding passes under "<layer>.<channel>" names, and the Cryptomatte mattes their headers name."""
+"""Multipart OpenEXR files holding passes under "<layer>.<channel>" names, header metadata, OpenEXR ID manifests, and Cryptomatte mattes."""
 
 from collections.abc import Callable, Mapping
 from copy import replace
@@ -7,8 +7,10 @@ from functools import partial
 import itertools
 import pathlib
 import re
+import struct
 from types import MappingProxyType
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
+import zlib
 
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
@@ -20,6 +22,7 @@ import PyOpenColorIO
 
 from rasm.records import accumulated, combined, content_hash, ContentHash, Fault, Outcome, Reason
 
+from ..errors import ImagingReason
 from .images import Deflate, emitted, ImageFile, opened, read_file, read_pixels, Storage, Subimage
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -31,6 +34,19 @@ class PassRole(IntEnum):
     COLOR = 1
     DATA = 2
 
+
+class IdLifetime(IntEnum):
+    """OpenEXR IDManifest mapping validity horizon."""
+
+    FRAME = 0
+    SHOT = 1
+    STABLE = 2
+
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+ID_MANIFEST_MAX_EXPANSION: Final = 1032
+ID_MANIFEST_ATTRIBUTES: Final = frozenset({"openexr:compressedidmanifest", "idmanifest"})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -51,6 +67,69 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True):
     channels: tuple[str, ...]
 
 
+class ChannelGroupManifest(msgspec.Struct, frozen=True, kw_only=True):
+    """One channel group decoded from an OpenEXR `IDManifest` header attribute."""
+
+    channels: frozenset[str]
+    components: tuple[str, ...]
+    lifetime: IdLifetime
+    hash_scheme: str
+    encoding_scheme: str
+    entries: Mapping[int, tuple[str, ...]]
+
+
+class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
+    """Decoded OpenEXR `IDManifest` parsed directly from OpenImageIO header attributes without `openexr`."""
+
+    groups: tuple[ChannelGroupManifest, ...]
+
+    @classmethod
+    def from_bytes(cls, data: bytes, *, subject: object = "idmanifest") -> Outcome[Self]:
+        """Decompresses and parses an OpenEXR `CompressedIDManifest` byte stream.
+
+        Returns:
+            Decoded manifest, or `CORRUPT_IMAGE` fault when size bounds, zlib stream, or binary framing are invalid.
+        """
+        if len(data) < 8:
+            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, "compressed IDManifest shorter than 8-byte header"))
+        (uncompressed_size,) = struct.unpack_from("<Q", data, 0)
+        compressed = data[8:]
+        if uncompressed_size == 0 or uncompressed_size > len(compressed) * ID_MANIFEST_MAX_EXPANSION:
+            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, f"implausible uncompressed IDManifest size {uncompressed_size}"))
+        try:
+            payload = zlib.decompress(compressed)
+        except zlib.error as error:
+            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, error))
+        if len(payload) != uncompressed_size:
+            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, f"decompressed IDManifest length {len(payload)} != declared {uncompressed_size}"))
+        try:
+            groups = parse_id_manifest(payload)
+        except (ValueError, struct.error, UnicodeDecodeError, IndexError) as error:
+            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, error))
+        return Ok(cls(groups=groups))
+
+    @classmethod
+    def found(cls, file: Multilayer, *, part: int = 0) -> Outcome[Option[Self]]:
+        """Reads and decodes an OpenEXR `IDManifest` from `file.parts[part].extra_attribs` when present.
+
+        Returns:
+            `Ok(Some(manifest))`, `Ok(NOTHING)` when the part carries no manifest attribute, or `CORRUPT_IMAGE` fault.
+        """
+        spec = file.parts.get(part)
+        if spec is None:
+            return Ok(NOTHING)
+        raw = next((field.value for field in spec.extra_attribs if field.name.lower() in ID_MANIFEST_ATTRIBUTES), None)
+        if raw is None:
+            return Ok(NOTHING)
+        if isinstance(raw, numpy.ndarray):
+            blob = numpy.ascontiguousarray(raw, dtype=numpy.uint8).tobytes()
+        elif isinstance(raw, (bytes, bytearray, memoryview)):
+            blob = bytes(raw)
+        else:
+            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, file.path, f"unexpected IDManifest attribute type {type(raw).__name__}"))
+        return cls.from_bytes(blob, subject=file.path).map(Some)
+
+
 class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     """Multilayer file path and parts."""
 
@@ -68,6 +147,11 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @classmethod
+    def layer_names(cls, path: pathlib.Path) -> Outcome[tuple[str, ...]]:
+        """Reads distinct layer names across all part headers at `path` without decoding pixels."""
+        return ImageFile.layers(path)
+
+    @classmethod
     def read(cls, path: pathlib.Path) -> Outcome[Self]:
         """Indexes the parts of the file at `path`.
 
@@ -77,6 +161,17 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         return opened(
             path, lambda image: Ok(cls(path=path, parts=MappingProxyType({index: image.spec() for index in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count())})))
         )
+
+    def metadata(self, part: int = 0) -> Mapping[str, object]:
+        """Returns an immutable mapping of header metadata attributes on `part`, empty when `part` is absent."""
+        spec = self.parts.get(part)
+        if spec is None:
+            return MappingProxyType({})
+        return MappingProxyType({field.name: frozen_metadata_value(field.value) for field in spec.extra_attribs})
+
+    def id_manifest(self, part: int = 0) -> Outcome[Option[IdManifest]]:
+        """Reads and decodes the OpenEXR `IDManifest` attribute on `part` when present."""
+        return IdManifest.found(self, part=part)
 
     def plane(self, layer: Layer, channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
         """Reads named layer channels in plane order as a float32 plane.
@@ -293,6 +388,201 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def frozen_metadata_value(value: object) -> object:
+    """Returns a read-only copy for NumPy metadata values and other scalar values unchanged."""
+    if isinstance(value, numpy.ndarray):
+        held = value.copy()
+        held.setflags(write=False)
+        return held
+    return value
+
+
+def read_varint(data: bytes, offset: int) -> tuple[int, int]:
+    """Reads an unsigned 64-bit OpenEXR variable-length integer starting at `offset`."""
+    shift = 0
+    value = 0
+    while True:
+        if offset >= len(data):
+            message = "IDManifest truncated inside variable-length integer"
+            raise ValueError(message)
+        if shift >= 64:
+            message = "IDManifest variable-length integer exceeds 64 bits"
+            raise ValueError(message)
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if not (byte & 0x80):
+            return value, offset
+
+
+def read_string_list(data: bytes, offset: int) -> tuple[list[bytes], int]:
+    """Reads an OpenEXR IDManifest raw byte-string list starting at `offset`."""
+    if offset + 4 > len(data):
+        message = "IDManifest truncated before string list count"
+        raise ValueError(message)
+    (count,) = struct.unpack_from("<i", data, offset)
+    offset += 4
+    if count < 0 or offset + count > len(data):
+        message = f"invalid IDManifest string list count {count}"
+        raise ValueError(message)
+    lengths: list[int] = []
+    for _ in range(count):
+        length, offset = read_varint(data, offset)
+        lengths.append(length)
+    items: list[bytes] = []
+    for length in lengths:
+        if offset + length > len(data):
+            message = "IDManifest truncated inside string table"
+            raise ValueError(message)
+        items.append(data[offset : offset + length])
+        offset += length
+    return items, offset
+
+
+def read_pascal_string(data: bytes, offset: int) -> tuple[str, int]:
+    """Reads a 32-bit length-prefixed UTF-8 string from an OpenEXR IDManifest stream."""
+    if offset + 4 > len(data):
+        message = "IDManifest truncated before string length"
+        raise ValueError(message)
+    (length,) = struct.unpack_from("<I", data, offset)
+    offset += 4
+    if offset + length > len(data):
+        message = "IDManifest truncated inside string"
+        raise ValueError(message)
+    return data[offset : offset + length].decode("utf-8"), offset + length
+
+
+def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
+    """Parses uncompressed OpenEXR IDManifest version-0 binary payload into immutable channel-group manifests."""
+    if len(data) < 4:
+        message = "IDManifest payload shorter than version header"
+        raise ValueError(message)
+    (version,) = struct.unpack_from("<I", data, 0)
+    if version != 0:
+        message = f"unsupported IDManifest version {version}"
+        raise ValueError(message)
+
+    raw_strings, offset = read_string_list(data, 4)
+    expanded: list[bytes] = []
+    for index, raw in enumerate(raw_strings):
+        if index == 0:
+            expanded.append(raw)
+        else:
+            previous = expanded[-1]
+            prefix_bytes = 2 if len(previous) > 255 else 1
+            if len(raw) < prefix_bytes:
+                message = "IDManifest prefix-compressed string too short"
+                raise ValueError(message)
+            common = (raw[0] << 8) + raw[1] if prefix_bytes == 2 else raw[0]
+            if common > len(previous):
+                message = "IDManifest common prefix length exceeds previous string"
+                raise ValueError(message)
+            expanded.append(previous[:common] + raw[prefix_bytes:])
+    strings = tuple(item.decode("utf-8") for item in expanded)
+
+    if offset + 4 > len(data):
+        message = "IDManifest truncated before mapping table count"
+        raise ValueError(message)
+    (rle_length,) = struct.unpack_from("<i", data, offset)
+    offset += 4
+    if rle_length < 0:
+        message = f"negative IDManifest mapping table count {rle_length}"
+        raise ValueError(message)
+
+    mapping: list[int] = []
+    seen = bytearray(len(strings))
+    for _ in range(rle_length):
+        if offset + 8 > len(data):
+            message = "IDManifest truncated inside mapping table"
+            raise ValueError(message)
+        first, last = struct.unpack_from("<ii", data, offset)
+        offset += 8
+        if first < 0 or last < first or last >= len(strings):
+            message = f"invalid IDManifest mapping range ({first}, {last})"
+            raise ValueError(message)
+        for entry in range(first, last + 1):
+            if not seen[entry]:
+                seen[entry] = 1
+                mapping.append(entry)
+
+    if offset + 4 > len(data):
+        message = "IDManifest truncated before group count"
+        raise ValueError(message)
+    (group_count,) = struct.unpack_from("<i", data, offset)
+    offset += 4
+    if group_count < 0:
+        message = f"negative IDManifest group count {group_count}"
+        raise ValueError(message)
+
+    groups: list[ChannelGroupManifest] = []
+    for _ in range(group_count):
+        raw_channels, offset = read_string_list(data, offset)
+        raw_components, offset = read_string_list(data, offset)
+        channels = frozenset(item.decode("utf-8") for item in raw_channels)
+        components = tuple(item.decode("utf-8") for item in raw_components)
+        if offset + 1 > len(data):
+            message = "IDManifest truncated before lifetime byte"
+            raise ValueError(message)
+        lifetime = IdLifetime(data[offset])
+        offset += 1
+        hash_scheme, offset = read_pascal_string(data, offset)
+        encoding_scheme, offset = read_pascal_string(data, offset)
+        if offset + 5 > len(data):
+            message = "IDManifest truncated before storage scheme and table size"
+            raise ValueError(message)
+        storage_scheme = data[offset]
+        (table_size,) = struct.unpack_from("<i", data, offset + 1)
+        offset += 5
+        if table_size < 0:
+            message = f"negative IDManifest table size {table_size}"
+            raise ValueError(message)
+        entries: dict[int, tuple[str, ...]] = {}
+        previous_id = 0
+        for _ in range(table_size):
+            if storage_scheme == 0:
+                if offset + 8 > len(data):
+                    message = "IDManifest truncated inside 64-bit ID"
+                    raise ValueError(message)
+                (delta,) = struct.unpack_from("<Q", data, offset)
+                offset += 8
+            elif storage_scheme == 1:
+                if offset + 4 > len(data):
+                    message = "IDManifest truncated inside 32-bit ID"
+                    raise ValueError(message)
+                (delta,) = struct.unpack_from("<I", data, offset)
+                offset += 4
+            else:
+                delta, offset = read_varint(data, offset)
+            identifier = previous_id + delta
+            previous_id = identifier
+            if identifier in entries:
+                message = f"duplicate ID {identifier} in IDManifest"
+                raise ValueError(message)
+            values: list[str] = []
+            for _ in range(len(components)):
+                string_index, offset = read_varint(data, offset)
+                if string_index >= len(mapping):
+                    message = f"out-of-range IDManifest string index {string_index}"
+                    raise ValueError(message)
+                values.append(strings[mapping[string_index]])
+            entries[identifier] = tuple(values)
+        groups.append(
+            ChannelGroupManifest(
+                channels=channels,
+                components=components,
+                lifetime=lifetime,
+                hash_scheme=hash_scheme,
+                encoding_scheme=encoding_scheme,
+                entries=MappingProxyType(entries),
+            )
+        )
+    return tuple(groups)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Layer", "Matte", "Multilayer", "Pass", "PassRole"]
+__all__ = ["ChannelGroupManifest", "IdLifetime", "IdManifest", "Layer", "Matte", "Multilayer", "Pass", "PassRole"]

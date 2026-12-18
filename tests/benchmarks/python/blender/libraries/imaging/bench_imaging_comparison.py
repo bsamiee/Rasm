@@ -71,4 +71,3 @@ def test_comparison_of_subnormal(benchmark: BenchmarkFixture, ocio_config: PyOpe
     reference = synthetic_hdr_grid(height, width, channels=3, gain=1.0, denormal=True, seed=42)
     test = _edited(reference)
     _measured(benchmark, partial(_compared, ocio_config, REC709_SCENE, reference, test), reference, test)
-

@@ -343,7 +343,7 @@ public enum InterfaceEffect: DrawnEffect {
                 presence: Float(light.presence), border: positive(borderWidth), fill: unit(intensity), falloff: max(.leastNormalMagnitude, positive(falloff)))
             return EffectDraw(InterfaceFunction.pointerLight, record)
         case .contrastVeil(let text, let ratio, let limit, let softness, let blur, let luminance, let history, let center):
-            let reach = luminance == nil && center < 1 ? max(0, blur * budget.sampleScale) : 0
+            let reach = !context.reduceTransparency && luminance == nil && center < 1 ? max(0, blur * budget.sampleScale) : 0
             let ink = color(text)
             let luma = PerceptualColor.relativeLuminance(linearSRGB: SIMD3(Double(ink.x), Double(ink.y), Double(ink.z)))
             let offset: Float = 0.05
@@ -382,11 +382,14 @@ public enum InterfaceEffect: DrawnEffect {
             return EffectDraw(InterfaceFunction.voiceOrb, record)
         case .pixelLoupe(let center, let magnification, let region, let marked, let grid, let mark):
             let region = region ?? fallback
-            let zoom = max(1, magnification)
+            let zoom = magnification.isFinite ? max(1, magnification) : 1
             let anchor = CGPoint(x: region.frame.midX, y: region.frame.midY)
-            let reach = CGSize(width: abs(center.x - anchor.x) + region.frame.width / 2 * (1 - 1 / zoom) + pixel, height: abs(center.y - anchor.y) + region.frame.height / 2 * (1 - 1 / zoom) + pixel)
+            let safeCenter = CGPoint(x: center.x.isFinite ? center.x : anchor.x, y: center.y.isFinite ? center.y : anchor.y)
+            let reach = CGSize(
+                width: abs(safeCenter.x - anchor.x) + region.frame.width / 2 * (1 - 1 / zoom) + pixel,
+                height: abs(safeCenter.y - anchor.y) + region.frame.height / 2 * (1 - 1 / zoom) + pixel)
             let record = PixelLoupeRecord(
-                region: resolved(region), grid: color(grid), mark: color(mark), center: SIMD2(Float(center.x), Float(center.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)),
+                region: resolved(region), grid: color(grid), mark: color(mark), center: SIMD2(Float(safeCenter.x), Float(safeCenter.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)),
                 marked: SIMD2<Float>(marked), zoom: Float(zoom))
             return EffectDraw(InterfaceFunction.pixelLoupe, record, reach: reach)
         case .liquidLevel(let level, let amplitude, let phase, let top, let bottom, let rim, let region, let meniscus, let waves, let rate, let noise, let seed):
@@ -399,8 +402,9 @@ public enum InterfaceEffect: DrawnEffect {
             return EffectDraw(InterfaceFunction.liquidLevel, record)
         case .holdFill(let progress, let press, let region, let fill, let rim, let edgeWidth):
             let region = region ?? fallback
-            let held = min(max(progress, 0), 1)
-            let point = CGPoint(x: min(max(press.x, region.frame.minX), region.frame.maxX), y: min(max(press.y, region.frame.minY), region.frame.maxY))
+            let held = progress.isFinite ? min(max(progress, 0), 1) : 0
+            let safePress = CGPoint(x: press.x.isFinite ? press.x : region.frame.midX, y: press.y.isFinite ? press.y : region.frame.midY)
+            let point = CGPoint(x: min(max(safePress.x, region.frame.minX), region.frame.maxX), y: min(max(safePress.y, region.frame.minY), region.frame.maxY))
             let radius = held > 0 && held < 1 && region.isDrawable ? region.fillRadius(from: point, progress: held, isRTL: context.isRTL) : 0
             let record = HoldFillRecord(
                 region: resolved(region), fill: color(fill), rim: color(rim), press: SIMD2(Float(point.x), Float(point.y)), progress: Float(held), radius: Float(radius), edge: positive(edgeWidth))

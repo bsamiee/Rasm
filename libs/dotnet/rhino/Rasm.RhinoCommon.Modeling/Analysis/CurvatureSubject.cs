@@ -32,10 +32,28 @@ public closed record CurvatureSubject {
     public IO<Seq<Option<SurfaceCurvature>>> Run(Conditions conditions)
         => this switch {
             OnSurface of => Calls.OnGeometry([of.Surface], IO.lift(() => of.At.Traverse(of.Surface.Within).As().Map(points => points
-                .Map(uv => of.Surface.IsAtSingularity(uv.X, uv.Y, exact: false)
-                    || (of.Surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior)
-                    ? None
-                    : Oriented(of.Surface.CurvatureAt(uv.X, uv.Y), of.Surface is BrepFace { OrientationIsReversed: true }))
+                .Map(uv => {
+                    if (of.Surface.IsAtSingularity(uv.X, uv.Y, exact: false)
+                        || (of.Surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior))
+                        return Option<SurfaceCurvature>.None;
+                    SurfaceCurvature? curvature = of.Surface.CurvatureAt(uv.X, uv.Y);
+                    if (curvature is null) return None;
+                    if (!curvature.IsSet) {
+                        curvature.Dispose();
+                        return None;
+                    }
+                    if (of.Surface is not BrepFace { OrientationIsReversed: true }) return Some(curvature);
+                    using SurfaceCurvature owned = curvature;
+                    double k0 = owned.Kappa(0);
+                    double k1 = owned.Kappa(1);
+                    Vector3d normal = -owned.Normal;
+                    Vector3d direction = owned.Direction(0);
+                    return double.IsFinite(k0) && double.IsFinite(k1) && double.Abs(k0) >= double.Abs(k1)
+                        && owned.Point.IsValid && owned.UVPoint.IsValid && normal.IsValid && !normal.IsTiny() && direction.IsValid && !direction.IsTiny()
+                        && Plane.CreateFromFrame(owned.Point, direction, Vector3d.CrossProduct(normal, direction)) is { IsValid: true } frame
+                        ? Checked(SurfaceCurvature.Create(-k0, -k1, owned.UVPoint, frame))
+                        : Checked(SurfaceCurvature.CreateFromPrincipalCurvatures(-k1, -k0));
+                })
                 .Strict()))),
             OnSubD of => Calls.OnGeometry([of.SubD], IO.lift(() => of.At.Map(parameter => Checked(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary))).Strict())),
             OnMesh of => Calls.OnGeometry([of.Mesh], IO.lift(() => of.Mesh.HasPrincipalCurvatures
@@ -50,24 +68,6 @@ public closed record CurvatureSubject {
         return None;
     }
 
-    private static Option<SurfaceCurvature> Oriented(SurfaceCurvature? curvature, bool reversed) {
-        if (curvature is null) return None;
-        if (!curvature.IsSet) {
-            curvature.Dispose();
-            return None;
-        }
-        if (!reversed) return Some(curvature);
-        using SurfaceCurvature owned = curvature;
-        double k0 = owned.Kappa(0);
-        double k1 = owned.Kappa(1);
-        Vector3d normal = -owned.Normal;
-        Vector3d direction = owned.Direction(0);
-        return owned.Point.IsValid && owned.UVPoint.IsValid && normal.IsValid && !normal.IsTiny() && direction.IsValid && !direction.IsTiny()
-            && Plane.CreateFromFrame(owned.Point, direction, Vector3d.CrossProduct(normal, direction)) is { IsValid: true } frame
-            ? Optional(SurfaceCurvature.Create(-k0, -k1, owned.UVPoint, frame))
-            : Optional(SurfaceCurvature.CreateFromPrincipalCurvatures(-k1, -k0));
-    }
-
     private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh, bool negate)
         => toSeq(mesh.PrincipalCurvatures).Map(curvature => {
             if (curvature is null) return Option<SurfaceCurvature>.None;
@@ -77,7 +77,7 @@ public closed record CurvatureSubject {
             }
             if (!negate) return Some(curvature);
             using SurfaceCurvature stored = curvature;
-            return Optional(SurfaceCurvature.CreateFromPrincipalCurvatures(-stored.Kappa(1), -stored.Kappa(0)));
+            return Checked(SurfaceCurvature.CreateFromPrincipalCurvatures(-stored.Kappa(1), -stored.Kappa(0)));
         }).Strict();
 
     private static Fin<Seq<Option<SurfaceCurvature>>> Approximated(Mesh mesh) {

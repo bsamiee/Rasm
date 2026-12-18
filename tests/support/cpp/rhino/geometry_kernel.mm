@@ -14,11 +14,7 @@ class Geometry_kernel_run final : public Catch::EventListenerBase {
 public:
     using Catch::EventListenerBase::EventListenerBase;
 
-    auto testCaseStarting(const Catch::TestCaseInfo&) -> void override {
-        if (!kernel_) {
-            kernel_.emplace();
-        }
-    }
+    auto testCaseStarting(const Catch::TestCaseInfo&) -> void override { static_cast<void>(kernel_ ? *kernel_ : kernel_.emplace()); }
 
 private:
     std::optional<test::Geometry_kernel> kernel_;

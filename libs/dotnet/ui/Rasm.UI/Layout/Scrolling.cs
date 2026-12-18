@@ -86,6 +86,31 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 
     internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
 
+    internal static HashMap<Seq<Key>, float> Anchored(Option<LayoutNode> priorRoot, LayoutNode nextRoot, HashMap<Seq<Key>, float> offsets) {
+        if (priorRoot.Case is not LayoutNode prior || !nextRoot.HasTrait(NodeTrait.Listing) || !nextRoot.HasTrait(NodeTrait.Scrolling))
+            return offsets;
+
+        HashMap<Seq<Key>, LayoutNode> priorIndex = toHashMap(prior.Preorder.Map(static node => (node.Path, node)));
+        HashMap<Seq<Key>, LayoutNode> nextIndex = toHashMap(nextRoot.Preorder.Map(static node => (node.Path, node)));
+        return nextRoot.Bearing(NodeTrait.Listing).Fold(offsets, (held, listPath) => (
+            from nextList in nextIndex.Find(listPath)
+            from nextView in nextList.View.Case<View.List>()
+            where nextView.UsesVariableExtent
+            from nextVirtual in nextList.Virtual
+            from priorList in priorIndex.Find(listPath)
+            from priorVirtual in priorList.Virtual
+            from scrollPath in listPath.Inits.Rev().Tail.Find(prefix => nextIndex.Find(prefix).Exists(static node => node.View is View.Scroll))
+            from scrollNode in nextIndex.Find(scrollPath)
+            from scrollView in scrollNode.View.Case<View.Scroll>()
+            where scrollView.Axis == nextView.Axis
+            let stored = KeyOf(scrollNode, scrollView)
+            from current in held.Find(stored)
+            where float.IsFinite(current) && current > 0f
+            let delta = nextVirtual.AnchorDelta(priorVirtual, current, nextView.Anchor)
+            where delta.CompareTo(0f) is not 0
+            select held.AddOrUpdate(stored, float.Max(0f, current + delta))).IfNone(held));
+    }
+
     // --- [ARRANGEMENT]
 
     internal static LayoutNode Arranged(AvailableSpace available, View.Scroll scroll) {

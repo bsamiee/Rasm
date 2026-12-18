@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -8,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
@@ -73,6 +75,37 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
 
 public static unsafe class Native {
 
+    private sealed class ReadSlot {
+        private Action<nint, nuint>? _receiver;
+
+        internal Action<nint, nuint>? Swap(Action<nint, nuint>? next) {
+            Action<nint, nuint>? prior = _receiver;
+            _receiver = next;
+            return prior;
+        }
+
+        internal void Invoke(nint rows, nuint count) => _receiver?.Invoke(rows, count);
+    }
+
+    private static readonly ThreadLocal<ReadSlot> s_readSlot = new(static () => new ReadSlot());
+
+    // --- [HOST_ACCESSORS]
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern DisplayPipeline ConstructPipeline(nint pointer);
+
+    public static DisplayPipeline Pipeline(nint pointer) {
+        ArgumentOutOfRangeException.ThrowIfZero(pointer);
+        return ConstructPipeline(pointer);
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pObjectPairArray")]
+    internal static extern ref nint HistoryObjectPairs(ReplayHistoryData data);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_namedCallbacks")]
+    internal static extern ref Dictionary<string, EventHandler<NamedParametersEventArgs>>? NamedCallbacks(
+        [UnsafeAccessorType("Rhino.Runtime.HostUtils, RhinoCommon")] object? owner);
+
     // --- [AVAILABILITY]
 
     [SupportedOSPlatformGuard("macos")]
@@ -115,9 +148,6 @@ public static unsafe class Native {
 
     public static string Text(rhino_text text) => text.count is 0 ? "" : new((char*)text.units, 0, checked((int)text.count));
 
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    public static extern DisplayPipeline Pipeline(nint pointer);
-
     public static T Sent<T>(Option<string> text, Func<rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
 
     public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged => value.Match(Some: held => call(&held), None: () => call(value: null));
@@ -127,12 +157,21 @@ public static unsafe class Native {
     }
 
     public static T Cancelable<T>(Func<rhino_cancellation, T> call, CancellationToken cancellation) {
-        using GCHandle<object> pinned = new(cancellation);
-        return call(new() { context = (void*)GCHandle<object>.ToIntPtr(pinned), requested = &Requested });
+        int cancelled = cancellation.IsCancellationRequested ? 1 : 0;
+        int* flag = &cancelled;
+        if (!cancellation.CanBeCanceled || cancelled is not 0)
+            return call(new() { context = flag, requested = &Requested });
+
+        using CancellationTokenRegistration registration = cancellation.UnsafeRegister(
+            static state => {
+                if (state is nint address) Volatile.Write(ref *(int*)address, 1);
+            },
+            (nint)flag);
+        return call(new() { context = flag, requested = &Requested });
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static bool Requested(void* context) => GCHandle<object>.FromIntPtr((nint)context).Target is CancellationToken { IsCancellationRequested: true };
+    private static bool Requested(void* context) => context is not null && Volatile.Read(ref *(int*)context) is not 0;
 
     public static T Pinned<TItem, T>(ReadOnlyMemory<TItem> items, SentEntry<TItem, T> call) where TItem : unmanaged {
         using MemoryHandle held = items.Pin();
@@ -204,12 +243,17 @@ public static unsafe class Native {
     internal static Fin<(TValue Value, T Rows)> Read<TValue, TRow, T>(
         object subject, Func<ReadOnlySpan<TRow>, T> read, RowsEntry<TValue> entry, params ReadOnlySpan<object?> held)
         where TValue : unmanaged where TRow : unmanaged {
-        StrongBox<Option<Fin<T>>> result = new(None);
-        using GCHandle<Action<nint, nuint>> retained = new((rows, count) =>
-            result.Value = Some(Try.lift(() => read(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Run()));
-        rhino_rows receiver = new() { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(retained), receive = &Delivered };
-        return Value<TValue>(subject, value => entry(value, receiver), held)
-            .Bind(value => result.Value.IfNone(() => Fault.Of(RhinoReason.Missing, subject)).Map(rows => (value, rows)));
+        Option<Fin<T>> result = None;
+        ReadSlot slot = s_readSlot.Value!;
+        Action<nint, nuint>? prior = slot.Swap((rows, count) =>
+            result = Some(Try.lift(() => read(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Run()));
+        try {
+            rhino_rows receiver = new() { context = null, receive = &Delivered };
+            return Value<TValue>(subject, value => entry(value, receiver), held)
+                .Bind(value => result.IfNone(() => Fault.Of(RhinoReason.Missing, subject)).Map(rows => (value, rows)));
+        } finally {
+            slot.Swap(prior);
+        }
     }
 
     public static IO<T> Call<T>(object subject, SessionEntry<T> entry) where T : unmanaged => IO.lift(() => Session.Native.Bind(session => session.Invoke(subject, entry))).OnMainThread;
@@ -247,7 +291,9 @@ public static unsafe class Native {
     public static void Released(void* context) => ignore(Try.lift(() => Freed(GCHandle<object>.FromIntPtr((nint)context))).Run().IfFail(static error => Session.Failed(error, nameof(Released))));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Delivered(void* context, void* rows, nuint count) => GCHandle<Action<nint, nuint>>.FromIntPtr((nint)context).Target((nint)rows, count);
+    private static void Delivered(void* context, void* rows, nuint count) {
+        if (context is null && s_readSlot.IsValueCreated) s_readSlot.Value?.Invoke((nint)rows, count);
+    }
 
     private static Unit Freed(GCHandle<object> context) {
         using GCHandle<object> held = context;

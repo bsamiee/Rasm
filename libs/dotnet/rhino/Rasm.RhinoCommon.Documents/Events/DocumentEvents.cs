@@ -231,8 +231,16 @@ public static unsafe partial class DocumentEvents {
             .Bind(pending => ObjectsTransforming.Subscribe(args => pending[args.TransformEventId] = TransformedObjects.Of(args))
                 >> HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h)
                     .Choose(after => pending.TryRemove(after.TransformEventId, out TransformedObjects? moved) ? Some(moved) : Option<TransformedObjects>.None)
-                    .Subscribe(deliver))),
+                    .Subscribe(deliver)
+                >> Closing.WithHeadless().Marks().Subscribe(serial => EvictTransforms(pending, serial))
+                >> UndoRedone.Marks().Subscribe(serial => EvictTransforms(pending, serial)))),
         static moved => moved.Document);
+
+    private static void EvictTransforms(ConcurrentDictionary<uint, TransformedObjects> pending, uint serial) {
+        foreach ((uint key, TransformedObjects value) in pending)
+            if (value.Document == Some(serial))
+                ignore(pending.TryRemove(key, out _));
+    }
 
     public static DocumentEvent<RhinoModifyObjectAttributesEventArgs> AttributesChanged { get; } =
         HostEvent.Of<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
@@ -333,11 +341,41 @@ public static unsafe partial class DocumentEvents {
 
     // --- [SOURCES]
 
+    private sealed class SharedWatcher(bool includeHeadlessDocuments) {
+        private readonly Lock _gate = new();
+        private EventWatcher? _watcher;
+        private int _subscribers;
+
+        internal IO<EventWatcher> Acquire
+            => Scopes.Acquired(
+                IO.lift(() => {
+                    lock (_gate) {
+                        if (_watcher is null) _watcher = new EventWatcher(includeHeadlessDocuments);
+                        _subscribers++;
+                        return _watcher;
+                    }
+                }).OnMainThread,
+                _ => IO.lift(() => {
+                    EventWatcher? retired = null;
+                    lock (_gate) {
+                        _subscribers--;
+                        if (_subscribers is 0) {
+                            retired = _watcher;
+                            _watcher = null;
+                        }
+                    }
+                    retired?.Dispose();
+                }).OnMainThread);
+    }
+
+    private static readonly SharedWatcher s_visibleWatcher = new(includeHeadlessDocuments: false);
+    private static readonly SharedWatcher s_allDocumentsWatcher = new(includeHeadlessDocuments: true);
+
     private static WatchedEvent<TArgs> Watched<TArgs>(string label, Func<EventWatcher, HostEvent<TArgs>> watch, Func<TArgs, Option<uint>> document)
         => new(label, (sources, deliver) => when(
                 IO.lift(() => !RhinoApp.IsRunningHeadless || sources.HasFlag(HeadlessSources.Application)),
-                Scopes.Attached(use(() => new EventWatcher(includeHeadlessDocuments: sources.HasFlag(HeadlessSources.Documents)))
-                    .Bind(watcher => watch(watcher).Subscribe(deliver)))).As(),
+                Scopes.Attached((sources.HasFlag(HeadlessSources.Documents) ? s_allDocumentsWatcher : s_visibleWatcher)
+                    .Acquire.Bind(watcher => watch(watcher).Subscribe(deliver)))).As(),
             document);
 
     private static Option<uint> DocumentSerial(DocumentEventArgs args) => Conversions.Present(args.DocumentSerialNumber);

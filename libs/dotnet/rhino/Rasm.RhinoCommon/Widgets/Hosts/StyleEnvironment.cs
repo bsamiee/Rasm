@@ -79,7 +79,7 @@ internal sealed class StyleEnvironment(
     private Seq<(BoxShadow Key, DisplayImage Image)> Rasterized(Seq<BoxShadow> shadows) {
         (_rasters, _priorRasters) = (_priorRasters, _rasters);
         _rasters.Clear();
-        double scale = shadows.IsEmpty ? 0d : (double)NSScreen.Screens.Max(static screen => screen.BackingScaleFactor);
+        double scale = shadows.IsEmpty ? 0d : NSScreen.Screens.Select(static screen => (double)screen.BackingScaleFactor).DefaultIfEmpty(1d).Max();
         Seq<(BoxShadow Key, DisplayImage Image)> drawn = shadows.Map(shadow => {
             (BoxShadow, double) key = (shadow, scale);
             DisplayImage.Pixels pixels = _priorRasters.TryGetValue(key, out DisplayImage.Pixels? held) ? held : Blurred(shadow, scale);

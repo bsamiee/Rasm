@@ -76,7 +76,7 @@ public class DisplayListBenchmarks {
                     from scope in IO.env
                     let pictures = Atom(Seq<CameraPicture>())
                     let readiness = Atom(HashMap<CameraPicture.FrameKey, bool>())
-                    let peer = new WidgetPeer<BaySpan>(drawn, document, defined, pictures, readiness, serialize, scope)
+                    let peer = new WidgetPeer<BaySpan>(drawn, document, defined, pictures, readiness, unitIO, serialize, scope)
                     from shown in peer.Added
                     select ((peer, shown), unitIO))
                 select (prepared.Peer, prepared.Shown, store)),
@@ -96,20 +96,21 @@ public class DisplayListBenchmarks {
     public Unit Drag() => Drag(Cancellation);
 
     private Unit Drag(CancellationToken cancellation) {
-        double[] values = _toSecond ? _poseB : _poseA;
+        double value = _toSecond ? _poseB[0] : _poseA[0];
         _toSecond = !_toSecond;
         WidgetPeer<BaySpan> peer = DigestValidator.Required(_peer);
         unsafe {
-            fixed (double* data = values) {
-                rhino_display_event moved = new() {
-                    kind = rhino_display_event_kind.moved,
-                    values = data,
-                    value_count = (nuint)values.Length,
-                    held = 0u,
-                };
-                rhino_status status = RhinoBenchHost.Run(peer.On(moved), cancellation);
-                DigestValidator.Require(nameof(Drag), status is rhino_status.done);
-            }
+            uint component = 0u;
+            rhino_display_event moved = new() {
+                kind = rhino_display_event_kind.moved,
+                values = &value,
+                value_count = 1u,
+                held = component,
+                parts = &component,
+                part_count = 1u,
+            };
+            rhino_status status = RhinoBenchHost.Run(peer.On(moved), cancellation);
+            DigestValidator.Require(nameof(Drag), status is rhino_status.done);
         }
 
         return RhinoBenchHost.Run(peer.Refreshed, cancellation);

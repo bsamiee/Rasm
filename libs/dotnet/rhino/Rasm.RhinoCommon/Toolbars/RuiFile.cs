@@ -105,10 +105,8 @@ public sealed record RuiFile {
             let lease = Guid.NewGuid()
             let table = toHashMap(unique.Map(static item => ((item.Menu, item.Id), item)))
             from activated in Scopes.Acquired(
-                IO.lift(() => {
-                    HashMap<Guid, ActiveFile> next = s_active.Swap(held => held.ContainsKey(file) ? held : held.Add(file, new ActiveFile(lease, Closed: false, table)));
-                    return Fault.Unless(next.Find(file).Exists(entry => entry.Lease == lease), RhinoReason.Taken, file);
-                }),
+                IO.lift(() => Fault.Unless(s_active.Swap(held => held.TryAdd(file, new ActiveFile(lease, Closed: false, table)))
+                    .Find(file).Exists(entry => entry.Lease == lease), RhinoReason.Taken, file)),
                 _ => IO.lift(() => ignore(s_active.Swap(held => held.Find(file).Exists(entry => entry.Lease == lease) ? held.Remove(file) : held))).OnMainThread)
             from registered in IO.lift(() => Calls.Each(unique, (item, index) =>
                 Fault.Unless(Registered((file, item.Menu, item.Id)), RhinoReason.Declined, item.Id, index)))
@@ -123,15 +121,13 @@ public sealed record RuiFile {
             select unit).Map(unit)).As().OnMainThread.Scoped();
 
     private static bool Registered((Guid File, Guid Menu, Guid Item) key)
-        => s_registered.ContainsKey(key) || RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, Updated) && s_registered.TryAdd(key, unit);
-
-    private static void Updated(object? sender, RuiUpdateUi ui)
-        => s_active.Value.Find(ui.FileId).Filter(static entry => !entry.Closed).Bind(entry => entry.Items.Find((ui.MenuId, ui.MenuItemId))).Match(
-            Some: item => Session.Run(
-                from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static open => !open.IsClosing && !open.IsHeadless))
-                from state in item.Run.Read(doc)
-                select state, item.Run.Presentation.Name).Match(
-                    Succ: state => ignore((ui.Text = item.Run.Presentation.Text, ui.Enabled = state.Enabled, state.Marked.Iter(held => item.Mark.Apply(ui, held)))),
-                    Fail: _ => ignore((ui.Enabled = false, item.Run.Marked.Iter(_ => item.Mark.Apply(ui, false))))),
-            None: () => ignore(ui.Enabled = false));
+        => s_registered.ContainsKey(key) || RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, static (_, ui) =>
+            s_active.Value.Find(ui.FileId).Filter(static entry => !entry.Closed).Bind(entry => entry.Items.Find((ui.MenuId, ui.MenuItemId))).Match(
+                Some: item => Session.Run(
+                    from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static open => !open.IsClosing && !open.IsHeadless))
+                    from state in item.Run.Read(doc)
+                    select state, item.Run.Presentation.Name).Match(
+                        Succ: state => ignore((ui.Text = item.Run.Presentation.Text, ui.Enabled = state.Enabled, state.Marked.Iter(held => item.Mark.Apply(ui, held)))),
+                        Fail: _ => ignore((ui.Enabled = false, item.Run.Marked.Iter(_ => item.Mark.Apply(ui, false))))),
+                None: () => ignore(ui.Enabled = false))) && s_registered.TryAdd(key, unit);
 }

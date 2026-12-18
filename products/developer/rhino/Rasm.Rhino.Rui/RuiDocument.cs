@@ -189,7 +189,10 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
                 held => held.Tabs.Choose(static tab => tab.Sidebar).Map(sidebar => Scoped(file, sidebar.Container, sidebar.Scope))))
             .Where(static held => !held.Tabs.IsEmpty)
             .GroupBy(static held => held.Container, ReferenceEqualityComparer.Instance)
-            .Select(rows => rows.Aggregate((first, next) => first.Scope == next.Scope ? first : Scoped(file, first.Container, HostPlatforms.All))));
+            .Select(rows => rows.DistinctBy(static held => held.Scope).Take(2).ToArray() switch {
+                [var only] => only,
+                _ => Scoped(file, rows.First().Container, HostPlatforms.All),
+            }));
 
     private static (ToolbarContainer Container, HostPlatforms Scope, Seq<RuiTab> Tabs) Scoped(Guid file, ToolbarContainer owner, HostPlatforms allowed) {
         Guid container = owner.Id(file);

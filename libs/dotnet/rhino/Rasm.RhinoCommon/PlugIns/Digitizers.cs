@@ -19,9 +19,9 @@ public sealed record DigitizerSample(Either<Point3d, Ray3d> At, MouseButton Butt
     internal IO<Unit> Send(DigitizerPlugIn host)
         => At.Match(
             Left: point => IO.lift(Fault.Unless(point.IsValid, RhinoReason.Invalid, point))
-                >> IO.lift(() => host.SendPoint(point, Button, Shift, Control)),
+                >> IO.lift(() => host.SendPoint(point, Button, Shift, Control)).OnMainThread,
             Right: ray => IO.lift(Fault.Unless(ray.Position.IsValid && ray.Direction.IsValid && !ray.Direction.IsZero, RhinoReason.Invalid, ray))
-                >> IO.lift(() => host.SendRay(ray, Button, Shift, Control)));
+                >> IO.lift(() => host.SendRay(ray, Button, Shift, Control)).OnMainThread);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -41,7 +41,8 @@ public sealed class DigitizerBody {
         => Session.Run(
             (Scopes.Clear(_device) >> when(enable, Scopes.Replace(_device,
                 IO.lift(Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance))
-                    >> Scopes.Acquired(_definition.Enable(sample => sample.Send(_host)), static disable => disable).Map(unit))).As()).Scoped(),
+                    >> IO.lift(Conversions.Known(DigitizerUnitSystem).Bind(static units => Fault.Unless(units is not UnitSystem.Unset, RhinoReason.Invalid, units)))
+                    >> Scopes.Acquired(_definition.Enable(sample => sample.Send(_host)), static disable => disable).Map(unit))).As()).Scoped().OnMainThread,
             $"{nameof(DigitizerPlugIn)}.{nameof(EnableDigitizer)}").IsSucc;
 }
 

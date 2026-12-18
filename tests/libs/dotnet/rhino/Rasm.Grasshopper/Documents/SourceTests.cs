@@ -49,12 +49,38 @@ public sealed class SourceTests(Fixtures fixtures) {
         }).OnMainThread);
 
     [Fact]
-    public Task AMissingCoreRequirementFailsUnavailableInsteadOfEnteringPackageRestoration()
+    public Task AThrowingRegistrationKeepsEarlierRefusalsAndStillRegistersLaterMarkers()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            InvalidOperationException thrown = new("Host construction failed");
+            Seq<Fin<Type>> rows = PluginShell.Registered([
+                new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity"))),
+                new Hosted.Object(typeof(NurbsSurface), () => throw thrown),
+                Hosting.Object<Subtraction>(),
+            ]);
+            Seq<Fault<RhinoReason>> refused = rows.Choose(static row => row.Match(
+                Succ: static _ => Option<Fault<RhinoReason>>.None,
+                Fail: static error => Some(Assert.IsType<Fault<RhinoReason>>(error))));
+
+            Assert.Equal(Seq<object?>(typeof(PlaneSurface), typeof(NurbsSurface)), refused.Map(static fault => fault.Subject));
+            Assert.All(refused, static fault => Assert.Equal(Some(RhinoReason.Declined), fault.Reason));
+            Assert.Equal(Some<Exception>(thrown), refused[1].Inner.Map(static inner => inner.ToException()));
+            Assert.Contains(Assert.IsType<Hosted.Object>(Hosting.Object<Subtraction>()).Host().Map(static made => made.Host), rows);
+        }).OnMainThread);
+
+    [Fact]
+    public Task EveryMissingCoreRequirementFailsUnavailableBeforePackageRestoration()
         => RhinoHost.RunAsync(
-            from id in IO.lift(Guid.NewGuid)
-            let core = new PluginRequirement(id, nameof(PluginServer), new Version(1, 0), core: true, [Guid.NewGuid()])
-            from failed in PluginRestore.Restore(new PluginRequirements([core]), Installation.Fleeting).Try().Run().As()
-            from observed in IO.lift(() => Assert.Equal((id, nameof(PluginServer), new Version(1, 0)), Expect.FailedReason(failed, RhinoReason.Unavailable).Subject))
+            from ids in IO.lift(static () => (Solver: Guid.NewGuid(), Canvas: Guid.NewGuid()))
+            let solver = new PluginRequirement(ids.Solver, nameof(PluginServer), new Version(1, 0), core: true, [Guid.NewGuid()])
+            let canvas = new PluginRequirement(ids.Canvas, nameof(Document), new Version(2, 1), core: true, [Guid.NewGuid()])
+            from failed in PluginRestore.Restore(new PluginRequirements([solver, canvas]), Installation.Fleeting).Try().Run().As()
+            from observed in IO.lift(() => {
+                Seq<Fault<RhinoReason>> damaged = Assert.IsType<ManyErrors>(failed.RequireFailure()).Errors.Map(static error => Assert.IsType<Fault<RhinoReason>>(error));
+                Assert.All(damaged, static fault => Assert.Equal(Some(RhinoReason.Unavailable), fault.Reason));
+                Assert.Equal(
+                    Seq<object?>((ids.Solver, nameof(PluginServer), new Version(1, 0)), (ids.Canvas, nameof(Document), new Version(2, 1))),
+                    damaged.Map(static fault => fault.Subject));
+            })
             select unit);
 
     [Fact]

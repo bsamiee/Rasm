@@ -44,8 +44,8 @@ constexpr double pickbox_radius = 12.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto grips_at(const CRhinoViewport& viewport, std::span<const test::Placed_primitive> grips, test::Evaluated_list options = {}) -> std::shared_ptr<scene::List> {
-    const auto placed = test::evaluated_list(viewport, pickbox_radius, grips, std::move(options));
+auto grips_at(const CRhinoViewport& viewport, std::span<const test::Placed_primitive> grips, const test::Evaluated_list& options = {}) -> std::shared_ptr<scene::List> {
+    const auto placed = test::evaluated_list(viewport, pickbox_radius, grips, options);
     REQUIRE(placed.has_value());
     return *placed;
 }
@@ -133,9 +133,9 @@ TEST_CASE("Entry positions count only editable fields on accepted labels and fol
     CHECK_FALSE(overlay.field_at(part, 2U));
     layout.candidates.back().verdict = scene::Verdict::refused;
     CHECK_FALSE(overlay.field_at(part, 1U));
-    auto removed = std::make_shared<scene::Rows>(*list->rows);
-    removed->parts.clear();
-    list->rows = std::move(removed);
+    auto removed = scene::prepare_list_parts(scene::Rows{.scale = 1.0});
+    REQUIRE(removed.has_value());
+    scene::define(*list, std::move(*removed), since);
     CHECK_FALSE(overlay.field_at(part, 0U));
 }
 

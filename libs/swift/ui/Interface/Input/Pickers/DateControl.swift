@@ -120,9 +120,16 @@ struct CalendarMonth: Equatable, Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var dateControlMetrics = DateControlMetrics.standard }
+extension EnvironmentValues {
+    @Entry public var dateControlMetrics = DateControlMetrics.standard
+    @Entry public var dateClock: @Sendable () -> Date = { Date() }
+}
 
-extension View { public func dateControlMetrics(_ metrics: DateControlMetrics) -> some View { environment(\.dateControlMetrics, metrics) } }
+extension View {
+    public func dateControlMetrics(_ metrics: DateControlMetrics) -> some View { environment(\.dateControlMetrics, metrics) }
+
+    public func dateClock(_ now: @escaping @Sendable () -> Date) -> some View { environment(\.dateClock, now) }
+}
 
 enum DateSelectionMath: Sendable {
     static func dayPosition(of date: Date, in selection: ClosedRange<Date>, calendar: Calendar) -> DateDayPosition {
@@ -163,10 +170,12 @@ public struct DateControl: View {
     private let selection: DateSelection
     private let bounds: ClosedRange<Date>?
     private let presentation: Presentation
-    private let referenceToday: Date
+    private let referenceTodayOverride: Date?
+    private let clockOverride: (@Sendable () -> Date)?
 
     @Environment(\.theme) private var theme
     @Environment(\.dateControlMetrics) private var metrics
+    @Environment(\.dateClock) private var dateClock
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
     @Environment(\.isEnabled) private var isEnabled
@@ -177,13 +186,19 @@ public struct DateControl: View {
     @FocusState private var focusedDate: Date?
     @FocusState private var focusedHeader: Int?
 
-    public init(_ title: LocalizedStringResource, selection: DateSelection, in bounds: ClosedRange<Date>? = nil, referenceToday: Date = Date(), presentation: Presentation = .calendar) {
+    public init(
+        _ title: LocalizedStringResource, selection: DateSelection, in bounds: ClosedRange<Date>? = nil, referenceToday: Date? = nil, clock: (@Sendable () -> Date)? = nil,
+        presentation: Presentation = .calendar
+    ) {
         self.title = title
         self.selection = selection
         self.bounds = bounds
         self.presentation = presentation
-        self.referenceToday = referenceToday
+        referenceTodayOverride = referenceToday
+        clockOverride = clock
     }
+
+    private var resolvedToday: Date { referenceTodayOverride ?? (clockOverride ?? dateClock)() }
 
     private var initialSelectedDate: Date {
         switch selection {
@@ -257,12 +272,12 @@ public struct DateControl: View {
                 DatePicker(selection: bounded, in: bounds, displayedComponents: components) { Text(title) }
             case nil: DatePicker(selection: selection, displayedComponents: components) { Text(title) }
             }
-        }.datePickerStyle(.compact)
+        }.datePickerStyle(.compact).environment(\.calendar, selectionCalendar).environment(\.locale, locale)
     }
 
     private var calendarBody: some View {
         let month = currentMonth
-        let weeks = month.weeks(in: calendar, referenceToday: referenceToday, bounds: bounds)
+        let weeks = month.weeks(in: selectionCalendar, referenceToday: resolvedToday, bounds: bounds)
         let weekdays = month.weekdaySymbols(in: selectionCalendar)
         let shape = theme.surfaceShape(.card)
 
@@ -368,7 +383,7 @@ public struct DateControl: View {
         return Button {
             select(day: cell.date)
         } label: {
-            Text(dayNumber, format: .number).frame(maxWidth: .infinity, minHeight: metrics.dayCellMinHeight).font(theme.typography.callout).monospacedDigit().foregroundStyle(
+            Text(dayNumber, format: .number.locale(locale)).frame(maxWidth: .infinity, minHeight: metrics.dayCellMinHeight).font(theme.typography.callout).monospacedDigit().foregroundStyle(
                 dayForeground(cell: cell, isEndpoint: isEndpoint)
             ).background {
                 switch position {

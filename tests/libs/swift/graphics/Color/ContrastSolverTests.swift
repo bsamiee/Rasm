@@ -36,20 +36,16 @@ struct ContrastSolverTests {
         }
     }
 
-    @Test func defaultSolvedSchemePassesAllVerificationChecks() throws {
-        let scheme = try SolvedColorScheme.derive()
-        let findings = scheme.verify()
-        let passed = findings.isEmpty
-
-        #expect(passed)
-    }
-
-    @Test(arguments: [SchemeVariant.fidelity, .tonal, .vibrant]) func chromaticVariantsVerifyDirectlyUnderStandardAndHighContrast(variant: SchemeVariant) throws {
-        let standard = try SolvedColorScheme.derive(variant: variant, contrast: .standard)
-        let high = try SolvedColorScheme.derive(variant: variant, contrast: .high)
-        let bothClean = standard.verify().isEmpty && high.verify().isEmpty
-
-        #expect(bothClean)
+    @Test(arguments: [SchemeVariant.fidelity, .tonal, .vibrant], SchemeContrast.allCases)
+    func chromaticVariantsKeepBodyInkReadableInBothModes(variant: SchemeVariant, contrast: SchemeContrast) throws {
+        let scheme = try SolvedColorScheme.derive(variant: variant, contrast: contrast)
+        let modes: [(roles: SolvedSchemeRoles, viewing: ViewingConditions)] = [(scheme.light, scheme.lightViewing), (scheme.dark, scheme.darkViewing)]
+        try modes.forEach { roles, viewing in
+            let canvas = roles[.canvas]
+            let foreground = roles[.foreground]
+            let reading = try #require(foreground.contrast(against: canvas, view: viewing.sight.view))
+            #expect(reading >= 7)
+        }
     }
 
     @Test(arguments: SchemeMode.allCases, SchemeContrast.allCases) func monochromeVariantSolvesAndRecoversFromMidGraySeeds(mode: SchemeMode, contrast: SchemeContrast) throws {

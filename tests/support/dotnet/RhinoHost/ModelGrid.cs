@@ -29,21 +29,22 @@ public static class ModelGrid {
             return new Vector3d(radius * cos, radius * sin, z);
         })));
 
-    public static Gen<(Vector3d Axis, double Angle)> Turn { get; } = Direction.Select(
-        Gen.Frequency<double>(
-            (1, Gen.OneOf(0d, double.Pi / 2d, -double.Pi / 2d, double.Pi, -double.Pi)),
-            (7, Gen.Double.Unit.Select(static share => double.Lerp(-double.Pi, double.Pi, share)))),
-        static (axis, angle) => (axis, angle));
+    private static readonly Gen<double> s_angle = Gen.Frequency<double>(
+        (1, Gen.OneOf(0d, double.Pi / 2d, -double.Pi / 2d, double.Pi)),
+        (7, Gen.Double.Unit.Select(Gen.OneOf(1d, -1d), static (share, sign) => share * sign * double.Pi)));
 
     public static Gen<double> NearTolerance(double tolerance) => Gen.OneOf(0.5 * tolerance, tolerance, 2d * tolerance);
 
-    public static Gen<Transform> Rotation { get; } = Turn.Select(static turn => Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin));
+    public static Gen<Transform> Rigid { get; } = Offset.Select(Direction, s_angle,
+        static (offset, axis, angle) => Transform.Translation(offset) * Transform.Rotation(angle, axis, Point3d.Origin));
 
-    public static Gen<Transform> Rigid { get; } = Offset.Select(Rotation, static (offset, rotation) => Transform.Translation(offset) * rotation);
+    public static Gen<Plane> Frame { get; } = Point.Select(Direction, s_angle, static (origin, normal, angle) => {
+        Plane basis = new(origin, normal);
+        (double sin, double cos) = double.SinCos(angle);
+        return new Plane(origin, cos * basis.XAxis + sin * basis.YAxis, cos * basis.YAxis - sin * basis.XAxis);
+    });
 
-    public static Gen<Plane> Frame { get; } = Point.Select(Rotation,
-        static (origin, rotation) => new Plane(origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis));
-
-    public static Gen<Transform> Mirror { get; } = Point.Select(Direction, static (origin, normal) => Transform.Mirror(origin, normal));
+    public static Gen<Transform> Mirror { get; } = Direction.Select(Coordinate,
+        static (normal, distance) => Transform.Mirror(Point3d.Origin + distance * normal, normal));
 #endif
 }

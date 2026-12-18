@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -22,10 +23,11 @@ using Xunit.v3;
 namespace Rasm.RhinoCommon.Host;
 
 public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
-    private readonly Atom<Option<string>> _abandoned = Atom(Option<string>.None);
+    private static readonly ConcurrentBag<object> s_abandonedFixtures = new();
+    private static readonly Atom<Option<string>> s_abandoned = Atom(Option<string>.None);
 
-    private IO<Unit> Usable
-        => IO.lift(() => _abandoned.Value.Match(
+    private static IO<Unit> Usable
+        => IO.lift(() => s_abandoned.Value.Match(
             Some: static name => Fin.Fail<Unit>(Error.New(new InvalidOperationException(
                 $"The runner cancelled {name} while it could still hold Rhino's main thread. No further tests can use this host."))),
             None: static () => unit));
@@ -36,7 +38,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     }
 
     public async ValueTask DisposeAsync()
-        => _ = await when(RhinoProcess.Booted, _abandoned.Value.IsSome
+        => _ = await when(RhinoProcess.Booted, s_abandoned.Value.IsSome
                 ? RhinoProcess.StopRequested >> Usable
                 : RhinoProcess.Finished(unitIO, "after the last test", Diagnose)).As()
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
@@ -44,19 +46,15 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     public async ValueTask OnTestStartingAsync(IXunitTest test)
         => _ = await (Usable >> RhinoFaults.Current.Checked($"before {test.TestDisplayName}", Diagnose)).RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
 
-    public async ValueTask OnTestFinishedAsync(IXunitTest test) {
-        if (MayStillBeRunning(test, TestContext.Current.CancellationToken)) {
-            _ = _abandoned.Swap(held => held | Some(test.TestDisplayName));
-            return;
-        }
-
-        _ = await RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line))
+    public async ValueTask OnTestFinishedAsync(IXunitTest test)
+        => _ = await (MayStillBeRunning(test, TestContext.Current.CancellationToken)
+                ? IO.lift(() => ignore(s_abandoned.Swap(held => held | Some(test.TestDisplayName))))
+                : RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)))
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
-    }
 
     private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
 
-    public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) => Expect.RunSafeAsync(effect);
+    public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) => Expect.RunSafeAsync(Usable >> effect);
 
     public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
 
@@ -85,19 +83,20 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         });
 
     public static ValueTask<Fixture<RhinoDoc>> Document(CancellationToken cancellation)
-        => (IO.lift(cancellation.ThrowIfCancellationRequested) >> RhinoProcess.Opened(RhinoPlatform.Mode))
-            .Map(doc => {
+        => (Usable >> (IO.lift(cancellation.ThrowIfCancellationRequested) >> RhinoProcess.Opened(RhinoPlatform.Mode))
+            .Bind(doc => IO.lift(() => {
                 uint serial = doc.RuntimeSerialNumber;
                 return OwnedFixture(doc, result =>
                     when(IO.lift(() => result is TestResult.Failed || RhinoFaults.Current.Pending), Attached(serial)).As()
-                        .Ensuring(WithLiveDocument(serial, RhinoProcess.Closed).Map(unit)));
-            }).OnMainThread.RunAsync(CancellationToken.None);
+                        .Ensuring(WithLiveDocument(serial, _ => RhinoProcess.Closed(doc)).Map(unit)));
+            })).OnMainThread).RunAsync(CancellationToken.None);
 
     internal static Fixture<T> OwnedFixture<T>(T value, Func<TestResult, IO<Unit>> settle) {
         ITestContext context = TestContext.Current;
         ITest? test = context.Test;
         CancellationToken cancellation = context.CancellationToken;
-        return new Fixture<T>(value, result => when(IO.lift(() => !MayStillBeRunning(test, cancellation)), IO.lift(() => settle(result)).Flatten()).As());
+        return new Fixture<T>(value, result => IO.lift(() => s_abandoned.Value.IsSome || MayStillBeRunning(test, cancellation))
+            .Bind(abandoned => abandoned ? IO.lift(() => s_abandonedFixtures.Add((value, settle))) : settle(result)));
     }
 
     private static bool MayStillBeRunning(ITest? test, CancellationToken cancellation)

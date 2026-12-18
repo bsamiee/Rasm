@@ -1,6 +1,7 @@
 #include "rhino/document/holds.hpp"
 
 #include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -9,8 +10,8 @@
 #include <memory>
 #include <optional>
 #include <utility>
-#include <variant>
 
+#include "rhino/events/watchers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"
@@ -23,8 +24,8 @@ namespace rhino::document {
 
 class Snapshot_hold {
 public:
-    explicit Snapshot_hold(std::uint32_t document) noexcept
-        : document_{document} {}
+    Snapshot_hold(std::uint32_t document, const ON_UUID& id, events::Close_listener listener) noexcept
+        : listener_{std::move(listener)}, id_{id}, document_{document} {}
 
     Snapshot_hold(const Snapshot_hold&) = delete;
     auto operator=(const Snapshot_hold&) -> Snapshot_hold& = delete;
@@ -32,30 +33,44 @@ public:
     auto operator=(Snapshot_hold&&) -> Snapshot_hold& = delete("a temporary snapshot has one owner");
 
     ~Snapshot_hold() noexcept {
-        std::ranges::for_each(snapshot_,
-            [this](const ON_UUID& id) { values::contain([&] { return values::document_of(document_).transform([&id](CRhinoDoc& found) { found.Properties().SnapshotsDeleteTemporarySave(id); }); }); });
+        listener_.reset();
+        values::contain([this] { std::ranges::for_each(values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(document_)), [this](CRhinoDoc& found) { discard(found, id_); }); });
     }
 
-    auto save(CRhinoDocProperties& properties) -> std::expected<void, values::Rhino_error> {
-        ON_UUID id = ON_nil_uuid;
-        const bool accepted = properties.SnapshotsTemporarySave(id);
-        snapshot_ = ON_UuidIsNil(id) ? std::nullopt : std::optional{id};
-        return values::require(accepted && snapshot_.has_value(), values::Rhino_error::declined);
+    static auto create(CRhinoDoc& found) -> std::expected<std::shared_ptr<Snapshot_hold>, values::Rhino_error> {
+        const auto document = found.RuntimeSerialNumber();
+        return values::filled(ON_UUID{ON_nil_uuid}, values::Rhino_error::declined, [&found](ON_UUID& id) { return found.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id); })
+            .and_then([&found, document](const ON_UUID& id) {
+                auto unowned = boost::scope::make_scope_exit([&found, &id] noexcept { values::contain([&] { discard(found, id); }); });
+                return events::on_close_document([document, id](CRhinoDoc& closing) {
+                    std::ranges::for_each(closing.RuntimeSerialNumber() == document ? std::optional<CRhinoDoc&>{closing} : std::nullopt, [&id](CRhinoDoc& held) { discard(held, id); });
+                }).transform([&](events::Close_listener listener) {
+                    auto held = std::make_shared<Snapshot_hold>(document, id, std::move(listener));
+                    unowned.set_active(false);
+                    return held;
+                });
+            });
     }
 
     auto restore() const -> std::expected<void, values::Rhino_error> {
-        return values::document_of(document_).and_then([this](CRhinoDoc& found) { return values::require(found.Properties().SnapshotsTemporaryRestore(*snapshot_), values::Rhino_error::declined); });
+        return values::document_of(document_).and_then([this](CRhinoDoc& found) { return values::require(found.Properties().SnapshotsTemporaryRestore(id_), values::Rhino_error::declined); });
     }
 
 private:
+    static auto discard(CRhinoDoc& found, const ON_UUID& id) -> void { found.Properties().SnapshotsDeleteTemporarySave(id); }
+
+    events::Close_listener listener_;
+    ON_UUID id_;
     std::uint32_t document_;
-    std::optional<ON_UUID> snapshot_;
 };
 
 class History_pause {
 public:
-    explicit History_pause(std::uint32_t document) noexcept
-        : document_{document} {}
+    History_pause(CRhinoHistoryManager& history, std::uint32_t document)
+        : document_{document}, recording_{history.HistoryRecordingEnabled()}, next_command_{history.RecordNextCommand()} {
+        history.EnableHistoryRecording(false);
+        history.SetRecordNextCommand(false);
+    }
 
     History_pause(const History_pause&) = delete;
     auto operator=(const History_pause&) -> History_pause& = delete;
@@ -63,46 +78,36 @@ public:
     auto operator=(History_pause&&) -> History_pause& = delete("a history pause owns a recording setting");
 
     ~History_pause() noexcept {
-        std::ranges::for_each(record_next_, [this](bool record_next) {
-            values::contain([&] {
-                active().erase(document_);
-                return values::document_of(document_).transform([record_next](CRhinoDoc& found) {
-                    std::ranges::for_each(values::borrowed(RhinoHistoryManager(&found)), [record_next](CRhinoHistoryManager& history) {
-                        history.PopRecordSetting();
-                        history.SetRecordNextCommand(record_next);
-                    });
-                });
+        values::contain([this] {
+            registry().erase(document_);
+            const auto history = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(document_)).and_then([](CRhinoDoc& found) static { return values::borrowed(RhinoHistoryManager(&found)); });
+            std::ranges::for_each(history, [this](CRhinoHistoryManager& held) {
+                held.EnableHistoryRecording(recording_);
+                held.SetRecordNextCommand(next_command_);
             });
         });
     }
 
-    static auto acquire(CRhinoHistoryManager& history, std::uint32_t document) -> std::expected<std::shared_ptr<History_pause>, values::Rhino_error> {
-        auto& entries = active();
-        const auto found = entries.find(document);
-        const auto held = found != entries.end() ? found->second.lock() : std::shared_ptr<History_pause>{};
-        return held != nullptr ? std::expected<std::shared_ptr<History_pause>, values::Rhino_error>{held} : [&] {
-            auto pause = std::make_shared<History_pause>(document);
-            const bool record_next = history.RecordNextCommand();
-            const auto count = history.RecordSettingStackCount();
-            history.PushRecordSetting();
-            return values::require(history.RecordSettingStackCount() > count, values::Rhino_error::out_of_memory).transform([&] {
-                pause->record_next_.emplace(record_next);
-                entries.insert_or_assign(document, pause);
-                history.EnableHistoryRecording(false);
-                history.SetRecordNextCommand(false);
-                return std::move(pause);
-            });
-        }();
+    static auto acquire(CRhinoHistoryManager& history, std::uint32_t document) -> std::shared_ptr<History_pause> {
+        auto& shared = registry()[document];
+        auto live = shared.lock();
+        const auto start = [&] {
+            auto pause = std::make_shared<History_pause>(history, document);
+            shared = pause;
+            return pause;
+        };
+        return live != nullptr ? std::move(live) : start();
     }
 
 private:
-    static auto active() -> ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<History_pause>>& {
-        [[clang::no_destroy]] static ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<History_pause>> entries;
-        return entries;
+    static auto registry() -> ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<History_pause>>& {
+        [[clang::no_destroy]] static ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<History_pause>> held;
+        return held;
     }
 
     std::uint32_t document_;
-    std::optional<bool> record_next_;
+    bool recording_;
+    bool next_command_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -116,33 +121,26 @@ auto object_at(const rhino_object& object) -> std::expected<std::reference_wrapp
 }
 
 auto Holds::hold_snapshot(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::document_of(document).and_then([this, document](CRhinoDoc& found) {
-        return holds_.add([&found, document](rhino_handle) -> std::expected<std::variant<std::shared_ptr<Snapshot_hold>, std::shared_ptr<History_pause>>, values::Rhino_error> {
-            auto held = std::make_shared<Snapshot_hold>(document);
-            return held->save(found.Properties()).transform([&held] { return std::move(held); });
+    return document_at(document).and_then([this](CRhinoDoc& found) { return holds_.add([&found] { return Snapshot_hold::create(found); }); });
+}
+
+auto Holds::restore_snapshot_hold(rhino_handle handle) -> std::expected<void, values::Rhino_error> {
+    return values::require_main_thread().and_then([this, handle] { return holds_.find(handle); }).and_then([](const auto& held) static {
+        return held.get().visit(values::Overloaded{
+            [](const std::shared_ptr<Snapshot_hold>& snapshot) static { return snapshot->restore(); },
+            [](const std::shared_ptr<History_pause>&) static -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
         });
     });
 }
 
-auto Holds::restore_snapshot_hold(rhino_handle handle) -> std::expected<void, values::Rhino_error> {
-    return holds_.find(handle)
-        .and_then([](const auto& held) static {
-            return held.get().visit(values::Overloaded{
-                [](const std::shared_ptr<Snapshot_hold>& snapshot) static -> std::expected<std::shared_ptr<Snapshot_hold>, values::Rhino_error> { return snapshot; },
-                [](const std::shared_ptr<History_pause>&) static -> std::expected<std::shared_ptr<Snapshot_hold>, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
-            });
-        })
-        .and_then([](const std::shared_ptr<Snapshot_hold>& snapshot) static { return snapshot->restore(); });
+auto Holds::pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
+    return document_at(document)
+        .and_then([](CRhinoDoc& found) static { return values::present(RhinoHistoryManager(&found), values::Rhino_error::missing); })
+        .and_then([this, document](CRhinoHistoryManager& history) { return holds_.add([&history, document] { return History_pause::acquire(history, document); }); });
 }
 
-auto Holds::pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::document_of(document)
-        .and_then([](CRhinoDoc& doc) static { return values::present(RhinoHistoryManager(&doc), values::Rhino_error::missing); })
-        .and_then([this, document](CRhinoHistoryManager& history) {
-            return holds_.add([&history, document](rhino_handle) -> std::expected<std::variant<std::shared_ptr<Snapshot_hold>, std::shared_ptr<History_pause>>, values::Rhino_error> {
-                return History_pause::acquire(history, document);
-            });
-        });
+auto Holds::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+    return values::require_main_thread().and_then([this, handle] { return holds_.remove(handle); });
 }
 
 }

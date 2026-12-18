@@ -102,13 +102,30 @@ public sealed record LabelPlace(Vector2d Offset) {
 }
 
 public sealed record WidgetMaterial(bool Lit) {
-    public static readonly WidgetMaterial Shaded = new(true);
-    public static readonly WidgetMaterial Unlit = new(false);
+    public static readonly WidgetMaterial Shaded = new(Lit: true);
+    public static readonly WidgetMaterial Unlit = new(Lit: false);
 
-    public float Gloss {
-        get;
-        init => field = float.IsFinite(value) && value is >= 0f and <= 1f ? value : throw new ArgumentOutOfRangeException(nameof(Gloss));
-    }
+    public Fraction Gloss { get; init; }
+}
+
+public closed record InsetCamera {
+    public sealed record Live : InsetCamera;
+
+    public sealed record Fitted(ScalarPoint Edge, Scalar Minimum) : InsetCamera;
+
+    public sealed record Planar(Plane Plane) : InsetCamera;
+
+    internal Option<Plane> Oriented
+        => this switch {
+            Planar { Plane: var plane } => Some(plane),
+            Live or Fitted => None,
+        };
+
+    internal Option<(ScalarPoint Edge, Scalar Minimum)> Fit
+        => this switch {
+            Fitted { Edge: var edge, Minimum: var minimum } => Some((edge, minimum)),
+            Live or Planar => None,
+        };
 }
 
 public closed record Primitive {
@@ -130,11 +147,6 @@ public closed record Primitive {
         public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
-
-        internal Seq<Point3d> Extent(ScalarScope scope) {
-            Arc arc = Swept(scope);
-            return arc.Center.Cons(toSeq(arc.BoundingBox().GetCorners()));
-        }
 
         internal Arc Swept(ScalarScope scope)
             => new(new Circle(Plane with { Origin = Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin) }, Outer.Value(scope)),
@@ -208,16 +220,16 @@ public closed record Primitive {
         public Option<Curve> Clip { get; init; }
 
         public sealed record Model(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Inset(Center, Zoom, Radius) {
+            private static readonly InsetCamera s_live = new InsetCamera.Live();
+
             public Option<Guid> Viewport { get; init; }
-            public Option<Plane> CameraPlane { get; init; }
+            public InsetCamera Camera { get; init; } = s_live;
             public Option<Guid> Mode { get; init; }
             public Seq<Guid> Objects { get; init; }
             public Seq<GeometryBase> PreviewGeometry { get; init; }
             public bool Selection { get; init; }
             public Seq<InsetLayer> Layers { get; init; }
-            public Option<Plane> Section { get; init; }
             public Seq<Plane> Sections { get; init; }
-            public Option<(ScalarPoint Edge, Scalar Minimum)> Fit { get; init; }
             public Option<DisplayImage.Pixels> Annotations { get; init; }
         }
 
@@ -256,21 +268,31 @@ public closed record Primitive {
     internal Seq<Point3d> Positions(ScalarScope scope)
         => this switch {
             Path { Through: var through } => through.Map(place => place.Value(scope)),
-            Sector sector => sector.Extent(scope),
+            Sector sector => Swept(sector.Swept(scope)),
             Label { At: var at } => [at.Value(scope)],
-            Field surface => toSeq(new Rectangle3d(surface.Plane, surface.Bounds.X, surface.Bounds.Y).ToPolyline()),
+            Field surface => new Rectangle3d(surface.Plane, surface.Bounds.X, surface.Bounds.Y) is { IsValid: true } rectangle ? toSeq(rectangle.ToPolyline()) : [],
             Burst burst => [burst.At.Value(scope)],
             Inset inset => [inset.Anchor.IfNone(inset.Center).Value(scope)],
             Painting { At: var at } => [at.Value(scope)],
             Image { At: var at } => [at.Value(scope)],
             Grip { At: var at } => [at.Value(scope)],
-            Geometry { Value: var geometry } => geometry.GetBoundingBox(accurate: false) switch {
-                { IsValid: true } box => toSeq(box.GetCorners()),
-                _ => [],
+            Geometry { Value: var geometry } => Bounded(geometry, None),
+            Ruler { Rail.Shape: var shape } => shape switch {
+                RailShape.Geometry { Curve: var curve } => Bounded(curve, curve is { Disposed: false, IsValid: true } ? Some(curve.PointAtStart) : None),
+                RailShape.Path { Value: var path } => path.Through.Map(place => place.Value(scope)),
+                RailShape.Circular { Arc: var arc } => Swept(arc),
+                RailShape.Stationed { Stations: var stations } => stations.Map(static station => station.Point),
             },
-            Ruler { Rail.Shape: var shape } => shape.Match(
-                Left: static curve => curve.PointAtStart.Cons(toSeq(curve.GetBoundingBox(accurate: false).GetCorners())),
-                Right: path => path.Through.Map(place => place.Value(scope))),
             Built or Samples or Shape or Object or CameraPicture => [],
         };
+
+    private static Seq<Point3d> Bounded(GeometryBase geometry, Option<Point3d> lead)
+        => geometry is { Disposed: false } && geometry.GetBoundingBox(accurate: false) is { IsValid: true } box
+            ? lead.Filter(static point => point.IsValid).ToSeq() + toSeq(box.GetCorners())
+            : [];
+
+    private static Seq<Point3d> Swept(Arc arc)
+        => arc.IsValid && arc.BoundingBox() is { IsValid: true } box
+            ? arc.Center.Cons(toSeq(box.GetCorners()))
+            : [];
 }

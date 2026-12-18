@@ -1,3 +1,5 @@
+internal import AppKit
+internal import Color
 public import Foundation
 public import SwiftUI
 
@@ -115,9 +117,13 @@ struct CommandPaletteView: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
+    @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @State private var query = ""
     @State private var highlightedID: CommandID?
-    @FocusState private var searchFocused: Bool
+    @State private var searchFocused = false
+    @State private var isComposing = false
 
     // --- [PRESENTATION]
 
@@ -138,9 +144,9 @@ struct CommandPaletteView: View {
                     highlightedID: $highlightedID, onActivate: { command in onSelect(command.id) }
                 ) { command, isSelected, isHighlighted in commandRow(command, isSelected: isSelected, isHighlighted: isHighlighted) }.surface(.panel, in: theme.surfaceShape(.panel))
             }
-        }.onExitCommand(perform: dismissOrClear).onChange(of: query) { highlightedID = eligibleIDs.first }.onChange(of: eligibleIDs, initial: true) {
+        }.onExitCommand { (isComposing ? nil : dismissOrClear)?() }.onChange(of: query) { highlightedID = eligibleIDs.first }.onChange(of: eligibleIDs, initial: true) {
             highlightedID = highlightedID.flatMap { eligibleIDs.contains($0) ? $0 : nil } ?? eligibleIDs.first
-        }.onAppear { searchFocused = true }.padding(.top, theme.spacing.xxl)
+        }.padding(.top, theme.spacing.xxl)
     }
 
     private func commandRow(_ command: Command, isSelected: Bool, isHighlighted: Bool) -> some View {
@@ -159,34 +165,55 @@ struct CommandPaletteView: View {
     }
 
     private func searchField(eligibleIDs: [CommandID]) -> some View {
-        HStack(spacing: theme.spacing.sm) {
+        let placeholder = configuration.placeholder ?? .search
+        let font = theme.typography.title3.resolve(in: fontContext).ctFont as NSFont
+        let ink = NSColor(cgColor: theme.colors.resolved(for: colorScheme, contrast: contrast)[.primary].cgColor) ?? .labelColor
+        return HStack(spacing: theme.spacing.sm) {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
-            TextField(configuration.placeholder ?? .search, text: $query).textFieldStyle(.plain).font(theme.typography.title3).focused($searchFocused).onKeyPress(
-                keys: [.upArrow, .downArrow], phases: [.down, .repeat]
-            ) { press in
-                let delta: RovingDelta? =
-                    switch (press.key, press.modifiers.isEmpty) {
-                    case (.upArrow, true): .up
-                    case (.downArrow, true): .down
-                    default: nil
-                    }
-                switch delta.flatMap({ $0.listTarget(in: eligibleIDs, current: highlightedID) }) {
-                case let id?:
-                    highlightedID = id
-                    return .handled
-                case nil: return .ignored
-                }
-            }.onKeyPress(.escape) {
-                dismissOrClear()
-                return .handled
-            }.onSubmit {
-                switch highlightedID.flatMap({ eligibleIDs.contains($0) ? $0 : nil }) ?? eligibleIDs.first {
-                case let active?: onSelect(active)
-                case nil: break
+            NativeSingleLineField(
+                text: $query, accessibilityLabel: placeholder.resolved(in: locale), accessibilitySubrole: .searchField, font: font, textColor: ink, initiallyFocused: true,
+                isFocused: $searchFocused, isComposing: $isComposing,
+                commands: NativeFieldCommands(
+                    onSubmit: { _ in
+                        switch highlightedID.flatMap({ eligibleIDs.contains($0) ? $0 : nil }) ?? eligibleIDs.first {
+                        case let active?:
+                            onSelect(active)
+                            return true
+                        case nil: return false
+                        }
+                    },
+                    onCancel: {
+                        dismissOrClear()
+                        return true
+                    },
+                    onMoveUp: { modifiers in
+                        switch modifiers.isEmpty ? RovingDelta.up.listTarget(in: eligibleIDs, current: highlightedID) : nil {
+                        case let id?:
+                            highlightedID = id
+                            return true
+                        case nil: return false
+                        }
+                    },
+                    onMoveDown: { modifiers in
+                        switch modifiers.isEmpty ? RovingDelta.down.listTarget(in: eligibleIDs, current: highlightedID) : nil {
+                        case let id?:
+                            highlightedID = id
+                            return true
+                        case nil: return false
+                        }
+                    })
+            ).overlay(alignment: .leading) {
+                (query.isEmpty && !isComposing ? Text(placeholder) : nil).map { prompt in
+                    prompt.font(theme.typography.title3).foregroundStyle(theme.colors.secondary).allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
 
-            query.isEmpty ? nil : FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) { query = "" }
+            query.isEmpty
+                ? nil
+                : FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) {
+                    query = ""
+                    searchFocused = true
+                }
         }.modifier(FieldChromeModifier(chrome: .glass, isFocused: searchFocused))
     }
 

@@ -17,9 +17,11 @@ namespace Rasm.RhinoCommon.Viewport.Depth;
 public sealed record DepthObject(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh = default);
 
 public closed record DepthSource {
-    public sealed record Drawn(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource;
+    public sealed record Drawn(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource {
+        public bool IncludeColor { get; init; } = Size.IsSome;
+    }
 
-    public sealed record Captured(ViewportTarget Viewport, Seq<Step<ZBufferCapture>> Steps) : DepthSource;
+    public sealed record Captured(ViewportTarget Viewport, Seq<Step<ZBufferCapture>> Steps, Option<Rectangle> Region = default) : DepthSource;
 
     public sealed record Computed(ViewportInfo Projection, Seq<DepthObject> Objects, Size Size) : DepthSource {
         /// <summary>Convex regions, each bounded by inward-facing planes. Geometry can fall inside any region.</summary>
@@ -34,29 +36,37 @@ public closed record DepthSource {
 
     internal IO<DepthReading> Open(RhinoDoc doc)
         => this switch {
-            Drawn { Viewport: var target, Size: var size, Region: var region } => (
-                from valid in IO.lift(Fault.Unless(size.ForAll(Fits), RhinoReason.OutOfRange, size))
+            Drawn { Viewport: var target, Size: var size, Region: var region, IncludeColor: var color } => (
+                from valid in IO.lift(Fault.Unless(size.ForAll(Fits) && region.ForAll(area => Fits(area.Size)
+                    && area.X >= 0 && area.Y >= 0 && Viewports.ContainsPixels(area)
+                    && size.ForAll(extent => new Rectangle(System.Drawing.Point.Empty, extent).Contains(area))), RhinoReason.OutOfRange, (size, region)))
                 from row in Viewports.Resolve(doc, target)
-                from read in Scopes.Acquired(IO.lift(() => Read(doc.RuntimeSerialNumber, row.Viewport.Id, region, size)),
+                from read in Scopes.Acquired(IO.lift(() => Read(doc.RuntimeSerialNumber, row.Id, region, size, color)),
                     static reading => reading.Picture.Bind(static color => color.Match(Some: bitmap => IO.lift(bitmap.Dispose), None: () => unitIO)))
                 select read)
                 .OnMainThread,
-            Captured { Viewport: var target, Steps: var steps } => (
+            Captured { Viewport: var target, Steps: var steps, Region: var region } => (
                 from row in Viewports.Resolve(doc, target)
                 let size = row.Viewport.Size
-                from valid in IO.lift(Fault.Unless(Fits(size), RhinoReason.OutOfRange, size))
+                let frame = new Rectangle(System.Drawing.Point.Empty, size)
+                let area = region.IfNone(frame)
+                from valid in IO.lift(Fault.Unless(Fits(size) && Fits(area.Size) && Viewports.ContainsPixels(area) && frame.Contains(area),
+                    RhinoReason.OutOfRange, (size, area)))
                 from risky in use(static () => new RiskyAction(nameof(ZBufferCapture)))
                 from capture in use(() => new ZBufferCapture(row.Viewport))
                 from staged in EditStage.InPlace<ZBufferCapture>().Apply(capture, steps)
-                select new DepthReading(staged, size)).OnMainThread,
+                select new DepthReading(staged, size, area)).OnMainThread,
             Computed computed =>
                 from valid in IO.lift(Fault.Unless(Fits(computed.Size) && computed.Workers.ForAll(static count => count > 0) && computed.BandsPerWorker > 0,
                     RhinoReason.OutOfRange, (computed.Size, computed.Workers, computed.BandsPerWorker)))
                 from projection in use(IO.lift(() => new ViewportInfo(computed.Projection)).OnMainThread)
                 let area = new Rectangle(System.Drawing.Point.Empty, computed.Size)
                 from unproject in IO.lift(() => Unproject(projection, area)).OnMainThread
-                from rendered in Rendered(computed, projection)
-                select new DepthReading(area, rendered.Depths, double.IsFinite, unproject,
+                from held in computed.Objects.MapM(entry => entry.Geometry.IsDocumentControlled
+                    ? use(Calls.Of(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
+                    : IO.pure(entry)).OnMainThread
+                from rendered in Rendered(computed with { Objects = held }, projection)
+                select new DepthReading(area, computed.Size, DepthCoordinates.CameraDistance, rendered.Depths, double.IsFinite, unproject,
                     ids: Some(new ReadOnlyMemory2D<uint>(rendered.Ids, area.Height, area.Width))),
         };
 
@@ -75,21 +85,21 @@ public closed record DepthSource {
 
     private static bool Fits(Size size) => size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength;
 
-    private static unsafe Fin<DepthReading> Read(uint document, Guid viewport, Option<Rectangle> region, Option<Size> color)
+    private static unsafe Fin<DepthReading> Read(uint document, Guid viewport, Option<Rectangle> region, Option<Size> size, bool color)
         => Native.Sent(region, area => Native.Rows<rhino_depth_frame, Fin<DepthReading>>(
-            viewport, frame => Decoded(frame, color), sink => HostNative.rhino_depth_view_read(document, viewport, area, color.IsSome, *sink)))
+            viewport, frame => Decoded(frame, size, color), sink => HostNative.rhino_depth_view_read(document, viewport, area, color, *sink)))
             .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, viewport)))
             .Bind(static sample => sample);
 
-    private static unsafe Fin<DepthReading> Decoded(rhino_depth_frame frame, Option<Size> color) {
+    private static unsafe Fin<DepthReading> Decoded(rhino_depth_frame frame, Option<Size> size, bool color) {
         Rectangle area = frame.area;
         Transform world = frame.pixel_to_world;
         Size extent = new(frame.frame_width, frame.frame_height);
         return from valid in Fault.Unless(Fits(area.Size) && world.IsValid && frame.bottom_up is not null, RhinoReason.Invalid, area)
-               from matched in Fault.Unless(color.ForAll(size => size == extent) && color.IsSome == (frame.color is not null), RhinoReason.Mismatched, extent)
+               from matched in Fault.Unless(size.ForAll(expected => expected == extent) && color == (frame.color is not null), RhinoReason.Mismatched, extent)
                let depths = Copied(frame.bottom_up, area.Width, area.Height)
                from bitmap in frame.color is null ? Option<Bitmap>.None : PixelView.Read(*frame.color, ColorBitmap).Map(Some)
-               select new DepthReading(area, depths, DepthReading.DrawnHit,
+               select new DepthReading(area, extent, DepthCoordinates.Buffer, depths, DepthReading.DrawnHit,
                    (pixel, depth) => world * new Point3d(pixel.X + 0.5d, pixel.Y + 0.5d, depth), color: bitmap);
     }
 
@@ -153,7 +163,8 @@ public closed record DepthSource {
         }, computed, projection);
 
     private static unsafe IO<(double[] Depths, uint[] Ids)> Rendered(Computed computed, ViewportInfo projection)
-        => Scopes.Acquired(IO.lift(() => Created(computed, projection)).OnMainThread,
+        => Scopes.Acquired(IO.liftAsync(environment => Task.Run(() => Created(computed, projection), environment.Token))
+                .Bind(static created => IO.lift(created)),
             static scene => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)scene)))
             .Bind(scene => Bands(scene, computed))
             .Bracket();

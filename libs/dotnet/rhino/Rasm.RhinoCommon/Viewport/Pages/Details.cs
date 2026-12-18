@@ -92,7 +92,7 @@ public static class Details {
         => Calls.Of(() => page.Document).Bind(doc => Commits.Commit(doc, nameof(Add),
             from area in frame
             from detail in Added(page, title, area, projection)
-            let target = new ViewportSet.One(new ViewportTarget.Id(detail.Id))
+            let target = new ViewportSet.One(new ViewportTarget.Detail(detail.Id, page.MainViewport.Id))
             from configured in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
                     .Bind(_ => Written(doc, detail.Id, state.IfNone(static () => new DetailState()), boundary))
                 | @catch(error => Calls.Accepted(() => doc.Objects.Delete(detail.Id, quiet: true))
@@ -154,13 +154,19 @@ public static class Details {
             let frames = bounds.Map(box => new BoundingBox(box.Min / millimeters, box.Max / millimeters))
             let offsets = arrangement.Offsets(region, frames).Filter(static row => !row.Offset.IsZero)
             from moved in offsets.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Commit(doc, nameof(Arrange),
-                offsets.MapM(row => Moved(found[row.Id].Object, found[row.Id].Geometry, row.Offset * millimeters))).Map(static written => written.Value)
+                EditTransaction.Run(transaction => offsets.MapM(row => Moved(doc, transaction, found[row.Id].Object, found[row.Id].Geometry, row.Offset * millimeters))))
+                .Map(static written => written.Value)
             select moved).OnMainThread;
 
-    private static IO<Guid> Moved(DetailViewObject detail, DetailView geometry, Vector3d offset)
-        => (from boundary in use(Calls.Of(() => geometry.Boundary))
-            from shifted in Calls.Accepted(() => boundary.Transform(Transform.Translation(offset)))
-            from assigned in IO.lift(() => { geometry.Boundary = boundary; })
-            from committed in Calls.Accepted(detail.CommitChanges)
-            select detail.Id).Bracket();
+    private static IO<Guid> Moved(RhinoDoc doc, EditTransaction transaction, DetailViewObject detail, DetailView geometry, Vector3d offset)
+        => from original in use(Calls.Of(() => geometry.Boundary))
+           from shifted in use(() => new NurbsCurve(original))
+           from valid in Calls.Accepted(() => shifted.Transform(Transform.Translation(offset)))
+           from committed in transaction.Apply(Boundary(detail, geometry, shifted), _ =>
+               ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail.Id)
+                   .Bind(row => Boundary(row.Object, row.Geometry, original)))
+           select detail.Id;
+
+    private static IO<Unit> Boundary(DetailViewObject detail, DetailView geometry, NurbsCurve boundary)
+        => IO.lift(() => { geometry.Boundary = boundary; }) >> Calls.Accepted(detail.CommitChanges);
 }

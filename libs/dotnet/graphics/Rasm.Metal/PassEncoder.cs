@@ -131,7 +131,7 @@ public sealed class PassEncoder : IDisposable {
 
     private Fin<CommandStream> Started() {
         using NSAutoreleasePool pool = new();
-        return Optional(Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, Device.Name)).Map(first => {
+        return CommandStream.Opened(Queue).Map(first => {
             using (first)
                 return new CommandStream(first, new PoolClaim(Textures), () => ignore(ReleaseStream()));
         });
@@ -201,7 +201,7 @@ public sealed class PassEncoder : IDisposable {
             from pipeline in use(IO.lift(() => Pipelines.Kernel(typeof(PassEncoder).Assembly, "texture_digest")))
             from sums in use(IO.lift(() => Optional(Device.CreateBuffer((nuint)(bound.Count * Unsafe.SizeOf<UInt128>()), MTLResourceOptions.StorageModeShared))
                 .ToFin(Fault.Of(MetalReason.Refused, bound.Count))))
-            from buffer in use(IO.lift(() => Optional(queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, Device.Name))))
+            from buffer in use(IO.lift(() => CommandStream.Opened(queue)))
             from dispatched in CommandStream.Encoded(() => buffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent), pass => {
                 new Span<UInt128>((void*)sums.Contents, bound.Count).Clear();
 

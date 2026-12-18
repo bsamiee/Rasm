@@ -24,8 +24,25 @@ const it = test.extend('measured', async ({ workspace, configured }) => {
             '.gitignore': '.cache/\nbuild/\n',
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_library(benchmark::benchmark INTERFACE IMPORTED)\nadd_subdirectory(benchmarks/kernels)\n',
             'benchmarks/kernels/CMakeLists.txt': 'project(kernels LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(kernels main.cpp)\ntarget_link_libraries(kernels PRIVATE benchmark::benchmark)\n',
-            'benchmarks/kernels/main.cpp':
-                '#include <cstdlib>\n#include <filesystem>\n#include <string_view>\n\nint main(int count, char** words) {\n    constexpr std::string_view flag = "--benchmark_out=";\n    const auto* report = std::getenv("BENCH_FIXTURE_COUNTING") != nullptr ? "counted.json" : "report.json";\n    for (int index = 1; index < count; ++index) {\n        const std::string_view word = words[index];\n        if (word.starts_with(flag)) { std::filesystem::copy_file(report, word.substr(flag.size())); }\n    }\n}\n',
+            'benchmarks/kernels/main.cpp': `#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <ranges>
+#include <span>
+#include <string_view>
+
+int main(int count, char** words) {
+    constexpr std::string_view flag = "--benchmark_out=";
+    const auto* report = std::getenv("BENCH_FIXTURE_COUNTING") != nullptr ? "counted.json" : "report.json";
+    const auto arguments = std::span{words, static_cast<std::size_t>(count)}.subspan(1);
+    std::ranges::for_each(
+        arguments | std::views::transform([](const char* word) { return std::string_view{word}; })
+            | std::views::filter([flag](std::string_view word) { return word.starts_with(flag); })
+            | std::views::transform([flag](std::string_view word) { return word.substr(flag.size()); }),
+        [report](std::string_view path) { std::filesystem::copy_file(report, path); });
+}
+`,
             ...report(false, {}),
             ...report(true, {}),
         },
@@ -50,7 +67,13 @@ describe('bench executor', () => {
     it('builds the merge base through the bench task graph and lets a head matching it pass', async ({ measured }) => {
         await expect(measured.run('release')).resolves.toStrictEqual({ success: true });
 
-        expect({ restored: measured.restored(), compared: Predicate.hasProperty(measured.published(), 'comparisons') }).toStrictEqual({ restored: ['nx run kernels:build:release'], compared: true });
+        expect(measured.restored()).toStrictEqual(['nx run kernels:build:release']);
+        expect(measured.published()).toMatchObject({
+            comparisons: expect.arrayContaining([
+                expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'wall_ns', baselineMedian: 1000, candidateMedian: 1000, status: 'unchanged' }),
+                expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'alloc_count', baselineMedian: 0, candidateMedian: 0, status: 'unchanged' }),
+            ]),
+        });
     });
 
     it.for([

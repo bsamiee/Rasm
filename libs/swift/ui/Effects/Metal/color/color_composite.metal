@@ -14,6 +14,8 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Grade>
@@ -292,7 +294,7 @@ struct Vignette {
 
     auto operator()(const Site at) const -> half4 {
         const float2 center = at.bounds.xy + at.extent() * float2(record.center);
-        const float radius = metal::length(at.half_size());
+        const float radius = metal::fast::length(at.half_size());
         const float2 offset = (at.position - center) * float2(1.0F, record.roundness) / radius;
         const float pull = vignette_natural(float3(offset, 1.0F), record.reach) * record.strength;
         const float4 light = at.linear(at.color);
@@ -327,7 +329,7 @@ struct Contour_matte {
         const float bottom_right = luma(1.0F, 1.0F);
         const float gx = (3.0F * (top_right - top_left) + 10.0F * (right - left) + 3.0F * (bottom_right - bottom_left)) * (1.0F / 16.0F);
         const float gy = (3.0F * (bottom_left - top_left) + 10.0F * (bottom - top) + 3.0F * (bottom_right - top_right)) * (1.0F / 16.0F);
-        const half coverage = half(metal::smoothstep(record.threshold - record.softness, record.threshold + record.softness, metal::length(float2(gx, gy))));
+        const half coverage = half(metal::smoothstep(record.threshold - record.softness, record.threshold + record.softness, metal::fast::length(float2(gx, gy))));
         const half4 ink = clamp_premultiplied(at.site.colors[0]);
         return record.has_background != 0U ? metal::mix(clamp_premultiplied(at.site.colors[1]), ink, coverage) * at.center().a : ink * coverage;
     }

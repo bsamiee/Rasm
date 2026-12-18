@@ -74,10 +74,49 @@ extension EnvironmentValues { @Entry public var gradientEditorMetrics = Gradient
 
 extension View { public func gradientEditorMetrics(_ metrics: GradientEditorMetrics) -> some View { environment(\.gradientEditorMetrics, metrics) } }
 
+@MainActor private final class GradientStopsCache {
+    struct Key: Equatable {
+        let stops: [ColorGradient.Stop]
+        let interpolation: GradientInterpolationSpace
+    }
+
+    private var cached: (key: Key, sampled: [SwiftUI.Gradient.Stop])?
+
+    func sampledStops(for gradient: ColorGradient) -> [SwiftUI.Gradient.Stop] {
+        let key = Key(stops: gradient.stops, interpolation: gradient.interpolation)
+        switch cached {
+        case let hit? where hit.key == key: return hit.sampled
+        default:
+            let sampled = gradient.sampledStops()
+            cached = (key, sampled)
+            return sampled
+        }
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct GradientEditor: View {
     // --- [STATE]
+
+    private enum ToolbarFocus: Hashable {
+        case distribute
+        case remove
+    }
+
+    private static let angleScale: NumericScale = {
+        switch NumericScale(in: 0...360, snaps: false) {
+        case let scale?: scale
+        case nil: preconditionFailure("Invalid angle domain")
+        }
+    }()
+
+    private static let locationScale: NumericScale = {
+        switch NumericScale(in: 0...1, snaps: false) {
+        case let scale?: scale
+        case nil: preconditionFailure("Invalid stop location domain")
+        }
+    }()
 
     private let title: LocalizedStringResource
     @Binding private var gradient: ColorGradient
@@ -89,10 +128,12 @@ public struct GradientEditor: View {
     @State private var selectedStopID: ColorGradient.Stop.ID?
     @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var focusedStopID: ColorGradient.Stop.ID?
+    @FocusState private var focusedToolbar: ToolbarFocus?
     @Namespace private var trackSpace
     @State private var drag: (id: ColorGradient.Stop.ID, origin: Double, written: Double)?
     @State private var retainedGeometries: [GradientGeometryKind: GradientGeometry] = [:]
     @State private var selectedPoint = 0
+    @State private var stopsCache = GradientStopsCache()
 
     public init(_ title: LocalizedStringResource, gradient: Binding<ColorGradient>, supportsOpacity: Bool = true) {
         self.title = title
@@ -190,9 +231,8 @@ public struct GradientEditor: View {
             GeometryReader { proxy in
                 let geometry = SliderTrackGeometry(width: proxy.size.width, thumbDiameter: metrics.stopHandleDiameter, layoutDirection: layoutDirection)
                 ZStack {
-                    ColorCheckerboard().overlay(LinearGradient(stops: gradient.sampledStops(), startPoint: reversed ? .trailing : .leading, endPoint: reversed ? .leading : .trailing)).clipShape(
-                        barShape
-                    ).hairlineBorder(theme.colors.border, in: barShape).frame(width: geometry.travel, height: metrics.barHeight).onTapGesture { location in
+                    ColorCheckerboard().overlay(LinearGradient(stops: stopsCache.sampledStops(for: gradient), startPoint: reversed ? .trailing : .leading, endPoint: reversed ? .leading : .trailing))
+                        .clipShape(barShape).hairlineBorder(theme.colors.border, in: barShape).frame(width: geometry.travel, height: metrics.barHeight).onTapGesture { location in
                         switch isEnabled && geometry.travel > 0 ? location : nil {
                         case let point?: insertStop(at: geometry.fraction(at: point.x + geometry.thumbDiameter / 2))
                         case nil: ()
@@ -274,9 +314,11 @@ public struct GradientEditor: View {
                 case .radial, .mesh: ()
                 }
             })
-        return Slider(value: angleBinding, in: 0...360) {
-            Text("Angle", bundle: .module)
-        } currentValueLabel: {
+        return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
+            Text("Angle", bundle: .module).font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+            TrackSlider(
+                mode: .single(angleBinding), scale: Self.angleScale, track: Capsule().fill(theme.colors.border), format: .number.precision(.fractionLength(0)), unit: Text(verbatim: "°"),
+                title: Text("Angle", bundle: .module), hapticPolicy: .endpoints, showsFill: true)
             Text(verbatim: "\(angleDegrees.formatted(.number.precision(.fractionLength(0))))°").font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary)
         }
     }
@@ -288,11 +330,11 @@ public struct GradientEditor: View {
 
         return VStack(alignment: .leading, spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
-                Slider(value: stopLocationBinding, in: 0...1) {
-                    Text("Stop Position", bundle: .module)
-                } currentValueLabel: {
-                    Text(stop.location, format: .percent.precision(.fractionLength(0))).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary)
-                }
+                Text("Stop Position", bundle: .module).font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+                TrackSlider(
+                    mode: .single(stopLocationBinding), scale: Self.locationScale, track: Capsule().fill(theme.colors.border), format: .number.precision(.fractionLength(2)),
+                    title: Text("Stop Position", bundle: .module), hapticPolicy: .endpoints, showsFill: true)
+                Text(stop.location, format: .percent.precision(.fractionLength(0))).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary)
 
                 Button {
                     let last = max(1, gradient.stops.count - 1)
@@ -300,14 +342,17 @@ public struct GradientEditor: View {
                     gradient = ColorGradient(stops: stops, geometry: gradient.geometry, interpolation: gradient.interpolation)
                 } label: {
                     Image(systemName: "distribute.horizontal.center").font(theme.typography.caption)
-                }.buttonStyle(.plain).disabled(gradient.stops.count < 2).accessibilityLabel(Text("Space stops evenly", bundle: .module))
+                }.buttonStyle(.plain).focused($focusedToolbar, equals: .distribute).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .distribute).disabled(
+                    gradient.stops.count < 2
+                ).accessibilityLabel(Text("Space stops evenly", bundle: .module))
 
                 (gradient.stops.count > 2 ? stopID : nil).map { id in
                     Button(role: .destructive) {
                         removeStop(id)
                     } label: {
                         Image(systemName: "trash").font(theme.typography.caption)
-                    }.buttonStyle(.plain).foregroundStyle(theme.colors.destructive).accessibilityLabel(Text("Remove Stop", bundle: .module))
+                    }.buttonStyle(.plain).focused($focusedToolbar, equals: .remove).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .remove)
+                        .foregroundStyle(theme.colors.destructive).accessibilityLabel(Text("Remove Stop", bundle: .module))
                 }
             }
 

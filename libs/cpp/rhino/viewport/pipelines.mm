@@ -390,25 +390,21 @@ auto mode_rows(const DisplayAttrsMgrListDesc& description, const rhino_rows& rec
     });
 }
 
-auto write_mode_rows(DisplayAttrsMgrListDesc& live, rhino_uuid mode, const rhino_mode_row* _Nullable rows, std::size_t count, bool detached,
-    const DisplayAttrsMgrListDesc* defaults = nullptr)
+auto write_mode_rows(DisplayAttrsMgrListDesc& live, rhino_uuid mode, std::span<const rhino_mode_row> rows, bool detached,
+    std::optional<const DisplayAttrsMgrListDesc&> defaults = std::nullopt)
     -> std::expected<void, values::Rhino_error> {
     DisplayAttrsMgrListDesc held{live};
     return values::present(held.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
         const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
         Mode_profile profile{section, attrs.Id()};
         return values::require(!detached || live.SaveProfile(section, profile), values::Rhino_error::declined)
-            .and_then([&] { return values::elements_of(rows, count); })
-            .and_then([&profile](std::span<const rhino_mode_row> taken) { return profile.write(taken); })
+            .and_then([&] { return profile.write(rows); })
             .and_then([&] {
-                held.LoadProfile(section, profile, defaults == nullptr ? live : *defaults);
+                held.LoadProfile(section, profile, defaults ? *defaults : live);
                 held.m_bProfilePersistent = live.m_bProfilePersistent;
                 return values::require(held.m_pAttrs != nullptr && ON_UuidCompare(held.m_pAttrs->Id(), std::bit_cast<ON_UUID>(mode)) == 0, values::Rhino_error::mismatched).and_then([&] {
-                    if (detached) {
-                        live = held;
-                        return std::expected<void, values::Rhino_error>{};
-                    }
-                    return values::require(held == live || CRhinoDisplayAttrsMgr::UpdateAttributes(held), values::Rhino_error::declined);
+                    return detached ? std::expected<void, values::Rhino_error>{}.transform([&] { live = held; })
+                                    : values::require(held == live || CRhinoDisplayAttrsMgr::UpdateAttributes(held), values::Rhino_error::declined);
                 });
             });
     });
@@ -557,7 +553,9 @@ extern "C" rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool facto
 
 extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
     return values::boundary([=] {
-        return mode_of(mode).and_then([&](DisplayAttrsMgrListDesc& live) { return write_mode_rows(live, mode, rows, count, false); });
+        return mode_of(mode).and_then([&](DisplayAttrsMgrListDesc& live) {
+            return values::elements_of(rows, count).and_then([&](std::span<const rhino_mode_row> entries) { return write_mode_rows(live, mode, entries, false); });
+        });
     });
 }
 
@@ -566,8 +564,10 @@ extern "C" rhino_status rhino_display_mode_rows_rebase(rhino_uuid mode, rhino_uu
         return mode_of(mode).and_then([&](DisplayAttrsMgrListDesc& live) {
             return mode_of(basis).and_then([&](const DisplayAttrsMgrListDesc& source) {
                 DisplayAttrsMgrListDesc defaults{source};
-                const auto* fallback = factory && defaults.GetBuiltInDefaults(defaults) ? &defaults : &source;
-                return write_mode_rows(live, mode, rows, count, false, fallback);
+                const auto& fallback = factory && defaults.GetBuiltInDefaults(defaults) ? defaults : source;
+                return values::elements_of(rows, count).and_then([&](std::span<const rhino_mode_row> entries) {
+                    return write_mode_rows(live, mode, entries, false, std::optional<const DisplayAttrsMgrListDesc&>{fallback});
+                });
             });
         });
     });
@@ -608,7 +608,7 @@ extern "C" rhino_status rhino_display_mode_draft_lights(void* draft, const rhino
                 .and_then([=] { return values::elements_of(lights, count); })
                 .and_then([](std::span<const rhino_mode_light> entries) static {
                     return values::traverse(entries, [](const rhino_mode_light& entry) static {
-                        ON_3dVector direction = std::bit_cast<ON_3dVector>(entry.direction);
+                        auto direction = std::bit_cast<ON_3dVector>(entry.direction);
                         return values::require(direction.IsValid() && direction.Unitize(), values::Rhino_error::invalid).transform([&] {
                             ON_Light light;
                             light.SetStyle(ON::camera_directional_light);
@@ -634,7 +634,8 @@ extern "C" rhino_status rhino_display_mode_draft_lights(void* draft, const rhino
 extern "C" rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
     return values::boundary(
         [=](DisplayAttrsMgrListDesc& held) {
-            return values::require_main_thread().and_then([&] { return write_mode_rows(held, mode, rows, count, true); });
+            return values::require_main_thread().and_then([&] { return values::elements_of(rows, count); })
+                .and_then([&](std::span<const rhino_mode_row> entries) { return write_mode_rows(held, mode, entries, true); });
         },
         values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
 }
@@ -678,10 +679,12 @@ extern "C" rhino_status rhino_display_mode_pipelines_read(rhino_rows rows) noexc
             return values::require_main_thread().transform([&] {
                 DisplayAttrsMgrList modes;
                 CRhinoDisplayAttrsMgr::GetDisplayAttrsList(modes);
-                const auto pipelines = std::views::iota(0, modes.Count()) |
-                                       std::views::transform([&modes](int index) -> const DisplayAttrsMgrListDesc& { return modes[index]; }) |
-                                       std::views::filter([](const DisplayAttrsMgrListDesc& mode) static { return mode.m_pAttrs != nullptr; }) |
-                                       std::views::transform([](const DisplayAttrsMgrListDesc& mode) static { return std::bit_cast<rhino_uuid>(mode.m_pAttrs->PipelineId()); }) |
+                const auto pipelines = std::views::indices(modes.Count()) |
+                                       std::views::transform([&modes](int index) {
+                                           return values::borrowed(modes[index].m_pAttrs).transform([](const CDisplayPipelineAttributes& attributes) static {
+                                               return std::bit_cast<rhino_uuid>(attributes.PipelineId());
+                                           });
+                                       }) | std::views::join |
                                        std::ranges::to<std::vector>();
                 values::deliver(receiver, pipelines);
             });

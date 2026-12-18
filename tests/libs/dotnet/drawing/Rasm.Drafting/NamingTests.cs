@@ -36,6 +36,41 @@ public sealed class NamingTests {
         Assert.Equal(["floor", "sheet"], rejected.Names);
     }
 
+    [Fact]
+    public void DelimitedParsingSkipsOptionalFieldsByCharacterSetNotWidthAlone() {
+        NamingStandard standard = NamingStandard.Validated("Mixed", new NameLayout.Delimited('-'), [
+            new("prefix", FieldRole.Code, 2, Some(2), Obligation.Mandatory, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+            new("zone", FieldRole.Code, 2, Some(2), Obligation.Optional, "0123456789"),
+            new("phase", FieldRole.Code, 2, Some(2), Obligation.Optional, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+        ]).ThrowIfFail();
+        StandardName parsed = StandardName.From(standard, "AB-CD").ThrowIfFail();
+
+        Assert.Equal(Some("AB"), parsed.Find("prefix"));
+        Assert.True(parsed.Find("zone").IsNone);
+        Assert.Equal(Some("CD"), parsed.Find("phase"));
+        Assert.Equal(0, NamingStandard.Validated("EmptyAlphabet", new NameLayout.Delimited('-'), [
+            new("code", FieldRole.Code, 1, Some(2), Obligation.Mandatory, ""),
+        ]).RequireFailure().Single<DraftingReason.InvalidField>().Index);
+    }
+
+    [Fact]
+    public void StandardNamesSupportKeyLookupTypedAccessorsDetectionAndSequenceReplacement() {
+        StandardName sheet = StandardName.From(NamingStandard.Uds, "A-109-R1").ThrowIfFail();
+        StandardName same = StandardName.From(NamingStandard.Uds, "A-109-R1").ThrowIfFail();
+        StandardName iso = StandardName.From(NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A-9").ThrowIfFail();
+
+        Assert.Equal(sheet, same);
+        Assert.Equal(sheet.GetHashCode(), same.GetHashCode());
+        Assert.Equal(Some(Discipline.Architectural), sheet.Designator);
+        Assert.Equal(Some(9), sheet.Sequence);
+        Assert.Equal(Some("R1"), sheet.Find("suffix"));
+        Assert.Equal("A-103-R1", sheet.WithSequence(3).ThrowIfFail().Text);
+        Assert.Equal("A-109", sheet.WithField(NamingStandard.Uds.Field("suffix").IfNone(NamingStandard.Uds.Fields[3]), None).ThrowIfFail().Text);
+        Assert.True(sheet.WithSequence(100).IsFail);
+        Assert.Equal("PRJ-ORG-ZZ-01-DR-A-10", iso.WithSequence(10).ThrowIfFail().Text);
+        Assert.Equal(Some(NamingStandard.Uds), StandardName.Detect([NamingStandard.Iso19650, NamingStandard.Uds], "A-101").Map(static found => found.Standard));
+    }
+
     // --- [SHEET_ORDER]
 
     [Fact]

@@ -207,6 +207,7 @@
         "dependencies": {
           "BenchmarkDotNet": "[0.16.0-nightly.20261217.711, 0.16.0-nightly.20261217.711]",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "Microsoft.Diagnostics.NETCore.Client": "[0.2.750501, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.0.2, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"

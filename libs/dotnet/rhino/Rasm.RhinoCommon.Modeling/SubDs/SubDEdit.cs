@@ -221,7 +221,13 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                     Seq(faceIndex),
                     new SubDCorrespondence.Exact(loop.Map(edge => (edge.ComponentIndex(), faceIndex)).Strict()))),
             Bridge bridge => IO.lift(() => Paired(staged, bridge.From, bridge.To).Bind(pair => {
-                HashSet<uint> existingEdges = report ? IncidentEdgeIds(pair.First + pair.Second) : HashSet<uint>.Empty;
+                HashSet<uint> existingEdges = report
+                    ? toHashSet((pair.First + pair.Second)
+                        .Bind(static edge => Seq(edge.VertexFrom, edge.VertexTo))
+                        .DistinctBy(static vertex => vertex.Id)
+                        .Bind(static vertex => toSeq(Enumerable.Range(0, vertex.EdgeCount).Select(vertex.EdgeAt)))
+                        .Map(static edge => edge.Id))
+                    : HashSet<uint>.Empty;
                 Seq<SubDEdge> opposite = bridge.To.Closed ? pair.Second.Take(1) + pair.Second.Tail.Rev() : pair.Second.Rev();
                 return pair.First.Map((edge, index) => (From: edge, To: opposite[index], Index: index))
                     .TraverseM(sides => Rung(staged, sides)).As().Map(rungs => {
@@ -340,13 +346,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
     }
 
     // --- [COMPONENTS]
-
-    private static HashSet<uint> IncidentEdgeIds(Seq<SubDEdge> edges)
-        => toHashSet(edges
-            .Bind(static edge => Seq(edge.VertexFrom, edge.VertexTo))
-            .DistinctBy(static vertex => vertex.Id)
-            .Bind(static vertex => toSeq(Enumerable.Range(0, vertex.EdgeCount).Select(vertex.EdgeAt)))
-            .Map(static edge => edge.Id));
 
     private static Fin<(Seq<SubDEdge> First, Seq<SubDEdge> Second)> Paired(SubD staged, SubDChain first, SubDChain second)
         => from a in first.On(staged)

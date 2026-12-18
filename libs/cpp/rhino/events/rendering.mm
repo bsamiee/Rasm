@@ -7,13 +7,12 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -25,6 +24,7 @@
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 
 namespace rhino::events {
@@ -66,11 +66,15 @@ auto decal_event(const CRhinoObject& object, std::optional<const IRhRdkDecal&> d
     return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = decal.transform(&IRhRdkDecal::CRC).value_or(0U), .previous = previous};
 }
 
+auto content_document(const CRhRdkContent& content) -> std::uint32_t {
+    return values::borrowed(content.RdkDocumentAssoc()).transform(&CRhRdkDocument::RhinoDocSerial).value_or(CRhinoDoc::NullRuntimeSerialNumber);
+}
+
 auto content_event(std::optional<const CRhRdkContent&> content, std::uint32_t value = 0U, std::vector<rhino_uuid> ids = {}) -> Event {
     return {
         .ids = std::move(ids),
         .id = content.transform([](const CRhRdkContent& held) static { return std::bit_cast<rhino_uuid>(held.InstanceId()); }).value_or(rhino_uuid{}),
-        .document = content.transform([](const CRhRdkContent& held) static { return CRhinoDoc::RuntimeSerialNumber(held.DocumentAssoc()); }).value_or(0U),
+        .document = content.transform(content_document).value_or(CRhinoDoc::NullRuntimeSerialNumber),
         .value = value
     };
 }
@@ -106,8 +110,11 @@ public:
     auto operator=(Rendering_watcher&&) -> Rendering_watcher& = delete;
 
     ~Rendering_watcher() override {
+        close_listener_.reset();
         values::contain([this] { Enable(false); });
     }
+
+    using CRhRdkEventWatcher::OnContentListClearing;
 
     // --- [DOCUMENTS]
 
@@ -150,6 +157,27 @@ public:
     auto OnContentTagsChanging(const CRhRdkContent& content) -> void override { remember_text(content, rhino_content_text_tags, &CRhRdkContent::Tags); }
 
     auto OnContentTagsChanged(const CRhRdkContent& content) -> void override { changed_text(content, rhino_content_text_tags, &CRhRdkContent::Tags); }
+
+    auto OnContentDetaching(const CRhRdkDocument& rdk_document, const CRhRdkContent& content, DetachReason) -> void override {
+        values::contain([&] {
+            const values::Protected_region region;
+            prior_texts_->erase_content(rdk_document.RhinoDocSerial(), content.InstanceId());
+        });
+    }
+
+    auto OnContentDetached(const CRhRdkDocument& rdk_document, const CRhRdkContent& content, DetachReason) -> void override {
+        values::contain([&] {
+            const values::Protected_region region;
+            prior_texts_->erase_content(rdk_document.RhinoDocSerial(), content.InstanceId());
+        });
+    }
+
+    auto OnContentListClearing(const CRhRdkDocument& rdk_document, const IRhRdkContentList&) -> void override {
+        values::contain([&] {
+            const values::Protected_region region;
+            prior_texts_->erase_document(rdk_document.RhinoDocSerial());
+        });
+    }
 
     auto OnContentSelection(const CRhRdkContentArray& selected, const CRhRdkContentArray& editable, const UUID& editor) -> void override {
         deliver(rhino_event_kind_content_selection, [&] { return Event{.id = std::bit_cast<rhino_uuid>(editor)}.with_groups(&Event::ids, instances(selected), instances(editable)); });
@@ -217,11 +245,10 @@ public:
 
     auto OnCustomEvent(const UUID& code, void*) -> void override {
         const values::Protected_region region;
-        const auto send = [this](rhino_event_kind kind) { deliver(kind, [] static { return Event{}; }); };
-        constexpr auto ignore = [] static noexcept {};
-        code == uuidEventAsynchronousBakingCompleted ? send(rhino_event_kind_asynchronous_baking_completed)
-        : code == uuidEventPostEffectParamChanged    ? send(rhino_event_kind_post_effect_param_changed)
-                                                     : ignore();
+        const auto kind = code == uuidEventAsynchronousBakingCompleted ? std::optional{rhino_event_kind_asynchronous_baking_completed}
+                          : code == uuidEventPostEffectParamChanged    ? std::optional{rhino_event_kind_post_effect_param_changed}
+                                                                       : std::nullopt;
+        std::ranges::for_each(kind, [this](rhino_event_kind event) { deliver(event, [] static { return Event{}; }); });
     }
 
     // --- [OBJECTS]
@@ -265,48 +292,72 @@ public:
 
 private:
     struct Text_key {
-        std::thread::id thread;
-        std::array<std::byte, sizeof(ON_UUID)> instance;
         std::uint32_t document;
         rhino_content_text field;
+        std::array<std::byte, sizeof(ON_UUID)> instance;
 
         explicit Text_key(const CRhRdkContent& content, rhino_content_text text)
-            : thread{std::this_thread::get_id()}, instance{std::bit_cast<decltype(instance)>(content.InstanceId())}, document{CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc())}, field{text} {}
+            : document{content_document(content)}, field{text}, instance{std::bit_cast<decltype(instance)>(content.InstanceId())} {}
 
         auto operator<=>(const Text_key&) const = default;
     };
 
+    struct Prior_texts {
+        std::map<Text_key, ON_wString> entries{};
+        values::Unfair_lock gate{};
+
+        auto remember(const Text_key& key, ON_wString text) -> void {
+            gate.run([&] { entries.try_emplace(key, std::move(text)); });
+        }
+
+        auto take(const Text_key& key) -> std::optional<ON_wString> {
+            return gate.run([&] -> std::optional<ON_wString> {
+                const auto found = entries.find(key);
+                return found == entries.end() ? std::nullopt : std::optional{std::move(entries.extract(found).mapped())};
+            });
+        }
+
+        auto erase_content(std::uint32_t document, const ON_UUID& id) -> void {
+            const auto instance = std::bit_cast<std::array<std::byte, sizeof(ON_UUID)>>(id);
+            gate.run([&] {
+                std::erase_if(entries, [document, &instance](const auto& entry) { return entry.first.instance == instance && (entry.first.document == document || entry.first.document == 0U); });
+            });
+        }
+
+        auto erase_document(std::uint32_t document) -> void {
+            gate.run([&] { std::erase_if(entries, [document](const auto& entry) { return entry.first.document == document; }); });
+        }
+    };
+
     auto attach() -> std::expected<void, values::Rhino_error> override {
-        return render::require_rdk(values::Rhino_error::declined).and_then([this] {
-            Enable(true);
-            return values::require(IsEnabled(), values::Rhino_error::declined);
-        });
+        return render::require_rdk(values::Rhino_error::declined)
+            .and_then([this] {
+                return on_close_document([texts = std::weak_ptr<Prior_texts>{prior_texts_}](CRhinoDoc& doc) {
+                    const auto held = texts.lock();
+                    const auto evict = [&] { held->erase_document(doc.RuntimeSerialNumber()); };
+                    constexpr auto skip = [] static noexcept {};
+                    held != nullptr ? evict() : skip();
+                });
+            })
+            .and_then([this](Close_listener listener) {
+                Enable(true);
+                return values::require(IsEnabled(), values::Rhino_error::declined).transform([&] { close_listener_ = std::move(listener); });
+            });
     }
 
     auto remember_text(const CRhRdkContent& content, rhino_content_text field, ON_wString (CRhRdkContent::*read)() const) -> void {
         const values::Protected_region region;
         values::contain([&] {
-            const auto record = [&] {
-                const Text_key key{content, field};
-                auto text = std::invoke(read, content);
-                text_gate_.run([&] { prior_texts_.emplace(key, std::move(text)); });
-            };
+            const auto record = [&] { prior_texts_->remember(Text_key{content, field}, std::invoke(read, content)); };
             constexpr auto skip = [] static noexcept {};
             interested(rhino_event_kind_content_text_changed) ? record() : skip();
-        });
-    }
-
-    auto take_text(const Text_key& key) -> std::optional<ON_wString> {
-        return text_gate_.run([&] {
-            const auto [first, last] = prior_texts_.equal_range(key);
-            return first == last ? std::nullopt : std::optional{std::move(prior_texts_.extract(std::prev(last)).mapped())};
         });
     }
 
     auto changed_text(const CRhRdkContent& content, rhino_content_text field, ON_wString (CRhRdkContent::*read)() const) -> void {
         const values::Protected_region region;
         values::contain([&] {
-            std::ranges::for_each(take_text(Text_key{content, field}), [&](const ON_wString& old) {
+            std::ranges::for_each(prior_texts_->take(Text_key{content, field}), [&](const ON_wString& old) {
                 deliver(rhino_event_kind_content_text_changed, [&] {
                     const auto current = std::invoke(read, content);
                     return old == current ? std::nullopt : std::optional{content_event(content, std::to_underlying(field)).with_texts(old, current)};
@@ -315,8 +366,8 @@ private:
         });
     }
 
-    values::Unfair_lock text_gate_;
-    std::multimap<Text_key, ON_wString> prior_texts_;
+    std::shared_ptr<Prior_texts> prior_texts_{std::make_shared<Prior_texts>()};
+    Close_listener close_listener_{};
 };
 
 constexpr auto render_window_events = values::Correspondence{
@@ -339,11 +390,8 @@ public:
 
     ~Render_window_watcher() override {
         values::contain([this] {
-            const auto unregister = [this] {
-                std::ranges::for_each(values::borrowed(::RhRdkFindRenderWindow(subject())), [this](IRhRdkRenderWindow& window) { window.UnregisterEventWatcher(*this); });
-            };
-            constexpr auto skip = [] static noexcept {};
-            document_.load(std::memory_order_relaxed).has_value() ? unregister() : skip();
+            const auto window = document_.load(std::memory_order_relaxed) && RhRdkIsAvailable() ? values::borrowed(::RhRdkFindRenderWindow(subject())) : std::nullopt;
+            std::ranges::for_each(window, [this](IRhRdkRenderWindow& held) { held.UnregisterEventWatcher(*this); });
         });
     }
 
@@ -372,8 +420,38 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto rendering_watcher() -> std::shared_ptr<Watcher> { return std::make_shared<Rendering_watcher>(); }
+auto rendering_watcher() -> std::shared_ptr<Watcher> {
+    [[clang::no_destroy]] static constinit values::Unfair_lock gate{};
+    [[clang::no_destroy]] static constinit std::weak_ptr<Rendering_watcher> current{};
+    return gate.run([] -> std::shared_ptr<Watcher> {
+        auto held = current.lock();
+        const auto install = [] {
+            auto watcher = std::make_shared<Rendering_watcher>();
+            current = watcher;
+            return watcher;
+        };
+        return held ? std::move(held) : install();
+    });
+}
 
-auto render_window_watcher(const ON_UUID& subject) -> std::shared_ptr<Watcher> { return std::make_shared<Render_window_watcher>(subject); }
+auto render_window_watcher(const ON_UUID& subject) -> std::expected<std::shared_ptr<Watcher>, values::Rhino_error> {
+    [[clang::no_destroy]] static constinit values::Unfair_lock gate{};
+    [[clang::no_destroy]] static std::map<ON_UUID, std::weak_ptr<Watcher>, std::remove_cv_t<decltype(values::uuid_less)>> windows{};
+    return render::require_rdk(values::Rhino_error::missing)
+        .and_then([&subject] { return values::require(::RhRdkFindRenderWindow(subject) != nullptr, values::Rhino_error::missing); })
+        .transform([&subject] {
+            return gate.run([&subject] {
+                std::erase_if(windows, [](const auto& entry) static { return entry.second.expired(); });
+                auto& current = windows.try_emplace(subject).first->second;
+                auto held = current.lock();
+                const auto install = [&] -> std::shared_ptr<Watcher> {
+                    auto watcher = std::make_shared<Render_window_watcher>(subject);
+                    current = watcher;
+                    return std::shared_ptr<Watcher>{std::move(watcher)};
+                };
+                return held ? std::move(held) : install();
+            });
+        });
+}
 
 }

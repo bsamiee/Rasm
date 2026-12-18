@@ -162,7 +162,7 @@ public static class ActiveCommands {
         => IO.lift(Command.InCommand).Bind(running => running ? body : Proxied(doc, body)).OnMainThread;
 
     private static IO<Unit> Proxied(RhinoDoc doc, IO<Unit> body)
-        => (from entered in use(IO.liftAsync(static environment => s_proxyGate.EnterAsync(environment.Token)))
+        => (from entered in Scopes.Acquired(IO.liftAsync(static environment => s_proxyGate.EnterAsync(environment.Token)))
             from running in IO.lift(Command.InCommand).OnMainThread
             from ran in running
                 ? body
@@ -173,18 +173,12 @@ public static class ActiveCommands {
                        select live)
                    from scope in IO.env
                    from answer in atomIO(Option<Fin<Unit>>.None)
-                   from invoked in IO.lift(Fin<Unit> () => {
-                       try {
-                           Command.RunProxyCommand((_, _, _) => {
-                               Fin<Unit> outcome = Session.Run(body.Scoped(Some(scope)));
-                               ignore(answer.Swap(_ => Some(outcome)));
-                               return outcome.ToResult().IfFail(Result.Failure);
-                           }, open, data: null);
-                           return unit;
-                       } catch (ApplicationException raised) {
-                           return Fault.Of(RhinoReason.Unavailable, open.RuntimeSerialNumber, inner: Error.New(raised));
-                       }
-                   })
+                   from invoked in IO.lift(() => Try.lift(() => Command.RunProxyCommand((_, _, _) => {
+                           Fin<Unit> outcome = Session.Run(body.Scoped(Some(scope)));
+                           ignore(answer.Swap(_ => Some(outcome)));
+                           return outcome.ToResult().IfFail(Result.Failure);
+                       }, open, data: null)).Run()
+                       .MapFail(error => error.HasException<ApplicationException>() ? Fault.Of(RhinoReason.Unavailable, open.RuntimeSerialNumber, inner: error) : error))
                    from outcome in IO.lift(() => answer.Value.IfNone(() => Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber)))
                    select outcome).OnMainThread
             select ran).Bracket();
@@ -302,9 +296,8 @@ public abstract class SelectionHost : SelCommand {
                 SelectionAnswer.Subobjects { Indices: var indices } => indices.ToSeq().Filter(static index => !index.IsUnset()).Strict(),
                 SelectionAnswer.Whole or SelectionAnswer.Skipped => [],
             });
-        if (chosen.IsEmpty) return false;
         indicesToSelect.AddRange(chosen);
-        return true;
+        return !chosen.IsEmpty;
     }
 
     private bool Store(Option<long> frame, PendingSelection pending) {
@@ -349,10 +342,8 @@ public abstract class TransformationHost(CommandDefinition definition) : Transfo
             })
             from moved in input.Body(run, list)
             from applied in IO.lift(() => Fault.Unless(moved.Xform.IsValid, RhinoReason.Invalid, moved.Xform))
-                >> IO.lift(() => {
-                    TransformObjects(list, moved.Xform, moved.Copy, input.AutoHistory);
-                    if (moved.Copy && input.ResetGripsOnCopy && list.GripCount > 0) ResetGrips(list);
-                })
+                >> IO.lift(() => TransformObjects(list, moved.Xform, moved.Copy, input.AutoHistory))
+                >> IO.lift(() => moved.Copy && input.ResetGripsOnCopy && list.GripCount > 0).Bind(reset => when(reset, IO.lift(() => ResetGrips(list))).As())
             select unit).Bracket().OnMainThread;
 }
 
@@ -371,27 +362,21 @@ internal static class HostRegistration {
 
 internal static class SelectionFrames {
     private static readonly Atom<Seq<long>> s_stack = Atom(Seq<long>());
-    private static readonly Atom<(bool Attached, bool First)> s_attached = Atom((false, false));
     private static readonly Atom<long> s_next = Atom(0L);
+    private static readonly Lazy<Unit> s_hooked = new(static () => {
+        Command.BeginCommand += static (_, _) => {
+            long token = s_next.Swap(static held => held + 1);
+            ignore(s_stack.Swap(stack => token.Cons(stack)));
+        };
+        Command.EndCommand += static (_, _) => ignore(s_stack.Swap(static stack => stack.Tail));
+        return unit;
+    });
 
     internal static Option<long> Current => s_stack.Value.Head;
 
     internal static HashSet<long> Live => toHashSet(s_stack.Value);
 
-    internal static Unit EnsureAttached() {
-        if (!HostUtils.RunningInRhino || !s_attached.Swap(static held => held.Attached ? (true, false) : (true, true)).First) return unit;
-        Command.BeginCommand += OnBegin;
-        Command.EndCommand += OnEnd;
-        return unit;
-    }
-
-    private static void OnBegin(object? sender, CommandEventArgs args) {
-        long token = s_next.Swap(static held => held + 1);
-        ignore(s_stack.Swap(stack => token.Cons(stack)));
-    }
-
-    private static void OnEnd(object? sender, CommandEventArgs args)
-        => ignore(s_stack.Swap(static stack => stack.IsEmpty ? stack : stack.Tail));
+    internal static Unit EnsureAttached() => HostUtils.RunningInRhino ? s_hooked.Value : unit;
 }
 
 internal sealed class CommandBody(CommandDefinition definition) {

@@ -72,15 +72,16 @@ INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<floa
         const float2 direction = bearing(math_tau * (float(slice) + draw.x) / 4.0F) * radius.x;
         const auto at = [&](const float layer) { return int2(metal::round(direction * ((layer + draw.y) / 3.0F))); };
         const auto gather = [&](const int2 offset) {
-            const float4 other = positions.read(edge, int2(gid), offset);
+            const int2 sample_at = int2(gid) + offset;
+            const float4 other = positions.read(edge, sample_at);
             const float3 delta = other.xyz - center.xyz;
             const float distance = metal::fast::length(delta);
             const float3 arrival = delta / metal::max(distance, FLT_MIN);
-            const float3 emitter = safe_normalize(normals.read(edge, int2(gid), offset).xyz);
+            const float3 emitter = safe_normalize(normals.read(edge, sample_at).xyz);
             const float facing = metal::saturate(metal::dot(normal, arrival));
             const float emitter_facing = metal::saturate(-metal::dot(emitter, arrival));
             const float falloff = metal::saturate(1.0F - distance / radius.y);
-            return float4(lighting.read(edge, int2(gid), offset).rgb * facing * emitter_facing * falloff * falloff * float(other.w > 0.0F), facing * falloff);
+            return float4(lighting.read(edge, sample_at).rgb * facing * emitter_facing * falloff * falloff * float(other.w > 0.0F), facing * falloff);
         };
         const float4 near = gather(at(0.5F));
         const float4 mid = gather(at(1.5F));

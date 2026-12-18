@@ -41,9 +41,11 @@ inline constexpr auto notification_kinds = bits_between(rhino_event_kind_change_
 inline constexpr auto rendering_kinds = bits_between(rhino_event_kind_lazy_timer, rhino_event_kind_texture_mapping_table_changed) | bit_for(rhino_event_kind_render_window_cloned);
 inline constexpr auto render_window_kinds = bits_between(rhino_event_kind_render_window_channel, rhino_event_kind_render_window_post_effect_on_off);
 inline constexpr auto all_kinds = application_kinds | notification_kinds | rendering_kinds | render_window_kinds;
+inline constexpr std::uint64_t extension_kind_bit = std::uint64_t{1U} << 63U;
 
 static_assert(std::popcount(all_kinds) == std::ssize(magic_enum::enum_values<rhino_event_kind>()));
 static_assert(std::popcount(application_kinds) + std::popcount(notification_kinds) + std::popcount(rendering_kinds) + std::popcount(render_window_kinds) == std::popcount(all_kinds));
+static_assert((all_kinds & extension_kind_bit) == 0U);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -59,6 +61,7 @@ struct Event {
     std::uint32_t previous{};
     std::int32_t index{};
     bool flag{};
+    std::optional<bool> headless_document{};
 
     template <typename Value, std::ranges::input_range First, std::ranges::input_range Second>
     auto with_groups(std::vector<Value> Event::* member, First&& first, Second&& second) && -> Event {
@@ -109,7 +112,7 @@ class Subscription;
 class Watcher : public values::Protected_region::Retire_node, public std::enable_shared_from_this<Watcher> {
 public:
     explicit Watcher(std::uint64_t covers, ON_UUID subject = ON_nil_uuid) noexcept
-        : subject_{subject}, covers_{covers} {}
+        : covers_{covers}, subject_{subject} {}
 
     Watcher(const Watcher&) = delete;
     auto operator=(const Watcher&) -> Watcher& = delete;
@@ -119,9 +122,28 @@ public:
     virtual ~Watcher();
 
 protected:
+    class Callback {
+    public:
+        Callback() noexcept;
+        Callback(const Callback&) = delete;
+        auto operator=(const Callback&) -> Callback& = delete;
+        ~Callback() noexcept;
+
+    private:
+        values::Protected_region region_;
+    };
+
     auto subject() const noexcept -> const ON_UUID& { return subject_; }
 
     auto interested(rhino_event_kind kind) const noexcept -> bool { return (wanted_.load(std::memory_order_acquire) & bit_for(kind)) != 0U; }
+
+    virtual auto needed() const noexcept -> bool { return false; }
+
+    auto ensure_attached() -> std::expected<void, values::Rhino_error>;
+
+    virtual auto enable(bool) -> void {}
+
+    auto prune() noexcept -> void;
 
     template <std::invocable Make>
     auto deliver(rhino_event_kind kind, Make make) -> void {
@@ -129,7 +151,7 @@ protected:
             const values::Protected_region region;
             const auto listeners = receiving(kind);
             const auto watcher = listeners ? weak_from_this().lock() : nullptr;
-            auto payload = watcher ? std::optional<Event>{std::invoke(make)} : std::nullopt;
+            auto payload = watcher ? std::optional<Event>{std::invoke(std::move(make))} : std::nullopt;
             std::ranges::for_each(payload, [&](Event& event) { deliver_to(listeners, kind, std::move(event)); });
         });
     }
@@ -146,28 +168,22 @@ private:
 
     virtual auto attach() -> std::expected<void, values::Rhino_error> = 0;
 
-    auto ensure_attached() -> std::expected<void, values::Rhino_error>;
-
-    virtual auto enable(bool) -> void {}
-
     auto receiving(rhino_event_kind kind) const -> std::shared_ptr<const Listeners>;
 
     auto including(const std::shared_ptr<Subscription>& subscription) const -> std::shared_ptr<const Listeners>;
 
     auto publish(std::shared_ptr<const Listeners> listeners) noexcept -> void;
 
-    auto prune() noexcept -> void;
-
     static auto recipients(const Listeners& listeners [[clang::lifetimebound]], rhino_event_kind kind, rhino_headless_flags origin, Delivery delivery);
 
     static auto deliver_to(const std::shared_ptr<const Listeners>& listeners, rhino_event_kind kind, Event event) -> void;
 
-    const ON_UUID subject_;
     std::uint64_t covers_;
-    bool attached_{};
     std::atomic<std::uint64_t> wanted_{0U};
     std::shared_ptr<const Listeners> listeners_{};
-    values::Unfair_lock gate_;
+    const ON_UUID subject_;
+    values::Unfair_lock gate_{};
+    bool attached_{};
 };
 
 template <typename Sdk>
@@ -232,20 +248,51 @@ public:
 private:
     class Continuous_loop;
 
+    struct Binding {
+        std::shared_ptr<Subscription> subscription;
+        std::vector<std::shared_ptr<Watcher>> sources;
+
+        auto release() noexcept -> void;
+    };
+
     auto targets(const rhino_watch& watch, const ON_UUID& subject) -> std::expected<std::vector<std::shared_ptr<Watcher>>, values::Rhino_error>;
 
     std::shared_ptr<std::atomic<bool>> open_;
-    data::handles::Slot_map<std::shared_ptr<Subscription>, rhino_handle, values::Rhino_error> subscriptions_;
+    data::handles::Slot_map<Binding, rhino_handle, values::Rhino_error> subscriptions_;
     data::handles::Slot_map<std::shared_ptr<Continuous_loop>, rhino_handle, values::Rhino_error> loops_;
     std::vector<std::shared_ptr<Watcher>> sources_{};
 };
 
+class Application_watcher;
+class Close_registration;
+
+class Close_listener {
+public:
+    Close_listener() noexcept = default;
+    Close_listener(const Close_listener&) = delete;
+    auto operator=(const Close_listener&) -> Close_listener& = delete;
+    Close_listener(Close_listener&& other) noexcept;
+    auto operator=(Close_listener&& other) noexcept -> Close_listener&;
+    ~Close_listener() noexcept;
+
+    auto reset() noexcept -> void;
+
+private:
+    friend auto on_close_document(std::function<void(CRhinoDoc&)> callback) -> std::expected<Close_listener, values::Rhino_error>;
+    Close_listener(std::shared_ptr<Application_watcher> watcher, std::shared_ptr<Close_registration> registration) noexcept;
+
+    std::shared_ptr<Application_watcher> watcher_{};
+    std::shared_ptr<Close_registration> registration_{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto on_close_document(std::function<void(CRhinoDoc&)> callback) -> std::expected<Close_listener, values::Rhino_error>;
 
 auto notification_watchers(const ON_UUID& product) -> std::vector<std::shared_ptr<Watcher>>;
 
 auto rendering_watcher() -> std::shared_ptr<Watcher>;
 
-auto render_window_watcher(const ON_UUID& subject) -> std::shared_ptr<Watcher>;
+auto render_window_watcher(const ON_UUID& subject) -> std::expected<std::shared_ptr<Watcher>, values::Rhino_error>;
 
 }

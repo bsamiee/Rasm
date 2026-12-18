@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using OpenTelemetry;
 using OpenTelemetry.Context.Propagation;
 using OpenTelemetry.Trace;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Telemetry.Tests;
@@ -90,6 +91,98 @@ public sealed class OpenTelemetryTests {
         }
     }
 
+    [Fact]
+    public void ReadAndWithinDistinguishAbsentContextAndRestoreAmbientBaggage() {
+        Baggage previous = Baggage.Current;
+        TextMapPropagator propagator = new CompositeTextMapPropagator([new TraceContextPropagator(), new BaggagePropagator()]);
+        try {
+            Baggage.Current = Baggage.Create(new Dictionary<string, string>(StringComparer.Ordinal) { ["ambient"] = "kept" });
+            Dictionary<string, string?> empty = new(StringComparer.Ordinal);
+
+            Assert.Equal(None, ProcessEnvironment.Read(Some("plot"), Some<IReadOnlyDictionary<string, string?>>(empty), Some(propagator)));
+            (Option<ActivityContext> absentParent, string? ambientInside) = ProcessEnvironment.Within(
+                Some("plot"),
+                static parent => (parent, Baggage.Current.GetBaggage("ambient")),
+                Some<IReadOnlyDictionary<string, string?>>(empty),
+                Some(propagator));
+            Assert.Equal(None, absentParent);
+            Assert.Equal("kept", ambientInside);
+
+            ActivityContext sourceContext = new(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
+            Baggage sourceBaggage = Baggage.Create(new Dictionary<string, string>(StringComparer.Ordinal) { ["job"] = "render" });
+            _ = ProcessEnvironment.Inject(empty, Some("plot"), new PropagationContext(sourceContext, sourceBaggage), Some(propagator));
+
+            (Option<ActivityContext> foundParent, string? jobInside, string? ambientMasked) = ProcessEnvironment.Within(
+                Some("plot"),
+                static parent => (parent, Baggage.Current.GetBaggage("job"), Baggage.Current.GetBaggage("ambient")),
+                Some<IReadOnlyDictionary<string, string?>>(empty),
+                Some(propagator));
+
+            Assert.Equal(Some(sourceContext.TraceId), foundParent.Map(static context => context.TraceId));
+            Assert.Equal("render", jobInside);
+            Assert.Null(ambientMasked);
+            Assert.Equal("kept", Baggage.Current.GetBaggage("ambient"));
+        } finally {
+            Baggage.Current = previous;
+        }
+    }
+
+    [Fact]
+    public async Task InheritedPreservesExtractedBaggageAcrossAsyncSuspensionAndRestoresItOnExit() {
+        Baggage previous = Baggage.Current;
+        TextMapPropagator propagator = new CompositeTextMapPropagator([new TraceContextPropagator(), new BaggagePropagator()]);
+        try {
+            Baggage.Current = Baggage.Create(new Dictionary<string, string>(StringComparer.Ordinal) { ["outer"] = "root" });
+            Dictionary<string, string?> carrier = new(StringComparer.Ordinal);
+            ActivityContext sourceContext = new(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
+            Baggage sourceBaggage = Baggage.Create(new Dictionary<string, string>(StringComparer.Ordinal) { ["worker"] = "tile" });
+            _ = ProcessEnvironment.Inject(carrier, Some("plot"), new PropagationContext(sourceContext, sourceBaggage), Some(propagator));
+
+            (Option<ActivityContext> observedParent, string? observedWorker) = await ProcessEnvironment.Inherited(
+                Some("plot"),
+                static parent => IO.liftAsync(async () => {
+                    await Task.Yield();
+                    return (parent, Baggage.Current.GetBaggage("worker"));
+                }),
+                Some<IReadOnlyDictionary<string, string?>>(carrier),
+                Some(propagator)).RequireSuccessAsync();
+
+            Assert.Equal(Some(sourceContext.SpanId), observedParent.Map(static context => context.SpanId));
+            Assert.Equal("tile", observedWorker);
+            Assert.Equal("root", Baggage.Current.GetBaggage("outer"));
+            Assert.Null(Baggage.Current.GetBaggage("worker"));
+        } finally {
+            Baggage.Current = previous;
+        }
+    }
+
+    // --- [LIFETIME]
+
+    [Fact]
+    public void PropagatorScopeRestoresThePriorPropagatorOnceWithoutClobberingANewerOne() {
+        TextMapPropagator initial = Propagators.DefaultTextMapPropagator;
+        BaggagePropagator first = new();
+        TraceContextPropagator second = new();
+        try {
+            using (PropagatorScope scope = ProcessEnvironment.UsePropagator(first)) {
+                Assert.Same(first, scope.Propagator);
+                Assert.Same(first, Propagators.DefaultTextMapPropagator);
+            }
+
+            Assert.Same(initial, Propagators.DefaultTextMapPropagator);
+
+            PropagatorScope replaced = ProcessEnvironment.UsePropagator(first);
+            using (PropagatorScope newer = ProcessEnvironment.UsePropagator(second)) {
+                replaced.Dispose();
+                Assert.Same(second, Propagators.DefaultTextMapPropagator);
+            }
+
+            Assert.Same(first, Propagators.DefaultTextMapPropagator);
+        } finally {
+            Sdk.SetDefaultTextMapPropagator(initial);
+        }
+    }
+
     // --- [EXPORT]
 
     [Theory]
@@ -107,5 +200,45 @@ public sealed class OpenTelemetryTests {
         Assert.NotNull(span);
         Assert.Equal(recorded, span.Recorded);
         Assert.Equal(recorded, span.IsAllDataRequested);
+    }
+
+    [Fact]
+    public void DisabledSdkDoesNotInstallOrMutateTheGlobalPropagator() {
+        TextMapPropagator original = Propagators.DefaultTextMapPropagator;
+        using ConfigurationManager settings = new() {
+            ["OTEL_SDK_DISABLED"] = "true",
+            ["OTEL_PROPAGATORS"] = "baggage",
+            ["OTEL_TRACES_EXPORTER"] = "local",
+        };
+        SignalExporter local = new("local", Traces: static tracing => tracing.SetSampler(new AlwaysOnSampler()));
+
+        ExportPlan plan = Exporters.Plan(settings, local);
+        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => builder.Apply(plan));
+
+        Assert.True(plan.Disabled);
+        Assert.Equal(None, plan.Propagator);
+        Assert.Empty(plan.Traces);
+        Assert.Empty(plan.Rejections);
+        Assert.Same(original, Propagators.DefaultTextMapPropagator);
+    }
+
+    [Fact]
+    public void EnabledPropagatorLivesWithTheSdkAndRestoresOnDisposal() {
+        TextMapPropagator original = Propagators.DefaultTextMapPropagator;
+        using ConfigurationManager settings = new() {
+            ["OTEL_SDK_DISABLED"] = "not-a-bool",
+            ["OTEL_PROPAGATORS"] = "baggage, bogus",
+            ["OTEL_TRACES_EXPORTER"] = "missing",
+        };
+
+        ExportPlan plan = Exporters.Plan(settings, Exporters.OtlpExporter);
+
+        Assert.False(plan.Disabled);
+        Assert.True(plan.Propagator.Exists(static propagator => propagator is BaggagePropagator));
+        Assert.Equal(["OTEL_SDK_DISABLED", "OTEL_PROPAGATORS", "OTEL_TRACES_EXPORTER"], plan.Rejections.Map(static item => item.Setting));
+        using (OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => builder.Apply(plan)))
+            Assert.IsType<BaggagePropagator>(Propagators.DefaultTextMapPropagator);
+
+        Assert.Same(original, Propagators.DefaultTextMapPropagator);
     }
 }

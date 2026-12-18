@@ -1,4 +1,4 @@
-"""RNA `id_path` fallbacks, `LEADING`/`_GATED` write rules, ghost-IDProp prevention, float32/UTF-8 bounds, `Snapshot` refinement/resizing/projection, and 3-way `Recovery` restoration."""
+"""RNA `id_path` fallbacks, `LEADING`/`GATED` write rules, ghost-IDProp prevention, float32/UTF-8 bounds, `Snapshot` refinement/resizing/projection, and 3-way `Recovery` restoration."""
 
 from typing import Annotated
 
@@ -7,8 +7,12 @@ from expression import NOTHING, Some
 import numpy
 import pytest
 
-from rasm.blender.data import assigned, BeforeAfter, Descriptor, id_path, Identity, Snapshot, stored, written
-from rasm.blender.settings import Attachment, Recovery
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.descriptors import Descriptor, stored, written
+from rasm.blender.data.rna.paths import id_path
+from rasm.blender.data.rna.restoration import BeforeAfter
+from rasm.blender.data.rna.snapshots import assigned, Snapshot
+from rasm.blender.settings.attachments import Attachment, Recovery
 from rasm.blender_host.plugin import Registered
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -45,7 +49,7 @@ def test_id_path_handles_rna_ancestors_fallback(scene: bpy.types.Scene) -> None:
 
 
 def test_descriptor_leading_order_gated_governors_and_no_ghost_idprops(registered: Registered, scene: bpy.types.Scene) -> None:
-    """`assigned` writes `LEADING` fields before dependent fields, `_GATED` hides override-only members until active, and `Descriptor.saved` creates zero ghost IDProps."""
+    """`assigned` writes `LEADING` fields before dependent fields, `GATED` hides override-only members until active, and `Descriptor.saved` creates zero ghost IDProps."""
     img = scene.render.image_settings
     img.color_management = "FOLLOW_SCENE"
     assert not any(desc.prop.identifier == "linear_colorspace_settings" for desc in Descriptor.saved(img))

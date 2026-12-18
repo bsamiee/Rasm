@@ -64,8 +64,42 @@ public sealed class MasonryRingTests {
         inverted.Range(token, ThrustBand.Ring).RequireFailure().Single<GeometryError.Unstable<int>>();
         Assert.Equal(2d / 3d, inverted.SafetyFactor(token).ThrowIfFail(), 1e-5);
         ThrustLine closest = inverted.Closest(token).ThrowIfFail();
+        Assert.Equal(3d / 2d, closest.Eccentricity, 1e-5);
+        Assert.Equal(2d / 3d, closest.SafetyFactor, 1e-5);
         Assert.NotEmpty(closest.Departures(ThrustBand.Ring));
         Assert.All(closest.Joints, static joint => Assert.True(joint.Normal > 0d));
+    }
+
+    [Fact]
+    public void ALiveLoadPastItsCapacityLeavesNoCompressiveLineWhereALighterOneStillStands() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        const int Blocks = 24;
+        const double Thickness = 0.2d;
+        Seq<double> angles = toSeq(Generate.LinearSpaced(Blocks + 1, double.Pi, 0d));
+        Seq<Joint> joints = angles.Map(static angle => new Joint(Complex.FromPolarCoordinates(1d - Thickness / 2d, angle), Complex.FromPolarCoordinates(1d + Thickness / 2d, angle)));
+        Seq<Seq<Load>> weights = angles.Zip(angles.Tail, static (first, next) => Seq(new Load(Complex.FromPolarCoordinates(1d, (first + next) / 2d), new(0d, -Thickness * (first - next)))));
+        Seq<Seq<Load>> live = angles.Zip(angles.Tail, static (first, next) => (first + next) / 2d).Map(static (middle, index) => index == Blocks / 4
+            ? Seq(new Load(Complex.FromPolarCoordinates(1d + Thickness / 2d, middle), -Complex.ImaginaryOne))
+            : Seq<Load>());
+        Func<double, Fin<MasonryRing>> loaded = factor => MasonryRing.Validated(joints,
+            weights.Zip(live, (dead, added) => dead + added.Map(load => load with { Force = load.Force * factor })), 1e-9);
+
+        (double factor, ThrustLine collapse) = MasonryRing.Validated(joints, weights, 1e-9).Bind(ring => ring.Capacity(live, token)).ThrowIfFail().ToFin().ThrowIfFail();
+
+        Assert.True(factor > 0d);
+        Assert.Empty(collapse.Departures(ThrustBand.Ring));
+        Assert.True(loaded(0.99d * factor).Bind(ring => ring.Range(token, ThrustBand.Ring)).ThrowIfFail().Least.IsSome);
+        loaded(1.01d * factor).Bind(ring => ring.Range(token, ThrustBand.Ring)).RequireFailure().Single<GeometryError.Unstable<int>>();
+    }
+
+    [Fact]
+    public void AStandingRingCarriesEveryMultipleOfItsOwnWeight() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Seq<Seq<Load>> weights = [[new(new(1d, 1.5d), -Complex.ImaginaryOne)], [new(new(3d, 1.5d), -Complex.ImaginaryOne)]];
+        MasonryRing ring = MasonryRing.Validated([new(new(0d, -1d), new(0d, 1d)), new(new(2d, 2d), new(2d, 4d)), new(new(4d, -1d), new(4d, 1d))], weights, 1e-9).ThrowIfFail();
+
+        Assert.True(ring.Capacity(weights, token).ThrowIfFail().IsNone);
+        ring.Capacity(weights.Tail, token).RequireFailure().Single<GeometryError.Cardinality<(int, int)>>();
     }
 
     [Fact]

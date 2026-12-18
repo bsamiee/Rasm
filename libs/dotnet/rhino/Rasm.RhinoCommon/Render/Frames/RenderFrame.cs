@@ -56,11 +56,7 @@ public closed record FrameSave {
     public sealed record Frame : FrameSave;
     public sealed record Encoded(FileExtension Extension, Func<IRenderedFrame, Stream, IO<Unit>> Encode) : FrameSave {
         internal IO<Unit> Written(IRenderedFrame frame, FilePath path)
-            => use(() => new FileStream(path, new FileStreamOptions {
-                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None, Options = FileOptions.Asynchronous,
-            }))
-                .Bind(stream => Encode(frame, stream).Bind(_ => IO.lift(() => stream.Flush(flushToDisk: true))))
-                .Bracket();
+            => FilePublication.Write(path, stream => Encode(frame, stream), FileWriteMode.CreateNew);
     }
 
     private static FileExtension Rimage { get; } = FileExtension.Create(".rimage");

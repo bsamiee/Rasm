@@ -23,6 +23,7 @@
 
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/lettering.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
@@ -41,6 +42,8 @@ struct Clock : std::chrono::steady_clock {
 };
 
 enum class Depth : std::uint8_t { every, tested, front };
+
+enum class Occlusion : std::uint8_t { hidden, tested, front };
 
 enum class Source : std::uint8_t { current, initial };
 
@@ -254,6 +257,14 @@ struct Primitive_cache {
     ON_BoundingBox bounds{};
 };
 
+struct Trace {
+    std::span<const ON_Line> lines;
+    ON_Interval fraction{ON_Interval::ZeroToOne};
+    std::optional<ON_Color> ink{};
+    std::optional<const Primitive_cache::Gradient&> gradient{};
+    std::optional<ON_Color> halo{};
+};
+
 // --- [EVALUATIONS]
 
 struct Part_frame {
@@ -343,6 +354,32 @@ struct Label_key {
     auto operator==(const Label_key&) const -> bool = default;
 };
 
+struct Look {
+    std::reference_wrapper<const rhino_style> row;
+    ON_Color fill;
+    ON_Color stroke;
+    ON_Color ink;
+    ON_Color halo;
+    double width;
+    double opacity;
+    double extent;
+    double inner;
+    std::array<double, 4> corners;
+    double font_size;
+    double dpi;
+    double halo_width;
+    double dash_on;
+    double dash_off;
+};
+
+struct Staged {
+    Look look;
+    ON_Xform placed;
+    std::span<const Occlusion> passes;
+    std::uint32_t part;
+    bool passive;
+};
+
 struct Candidate_hash {
     using is_avalanching = void;
 
@@ -359,6 +396,7 @@ struct Evaluation {
     std::vector<Primitive_cache> built{};
     std::vector<Primitive_cache> ghosted{};
     std::vector<std::pair<double, std::uint32_t>> surface_order{};
+    std::vector<Staged> staged{};
     std::vector<std::array<std::optional<Rail_track>, magic_enum::enum_count<Source>()>> tracks{};
     std::vector<std::optional<Text>> readouts{};
     std::vector<Candidate> candidates{};
@@ -402,24 +440,6 @@ struct Evaluation {
         frame.reset();
         sighted.reset();
     }
-};
-
-struct Look {
-    std::reference_wrapper<const rhino_style> row;
-    ON_Color fill;
-    ON_Color stroke;
-    ON_Color ink;
-    ON_Color halo;
-    double width;
-    double opacity;
-    double extent;
-    double inner;
-    std::array<double, 4> corners;
-    double font_size;
-    double dpi;
-    double halo_width;
-    double dash_on;
-    double dash_off;
 };
 
 class Reader {
@@ -478,6 +498,7 @@ struct Hit {
     ON_3dPoint selection_point{};
     ON_COMPONENT_INDEX component{};
     bool background{};
+    bool passive{};
 };
 
 struct Copy_pick {
@@ -505,7 +526,10 @@ auto current(std::optional<Built>& held [[clang::lifetimebound]], const Key& key
 
 inline auto mixed(std::uint64_t digest, std::uint64_t word) noexcept -> std::uint64_t { return ankerl::unordered_dense::hash<std::tuple<std::uint64_t, std::uint64_t>>{}({digest, word}); }
 
-inline constexpr auto pick_rank = [](const auto& pick) static noexcept { return std::tuple{pick.background, pick.distance, -pick.selection_depth}; };
+inline constexpr values::Overloaded pick_rank{
+    [](const Hit& hit) static noexcept { return std::tuple{hit.background, hit.passive, hit.distance, -hit.selection_depth}; },
+    [](const Pick_sample& sample) static noexcept { return std::tuple{sample.background, sample.distance, -sample.selection_depth}; }
+};
 
 inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || pick_rank(*right) < pick_rank(*left)) ? right : left; };
 
@@ -638,20 +662,13 @@ auto object_of(std::optional<const CRhinoDoc&> document, const rhino_uuid& id) -
 
 auto snaps_of(const rhino_shape& shape) noexcept -> eRhSnapGeom;
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
-auto draw_stroke(Scene& state,
-    std::span<const ON_Line> lines,
-    ON_Interval fraction,
-    ON_Color color,
-    const Look& look,
-    std::optional<const Primitive_cache::Gradient&> gradient,
-    const View& view,
-    CRhinoDisplayPipeline& pipeline) -> bool;
+auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
 
 auto image_box_of(const Reader& reader, const rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox;
 
@@ -661,7 +678,7 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
 
 auto render_form(Solid& solid [[clang::lifetimebound]], CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
 
-auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint32_t copy, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint32_t copy, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 

@@ -29,6 +29,19 @@ public sealed class TitleBlocksTests {
         => Assert.Equal(20 + 20 * 20 + 20 * 20 * 20 + 1, RevisionIndex.FromLetters(RevisionAlphabet.Asme, "YYY").ThrowIfFail().Next()
             .RequireFailure().Single<DraftingReason.RevisionOrdinal>().Ordinal);
 
+    [Fact]
+    public void RevisionIndicesSupportOrderingSteppingAndBoundaryGuards() {
+        RevisionIndex first = RevisionIndex.First(RevisionAlphabet.Iso);
+        RevisionIndex third = first.Advance(2).ThrowIfFail();
+
+        Assert.Equal("A", first.ToString());
+        Assert.Equal("C", third.ToString());
+        Assert.True(first < third);
+        Assert.Equal(first, third.Advance(-2).ThrowIfFail());
+        Assert.Equal(0, first.Previous().RequireFailure().Single<DraftingReason.RevisionOrdinal>().Ordinal);
+        Assert.Equal(int.MaxValue, third.Advance(int.MaxValue).RequireFailure().Single<DraftingReason.RevisionOrdinal>().Ordinal);
+    }
+
     // --- [ISSUE]
 
     [Fact]
@@ -66,5 +79,26 @@ public sealed class TitleBlocksTests {
         TitleBlock block = TitleBlock.Validated([date, checker], RevisionAlphabet.Iso, HashMap((date, " 2000-02-29 "), (checker, " "))).ThrowIfFail();
 
         Assert.Equal(HashMap<TitleField, TitleValue>((date, new LocalDate(2000, 2, 29))), block.Values);
+    }
+
+    [Fact]
+    public void TitleBlockSupportsTypedAccessorsValidatedUpdatesNextIssueAndIso7200FieldPartitions() {
+        TitleField date = TitleField.Iso7200.DateOfIssue;
+        TitleField checker = TitleField.Custom.Checker;
+        TitleBlock initial = TitleBlock.Validated([date, checker], RevisionAlphabet.Iso, HashMap((date, "2026-01-15"), (checker, "AB"))).ThrowIfFail();
+        TitleBlock revA = initial.NextIssue(RevisionAlphabet.Iso, new LocalDate(2026, 2, 1)).ThrowIfFail();
+        TitleBlock revB = revA.NextIssue(RevisionAlphabet.Iso, new LocalDate(2026, 3, 1)).ThrowIfFail();
+        TitleBlock cleared = revB.With(checker, "   ", RevisionAlphabet.Iso).ThrowIfFail();
+
+        Assert.Equal(TitleField.Iso7200.All.Count, TitleField.Iso7200.Mandatory.Count + TitleField.Iso7200.Optional.Count);
+        Assert.Equal(Some(new LocalDate(2026, 1, 15)), initial.IssueDate);
+        Assert.True(initial.Revision.IsNone);
+        Assert.Equal(Some(RevisionIndex.First(RevisionAlphabet.Iso)), revA.Revision);
+        Assert.Equal(Some("B"), revB.Text(TitleField.Iso7200.RevisionIndex));
+        Assert.Equal(Some(new LocalDate(2026, 3, 1)), revB.IssueDate);
+        Assert.True(cleared.Find(checker).IsNone);
+        Assert.Equal(date, cleared.With(date, "  ", RevisionAlphabet.Iso).RequireFailure().Single<DraftingReason.TitleMissing>().Field);
+        Assert.Equal(["Date of issue"], TitleBlock.Validated([date, date, checker], RevisionAlphabet.Iso, HashMap((date, "2026-01-15")))
+            .RequireFailure().Single<DraftingReason.Repeated>().Names);
     }
 }

@@ -46,6 +46,18 @@ public enum RovingFocus: Sendable {
         return origin.map { origin in eligible[index(advancing: origin, count: eligible.count, by: offset, boundary: boundary)] } ?? (offset < 0 ? eligible.last : eligible.first)
     }
 
+    public static func reconcile<ID: Hashable>(in eligible: [ID], current: ID?, previousOrder: [ID] = []) -> ID? {
+        let membership = Set(eligible)
+        return switch current {
+        case let current? where membership.contains(current): current
+        case let missing?:
+            previousOrder.firstIndex(of: missing).flatMap { priorIndex in
+                previousOrder.dropFirst(priorIndex + 1).first(where: membership.contains) ?? previousOrder.prefix(priorIndex).reversed().first(where: membership.contains)
+            } ?? eligible.first
+        case nil: nil
+        }
+    }
+
     private static func index(advancing index: Int, count: Int, by offset: Int, boundary: RovingBoundary) -> Int {
         let lower = -index
         let upper = count - index - 1

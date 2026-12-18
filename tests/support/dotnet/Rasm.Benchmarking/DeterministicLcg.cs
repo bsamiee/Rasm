@@ -15,14 +15,28 @@ public readonly record struct DeterministicLcg(uint State) {
 
     public (float Value, DeterministicLcg Next) NextSingle() {
         (uint raw, DeterministicLcg next) = NextUInt32();
-        return ((float)(raw * Scale), next);
+        float sample = raw * (float)Scale;
+        return (sample switch { 1f => float.BitDecrement(1f), _ => sample }, next);
     }
 
     public (double Value, DeterministicLcg Next) NextSigned() => NextRange(-1d, 1d);
 
     public (double Value, DeterministicLcg Next) NextRange(double min, double max) {
         (uint raw, DeterministicLcg next) = NextUInt32();
-        return (min + (max - min) * (raw * Scale), next);
+        double weight = raw * Scale;
+        double sample = (max - min) switch {
+            0d => min,
+            > double.NegativeInfinity and < double.PositiveInfinity and var width => min + width * weight,
+            _ when double.IsFinite(min) && double.IsFinite(max) => double.FusedMultiplyAdd(min, 1d - weight, max * weight),
+            _ when !double.IsFinite(min) => throw new ArgumentOutOfRangeException(nameof(min), min, "The starting bound must be finite."),
+            _ => throw new ArgumentOutOfRangeException(nameof(max), max, "The ending bound must be finite."),
+        };
+
+        return (sample switch {
+            _ when sample >= max && min < max => double.BitDecrement(max),
+            _ when sample <= max && min > max => double.BitIncrement(max),
+            _ => sample,
+        }, next);
     }
 
     public (T Value, DeterministicLcg Next) NextTriple<T>(double min, double max, Func<double, double, double, T> create) {
@@ -35,7 +49,8 @@ public readonly record struct DeterministicLcg(uint State) {
     public (int Value, DeterministicLcg Next) NextInt(int minInclusive, int maxExclusive) {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxExclusive, minInclusive);
         (uint raw, DeterministicLcg next) = NextUInt32();
-        return ((int)(minInclusive + raw % ((long)maxExclusive - minInclusive)), next);
+        uint width = (uint)((long)maxExclusive - minInclusive);
+        return ((int)(minInclusive + raw % width), next);
     }
 
     public (ImmutableArray<T> Items, DeterministicLcg Next) Generate<T>(int count, Func<DeterministicLcg, int, (T Value, DeterministicLcg Next)> step) {
@@ -55,12 +70,17 @@ public readonly record struct DeterministicLcg(uint State) {
 
     public (ImmutableArray<T> Shuffled, DeterministicLcg Next) Shuffle<T>(ReadOnlySpan<T> items) {
         T[] buffer = items.ToArray();
+        DeterministicLcg next = ShuffleInPlace(buffer.AsSpan());
+        return (ImmutableCollectionsMarshal.AsImmutableArray(buffer), next);
+    }
+
+    public DeterministicLcg ShuffleInPlace<T>(Span<T> items) {
         DeterministicLcg cursor = this;
-        for (int index = buffer.Length - 1; index > 0; index--) {
+        for (int index = items.Length - 1; index > 0; index--) {
             (int swapAt, cursor) = cursor.NextInt(0, index + 1);
-            (buffer[index], buffer[swapAt]) = (buffer[swapAt], buffer[index]);
+            (items[index], items[swapAt]) = (items[swapAt], items[index]);
         }
 
-        return (ImmutableCollectionsMarshal.AsImmutableArray(buffer), cursor);
+        return cursor;
     }
 }

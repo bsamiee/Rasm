@@ -21,26 +21,40 @@ public sealed class InstalledTests(ITestOutputHelper output) {
             DirectoryInfo scratch = root.CreateSubdirectory("scratch");
             const string Registration = "McNeel/RegInfo.json";
             const string License = "McNeel/Rhinoceros/9.0/License Manager/Licenses/.lease";
-            (string Path, string Contents)[] expected = registered ? [(Registration, "registered"), (License, "lease")] : [(License, "lease")];
-            LanguageExt.List.iter(expected, entry => Write(entry.Path, entry.Contents));
-            _ = registered ? null : Write(Registration + "/unexpected", "unrelated");
-            _ = Write("McNeel/Rhinoceros/8.0/License Manager/Licenses/stale", "previous release");
-            string outside = Write("other/private", "outside Rhino");
-            _ = File.CreateSymbolicLink(Path.Join(source.FullName, "McNeel/Rhinoceros/9.0/License Manager/linked-file"), outside);
-            _ = Directory.CreateSymbolicLink(Path.Join(source.FullName, "McNeel/Rhinoceros/9.0/keypairs"), Path.GetDirectoryName(outside)!);
+            (string Path, string Contents)[] expected = registered
+                ? [(Registration, "registered"), (License, "lease"), ("McNeel/Rhinoceros/9.0/keypairs/pair.xml", "keypair")]
+                : [(License, "lease")];
+            LanguageExt.List.iter(expected, entry => Write(source, entry.Path, entry.Contents));
+            _ = registered ? null : Write(source, Registration + "/unexpected", "unrelated");
+            _ = Write(source, "McNeel/Rhinoceros/8.0/License Manager/Licenses/stale", "previous release");
+            _ = Write(source, "McNeel/Rhinoceros/9.0/settings/preferences.xml", "interactive preferences");
+            DirectoryInfo outside = root.CreateSubdirectory("outside");
+            string privateFile = Write(outside, "private", "outside Rhino");
+            _ = File.CreateSymbolicLink(Path.Join(source.FullName, "McNeel/Rhinoceros/9.0/License Manager/linked-file"), privateFile);
+            _ = Directory.CreateSymbolicLink(Path.Join(source.FullName, registered
+                ? "McNeel/Rhinoceros/9.0/keypairs/linked-directory"
+                : "McNeel/Rhinoceros/9.0/keypairs"), outside.FullName);
 
             RhinoProfile.Seed(scratch, 9, source);
+            Assert.Equal(expected, Snapshot(scratch));
 
-            Assert.Equal(expected, scratch.EnumerateFiles("*", SearchOption.AllDirectories)
-                .Select(file => (Path: Path.GetRelativePath(scratch.FullName, file.FullName), Contents: File.ReadAllText(file.FullName)))
-                .OrderBy(static entry => entry.Path, StringComparer.Ordinal));
+            DirectoryInfo occupied = root.CreateSubdirectory("occupied");
+            _ = Write(occupied, License, "existing lease");
+            _ = Assert.Throws<IOException>(() => RhinoProfile.Seed(occupied, 9, source));
+            Assert.Equal([(License, "existing lease")], Snapshot(occupied));
+            Assert.Single(occupied.EnumerateFileSystemInfos());
 
-            string Write(string relative, string contents) {
-                string path = Path.Join(source.FullName, relative);
+            static string Write(DirectoryInfo directory, string relative, string contents) {
+                string path = Path.Join(directory.FullName, relative);
                 _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, contents);
                 return path;
             }
+
+            static IEnumerable<(string Path, string Contents)> Snapshot(DirectoryInfo directory)
+                => directory.EnumerateFiles("*", SearchOption.AllDirectories)
+                    .Select(file => (Path: Path.GetRelativePath(directory.FullName, file.FullName), Contents: File.ReadAllText(file.FullName)))
+                    .OrderBy(static entry => entry.Path, StringComparer.Ordinal);
         } finally {
             root.Delete(recursive: true);
         }

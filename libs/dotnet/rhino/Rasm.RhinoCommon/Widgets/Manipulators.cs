@@ -103,11 +103,12 @@ public closed record Manipulators {
     private static Widget Daily(Bound<SunWindow> window, SunWindow held, (SunSite Site, Point3d Center, double Radius) sky, NodaTime.Duration sampling) {
         const double last = (double)(NodaConstants.TicksPerDay - 1) / NodaConstants.TicksPerSecond;
         LocalDate date = held.Start.Date;
+        double step = double.Max(sampling.TotalSeconds, NodaConstants.SecondsPerMinute);
         return SunTrack(window, new Scale(new Notation.Time(NodaTime.Duration.FromSeconds(1))).Within(0d, last),
-            Interned.Of((Sky: sky, Date: date, Step: sampling.TotalSeconds), static key => key.Step is > 0d and < last
-                ? Rail.Through(toSeq(Enumerable.Range(0, (int)(last / key.Step) + 1)).Map(index => index * key.Step).Filter(static seconds => seconds < last).Add(last)
-                    .Map(seconds => (seconds, Sighted(key.Sky, Daytime(key.Date, seconds)))))
-                : None),
+            sampling.TotalSeconds > 0d && step < last
+                ? Rail.Through(toSeq(Enumerable.Range(0, (int)double.Ceiling(last / step))).Map(index => index * step).Add(last)
+                    .Map(seconds => (seconds, Sighted(sky, Daytime(date, seconds)))))
+                : None,
             static local => (double)local.TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond, seconds => Daytime(date, seconds), Graduation.Time);
     }
 
@@ -115,10 +116,10 @@ public closed record Manipulators {
         LocalDate first = new(held.Start.Year, 1, 1);
         int days = Period.Between(first, new LocalDate(held.End.Year, 12, 31), PeriodUnits.Days).Days;
         LocalTime time = held.Start.TimeOfDay;
+        int stride = held.End.Year - held.Start.Year + 1;
         return SunTrack(window, Scale.Count.Within(0d, days),
-            Interned.Of((Sky: sky, First: first, Days: days, Time: time, Stride: held.End.Year - held.Start.Year + 1), static key => Rail.Through(
-                toSeq(Enumerable.Range(0, (key.Days - 1) / key.Stride + 1)).Map(index => (double)index * key.Stride).Add(key.Days)
-                    .Map(day => (day, Sighted(key.Sky, Dated(key.First, key.Time, day)))))),
+            Rail.Through(toSeq(Enumerable.Range(0, (days - 1) / stride + 1)).Map(index => (double)index * stride).Add(days)
+                .Map(day => (day, Sighted(sky, Dated(first, time, day))))),
             local => Period.Between(first, local.Date, PeriodUnits.Days).Days, day => Dated(first, time, day), []);
     }
 

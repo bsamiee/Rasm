@@ -102,13 +102,33 @@ internal sealed class ByteSequence : IEqualityComparerAccessor<ImmutableArray<by
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> limit = default, Option<ContentDigest> expected = default, bool leaveOpen = false) : Stream {
+public sealed class DigestStream(
+    Stream inner,
+    DigestKind kind,
+    Option<long> limit = default,
+    Option<ContentDigest> expected = default,
+    bool leaveOpen = false,
+    Option<long> expectedLength = default) : Stream {
     private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) _hash = kind.Start();
 
     private long _passed;
     private int _disposed;
+    private bool _readStarted;
+    private bool _writeStarted;
+    private bool _eof;
+    private bool _faulted;
+    private Option<ContentDigest> _completed;
 
-    public ContentDigest Digest => ContentDigest.Hashed(kind, _hash.Current());
+    public bool IsCompleted => _completed.IsSome;
+
+    public Option<ContentDigest> VerifiedDigest => _completed;
+
+    public ContentDigest Digest
+        => _completed.Match(
+            Some: static verified => verified,
+            None: () => _faulted || Volatile.Read(ref _disposed) is not 0
+                ? throw Fault.Of(DataReason.Corrupt, (Kind: kind, Passed: _passed, Completed: false)).ToErrorException()
+                : ContentDigest.Hashed(kind, _hash.Current()));
 
     public override bool CanRead => inner.CanRead;
 
@@ -120,23 +140,88 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
 
     public override long Position { get => _passed; set => throw new NotSupportedException(); }
 
-    public override int Read(Span<byte> buffer)
-        => Window(buffer.Length) is var allowed and > 0
-            ? Passed(inner.Read(buffer[..allowed]), buffer)
-            : Passed(0, buffer);
+    public Fin<ContentDigest> Complete() {
+        if (_completed.Case is ContentDigest verified)
+            return verified;
+
+        if (_faulted || Volatile.Read(ref _disposed) is not 0)
+            return Fault.Of(DataReason.Corrupt, (Kind: kind, Passed: _passed, Completed: false));
+
+        if (limit.Exists(held => held < 0 || _passed > held)) {
+            _faulted = true;
+            return Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed));
+        }
+
+        if (expectedLength.Exists(held => held < 0 || _passed != held)) {
+            _faulted = true;
+            return Fault.Of(DataReason.Corrupt, (ExpectedLength: expectedLength, Passed: _passed));
+        }
+
+        bool unverifiedRead = !_writeStarted && (!CanWrite || _readStarted) && !_eof && !limit.Exists(held => _passed == held);
+        if (unverifiedRead) {
+            _faulted = true;
+            return Fault.Of(DataReason.Corrupt, (Kind: kind, Passed: _passed, VerifiedEof: false));
+        }
+
+        ContentDigest actual = ContentDigest.Hashed(kind, _hash.Current());
+        if (expected.Exists(target => target != actual)) {
+            _faulted = true;
+            return Fault.Of(DataReason.Corrupt, (Expected: expected, Actual: actual));
+        }
+
+        _completed = Some(actual);
+        return actual;
+    }
+
+    public IO<ContentDigest> Finish()
+        => (CanWrite && !_readStarted
+                ? IO.liftAsync(env => FlushAsync(env.Token).ToUnit())
+                : unitIO)
+            .Bind(_ => IO.lift(Complete()));
+
+    public override int Read(Span<byte> buffer) {
+        _readStarted = true;
+        int allowed = Window(buffer.Length);
+        if (allowed <= 0)
+            return Passed(0, buffer);
+
+        try {
+            return Passed(inner.Read(buffer[..allowed]), buffer);
+        } catch {
+            _faulted = true;
+            throw;
+        }
+    }
 
     public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 
-    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        => Window(buffer.Length) is var allowed and > 0
-            ? Passed(await inner.ReadAsync(buffer[..allowed], cancellationToken).ConfigureAwait(false), buffer.Span)
-            : Passed(0, buffer.Span);
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+        _readStarted = true;
+        int allowed = Window(buffer.Length);
+        if (allowed <= 0)
+            return Passed(0, buffer.Span);
+
+        try {
+            int count = await inner.ReadAsync(buffer[..allowed], cancellationToken).ConfigureAwait(false);
+            return Passed(count, buffer.Span);
+        } catch {
+            _faulted = true;
+            throw;
+        }
+    }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override void Write(ReadOnlySpan<byte> buffer) {
         Admitted(buffer.Length);
-        inner.Write(buffer);
+        _writeStarted = true;
+        try {
+            inner.Write(buffer);
+        } catch {
+            _faulted = true;
+            throw;
+        }
+
         _ = Appended(buffer);
     }
 
@@ -144,15 +229,36 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) {
         Admitted(buffer.Length);
-        await inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+        _writeStarted = true;
+        try {
+            await inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+        } catch {
+            _faulted = true;
+            throw;
+        }
+
         _ = Appended(buffer.Span);
     }
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-    public override void Flush() => inner.Flush();
+    public override void Flush() {
+        try {
+            inner.Flush();
+        } catch {
+            _faulted = true;
+            throw;
+        }
+    }
 
-    public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+    public override async Task FlushAsync(CancellationToken cancellationToken) {
+        try {
+            await inner.FlushAsync(cancellationToken).ConfigureAwait(false);
+        } catch {
+            _faulted = true;
+            throw;
+        }
+    }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
@@ -179,10 +285,12 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
 
     private int Passed(int count, ReadOnlySpan<byte> buffer) {
         int read = count > 0 ? Appended(buffer[..count]) : count;
-        return !buffer.IsEmpty && (read is 0 || limit.Exists(held => _passed == held))
-            && expected.IsSome && Digest is var actual && expected != Some(actual)
-            ? throw Fault.Of(DataReason.Corrupt, (Expected: expected, Actual: actual)).ToErrorException()
-            : read;
+        if (!buffer.IsEmpty && (read is 0 || limit.Exists(held => _passed == held))) {
+            _eof = true;
+            _ = Complete().ThrowIfFail();
+        }
+
+        return read;
     }
 
     private int Appended(ReadOnlySpan<byte> data) {

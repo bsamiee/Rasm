@@ -30,8 +30,7 @@ public:
     auto hold_snapshot(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error>;
     auto restore_snapshot_hold(rhino_handle handle) -> std::expected<void, values::Rhino_error>;
     auto pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error>;
-
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return holds_.remove(handle); }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
 
 private:
     data::handles::Slot_map<std::variant<std::shared_ptr<Snapshot_hold>, std::shared_ptr<History_pause>>, rhino_handle, values::Rhino_error> holds_;

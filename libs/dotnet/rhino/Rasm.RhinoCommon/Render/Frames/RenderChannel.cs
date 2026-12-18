@@ -84,10 +84,15 @@ public closed record RenderChannel {
 
     internal static Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => from inside in Inside(region, channel.Width, channel.Height)
+           let bytes = channel.PixelSize()
            from lanes in Fault.Unless(
-               pixels.Height == region.Height && pixels.Width == (long)region.Width * (channel.PixelSize() / sizeof(float)),
+               pixels.Height == region.Height && (long)pixels.Width * sizeof(float) == (long)region.Width * bytes,
                RhinoReason.Mismatched, (channel.Id, region, pixels.Width, pixels.Height))
-           from written in Try.lift(() => Set(channel, region, Flat(pixels))).Run()
+           from written in bytes switch {
+               sizeof(float) => Try.lift(() => SetScalar(channel, region, pixels)).Run(),
+               4 * sizeof(float) => Try.lift(() => SetRgba(channel, region, Flat(pixels))).Run(),
+               _ => Fault.Of(RhinoReason.Unsupported, (channel.Id, bytes)),
+           }
            select unit;
 
     internal static Fin<Memory2D<float>> Interleaved(int width, Seq<Memory2D<float>> planes)
@@ -113,6 +118,10 @@ public closed record RenderChannel {
 
     internal static Fin<Unit> Pixels(Standard channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => Send(source, region, channel.PixelBytes, pixels, channel);
+
+    internal static Fin<Memory2D<byte>> Blank(Custom channel, Rectangle region)
+        => Bounded(region, channel.PixelSize, channel)
+            .Map(bounds => new Memory2D<byte>(new byte[(int)bounds.Bytes], region.Height, (int)bounds.Stride));
 
     internal static Fin<Memory2D<byte>> Block(
         object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<byte>> seed, NativeEntry<rhino_pixels> fill, object held)
@@ -153,7 +162,13 @@ public closed record RenderChannel {
         return new Memory2D<float>(samples, region.Height, region.Width * lanes);
     }
 
-    private static unsafe Unit Set(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory<float> pixels) {
+    private static Unit SetScalar(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels) {
+        toSeq(Enumerable.Range(0, region.Height)).Iter(row =>
+            toSeq(Enumerable.Range(0, region.Width)).Iter(column => channel.SetValue(region.X + column, region.Y + row, pixels.Span[row, column])));
+        return unit;
+    }
+
+    private static unsafe Unit SetRgba(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory<float> pixels) {
         using MemoryHandle pinned = pixels.Pin();
         channel.SetValues(region, region.Size, new PixelBuffer((nint)pinned.Pointer));
         return unit;
@@ -191,25 +206,24 @@ public closed record RenderChannel {
     }
 
     private static Memory2D<float> Woven(Seq<Memory2D<float>> planes, int width, int height, int channels) {
+        (Memory2D<float> Plane, int Count, int Lane)[] lanes = [.. planes.Bind(plane =>
+            toSeq(Enumerable.Range(0, plane.Width / width)).Map(lane => (plane, plane.Width / width, lane)))];
         Memory2D<float> pixels = new(GC.AllocateUninitializedArray<float>(4 * width * height), height, 4 * width);
         _ = Parallel.For(0, height, row => {
             Span2D<float> target = pixels.Span.GetRowSpan(row).AsSpan2D(width, 4);
-            int offset = 0;
-            foreach (Memory2D<float> plane in planes) {
-                Span2D<float> source = plane.Span.GetRowSpan(row).AsSpan2D(width, plane.Width / width);
-                for (int channel = 0; channel < source.Width; ++channel)
-                    source.GetColumn(channel).CopyTo(target.GetColumn(offset++));
+            CopiedLane(row, width, target, 0, lanes[0]);
+            CopiedLane(row, width, target, 1, lanes[channels is 1 ? 0 : 1]);
+            CopiedLane(row, width, target, 2, lanes[channels is 1 ? 0 : 2]);
+            switch (channels) {
+                case 4: CopiedLane(row, width, target, 3, lanes[3]); break;
+                default: target.GetColumn(3).Fill(1f); break;
             }
-
-            if (channels is 1) {
-                target.GetColumn(0).CopyTo(target.GetColumn(1));
-                target.GetColumn(0).CopyTo(target.GetColumn(2));
-            }
-
-            if (channels < 4) target.GetColumn(3).Fill(1f);
         });
         return pixels;
     }
+
+    private static void CopiedLane(int row, int width, Span2D<float> target, int at, (Memory2D<float> Plane, int Count, int Lane) source)
+        => source.Plane.Span.GetRowSpan(row).AsSpan2D(width, source.Count).GetColumn(source.Lane).CopyTo(target.GetColumn(at));
 }
 
 public closed record ChannelRequest {

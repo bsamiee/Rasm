@@ -18,8 +18,10 @@ using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Styling;
+using Rhino.Display;
 
 namespace Rasm.Grasshopper.Widgets;
 
@@ -49,6 +51,10 @@ public sealed record WidgetPresentation<TState>(TState State, Option<MetaData> M
 public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, TimeProvider Clock) : ViewportWidget where TState : notnull {
     public Func<WidgetPresentation<TState>, WidgetPresence> Present { get; init; } = static context => context.Preview;
     public ViewScope View { get; init; } = new ViewScope.Every();
+
+    /// <summary>Restricts drawing, picking and preview framing to the Rhino views the predicate accepts, beside <see cref="View"/>.</summary>
+    public Option<Func<RhinoView, bool>> Viewports { get; init; }
+
     public Seq<WidgetLink<TState>> Links { get; init; } = WidgetLink.Derived<TState>();
     public Easing Easing { get; init; } = Easing.Linear;
 
@@ -67,6 +73,12 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
             from shown in Conversions.Cast<WidgetInstances<TState>>(instances, port.Key)
             select shown.State,
             [new Group<TState>(Links.Map(static link => link.Row).Strict()) { Name = Some(port.Nomen.Name) }]));
+
+    internal double Eased(double progress)
+        => (progress, Easing == Easing.Linear) switch {
+            (0d or 1d, _) or (_, true) => progress,
+            _ => Easing.At(Fraction.Clamped((float)progress)).Map(static eased => eased.Progress).Filter(double.IsFinite).IfNone(progress),
+        };
 }
 
 public static class WidgetLink {
@@ -105,6 +117,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     /// A shared address gives all matched widgets the same linked input.
     /// </summary>
     public Func<Site, Tree<T>, Site?> Match { get; init; } = static (site, _) => site;
+    public Option<Func<T, T, double, Fin<T>>> Interpolate { get; init; }
 
     internal override string Caption => Property.Name;
 
@@ -122,6 +135,8 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     internal override Row<TState> Row => new Field<TState, T>(Property);
 
+    // --- [SOLUTION]
+
     internal override Fin<(TState State, WidgetBinding Binding)> Read(IDataAccess access, int index, AbstractParameter parameter, Site site, TState state)
         => from prior in Conversions.Cast<Tree<T>>(parameter.PersistentDataWeak, Key)
            let tree = access.GetTree(index, out Tree<T> solved) ? solved : prior
@@ -136,13 +151,11 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
         => from tree in Conversions.Cast<Tree<T>>(prior, Key)
            from admitted in states.Traverse(row => Property.Read(row.State)
                .Traverse(value => Property.Domain(row.State).Admitted(value)).As().Map(value => (row.Site, Value: value))).As()
-           from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(group => {
-               Option<T>[] values = [.. group.Select(static row => row.Value).Distinct().Take(2)];
-               return Fault.Unless(values.Length is 1, RhinoReason.Mismatched, (Key, group.Key))
-                   .Map(_ => (group.Key, values[0].Map(value => At(tree, group.Key)
-                       .Map(pear => pear.WithItem(value)).IfNone(() => Garden.Pear(value))).ValueUnsafe()));
+           from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(group => toSeq(group.Select(static row => row.Value).Distinct().Take(2)) switch {
+               [var value] => Fin.Succ((Site: group.Key, Pear: value.Map(item => At(tree, group.Key).Map(pear => pear.WithItem(item)).IfNone(() => Garden.Pear(item))))),
+               _ => Fin.Fail<(Site Site, Option<Pear<T>> Pear)>(Fault.Of(RhinoReason.Mismatched, (Key, group.Key))),
            }).As()
-           from written in tree.UpsertSites(edits)
+           from written in tree.UpsertSites(edits.Map(static edit => (edit.Site, edit.Pear.ValueUnsafe())))
            select (ITree)written;
 
     private static Option<Pear<T>> At(Tree<T> tree, Site site)
@@ -150,48 +163,44 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
             ? Optional(tree.Pears[twig, site.Item])
             : None;
 
-    public Option<Func<T, T, double, Fin<T>>> Interpolate { get; init; }
+    // --- [POSES]
 
     internal override Seq<(double Value, Option<Scale> Scale)> Split(TState state)
-        => Property.Read(state).Bind(value => {
-            Domain<T> domain = Property.Domain(state);
-            return Encoded(value, domain).ToOption().Filter(static values => values.ForAll(double.IsFinite)).Map(values => {
-                Option<Scale> scale = (values.Count, domain, typeof(T)) switch {
-                    (1, Domain<T>.Measured { Scale: var measured }, _) => Some(measured),
-                    (1, Domain<T>.Offered { Items.Count: var count }, _) => Some(Scale.Count.Within(0d, count - 1d)),
-                    (1, _, var flag) when flag == typeof(bool) => Some(Scale.Count.Within(0d, 1d)),
-                    (1, _, { IsEnum: true }) => Some(Scale.Count.Within(0d, Enum.GetValues(typeof(T)).Length - 1d)),
-                    _ => None,
-                };
-                return values.Map(value => (value, scale)).Strict();
-            });
-        }).IfNone([]);
+        => (from value in Property.Read(state)
+            let domain = Property.Domain(state)
+            from values in Encoded(value, domain).ToOption().Filter(static parts => parts.ForAll(double.IsFinite))
+            let scale = (values.Count, domain, typeof(T)) switch {
+                (1, Domain<T>.Measured { Scale: var measured }, _) => Some(measured),
+                (1, Domain<T>.Offered { Items.Count: var count }, _) => Some(Scale.Count.Within(0d, count - 1d)),
+                (1, _, var flag) when flag == typeof(bool) => Some(Scale.Count.Within(0d, 1d)),
+                (1, _, { IsEnum: true }) => Some(Scale.Count.Within(0d, Enum.GetValues(typeof(T)).Length - 1d)),
+                _ => Option<Scale>.None,
+            }
+            select values.Map(component => (component, scale)).Strict()).IfNone([]);
 
     internal override Fin<TState> Posed(TState state, double progress, Func<int, Option<(double From, double To)>> values)
-        => Property.Read(state).Match(
-            Some: value => {
-                Domain<T> domain = Property.Domain(state);
-                return Encoded(value, domain).ToOption().Match(
-                    Some: components => Sample(state, value, domain, components, components.Map((_, index) => values(index)).Strict(), progress),
-                    None: () => Fin.Succ(state));
-            },
-            None: () => Fin.Succ(state));
+        => (from value in Property.Read(state)
+            let domain = Property.Domain(state)
+            from components in Encoded(value, domain).ToOption()
+            let ends = components.Map((_, index) => values(index)).Strict()
+            where !ends.ForAll(static end => end.IsNone)
+            select Sampled(value, domain, components, ends, progress)
+                .Bind(sample => EqualityComparer<T>.Default.Equals(value, sample) ? Fin.Succ(state) : Property.Written(state, sample)))
+            .IfNone(() => Fin.Succ(state));
 
-    private Fin<TState> Sample(TState state, T value, Domain<T> domain, Seq<double> components, Seq<Option<(double From, double To)>> ends, double progress) {
-        Fin<T> Endpoint(Func<(double From, double To), double> read)
-            => Decoded(value, domain, components.Zip(ends, (number, end) => end.Map(read).IfNone(number)).Strict());
+    private Fin<T> Sampled(T value, Domain<T> domain, Seq<double> components, Seq<Option<(double From, double To)>> ends, double progress)
+        => progress switch {
+            0d => Endpoint(value, domain, components, ends, static end => end.From),
+            1d => Endpoint(value, domain, components, ends, static end => end.To),
+            _ => from first in Endpoint(value, domain, components, ends, static end => end.From)
+                 from last in Endpoint(value, domain, components, ends, static end => end.To)
+                 from sample in EqualityComparer<T>.Default.Equals(first, last) ? Fin.Succ(first)
+                     : Interpolate.Map(blend => blend(first, last, progress)).IfNone(() => Blended(domain, first, last, progress))
+                 select sample,
+        };
 
-        return ends.ForAll(static row => row.IsNone) ? state
-            : (progress switch {
-                0d => Endpoint(static row => row.From),
-                1d => Endpoint(static row => row.To),
-                _ => from first in Endpoint(static row => row.From)
-                     from last in Endpoint(static row => row.To)
-                     from sample in EqualityComparer<T>.Default.Equals(first, last) ? Fin.Succ(first)
-                         : Interpolate.Map(blend => blend(first, last, progress)).IfNone(() => Blended(domain, first, last, progress))
-                     select sample,
-            }).Bind(sample => EqualityComparer<T>.Default.Equals(value, sample) ? Fin.Succ(state) : Property.Written(state, sample));
-    }
+    private static Fin<T> Endpoint(T value, Domain<T> domain, Seq<double> components, Seq<Option<(double From, double To)>> ends, Func<(double From, double To), double> read)
+        => Decoded(value, domain, components.Zip(ends, (number, end) => end.Map(read).IfNone(number)).Strict());
 
     private static Fin<Seq<double>> Encoded(T value, Domain<T> domain)
         => (domain, value) switch {
@@ -248,14 +257,15 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     private static Fin<Transform> Transformed(Transform start, Transform end, double progress)
         => Decomposition.Between(start, end, Rhino.RhinoMath.ZeroTolerance).Bind(sample => sample(double.Clamp(progress, 0d, 1d)));
 
-    private static double Measured(Scale scale, double start, double end, double progress) {
-        double value = scale.Curve is ScaleCurve.Periodic
-            ? start + PoseFrame.Delta(scale, start, end) * progress
-            : double.Lerp(start, end, progress);
-        double snapped = scale.Step is > 0d and < double.PositiveInfinity
-            ? scale.Origin + double.Round((value - scale.Origin) / scale.Step) * scale.Step
-            : value;
-        return scale.Nearest(snapped).At;
-    }
-
+    internal static double Measured(Scale scale, double start, double end, double progress)
+        => scale.Nearest((scale.Curve switch {
+                ScaleCurve.Periodic => start + PoseFrame.Delta(scale, start, end) * progress,
+                var curve => curve.Unwarped(double.Lerp(curve.Warped(start), curve.Warped(end), progress)) switch {
+                    > double.NegativeInfinity and < double.PositiveInfinity and var warped => warped,
+                    _ => double.Lerp(start, end, progress),
+                },
+            }, scale.Step) switch {
+                (var value, > 0d and < double.PositiveInfinity and var step) => scale.Origin + double.Round((value - scale.Origin) / step, MidpointRounding.ToEven) * step,
+                (var value, _) => value,
+            }).At;
 }

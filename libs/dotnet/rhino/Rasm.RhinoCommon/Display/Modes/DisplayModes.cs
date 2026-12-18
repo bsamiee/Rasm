@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -178,7 +179,7 @@ public static class DisplayModes {
 
     private static IO<Seq<Guid>> Reconcile(Guid owner, DisplayModeSpec spec, Seq<DisplayModeDefinition> definitions)
         => from declared in IO.lift(Conversions.Unique(definitions.Map(mode => (Id: Id(owner, mode), Mode: mode)).Strict(), static row => row.Id))
-           from package in IO.lift(static () => Session.Assembly.Bind(static assembly => FilePath.From(assembly.Location)).Map(static file => file.Folder))
+           from package in IO.lift(HostLifecycle.PackageFolder)
            from present in Scopes.Acquired(Calls.Many(static () => DisplayModeDescription.GetDisplayModes()))
                .Map(static held => toHashMap(held.Map(static mode => (mode.Id, mode.EnglishName))))
                .Bracket().OnMainThread

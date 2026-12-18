@@ -76,11 +76,12 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
         states.resize(count);
         return states;
     };
-    const auto value_of = [&live, shaped = live.values.size() == rows->values.size(), edit = live.editing.lock()](std::uint32_t component, double given) {
+    const auto value_of = [&live, shaped = live.values.size() == rows->values.size(), edit = live.editing.lock(),
+                              keyframed = magic_enum::enum_flags_test(rows->presence, rhino_presence_flags_keyframed)](std::uint32_t component, double given) {
         const Value fresh{.current = given, .initial = given, .requested = given, .from = given};
         const bool writes = edit && edit->components.contains(component);
         const Value& shown = writes || shaped ? live.values[component] : fresh;
-        const Value& kept = writes || identical(shown.requested, given) ? shown : fresh;
+        const Value& kept = writes || (!keyframed && identical(shown.requested, given)) ? shown : fresh;
         Value successor = kept;
         successor.initial = writes ? shown.initial : given;
         return successor;
@@ -130,8 +131,9 @@ auto departure_of(List& live, const Rows& next, Clock::time_point now) -> std::o
 
 auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     const Rows& rows = *next.rows;
-    std::erase_if(list.departures, [now](const Departure& held) { return held.until <= now; });
-    list.departures.append_range(departure_of(list, rows, now) | std::views::as_rvalue);
+    const bool hidden = magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_hidden);
+    std::erase_if(list.departures, [now, hidden](const Departure& held) { return hidden || held.until <= now; });
+    list.departures.append_range((hidden ? std::nullopt : departure_of(list, rows, now)) | std::views::as_rvalue);
     std::erase_if(list.evaluations, [&rows](const Evaluation& held) {
         return held.placements.size() != rows.parts.size() || held.memos.size() != rows.programs.size() || held.built.size() != rows.primitives.size() || held.tracks.size() != rows.rails.size()
                || held.stack.size() < rows.stack;

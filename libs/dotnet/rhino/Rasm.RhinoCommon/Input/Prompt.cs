@@ -210,6 +210,11 @@ public static class PromptOptions {
                     IO.lift(() => Indexed(getter.AddOptionColor(name, ref holder)))
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
                             .Bind(value => Committed(color, state, value, doc, changed))))))),
+            (Property<TState, string> text, Option<string> start, Domain<string>.Text, _) => Some(Row(property, current, (getter, doc, name) =>
+                use(() => new OptionString(start.IfNone(string.Empty))).Bind(holder =>
+                    IO.lift(() => Indexed(getter.AddOptionString(name, ref holder)))
+                        .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
+                            .Bind(value => Committed(text, state, value, doc, changed))))))),
             (_, _, _, StateShape.Sequence or StateShape.Mapping or StateShape.Maybe or StateShape.Record) => None,
             (_, _, Domain<TValue>.Measured { Scale: var scale }, _) => Some(Row(property, current, (getter, doc, name) =>
                 from space in IO.lift(() => Viewports.SpaceIn((Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport)))
@@ -299,7 +304,7 @@ public static class PromptOptions {
                     high.Map(static upper => int.CreateSaturating(double.Floor(upper))).IfNone(int.MaxValue)))
                 .Bind(holder => IO.lift(() => Indexed(getter.AddOptionInteger(name, ref holder)))
                     .Map(index => new PromptOption<T>(index, _ => IO.lift(() => scale.Notation.Based(holder.CurrentValue, length)).Bind(chosen)))),
-            _ => use(() => new OptionDouble(seed, Conversions.Unset(low), Conversions.Unset(high)))
+            _ => use(() => low.IsNone && high.IsNone ? new OptionDouble(seed) : new OptionDouble(seed, Conversions.Unset(low), Conversions.Unset(high)))
                 .Bind(holder => IO.lift(() => Indexed(getter.AddOptionDouble(
                         name, ref holder, scale.Notation.Symbol(length).Map(symbol => string.Create(LocalText.Culture, $"{name.Local} ({symbol})")).ValueUnsafe())))
                     .Map(index => new PromptOption<T>(index, _ => IO.lift(() => scale.Notation.Based(holder.CurrentValue, length)).Bind(chosen)))),

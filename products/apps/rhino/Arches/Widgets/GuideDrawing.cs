@@ -1,4 +1,5 @@
 using System.Numerics;
+using Arches.Commands;
 using Arches.Masonry;
 using Arches.Profiles;
 using Rasm.Geometry;
@@ -204,15 +205,16 @@ internal static class GuideDrawing {
 
     // --- [PLACEMENT]
 
-    public static Widget Aimed(PointMove move, string prompt, bool facing) {
-        Point3d at = facing ? move.At : move.Resolved;
-        Option<FaceHit> wall = move.Face.Filter(hit => facing && WallOpening.Walled(hit.Object, hit.Plane));
+    public static Widget Aimed(PointMove move, ArchGround ground, ArchPlane placement) {
+        Point3d at = ground.At(placement);
+        (Vector3d along, Vector3d normal, _) = placement.Laid(ground);
+        Plane plane = new(at, along, Vector3d.CrossProduct(normal, along));
+        WidgetStyle ink = s_enclosing with { Stroke = Some<WidgetPaint>(Active) };
         WidgetPart center = WidgetPart.Anchored(at);
         Scalar unit = new Scalar.PointAt(center);
-        Plane plane = wall.Map(static hit => hit.Frame).IfNone(move.View.ConstructionPlane) with { Origin = at };
-        Widget axes = center + Trace(new Primitive.Path(ScalarPoint.On(plane, -32d * unit, 0d), ScalarPoint.On(plane, 32d * unit, 0d)), s_enclosing)
-            + Trace(new Primitive.Path(ScalarPoint.On(plane, 0d, -32d * unit), ScalarPoint.On(plane, 0d, 32d * unit)), s_enclosing);
-        Widget snap = move.Snap.Bind(held => held.At.Map(marker => (Held: held, At: marker))).Map(mark =>
+        Widget axes = center + Trace(new Primitive.Path(ScalarPoint.On(plane, -32d * unit, 0d), ScalarPoint.On(plane, 32d * unit, 0d)), ink)
+            + Trace(new Primitive.Path(ScalarPoint.On(plane, 0d, -32d * unit), ScalarPoint.On(plane, 0d, 32d * unit)), ink);
+        Widget snap = move.Snap.Bind(held => (held.At || held.Resolved).Map(marker => (Held: held, At: marker))).Map(mark =>
             (Widget)new WidgetPart(new Primitive.Path(mark.At)) {
                 Role = WidgetRole.Caught,
                 Style = s_ink with { Stroke = Some<WidgetPaint>(Active), Point = PointStyle.Circle, Extent = Some<Scalar>(7d) },
@@ -223,12 +225,17 @@ internal static class GuideDrawing {
             }, mark.At, LabelPlace.Beside, Some<WidgetPaint>(Active))).IfNone(Widget.Empty);
         return (WidgetPart.Crosshair(at, 7d) with {
             Role = WidgetRole.Line,
-            Style = new WidgetStyle { Width = Some<Scalar>(1.2d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
-        })
-            + new WidgetPart(new Primitive.Label(
-                wall.Map(static hit => Readout.Of($"On the wall, {Readout.Length(WallOpening.Thickness(hit.Object, hit.Frame))} thick")).IfNone(prompt),
-                at) {
-                Places = [new LabelPlace(new Vector2d(18d, -16d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Top }],
-            }) { Role = WidgetRole.Readout } + axes + snap;
+            Style = s_ink with { Stroke = Some<WidgetPaint>(Active), Width = Some<Scalar>(1.25d), OccludedOpacity = 1d },
+        }) + axes + snap;
     }
+
+    public static Widget Opening(Arch arch) => new(arch.Stood.Map(bay => {
+        Seq<Complex> roof = WallFit.Roof(bay);
+        double floor = -bay.Stilt / bay.Length;
+        Seq<ScalarPoint> outline = roof.Add(new Complex(roof[^1].Real, floor)).Add(new Complex(roof[0].Real, floor))
+            .Map(at => (ScalarPoint)bay.At(at)).Strict();
+        return Trace(new Primitive.Path(outline) { Closed = true }, s_enclosing with {
+            Stroke = Some<WidgetPaint>(Active), Fill = WidgetStyleSheet.Tint(Active, 0.085d), OccludedOpacity = 0.55d,
+        });
+    }).Strict());
 }

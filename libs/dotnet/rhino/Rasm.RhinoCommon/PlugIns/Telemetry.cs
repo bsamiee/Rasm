@@ -34,15 +34,17 @@ public static class Telemetry {
            from node in IO.lift(() => host.Match(
                Left: static Fin<SettingsNode> (skin) => new SettingsNode(new SettingsRoot.SkinNode(skin)),
                Right: static _ => SettingsNode.Current))
+           from provider in IO.lift(() => new SettingsConfigurationProvider(node))
+           from seeded in provider.Refresh
            from settings in use(() => new ConfigurationRoot([
-               new SettingsConfigurationProvider(node),
+               provider,
                new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(name), "")),
            ]))
            from configuration in use(() => new ConfigurationRoot([
                new EnvironmentVariablesConfigurationProvider(),
                new ChainedConfigurationProvider(new ChainedConfigurationSource { Configuration = settings }),
            ]))
-           from reloaded in node.Saved.Within(_ => IO.lift(settings.Reload).OnMainThread)
+           from reloaded in node.Saved.Within(_ => provider.Refresh >> IO.lift(settings.Reload).OnMainThread)
            from resource in IO.lift(() => ResourceBuilder.CreateEmpty().AddService(name, serviceVersion: assembly.Version?.ToString())
                .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector().Build())
            from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
@@ -86,12 +88,21 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
     // --- [STATE]
 
     private readonly Channel<string> _lines = Channel.CreateBounded<string>(new BoundedChannelOptions(capacity: 256) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly Atom<(bool Cancelling, bool Cancelled, bool Ended, bool ClaimCancel, bool Release)> _lifecycle =
+        Atom((Cancelling: false, Cancelled: false, Ended: false, ClaimCancel: false, Release: false));
 
-    public CommandWindowLoggerProvider()
-        => ignore(Source.lift(_lines)
-            .ReduceIO(unit, static (_, line) => IO.lift(() => RhinoApp.WriteLine(line)).OnMainThread.Map(static _ => Reduced.Continue(unit)))
-            .RunAsync(CancellationToken.None)
-            .AsTask());
+    public CommandWindowLoggerProvider() {
+        CancellationToken stopping = _stopping.Token;
+        IO<Unit> pump = (from environment in IO.env
+                         from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(environment.Token, stopping))
+                         from drained in IO.liftVAsync(_ => Source.lift(_lines)
+                             .ReduceIO(unit, static (_, line) => IO.lift(() => RhinoApp.WriteLine(line)).OnMainThread.Map(static _ => Reduced.Continue(unit)))
+                             .RunAsync(linked.Token))
+                         select drained).Bracket()
+            | @catch(static error => error.IsCancellation, static _ => unitIO);
+        _ = DrainAsync(Session.StartAsync(pump, nameof(CommandWindowLoggerProvider)), Complete);
+    }
 
     // --- [LOGGERS]
 
@@ -99,7 +110,28 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
 
     // --- [RELEASE]
 
-    public void Dispose() => ignore(_lines.Writer.TryComplete());
+    public void Dispose() {
+        _ = _lines.Writer.TryComplete();
+        if (!_lifecycle.Swap(static prior => (Cancelling: true, prior.Cancelled, prior.Ended, ClaimCancel: !prior.Cancelling, Release: false)).ClaimCancel)
+            return;
+
+        _stopping.Cancel();
+        if (_lifecycle.Swap(static prior => (prior.Cancelling, Cancelled: true, prior.Ended, ClaimCancel: false, Release: prior.Ended)).Release)
+            _stopping.Dispose();
+    }
+
+    private void Complete() {
+        if (_lifecycle.Swap(static prior => (prior.Cancelling, prior.Cancelled, Ended: true, ClaimCancel: false, Release: prior.Cancelled && !prior.Ended)).Release)
+            _stopping.Dispose();
+    }
+
+    private static async Task DrainAsync(Task<Fin<Unit>> running, Action complete) {
+        try {
+            _ = await running.ConfigureAwait(false);
+        } finally {
+            complete();
+        }
+    }
 }
 
 file sealed class CommandWindowLogger(string category, ChannelWriter<string> lines) : ILogger {

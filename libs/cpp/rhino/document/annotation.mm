@@ -25,11 +25,23 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 
+extern "C" auto missing_font_list(const CRhinoDoc& doc,
+    unsigned int dimstyles_from,
+    unsigned int objects_from,
+    ON_SimpleArray<const ON_Font*>* _Nullable fonts,
+    ON_SimpleArray<const ON_DimStyle*>* _Nullable dimstyles,
+    ON_SimpleArray<const CRhinoObject*>* _Nullable objects) -> unsigned int asm("__ZNK9CRhinoDoc18GetMissingFontListEjjP14ON_SimpleArrayIPK7ON_FontEPS0_IPK11ON_DimStyleEPS0_IPK12CRhinoObjectE");
+
 namespace rhino::document {
 
 namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct Missing_fonts {
+    unsigned int count;
+    std::flat_set<std::wstring> names;
+};
 
 struct Text_glyph {
     ON__UINT32 code_point;
@@ -190,41 +202,24 @@ auto installed_face(const std::wstring& face) -> bool {
            || (description.SetFromFontDescription(face.c_str()) && description.InstalledFont(false) != nullptr);
 }
 
-auto missing_fonts(const CRhinoDoc& doc) -> std::flat_set<std::wstring> {
-    ankerl::unordered_dense::set<const ON_Font*> used_fonts;
-    ankerl::unordered_dense::set<std::wstring> dot_faces;
-    std::flat_set<std::wstring> names;
-    const auto missing = [&names](const ON_Font& font) { names.insert(font_name(font)); };
-    const auto used = [&used_fonts](const ON_Font& font) { used_fonts.insert(&font); };
-    const auto used_run = [&used](const ON_TextRun& run) { std::ranges::for_each(values::borrowed(run.Font()), used); };
-    std::ranges::for_each(values::live_rows<&CRhinoDimStyleTable::DimStyleCount>(doc.m_dimstyle_table),
-        [&](const CRhinoDimStyle& style) { style.FontSubstituted() ? missing(style.FontCharacteristics()) : used(style.Font()); });
-
+auto missing_census(const CRhinoDoc& doc) -> Missing_fonts {
+    ON_SimpleArray<const ON_Font*> fonts;
+    const auto count = missing_font_list(doc, 0U, 0U, &fonts, nullptr, nullptr);
     CRhinoObjectIterator objects{doc, CRhinoObjectIterator::undeleted_and_idef_objects, CRhinoObjectIterator::active_and_reference_objects};
-    objects.SetObjectFilter(static_cast<unsigned>(ON::annotation_object) | static_cast<unsigned>(ON::text_dot));
-    std::ranges::for_each(values::objects_in(objects), [&](const CRhinoObject& object) {
-        std::ranges::for_each(values::borrowed(ON_Annotation::Cast(object.Geometry())), [&](const ON_Annotation& annotation) {
-            const auto* const parent = CRhinoDimStyle::ParentDimstyle(&doc, annotation.DimensionStyleId());
-            annotation.FontSubstituted(parent) ? missing(annotation.FontCharacteristics(parent)) : used(annotation.Font(parent));
-            const auto runs = values::borrowed(annotation.Text()).and_then([](const ON_TextContent& text) static { return values::borrowed(text.TextRuns(true)); });
-            std::ranges::for_each(runs, [&](const ON_TextRunArray& held) {
-                std::ranges::for_each(
-                    std::views::indices(held.Count()) | std::views::transform([&held](int index) { return values::borrowed(held[index]); }) | std::views::join, [&](const ON_TextRun& run) {
-                        used_run(run);
-                        std::ranges::for_each(values::borrowed(run.m_stacked_text), [&](const ON_StackedText& stack) {
-                            std::ranges::for_each(values::borrowed(stack.m_top_run), used_run);
-                            std::ranges::for_each(values::borrowed(stack.m_bottom_run), used_run);
-                        });
-                    });
-            });
-        });
-        std::ranges::for_each(values::borrowed(ON_TextDot::Cast(object.Geometry())).and_then([](const ON_TextDot& dot) static { return values::borrowed(dot.FontFace()); }),
-            [&](const wchar_t& face) { dot_faces.emplace(&face); });
-    });
-    std::ranges::for_each(used_fonts | std::views::filter([](const ON_Font* font) static { return !font->IsInstalledFont(); }), [&missing](const ON_Font* font) { missing(*font); });
-    std::ranges::for_each(dot_faces | std::views::filter(std::not_fn(installed_face)), [&names](const std::wstring& face) { names.insert(face); });
-    names.erase(std::wstring{});
-    return names;
+    objects.SetObjectFilter(static_cast<unsigned>(ON::text_dot));
+    const auto faces = values::objects_in(objects) | std::views::transform([](const CRhinoObject& object) static {
+        return values::borrowed(ON_TextDot::Cast(object.Geometry()))
+            .and_then([](const ON_TextDot& dot) static { return values::borrowed(dot.FontFace()); })
+            .transform([](const wchar_t& face) static { return std::wstring{&face}; });
+    }) | std::views::join
+                       | std::ranges::to<std::flat_set<std::wstring>>();
+    const auto managed = fonts | std::views::transform([](const ON_Font* font) static { return values::borrowed(font).transform(font_name); }) | std::views::join | std::ranges::to<std::vector>();
+    return Missing_fonts{
+        .count = count,
+        .names = std::views::concat(managed, faces | std::views::filter(std::not_fn(installed_face)))
+                 | std::views::filter([](const std::wstring& name) static { return !name.empty(); })
+                 | std::ranges::to<std::flat_set<std::wstring>>()
+    };
 }
 
 // --- [DIMENSIONS]
@@ -256,12 +251,11 @@ extern "C" rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* mi
     return values::boundary(
         values::borrowed(missing),
         [document](const rhino_rows& receiver) {
-            return document_at(document).transform([&receiver](CRhinoDoc& found) {
-                const auto count = found.DocumentMissingFontTest(false, 0U, 0U);
-                const auto faces = missing_fonts(found);
+            return document_at(document).transform([&receiver](const CRhinoDoc& found) {
+                const auto census = missing_census(found);
                 values::Text_rows texts;
-                values::deliver(receiver, faces | std::views::transform([&texts](const std::wstring& face) { return texts.view(face); }) | std::ranges::to<std::vector>());
-                return count;
+                values::deliver(receiver, census.names | std::views::transform([&texts](const std::wstring& name) { return texts.view(name); }) | std::ranges::to<std::vector>());
+                return census.count;
             });
         },
         values::receiver_of(names));

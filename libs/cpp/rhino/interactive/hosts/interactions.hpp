@@ -101,10 +101,6 @@ struct Dragging {
     std::uint32_t part;
 };
 
-struct Committing {
-    gestures::Hold held;
-};
-
 struct Raised {
     std::uint64_t defined;
     rhino_handle list;
@@ -112,12 +108,8 @@ struct Raised {
     ON_3dPoint point{0.5, 0.5, 0.0};
 };
 
-struct Raising {
-    std::vector<Raised> edits;
-};
-
-struct Waiting : std::variant<Dragging, Committing, Raising> {
-    using variant::variant;
+struct Waiting {
+    Dragging drag;
 };
 
 struct Pressing {
@@ -140,13 +132,14 @@ struct Solving {
     std::uint64_t defined;
     Pointer_position down;
     std::optional<ON_2dVector> axis{};
+    std::optional<ON_3dPoint> grabbed{};
     ON_2dVector offset{ON_2dVector::ZeroVector};
     bool moved{};
+    bool sampled{};
 };
 
 struct Stepping {
     gestures::Hold held;
-    CRhinoMouseEventArgs mouse;
     unsigned int viewport;
     double steps{};
     bool moved{};
@@ -170,7 +163,7 @@ struct Traverse {
     Direction direction;
 };
 
-struct Activate {};
+struct Activate { bool space; };
 
 struct Adjust {
     double steps;
@@ -253,12 +246,14 @@ auto viewport_for(const Overlay& overlay, unsigned int document) -> std::optiona
 
 auto mouse_at(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoMouseEventArgs>;
 
-auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Dragging waiting, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto commit(Overlay& overlay, gestures::Hold held, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rhino_handle list, std::optional<std::uint32_t> part, std::uint32_t component, double value, scene::Clock::time_point now)
     -> std::expected<void, values::Rhino_error>;
 
-auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rhino_handle list, std::uint32_t edit, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto raise(Overlay& overlay, const Raised& raised, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto stage_of(const Gesture& gesture) -> Stage;
 

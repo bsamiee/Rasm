@@ -8,8 +8,10 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -197,11 +199,11 @@ inline auto with_registered_list(benchmark::State& state, const Display_list& fi
         auto* const held = opened.held.get();
         const auto registered = test::Display_list_registration::add(held, spec);
         verify_oracle(state, rhino_status_done, registered ? rhino_status_done : registered.error());
-        if (registered) {
-            work(held, registered->handle());
-            const auto released = rhino_release(held, registered->handle());
-            verify_oracle(state, released == rhino_status_done && registered->await_release() == 1U, "display-list registration was not released exactly once");
-        }
+        std::ranges::for_each(registered ? std::optional<const test::Display_list_registration&>{*registered} : std::nullopt, [&](const test::Display_list_registration& list) {
+            work(held, list.handle());
+            const auto released = rhino_release(held, list.handle());
+            verify_oracle(state, released == rhino_status_done && list.await_release() == 1U, "display-list registration was not released exactly once");
+        });
     });
 }
 
@@ -215,9 +217,7 @@ inline auto with_scene_list(benchmark::State& state, const Display_list& fixture
     const auto scene = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
     const auto list = add_list(*scene, fixture.spec(), callbacks, rhino::interactive::scene::Clock::time_point{}).and_then([&](rhino_handle handle) { return scene->lists.find(handle); });
     verify_oracle(state, list.has_value(), "Rhino refused the native display list");
-    if (list) {
-        work(*list->get());
-    }
+    std::ranges::for_each(list ? std::optional<rhino::interactive::scene::List&>{*list->get()} : std::nullopt, std::ref(work));
 }
 
 auto display_list_define(benchmark::State& state) -> void;

@@ -62,4 +62,3 @@ def test_film_transform(benchmark: BenchmarkFixture, edge: int) -> None:
     evaluated = settled(converted(PyOpenColorIO.Config.CreateRaw(), benchmark(run), nodes))
     numpy.testing.assert_allclose(evaluated, settled(film.developed(nodes)), atol=2e-4)
     benchmark.extra_info |= {"digest": digest_array(evaluated), **counted(run, calls=4)}
-

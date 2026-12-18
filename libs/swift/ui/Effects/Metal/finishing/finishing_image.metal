@@ -2,6 +2,8 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 namespace {

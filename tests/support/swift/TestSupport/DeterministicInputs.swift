@@ -24,18 +24,22 @@ package final class ScheduledClock: Clock {
     package func advance(by duration: Duration) { instant.withLock { $0 = $0.advanced(by: max(.zero, duration)) } }
 
     package func sleep(until deadline: ContinuousClock.Instant, tolerance _: Duration?) async throws {
-        if let wait {
-            try Task.checkCancellation()
+        try Task.checkCancellation()
+        let pending = wait.flatMap { gate in
             let current = now
-            guard current < deadline else { return }
-            do { try await wait(current.duration(to: deadline)) } catch {
+            return current < deadline ? (delay: current.duration(to: deadline), gate: gate) : nil
+        }
+        switch pending {
+        case let operation?:
+            do { try await operation.gate(operation.delay) } catch {
                 try Task.checkCancellation()
                 throw error
             }
+        case nil: ()
         }
-        try instant.withLock { current in
+        try instant.withLock { held in
             try Task.checkCancellation()
-            current = max(current, deadline)
+            held = max(held, deadline)
         }
     }
 }
@@ -44,10 +48,8 @@ package final class ScheduledClock: Clock {
 
 extension Task where Success == Never, Failure == Never {
     package static func waitForCancellation() async throws(CancellationError) -> Never {
-        if !Task.isCancelled {
-            var cancellation = AsyncStream<Never>.makeStream().stream.makeAsyncIterator()
-            _ = await cancellation.next(isolation: #isolation)
-        }
+        var cancellation = AsyncStream<Never>.makeStream().stream.makeAsyncIterator()
+        _ = await cancellation.next(isolation: #isolation)
         throw CancellationError()
     }
 }

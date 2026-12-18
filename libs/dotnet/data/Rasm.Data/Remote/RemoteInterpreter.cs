@@ -8,26 +8,25 @@ namespace Rasm.Data.Remote;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, StoreCapabilities capabilities, FrozenSet<string> types,
+internal sealed class RemoteInterpreter(
+    IO<Instant> now,
+    Connection connection,
+    StoreCapabilities capabilities,
+    FrozenSet<string> types,
+    WireFeatures features,
+    RemoteLimits sending,
     Option<(Atom<Seq<Command>> Commands, Atom<Seq<Reply>> Replies)> scoped = default) : StoreInterpreter(now) {
 
     // --- [LIFECYCLE]
 
     protected internal override StoreCapabilities Capabilities => capabilities;
 
-    public override ValueTask DisposeAsync() {
-        if (scoped.IsNone)
-            connection.Close();
-
-        return base.DisposeAsync();
-    }
-
     // --- [SCOPES]
 
     protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
         => from _ in IO.lift(Fault.Unless(scoped.IsNone, DataReason.Invalid, (connection.Endpoint, Scope: scope)))
            from held in IO.lift(static () => (Commands: Atom(Seq<Command>()), Replies: Atom(Seq<Reply>())))
-           from staged in IO.lift(() => plan(new RemoteInterpreter(Now, connection, capabilities, types, Some(held))))
+           from staged in IO.lift(() => plan(new RemoteInterpreter(Now, connection, capabilities, types, features, sending, Some(held))))
            from read in staged
            let commands = held.Commands.Value
            from replies in iff(commands.IsEmpty, IO.pure(Seq<Reply>()), Replied(new Frame.Run(Some(scope), commands))).As()
@@ -48,6 +47,13 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
 
     protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => Unary(StoreCapabilities.Documents, new Command.ListDocuments(collection, page), static (Reply.Documents docs) => docs.Value);
+
+    protected internal override Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
+        => features.HasFlag(WireFeatures.ListDocumentValues)
+            ? Unary(StoreCapabilities.Documents, new Command.ListDocumentValues(collection, page), static (Reply.DocumentValues docs) => docs.Value)
+            : scoped.IsSome
+                ? Fault.Of(DataReason.Unsupported, (connection.Endpoint, Feature: nameof(WireFeatures.ListDocumentValues)))
+                : base.ListDocumentValues(collection, page);
 
     // --- [VALUES]
 
@@ -145,34 +151,30 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
     protected internal override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key) => Parsed(StoreCapabilities.Blobs, new Command.HeadBlob(key), (Reply.Blobs blobs) => Solo(blobs.Value));
 
     protected internal override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
-        => Streamed(StoreCapabilities.Blobs, new StreamRequest.ReadBlob(key, read)).Map(stream => (
-                from response in use(connection.Sent(new Frame.Open(stream)))
-                from opened in use(connection.Opened(response, static frame => frame.Acknowledged<Reply.Blobs>()),
-                    static held => IO.lift(() => held.Body.Complete()))
-                from found in IO.lift(Solo(opened.Reply.Value))
-                from result in found.Match(
-                    Some: meta => Piped(key, response, opened.Body, read, meta).Map(content => Some((Meta: meta, Content: content))),
-                    None: () => IO.liftVAsync(() => opened.Body.CompleteAsync().ToUnit())
-                        .Ensuring(IO.lift(response.Dispose))
-                        .Map(static _ => Option<(BlobMeta Meta, Stream Content)>.None))
-                select result)
-            .BracketFail()
-            .Map(IO.pure));
+        => Streamed(StoreCapabilities.Blobs, new StreamRequest.ReadBlob(key, read)).Map(stream =>
+            connection.Opened(connection.Sent(new Frame.Open(stream, connection.Receiving), sending), static frame => frame.Acknowledged<Reply.Blobs>())
+                .Using(opened =>
+                    from found in IO.lift(Solo(opened.Reply.Value))
+                    from transferred in found.Traverse(meta => IO.lift(Download(key, opened.Response, opened.Body, read, meta))).As()
+                    from ended in when(transferred.IsNone, Frame.Ended(opened.Body)).As()
+                    select transferred,
+                    static (held, result) => when(result.Match(Succ: static found => found.IsNone, Fail: static _ => true),
+                        IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()).Ensuring(IO.lift(held.Response.Dispose))).As())
+                .Map(IO.pure));
 
     protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => source switch {
-            BlobSource.Bytes { Data: var data } when scoped.IsSome || data.Length <= Frame.ChunkBytes
+            BlobSource.Bytes { Data: var data } when scoped.IsSome || data.Length <= sending.ChunkBytes
                 => Unary(StoreCapabilities.Blobs, new Command.WriteBlob(target, data, headers, when), static (Reply.File file) => file.Value),
-            BlobSource.Bytes { Data: var data } => Uploaded(target, headers, when, writer => Frame.WriteChunks(data, writer)),
             BlobSource.Stored { Key: var key }
                 => Unary(StoreCapabilities.Blobs, new Command.CopyBlob(target, key, headers, when), static (Reply.File file) => file.Value),
-            BlobSource.File { Path: var path } => Uploaded(target, headers, when, writer => path.Opened().Bind(content => Frame.Pump(content, writer)).Bracket()),
-            BlobSource.Writer { Encode: var encode } => Uploaded(target, headers, when, writer => (
-                from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
-                from encoding in use(Frame.Completed(pipe.Writer, IO.lift(() => encode(pipe.Writer.AsStream())).Flatten()).IfFail(unit).Fork(), static fork => fork.Cancel)
-                from reader in use(() => pipe.Reader.AsStream(), static stream => IO.lift(stream.Dispose))
-                from pumped in Frame.Pump(reader, writer)
-                select pumped).Bracket()),
+            BlobSource.Bytes { Data: var data } => Uploaded(target, headers, when, writer =>
+                Frame.WriteChunks(data, writer, sending).Map(open => (Open: open, ByteCount: (long)data.Length))),
+            BlobSource.File { Path: var path } => Uploaded(target, headers, when, writer =>
+                path.Opened().Bind(content => Frame.Pump(content, writer, sending)).Bracket()),
+            BlobSource.Writer { Encode: var encode } => Uploaded(target, headers, when, writer =>
+                use(() => new UploadStream(writer, sending)).Bind(stream =>
+                    IO.lift(() => encode(stream)).Flatten().Map(_ => (Open: true, ByteCount: stream.Position))).Bracket()),
         };
 
     protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
@@ -221,6 +223,10 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
 
     protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix) => Notices(StoreCapabilities.Watch, new StreamRequest.Watch(channel, prefix));
 
+    protected internal override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
+        => Streamed(StoreCapabilities.ReadyWatch, new StreamRequest.Subscribe(channel, prefix))
+            .Map(stream => WatchSubscription.FromSource(channel, prefix, OpenedNotices(stream)).Map(IO.pure));
+
     protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) => Notices(StoreCapabilities.Follow, new StreamRequest.Follow(subscriber, channels));
 
     protected internal override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
@@ -245,48 +251,46 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
             .Map(_ => stream);
 
     private Fin<IO<IO<Source<ChangeNotice>>>> Notices(StoreCapabilities required, StreamRequest stream)
-        => Streamed(required, stream).Map(opened => IO.pure(new Source<PipeReader>(SourceT.liftIO<IO, PipeReader>(
-                    from response in use(connection.Sent(new Frame.Open(opened)))
-                    from ack in use(connection.Opened(response, static frame => frame.Acknowledged<Reply.Void>()),
-                        static held => IO.lift(() => held.Body.Complete()))
-                    select ack.Body))
-                .Bind(body => Frame.Received<Frame.Noticed>(body, connection.Refused))
-                .Map(static frame => frame.Notice))
-            .Map(IO.pure));
+        => Streamed(required, stream).Map(opened => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
+            .liftIO<IO, Source<ChangeNotice>>(OpenedNotices(opened))
+            .Bind(static source => source.runSource)))));
 
-    private Fin<IO<IO<WriteOutcome<FileReceipt>>>> Uploaded(BlobTarget target, BlobHeaders headers, Option<Precondition> when, Func<PipeWriter, IO<bool>> send)
-        => Streamed(StoreCapabilities.Blobs, new StreamRequest.WriteBlob(target, headers, when)).Map(stream =>
-            connection.Posted(
-                    connection.Sent(new FramesContent(writer => new Frame.Open(stream).Streamed(writer, send)) { Headers = { ContentType = Frame.Media } }),
-                    static frame => frame.Acknowledged<Reply.File>())
-                .Map(static file => file.Value)
-                .Map(IO.pure));
+    private IO<Source<ChangeNotice>> OpenedNotices(StreamRequest stream)
+        => use(connection.Opened(connection.Sent(new Frame.Open(stream, connection.Receiving), sending), static frame => frame.Acknowledged<Reply.Void>()),
+                static held => IO.lift(() => held.Body.Complete()).Ensuring(IO.lift(held.Response.Dispose)))
+            .Map(ack => Frame.Received<Frame.Noticed>(ack.Body, connection.Refused, connection.Receiving).Map(static frame => frame.Notice));
 
-    private IO<Stream> Piped(string key, HttpResponseMessage response, PipeReader body, BlobRead read, BlobMeta meta)
-        => from size in IO.lift(Fault.Unless(meta.ByteCount >= 0, DataReason.Unreadable, (Key: key, meta.ByteCount)))
-           from transferred in IO.lift(Fin<long> () => read switch {
-               BlobRead.Range { Offset: var offset } when offset >= meta.ByteCount => Fault.Of(DataReason.Unreadable, (Key: key, Offset: offset, meta.ByteCount)),
+    private Fin<IO<IO<WriteOutcome<FileReceipt>>>> Uploaded(
+        BlobTarget target,
+        BlobHeaders headers,
+        Option<Precondition> when,
+        Func<PipeWriter, IO<(bool Open, long ByteCount)>> send) {
+        bool counted = features.HasFlag(WireFeatures.UploadTerminator);
+        return Streamed(StoreCapabilities.Blobs, new StreamRequest.WriteBlob(target, headers, when, counted)).Map(stream => connection.Posted(
+                connection.Upload(new Frame.Open(stream, connection.Receiving), sending, writer => send(writer).Bind(result =>
+                    iff(result.Open,
+                        (counted ? (Frame)new Frame.UploadCommitted(result.ByteCount) : new Frame.Closed([])).Written(writer, sending),
+                        IO.pure(value: false)).As())),
+                static frame => frame.Acknowledged<Reply.File>())
+            .Map(static file => IO.pure(file.Value)));
+    }
+
+    private Fin<(BlobMeta Meta, Stream Content)> Download(string key, HttpResponseMessage response, PipeReader body, BlobRead read, BlobMeta meta)
+        => from size in Fault.Unless(meta.ByteCount >= 0, DataReason.Unreadable, (Key: key, meta.ByteCount))
+           let transferred = read switch {
                BlobRead.Range { Offset: var offset, Length: var length } => length.Fold(meta.ByteCount - offset, static (available, requested) => long.Min(available, requested)),
                BlobRead.Full or BlobRead.Verified => meta.ByteCount,
-           })
+           }
+           from validRange in Fault.Unless(read is not BlobRead.Range || transferred > 0, DataReason.Unreadable, (Key: key, Read: read, meta.ByteCount))
            from expected in read is BlobRead.Verified
-               ? IO.lift(meta.Digest.ToFin(Fault.Of(DataReason.Unreadable, key)).Map(Some))
-               : IO.pure(Option<ContentDigest>.None)
-           from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
-           from pump in Frame.Completed(pipe.Writer, Frame.Received<Frame.Chunk>(body, connection.Refused)
-                   .ReduceIO(transferred, (remaining, chunk) =>
-                       from fits in IO.lift(Fault.Unless(chunk.Bytes.Length <= remaining, DataReason.Corrupt, (Key: key, Remaining: remaining, chunk.Bytes.Length)))
-                       from flushed in IO.liftVAsync(env => pipe.Writer.WriteAsync(chunk.Bytes, env.Token))
-                       select flushed.IsCompleted ? Reduced.Done(0L) : Reduced.Continue(remaining - chunk.Bytes.Length))
-                   .Bind(remaining => IO.lift(Fault.Unless(remaining is 0L, DataReason.Corrupt, (Key: key, MissingBytes: remaining)))))
-               .IfFail(unit)
-               .Ensuring(IO.liftVAsync(() => body.CompleteAsync().ToUnit()).Ensuring(IO.lift(response.Dispose)))
-               .Fork()
-           select (Stream)new BlobStream(
-               expected.Fold(pipe.Reader.AsStream(), static (content, digest) => new DigestStream(content, digest.Kind, expected: digest)),
-               cancel: pump.Cancel);
+               ? meta.Digest.ToFin(Fault.Of(DataReason.Unreadable, key)).Map(Some)
+               : Option<ContentDigest>.None
+           let content = new DownloadStream(connection, response, body, key, transferred)
+           select (Meta: meta, Content: expected.Fold<Stream>(content, static (opened, digest) => new DigestStream(opened, digest.Kind, expected: digest)));
 
-    private IO<Seq<Reply>> Replied(Frame.Run run) => connection.Posted(connection.Sent(run), answer => answer.Replies(run.Commands.Count));
+    private IO<Seq<Reply>> Replied(Frame.Run run)
+        => IO.lift(run.Validated(sending)).Bind(commands => connection.Posted(
+            connection.Sent(run with { Receiving = connection.Receiving }, sending), answer => answer.Replies(commands.Count)));
 
     private Fin<T> One<T>(Option<T> value) => value.ToFin(Fault.Of(DataReason.Unreadable, (connection.Endpoint, Value: typeof(T))));
 

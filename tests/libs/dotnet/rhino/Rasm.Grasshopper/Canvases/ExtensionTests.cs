@@ -60,6 +60,26 @@ public sealed class ExtensionTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    public Task CommandsRequiringADeniedAllowanceStayUnavailableThroughNestedGroupsUntilTheDenialReleases()
+        => RhinoHost.RunAsync((
+            from canvas in use(static () => new Canvas())
+            let child = new CanvasCommand(new("Pan", "Pan the view"), new CanvasAction.Run(static _ => unitIO))
+            let group = new CanvasCommand(new("Arrange", "Arrange objects"), new CanvasAction.Group(child)) { Requires = [CanvasAllowance.Drag] }
+            let nested = child.Under(group)
+            from denied in (
+                from attached in CanvasExtension.Attach(canvas, new CanvasExtension.Denied(CanvasAllowance.Drag))
+                from observed in IO.lift(() => {
+                    Assert.False(canvas.AllowedActions.AllowDrag);
+                    Assert.Equal((false, false, true), (group.Available(canvas, None), nested.Available(canvas, None), child.Available(canvas, None)));
+                })
+                select unit).Bracket()
+            from released in IO.lift(() => {
+                Assert.True(canvas.AllowedActions.AllowDrag);
+                Assert.Equal((true, true), (group.Available(canvas, None), nested.Available(canvas, None)));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
     public Task ScopedWiringHonoursEitherVetoAtBothEndsAndRestoresTheOriginalFilters()
         => RhinoHost.RunAsync((
             from canvas in use(static () => new Canvas())

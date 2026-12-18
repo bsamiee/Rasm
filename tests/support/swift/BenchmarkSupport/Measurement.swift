@@ -25,16 +25,18 @@ public enum Measurement: String, CaseIterable, Sendable {
             case .smoke: [.wallClock]
             }
         let positions = Dictionary(metrics.enumerated().lazy.map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+        let selected = metrics.enumerated().compactMap { positions[$0.element] == $0.offset ? $0.element : nil }
+        let limits =
+            switch self {
+            case .smoke: (warmup: 0, iterations: 1, duration: max(defaults.maxDuration, .nanoseconds(1)))
+            case .instructions, .counted, .timed: (warmup: defaults.warmupIterations, iterations: defaults.maxIterations, duration: defaults.maxDuration)
+            }
         var configuration = defaults
-        configuration.metrics = metrics.enumerated().compactMap { positions[$0.element] == $0.offset ? $0.element : nil }
+        configuration.metrics = selected
         configuration.tags = defaults.tags.merging(tags) { _, value in value }
         configuration.timeUnits = .nanoseconds
-        configuration.units = Dictionary(uniqueKeysWithValues: configuration.metrics.lazy.filter(\.countable).map { ($0, .count) })
-        if self == .smoke {
-            configuration.warmupIterations = 0
-            configuration.maxIterations = 1
-            configuration.maxDuration = max(defaults.maxDuration, .nanoseconds(1))
-        }
+        configuration.units = Dictionary(uniqueKeysWithValues: selected.lazy.filter(\.countable).map { ($0, .count) })
+        (configuration.warmupIterations, configuration.maxIterations, configuration.maxDuration) = (limits.warmup, limits.iterations, limits.duration)
         return configuration
     }
 }

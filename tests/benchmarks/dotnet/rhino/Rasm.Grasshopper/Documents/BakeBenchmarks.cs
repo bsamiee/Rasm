@@ -13,15 +13,12 @@ namespace Rasm.Grasshopper.Benchmarks.Documents;
 
 [BenchmarkCategory("Documents")]
 public class BakeBenchmarks {
+    private sealed record Revision(ImmutableArray<Point3d> Points, IO<Seq<Guid>> Write);
+    private sealed record BakeCase(RhinoDoc Document, Seq<Guid> Original, Revision Initial, Revision Shifted);
+
     private RhinoBenchHost.Scope? _scope;
-    private ImmutableArray<Point3d> _anchors;
-    private ImmutableArray<Point3d> _shifted;
-    private RhinoDoc? _document;
-    private IO<Seq<Guid>>? _toRevision;
-    private IO<Seq<Guid>>? _toFirst;
-    private Seq<Guid> _original;
-    private Seq<Guid> _written;
-    private bool _useFirst;
+    private BakeCase? _case;
+    private (Revision Revision, Seq<Guid> Ids)? _last;
 
     [Params(512, 2_048, 8_192)]
     public int Anchors { get; init; }
@@ -34,54 +31,53 @@ public class BakeBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        const int Bays = 64;
-        _anchors = new DeterministicLcg(361u).Generate(Anchors, static (rng, index) => {
-            (double inset, DeterministicLcg next) = rng.NextRange(-0.02d, 0.02d);
-            return (new Point3d(index % Bays * 1.5d, inset, index / Bays * 3.6d), next);
-        }).Items;
-        _shifted = [.. _anchors.Select(static point => point + Vector3d.YAxis)];
-        _scope = RhinoBenchHost.OpenSession(Cancellation, Grasshopper2BenchPlugIn.Loaded >> RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
-            Bake first = Bake.Named(nameof(Anchors), Garden.TreeFromList(_shifted));
-            Bake revision = first with { Values = Garden.TreeFromList(_anchors) };
-            _document = document;
-            _ = RhinoBenchHost.Run(IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: UnrelatedCurves))).OnMainThread, cancellation);
-            _original = RhinoBenchHost.Run(first.Into(document), cancellation);
-            _toRevision = revision.Into(document);
-            _toFirst = first.Into(document);
-            _useFirst = false;
-            _ = Update(cancellation);
-            ValidateAndPurge(cancellation);
-            _ = Update(cancellation);
-            ValidateAndPurge(cancellation);
-        }).Scope;
+        _last = null;
+        (_case, _scope) = RhinoBenchHost.OpenSession(Cancellation,
+            from document in GrasshopperHost.Loaded >> RhinoBenchHost.HeadlessDocument
+            from populated in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: UnrelatedCurves))).OnMainThread
+            let revisions = Revisions(document)
+            from original in revisions.Initial.Write
+            let fixture = new BakeCase(document, original, revisions.Initial, revisions.Shifted)
+            from shifted in revisions.Shifted.Write
+            from checkedShift in Validated(fixture, revisions.Shifted, shifted)
+            from restored in revisions.Initial.Write
+            from checkedRestore in Validated(fixture, revisions.Initial, restored)
+            select fixture);
     }
 
     [Benchmark]
-    public Seq<Guid> Update() => Update(DigestValidator.Required(_scope).Token);
-
-    private Seq<Guid> Update(CancellationToken cancellation) {
-        IO<Seq<Guid>> step = _useFirst ? DigestValidator.Required(_toFirst) : DigestValidator.Required(_toRevision);
-        _written = RhinoBenchHost.Run(step, cancellation);
-        _useFirst = !_useFirst;
-        return _written;
+    public Seq<Guid> Update() {
+        BakeCase fixture = DigestValidator.Required(_case);
+        Revision revision = ReferenceEquals(_last?.Revision, fixture.Shifted) ? fixture.Initial : fixture.Shifted;
+        Seq<Guid> ids = DigestValidator.Required(_scope).Run(revision.Write);
+        _last = (revision, ids);
+        return ids;
     }
 
     [IterationCleanup]
-    public void Cleanup() {
-        CancellationToken cancellation = DigestValidator.Required(_scope).Token;
-        if (!cancellation.IsCancellationRequested)
-            ValidateAndPurge(cancellation);
-    }
+    public void Cleanup()
+        => _ = _scope is { Token.IsCancellationRequested: false } scope && _last is { } latest
+            ? scope.Run(Validated(DigestValidator.Required(_case), latest.Revision, latest.Ids)) : unit;
 
     [GlobalCleanup]
     public void Close() => RhinoBenchHost.CloseSession(ref _scope);
 
-    private void ValidateAndPurge(CancellationToken cancellation) {
-        RhinoDoc document = DigestValidator.Required(_document);
-        ImmutableArray<Point3d> expected = _useFirst ? _anchors : _shifted;
-        DigestValidator.Require(nameof(Update), _written.Count == Anchors && _written == _original
-            && RhinoBenchHost.Run(IO.lift(() => _written.Index().All(row =>
-                document.Objects.FindId(row.Item) is PointObject point && point.PointGeometry.Location == expected[row.Index])).OnMainThread, cancellation));
-        _ = RhinoBenchHost.Run(UndoRecords.Purge(document, new UndoPurge.Records { PurgeDeletedObjects = true }), cancellation);
+    private (Revision Initial, Revision Shifted) Revisions(RhinoDoc document) {
+        const int Bays = 64;
+        ImmutableArray<Point3d> anchors = new DeterministicLcg(361u).Generate(Anchors, static (rng, index) => {
+            (double inset, DeterministicLcg next) = rng.NextRange(-0.02d, 0.02d);
+            return (new Point3d(index % Bays * 1.5d, inset, index / Bays * 3.6d), next);
+        }).Items;
+        ImmutableArray<Point3d> shifted = [.. anchors.Select(static point => point + Vector3d.YAxis)];
+        Bake initial = Bake.Named(nameof(Anchors), Garden.TreeFromList(anchors));
+        Bake moved = initial with { Values = Garden.TreeFromList(shifted) };
+        return (new(anchors, initial.Into(document)), new(shifted, moved.Into(document)));
     }
+
+    private static IO<Unit> Validated(BakeCase fixture, Revision revision, Seq<Guid> ids)
+        => IO.lift(() => {
+            DigestValidator.Require("Bake updated the existing anchor identities", ids.Count == revision.Points.Length && ids == fixture.Original);
+            DigestValidator.Require("Rhino contains the revised anchor points", ids.Index().All(row =>
+                fixture.Document.Objects.FindId(row.Item) is PointObject point && point.PointGeometry.Location == revision.Points[row.Index]));
+        }).OnMainThread >> UndoRecords.Purge(fixture.Document, new UndoPurge.Records { PurgeDeletedObjects = true }).Map(unit);
 }

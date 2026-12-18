@@ -73,9 +73,9 @@ internal static class Marks {
     private static Unit Traced(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Option<SKColorF> lead) {
         layout.Style.Fills.Head.Map(_ => Interior(pass, key)).Iter(interior => {
             using SKAutoCanvasRestore covered = new(canvas);
-            layout.Style.Fills.Map((fill, index) =>
-                    Fills.Fill(new FillContext(pass, layout, context, interior.Path.Bounds, index) { Blend = layout.Style.Cascaded.Blend }, fill, interior))
-                .Somes().Iter(fill => fill(canvas));
+            SKRect frame = interior.Path.Bounds;
+            layout.Style.Fills.Map((material, index) => (Material: material, Paint: Fills.Painted(new FillContext(pass, layout, context, frame, index), material)))
+                .Iter(fill => fill.Paint.Iter(paint => Fills.Draw(canvas, interior, frame, fill.Material, paint)));
         });
         Outline.Traced edge = pass.Cache.Contours.GetOrAdd(key, () => Outline.Of(path => key.Figure.Edges(path, key.Frame, key.Pen)));
         Edged(pass, layout, context, key).Iter(paint => canvas.DrawPath(edge.Path, paint));
@@ -89,7 +89,7 @@ internal static class Marks {
         float weight = key.Figure.Weight(key.Frame, key.Pen);
         uint ordinal = layout.View.Style.Series.Map(static held => held.Ordinal).IfNone(0u);
         return layout.Style.Strokes.Choose(stroke => context.Color(stroke.Color, layout)
-            .Map(color => pass.Cache.Stroke(stroke, color.WithAlpha(color.Alpha * weight), key.Pen.Stroke, ordinal, (float)pass.Time(layout).TotalSeconds, layout.Style.Cascaded.Blend))).Strict();
+            .Map(color => pass.Cache.Stroke(stroke, color.WithAlpha(color.Alpha * weight), key.Pen.Stroke, ordinal, (float)pass.Time(layout).TotalSeconds, None))).Strict();
     }
 
     // --- [SPRITES]
@@ -103,40 +103,76 @@ internal static class Marks {
             Opacity: points.Opacity.Bind(opacity => opacity.At(index)).IfNone(1f)));
 
     private static Option<SKPicture> Sprites(PaintPass pass, LayoutNode layout, MarkKey key, SKColorF color, Option<Marker> marker,
-        Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed)
-        => pass.Cache.Stamps.GetOrAdd((layout, key, marker, color), () => Stamped(pass, layout, key.Pen.Density, color, marker, placed.Strict()));
+        Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed) {
+        NodaTime.Duration at = marker.Bind(held => Optional(held.Icon as Icon.Art))
+            .Bind(art => pass.Art(layout, art)).Filter(static art => art.Animated)
+            .Map(art => art switch {
+                LoadedMedia.Lottie lottie when lottie.Motion.Fps > 0d => NodaTime.Duration.FromSeconds(lottie.FrameAt(pass.Time(layout)) / lottie.Motion.Fps),
+                LoadedMedia.Lottie or LoadedMedia.Svg => pass.Time(layout),
+            }).IfNone(NodaTime.Duration.Zero);
+        return pass.Cache.Stamps.GetOrAdd((layout, key, marker, color, at), () => Stamped(pass, layout, key.Pen.Density, color, marker, placed, at));
+    }
 
     private static Option<SKPicture> Stamped(PaintPass pass, LayoutNode layout, float scale, SKColorF color, Option<Marker> marker,
-        Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed) {
-        float diameter = placed.Map(static sprite => sprite.Diameter).Max(0f);
-        Option<Seq<Option<SKColorF>>> ramp = layout.Style.Cascaded.Scale.Filter(_ => placed.Exists(static sprite => sprite.Value.IsSome))
-            .Map(held => Stops(Resolved(layout, held)));
-        SKColorType type = marker.ForAll(static shown => shown.Icon switch {
+        Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed, NodaTime.Duration at) {
+        Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> visible = placed
+            .Filter(static sprite => sprite is { Diameter: > 0f and < float.PositiveInfinity, Opacity: > 0f }
+                && float.IsFinite(sprite.At.X) && float.IsFinite(sprite.At.Y) && float.IsFinite(sprite.Degrees)).Strict();
+        float diameter = visible.Map(static sprite => sprite.Diameter).Max(0f);
+        bool tinted = marker.ForAll(static shown => shown.Icon switch {
             Icon.Art art => art.Tinted,
             Icon.Outlined => true,
-        }) ? SKColorType.Alpha8 : SKColorType.RgbaF16;
-        return placed.IsEmpty || diameter <= 0f || scale <= 0f
-            ? None
-            : pass.Cache.Sprites.GetOrAdd((layout, marker, diameter, scale), () => pass.Cache.Rasterized(new SKSize(diameter, diameter), scale, type, canvas => _ = marker.Match(
-                Some: shown => Stamp(canvas, pass, layout, shown.Icon, SKRect.Create(diameter, diameter)),
-                None: () => Disc(canvas, diameter)))).Map(image => PaintCache.Recorded(Reach(placed.Map(static sprite => sprite.At), diameter), recording => placed.Iter(sprite => {
-                    float shrunk = sprite.Diameter / (diameter * scale);
-                    SKColorF ink = (from at in sprite.Value
-                                    where at is >= 0f and <= 1f
-                                    from stops in ramp
-                                    from mapped in stops[Step(at)]
-                                    select mapped).IfNone(color);
-                    using SKAutoCanvasRestore turned = new(recording);
-                    recording.Translate(sprite.At);
-                    recording.RotateDegrees(sprite.Degrees);
-                    recording.DrawImage(image, SKRect.Create(-sprite.Diameter / 2f, -sprite.Diameter / 2f, image.Width * shrunk, image.Height * shrunk),
-                        new SKSamplingOptions(SKFilterMode.Linear), pass.Cache.Solid(ink.WithAlpha(ink.Alpha * sprite.Opacity), layout.Style.Cascaded.Blend));
-                })));
+        });
+        return (diameter, scale) switch {
+            ( > 0f, > 0f and < float.PositiveInfinity) => pass.Cache.Sprites.GetOrAdd((layout, marker, diameter, scale, at),
+                () => pass.Cache.Rasterized(new SKSize(diameter, diameter), scale, SKColorType.RgbaF16, canvas => _ = marker.Match(
+                    Some: shown => Stamp(canvas, pass, layout, shown.Icon, SKRect.Create(diameter, diameter)),
+                    None: () => Disc(canvas, diameter))))
+                .Map(image => SpritesPicture(layout, image, diameter, visible, color, tinted)),
+            _ => None,
+        };
+    }
+
+    private static SKPicture SpritesPicture(LayoutNode layout, SKImage image, float diameter,
+        Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> visible, SKColorF color, bool tinted) {
+        Option<Seq<Option<SKColorF>>> ramp = layout.Style.Cascaded.Scale.Filter(_ => tinted && visible.Exists(static sprite => sprite.Value.IsSome))
+            .Map(held => Stops(Resolved(layout, held)));
+        Seq<(SKPoint At, float Degrees, float Diameter, SKColorF Color)> sprites = visible.Map(sprite => {
+            SKColorF ink = (from value in sprite.Value
+                            where value is >= 0f and <= 1f
+                            from colors in ramp
+                            from painted in colors[Step(value)]
+                            select painted).IfNone(color);
+            return (sprite.At, sprite.Degrees, sprite.Diameter,
+                (tinted ? ink : (SKColorF)SKColors.White).WithAlpha(float.Clamp(ink.Alpha * sprite.Opacity, 0f, 1f)));
+        }).Strict();
+        SKRect bounds = Reach(sprites.Map(static sprite => sprite.At), diameter);
+        SKSamplingOptions sampling = new(SKFilterMode.Linear);
+        return sprites.ForAll(static sprite => sprite.Color is { Red: >= 0f and <= 1f, Green: >= 0f and <= 1f, Blue: >= 0f and <= 1f })
+            ? PaintCache.Recorded(bounds, recording => Atlas(recording, image, sprites, sampling, tinted))
+            : PaintCache.Recorded(bounds, recording => sprites.Iter(sprite => {
+                using SKAutoCanvasRestore turned = new(recording);
+                using SKColorFilter filter = sprite.Color.Tinting();
+                using SKPaint paint = new() { ColorFilter = filter, IsAntialias = true };
+                recording.Translate(sprite.At);
+                recording.RotateDegrees(sprite.Degrees);
+                recording.DrawImage(image, SKRect.Create(-sprite.Diameter / 2f, -sprite.Diameter / 2f, sprite.Diameter, sprite.Diameter), sampling, paint);
+            }));
+    }
+
+    private static void Atlas(SKCanvas canvas, SKImage image, Seq<(SKPoint At, float Degrees, float Diameter, SKColorF Color)> sprites,
+        SKSamplingOptions sampling, bool tinted) {
+        SKRect atlas = SKRect.Create(image.Width, image.Height);
+        using SKPaint paint = new() { IsAntialias = true };
+        canvas.DrawAtlas(image, [.. sprites.Map(_ => atlas)],
+            [.. sprites.Map(sprite => SKRotationScaleMatrix.CreateDegrees(sprite.Diameter / image.Width, sprite.Degrees,
+                sprite.At.X, sprite.At.Y, atlas.MidX, atlas.MidY))], [.. sprites.Map(static sprite => (SKColor)sprite.Color)],
+            tinted ? SKBlendMode.DstIn : SKBlendMode.Modulate, sampling, paint);
     }
 
     private static Unit Stamp(SKCanvas canvas, PaintPass pass, LayoutNode layout, Icon icon, SKRect box)
         => icon switch {
-            Icon.Art art => pass.Cache.Art(layout, art)
+            Icon.Art art => pass.Art(layout, art)
                 .Iter(media => media.Draw(canvas, media.Fitted(box), pass.Time(layout), pass.Cache.Tint(art, static () => Some((SKColorF)SKColors.White)))),
             Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Glyph(shape, layout, box))
                 .Iter(outline => outline.Draw(canvas, pass.Cache.Solid(SKColors.White, None))),
@@ -177,12 +213,12 @@ internal static class Marks {
                 })))
             : None;
 
-    internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling)
+    internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect crop, SKRect target, SKSamplingOptions sampling)
         => Ramp(Stops(Resolved(layout, scale))).Map(ramp => {
             using SKShader colors = ramp;
-            using SKShader raw = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, ImageFit.Mapping(SKRect.Create(source.Width, source.Height), target));
+            using SKShader raw = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, ImageFit.Mapping(crop, target));
             using SKShader shader = Looked(raw, colors, source.IsAlphaOnly ? s_coverage : s_luma);
-            return new SKPaint { IsAntialias = true, Shader = shader, Blender = layout.Style.Cascaded.Blend.ValueUnsafe() };
+            return new SKPaint { IsAntialias = true, Shader = shader };
         });
 
     private static SKShader Looked(SKShader values, SKShader colors, float[] weights) {
@@ -213,7 +249,7 @@ internal static class Marks {
     private static Option<SKShader> Ramp(Seq<Option<SKColorF>> stops)
         => Some(stops).Filter(static held => held.Exists(static stop => stop.IsSome)).Bind(static held => {
             SKColorF[] colors = [.. held.Map(static stop => stop.IfNone(SKColors.Transparent))];
-            return Optional(SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, PaintCache.s_srgb), MemoryMarshal.AsBytes(colors.AsSpan())))
+            return Optional(SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, SkiaColors.Srgb), MemoryMarshal.AsBytes(colors.AsSpan())))
                 .Map(static image => image.Using(static owned => owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear))));
         });
 

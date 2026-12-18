@@ -15,6 +15,7 @@ using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
+using SkiaSharp;
 using SuperLinq;
 using UnitsNet;
 
@@ -121,6 +122,13 @@ public sealed record LivePicturePolicy {
     public int DragBudget { get; init; } = 4;
     public int CacheCapacity { get; init; } = 256;
     public Metric PrefetchMargin { get; init; } = new Metric.Points(200f);
+    public FootprintPolicy Footprint { get; init; } = new FootprintPolicy.Exact();
+    public Option<SKSizeI> ResolutionBudget { get; init; }
+
+    internal FootprintPolicy Resolved(FootprintPolicy local) {
+        FootprintPolicy chosen = local is FootprintPolicy.Exact && Footprint is not FootprintPolicy.Exact ? Footprint : local;
+        return chosen.Budget.IsSome || ResolutionBudget.IsNone ? chosen : chosen with { Budget = ResolutionBudget };
+    }
 }
 
 public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups) where TState : notnull {

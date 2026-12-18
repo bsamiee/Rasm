@@ -11,6 +11,8 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Threshold : uint { bayer, gradient, white, blue };
@@ -226,10 +228,11 @@ struct Mosaic {
         const float2 cells = metal::max(metal::rint(site.extent() / record.block), 1.0F);
         const float2 pitch = site.extent() / cells;
         const float2 cell = site.uv() * cells;
-        const float2 center = site.bounds.xy + (metal::floor(cell) + 0.5F) * pitch;
+        const float2 base = metal::floor(cell);
+        const float2 center = site.bounds.xy + (base + 0.5F) * pitch;
         const auto tap = [&](const float2 direction) { return site.linear(at.clamped(center + 0.25F * direction * pitch)); };
         const float4 mean = (tap(float2(-1.0F)) + tap(float2(1.0F, -1.0F)) + tap(float2(-1.0F, 1.0F)) + tap(float2(1.0F))) * 0.25F;
-        const float2 local = metal::fract(cell) - 0.5F;
+        const float2 local = cell - base - 0.5F;
         const float2 edge = (0.5F - metal::abs(local)) * pitch;
         const float2 normal = edge.x < edge.y ? float2(metal::sign(local.x), 0.0F) : float2(0.0F, metal::sign(local.y));
         const Mosaic_finish finish{record.grout / site.pixel, record.bevel / site.pixel, record.light};
@@ -249,7 +252,8 @@ struct Glyph_mosaic {
             const float2 cells = metal::max(metal::rint(site.extent() / record.pitch), 1.0F);
             const float2 pitch = site.extent() / cells;
             const float2 cell = site.uv() * cells;
-            const float2 center = site.bounds.xy + (metal::floor(cell) + 0.5F) * pitch;
+            const float2 base = metal::floor(cell);
+            const float2 center = site.bounds.xy + (base + 0.5F) * pitch;
             const auto sample = [&](const float2 delta) { return site.linear(at.clamped(center + delta * pitch)); };
             const float4 mean = 0.25F * (sample(float2(-0.25F)) + sample(float2(0.25F)) + sample(float2(-0.25F, 0.25F)) + sample(float2(0.25F, -0.25F)));
             const float rank = metal::min(metal::floor(count * metal::saturate(straight_luma(mean))), count - 1.0F);
@@ -260,7 +264,7 @@ struct Glyph_mosaic {
                 return metal::length_squared(tangent) > 0.0F ? record.follow * metal::precise::atan2(tangent.y, tangent.x) : 0.0F;
             };
             const float turn = record.follow > 0.0F ? alignment() : 0.0F;
-            const float2 uv = rotation(turn) * (metal::fract(cell) - 0.5F) + 0.5F;
+            const float2 uv = rotation(turn) * (cell - base - 0.5F) + 0.5F;
             const float inset = 0.5F / float(site.image.get_height());
             const float2 tile = metal::clamp(uv, inset, 1.0F - inset);
             const float mark = metal::all(uv == metal::saturate(uv)) ? float(site.image.sample(glyphs, float2((rank + tile.x) / count, tile.y)).a) : 0.0F;

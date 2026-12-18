@@ -2,6 +2,8 @@
 
 #include "graphics/shading/noise.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Texture, typename Point>
@@ -17,7 +19,7 @@ static inline auto particle_flow_step(const Point position, const float travel, 
 }
 
 static inline auto particle_curl(const float2 position, const float scale, const uint seed) -> float2 {
-    constexpr float epsilon = 0.015625F;
-    const float2 slope = central_difference([&](const float2 at) { return gradient_noise(at, seed); }, position / scale, epsilon);
-    return float2(slope.y, -slope.x) / (2.0F * epsilon);
+    const auto slope = [](const float share, const float along, const float3 heading, const float3 slopes) { return slopes.xy * along + share * heading.xy; };
+    const float2 gradient = gradient_sum(Noise_point(position / scale), seed, float2(0.0F), slope);
+    return float2(gradient.y, -gradient.x);
 }

@@ -18,14 +18,18 @@ extension MTLDevice {
         width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storageMode: MTLStorageMode = .shared
     ) throws(TextureFixtureError) -> any MTLTexture {
         let limit = pixelTransferMaximumRowBlocks(self, type: .type2D, block: PixelBlock(bytes: 1, width: 1, height: 1))
-        guard width > 0, width <= limit, height > 0, height <= limit else { throw .extent(width: width, height: height, limit: limit) }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.storageMode = storageMode
-        descriptor.usage = usage
-        guard pixelFormat != .invalid, let texture = makeTexture(descriptor: descriptor) else {
-            throw .allocation(width: width, height: height, format: pixelFormat, usage: usage, storageMode: storageMode)
+        switch (width, height) {
+        case (1..., 1...) where width <= limit && height <= limit:
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+            descriptor.storageMode = storageMode
+            descriptor.usage = usage
+            let texture = pixelFormat == .invalid ? nil : makeTexture(descriptor: descriptor)
+            return switch texture {
+            case let allocated?: allocated
+            case nil: throw .allocation(width: width, height: height, format: pixelFormat, usage: usage, storageMode: storageMode)
+            }
+        default: throw .extent(width: width, height: height, limit: limit)
         }
-        return texture
     }
 
     package func makeTexture<Pixel: FullyInhabited>(
@@ -62,30 +66,30 @@ extension MTLTexture {
     }
 
     private func readback<Pixel: ConvertibleFromBytes>(in region: MTLRegion?, mipmapLevel: Int, as type: Pixel.Type) throws(TextureFixtureError) -> (MTLRegion, Int) {
-        guard storageMode == .shared, textureType == .type2D, !isFramebufferOnly else {
-            throw .readback(storageMode: storageMode, textureType: textureType, framebufferOnly: isFramebufferOnly)
-        }
         let levels = mipmapLevelCount
-        guard (0..<levels).contains(mipmapLevel) else { throw .mipmapLevel(mipmapLevel, count: levels) }
-        let mipWidth = max(1, width >> mipmapLevel)
-        let mipHeight = max(1, height >> mipmapLevel)
-        let bounds = region ?? MTLRegionMake2D(0, 0, mipWidth, mipHeight)
+        let extent =
+            switch (storageMode, textureType, isFramebufferOnly, mipmapLevel) {
+            case (.shared, .type2D, false, 0..<levels): (width: max(1, width >> mipmapLevel), height: max(1, height >> mipmapLevel))
+            case (.shared, .type2D, false, _): throw .mipmapLevel(mipmapLevel, count: levels)
+            default: throw .readback(storageMode: storageMode, textureType: textureType, framebufferOnly: isFramebufferOnly)
+            }
+        let bounds = region ?? MTLRegionMake2D(0, 0, extent.width, extent.height)
         let origin = bounds.origin
         let size = bounds.size
-        guard origin.z == 0, size.depth == 1, origin.x >= 0, origin.y >= 0, size.width > 0, size.height > 0,
-            origin.x <= mipWidth - size.width, origin.y <= mipHeight - size.height
-        else {
+        switch (origin.z, size.depth, size.width, size.height) {
+        case (0, 1, 1...extent.width, 1...extent.height)
+            where (0...(extent.width - size.width)).contains(origin.x) && (0...(extent.height - size.height)).contains(origin.y):
+            return (bounds, size.width * (try texelByteCount(type, format: pixelFormat)))
+        default:
             throw .region(origin: SIMD3(origin.x, origin.y, origin.z), size: SIMD3(size.width, size.height, size.depth), mipmapLevel: mipmapLevel)
         }
-        let bytesPerTexel = try texelByteCount(type, format: pixelFormat)
-        return (bounds, size.width * bytesPerTexel)
     }
 }
 
 extension SIMD4 where Scalar == UInt8 { package func maximumDifference(from other: Self) -> UInt8 { (pointwiseMax(self, other) &- pointwiseMin(self, other)).max() } }
 
 extension Collection where Element == any MTLBinding {
-    package func expectBuffer<Layout>(_: Layout.Type, at index: Int, fields: [PartialKeyPath<Layout>] = [], sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
+    package func expectBuffer<Layout>(_: Layout.Type, at index: Int, fields: [PartialKeyPath<Layout>]? = nil, sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
         let slot: Comment = "Metal buffer \(index) for \(Layout.self)"
         let reflected = first { $0.type == .buffer && $0.index == index } as? any MTLBufferBinding
         let buffer = try #require(reflected, slot, sourceLocation: sourceLocation)
@@ -95,7 +99,8 @@ extension Collection where Element == any MTLBinding {
         let alignment = pointer?.alignment ?? buffer.bufferAlignment
         #expect(stride == MemoryLayout<Layout>.stride, "Element stride for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
         #expect(alignment == MemoryLayout<Layout>.alignment, "Element alignment for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
-        if !fields.isEmpty {
+        switch fields {
+        case let fields?:
             let structure = try #require(buffer.bufferStructType ?? pointer?.elementStructType(), "Missing struct layout for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
             let members = structure.members
             #expect(members.count == fields.count, "Member count for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
@@ -103,6 +108,7 @@ extension Collection where Element == any MTLBinding {
                 let offset = try #require(MemoryLayout<Layout>.offset(of: field), "Missing stored offset for \(field)", sourceLocation: sourceLocation)
                 #expect(member.offset == offset, "Offset of \(member.name) against \(field) for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
             }
+        case nil: ()
         }
     }
 }
@@ -110,9 +116,6 @@ extension Collection where Element == any MTLBinding {
 private func texelByteCount<Pixel: ConvertibleFromBytes>(_ type: Pixel.Type, format: MTLPixelFormat) throws(TextureFixtureError) -> Int {
     let layout = PixelLayout(format: format, options: [])
     let block = layout.block
-    guard block.width == 1, block.height == 1, block.bytes == MemoryLayout<Pixel>.size, block.bytes == MemoryLayout<Pixel>.stride else {
-        throw .pixelType(format: format, requested: type)
-    }
 
     func matches<Scalar: SIMDScalar>(_ scalar: Scalar.Type) -> Bool {
         switch layout.channels {
@@ -137,6 +140,8 @@ private func texelByteCount<Pixel: ConvertibleFromBytes>(_ type: Pixel.Type, for
         case .none: type == UInt16.self || type == UInt32.self || type == UInt64.self
         default: false
         }
-    guard matchesLayout else { throw .pixelType(format: format, requested: type) }
-    return block.bytes
+    return switch (block.width, block.height, matchesLayout) {
+    case (1, 1, true) where block.bytes == MemoryLayout<Pixel>.size && block.bytes == MemoryLayout<Pixel>.stride: block.bytes
+    default: throw .pixelType(format: format, requested: type)
+    }
 }

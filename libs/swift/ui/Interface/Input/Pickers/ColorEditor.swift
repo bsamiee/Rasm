@@ -105,6 +105,59 @@ extension EnvironmentValues { @Entry public var colorEditorMetrics = ColorEditor
 
 extension View { public func colorEditorMetrics(_ metrics: ColorEditorMetrics) -> some View { environment(\.colorEditorMetrics, metrics) } }
 
+@MainActor private final class ColorEditorMeshCache {
+    struct PlaneKey: Equatable {
+        let quantizedHue: Int
+        let gamut: ColorGamut
+        let columns: Int
+        let rows: Int
+        let isRTL: Bool
+    }
+
+    private var plane: (key: PlaneKey, points: [SIMD2<Float>], colors: [SwiftUI.Color])?
+    private var hueStops: (gamut: ColorGamut, stops: [SwiftUI.Gradient.Stop])?
+
+    func planeMesh(hue: Double, gamut: ColorGamut, columns: Int, rows: Int, isRTL: Bool) -> (points: [SIMD2<Float>], colors: [SwiftUI.Color]) {
+        let key = PlaneKey(quantizedHue: Int((hue * 2).rounded()), gamut: gamut, columns: columns, rows: rows, isRTL: isRTL)
+        switch plane {
+        case let cached? where cached.key == key: return (cached.points, cached.colors)
+        default:
+            let points = product(0..<rows, 0..<columns).map { row, column in SIMD2(Float(column) / Float(columns - 1), Float(row) / Float(rows - 1)) }
+            let colors = points.map { point in
+                let fraction = isRTL ? Double(1 - point.x) : Double(point.x)
+                return PerceptualColor(oklchLightness: Double(1 - point.y), chroma: fraction * gamut.oogChroma, hue: hue).gamutMapped(to: gamut).swiftUIColor
+            }
+            plane = (key, points, colors)
+            return (points, colors)
+        }
+    }
+
+    func hueGradientStops(for gamut: ColorGamut) -> [SwiftUI.Gradient.Stop] {
+        switch hueStops {
+        case let cached? where cached.gamut == gamut: return cached.stops
+        default:
+            let stops = (0...12).map { step -> SwiftUI.Gradient.Stop in
+                let sample = PerceptualColor(oklchLightness: 0.72, chroma: 0.22, hue: Double(step) * 30).gamutMapped(to: gamut)
+                return SwiftUI.Gradient.Stop(color: sample.swiftUIColor, location: CGFloat(step) / 12)
+            }
+            hueStops = (gamut, stops)
+            return stops
+        }
+    }
+}
+
+private enum HexColorFormat: Sendable {
+    static func parse(_ raw: String, supportsOpacity: Bool, gamut: ColorGamut) -> Result<PerceptualColor, FieldValidation> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch PerceptualColor(hex: trimmed) {
+        case let parsed?:
+            let adjusted = supportsOpacity ? parsed : parsed.withAlpha(1)
+            return .success(adjusted.gamutMapped(to: gamut))
+        case nil: return .failure(.invalid(Text("Enter a hexadecimal color.", bundle: .module)))
+        }
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct ColorEditor: View {
@@ -120,16 +173,21 @@ public struct ColorEditor: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorEditorMetrics) private var metrics
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.locale) private var locale
     @State private var selectedGamut: ColorGamut = .displayP3
     @State private var retainedHue: Double = 240.0
     @State private var hexDraft: (entered: String, expected: PerceptualColor)?
     @State private var hexValidation: FieldValidation = .valid
+    @State private var isHexFocused = false
+    @State private var isHexComposing = false
     @State private var sampling: (id: UUID, expected: PerceptualColor)?
     @State private var planeOrigin: PerceptualColor?
     @State private var hueSession: (color: PerceptualColor, hue: Double)?
     @State private var readoutSession: (color: PerceptualColor, point: ScrubSession<SIMD2<Double>>)?
+    @State private var meshCache = ColorEditorMeshCache()
     @FocusState private var planeFocused: Bool
     @FocusState private var readoutFocused: Bool
+    @FocusState private var isEyedropperFocused: Bool
     @Environment(\.layoutDirection) private var layoutDirection
 
     public init(
@@ -181,7 +239,8 @@ public struct ColorEditor: View {
                 let sample = await NSColorSampler().sample()
                 switch (!Task.isCancelled && sampling?.id == request.id, sample.flatMap { PerceptualColor(cgColor: $0.cgColor) }) {
                 case (true, let resolved?) where color == request.expected:
-                    color = supportsOpacity ? resolved : resolved.withAlpha(1)
+                    let normalized = supportsOpacity ? resolved : resolved.withAlpha(1)
+                    color = normalized.gamutMapped(to: selectedGamut)
                     sampling = nil
                 case (true, _): sampling = nil
                 case (false, _): ()
@@ -226,7 +285,8 @@ public struct ColorEditor: View {
                 sampling = (UUID(), color)
             } label: {
                 Image(systemName: "eyedropper").font(theme.typography.callout).frame(width: metrics.eyedropperButtonSize, height: metrics.eyedropperButtonSize)
-            }.buttonStyle(.plain).surface(.control(), in: theme.surfaceShape(.control)).disabled(!isEnabled || sampling != nil).accessibilityLabel(Text("Sample Screen Color", bundle: .module))
+            }.buttonStyle(.plain).focused($isEyedropperFocused).focusEffectDisabled().focusVisibleRing(isFocused: isEyedropperFocused).surface(.control(), in: theme.surfaceShape(.control))
+                .disabled(!isEnabled || sampling != nil).accessibilityLabel(Text("Sample Screen Color", bundle: .module))
         }
     }
 
@@ -282,20 +342,17 @@ public struct ColorEditor: View {
         let gamut = selectedGamut
         let columns = metrics.planeGridColumns
         let rows = metrics.planeGridRows
-        let points = product(0..<rows, 0..<columns).map { row, column in SIMD2(Float(column) / Float(columns - 1), Float(row) / Float(rows - 1)) }
-        let colors = points.map { point in
-            let fraction = layoutDirection == .rightToLeft ? Double(1 - point.x) : Double(point.x)
-            return PerceptualColor(oklchLightness: Double(1 - point.y), chroma: fraction * gamut.oogChroma, hue: hue).gamutMapped(to: gamut).swiftUIColor
-        }
+        let mesh = meshCache.planeMesh(hue: hue, gamut: gamut, columns: columns, rows: rows, isRTL: layoutDirection == .rightToLeft)
+        let thumbInk: PerceptualColor = color.luminance > 0.179 ? .black : .white
 
         return GeometryReader { proxy in
             let size = proxy.size
             let geometry = SliderTrackGeometry(width: size.width, thumbDiameter: 0, layoutDirection: layoutDirection)
             ZStack {
-                shape.fill(MeshGradient(width: columns, height: rows, points: points, colors: colors)).hairlineBorder(theme.colors.border, in: shape)
+                shape.fill(MeshGradient(width: columns, height: rows, points: mesh.points, colors: mesh.colors)).hairlineBorder(theme.colors.border, in: shape)
 
                 Circle().fill(color.withAlpha(1).swiftUIColor).frame(width: metrics.planeThumbDiameter, height: metrics.planeThumbDiameter).hairlineBorder(
-                    theme.colors.foreground(theme.colors.primary, on: AdaptiveColor(uniform: color.withAlpha(1))), in: Circle(), widthMultiplier: metrics.planeThumbBorderMultiplier
+                    AdaptiveColor(uniform: thumbInk), in: Circle(), widthMultiplier: metrics.planeThumbBorderMultiplier
                 ).shadow(radius: metrics.planeThumbShadowRadius).position(x: geometry.position(at: chromaScale.fraction(oklch.chroma) ?? 0), y: CGFloat(1 - oklch.lightness) * size.height)
                     .allowsHitTesting(false)
             }.contentShape(.rect).pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: isEnabled) { transition in
@@ -318,20 +375,42 @@ public struct ColorEditor: View {
                 case (.idle, _), (.pending, _), (.active, _): ()
                 }
             }.pointerStyle(isEnabled ? .rectSelection : nil).focusVisibleRing(isFocused: planeFocused, in: shape).focusable(isEnabled).focused($planeFocused).focusEffectDisabled().onKeyPress(
-                keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]
+                keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end], phases: [.down, .repeat]
             ) { press in
-                let move = isEnabled ? ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
-                switch move {
-                case let delta?:
-                    updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: delta.y), chroma: chromaScale.advance(oklch.chroma, steps: delta.x))
+                switch (isEnabled, press.key, press.modifiers.isDisjoint(with: [.command, .control, .option])) {
+                case (true, .home, true):
+                    updatePlane(lightness: 0, chroma: 0)
                     return .handled
-                case nil: return .ignored
+                case (true, .end, true):
+                    updatePlane(lightness: 1, chroma: gamut.oogChroma)
+                    return .handled
+                default:
+                    let move = isEnabled ? ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
+                    switch move {
+                    case let delta?:
+                        updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: delta.y), chroma: chromaScale.advance(oklch.chroma, steps: delta.x))
+                        return .handled
+                    case nil: return .ignored
+                    }
                 }
-            }.accessibilityLabel(Text("Lightness and chroma", bundle: .module)).accessibilityValue(Text(verbatim: formattedOKLCH)).accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment where isEnabled: updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: 1), chroma: oklch.chroma)
-                case .decrement where isEnabled: updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: -1), chroma: oklch.chroma)
-                default: ()
+            }.accessibilityElement(children: .contain).accessibilityLabel(Text("Lightness and chroma", bundle: .module)).accessibilityChildren {
+                Text("Lightness", bundle: .module).accessibilityValue(
+                    Text(oklch.lightness, format: .percent.precision(.fractionLength(0)).locale(locale))
+                ).accessibilityRespondsToUserInteraction(isEnabled).accessibilityAdjustableAction { direction in
+                    switch (isEnabled, direction) {
+                    case (true, .increment): updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: 1), chroma: oklch.chroma)
+                    case (true, .decrement): updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: -1), chroma: oklch.chroma)
+                    default: ()
+                    }
+                }
+                Text("Chroma", bundle: .module).accessibilityValue(
+                    Text(oklch.chroma, format: .number.precision(.fractionLength(3)).locale(locale))
+                ).accessibilityRespondsToUserInteraction(isEnabled).accessibilityAdjustableAction { direction in
+                    switch (isEnabled, direction) {
+                    case (true, .increment): updatePlane(lightness: oklch.lightness, chroma: chromaScale.advance(oklch.chroma, steps: 1))
+                    case (true, .decrement): updatePlane(lightness: oklch.lightness, chroma: chromaScale.advance(oklch.chroma, steps: -1))
+                    default: ()
+                    }
                 }
             }.environment(\.layoutDirection, .leftToRight)
         }.frame(height: metrics.planeHeight)
@@ -349,10 +428,7 @@ public struct ColorEditor: View {
                     color = PerceptualColor(oklchLightness: origin.lightness, chroma: max(origin.chroma, 0.04), hue: updated, alpha: supportsOpacity ? color.alpha : 1).gamutMapped(to: selectedGamut)
                 }
             })
-        let hueStops = (0...12).map { step -> SwiftUI.Gradient.Stop in
-            let sample = PerceptualColor(oklchLightness: 0.72, chroma: 0.22, hue: Double(step) * 30).gamutMapped(to: selectedGamut)
-            return SwiftUI.Gradient.Stop(color: sample.swiftUIColor, location: CGFloat(step) / 12)
-        }
+        let hueStops = meshCache.hueGradientStops(for: selectedGamut)
         return channelSlider(
             Text("Hue", bundle: .module), value: hueBinding, scale: Self.hueScale, onEditingChanged: { editing in hueSession = editing ? (color, effectiveHue) : nil },
             track: {
@@ -387,15 +463,34 @@ public struct ColorEditor: View {
                     hexDraft = (entered, hexDraft?.expected ?? color)
                     hexValidation = .valid
                 })
-            FieldControl(LocalizedStringResource("Hex Color", bundle: .module), mode: .plain(entry, prompt: Text(verbatim: "#RRGGBB")), validation: hexValidation, chrome: .inset).onSubmit(
-                commitHexDraft
-            ).onKeyPress(.escape) {
+            FieldControl(
+                LocalizedStringResource("Hex Color", bundle: .module), mode: .plain(entry, prompt: Text(verbatim: "#RRGGBB")), validation: hexValidation, chrome: .inset, focus: $isHexFocused
+            ).fieldComposing($isHexComposing).fieldCommands(
+                NativeFieldCommands(
+                    onSubmit: { _ in
+                        commitHexDraft()
+                        return true
+                    },
+                    onCancel: {
+                        switch hexDraft {
+                        case .some:
+                            hexDraft = nil
+                            hexValidation = .valid
+                            return true
+                        case nil: return false
+                        }
+                    })
+            ).onChange(of: isHexFocused) { previous, current in
+                switch (previous, current, hexDraft) {
+                case (true, false, .some): commitHexDraft()
+                default: ()
+                }
+            }.onChange(of: color) { _, current in
                 switch hexDraft {
-                case .some where !fieldHasMarkedText:
+                case let draft? where draft.expected != current:
                     hexDraft = nil
                     hexValidation = .valid
-                    return .handled
-                case .some, nil: return .ignored
+                default: ()
                 }
             }
 
@@ -408,7 +503,9 @@ public struct ColorEditor: View {
     }
 
     private var swatchStrip: some View {
-        ColorSwatchBar(colors: supportsOpacity ? swatches : swatches.map { swatch in swatch.withAlpha(1) }, selectedColor: color, swatchSize: metrics.editorSwatchSize) { color = $0 }
+        ColorSwatchBar(colors: supportsOpacity ? swatches : swatches.map { swatch in swatch.withAlpha(1) }, selectedColor: color, swatchSize: metrics.editorSwatchSize) {
+            color = (supportsOpacity ? $0 : $0.withAlpha(1)).gamutMapped(to: selectedGamut)
+        }
     }
 
     // --- [ACTIONS]
@@ -418,17 +515,17 @@ public struct ColorEditor: View {
     }
 
     private func commitHexDraft() {
-        switch (isEnabled && !fieldHasMarkedText, hexDraft) {
+        switch (isEnabled && !isHexComposing, hexDraft) {
         case (true, let draft?) where draft.expected != color:
             hexDraft = nil
             hexValidation = .valid
         case (true, let draft?):
-            switch PerceptualColor(hex: draft.entered) {
-            case let parsed?:
-                color = supportsOpacity ? parsed : parsed.withAlpha(1)
+            switch HexColorFormat.parse(draft.entered, supportsOpacity: supportsOpacity, gamut: selectedGamut) {
+            case .success(let resolved):
+                color = resolved
                 hexDraft = nil
                 hexValidation = .valid
-            case nil: hexValidation = .invalid(Text("Enter a hexadecimal color.", bundle: .module))
+            case .failure(let invalid): hexValidation = invalid
             }
         case (false, _), (true, nil): ()
         }
@@ -440,7 +537,7 @@ struct ColorCheckerboard: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorEditorMetrics) private var metrics
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
 
     init(tileSize: CGFloat? = nil) { requestedTileSize = tileSize.flatMap { value in value.isFinite ? max(2, value) : nil } }
 

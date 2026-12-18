@@ -54,6 +54,7 @@ public sealed record EffectFrame<TPixels>(Rectangle Region, Size Extent, TPixels
     public Guid Session { get; init; }
     public Option<RhinoDoc> Document { get; init; }
     public Option<CameraView> Camera { get; init; }
+    public Option<CameraView> PreviousCamera { get; init; }
     public Option<NodaTime.Duration> Time { get; init; }
     public Func<double, IO<Unit>> Report { get; init; } = static _ => IO.pure(unit);
 }

@@ -156,13 +156,6 @@ internal sealed record ColorBoundary {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SkiaColors {
-    internal static SKShader SolidShader(SKColorF extendedSrgb) => SKShader.CreateColor(extendedSrgb, Srgb);
-
-    internal static SKImageFilter TintFilter(SKColorF extendedSrgb) {
-        using SKShader tint = SolidShader(extendedSrgb);
-        return SKImageFilter.CreateShader(tint);
-    }
-
     private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_encoded = [];
     private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_linear = [];
 
@@ -196,6 +189,13 @@ internal static class SkiaColors {
                 return SKColorSpace.CreateRgb(fn, new SKColorSpaceXyz((float)r.X, (float)g.X, (float)b.X, (float)r.Y, (float)g.Y, (float)b.Y, (float)r.Z, (float)g.Z, (float)b.Z));
             }
         });
+
+    internal static SKShader SolidShader(SKColorF extendedSrgb) => SKShader.CreateColor(extendedSrgb, Srgb);
+
+    internal static SKImageFilter TintFilter(SKColorF extendedSrgb) {
+        using SKShader tint = SolidShader(extendedSrgb);
+        return SKImageFilter.CreateShader(tint);
+    }
 
     internal static SKPaint Tagged(SKPaint paint, SKColorF color, SKColorSpace? space = null) {
         paint.SetColor(color, space ?? Srgb);

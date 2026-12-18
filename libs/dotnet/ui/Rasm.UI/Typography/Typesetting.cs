@@ -6,6 +6,7 @@ using System.Text;
 using HarfBuzzSharp;
 using ICU4N;
 using ICU4N.Globalization;
+using Meziantou.Framework;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -61,466 +62,102 @@ internal sealed record Inking(GlyphInk Plain, Seq<GlyphInk> Spans, Option<float>
 // --- [BIDI] ----------------------------------------------------------------------------
 
 internal static class Bidi {
-    private const int MaxDepth = 125;
-    private const int MaxBracketDepth = 63;
-    private const int FirstRightToLeft = 0x0590;
+    internal sealed record Result(string Text, byte[] Levels, Seq<(int End, byte Level)> Paragraphs) {
+        internal byte BaseLevel => Paragraphs.Head.Map(static paragraph => paragraph.Level).IfNone(0);
+        internal TextDirection BaseDirection => Direction(BaseLevel);
 
-    internal sealed record Result(TextDirection BaseDirection, byte BaseLevel, byte[] Levels, UCharacterDirection[] OriginalTypes) {
+        internal byte LevelAt(int offset)
+            => Paragraphs.Find(paragraph => offset < paragraph.End).Map(static paragraph => paragraph.Level)
+                .IfNone(() => Paragraphs.Last.Map(static paragraph => paragraph.Level).IfNone(BaseLevel));
+
         internal byte[] LineLevels(int start, int end) {
-            int length = end - start;
-            if (length <= 0) return [];
-            byte[] line = new byte[length];
-            System.Array.Copy(Levels, start, line, 0, length);
-            bool reset = true;
-            for (int index = length - 1; index >= 0; index--) {
-                UCharacterDirection original = OriginalTypes[start + index];
-                if (original is UCharacterDirection.BlockSeparator or UCharacterDirection.SegmentSeparator) {
-                    line[index] = BaseLevel;
-                    reset = true;
-                } else if (original is UCharacterDirection.WhiteSpaceNeutral or UCharacterDirection.FirstStrongIsolate
-                    or UCharacterDirection.LeftToRightIsolate or UCharacterDirection.RightToLeftIsolate
-                    or UCharacterDirection.PopDirectionalIsolate || IsRemoved(original)) {
-                    if (reset) line[index] = BaseLevel;
-                } else {
-                    reset = false;
-                }
-            }
+            byte[] line = Levels[start..end];
+            UnicodeBidi.ResetLineLevels(Text.AsSpan(start, end - start), LevelAt(start), line);
             return line;
         }
     }
 
-    internal static Result Resolve(string text, TextDirection requested, CultureInfo culture) {
-        int length = text.Length;
-        if (length is 0) {
-            byte emptyLevel = requested switch {
-                TextDirection.RTL => 1,
-                TextDirection.LTR => 0,
-                _ => culture.TextInfo.IsRightToLeft ? (byte)1 : (byte)0,
-            };
-            return new(emptyLevel is 1 ? TextDirection.RTL : TextDirection.LTR, emptyLevel, [], []);
+    internal static Result Resolve(string text, TextDirection requested, CultureInfo culture, Seq<(int Start, int Length, TextStyle Style)> styles = default) {
+        byte[] levels = new byte[text.Length];
+        Seq<int> ends = toSeq(text
+            .Select((character, index) => (character, index))
+            .Where(at => IsParagraphSeparator(at.character)
+                && (at.character is not '\r' || at.index + 1 >= text.Length || text[at.index + 1] is not '\n'))
+            .Select(static at => at.index + 1)
+            .Append(text.Length).Distinct());
+        Seq<(int End, byte Level)> paragraphs = toSeq(ends.Prepend(0).Zip(ends, (start, end) => (
+            End: end,
+            Level: ResolveParagraph(start, end)))).Strict();
+        return new Result(text, levels, paragraphs);
+
+        byte ResolveParagraph(int start, int end) {
+            int contentEnd = end - Enumerable.Range(start, end - start).Reverse().TakeWhile(index => IsParagraphSeparator(text[index])).Count();
+            Seq<(int First, int Last, TextDirection Direction)> isolated = (
+                from row in styles
+                where row.Style.TextDirection is not TextDirection.Auto && row.Style.TextDirection != requested
+                    && row.Start < contentEnd && row.Start + row.Length > start
+                select (int.Max(row.Start, start), int.Min(row.Start + row.Length, contentEnd), row.Style.TextDirection)).Strict();
+            return isolated.IsEmpty
+                ? (byte)UnicodeBidi.ResolveLevels(text.AsSpan(start, end - start), Requested(text, start, end, requested, culture), levels.AsSpan(start, end - start))
+                : Isolated(text, start, end, isolated, requested, culture, levels);
         }
-        if (requested is not TextDirection.RTL && (requested is TextDirection.LTR || !culture.TextInfo.IsRightToLeft) && IsPureLeftToRight(text)) {
-            byte[] zeroLevels = new byte[length];
-            UCharacterDirection[] types = new UCharacterDirection[length];
-            for (int index = 0; index < length; index++) types[index] = UChar.GetDirection(text[index]);
-            return new(TextDirection.LTR, 0, zeroLevels, types);
-        }
-        return ResolveFull(text, requested, culture);
     }
+
+    private static bool IsParagraphSeparator(char value) => UnicodeProperties.GetBidiClass(value) is UnicodeBidirectionalCategory.ParagraphSeparator;
+
+    private static byte Isolated(string text, int start, int end, Seq<(int First, int Last, TextDirection Direction)> isolated, TextDirection requested,
+        CultureInfo culture, byte[] levels) {
+        const char PopDirectionalIsolate = '\u2069';
+        Seq<(char Value, int Source)> encoded = toSeq(isolated.Prepend((First: start, Last: start, Direction: TextDirection.Auto)).Append((First: end, Last: end, Direction: TextDirection.Auto))
+            .Window(2, pair => {
+                (int first, int last, TextDirection direction) = pair[0];
+                IEnumerable<(char Value, int Source)> rest = Enumerable.Range(last, pair[1].First - last).Select(index => (text[index], index));
+                IEnumerable<(char Value, int Source)> isolatedText = direction switch {
+                    TextDirection.Auto => [],
+                    TextDirection.LTR => Enumerable.Range(first, last - first).Select(index => (text[index], index)).Prepend(('\u2066', -1)).Append((PopDirectionalIsolate, -1)),
+                    TextDirection.RTL => Enumerable.Range(first, last - first).Select(index => (text[index], index)).Prepend(('\u2067', -1)).Append((PopDirectionalIsolate, -1)),
+                };
+                return isolatedText.Concat(rest);
+            }).SelectMany(identity)).Strict();
+        char[] characters = [.. encoded.Map(static character => character.Value)];
+        string expanded = new(characters);
+        byte[] expandedLevels = new byte[expanded.Length];
+        int level = UnicodeBidi.ResolveLevels(expanded, Requested(expanded, 0, expanded.Length, requested, culture), expandedLevels);
+        toSeq(encoded.AsEnumerable().Index().Where(static row => row.Item.Source >= 0))
+            .Iter(row => levels[row.Item.Source] = expandedLevels[row.Index]);
+        return (byte)level;
+    }
+
+    internal static TextDirection Direction(byte level) => (level & 1) is 1 ? TextDirection.RTL : TextDirection.LTR;
 
     internal static Seq<T> VisualOrder<T>(Seq<T> logical, Func<T, byte> levelOf) {
-        if (logical.Count <= 1) return logical;
-        T[] items = [.. logical];
-        byte[] levels = System.Array.ConvertAll(items, item => levelOf(item));
-        byte maxLevel = 0;
-        byte minOdd = byte.MaxValue;
-        foreach (byte level in levels) {
-            if (level > maxLevel) maxLevel = level;
-            if ((level & 1) is 1 && level < minOdd) minOdd = level;
+        return logical.Count <= 1 ? logical : Reordered();
+
+        Seq<T> Reordered() {
+            T[] items = [.. logical];
+            int[] visual = new int[items.Length];
+            UnicodeBidi.GetVisualOrder(System.Array.ConvertAll(items, item => levelOf(item)), visual);
+            return toSeq(visual.Select(index => items[index]));
         }
-        if (minOdd == byte.MaxValue) return logical;
-        for (int current = maxLevel; current >= minOdd; current--) {
-            int index = 0;
-            while (index < items.Length) {
-                while (index < items.Length && levels[index] < current) index++;
-                int start = index;
-                while (index < items.Length && levels[index] >= current) index++;
-                if (index - start > 1) {
-                    System.Array.Reverse(items, start, index - start);
-                    System.Array.Reverse(levels, start, index - start);
-                }
-            }
-        }
-        return toSeq(items).Strict();
     }
 
-    private static bool IsPureLeftToRight(string text) {
-        ReadOnlySpan<char> span = text.AsSpan();
-        if (!span.ContainsAnyExceptInRange('\0', (char)(FirstRightToLeft - 1))) return true;
-        foreach (Rune rune in text.EnumerateRunes()) {
-            if (rune.Value >= FirstRightToLeft && UChar.GetDirection(rune.Value) is UCharacterDirection.RightToLeft or UCharacterDirection.RightToLeftArabic
-                or UCharacterDirection.ArabicNumber or UCharacterDirection.LeftToRightEmbedding or UCharacterDirection.LeftToRightOverride
-                or UCharacterDirection.RightToLeftEmbedding or UCharacterDirection.RightToLeftOverride or UCharacterDirection.PopDirectionalFormat
-                or UCharacterDirection.FirstStrongIsolate or UCharacterDirection.LeftToRightIsolate
-                or UCharacterDirection.RightToLeftIsolate or UCharacterDirection.PopDirectionalIsolate)
-                return false;
-        }
-        return true;
-    }
-
-    private static Result ResolveFull(string text, TextDirection requested, CultureInfo culture) {
-        List<(int Start, int Length, int CodePoint, UCharacterDirection Original)> points = new(text.Length);
-        for (int offset = 0; offset < text.Length;) {
-            int cp = char.IsHighSurrogate(text[offset]) && offset + 1 < text.Length && char.IsLowSurrogate(text[offset + 1])
-                ? char.ConvertToUtf32(text[offset], text[offset + 1])
-                : text[offset];
-            int step = cp > 0xFFFF ? 2 : 1;
-            points.Add((offset, step, cp, UChar.GetDirection(cp)));
-            offset += step;
-        }
-        int count = points.Count;
-        UCharacterDirection[] original = new UCharacterDirection[count];
-        UCharacterDirection[] types = new UCharacterDirection[count];
-        int[] codePoints = new int[count];
-        for (int i = 0; i < count; i++) {
-            codePoints[i] = points[i].CodePoint;
-            original[i] = points[i].Original;
-            types[i] = points[i].Original;
-        }
-        byte baseLevel = requested switch {
-            TextDirection.LTR => 0,
-            TextDirection.RTL => 1,
-            _ => FirstStrongLevel(original, 0, count, culture.TextInfo.IsRightToLeft ? (byte)1 : (byte)0),
+    private static UnicodeBidiDirection Requested(string text, int start, int end, TextDirection requested, CultureInfo culture)
+        => requested switch {
+            TextDirection.LTR => UnicodeBidiDirection.LeftToRight,
+            TextDirection.RTL => UnicodeBidiDirection.RightToLeft,
+            TextDirection.Auto => culture.TextInfo.IsRightToLeft && !HasStrong(text[start..end])
+                ? UnicodeBidiDirection.RightToLeft
+                : UnicodeBidiDirection.Auto,
         };
-        byte[] levels = ExplicitLevels(original, types, baseLevel);
-        ResolveSequences(codePoints, original, types, levels, baseLevel);
-        byte[] utf16Levels = new byte[text.Length];
-        UCharacterDirection[] utf16Orig = new UCharacterDirection[text.Length];
-        for (int i = 0; i < count; i++) {
-            (int start, int step, _, UCharacterDirection dir) = points[i];
-            utf16Levels[start] = levels[i];
-            utf16Orig[start] = dir;
-            if (step is 2) {
-                utf16Levels[start + 1] = levels[i];
-                utf16Orig[start + 1] = dir;
-            }
-        }
-        return new(baseLevel is 1 ? TextDirection.RTL : TextDirection.LTR, baseLevel, utf16Levels, utf16Orig);
-    }
 
-    private static byte FirstStrongLevel(UCharacterDirection[] dirs, int start, int end, byte fallback) {
-        int isolateDepth = 0;
-        for (int i = start; i < end; i++) {
-            switch (dirs[i]) {
-                case UCharacterDirection.LeftToRightIsolate:
-                case UCharacterDirection.RightToLeftIsolate:
-                case UCharacterDirection.FirstStrongIsolate:
-                    isolateDepth++;
-                    break;
-                case UCharacterDirection.PopDirectionalIsolate:
-                    if (isolateDepth > 0) isolateDepth--;
-                    break;
-                case UCharacterDirection.LeftToRight when isolateDepth is 0:
-                    return 0;
-                case UCharacterDirection.RightToLeft when isolateDepth is 0:
-                case UCharacterDirection.RightToLeftArabic when isolateDepth is 0:
-                    return 1;
-            }
-        }
-        return fallback;
-    }
-
-    private static byte[] ExplicitLevels(UCharacterDirection[] original, UCharacterDirection[] types, byte baseLevel) {
-        int count = original.Length;
-        byte[] levels = new byte[count];
-        (byte Level, byte Override, bool Isolate)[] stack = new (byte, byte, bool)[MaxDepth + 2];
-        int top = 0;
-        stack[0] = (baseLevel, 0, false);
-        int overflowIsolates = 0;
-        int overflowEmbeddings = 0;
-        int validIsolates = 0;
-
-        for (int i = 0; i < count; i++) {
-            UCharacterDirection dir = original[i];
-            if (dir is UCharacterDirection.BlockSeparator) {
-                levels[i] = baseLevel;
-                types[i] = UCharacterDirection.BlockSeparator;
-                top = 0;
-                overflowIsolates = 0;
-                overflowEmbeddings = 0;
-                validIsolates = 0;
-                continue;
-            }
-            if (dir is UCharacterDirection.RightToLeftEmbedding or UCharacterDirection.LeftToRightEmbedding
-                or UCharacterDirection.RightToLeftOverride or UCharacterDirection.LeftToRightOverride) {
-                bool isRtl = dir is UCharacterDirection.RightToLeftEmbedding or UCharacterDirection.RightToLeftOverride;
-                byte next = isRtl ? NextOdd(stack[top].Level) : NextEven(stack[top].Level);
-                byte ovr = dir is UCharacterDirection.LeftToRightOverride ? (byte)1 : dir is UCharacterDirection.RightToLeftOverride ? (byte)2 : (byte)0;
-                if (next <= MaxDepth && overflowIsolates is 0 && overflowEmbeddings is 0) {
-                    stack[++top] = (next, ovr, false);
-                } else if (overflowIsolates is 0) {
-                    overflowEmbeddings++;
-                }
-                levels[i] = stack[top].Level;
-                continue;
-            }
-            if (dir is UCharacterDirection.RightToLeftIsolate or UCharacterDirection.LeftToRightIsolate or UCharacterDirection.FirstStrongIsolate) {
-                levels[i] = stack[top].Level;
-                ApplyOverride(types, i, stack[top].Override);
-                bool isRtl = dir is UCharacterDirection.RightToLeftIsolate
-                    || (dir is UCharacterDirection.FirstStrongIsolate && ResolveFsi(original, i) is 1);
-                byte next = isRtl ? NextOdd(stack[top].Level) : NextEven(stack[top].Level);
-                if (next <= MaxDepth && overflowIsolates is 0 && overflowEmbeddings is 0) {
-                    validIsolates++;
-                    stack[++top] = (next, 0, true);
-                } else {
-                    overflowIsolates++;
-                }
-                continue;
-            }
-            if (dir is UCharacterDirection.PopDirectionalIsolate) {
-                if (overflowIsolates > 0) {
-                    overflowIsolates--;
-                } else if (validIsolates > 0) {
-                    overflowEmbeddings = 0;
-                    while (top > 0 && !stack[top].Isolate) top--;
-                    if (top > 0) top--;
-                    validIsolates--;
-                }
-                levels[i] = stack[top].Level;
-                ApplyOverride(types, i, stack[top].Override);
-                continue;
-            }
-            if (dir is UCharacterDirection.PopDirectionalFormat) {
-                if (overflowIsolates is 0) {
-                    if (overflowEmbeddings > 0) overflowEmbeddings--;
-                    else if (!stack[top].Isolate && top > 0) top--;
-                }
-                levels[i] = stack[top].Level;
-                continue;
-            }
-            levels[i] = stack[top].Level;
-            if (dir is not UCharacterDirection.BoundaryNeutral) ApplyOverride(types, i, stack[top].Override);
-        }
-        return levels;
-    }
-
-    private static byte ResolveFsi(UCharacterDirection[] original, int fsiIndex) {
-        int depth = 1;
-        int end = original.Length;
-        for (int j = fsiIndex + 1; j < original.Length; j++) {
-            if (original[j] is UCharacterDirection.LeftToRightIsolate or UCharacterDirection.RightToLeftIsolate or UCharacterDirection.FirstStrongIsolate) depth++;
-            else if (original[j] is UCharacterDirection.PopDirectionalIsolate && --depth is 0) {
-                end = j;
-                break;
-            }
-        }
-        return FirstStrongLevel(original, fsiIndex + 1, end, 0);
-    }
-
-    private static void ResolveSequences(int[] codePoints, UCharacterDirection[] original, UCharacterDirection[] types, byte[] levels, byte baseLevel) {
-        int count = types.Length;
-        List<int> kept = new(count);
-        for (int i = 0; i < count; i++) {
-            if (!IsRemoved(original[i])) kept.Add(i);
-        }
-        if (kept.Count is 0) return;
-
-        List<(int Start, int End, byte Level)> runs = [];
-        int rStart = 0;
-        while (rStart < kept.Count) {
-            byte lvl = levels[kept[rStart]];
-            int rEnd = rStart + 1;
-            while (rEnd < kept.Count && levels[kept[rEnd]] == lvl
-                && !IsIsolateInitiator(original[kept[rEnd - 1]])
-                && original[kept[rEnd]] is not UCharacterDirection.PopDirectionalIsolate)
-                rEnd++;
-            runs.Add((rStart, rEnd, lvl));
-            rStart = rEnd;
-        }
-
-        int[] nextRun = new int[runs.Count];
-        bool[] hasPrev = new bool[runs.Count];
-        System.Array.Fill(nextRun, -1);
-        for (int r = 0; r < runs.Count; r++) {
-            if (!IsIsolateInitiator(original[kept[runs[r].End - 1]])) continue;
-            int depth = 1;
-            for (int k = r + 1; k < runs.Count; k++) {
-                if (runs[k].Level == runs[r].Level && original[kept[runs[k].Start]] is UCharacterDirection.PopDirectionalIsolate) {
-                    if (--depth is 0) {
-                        nextRun[r] = k;
-                        hasPrev[k] = true;
-                        break;
-                    }
-                }
-                if (runs[k].Level == runs[r].Level && IsIsolateInitiator(original[kept[runs[k].End - 1]])) depth++;
-            }
-        }
-
-        for (int r = 0; r < runs.Count; r++) {
-            if (hasPrev[r]) continue;
-            List<int> seq = [];
-            int last = r;
-            for (int cur = r; cur >= 0; cur = nextRun[cur]) {
-                last = cur;
-                for (int j = runs[cur].Start; j < runs[cur].End; j++) seq.Add(kept[j]);
-            }
-            byte seqLevel = runs[r].Level;
-            byte prevLevel = runs[r].Start > 0 ? levels[kept[runs[r].Start - 1]] : baseLevel;
-            bool endsUnmatchedIsolate = IsIsolateInitiator(original[kept[runs[last].End - 1]]) && nextRun[last] < 0;
-            byte nextLevel = !endsUnmatchedIsolate && runs[last].End < kept.Count ? levels[kept[runs[last].End]] : baseLevel;
-            UCharacterDirection sos = (byte.Max(prevLevel, seqLevel) & 1) is 1 ? UCharacterDirection.RightToLeft : UCharacterDirection.LeftToRight;
-            UCharacterDirection eos = (byte.Max(nextLevel, seqLevel) & 1) is 1 ? UCharacterDirection.RightToLeft : UCharacterDirection.LeftToRight;
-            ResolveSequence(seq, codePoints, original, types, levels, seqLevel, sos, eos);
-        }
-    }
-
-    private static void ResolveSequence(List<int> seq, int[] codePoints, UCharacterDirection[] original, UCharacterDirection[] types, byte[] levels,
-        byte seqLevel, UCharacterDirection sos, UCharacterDirection eos) {
-        int n = seq.Count;
-        UCharacterDirection embed = (seqLevel & 1) is 1 ? UCharacterDirection.RightToLeft : UCharacterDirection.LeftToRight;
-
-        UCharacterDirection prev = sos;
-        for (int i = 0; i < n; i++) {
-            int idx = seq[i];
-            if (types[idx] is UCharacterDirection.DirNonSpacingMark) {
-                types[idx] = IsIsolateInitiator(prev) || prev is UCharacterDirection.PopDirectionalIsolate ? UCharacterDirection.OtherNeutral : prev;
-            }
-            prev = types[idx];
-        }
-
-        UCharacterDirection strong = sos;
-        for (int i = 0; i < n; i++) {
-            int idx = seq[i];
-            if (types[idx] is UCharacterDirection.LeftToRight or UCharacterDirection.RightToLeft or UCharacterDirection.RightToLeftArabic) strong = types[idx];
-            else if (types[idx] is UCharacterDirection.EuropeanNumber && strong is UCharacterDirection.RightToLeftArabic) types[idx] = UCharacterDirection.ArabicNumber;
-        }
-
-        for (int i = 0; i < n; i++) {
-            if (types[seq[i]] is UCharacterDirection.RightToLeftArabic) types[seq[i]] = UCharacterDirection.RightToLeft;
-        }
-
-        for (int i = 1; i < n - 1; i++) {
-            UCharacterDirection cur = types[seq[i]];
-            UCharacterDirection before = types[seq[i - 1]];
-            UCharacterDirection after = types[seq[i + 1]];
-            if (cur is UCharacterDirection.EuropeanNumberSeparator && before is UCharacterDirection.EuropeanNumber && after is UCharacterDirection.EuropeanNumber)
-                types[seq[i]] = UCharacterDirection.EuropeanNumber;
-            else if (cur is UCharacterDirection.CommonNumberSeparator && before == after && before is UCharacterDirection.EuropeanNumber or UCharacterDirection.ArabicNumber)
-                types[seq[i]] = before;
-        }
-
-        for (int i = 0; i < n; i++) {
-            if (types[seq[i]] is not UCharacterDirection.EuropeanNumberTerminator) continue;
-            int runStart = i;
-            while (i + 1 < n && types[seq[i + 1]] is UCharacterDirection.EuropeanNumberTerminator) i++;
-            bool touchesEn = (runStart > 0 && types[seq[runStart - 1]] is UCharacterDirection.EuropeanNumber)
-                || (i + 1 < n && types[seq[i + 1]] is UCharacterDirection.EuropeanNumber);
-            if (touchesEn) {
-                for (int j = runStart; j <= i; j++) types[seq[j]] = UCharacterDirection.EuropeanNumber;
-            }
-        }
-
-        for (int i = 0; i < n; i++) {
-            if (types[seq[i]] is UCharacterDirection.EuropeanNumberSeparator or UCharacterDirection.EuropeanNumberTerminator or UCharacterDirection.CommonNumberSeparator)
-                types[seq[i]] = UCharacterDirection.OtherNeutral;
-        }
-
-        strong = sos;
-        for (int i = 0; i < n; i++) {
-            int idx = seq[i];
-            if (types[idx] is UCharacterDirection.LeftToRight or UCharacterDirection.RightToLeft) strong = types[idx];
-            else if (types[idx] is UCharacterDirection.EuropeanNumber && strong is UCharacterDirection.LeftToRight) types[idx] = UCharacterDirection.LeftToRight;
-        }
-
-        ResolveBrackets(seq, codePoints, original, types, embed, sos);
-
-        for (int i = 0; i < n; i++) {
-            if (!IsNeutralOrIsolate(types[seq[i]])) continue;
-            int runStart = i;
-            while (i + 1 < n && IsNeutralOrIsolate(types[seq[i + 1]])) i++;
-            UCharacterDirection lead = runStart > 0 ? StrongForNeutral(types[seq[runStart - 1]]) : sos;
-            UCharacterDirection trail = i + 1 < n ? StrongForNeutral(types[seq[i + 1]]) : eos;
-            UCharacterDirection resolved = lead == trail ? lead : embed;
-            for (int j = runStart; j <= i; j++) types[seq[j]] = resolved;
-        }
-
-        bool odd = (seqLevel & 1) is 1;
-        for (int i = 0; i < n; i++) {
-            int idx = seq[i];
-            levels[idx] = (odd, types[idx]) switch {
-                (false, UCharacterDirection.RightToLeft) => (byte)(seqLevel + 1),
-                (false, UCharacterDirection.ArabicNumber or UCharacterDirection.EuropeanNumber) => (byte)(seqLevel + 2),
-                (true, UCharacterDirection.LeftToRight or UCharacterDirection.EuropeanNumber or UCharacterDirection.ArabicNumber) => (byte)(seqLevel + 1),
-                _ => seqLevel,
-            };
-        }
-    }
-
-    private static void ResolveBrackets(List<int> seq, int[] codePoints, UCharacterDirection[] original, UCharacterDirection[] types,
-        UCharacterDirection embed, UCharacterDirection sos) {
-        (int SeqPos, int Closing)[] opens = new (int, int)[MaxBracketDepth];
-        int openTop = 0;
-        List<(int Open, int Close)> pairs = [];
-        for (int i = 0; i < seq.Count; i++) {
-            int idx = seq[i];
-            if (types[idx] is not UCharacterDirection.OtherNeutral) continue;
-            int cp = codePoints[idx];
-            int bpt = UChar.GetIntPropertyValue(cp, UProperty.Bidi_Paired_Bracket_Type);
-            if (bpt is BidiPairedBracketType.Open) {
-                if (openTop >= MaxBracketDepth) break;
-                opens[openTop++] = (i, CanonicalBracket(UChar.GetBidiPairedBracket(cp)));
-            } else if (bpt is BidiPairedBracketType.Close) {
-                int canonical = CanonicalBracket(cp);
-                for (int s = openTop - 1; s >= 0; s--) {
-                    if (opens[s].Closing == canonical) {
-                        pairs.Add((opens[s].SeqPos, i));
-                        openTop = s;
-                        break;
-                    }
-                }
-            }
-        }
-        pairs.Sort(static (a, b) => a.Open.CompareTo(b.Open));
-        UCharacterDirection opposite = embed is UCharacterDirection.LeftToRight ? UCharacterDirection.RightToLeft : UCharacterDirection.LeftToRight;
-        foreach ((int openPos, int closePos) in pairs) {
-            bool foundEmbed = false;
-            bool foundOpposite = false;
-            for (int k = openPos + 1; k < closePos; k++) {
-                UCharacterDirection inner = StrongForNeutral(types[seq[k]]);
-                if (inner == embed) {
-                    foundEmbed = true;
-                    break;
-                }
-                if (inner == opposite) foundOpposite = true;
-            }
-            if (!foundEmbed && !foundOpposite) continue;
-            UCharacterDirection chosen = embed;
-            if (!foundEmbed) {
-                UCharacterDirection context = sos;
-                for (int k = openPos - 1; k >= 0; k--) {
-                    UCharacterDirection before = StrongForNeutral(types[seq[k]]);
-                    if (before is UCharacterDirection.LeftToRight or UCharacterDirection.RightToLeft) {
-                        context = before;
-                        break;
-                    }
-                }
-                chosen = context == opposite ? opposite : embed;
-            }
-            types[seq[openPos]] = chosen;
-            types[seq[closePos]] = chosen;
-            for (int k = openPos + 1; k < seq.Count && original[seq[k]] is UCharacterDirection.DirNonSpacingMark; k++) types[seq[k]] = chosen;
-            for (int k = closePos + 1; k < seq.Count && original[seq[k]] is UCharacterDirection.DirNonSpacingMark; k++) types[seq[k]] = chosen;
-        }
-    }
-
-    private static int CanonicalBracket(int cp) => cp switch { 0x2329 => 0x3008, 0x232A => 0x3009, _ => cp };
-
-    private static byte NextEven(byte level) => (byte)((level + 2) & ~1);
-
-    private static byte NextOdd(byte level) => (byte)((level + 1) | 1);
-
-    private static void ApplyOverride(UCharacterDirection[] types, int index, byte ovr) {
-        if (ovr is 1) types[index] = UCharacterDirection.LeftToRight;
-        else if (ovr is 2) types[index] = UCharacterDirection.RightToLeft;
-    }
-
-    private static bool IsRemoved(UCharacterDirection dir)
-        => dir is UCharacterDirection.LeftToRightEmbedding or UCharacterDirection.RightToLeftEmbedding
-            or UCharacterDirection.LeftToRightOverride or UCharacterDirection.RightToLeftOverride
-            or UCharacterDirection.PopDirectionalFormat or UCharacterDirection.BoundaryNeutral;
-
-    private static bool IsIsolateInitiator(UCharacterDirection dir)
-        => dir is UCharacterDirection.LeftToRightIsolate or UCharacterDirection.RightToLeftIsolate or UCharacterDirection.FirstStrongIsolate;
-
-    private static bool IsNeutralOrIsolate(UCharacterDirection dir)
-        => dir is UCharacterDirection.BlockSeparator or UCharacterDirection.SegmentSeparator
-            or UCharacterDirection.WhiteSpaceNeutral or UCharacterDirection.OtherNeutral
-            or UCharacterDirection.FirstStrongIsolate or UCharacterDirection.LeftToRightIsolate
-            or UCharacterDirection.RightToLeftIsolate or UCharacterDirection.PopDirectionalIsolate;
-
-    private static UCharacterDirection StrongForNeutral(UCharacterDirection dir)
-        => dir is UCharacterDirection.EuropeanNumber or UCharacterDirection.ArabicNumber ? UCharacterDirection.RightToLeft : dir;
+    private static bool HasStrong(string text)
+        => SuperEnumerable.Scan(text.EnumerateRunes().Select(static rune => UnicodeProperties.GetBidiClass(rune.Value)),
+            (Depth: 0, Strong: false), static (state, category) => (
+                Depth: (category is UnicodeBidirectionalCategory.LeftToRightIsolate or UnicodeBidirectionalCategory.RightToLeftIsolate
+                    or UnicodeBidirectionalCategory.FirstStrongIsolate) ? state.Depth + 1
+                    : category is UnicodeBidirectionalCategory.PopDirectionalIsolate ? int.Max(0, state.Depth - 1) : state.Depth,
+                Strong: state.Depth is 0 && category is UnicodeBidirectionalCategory.LeftToRight
+                    or UnicodeBidirectionalCategory.RightToLeft or UnicodeBidirectionalCategory.RightToLeftArabic)).Any(static state => state.Strong);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -530,7 +167,6 @@ internal static class Typesetting {
     // --- [RESOLUTION]
 
     private const float DefaultFontSize = 16f;
-    private const int DefaultFontWeight = 400;
     private const float DefaultLineHeight = 1f;
 
     internal static TextStyle Face(Shaping shaping, TextFace face, float size, float tracking) {
@@ -539,14 +175,14 @@ internal static class Typesetting {
             FontFamily = face.Family.IfNone(static () => SKTypeface.Default.FamilyName),
             FallbackFamilies = face.FallbackFamilies,
             FontSize = points,
-            FontWeight = face.Weight.Map(static weight => (int)weight).IfNone(DefaultFontWeight),
+            FontWeight = face.Weight.Map(static weight => (int)weight).IfNone((int)SKFontStyleWeight.Normal),
             FontWidth = face.Width.IfNone(SKFontStyleWidth.Normal),
-            FontItalic = face.Italic.IfNone(false),
+            FontItalic = face.Italic.Exists(static italic => italic),
             LineHeight = face.LineHeight.IfNone(DefaultLineHeight),
             LetterSpacing = face.LetterSpacing.IfNone(0f) + tracking * points,
             TextDirection = face.Direction.IfNone(TextDirection.Auto),
             ReplacementCharacter = face.Replacement.IfNone('\0'),
-            Features = toSeq(face.Features.AsIterable().Select(static feature => new Feature(feature.Key, feature.Value))),
+            Features = toSeq(face.Features.AsIterable().Select(static feature => new Feature(feature.Key, value: feature.Value))),
             Variant = face.Variant.Filter(static variant => Varied(variant).IsSome),
             Variations = face.Variations,
         };
@@ -568,7 +204,7 @@ internal static class Typesetting {
                 ? held.Marked.Map(static range => Seq(new ImeClause(range.Start, range.End, ImeClauseRole.Input))).IfNone([])
                 : held.Clauses,
             None: static () => []);
-        var states = style.Phase.Marks.TryAdd(style.Phase.Tone);
+        LanguageExt.HashSet<StyleState> states = style.Phase.Marks.TryAdd(style.Phase.Tone);
         SKColorF inputColor = Colored(cascade.Resolve(StyleRole.Quiet, states));
         SKColorF convertedColor = inherited.Ink.Color;
         SKColorF targetColor = Colored(cascade.Resolve(StyleRole.Link, states));
@@ -636,7 +272,6 @@ internal static class Typesetting {
 
     private static SKColorF Colored(RoleStyle style) => style.Color(style.Text).IfNone(SKColors.Transparent);
 
-
     private static string Cased(string text, TextCase textCase, CultureInfo culture)
         => textCase.Switch(text, written: static held => held, upper: culture.TextInfo.ToUpper, lower: culture.TextInfo.ToLower);
 
@@ -652,102 +287,45 @@ internal static class Typesetting {
         => styleRuns
             .Bind(run => FaceSegments(shaping, fullText, run.Start, run.Length, run.Style, culture))
             .Bind(run => LevelSegments(run.Start, run.Length, run.Style, bidi.Levels))
-            .Bind(run => ScriptSegments(fullText, run.Start, run.Length, run.Style)
+            .Bind(run => (run.Style.ReplacementCharacter is '\0' && run.Style.Script.IsNone
+                    ? ScriptSegments(fullText, run.Start, run.Length, run.Style)
+                    : Seq((run.Start, run.Length, run.Style)))
                 .Map(piece => (piece.Start, piece.Length, piece.Style, shaping.Instance(shaping.Typeface(piece.Style), piece.Style), run.Level)))
             .Strict();
 
-    private static Seq<(int Start, int Length, TextStyle Style, byte Level)> LevelSegments(int start, int length, TextStyle style, byte[] levels) {
-        if (length <= 0) return [];
-        List<(int Start, int Length, TextStyle Style, byte Level)> segments = [];
-        int runStart = start;
-        byte current = levels[start];
-        int end = start + length;
-        for (int index = start + 1; index < end; index++) {
-            if (levels[index] == current) continue;
-            segments.Add((runStart, index - runStart, style, current));
-            runStart = index;
-            current = levels[index];
-        }
-        segments.Add((runStart, end - runStart, style, current));
-        return toSeq(segments).Strict();
-    }
+    private static Seq<(int Start, int Length, TextStyle Style, byte Level)> LevelSegments(int start, int length, TextStyle style, byte[] levels)
+        => toSeq(Enumerable.Range(start, length).GroupAdjacent(index => levels[index],
+            (level, indices) => (Start: indices[0], Length: indices.Count, Style: style, Level: level)));
 
     private static Seq<(int Start, int Length, TextStyle Style)> ScriptSegments(string fullText, int start, int length, TextStyle style) {
-        if (length <= 0 || style.ReplacementCharacter is not '\0' || style.Script.IsSome
-            || !fullText.AsSpan(start, length).ContainsAnyExceptInRange('\0', '\x7f'))
-            return [(start, length, style)];
-        List<(int Offset, int Step, int Script)> codePoints = new(length);
-        int end = start + length;
-        for (int offset = start; offset < end;) {
-            int cp = char.IsHighSurrogate(fullText[offset]) && offset + 1 < end && char.IsLowSurrogate(fullText[offset + 1])
-                ? char.ConvertToUtf32(fullText[offset], fullText[offset + 1])
-                : fullText[offset];
-            int step = cp > 0xFFFF ? 2 : 1;
-            codePoints.Add((offset, step, UScript.GetScript(cp)));
-            offset += step;
-        }
-        int first = UScript.Common;
-        foreach ((int _, int _, int script) in codePoints) {
-            if (Specific(script)) {
-                first = script;
-                break;
-            }
-        }
-        if (first is UScript.Common) return [(start, length, style)];
-        bool mixed = false;
-        foreach ((int _, int _, int script) in codePoints) {
-            if (Specific(script) && script != first) {
-                mixed = true;
-                break;
-            }
-        }
-        if (!mixed) return [(start, length, style with { Script = Script.Parse(UScript.GetShortName(first)) })];
-        List<(int Start, int Length, TextStyle Style)> segments = [];
-        int segStart = start;
-        int current = first;
-        foreach ((int offset, int _, int script) in codePoints) {
-            int resolved = Specific(script) ? script : current;
-            if (resolved == current) continue;
-            segments.Add((segStart, offset - segStart, style with { Script = Script.Parse(UScript.GetShortName(current)) }));
-            segStart = offset;
-            current = resolved;
-        }
-        segments.Add((segStart, end - segStart, style with { Script = Script.Parse(UScript.GetShortName(current)) }));
-        return toSeq(segments).Strict();
+        List<(int Start, int Length, TextStyle Style)> scripts = [];
+        foreach (UnicodeScriptRun run in Unicode.EnumerateScriptRuns(fullText.AsSpan(start, length)))
+            scripts.Add((start + run.Index, run.Length, style with { Script = Script.Parse(UnicodeScripts.GetIso15924Code(run.Script)) }));
 
-        static bool Specific(int script) => script is not (UScript.Common or UScript.Inherited or UScript.Unknown or UScript.InvalidCode);
+        return toSeq(scripts).Strict();
     }
 
     private static Seq<(int Start, int Length, TextStyle Style)> FaceSegments(Shaping shaping, string fullText, int start, int length, TextStyle style, CultureInfo culture) {
-        if (length <= 0) return [];
-        TextStyle shown = style.ReplacementCharacter is '\0' ? style : style with {
-            Fallback = Fallback(shaping, style.ReplacementCharacter.ToString(), style, shaping.HarfBuzzFont(shaping.Typeface(style)), culture),
+        Font primary = shaping.HarfBuzzFont(shaping.Typeface(style));
+        return (length, style.ReplacementCharacter) switch {
+            ( <= 0, _) => [],
+            (_, not '\0' and var replacement) => [(start, length, style with { Fallback = Fallback(shaping, replacement.ToString(), style, primary, culture) })],
+            _ when !fullText.AsSpan(start, length).ContainsAnyExceptInRange('\0', (char)(FirstEmoji - 1))
+                && fullText[start..(start + length)].EnumerateRunes().All(rune => Covered(primary, rune)) => [(start, length, style)],
+            _ => CoveredSegments(fullText[start..(start + length)]),
         };
-        if (shown.ReplacementCharacter is not '\0') return [(start, length, shown)];
-        Font primary = shaping.HarfBuzzFont(shaping.Typeface(shown));
-        ReadOnlySpan<char> slice = fullText.AsSpan(start, length);
-        if (!slice.ContainsAnyExceptInRange('\0', (char)(FirstEmoji - 1)) && AllCovered(primary, slice))
-            return [(start, length, shown)];
-        string sub = fullText.Substring(start, length);
-        Seq<(int Start, int End)> graphemes = Graphemes(shaping, sub, culture);
-        return toSeq(graphemes.GroupAdjacent(segment => Fallback(shaping, sub[segment.Start..segment.End], shown, primary, culture),
-            (face, segments) => (
-                Start: start + segments[0].Start,
-                Length: segments[^1].End - segments[0].Start,
-                Style: face.Map(fallback => shown with { Fallback = fallback }).IfNone(shown)))).Strict();
-    }
 
-    private static bool AllCovered(Font font, ReadOnlySpan<char> slice) {
-        foreach (Rune rune in slice.EnumerateRunes()) {
-            if (!Covered(font, rune)) return false;
-        }
-        return true;
+        Seq<(int Start, int Length, TextStyle Style)> CoveredSegments(string text)
+            => toSeq(Graphemes(text).GroupAdjacent(segment => Fallback(shaping, text[segment.Start..segment.End], style, primary, culture),
+                (face, segments) => (
+                    Start: start + segments[0].Start,
+                    Length: segments[^1].End - segments[0].Start,
+                    Style: face.Map(fallback => style with { Fallback = fallback }).IfNone(style)))).Strict();
     }
 
     private static bool Covered(Font font, Rune rune)
         => font.TryGetGlyph(rune.Value, out uint _) || Rune.IsControl(rune)
-            || UChar.HasBinaryProperty(rune.Value, UProperty.Default_Ignorable_Code_Point)
-            || UChar.HasBinaryProperty(rune.Value, UProperty.Join_Control);
+            || UnicodeProperties.IsDefaultIgnorable(rune.Value);
 
     private static Option<SKTypeface> Fallback(Shaping shaping, string grapheme, TextStyle style, Font primary, CultureInfo culture) {
         Seq<Rune> runes = toSeq(grapheme.EnumerateRunes()).Strict();
@@ -757,30 +335,34 @@ internal static class Typesetting {
             .Map(static pair => (pair.First, (uint)pair.Second)).Strict();
         Option<SKTypeface> presentation = (points.Exists(static point => point is TextPresentation)
                 ? None
-                : points.Find(static point => UChar.HasBinaryProperty(point, UProperty.Emoji_Presentation) && !UChar.HasBinaryProperty(point, UProperty.Emoji_Component))
+                : points.Find(static point => UnicodeEmoji.HasEmojiPresentation(point) && !UnicodeEmoji.IsEmojiComponent(point))
                     || points.Zip(points.Tail).Find(static pair => pair.Second is EmojiPresentation).Map(static pair => pair.First)
-                    || points.Find(static point => UChar.HasBinaryProperty(point, UProperty.Emoji_Modifier))
-                    || points.Find(static point => UChar.HasBinaryProperty(point, UProperty.Emoji_Presentation)))
+                    || points.Find(UnicodeEmoji.IsEmojiModifier)
+                    || points.Find(UnicodeEmoji.HasEmojiPresentation))
             .Bind(point => shaping.Covering(style, EmojiScript, point));
         bool nominal = runes.ForAll(rune => Covered(primary, rune));
-        if (nominal && variations.IsEmpty && presentation.IsNone) return None;
-        if (nominal && !variations.IsEmpty && Exact(primary)) return None;
-        Seq<SKTypeface> candidates = presentation.ToSeq() + style.FallbackFamilies.Choose(family =>
-            shaping.Matching(family, (SKFontStyleWeight)style.FontWeight, style.FontWidth, style.FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright))
-            + (nominal && variations.IsEmpty ? [] : runes.Choose(rune =>
-                shaping.Covering(style, style.Language.IfNone(culture).IetfLanguageTag, rune.Value)));
-        Seq<(SKTypeface Face, Font Font)> covering = toSeq(candidates.AsEnumerable().Distinct())
-            .Map(face => (Face: face, Font: shaping.HarfBuzzFont(face))).Filter(held => runes.ForAll(rune => Covered(held.Font, rune)));
-        return (variations.IsEmpty ? None : covering.Find(held => Exact(held.Font)).Map(static held => held.Face))
-            || (nominal && presentation.IsNone ? None : covering.Head.Map(static held => held.Face));
+        return (nominal, variations.IsEmpty, presentation.IsNone) switch {
+            (true, true, true) => None,
+            (true, false, _) when Exact(primary) => None,
+            _ => FindFace(),
+        };
+
+        Option<SKTypeface> FindFace() {
+            Seq<SKTypeface> candidates = presentation.ToSeq() + style.FallbackFamilies.Choose(family =>
+                shaping.Matching(family, (SKFontStyleWeight)style.FontWeight, style.FontWidth, style.FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright))
+                + (nominal && variations.IsEmpty ? [] : runes.Choose(rune =>
+                    shaping.Covering(style, style.Language.IfNone(culture).IetfLanguageTag, rune.Value)));
+            Seq<(SKTypeface Face, Font Font)> covering = toSeq(candidates.AsEnumerable().Distinct())
+                .Map(face => (Face: face, Font: shaping.HarfBuzzFont(face))).Filter(held => runes.ForAll(rune => Covered(held.Font, rune)));
+            return (variations.IsEmpty ? None : covering.Find(held => Exact(held.Font)).Map(static held => held.Face))
+                | (nominal && presentation.IsNone ? None : covering.Head.Map(static held => held.Face));
+        }
 
         bool Exact(Font font) => variations.ForAll(held => font.TryGetVariationGlyph(held.Point, held.Selector, out uint _));
     }
 
-    internal static Seq<(int Start, int End)> Graphemes(Shaping shaping, string text, CultureInfo culture)
-        => text.Length is 0
-            ? []
-            : toSeq(shaping.GraphemeBreaks(text, culture).Window(2, static pair => (pair[0], pair[1]))).Strict();
+    private static Seq<(int Start, int End)> Graphemes(string text)
+        => toSeq(Shaping.GraphemeBreaks(text).Window(2, static pair => (pair[0], pair[1])));
 
     internal static float Width(Seq<Typeset.Run> runs) => runs.Filter(static run => run.Kind is not RunKind.TrailingWhitespace).Sum(static run => run.Width);
 
@@ -793,97 +375,89 @@ internal static class Typesetting {
 
     // --- [SHAPES]
 
+    private readonly record struct Glyph(ushort Id, int Cluster, GlyphPosition Position, bool Unsafe);
+
     internal static Typeset.Run Shaped(Shaping shaping, string context, int contextOffset, int start, int length, TextStyle style,
         SKTypeface typeface, byte bidiLevel, CultureInfo culture, RunKind kind = RunKind.Normal) {
         Font font = shaping.HarfBuzzFont(typeface);
         HarfBuzzSharp.Buffer buffer = shaping.Buffer;
-        TextDirection direction = (bidiLevel & 1) is 1 ? TextDirection.RTL : TextDirection.LTR;
-        bool rtl = direction is TextDirection.RTL;
+        bool rtl = Bidi.Direction(bidiLevel) is TextDirection.RTL;
         bool masked = style.ReplacementCharacter is not '\0';
         Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Filter(_ => !masked).Bind(Varied);
-        GlyphInfo[] unfeatured = variant.IsSome ? Shape([.. style.Features]).Infos : [];
-        (GlyphInfo[] infos, GlyphPosition[] at) = masked ? Mask() : Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
-        bool same = variant.IsSome && unfeatured.Select(static info => info.Codepoint).SequenceEqual(infos.Select(static info => info.Codepoint));
+        int[] graphemes = [.. Shaping.GraphemeBreaks(context.AsSpan(contextOffset, length)).Map(offset => offset + start)];
+        Glyph[] glyphs = masked ? Mask() : Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
+        bool synthesized = variant.IsSome && glyphs.Select(static glyph => glyph.Id).SequenceEqual(Shape([.. style.Features]).Select(static glyph => glyph.Id));
         float scale = PerUnit(typeface, style.FontSize);
         (float em, float raised) = (from value in variant
-                                    where same
+                                    where synthesized
                                     from size in Position(font, value.Size)
                                     from rise in Position(font, value.Offset)
                                     select (Em: PerUnit(typeface, size), Rise: value.Direction * rise * scale)).IfNone((Em: 1f, Rise: 0f));
-        int[] clusters = System.Array.ConvertAll(infos, info => start + ((int)info.Cluster - contextOffset));
-        float[] natural = [.. at.Select((place, index) => place.XAdvance is 0
-            && clusters[index] >= start && clusters[index] < start + length
-            && context[contextOffset + (clusters[index] - start)] is '\u2029' ? style.FontSize * 2f / 3f : place.XAdvance * scale * em)];
-        int[] edges = [.. Enumerable.Range(0, clusters.Length).Where(index => index is 0 || clusters[index] != clusters[index - 1]), clusters.Length];
-        float[] advances = [.. Enumerable.Range(0, edges.Length - 1)
-            .Select(group => TensorPrimitives.Sum<float>(natural.AsSpan(edges[group]..edges[group + 1])))];
-        float[] snapped = style.Cell.Filter(_ => !masked).Map(cell => System.Array.ConvertAll(advances, advance => advance > 0f
-            ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance)).IfNone(advances);
-        float[] pens = [.. SuperEnumerable.Scan(snapped, 0f, (pen, advance) => pen + (advance > 0f ? float.Max(0f, advance + style.LetterSpacing) : 0f))];
-        SKPoint[] positions = new SKPoint[infos.Length];
-        for (int group = 0; group < advances.Length; group++) {
-            float baseX = pens[group] + (snapped[group] - advances[group]) / 2f;
-            float dx = 0f;
-            float dy = 0f;
-            for (int index = edges[group]; index < edges[group + 1]; index++) {
-                positions[index] = new SKPoint(
-                    baseX + dx + at[index].XOffset * scale * em,
-                    -raised + dy - at[index].YOffset * scale * em);
-                dx += natural[index];
-                dy -= at[index].YAdvance * scale * em;
-            }
-        }
+        float unit = scale * em;
+        int[] edges = [.. Enumerable.Range(0, glyphs.Length).Where(index => index is 0 || glyphs[index].Cluster != glyphs[index - 1].Cluster), glyphs.Length];
+        float[] advances = [.. glyphs.Select(glyph => glyph.Position.XAdvance is 0
+            && glyph.Cluster >= start && glyph.Cluster < start + length
+            && context[contextOffset + (glyph.Cluster - start)] is '\u2029' ? style.FontSize * 2f / 3f : glyph.Position.XAdvance * unit)];
+        (int First, int Last, float Advance, float Cell)[] groups = [.. edges.Window(2, pair => {
+            float advance = TensorPrimitives.Sum<float>(advances.AsSpan(pair[0]..pair[1]));
+            float cell = style.Cell.Filter(_ => !masked && advance > 0f)
+                .Map(width => float.Max(1f, MathF.Round(advance / width, MidpointRounding.ToEven)) * width).IfNone(advance);
+            return (pair[0], pair[1], advance, cell);
+        })];
+        float[] pens = [.. SuperEnumerable.Scan(groups.Select((group, index) => group.Cell > 0f
+            ? float.Max(0f, group.Cell + (index + 1 < groups.Length ? style.LetterSpacing : 0f))
+            : group.Cell), 0f, static (pen, advance) => pen + advance)];
+        SKPoint[] positions = [.. groups.SelectMany((group, index) =>
+            SuperEnumerable.Scan(Enumerable.Range(group.First, group.Last - group.First),
+                (X: pens[index] + (group.Cell - group.Advance) / 2f, Y: -raised, Point: SKPoint.Empty), (pen, at) => (
+                    X: pen.X + advances[at],
+                    Y: pen.Y - glyphs[at].Position.YAdvance * unit,
+                    Point: new SKPoint(pen.X + glyphs[at].Position.XOffset * unit, pen.Y - glyphs[at].Position.YOffset * unit)))
+                .Skip(1).Select(static pen => pen.Point))];
         float[] carets = BuildCarets();
-        int[] unsafeClusters = [.. infos.Zip(clusters).Where(static held => held.First.GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak)).Select(static held => held.Second).Distinct()];
-        using SKFont sized = new(typeface, style.FontSize * em);
+        using SKFont sized = new(typeface, style.FontSize * em) { LinearMetrics = true, Subpixel = true };
         return new Typeset.Run(start, length, style, typeface, bidiLevel,
-            System.Array.ConvertAll(infos, static info => (ushort)info.Codepoint),
+            System.Array.ConvertAll(glyphs, static glyph => glyph.Id),
             positions,
-            clusters,
+            advances,
+            System.Array.ConvertAll(glyphs, static glyph => glyph.Cluster),
             carets,
-            unsafeClusters,
+            graphemes,
+            glyphs.Where(static glyph => glyph.Unsafe).Select(static glyph => glyph.Cluster).Distinct().ToArray(),
             sized.Metrics, em, raised, kind);
 
         float[] BuildCarets() {
-            float[] map = new float[length + 1];
-            if (advances.Length is 0) return map;
-            map[length] = rtl ? 0f : pens[^1];
-            string runSlice = context.Substring(contextOffset, length);
-            Seq<(int Start, int End)> graphemes = Graphemes(shaping, runSlice, culture);
-            IEnumerable<int> groups = rtl ? Enumerable.Range(0, advances.Length).Reverse() : Enumerable.Range(0, advances.Length);
-            foreach (int group in groups) {
-                int cStart = clusters[edges[group]];
-                int next = rtl ? group - 1 : group + 1;
-                int cEnd = next >= 0 && next < advances.Length ? clusters[edges[next]] : start + length;
-                float lead = rtl ? pens[group + 1] : pens[group];
-                float trail = rtl ? pens[group] : pens[group + 1];
-                int relStart = int.Clamp(cStart - start, 0, length);
-                int relEnd = int.Clamp(cEnd - start, relStart, length);
-                Seq<(int Start, int End)> inside = graphemes.Filter(g => g.Start >= relStart && g.Start < relEnd).Strict();
-                if (inside.Count <= 1) {
-                    for (int offset = relStart; offset < relEnd; offset++) map[offset] = lead;
-                } else {
-                    for (int g = 0; g < inside.Count; g++) {
-                        float x = float.Lerp(lead, trail, (float)g / inside.Count);
-                        int gEnd = int.Min(inside[g].End, relEnd);
-                        for (int offset = inside[g].Start; offset < gEnd; offset++) map[offset] = x;
-                    }
-                }
-            }
-            return map;
+            IEnumerable<int> logical = rtl ? Enumerable.Range(0, groups.Length).Reverse() : Enumerable.Range(0, groups.Length);
+            int covered = groups.Length is 0 ? start + length : glyphs[edges[rtl ? groups.Length - 1 : 0]].Cluster;
+            return [
+                .. Enumerable.Repeat(rtl ? pens[^1] : 0f, int.Clamp(covered - start, 0, length)),
+                .. logical.SelectMany(ClusterCarets),
+                rtl ? 0f : pens[^1],
+            ];
         }
 
-        (GlyphInfo[] Infos, GlyphPosition[] At) Mask() {
-            uint glyph = font.TryGetGlyph(style.ReplacementCharacter, out uint mask) ? mask : 0u;
-            string value = context.Substring(contextOffset, length);
-            Seq<GlyphInfo> held = Graphemes(shaping, value, culture).Map(grapheme => new GlyphInfo {
-                Codepoint = glyph,
-                Cluster = (uint)(contextOffset + grapheme.Start),
-            }).Strict();
-            return ([.. rtl ? held.Rev() : held], [.. Enumerable.Repeat(new GlyphPosition { XAdvance = font.GetHorizontalGlyphAdvance(glyph) }, held.Count)]);
+        IEnumerable<float> ClusterCarets(int group) {
+            int next = rtl ? group - 1 : group + 1;
+            int lo = int.Clamp(glyphs[edges[group]].Cluster, start, start + length);
+            int hi = next >= 0 && next < groups.Length ? int.Clamp(glyphs[edges[next]].Cluster, lo, start + length) : start + length;
+            float lead = rtl ? pens[group + 1] : pens[group];
+            float trail = rtl ? pens[group] : pens[group + 1];
+            int first = graphemes.AsSpan().BinarySearch(lo) switch { < 0 and var after => ~after, var exact => exact };
+            int last = graphemes.AsSpan().BinarySearch(hi) switch { < 0 and var after => ~after, var exact => exact };
+            return Enumerable.Repeat(lead, int.Min(graphemes[first], hi) - lo)
+                .Concat(Enumerable.Range(first, last - first).SelectMany(index => Enumerable.Repeat(
+                    float.Lerp(lead, trail, (float)(index - first) / (last - first)),
+                    int.Min(hi, graphemes[index + 1]) - graphemes[index])));
         }
 
-        (GlyphInfo[] Infos, GlyphPosition[] At) Shape(Feature[] features) {
+        Glyph[] Mask() {
+            uint id = font.TryGetGlyph(style.ReplacementCharacter, out uint mask) ? mask : 0u;
+            GlyphPosition advance = new() { XAdvance = font.GetHorizontalGlyphAdvance(id) };
+            IEnumerable<int> clusters = graphemes.Take(graphemes.Length - 1);
+            return [.. (rtl ? clusters.Reverse() : clusters).Select(offset => new Glyph((ushort)id, offset, advance, Unsafe: false))];
+        }
+
+        Glyph[] Shape(Feature[] features) {
             buffer.Reset();
             buffer.ClusterLevel = ClusterLevel.MonotoneGraphemes;
             buffer.Flags = (contextOffset is 0 ? BufferFlags.BeginningOfText : BufferFlags.Default)
@@ -894,19 +468,26 @@ internal static class Typesetting {
             buffer.AddUtf16(context, contextOffset, length);
             buffer.GuessSegmentProperties();
             font.Shape(buffer, features);
-            return (buffer.GlyphInfos, buffer.GlyphPositions);
+            ReadOnlySpan<GlyphInfo> infos = buffer.GetGlyphInfoSpan();
+            ReadOnlySpan<GlyphPosition> placed = buffer.GetGlyphPositionSpan();
+            Glyph[] result = new Glyph[infos.Length];
+            for (int index = 0; index < infos.Length; index++)
+                result[index] = new((ushort)infos[index].Codepoint, start + ((int)infos[index].Cluster - contextOffset),
+                    placed[index], infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak));
+
+            return result;
         }
     }
 
     internal static Option<int> Position(Font font, OpenTypeMetricsTag tag) => font.OpenTypeMetrics.TryGetPosition(tag, out int units) ? Some(units) : None;
 
-    internal static float PerUnit(SKTypeface typeface, float size) => size / typeface.UnitsPerEm;
+    internal static float PerUnit(SKTypeface typeface, float size) => typeface.UnitsPerEm is > 0 and var units ? size / units : 0f;
 
     // --- [OUTLINES]
 
-    internal static SKRect Bounds(Paragraph paragraph, Seq<Typeset.Line> lines)
-        => GlyphRuns(paragraph, lines).AsEnumerable().SelectMany(static held => {
-            using SKFont font = new(held.Run.Typeface, held.Run.FontSize);
+    internal static SKRect Bounds(Seq<(Typeset.Run Run, SKPoint Origin)> glyphs)
+        => glyphs.AsEnumerable().SelectMany(static held => {
+            using SKFont font = new(held.Run.Typeface, held.Run.FontSize) { LinearMetrics = true, Subpixel = true };
             SKRect[] bounds = new SKRect[held.Run.Glyphs.Length];
             font.GetGlyphWidths(held.Run.Glyphs.Span, [], bounds);
             return bounds.Zip(MemoryMarshal.ToEnumerable(held.Run.Positions))
@@ -920,7 +501,7 @@ internal static class Typesetting {
         using SKPathBuilder builder = new();
         set.Glyphs.Iter(held => {
             (Typeset.Run run, SKPoint origin) = held;
-            using SKFont font = new(run.Typeface, run.FontSize);
+            using SKFont font = new(run.Typeface, run.FontSize) { LinearMetrics = true, Subpixel = true };
             using SKPath glyphs = font.GetTextPath(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, run.Positions.Span);
             builder.AddPath(glyphs, origin.X, origin.Y);
         });
@@ -932,33 +513,39 @@ internal static class Typesetting {
         using SKPathMeasure measure = new(path);
         float length = measure.Length;
         set.PathRuns.Iter(held => {
-            using SKPath? along = measure.GetSegment(offset + held.Start, length, startWithMoveTo: true);
-            Optional(along).Iter(segment => {
-                using SKFont font = new(held.Run.Typeface, held.Run.FontSize);
-                builder.AddPathPositionedRun(held.Run.Glyphs.Span, font, held.Advances, held.Offsets, segment);
-            });
+            (ushort Glyph, SKRotationScaleMatrix Transform)[] placed = [.. toSeq(
+                MemoryMarshal.ToEnumerable(held.Run.Glyphs).Zip(held.Offsets, MemoryMarshal.ToEnumerable(held.Run.Advances))
+                    .Select(static glyph => (Glyph: glyph.First, At: glyph.Second, Half: glyph.Third / 2f)))
+                .Choose(at => offset + at.At.X + at.Half is var center && center >= 0f && center < length
+                    && measure.GetPositionAndTangent(center, out SKPoint point, out SKPoint tangent)
+                    ? Some((at.Glyph, new SKRotationScaleMatrix(tangent.X, tangent.Y,
+                        point.X - tangent.X * at.Half - tangent.Y * at.At.Y, point.Y - tangent.Y * at.Half + tangent.X * at.At.Y)))
+                    : None)];
+            _ = when(placed.Length > 0, IO.lift(() => {
+                using SKFont font = new(held.Run.Typeface, held.Run.FontSize) { LinearMetrics = true, Subpixel = true };
+                builder.AddRotationScaleRun(System.Array.ConvertAll(placed, static glyph => glyph.Glyph),
+                    font, System.Array.ConvertAll(placed, static glyph => glyph.Transform));
+            })).As().Run();
         });
         return Optional(builder.Build());
     }
 
-    internal static Seq<(Typeset.Run Run, float Start, float[] Advances, SKPoint[] Offsets, float Outset)> PathRuns(Paragraph paragraph, Seq<Typeset.Line> lines) {
+    internal static Seq<(Typeset.Run Run, SKPoint[] Offsets, float Outset)> PathRuns(Seq<(Typeset.Run Run, SKPoint Origin)> glyphs, Seq<Typeset.Line> lines) {
         float baseline = lines.Head.Map(static line => line.Y + line.Metrics.Baseline).IfNone(0f);
-        return GlyphRuns(paragraph, lines).Map(held => {
+        return glyphs.Map(held => {
             (Typeset.Run run, SKPoint origin) = held;
-            float start = run.Origin;
-            SKPoint[] offsets = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(at => new SKPoint(at.X - start, at.Y + origin.Y - baseline))];
-            float[] advances = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(static at => at.X).Append(start + run.Width).Window(2, static pair => pair[1] - pair[0])];
-            float outset = advances.Zip(offsets, (advance, at) => float.Hypot(
+            SKPoint[] offsets = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(at => new SKPoint(at.X + origin.X, at.Y + origin.Y - baseline))];
+            float outset = MemoryMarshal.ToEnumerable(run.Advances).Zip(offsets, (advance, at) => float.Hypot(
                 float.Max(float.Abs(run.Metrics.XMin - advance / 2f), float.Abs(run.Metrics.XMax - advance / 2f)),
                 float.Max(float.Abs(run.Metrics.Top + at.Y), float.Abs(run.Metrics.Bottom + at.Y)))).Max();
-            return (run, origin.X + start, advances, offsets, outset);
+            return (run, offsets, outset);
         }).Strict();
     }
 
-    internal static Seq<(Typeset.Run Run, SKPoint Origin)> GlyphRuns(Paragraph paragraph, Seq<Typeset.Line> lines)
+    internal static Seq<(Typeset.Run Run, SKPoint Origin)> GlyphRuns(Seq<Typeset.Line> lines)
         => lines.Bind(line => line.Runs
             .Filter(static held => held.Run.Kind is not RunKind.TrailingWhitespace && held.Run.Glyphs.Length > 0)
-            .Map(held => (held.Run, new SKPoint(held.X - held.Run.Origin + held.Run.Style.LetterSpacing * paragraph.Lean, line.Y + line.Metrics.Baseline))));
+            .Map(held => (held.Run, new SKPoint(held.X - held.Run.Origin, line.Y + line.Metrics.Baseline))));
 
     // --- [DRAWING]
 
@@ -996,28 +583,26 @@ internal static class Typesetting {
             ? Ruled()
             : unit;
 
-        Unit Ruled() {
-            float inset = run.Style.LetterSpacing * set.Paragraph.Lean;
-            return cache.TextRules.GetOrAdd((set, index, ink.Underline, ink.StrikeThrough), () => Rules(run, ink, blob, inset)).Iter(rule => {
+        Unit Ruled()
+            => cache.TextRules.GetOrAdd((set, index, ink.Underline, ink.StrikeThrough), () => Rules(run, ink, blob)).Iter(rule => {
                 float dash = rule.Dashed ? rule.Weight : 0f;
                 SKColorF strokeColor = rule.Underline ? ink.UnderlineColor.IfNone(color) : color;
                 ink.Halo.Iter(halo => Draw(cache.GlyphPaint(halo.Color, rule.Weight + halo.Width, halo.Blur, dash)));
                 Draw(cache.GlyphPaint(strokeColor, rule.Weight, dashLength: dash));
 
                 void Draw(SKPaint paint) => rule.Segments.Iter(segment => canvas.DrawLine(
-                    at.X - inset + segment.Start, at.Y + rule.Position, at.X - inset + segment.End, at.Y + rule.Position, paint));
+                    at.X + segment.Start, at.Y + rule.Position, at.X + segment.End, at.Y + rule.Position, paint));
             });
-        }
     }
 
-    private static Seq<(float Position, float Weight, bool Dashed, bool Underline, Seq<(float Start, float End)> Segments)> Rules(Typeset.Run run, GlyphInk ink, SKTextBlob blob, float inset) {
+    private static Seq<(float Position, float Weight, bool Dashed, bool Underline, Seq<(float Start, float End)> Segments)> Rules(Typeset.Run run, GlyphInk ink, SKTextBlob blob) {
         float end = run.Origin + run.Width;
         float thickness = float.Max(1f, run.Metrics.UnderlineThickness ?? 1f);
         float position = float.Max(1f, run.Metrics.UnderlinePosition ?? 0f) - run.Rise;
         Seq<(float Start, float End)> full = [(run.Origin, end)];
         Seq<(float Start, float End)> underline = ink.Underline is UnderlineStyle.Gapped
             ? toSeq(new[] { run.Origin }.Concat(blob.GetIntercepts(position - thickness / 2f, position + thickness)
-                .Select((gap, index) => float.Clamp(gap + inset - float.CosPi(index) * thickness, run.Origin, end))).Append(end)
+                .Select((gap, index) => float.Clamp(gap - float.CosPi(index) * thickness, run.Origin, end))).Append(end)
                 .Chunk(2)).Choose(static segment => segment is [var start, var finish] && start < finish ? Some((start, finish)) : None).Strict()
             : full;
         return (ink.StrikeThrough is not StrikeThroughStyle.None

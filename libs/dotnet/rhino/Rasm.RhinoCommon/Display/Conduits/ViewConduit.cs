@@ -29,14 +29,6 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
             => new(docSerial.IfNone(() => viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u), viewport.Id, viewport.ViewportType);
     }
 
-    private sealed class PortSet {
-        private Seq<ViewportKey> _current = [];
-
-        public Seq<ViewportKey> Current => Volatile.Read(ref _current);
-
-        public void Set(Seq<ViewportKey> next) => Interlocked.Exchange(ref _current, next);
-    }
-
     public ConduitBinding Binding { get; init; } = new ConduitBinding.Everywhere();
     public ObjectScope Scope { get; init; } = new();
     public ActiveSpace Space { get; init; } = ActiveSpace.None;
@@ -52,31 +44,31 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
 
     public IO<Unit> Enable(Redraw redraw) {
         bool InSpace(ActiveSpace space) => Space is ActiveSpace.None || Space == space;
+        Guid[] objectIds = [.. Scope.Objects];
 
         return Scopes.Owned(
             from scope in IO.env
-            from ports in IO.lift(static () => new PortSet())
+            from ports in atomIO(Seq<ViewportKey>())
             from closed in IO.lift(static () => Ref(false))
             from hosts in IO.lift(static () => Ref(Option<Owned<Seq<rhino_handle>>>.None))
             from styles in IO.lift(static () => Ref(Option<Owned<Seq<rhino_handle>>>.None))
             let exclusive = Binding is ConduitBinding.Bound { Exclusive: true }
             let contains = Binding switch {
-                ConduitBinding.Everywhere => (Func<Guid, uint, ActiveSpace, bool>)((_, _, space) => InSpace(space)),
-                ConduitBinding.Bound { Document.RuntimeSerialNumber: var serial } => (viewport, document, space) =>
-                    InSpace(space) && document == serial && ports.Current.Exists(port => port.Document == document && port.Id == viewport && port.Space == space),
+                ConduitBinding.Everywhere => fun((Guid _, uint _, ActiveSpace space) => InSpace(space)),
+                ConduitBinding.Bound { Document.RuntimeSerialNumber: var serial } => fun((Guid viewport, uint document, ActiveSpace space) =>
+                    InSpace(space) && document == serial && ports.Value.Exists(port => port.Document == document && port.Id == viewport && port.Space == space)),
             }
             let shows = Binding switch {
-                ConduitBinding.Everywhere => (Func<RhinoViewport, Option<uint>, bool>)((viewport, _) => InSpace(ViewportKey.Of(viewport).Space)),
-                ConduitBinding.Bound { Document.RuntimeSerialNumber: var serial } => (viewport, docSerial) => {
+                ConduitBinding.Everywhere => fun((RhinoViewport viewport, Option<uint> _) => InSpace(ViewportKey.Of(viewport).Space)),
+                ConduitBinding.Bound { Document.RuntimeSerialNumber: var serial } => fun((RhinoViewport viewport, Option<uint> docSerial) => {
                     ViewportKey key = ViewportKey.Of(viewport, docSerial);
-                    return InSpace(key.Space) && key.Document == serial && ports.Current.Exists(port => port == key);
-                },
+                    return InSpace(key.Space) && key.Document == serial && ports.Value.Exists(port => port == key);
+                }),
             }
             let repaint = when(IO.lift(() => !closed.Value), Redrawn(redraw, unitIO)).As()
             let lists = toSeq(Channels.OfType<ConduitChannel.Widget>()).Map(static widget => widget.Shown).Strict()
             from valid in IO.lift(Fault.Unless(lists.ForAll(static list => list.Handle.pool != 0), RhinoReason.Unavailable, typeof(ShownWidget)))
             from made in ConduitChannel.CompileAll(Channels, Scope, exclusive, Extents, contains, shows, repaint)
-            let objectIds = (Guid[])[.. Scope.Objects]
             let managed = made.Map(conduit => {
                 conduit.SpaceFilter = Space;
                 Scope.ApplyTo(conduit, objectIds);
@@ -86,10 +78,11 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                 conduit.Enabled = false;
                 conduit.UnbindAll();
             })).OnMainThread)
-            let styled = Looks.Traverse(looks => Scopes.Replace(styles, Styled(looks, ports.Current.Map(static key => key.Id).Strict()))).As().Map(unit)
+            let styled = Looks.Traverse(looks => Scopes.Replace(styles,
+                IO.lift(() => ports.Value.Map(static key => key.Id).Strict()).Bind(ids => Styled(looks, ids)))).As().Map(unit)
             let restyled = when(IO.lift(() => !closed.Value), Redrawn(redraw, styled)).As().Scoped(Some(scope))
             let install = fun((Seq<(ViewportKey Key, RhinoViewport Viewport)> rows) => when(IO.lift(() => !closed.Value), Redrawn(redraw,
-                IO.lift(() => ports.Current).Bind(prior => {
+                ports.ValueIO.Bind(prior => {
                     Seq<ViewportKey> resolved = rows.Map(static row => row.Key).Strict();
                     Seq<Guid> priorIds = prior.Map(static key => key.Id).Strict();
                     Seq<Guid> resolvedIds = resolved.Map(static key => key.Id).Strict();
@@ -109,16 +102,14 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                                Some: held => Rebind(held.Value, moved)
                                    .Catch(error => replaceStyles.MapFail(failed => Error.Many(Seq(error, failed)))).As(),
                                None: () => replaceStyles)
-                           from updated in IO.lift(() => {
-                               managed.Iter(conduit => {
-                                   conduit.Enabled = false;
-                                   conduit.UnbindAll();
-                                   Action<RhinoViewport> bind = exclusive ? conduit.ExclusiveBind : conduit.Bind;
-                                   rows.Iter(row => bind(row.Viewport));
-                                   conduit.Enabled = Binding is ConduitBinding.Everywhere || !rows.IsEmpty;
-                               });
-                               ports.Set(resolved);
-                           })
+                           from updated in IO.lift(() => managed.Iter(conduit => {
+                               conduit.Enabled = false;
+                               conduit.UnbindAll();
+                               Action<RhinoViewport> bind = exclusive ? conduit.ExclusiveBind : conduit.Bind;
+                               rows.Iter(row => bind(row.Viewport));
+                               conduit.Enabled = Binding is ConduitBinding.Everywhere || !rows.IsEmpty;
+                           }))
+                           from marked in ports.SwapIO(_ => resolved)
                            select unit;
                 }))).As().Scoped(Some(scope)))
             from bound in Binding switch {
@@ -126,7 +117,7 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                 ConduitBinding.Bound target => Resolved(target, tolerateMissing: false).Bind(install).Bracket()
                     >> ((HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
                             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
-                        .Documented(static args => Conversions.Serial(args.View.Document))
+                        .Documented(static args => Conversions.Serial(args.View?.Document))
                         .In(target.Document)
                         .Signal()
                         + Viewports.Changed(target.Document).Signal()
@@ -138,19 +129,17 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                         + DocumentEvents.ObjectReplaced.WithHeadless(HeadlessSources.All).In(target.Document)
                             .Choose(args => Conversions.Present(
                                 target.Document.Objects.FindId(args.Added.Id) is DetailViewObject
-                                || ports.Current.Exists(static port => port.Kind is ViewportType.DetailViewport), unit)))
+                                || ports.Value.Exists(static port => port.Kind is ViewportType.DetailViewport), unit)))
                         .Within(_ => when(IO.lift(() => !closed.Value),
                             Resolved(target, tolerateMissing: true).Bind(rows =>
-                                toHashSet(ports.Current) == toHashSet(rows.Map(static row => row.Key)) ? unitIO : install(rows)).Bracket()).As())
+                                toHashSet(ports.Value) == toHashSet(rows.Map(static row => row.Key)) ? unitIO : install(rows)).Bracket()).As())
                     >> DocumentEvents.Closing.WithHeadless(HeadlessSources.All).In(target.Document).Within(_ =>
                         (closed.Exchange(static _ => true)
-                            >> IO.lift(() => {
-                                managed.Iter(static conduit => {
-                                    conduit.Enabled = false;
-                                    conduit.UnbindAll();
-                                });
-                                ports.Set([]);
-                            })
+                            >> IO.lift(() => managed.Iter(static conduit => {
+                                conduit.Enabled = false;
+                                conduit.UnbindAll();
+                            }))
+                            >> ports.SwapIO(static _ => []).Map(unit)
                             >> Scopes.Clear(styles)
                             >> Scopes.Clear(hosts)).Scoped(Some(scope)).Uninterrupted),
             }
@@ -199,12 +188,12 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
         };
 
     private static unsafe IO<rhino_handle> Attached(Option<ShownWidget> list, ViewConduit settings, Seq<ObjectLook> looks, Seq<Guid> ports)
-        => Native.Acquire((settings.Binding, ports), (session, attached) => ObjectLook.Rows(looks, rows => {
+        => Native.Acquire((settings.Binding, ports), (session, attached) => {
             (uint document, bool exclusive) = settings.Binding switch {
                 ConduitBinding.Everywhere => (0u, false),
                 ConduitBinding.Bound bound => (bound.Document.RuntimeSerialNumber, bound.Exclusive),
             };
-            rhino_status Add(nint lightsPointer) {
+            rhino_status Add(ReadOnlySpan<rhino_object_look> rows, nint lightsPointer) {
                 fixed (Guid* viewports = ports.AsSpan())
                 fixed (Plane* cuts = settings.Clipping.AsSpan())
                 fixed (Interval* depth = settings.Depth.ToSeq().AsSpan())
@@ -237,10 +226,10 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
             return settings.Lighting.Match(
                 Some: value => {
                     using SimpleArrayGeometryPointer lights = new(value.Lights);
-                    return Add(lights.ConstPointer());
+                    return ObjectLook.Rows(looks, rows => Add(rows, lights.ConstPointer()));
                 },
-                None: () => Add(nint.Zero));
-        }));
+                None: () => ObjectLook.Rows(looks, rows => Add(rows, nint.Zero)));
+        });
 
     // --- [REDRAWS]
 

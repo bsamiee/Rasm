@@ -63,7 +63,8 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             | StoreCapabilities.DeleteDocument
             | StoreCapabilities.Blobs
             | StoreCapabilities.Stages
-            | StoreCapabilities.Watch;
+            | StoreCapabilities.Watch
+            | StoreCapabilities.ReadyWatch;
 
     private Durability Contained
         => _address.Durability switch {
@@ -203,17 +204,15 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     // --- [NOTICES]
 
-    protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => _address.Resolved<FolderPath>(channel).Map(folder => FilePublication
-            .Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder))))
-            .Map(_ => new Source<ChangeNotice>(SourceT
-                .liftIO<IO, Channel<(string Key, ChangeKind Kind, Option<string> Data)>>(
-                    use(() => new FileWatcher(folder, prefix).Started()).Map(static watcher => watcher.Notices))
-                .Bind(notices =>
-                    from notice in Source.lift(notices).runSource
-                    from at in Now
-                    select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at))))
-            .Map(IO.pure));
+    protected internal override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
+        => _address.Resolved<FolderPath>(channel).Map(folder => WatchSubscription.FromSource(channel, prefix,
+            from _ in FilePublication.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder))))
+            from watcher in use(() => new FileWatcher(folder, prefix))
+            from started in IO.lift(watcher.Started)
+            select new Source<ChangeNotice>(
+                from notice in Source.lift(started.Notices).runSource
+                from at in Now
+                select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at))).Map(IO.pure));
 
     // --- [ENTRIES]
 

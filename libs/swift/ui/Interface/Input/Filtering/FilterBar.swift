@@ -33,24 +33,37 @@ extension View { public func filterBarMetrics(_ metrics: FilterBarMetrics) -> so
 public struct FilterBar<FieldID: Hashable & Sendable>: View {
     // --- [STATE]
 
+    private enum ToolbarFocus: Hashable {
+        case conjunction
+        case clear
+    }
+
     @Binding private var query: FilterQuery<FieldID>
     private let fields: IdentifiedArrayOf<FilterFieldDescriptor<FieldID>>
     private let showsSearchField: Bool
     private let searchPrompt: LocalizedStringResource
+    private let now: (@Sendable () -> Date)?
 
     @Environment(\.theme) private var theme
     @Environment(\.filterBarMetrics) private var metrics
+    @Environment(\.dateClock) private var dateClock
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @FocusState private var focusedCriterionID: FilterCriterion<FieldID>.ID?
+    @FocusState private var focusedRemoveID: FilterCriterion<FieldID>.ID?
+    @FocusState private var focusedToolbar: ToolbarFocus?
     @State private var editingCriterionID: FilterCriterion<FieldID>.ID?
 
-    public init(query: Binding<FilterQuery<FieldID>>, fields: [FilterFieldDescriptor<FieldID>], showsSearchField: Bool = true, searchPrompt: LocalizedStringResource? = nil) {
+    public init(
+        query: Binding<FilterQuery<FieldID>>, fields: [FilterFieldDescriptor<FieldID>], showsSearchField: Bool = true, searchPrompt: LocalizedStringResource? = nil,
+        now: (@Sendable () -> Date)? = nil
+    ) {
         _query = query
         self.fields = IdentifiedArray(fields, uniquingIDsWith: { first, _ in first })
         self.showsSearchField = showsSearchField
         self.searchPrompt = searchPrompt ?? LocalizedStringResource("Search", bundle: .module)
+        self.now = now
     }
 
     // --- [BODY]
@@ -70,7 +83,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
                         query.wrappedValue.clear()
                     } label: {
                         Text("Clear", bundle: .module).font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).focused($focusedToolbar, equals: .clear).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .clear)
                 }
             }
 
@@ -87,7 +100,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
         Menu {
             ForEach(fields) { field in
                 Button {
-                    let created = FilterCriterion(fieldID: field.id, condition: field.kind.defaultCondition(referenceDate: .now))
+                    let created = FilterCriterion(fieldID: field.id, condition: field.kind.defaultCondition(referenceDate: (now ?? dateClock)()))
                     query.add(created)
                     editingCriterionID = created.id
                 } label: {
@@ -111,7 +124,9 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             query.conjunction = query.conjunction == .all ? .any : .all
         } label: {
             Text(query.conjunction.label).font(theme.typography.caption).foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs)
-        }.buttonStyle(.plain).surface(.control(), in: theme.surfaceShape(.pill)).disabled(!isEnabled)
+        }.buttonStyle(.plain).focused($focusedToolbar, equals: .conjunction).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .conjunction, tier: .pill).surface(
+            .control(), in: theme.surfaceShape(.pill)
+        ).disabled(!isEnabled)
     }
 
     // --- [CRITERION_PILL]
@@ -156,9 +171,12 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
                 editingCriterionID = editingCriterionID == value.id ? nil : editingCriterionID
             } label: {
                 Image(systemName: "xmark").font(theme.typography.caption2).foregroundStyle(theme.colors.muted)
-            }.buttonStyle(.plain).accessibilityLabel(Text("Remove \(summaryLabel)", bundle: .module))
+            }.buttonStyle(.plain).focused($focusedRemoveID, equals: value.id).focusEffectDisabled().focusVisibleRing(isFocused: focusedRemoveID == value.id, tier: .pill).accessibilityLabel(
+                Text("Remove \(summaryLabel)", bundle: .module))
         }.disabled(!isEnabled).popover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
-            descriptor.map { field in FilterCriterionEditor(criterion: criterion, descriptor: field).frame(minWidth: metrics.editorPopoverMinWidth).padding(metrics.editorPadding ?? theme.spacing.sm) }
+            descriptor.map { field in
+                FilterCriterionEditor(criterion: criterion, descriptor: field, clock: now).frame(minWidth: metrics.editorPopoverMinWidth).padding(metrics.editorPadding ?? theme.spacing.sm)
+            }
         }
     }
 }
@@ -166,9 +184,11 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
 private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
     @Binding var criterion: FilterCriterion<FieldID>
     let descriptor: FilterFieldDescriptor<FieldID>
+    let clock: (@Sendable () -> Date)?
 
     @Environment(\.theme) private var theme
     @Environment(\.filterBarMetrics) private var metrics
+    @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
@@ -270,7 +290,8 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
                         default: ()
                         }
                     })
-                return FieldControl(title, mode: .numeric(binding, scale: scale), chrome: .inset).disabled(bounds.map { limits in limits.lowerBound == limits.upperBound } ?? false)
+                return FieldControl(title, mode: .numeric(binding, scale: scale, format: .number.locale(locale)), chrome: .inset).disabled(
+                    bounds.map { limits in limits.lowerBound == limits.upperBound } ?? false)
             }
         }
     }
@@ -296,7 +317,7 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
                     default: ()
                     }
                 })
-            DateControl(LocalizedStringResource("Date", bundle: .module), selection: .single(selection), in: bounds, presentation: .compact())
+            DateControl(LocalizedStringResource("Date", bundle: .module), selection: .single(selection), in: bounds, clock: clock, presentation: .compact())
         case nil:
             let selection = Binding(
                 get: {
@@ -311,7 +332,7 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
                     default: ()
                     }
                 })
-            DateControl(LocalizedStringResource("Date Range", bundle: .module), selection: .range(selection), in: bounds)
+            DateControl(LocalizedStringResource("Date Range", bundle: .module), selection: .range(selection), in: bounds, clock: clock)
         }
     }
 

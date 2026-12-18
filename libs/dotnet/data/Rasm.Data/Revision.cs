@@ -80,7 +80,8 @@ public closed record Precondition {
             (PreconditionSubset.EventAppend, Matching) => Fault.Of(DataReason.Unsupported, this),
         };
 
-    public static Fin<Unit> Validate(Option<Precondition> when, PreconditionSubset subset) => when.Traverse(stated => stated.Validate(subset)).As().Map(static _ => unit);
+    public static Fin<Unit> Validate(Option<Precondition> when, PreconditionSubset subset)
+        => when.Match<Fin<Unit>>(Some: stated => stated.Validate(subset), None: static () => unit);
 
     internal static Fin<Unit> Revisioned(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionWrite);
 
@@ -89,15 +90,10 @@ public closed record Precondition {
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
             () => {
                 Fin<T> prepared = (Validate(when, PreconditionSubset.RevisionWrite), prepare()).Apply(static (_, value) => value).As();
-                return PreparedPlan.Of(
-                    prepared.Map(static _ => unit),
-                    (target, scope, _) => (
-                            Scope.Writable(scope),
-                            MatchingAllowed(target, scope, when),
-                            prepared)
-                        .Apply(static (_, _, value) => value)
-                        .As()
-                        .Bind(value => apply(target, value)));
+                return (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when), prepared)
+                    .Apply(static (_, _, value) => value)
+                    .As()
+                    .Bind(value => apply(target, value));
             });
 
     internal static Fin<Unit> MatchingAllowed(StoreInterpreter target, Option<Scope> scope, Option<Precondition> when)
@@ -109,18 +105,10 @@ public closed record Precondition {
     internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete)
         => new(
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
-            () => {
-                Fin<Unit> prepared = Validate(when, PreconditionSubset.RevisionDelete);
-                return PreparedPlan.Of(
-                    prepared,
-                    (target, scope, _) => (
-                            Scope.Writable(scope),
-                            MatchingAllowed(target, scope, when),
-                            prepared)
-                        .Apply(static (_, _, _) => unit)
-                        .As()
-                        .Bind(_ => delete(target)));
-            });
+            (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when), Deleting(when))
+                .Apply(static (_, _, _) => unit)
+                .As()
+                .Bind(_ => delete(target)));
 
     internal static Fin<Unit> Deleting(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionDelete);
 }

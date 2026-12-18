@@ -3,6 +3,8 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto glass_edged(const Site at, const float4 through, const float4 transmission, const float3 edge) -> float4 {
@@ -14,7 +16,7 @@ static inline auto glass_edged(const Site at, const float4 through, const float4
 
 static inline auto glass_frost(const Site at, const float2 texel, const float radius) -> float4 {
     constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
-    const float lod = metal::min(metal::log2(metal::max(radius, 1.0F)), float(at.image.get_num_mip_levels() - 1U));
+    const float lod = metal::min(metal::fast::log2(metal::max(radius, 1.0F)), float(at.image.get_num_mip_levels() - 1U));
     const float4 color = float4(at.image.sample(trilinear, texel / float2(at.image.get_width(), at.image.get_height()), metal::level(lod)));
     return wide_gamut(at.encoding) ? float4(display_p3_to_srgb * color.rgb, color.a) : color;
 }
@@ -150,7 +152,7 @@ struct Glass_relief {
         const float3 light_dir = safe_normalize(float3(bearing(record.bearing), 0.72F));
         const float3 half_vec = safe_normalize(light_dir + float3(0.0F, 0.0F, 1.0F));
         const float specular = metal::fast::powr(metal::saturate(metal::dot(normal, half_vec)), 18.0F);
-        const float slope_mag = metal::saturate(metal::length(slope) * 1.4F);
+        const float slope_mag = metal::saturate(metal::fast::length(slope) * 1.4F);
         const float fresnel = dielectric_fresnel(normal.z, record.index);
         const float shade = (specular * 0.85F + fresnel * 0.35F) * slope_mag;
         const float trough = metal::saturate(-metal::dot(normal.xy, light_dir.xy)) * slope_mag * 0.14F;
@@ -201,7 +203,7 @@ struct Fluted_glass {
                 const float2 smear = along * record.diffusion;
                 const float ray = record.depth * (1.0F - 1.0F / record.index);
                 const float blur = record.diffusion * record.cross_blur;
-                const float2 bend = across * metal::length(float2(ray, blur));
+                const float2 bend = across * metal::fast::length(float2(ray, blur));
                 const auto pair = [&](const float2 offset) { return tap(position + offset) + tap(position - offset); };
                 return (4.0F * original + pair(smear) + pair(bend)) * 0.125F;
             };

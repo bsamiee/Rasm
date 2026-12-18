@@ -173,6 +173,24 @@ public struct RadialState: Hashable, Sendable {
         return next
     }
 
+    public func stepping(slotOffset: Int = 0, ringDelta: Int = 0, maxRings: Int = 1, eligibleSlots: [Int]? = nil, metrics: RadialMetrics = .standard) -> Self {
+        let candidates = (eligibleSlots ?? Array(0..<slotCount)).filter { (0..<slotCount).contains($0) }
+        let clampedMaxRing = max(0, maxRings - 1)
+        let nextRing = min(clampedMaxRing, max(0, ringIndex + ringDelta))
+        let nextSlot: Int? =
+            switch (slotOffset, candidates.isEmpty) {
+            case (_, true): nil
+            case (0, false): currentSlot.flatMap { candidates.contains($0) ? $0 : nil } ?? candidates.first
+            case (let offset, false): RovingFocus.step(in: candidates, current: currentSlot, offset: offset, boundary: .wrap)
+            }
+        let angle = nextSlot.map { metrics.sector(at: $0, count: slotCount).angle } ?? lastAngleDegrees
+        var next = Self(
+            origin: origin, slotCount: slotCount, lastAngleDegrees: angle, unwrappedAngleDegrees: angle ?? unwrappedAngleDegrees, currentSlot: nextSlot, ringIndex: nextRing,
+            maxVisitedRing: max(maxVisitedRing, nextRing), cancelled: false, pointer: pointer, accumulatedDelta: accumulatedDelta)
+        next.magnificationStep = magnificationStep
+        return next
+    }
+
     // --- [ANGLES]
 
     private static func degrees(of vector: CGVector) -> Double {

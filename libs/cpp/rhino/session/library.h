@@ -34,6 +34,11 @@ typedef struct rhino_hold {
     rhino_hold_data data;
 } rhino_hold;
 
+typedef struct rhino_documents {
+    uint32_t modeless;
+    uint32_t target;
+} rhino_documents;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LIBRARY]
@@ -45,6 +50,12 @@ typedef struct rhino_hold {
 [[gnu::nothrow]] void rhino_close(rhino_session* _Nullable session);
 
 [[gnu::nothrow]] rhino_status rhino_release(rhino_session* session, rhino_handle handle);
+
+// --- [DOCUMENTS]
+
+[[gnu::nothrow]] rhino_status rhino_documents_read(rhino_documents* documents);
+
+[[gnu::nothrow]] rhino_status rhino_document_close(uint32_t document);
 
 // --- [HOLDS]
 

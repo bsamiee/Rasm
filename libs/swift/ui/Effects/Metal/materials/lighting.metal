@@ -16,6 +16,8 @@
 #include "graphics/shading/sampling.h"
 #include "surface.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQRT1_2_F, M_SQRT1_2_F));
@@ -44,10 +46,11 @@ struct Bloom {
     shader_bloom record;
 
     auto operator()(const Layer_site at) const -> half4 {
+        const float inv_taps = 1.0F / record.taps;
         const auto gather = [&](const float2 heading, const float index) {
-            const float reach = record.radius * metal::sqrt((index + 0.5F) / record.taps);
-            const float3 tap = spread_source(at, record.source, at.site.position + heading * reach);
-            return float4(tap, 1.0F) * metal::fast::exp(-record.falloff * reach / record.radius);
+            const float unit_r = metal::fast::sqrt((index + 0.5F) * inv_taps);
+            const float3 tap = spread_source(at, record.source, at.site.position + heading * (record.radius * unit_r));
+            return float4(tap, 1.0F) * metal::fast::exp(-record.falloff * unit_r);
         };
         const auto glow = [&] {
             const float4 bloom = radial_sum(float4(0.0F), dithered_bearing(at.site.position), math_golden_angle, record.taps, gather);
@@ -148,7 +151,7 @@ static inline auto shaft_light(const shader_god_rays record, const float4 viewpo
     const float2 origin = metal::mix(start, record.origin * viewport.zw, record.density);
     const uint steps = record.steps > 0U ? metal::max(record.steps, 32U) : 0U;
     const Ray_march ray{
-        {{}, {}, packed_float2(origin), 0U}, {0, 0U, metal_seed_stream_light_rays}, metal::length(origin - start), 0.0F, record.weight, record.falloff - metal::fast::log2(record.decay), steps
+        {{}, {}, packed_float2(origin), 0U}, {0, 0U, metal_seed_stream_light_rays}, metal::fast::length(origin - start), 0.0F, record.weight, record.falloff - metal::fast::log2(record.decay), steps
     };
     return ray_light(ray, start, tap).rgb;
 }
@@ -180,7 +183,7 @@ struct Rim_light {
         const auto rimmed = [&] {
             const auto alpha = [&](const float2 offset) { return float(at.tap(offset).a); };
             const float2 grad = -central_difference(alpha, float2(0.0F), record.width);
-            const float edge = metal::saturate(metal::length(grad));
+            const float edge = metal::saturate(metal::fast::length(grad));
             const float facing = metal::saturate(metal::dot(safe_normalize(grad), record.facing));
             const float rim = metal::saturate(0.5F + 0.5F * erfinv(metal::clamp(metal::fma(edge, 1.9F, -0.95F), -0.98F, 0.98F))) * facing;
             return screen_surface(center, half3(at.site.straight(0U).rgb) * half(rim * record.intensity));
@@ -269,7 +272,7 @@ struct Ambient_wash {
         };
         const float4 first = lab(0U);
         const float4 second = lab(1U);
-        const auto polar = [](const float4 light) { return float4(light.x, metal::length(light.yz), metal::precise::atan2(light.z, light.y), light.a); };
+        const auto polar = [](const float4 light) { return float4(light.x, metal::fast::length(light.yz), metal::precise::atan2(light.z, light.y), light.a); };
         const float4 primary = polar(first);
         const float4 alternate = polar(second);
         const auto color = [&](const uint i) {
@@ -307,11 +310,12 @@ struct Indirect_light {
 
     auto operator()(const Layer_site at) const -> half4 {
         const half4 base = at.center();
+        const float base_luma = float(rec709_luma(base.rgb));
         const float2 heading = dithered_bearing(at.site.position) * record.radius;
         const float falloff = metal::fast::exp(-record.falloff * record.radius);
         const auto traced = [&](const float2 ray) {
             const half4 tap = at.tap(ray);
-            const float rise = float(rec709_luma(tap.rgb)) - float(rec709_luma(base.rgb));
+            const float rise = float(rec709_luma(tap.rgb)) - base_luma;
             return float4(float3(tap.rgb) * metal::max(rise, 0.0F) * falloff, metal::saturate(float(tap.a) - float(base.a) - rise * 0.5F));
         };
         const auto gathered = [&](const auto... axis) { return (... + (traced(axis) + traced(-axis))) / float(2U * sizeof...(axis)); };

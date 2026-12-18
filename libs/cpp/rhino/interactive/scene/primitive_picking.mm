@@ -413,6 +413,7 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
     const bool chord = viewport.VP().GetFrustumLine(pointer.x, pointer.y, pick_line);
     const auto model_hit = [&](const Reader& reader, const CRhinoPickContext& context, double pixels) {
         const Placement& placement = reader.placement();
+        const bool passive = reader.row().input.kind == rhino_input_kind_passive;
         const auto near_copy = [&](std::uint32_t copy) -> std::optional<Hit> {
             const ON_Xform repeated = copy_of(placement, copy);
             Copy_pick picking{.world = context, .placed = placement.frame.sized * repeated};
@@ -429,7 +430,8 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
                     .selection_depth = picked.selection_depth,
                     .selection_point = picked.point ? picking.placed * *picked.point : origin,
                     .component = picked.component,
-                    .background = picked.background
+                    .background = picked.background,
+                    .passive = passive
                 };
             });
         };
@@ -443,7 +445,8 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
                                                 .origin = origin,
                                                 .part = reader.part(),
                                                 .selection_distance = distance / pixels,
-                                                .selection_point = origin
+                                                .selection_point = origin,
+                                                .passive = passive
                                             }}
                                           : std::nullopt;
             });
@@ -459,16 +462,14 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
             return viewport.GetPickXform(box, clip) && context.m_pick_region.SetObjectToClipTransformation(clip) ? std::optional{std::move(context)} : std::nullopt;
         });
     };
-    const auto near_parts = [&](std::span<const Reach> alike) {
-        const double pixels = alike.front().pixels;
+    const auto near_parts = [&](auto&& alike) {
+        const double pixels = (*std::ranges::begin(alike)).pixels;
         const auto context = context_within(pixels);
         return nearest_of(alike, [&](const Reach& reach) { return context.and_then([&](const auto& held) { return model_hit(reach.reader, held, pixels); }); });
     };
-    const auto parts =
-        selected(list, evaluation, selection)
-        | std::views::transform([&evaluation](const Reader& reader) { return Reach{.reader = reader, .pixels = std::max(style_of(reader, reader.row().style).pickbox_radius * evaluation.dpi, 1.0)}; })
-        | std::views::filter([](const Reach& reach) static { return ON_IsValidPositiveNumber(reach.pixels); })
-        | std::ranges::to<std::vector>();
+    auto parts = selected(list, evaluation, selection)
+                 | std::views::transform([&evaluation](const Reader& reader) { return Reach{.reader = reader, .pixels = std::max(style_of(reader, reader.row().style).pickbox_radius * evaluation.dpi, 1.0)}; })
+                 | std::views::filter([](const Reach& reach) static { return ON_IsValidPositiveNumber(reach.pixels); });
     return nearest_of(parts | std::views::chunk_by([](const Reach& left, const Reach& right) static { return identical(left.pixels, right.pixels); }), near_parts);
 }
 

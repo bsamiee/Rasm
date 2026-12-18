@@ -1,8 +1,7 @@
-internal import Algorithms
 public import CoreGraphics
 internal import Desktop
 public import Foundation
-internal import Interface
+public import Interface
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,41 +15,101 @@ public enum CanvasPlacement: Equatable, Sendable {
     case point(CGPoint, anchor: UnitPoint = .topLeading)
 }
 
-public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatable, Sendable {
-    fileprivate struct Target: Equatable, Sendable {
-        let id: ID
-        let point: CGPoint
+public struct CanvasAlignmentGuide: Equatable, Hashable, Sendable {
+    public enum AxisKind: Equatable, Hashable, Sendable {
+        case horizontal
+        case vertical
     }
 
+    public let axis: AxisKind
+    public let coordinate: CGFloat
+    public let span: ClosedRange<CGFloat>
+
+    public init(axis: AxisKind, coordinate: CGFloat, span: ClosedRange<CGFloat>) {
+        self.axis = axis
+        self.coordinate = coordinate
+        self.span = span
+    }
+}
+
+public struct CanvasAlignmentSnapResult: Equatable, Sendable {
+    public let origin: CGPoint
+    public let guides: [CanvasAlignmentGuide]
+
+    public init(origin: CGPoint, guides: [CanvasAlignmentGuide] = []) {
+        self.origin = origin
+        self.guides = guides
+    }
+}
+
+public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Sendable {
+    public let index: SpatialIndex<ID>
+    public let viewportTolerance: CGFloat
+
+    public init(index: SpatialIndex<ID>, viewportTolerance: CGFloat = 6) {
+        self.index = index
+        self.viewportTolerance = viewportTolerance.isFinite && viewportTolerance >= 0 ? viewportTolerance : 6
+    }
+
+    public func snap(
+        moving bounds: CGRect, excluding excluded: Set<ID>, in viewport: CanvasViewport, searchMargin: CGFloat = 400
+    ) -> CanvasAlignmentSnapResult {
+        let worldTolerance = viewport.scale > 0 && viewport.scale.isFinite ? viewportTolerance / viewport.scale : viewportTolerance
+        switch bounds.isFiniteNonEmpty && worldTolerance.isFinite && worldTolerance > 0 {
+        case false: return CanvasAlignmentSnapResult(origin: bounds.origin)
+        case true:
+            let searchRect = bounds.insetBy(dx: -max(searchMargin, worldTolerance * 4), dy: -max(searchMargin, worldTolerance * 4))
+            let neighbors = index.entriesIntersecting(searchRect).filter { !excluded.contains($0.id) }
+            let xAnchors: [(moving: CGFloat, delta: CGFloat, reference: CGFloat, rect: CGRect)] = neighbors.flatMap { entry in
+                let target = entry.bounds
+                let candidateX = [target.minX, target.midX, target.maxX]
+                let movingX = [bounds.minX, bounds.midX, bounds.maxX]
+                return movingX.flatMap { mx in candidateX.map { tx in (mx, tx - mx, tx, target) } }
+            }
+            let yAnchors: [(moving: CGFloat, delta: CGFloat, reference: CGFloat, rect: CGRect)] = neighbors.flatMap { entry in
+                let target = entry.bounds
+                let candidateY = [target.minY, target.midY, target.maxY]
+                let movingY = [bounds.minY, bounds.midY, bounds.maxY]
+                return movingY.flatMap { my in candidateY.map { ty in (my, ty - my, ty, target) } }
+            }
+            let bestX = xAnchors.filter { abs($0.delta) <= worldTolerance }.min { abs($0.delta) < abs($1.delta) }
+            let bestY = yAnchors.filter { abs($0.delta) <= worldTolerance }.min { abs($0.delta) < abs($1.delta) }
+            let dx = bestX?.delta ?? 0
+            let dy = bestY?.delta ?? 0
+            let snappedBounds = bounds.offsetBy(dx: dx, dy: dy)
+            let verticalGuide = bestX.map { match in
+                CanvasAlignmentGuide(
+                    axis: .vertical, coordinate: match.reference,
+                    span: min(snappedBounds.minY, match.rect.minY)...max(snappedBounds.maxY, match.rect.maxY))
+            }
+            let horizontalGuide = bestY.map { match in
+                CanvasAlignmentGuide(
+                    axis: .horizontal, coordinate: match.reference,
+                    span: min(snappedBounds.minX, match.rect.minX)...max(snappedBounds.maxX, match.rect.maxX))
+            }
+            return CanvasAlignmentSnapResult(origin: snappedBounds.origin, guides: [verticalGuide, horizontalGuide].compactMap(\.self))
+        }
+    }
+}
+
+public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatable, Sendable {
     public struct Targets: Equatable, Sendable {
         fileprivate let points: [ID: CGPoint]
-        private let ordered: [Target]
-        private let axis: Axis
+        fileprivate let index: SpatialIndex<ID>
 
         public init(_ points: [ID: CGPoint]) {
             let valid = points.filter { $0.value.isFinite }
-            let extrema = valid.values.reduce((minX: CGFloat.infinity, maxX: -CGFloat.infinity, minY: CGFloat.infinity, maxY: -CGFloat.infinity)) { limits, point in
-                (min(limits.minX, point.x), max(limits.maxX, point.x), min(limits.minY, point.y), max(limits.maxY, point.y))
-            }
-            let axis: Axis = extrema.maxX - extrema.minX >= extrema.maxY - extrema.minY ? .horizontal : .vertical
             self.points = valid
-            self.axis = axis
-            ordered = valid.map { Target(id: $0.key, point: $0.value) }.sorted { lhs, rhs in
-                let left = axis == .horizontal ? lhs.point.x : lhs.point.y
-                let right = axis == .horizontal ? rhs.point.x : rhs.point.y
-                return (left, lhs.id) < (right, rhs.id)
+            let ordered = valid.sorted { $0.key < $1.key }.map { (id: $0.key, point: $0.value) }
+            index = SpatialIndex(points: ordered)
+        }
+
+        fileprivate func near(_ bounds: CGRect?) -> [(id: ID, point: CGPoint)] {
+            switch bounds {
+            case let rect?: index.entriesIntersecting(rect).map { ($0.id, $0.bounds.origin) }
+            case nil: index.entries.map { ($0.id, $0.bounds.origin) }
             }
         }
-
-        private func coordinate(_ point: CGPoint) -> CGFloat { axis == .horizontal ? point.x : point.y }
-
-        private func range(in bounds: CGRect) -> Range<Int> {
-            let lower = axis == .horizontal ? bounds.minX.nextDown : bounds.minY.nextDown
-            let upper = axis == .horizontal ? bounds.maxX.nextUp : bounds.maxY.nextUp
-            return ordered.partitioningIndex { coordinate($0.point) >= lower }..<ordered.partitioningIndex { coordinate($0.point) > upper }
-        }
-
-        fileprivate func near(_ bounds: CGRect?) -> ArraySlice<Target> { ordered[bounds.map(range) ?? ordered.indices] }
     }
 
     private let targets: Targets
@@ -155,6 +214,32 @@ extension View {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: View {
+    private let viewport: CanvasViewport
+    private let index: SpatialIndex<ID>
+    private let viewportMargin: CGFloat
+    private let pinned: Set<ID>
+    private let content: (SpatialEntry<ID>) -> Content
+
+    public init(
+        viewport: CanvasViewport, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ViewBuilder content: @escaping (SpatialEntry<ID>) -> Content
+    ) {
+        self.viewport = viewport
+        self.index = index
+        self.viewportMargin = viewportMargin
+        self.pinned = pinned
+        self.content = content
+    }
+
+    public var body: some View {
+        let visible = viewport.visibleEntries(in: index, viewportMargin: viewportMargin)
+        let visibleIDs = Set(visible.map(\.id))
+        let retained = pinned.isEmpty ? [] : index.entries.filter { pinned.contains($0.id) && !visibleIDs.contains($0.id) }
+        let entries = retained.isEmpty ? visible : (visible + retained).sorted { $0.order < $1.order }
+        ForEach(entries, id: \.id) { entry in content(entry) }
+    }
+}
+
 private struct CanvasPlacementModifier: ViewModifier {
     @Environment(\.canvasPlacementViewport) private var viewport
     let placement: CanvasPlacement
@@ -231,10 +316,15 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         handle.contentShape(.interaction, Rectangle()).focusable(canMove, interactions: .edit).focused($handleFocused).pointerDrag(
             Drag.Configuration(minimumDistance: canvasStyle.handleDragMinimumDistance, isCancellableByScrollGesture: true, cancelsOnEscape: true), coordinateSpace: .canvasViewport, isEnabled: canMove,
             onTransition: handleDragTransition
-        ).onKeyPress(keys: Set(Self.nudges.map(\.key))) { press in
-            switch (press.modifiers.isEmpty, Self.nudges.first { nudge in nudge.key == press.key }) {
-            case (true, let command?) where nudge(by: command.direction): .handled
-            default: .ignored
+        ).onKeyPress(keys: Set(Self.nudges.map(\.key)).union([.escape])) { press in
+            switch (press.key, press.modifiers, Self.nudges.first { nudge in nudge.key == press.key }) {
+            case (.escape, _, _) where activeDrag != nil:
+                movement = movement.cancelled
+                return .handled
+            case (_, let modifiers, let command?) where modifiers.isSubset(of: [.shift, .numericPad]):
+                let multiplier: CGFloat = modifiers.contains(.shift) ? 10 : 1
+                return nudge(by: command.direction, multiplier: multiplier) ? .handled : .ignored
+            default: return .ignored
             }
         }.accessibilityElement(children: .ignore).accessibilityLabel(handleAccessibilityLabel).accessibilityActions {
             switch (canNudge, activeDrag != nil) {
@@ -294,10 +384,10 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         ]
     }
 
-    @discardableResult private func nudge(by direction: CGSize) -> Bool {
+    @discardableResult private func nudge(by direction: CGSize, multiplier: CGFloat = 1) -> Bool {
         switch viewport {
         case let viewport? where canNudge:
-            let step = resolvedKeyboardStep
+            let step = resolvedKeyboardStep * multiplier
             let inverse = CGAffineTransform(scaleX: 1 / viewport.scale, y: 1 / viewport.scale).rotated(by: -viewport.rotation.radians)
             let delta = CGSize(width: direction.width * step, height: direction.height * step).applying(inverse)
             return commit(CGPoint(x: position.x + delta.width, y: position.y + delta.height))

@@ -78,6 +78,30 @@ struct MarkdownSourceRendering: Sendable {
     let runs: [Run]
     let syntax: CodeSyntaxSnapshot?
 
+    func shifted(replacing range: NSRange, delta: Int, documentLength: Int) -> Self {
+        let oldUpper = range.upperBound
+        let shiftedRuns: [Run] = runs.compactMap { run in
+            switch (run.range.upperBound <= range.location, run.range.location >= oldUpper) {
+            case (true, _): run.range.upperBound <= documentLength ? run : nil
+            case (_, true):
+                let next = NSRange(location: run.range.location + delta, length: run.range.length)
+                return next.location >= 0 && next.upperBound <= documentLength
+                    ? Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role) : nil
+            default: nil
+            }
+        }
+        return Self(runs: shiftedRuns, syntax: syntax.map { CodeSyntaxSnapshot(source: $0.source, spans: $0.renderingSpans.shifted(replacing: range, delta: delta, documentLength: documentLength)) })
+    }
+
+    func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
+        let shiftedRuns: [Run] = runs.compactMap { run in
+            edit.shiftedUntouchedRange(run.range, documentLength: documentLength).map { next in
+                Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role)
+            }
+        }
+        return Self(runs: shiftedRuns, syntax: syntax.map { CodeSyntaxSnapshot(source: $0.source, spans: $0.renderingSpans.shifted(by: edit, documentLength: documentLength)) })
+    }
+
     @concurrent static func render(_ source: String, configuration: MarkdownEditingConfiguration) async -> Self {
         let parsed = configuration.parse(source)
         let sourceRuns = parsed.runs.compactMap { run in run.markdownSourcePosition.flatMap { Range($0, in: source) }.map { (run, NSRange($0, in: source)) } }

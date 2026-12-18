@@ -152,7 +152,7 @@ public closed record Figure {
     private sealed class RetainedImage(Owned<rhino_handle> owned) {
         private int _refs = 1;
 
-        public rhino_handle Handle => owned.Value;
+        public rhino_handle Handle { get; } = owned.Value;
 
         public RetainedImage Retain() {
             Interlocked.Increment(ref _refs);
@@ -172,8 +172,12 @@ public closed record Figure {
         private int _users = 1;
         private bool _retired;
 
-        public static Scene CreateEmpty()
-            => new(BoundingBox.Empty, static _ => unit, ImmutableDictionary.Create<DisplayImage, RetainedImage>(ReferenceEqualityComparer.Instance), [], []);
+        public Scene() : this(
+            BoundingBox.Empty,
+            static _ => unit,
+            ImmutableDictionary.Create<DisplayImage, RetainedImage>(ReferenceEqualityComparer.Instance),
+            [],
+            []) { }
 
         public ImmutableDictionary<DisplayImage, RetainedImage> Images { get; } = images;
         public BoundingBox Bounds { get; } = bounds;
@@ -221,7 +225,7 @@ public closed record Figure {
     }
 
     private sealed class SceneSlot {
-        private Scene _current = Scene.CreateEmpty();
+        private Scene _current = new();
 
         public Scene Current => Volatile.Read(ref _current);
 
@@ -275,8 +279,8 @@ public closed record Figure {
                     }
                 }
             })
-            let prior = slot.Swap(next)
-            from released in Calls.Each(prior.Retire())
+            from prior in IO.lift(() => slot.Swap(next))
+            from released in IO.lift(prior.Retire).Bind(static releases => Calls.Each(releases))
             select unit).OnMainThread.Uninterrupted;
 
     private Seq<DisplayImage> Images

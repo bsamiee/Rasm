@@ -218,11 +218,19 @@ internal sealed record ArchRow(int Bays = 1) {
            select frames;
 }
 
+internal sealed record ArchWallStation(double Across, double CrestElevation, double Depth);
+
 internal sealed record ArchWall(double Top, double Depth) {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Guid Source { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Option<double> CrestElevation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Seq<ArchWallStation> Stations { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Seq<Option<ArchWall>> Bays { get; init; }
+
+    public Option<ArchWall> AtBay(int index) => Bays.IsEmpty ? Some(this) : Bays.At(index).Bind(identity);
 }
 
 internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
@@ -230,6 +238,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public Option<ArchRing> Ring { get; init; }
     public ArchRow Row { get; init; } = new();
     public Option<ArchWall> Wall { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Seq<Guid> OpeningSources { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OutwardDepth { get; init; }
 
@@ -279,9 +290,10 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal Fin<Seq<Arch>> Bays
         => Row is { Bays: 1, Rail.IsNone: true } ? Seq(this)
-            : s_stood.GetValue(this, static arch => new(() => arch.Frames.Bind(frames => frames.Traverse(frame =>
+            : s_stood.GetValue(this, static arch => new(() => arch.Frames.Bind(frames => frames.Map((frame, index) =>
                 ArchSpan.Validated(frame.PointAt(-arch.Length / 2d, 0d), frame.PointAt(arch.Length / 2d, 0d), frame.ZAxis)
-                    .Map(span => arch with { Span = span, Row = new() })).As()))).Value;
+                    .Map(span => arch with { Span = span, Row = new(), Wall = arch.Wall.Bind(wall => wall.AtBay(index)) }))
+                .Traverse(identity).As()))).Value;
 
     internal Seq<Arch> Stood => Bays.IfFail(Seq(this));
 
@@ -458,6 +470,7 @@ internal sealed record ArchDraft(ArchSpan Span, Func<Arch, Arch> Dressed, Option
     public bool Named { get; init; }
     public bool Centered { get; init; }
     public bool Turned { get; init; }
+    public bool AlongFace { get; init; }
 
     public bool Faces(ArchSpan span) => Eye.ForAll(eye => span.Normal * eye <= 0d);
 }
@@ -473,6 +486,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
     public bool Thrust { get; init; }
     public Option<ArchFamily> Relatives { get; init; }
     public int MenuRow { get; init; }
+    public Option<Guid> MenuViewport { get; init; }
     public Option<(Guid Owner, ArchFamily Family)> Primary { get; init; }
     public ArchIncrements Increments { get; init; } = ArchIncrements.Current;
 
@@ -540,13 +554,18 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default) {
         Atom<HashSet<Guid>> pinned = Pinned(doc);
-        StateSource<(Guid Owner, Arch State)> arches = Arch.Definition.Owned(doc, touched);
-        HostEvent<Unit> nearby = (ArchIncrements.Changed + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
-            + DocumentEvents.UnitsChanged.In(doc).Signal()
-            + DocumentEvents.ObjectAdded.In(doc).Choose(static args => Conversions.Present(Arch.Definition.HasState(args.TheObject), unit))
-            + DocumentEvents.ObjectDeleted.In(doc).Choose(static args => Conversions.Present(Arch.Definition.HasState(args.TheObject), unit))
-            + DocumentEvents.ObjectUndeleted.In(doc).Choose(static args => Conversions.Present(Arch.Definition.HasState(args.TheObject), unit))
-            + DocumentEvents.ObjectReplaced.In(doc).Signal()).PerTurn().Signal();
+        StateSource<(Guid Owner, Arch State)> raw = Arch.Definition.Owned(doc, touched);
+        (Guid Owner, Arch State) Current((Guid Owner, Arch State) row) => (row.Owner, WallOpening.Current(doc, row.Owner, row.State));
+        StateSource<(Guid Owner, Arch State)> arches = raw with {
+            Read = raw.Read.Bind(rows => IO.lift(() => rows.Map(Current).Strict()).OnMainThread),
+            Write = commit => raw.Write(commit with { Change = row => {
+                (Guid Owner, Arch State) current = Current(row);
+                return commit.Change(current).Map(next => next == current ? row : next);
+            } }),
+        };
+        HostEvent<Unit> nearby = (HostEvent.Of(Index(doc)).Signal() + ArchIncrements.Changed
+            + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
+            + DocumentEvents.UnitsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()).PerTurn().Signal();
         IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
         StateSource<bool> thrust = new(
             scope.Map(ids => Seq(ids.Exists(pinned.Value.Contains))),
@@ -556,14 +575,14 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
                       from changed in pinned.SwapIO(current => visible ? current.AddRange(ids) : current.RemoveRange(ids))
                       select unit);
         return StateSource.Join(
-            StateSource.Join(arches, thrust, StateSource.Held((Family: Option<ArchFamily>.None, Row: 0)),
+            StateSource.Join(arches, thrust, StateSource.Held((Family: Option<ArchFamily>.None, Row: 0, Viewport: Option<Guid>.None)),
                 static (owned, shown, menu) => (Owned: owned, Thrust: shown, Menu: menu), static held => held),
             new StateReading<(Seq<Arch> All, double Metres, Option<(Guid Owner, ArchFamily Family)> Primary)>(Read(doc), nearby.Feed),
             (one, read) => new ArchState(one.Owned.State, Nearest(one.Owned.State, read.All), read.Metres) {
-                Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Menu.Family, MenuRow = one.Menu.Row,
+                Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Menu.Family, MenuRow = one.Menu.Row, MenuViewport = one.Menu.Viewport,
                 Primary = read.Primary, Increments = ArchIncrements.Current,
             },
-            static state => ((state.Owner, state.Arch), state.Thrust, (state.Relatives, state.MenuRow)));
+            static state => ((state.Owner, state.Arch), state.Thrust, (state.Relatives, state.MenuRow, state.MenuViewport)));
     }
 
     public static Seq<Arch> Nearest(Arch arch, Seq<Arch> all) {
@@ -575,16 +594,49 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
         return toSeq(all.Choose(other => Optional(other.Stood.MinBy(Distance))).OrderBy(Distance).Take(4)).Strict();
     }
 
-    public static IO<(Seq<Arch> All, double Metres, Option<(Guid Owner, ArchFamily Family)> Primary)> Read(RhinoDoc doc)
-        => (from viewport in IO.lift(() => Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))
-           from all in Arch.Found(doc, found => found.IsSelected(checkSubObjects: false) is not 0
-               || viewport.ForAll(seen => seen.IsVisible(found.Geometry.GetBoundingBox(accurate: false))
-                   || Arch.Definition.ObjectIds(found).Tail.Exists(id => doc.Objects.FindId(id) is { } member && seen.IsVisible(member.Geometry.GetBoundingBox(accurate: false)))))
+    private static readonly ConditionalWeakTable<RhinoDoc, Atom<Option<HashMap<Guid, Arch>>>> s_index = [];
+
+    private static Atom<Option<HashMap<Guid, Arch>>> Index(RhinoDoc doc)
+        => s_index.GetValue(doc, static _ => Atom(Option<HashMap<Guid, Arch>>.None));
+
+    internal static IO<Unit> Follow(RhinoDoc doc) {
+        Atom<Option<HashMap<Guid, Arch>>> index = Index(doc);
+        HostEvent<Guid> added = (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectUndeleted.In(doc))
+            .Choose(static args => Optional(args.TheObject).Filter(Arch.Definition.HasState).Map(static owner => owner.Id));
+        HostEvent<Guid> deleted = DocumentEvents.ObjectDeleted.In(doc).Choose(args =>
+            Optional(args.TheObject).Map(static owner => owner.Id).Filter(id => index.Value.Exists(rows => rows.ContainsKey(id))));
+        HostEvent<Guid> changed = DocumentEvents.ObjectReplaced.In(doc).Choose(replaced =>
+            Conversions.Present(index.Value.Exists(rows => rows.ContainsKey(replaced.Deleted.Id)), replaced.Deleted.Id));
+        return from observations in (added + deleted + changed).Within(id =>
+                   from owner in IO.lift(() => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted))
+                   let state = owner.Bind(static found => Arch.Definition.State(found).ToOption())
+                   from updated in index.SwapMaybeIO(prior =>
+                       from rows in prior
+                       let next = state.Match(arch => rows.AddOrUpdate(id, arch), () => rows.Remove(id))
+                       where rows != next
+                       select Some(next))
+                   select unit)
+               from loaded in Arch.Found(doc)
+               from indexed in index.SwapIO(_ => Some(toHashMap(loaded.Map(static row => (row.Object.Id, row.Arch)))))
+               select unit;
+    }
+
+    public static IO<(Seq<Arch> All, double Metres, Option<(Guid Owner, ArchFamily Family)> Primary)> Read(RhinoDoc doc, bool includeSelected = false)
+        => (from view in IO.lift(() => Optional(doc.Views.ActiveView))
+           from all in Index(doc).Value.Match(
+               Some: rows => IO.lift(() => toSeq(rows.AsIterable()).Choose(row => Optional(doc.Objects.FindId(row.Key))
+                   .Filter(static found => !found.IsDeleted).Map(found => (Object: found, Arch: row.Value))).Strict()),
+               None: () => Arch.Found(doc))
+           let viewport = view.Map(static active => active.ActiveViewport)
+           let selected = all.Filter(static row => row.Object.IsSelected(checkSubObjects: false) is not 0)
+           let neighbours = all.Filter(row => (includeSelected || row.Object.IsSelected(checkSubObjects: false) is 0)
+               && viewport.ForAll(seen => seen.IsVisible(row.Object.Geometry.GetBoundingBox(accurate: false))
+                   || Arch.Definition.ObjectIds(row.Object).Tail.Exists(id => doc.Objects.FindId(id) is { } member && seen.IsVisible(member.Geometry.GetBoundingBox(accurate: false)))))
            select (
-               All: all.Filter(static row => row.Object.IsSelected(checkSubObjects: false) is 0).Map(static row => row.Arch).Strict(),
+               All: neighbours.Map(row => WallOpening.Current(doc, row.Object.Id, row.Arch)).Strict(),
                Metres: LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters),
-               Primary: all.Find(static row => row.Object.IsSelected(checkSubObjects: false) is not 0)
-                   .Map(static row => (row.Object.Id, row.Arch.Shape.Type.Family)))).OnMainThread;
+               Primary: selected.Head.Map(static row => (row.Object.Id, row.Arch.Shape.Type.Family)))).OnMainThread;
+
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

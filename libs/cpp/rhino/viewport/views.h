@@ -37,6 +37,8 @@ typedef struct rhino_world_axes_icon {
 
 [[gnu::nothrow]] rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid viewport, const void* projection, bool record);
 
+[[gnu::nothrow]] rhino_status rhino_viewport_state_restore(void* viewport, const void* snapshot);
+
 // --- [CONSTRUCTION PLANES]
 
 [[gnu::nothrow]] rhino_status rhino_construction_z_axis_set(void* viewport, bool visible);

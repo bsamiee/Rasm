@@ -462,18 +462,16 @@ internal static class ArchGuides {
         double maxPier = count > 1 ? (length - count * Rhino.RhinoMath.ZeroTolerance) / (count - 1d) : 0d;
         int maxBays = gap > 0d ? int.Min(arch.RowCapacity, int.CreateSaturating(1d + length / gap)) : arch.RowCapacity;
         int divisions = int.Log2(arch.RowCapacity) + 2;
-        Option<Rail> Track(double low, double current, double high, Func<double, double> location) {
-            if (!(high > low && current >= low && current <= high))
-                return None;
-
-            return Rail.Through(toSeq(Enumerable.Range(0, divisions + 1).Select(index => double.Lerp(low, high, index / (double)divisions))
-                .Append(current).Distinct().Order().Select(at => {
+        Option<Rail> Track(double low, double current, double high, Func<double, double> station, Func<double, double> value, Func<double, double> location)
+            => high > low && current >= low && current <= high
+                ? Rail.Through(toSeq(Enumerable.Range(0, divisions + 1).Select(index => value(double.Lerp(station(low), station(high), index / (double)divisions)))
+                .Append(low).Append(current).Append(high).Where(at => at >= low && at <= high).Distinct().Order().Select(at => {
                     double along = double.Clamp(location(at), 0d, length);
                     return (At: at, Point: along <= 0d ? curve.PointAtStart : along >= length ? curve.PointAtEnd : curve.PointAtLength(along));
-                }).DistinctBy(static point => point.Point)).Strict());
-        }
+                }).DistinctBy(static point => point.Point)).Strict()) : None;
 
-        return (Track(1d, count, int.Max(count, maxBays), at => first + (length + gap) * (1d / at - 1d / count)),
-            count > 1 ? Track(minimum, arch.Pier, maxPier, at => second + (at - arch.Pier) / count) : None);
+        static double Inverse(double value) => 1d / value;
+        return (Track(1d, count, int.Max(count, maxBays), Inverse, Inverse, at => first + (length + gap) * (1d / at - 1d / count)),
+            count > 1 ? Track(minimum, arch.Pier, maxPier, identity, identity, at => second + (at - arch.Pier) / count) : None);
     }
 }

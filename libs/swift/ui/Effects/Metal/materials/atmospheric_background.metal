@@ -4,6 +4,8 @@
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Atmosphere {
@@ -20,7 +22,7 @@ static inline auto sphere_distance(const float3 point, const float3 ray, const f
     const float projection = metal::dot(point, ray);
     const float distance = metal::fast::length(point);
     const float discriminant = projection * projection + (radius - distance) * (radius + distance);
-    const float delta = metal::sqrt(discriminant);
+    const float delta = metal::precise::sqrt(discriminant);
     return -projection + float2(-delta, delta);
 }
 
@@ -35,17 +37,17 @@ static inline auto transmittance(const float2 depth, const Atmosphere atmosphere
 
 static inline auto scaled_complement(const float2 value) -> float2 {
     constexpr float fitted = 2.9110F;
-    return fitted / ((fitted - 1.0F) * metal::sqrt(M_PI_F) * value + metal::sqrt(M_PI_F * value * value + fitted * fitted));
+    return fitted / ((fitted - 1.0F) * metal::fast::sqrt(M_PI_F) * value + metal::fast::sqrt(M_PI_F * value * value + fitted * fitted));
 }
 
 static inline auto optical_depth(const float3 point, const float3 sun, const Atmosphere atmosphere) -> float2 {
     const float2 scale = float2(8.0F, 1.2F);
-    const float radius = metal::length(point);
+    const float radius = metal::fast::length(point);
     const float cosine = metal::dot(point, sun) / radius;
-    const float closest = radius * metal::sqrt(metal::max(0.0F, 1.0F - cosine * cosine));
-    const float2 outward =
-        metal::sqrt(0.5F * M_PI_F * radius * scale) * scaled_complement(metal::sqrt(0.5F * radius / scale) * metal::abs(cosine)) * metal::exp((atmosphere.ground_radius - radius) / scale);
-    const auto grazing = [&] { return 2.0F * metal::sqrt(0.5F * M_PI_F * closest * scale) * metal::exp((atmosphere.ground_radius - closest) / scale) - outward; };
+    const float closest = radius * metal::fast::sqrt(metal::max(0.0F, 1.0F - cosine * cosine));
+    const float2 outward = metal::fast::sqrt(0.5F * M_PI_F * radius * scale) * scaled_complement(metal::fast::sqrt(0.5F * radius / scale) * metal::abs(cosine))
+                           * metal::fast::exp((atmosphere.ground_radius - radius) / scale);
+    const auto grazing = [&] { return 2.0F * metal::fast::sqrt(0.5F * M_PI_F * closest * scale) * metal::fast::exp((atmosphere.ground_radius - closest) / scale) - outward; };
     return cosine >= 0.0F ? outward : closest < atmosphere.ground_radius ? float2(1e4F) : grazing();
 }
 
@@ -184,7 +186,7 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
         };
         const auto incident = [&](const float density) __attribute__((always_inline)) {
             const float transmission = metal::fast::exp(-density * step);
-            const float powder = 1.0F - metal::fast::exp(-2.0F * density * step);
+            const float powder = 1.0F - transmission * transmission;
             const float height_share = metal::saturate((altitude - clouds.base.x) / metal::max(clouds.base.y - clouds.base.x, 1e-4F));
             const float3 ambient = metal::mix(float3(0.24F, 0.31F, 0.44F), float3(0.44F, 0.56F, 0.76F), height_share) * 0.42F;
             const float3 scattered = ambient + sunlight * (sample.y * (0.58F + 0.42F * powder));
