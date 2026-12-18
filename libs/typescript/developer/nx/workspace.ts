@@ -7,6 +7,7 @@ import { detectNewlineGraceful } from 'detect-newline';
 import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { NxError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -29,7 +30,6 @@ const findManifest = (specifier: string, base?: string | URL) =>
         Option.filter((f) => basename(f) === 'package.json'),
         Option.getOrUndefined,
     );
-const isContained = (rel: string): boolean => rel === '' || (!isAbsolute(rel) && !posix.isAbsolute(rel) && rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\'));
 const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/v, '') || '.';
 const ancestors = (at: string): readonly string[] => Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
 const decode = <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
@@ -49,8 +49,8 @@ const NxWorkspace = {
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
     library: readPackageManifest(import.meta.url),
     findManifest,
-    isContained,
-    isWorkspacePath: (rel: string): boolean => isContained(rel) && !normalizePath(rel).split('/').includes('node_modules'),
+    isContained: isContainedRelativePath,
+    isWorkspacePath: (rel: string): boolean => isContainedRelativePath(rel) && !normalizePath(rel).split('/').includes('node_modules'),
     normalizeRoot,
     ancestors,
     relativize: (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.',

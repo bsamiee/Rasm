@@ -653,8 +653,8 @@ const Plugin = Object.assign(
                 const lists = { listings: Array.dedupe(stated.listings ?? []), installed: Array.dedupe(stated.installed ?? []), environment: Array.dedupe(['CACHE_DIR', ...(stated.environment ?? [])]), ...(stated.executables !== undefined && { executables: Array.dedupe(stated.executables) }) };
                 return { file, cacheable: Array.isReadonlyArrayNonEmpty(stated.sources ?? []), entry: { result, sources, ...lists, warnings: stated.warnings ?? [], edges: stated.edges ?? [] } };
             });
-            const entriesByFile = new Map([...hits, ...evaluated.map(({ file, entry }) => [file, entry] as const)]);
-            const ordered = files.flatMap((file) => Array.fromNullishOr(entriesByFile.get(file)).map((entry) => [file, entry] as const));
+            const evaluatedByFile = new Map(evaluated.map(({ file, entry }) => [file, entry] as const));
+            const ordered = files.flatMap((file) => Array.fromNullishOr(hits.get(file) ?? evaluatedByFile.get(file)).map((entry) => [file, entry] as const));
             ordered.flatMap(([, entry]) => entry.warnings).forEach((warning) => emitPluginWorkerLog('warn', warning));
             state.edges = ordered.flatMap(([, entry]) => entry.edges);
             const freshEntries = evaluated.filter(({ cacheable }) => current && cacheable);

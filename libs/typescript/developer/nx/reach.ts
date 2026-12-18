@@ -1,12 +1,5 @@
 import { Array, Filter, Graph, Option } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const traverse = <N>(frontier: readonly N[], seen: ReadonlySet<N>, neighbors: (node: N) => Iterable<N>): readonly N[] => {
-    const next = Array.dedupe(frontier.flatMap((node) => Array.fromIterable(neighbors(node)))).filter((node) => !seen.has(node));
-    return Array.isReadonlyArrayNonEmpty(next) ? [...next, ...traverse(next, seen.union(new Set(next)), neighbors)] : [];
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Reach = Object.assign(
@@ -32,7 +25,11 @@ const Reach = Object.assign(
     {
         from: <N>(start: Iterable<N>, neighbors: (node: N) => Iterable<N>, excludeStart = false): readonly N[] => {
             const seeds = Array.dedupe(Array.fromIterable(start));
-            const rest = traverse(seeds, new Set(seeds), neighbors);
+            const waves = Array.unfold({ frontier: seeds, seen: new Set(seeds) }, ({ frontier, seen }) => {
+                const next = Array.dedupe(frontier.flatMap((node) => Array.fromIterable(neighbors(node)))).filter((node) => !seen.has(node));
+                return Option.liftPredicate(next, Array.isArrayNonEmpty).pipe(Option.map((nodes) => [nodes, { frontier: nodes, seen: seen.union(new Set(nodes)) }] as const));
+            });
+            const rest = Array.flatten(waves);
             return excludeStart ? rest : [...seeds, ...rest];
         },
     },
