@@ -73,17 +73,19 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
         bool selected = collection.Chosen.Bind(static choice => choice.Value).Bind(static selection => selection.Lead)
             .Exists(key => items.Exists(item => collection.Identity(item) == key));
         bool gallery = collection.Weight.IsNone && controls > 0f;
-        int count = gallery ? int.Min(items.Count, ComparisonPage.Length) : items.Count;
-        float expansion = gallery && (count > 1 || !selected) ? Hovered : 0f;
-        float ideal = items.IsEmpty ? 0f : (selected ? Chosen : Rest) + (count - 1) * (Rest + Spacing) + expansion;
-        float room = gallery ? float.Min(Available - controls, ideal) : Available - controls;
+        float budget = float.Max(1f, Available - controls);
+        float lead = selected ? Chosen : Rest;
+        int fits = 1 + int.Max(0, int.CreateSaturating(float.Floor((budget - lead) / (Rest + Spacing))));
+        int count = int.Min(items.Count, int.Min(fits, ComparisonPage.Length));
+        float ideal = items.IsEmpty ? 0f : lead + (count - 1) * (Rest + Spacing);
+        float room = gallery ? float.Min(budget, ideal) : budget;
         return collection with {
             Arrangement = new Arrangement.Frames {
                 Height = DarkroomInterface.Fixed(Height),
                 Rest = DarkroomInterface.Fixed(Rest) with { Limits = new Limits(new Metric.Points(gallery ? Rest : 1f), None) },
-                Chosen = new Metric.Points(float.Clamp(room - Rest, Rest, Chosen)),
+                Chosen = new Metric.Points(float.Clamp(room - (count > 1 ? Rest + Spacing : 0f), Rest, Chosen)),
                 PreserveWidths = gallery,
-                Hovered = new Metric.Points(gallery ? expansion : selected ? 0f : Hovered),
+                Hovered = new Metric.Points(!gallery && selected ? 0f : Hovered),
                 Magnified = new Metric.Points(63f),
                 Neighbours = [new Metric.Points(35f), new Metric.Points(20f)],
                 Spacing = new Metric.Points(Spacing),
