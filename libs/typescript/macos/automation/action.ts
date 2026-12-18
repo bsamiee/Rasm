@@ -63,6 +63,7 @@ class StepOutcome extends Schema.Opaque<StepOutcome>()(
         openedContainer: Schema.optionalKey(Element.Ref),
         restored: Schema.optionalKey(AutomationError.Stated),
         blockedBy: Schema.optionalKey(Schema.Natural),
+        disturbed: omitDefault.list(Schema.Struct({ invariant: Schema.Literals(['pointer', 'front', 'keyFocus', 'keyWindow', 'windowOrder', 'windowFrame']), repaired: Schema.Boolean })),
     }),
 ) {}
 class Pasteboard extends Schema.Opaque<Pasteboard>()(

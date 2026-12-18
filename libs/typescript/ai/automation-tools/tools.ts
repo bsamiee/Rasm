@@ -144,7 +144,7 @@ const applications = Tool.make('applications', {
         arguments: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: 'Process arguments of a new instance' })),
         environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables of a new instance' })),
         new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Opens an instance beside running ones' })),
-        activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front' })),
+        activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front, which steps and views work without' })),
         opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
         mode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits' }))),
@@ -220,7 +220,7 @@ const Tools = {
         parameters: Schema.Struct({
             steps: Schema.Array(Step).check(Schema.isMinLength(1)),
             record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
-            observe: Action.Policy.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, foreground fallback, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.' }),
+            observe: Action.Policy.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.' }),
         }),
         success: Schema.Struct({
             steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
@@ -243,11 +243,14 @@ const Tools = {
                         { reasons: ['NoChangeSeen', 'UnansweredMayHaveRun', 'OutsideWindow'], next: `${view.name} of front` },
                         { reasons: ['NoBackingStore'], next: `${applications.name} open with activate` },
                         { reasons: ['StartsWindowDrag'], next: 'press with to' },
+                        { reasons: ['ForegroundRequired'], next: 'act with observe foreground' },
+                        { reasons: ['HardwareButtonHeld'], next: 'the same step again' },
                         { reasons: ['AlreadyRunning'], next: `${applications.name} open with new` },
                     ] satisfies readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'Cancelled' | 'Ended' | 'Reported'>[]; readonly next: string }[]
                 )
                     .map(({ reasons, next }) => `${EITHER.format(reasons.map(String.uncapitalize))} -> ${next}`)
                     .join('; ')}.`,
+                'Steps act on the target behind other applications, so open without activate and observe foreground only where a reason names it.',
             ]),
         ),
     ),
