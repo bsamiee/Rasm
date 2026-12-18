@@ -77,6 +77,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             from installed in _shown.SwapIO(_ => Some(fresh))
             let cleared = prior.Cleared()
             from recycled in _spare.SwapIO(_ => Some(cleared))
+            from redrawn in Redrawn
             select unit).OnMainThread;
 
     private static IO<T> Listed<T>(DisplayList list, IO<T> sent)
@@ -127,11 +128,23 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private IO<Seq<Guid>> Ports
         => source.Host switch {
-            WidgetHost.Overlay { View: ViewScope.One { Target: var target } } => Viewports.With(document, target, static held => IO.pure(Seq(held.Viewport.Id))),
-            WidgetHost.Overlay { View: ViewScope.Active } => IO.lift(() => Optional(document.Views.ActiveView).Map(static view => view.ActiveViewportID).ToSeq()),
-            WidgetHost.Overlay { Viewports: { IsSome: true } views } => IO.lift(() => toSeq(document.Views.GetViewList(ViewTypeFilter.All))
-                .Filter(view => views.Exists(shows => shows(view))).Map(static view => view.ActiveViewportID).Strict()),
+            WidgetHost.Overlay overlay when overlay.View is not ViewScope.Every || overlay.Viewports.IsSome => Viewed(overlay, static (_, viewport) => viewport.Id),
             WidgetHost.Overlay or WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn => IO.pure(Seq(Guid.Empty)),
+        };
+
+    private IO<Unit> Redrawn => source.Host switch {
+        WidgetHost.Overlay overlay => Viewed(overlay, static (view, _) => view)
+            .Map(static views => views.Iter(static view => view.Redraw())),
+        WidgetHost.Drawn => unitIO,
+        WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips => IO.lift(document.Views.Redraw),
+    };
+
+    private IO<Seq<T>> Viewed<T>(WidgetHost.Overlay overlay, Func<RhinoView, RhinoViewport, T> read) where T : notnull
+        => overlay.View switch {
+            ViewScope.One { Target: var target } => Viewports.With(document, target, held => IO.pure(Seq(read(held.View, held.Viewport)))),
+            ViewScope.Active => IO.lift(() => Optional(document.Views.ActiveView).Map(view => read(view, view.ActiveViewport)).ToSeq()),
+            ViewScope.Every => IO.lift(() => toSeq(document.Views.GetViewList(ViewTypeFilter.All))
+                .Filter(view => overlay.Viewports.ForAll(shows => shows(view))).Map(view => read(view, view.ActiveViewport)).Strict()),
         };
 
     private rhino_status Hosted(rhino_session* session, Guid viewport, rhino_handle* attached)

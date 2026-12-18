@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -231,8 +230,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                                                           select unit)
            from tracked in history.Watch(document)
            let refreshed = IO.lift(() => refresh.Value).Bind(static held => held)
-           let redraw = source.Host is WidgetHost.Overlay or WidgetHost.Drawn ? (Redraw)new Redraw.Overlays() : new Redraw.AllViews()
-           from tick in MainLoop.Mailbox<Unit, Unit>(_ => Commits.Drawn(document, redraw, refreshed))
+           from tick in MainLoop.Mailbox<Unit, Unit>(_ => refreshed)
            from transient in atomIO(Widget.Empty)
            from motion in atomIO(Option<(RhinoViewport View, Transform Motion)>.None)
            from inspection in source.InspectionKey.Traverse(key => Inspect(document, key, source.Inspecting)).As()
