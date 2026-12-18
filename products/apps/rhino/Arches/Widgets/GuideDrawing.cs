@@ -261,11 +261,11 @@ internal static class GuideDrawing {
         Seq<Arch> bays = arch.Stood;
         Readout ratio = Readout.Of(double.Abs(standing.Push), Scale.Percent.Notation);
         Readout thrust = standing.Push < 0d ? Readout.Of($"Horizontal pull {ratio} of weight") : Readout.Of($"Horizontal push {ratio} of weight");
-        Readout criterion = standing.LeastWithin.Map(static band => band switch {
-            var limit when limit == ThrustBand.MiddleThird => Readout.Of("Minimum within the middle third"),
-            var limit when limit == ThrustBand.Ring => Readout.Of("Minimum within the beds"),
+        Readout criterion = standing.LeastWithin.Map<Readout>(static band => band switch {
+            var limit when limit == ThrustBand.MiddleThird => "Minimum within the middle third",
+            var limit when limit == ThrustBand.Ring => "Minimum within the beds",
             var limit => Readout.Of($"Minimum within the central {Readout.Of((double)limit, Scale.Percent.Notation)} of the beds"),
-        }).IfNone(Readout.Of("Closest trial line"));
+        }).IfNone("Closest trial line");
         double scale = 68d / double.Max(standing.Weight, double.Max(Complex.Abs(joints[0].Force), Complex.Abs(joints[^1].Force)));
         Widget bearings = standing.Stands ? Monoid.combine(Seq((Bay: bays[0], Joint: joints[0], Side: -1d), (Bay: bays[^1], Joint: joints[^1], Side: 1d)).Map(row => {
             Rhino.Geometry.Plane face = row.Bay.Facing;
@@ -283,7 +283,7 @@ internal static class GuideDrawing {
                 },
                 .. LabelPlace.Beside,
             ]) with { Frame = new PartFrame.Facing(springing) });
-        })) : Label(Readout.Of(Standing.Sentence(arch, standing)), arch.Top, LabelPlace.Beside);
+        })) : Label(Standing.Sentence(arch, standing), arch.Top, LabelPlace.Beside);
         double bottom = double.Min(0d, joints.Min(static joint => joint.Force.Imaginary));
         double range = double.Max(0d, joints.Max(static joint => joint.Force.Imaginary)) - bottom;
         (Widget plot, Scalar near) = state.Theme.Filter(_ => range is > 0d and < double.PositiveInfinity)

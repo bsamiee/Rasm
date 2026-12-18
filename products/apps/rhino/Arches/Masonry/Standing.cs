@@ -44,7 +44,7 @@ internal sealed class Standing {
                        let weight = Complex.Abs(ring.Resultant)
                        from least in s_bands.Fold(Fin.Succ(Option<Standing>.None), (previous, band) => previous.Bind(found =>
                            found.IsSome
-                               ? Fin.Succ(found)
+                               ? found
                                : ring.LeastThrust(band, CancellationToken.None).Map(line => line.Map(held => new Standing(held, weight, section, band)))))
                        from standing in least.Map(static held => Fin.Succ(held))
                            .IfNone(() => ring.Closest(CancellationToken.None).Map(line => new Standing(line, weight, section, None)))
