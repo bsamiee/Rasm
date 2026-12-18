@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Numerics;
 using Darkroom.Looks;
 using Darkroom.Queue;
-using Rasm.Data;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Grade;
@@ -885,7 +884,7 @@ internal static class EffectRows {
     private static EffectEdit.Insert Insertion(EffectChain stack, EffectKind kind) {
         HashSet<Guid> used = toHashSet(stack.Effects.Map(static effect => effect.Id) + stack.Unread.Map(static effect => effect.Id));
         Guid id = Enumerable.InfiniteSequence(0, 1)
-            .Select(at => ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Id(kind.Id).Integer(at)).Id)
+            .Select(at => Rasm.Data.ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Id(kind.Id).Integer(at)).Id)
             .First(candidate => candidate != Guid.Empty && !used.Contains(candidate));
         return new(kind.First with { Id = id });
     }

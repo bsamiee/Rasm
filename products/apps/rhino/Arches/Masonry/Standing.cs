@@ -36,12 +36,11 @@ internal sealed class Standing {
     public static Option<Standing> Of(Arch arch) => Solve(arch).ToOption();
 
     public static Fin<Standing> Solve(Arch arch)
-        => from section in arch.Section.ToFin(Fault.Of(ArchReason.Line, subject: null))
-           from standing in s_solved.GetOrAdd((section.Shape, section.Ring, arch.Above),
-               key => from ring in section.Masonry(key.Above)
-                      from line in ring.Closest(CancellationToken.None)
-                      select new Standing(line, Complex.Abs(ring.Resultant), section))
-           select standing;
+        => arch.Section.ToFin(Fault.Of(ArchReason.Line, subject: null)).Bind(section =>
+            s_solved.GetOrAdd((section.Shape, section.Ring, arch.Above),
+                key => from ring in section.Masonry(key.Above)
+                       from line in ring.Closest(CancellationToken.None)
+                       select new Standing(line, Complex.Abs(ring.Resultant), section)));
 
     public static string Sentence(Arch arch)
         => Solve(arch).Match(Succ: standing => Sentence(arch, Some(standing)), Fail: error => Unavailable(arch, error));
