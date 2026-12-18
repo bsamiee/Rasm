@@ -2,6 +2,7 @@ internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 public import CoreGraphics
+internal import Dispatch
 internal import Encoding
 internal import Keyboard
 internal import OrderedCollections
@@ -176,6 +177,7 @@ extension InputRoute {
         }
 
         let deliver = { @Sendable (event: CGEvent, stamp: Int64) -> Result<Void, AutomationError> in
+            event.timestamp = DispatchTime.now().uptimeNanoseconds
             event.setIntegerValueField(.eventSourceUserData, value: stamp)
             let positioned = Self.keyed.contains(event.type) ? nil : CGPoint(x: event.location.x - target.window.frame.minX, y: event.location.y - target.window.frame.minY)
             _ = positioned.map { location in ServerConnection.setEventWindowLocation(event, location) }
@@ -186,8 +188,16 @@ extension InputRoute {
             case (false, _): .success(connection.post(event, to: receiver))
             }
         }
-        let lead = pointed.flatMap { index in
-            CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: timeline[index].event.location, mouseButton: .left)
+        let lead = pointed.flatMap { index -> CGEvent? in
+            let opening = timeline[index]
+            return switch (opening.event.type, opening.transition) {
+            case (_, .press(.button)), (_, .press(.pen)), (.scrollWheel, .press(.wheel)), (.scrollWheel, nil):
+                CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: opening.event.location, mouseButton: .left).map { move in
+                    move.flags = opening.event.flags.union(.maskNonCoalesced)
+                    return move
+                }
+            default: nil
+            }
         }
         var delivery = DeliveryState(start: clock.now)
         do throws(AutomationError) {

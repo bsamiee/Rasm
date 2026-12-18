@@ -109,7 +109,7 @@ extension SIMD2 where Scalar == Double {
 extension CGEvent {
     fileprivate func stamped(flags: CGEventFlags, at point: SIMD2<Double>?, as kind: CGEventType? = nil, integers: [(CGEventField, Int64)] = [], doubles: [(CGEventField, Double)] = []) -> CGEvent {
         self.flags = flags
-        location = point.map { at in CGPoint(x: at.x, y: at.y) } ?? location
+        _ = point.map { at in location = CGPoint(x: at.x, y: at.y) }
         type = kind ?? type
         integers.forEach { field, value in setIntegerValueField(field, value: value) }
         doubles.forEach { field, value in setDoubleValueField(field, value: value) }
@@ -237,8 +237,8 @@ extension Input {
                             }
                         return (
                             offset,
-                            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: .zero, mouseButton: button ?? .left)?.stamped(
-                                flags: flags.union(.maskNonCoalesced), at: sample.at, integers: integers, doubles: doubles)
+                            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: sample.at.x, y: sample.at.y), mouseButton: button ?? .left)?.stamped(
+                                flags: flags.union(.maskNonCoalesced), at: nil, integers: integers, doubles: doubles)
                         )
                     }
                 }
