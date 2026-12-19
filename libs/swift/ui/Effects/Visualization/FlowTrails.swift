@@ -25,7 +25,7 @@ public struct FlowTrails: Sendable {
     ) throws(RenderingError) -> (state: Self, passes: [Pass]) {
         try RenderingError.require(size.x > 0 && size.y > 0 && count > 0 && count <= Int(UInt32.max) && lifetime.lowerBound > 0 && lifetime.upperBound.isFinite, .parameters)
         let scatter = starts?.record(at: 0) ?? ScatterRecord()
-        let needsPicture = starts.map { $0.needsLight || $0.picture != nil } ?? false
+        let needsPicture = starts.map { $0.needsLight || !$0.pictures.isEmpty } ?? false
         try RenderingError.require(!needsPicture || picture != nil, .effectCase)
         let extent = SIMD2<Float>(size)
         let smallestCell = 0.5 / Double(min(size.x, size.y))
@@ -49,7 +49,8 @@ public struct FlowTrails: Sendable {
     }
 
     public func advance(
-        with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, colorReferenceSpeed: Float, ramp: VisualizationRamp, radius: Float? = nil, depositsPerSecond: Float = 60
+        with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, colorReferenceSpeed: Float, ramp: VisualizationRamp, radius: Float? = nil, depositsPerSecond: Float = 60,
+        ageFalloff: Float = 1, feather: Float = 1
     ) throws(RenderingError) -> (next: Self, passes: [Pass]) {
         try writing.validateWrite(inputs: [velocity, texture], matchingSize: false, usage: .renderTarget)
         try RenderingError.require(!StorageIdentity.overlaps(velocity, texture), .disjointStorage)
@@ -69,17 +70,21 @@ public struct FlowTrails: Sendable {
                 buffers: [.buffer(particles.reading), .buffer(particles.writing), .value(SIMD2(travel, deltaTime)), .value(emission), .value(starts?.record(at: elapsed) ?? ScatterRecord())],
                 grid: .threads(RasterVisualization.grid(count)))
             let retention = fadeHalfLife > 0 ? exp2(-deltaTime / fadeHalfLife) : 0
-            let viewport = Pass.Argument.value(SIMD4(emission.extent.x, emission.extent.y, radius ?? (starts == nil ? 1.5 : 0), reference))
             let fade = Pass.RenderCommand.draw(
                 .functions(vertex: "flow_trails_screen", fragment: "flow_trails_fade", library: .bundle(EffectLibrary.bundle)), .primitives(.triangleStrip, vertexCount: 4),
                 fragmentBindings: Pass.bindings([texture], buffers: [.value(retention), .value(tick)]))
-            let trails = Pass.RenderCommand.draw(
-                .functions(vertex: "flow_trails_vertex", fragment: "flow_trails_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
-                .primitives(.triangleStrip, vertexCount: 4, instances: count),
-                vertexBindings: Pass.bindings(buffers: [
-                    .buffer(particles.reading), .buffer(particles.writing), viewport, .buffer(try writing.device.buffer(copying: ramp.stops.span, label: "FlowTrailRamp")), .value(ramp.count)
-                ]), fragmentBindings: [.buffer(0): .value(deposits)])
-            let paint = Pass.render(descriptor: .color(writing, load: .dontCare), label: "FlowTrails", deposits > 0 ? [fade, trails] : [fade])
+            let trails: [Pass.RenderCommand] =
+                deposits > 0
+                ? [
+                    .draw(
+                        .functions(vertex: "flow_trails_vertex", fragment: "flow_trails_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                        .primitives(.triangleStrip, vertexCount: 4, instances: count),
+                        vertexBindings: Pass.bindings(buffers: [
+                            .buffer(particles.reading), .buffer(particles.writing), .value(SIMD4(emission.extent.x, emission.extent.y, radius ?? (starts == nil ? 1.5 : 0), reference)),
+                            .array(ramp.stops, accesses: []), .value(ramp.count), .value(SIMD2(ageFalloff.isFinite ? max(0, ageFalloff) : 1, feather.isFinite ? max(0, feather) : 1))
+                        ]), fragmentBindings: [.buffer(0): .value(deposits)])
+                ] : []
+            let paint = Pass.render(descriptor: .color(writing, load: .dontCare), label: "FlowTrails", [fade] + trails)
             let next = Self(
                 texture: writing, count: count, starts: starts, writing: texture, particles: (particles.writing, particles.reading), emission: emission, picture: picture, frame: tick, elapsed: elapsed
             )

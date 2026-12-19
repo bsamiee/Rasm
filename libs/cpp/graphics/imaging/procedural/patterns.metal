@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -70,23 +70,26 @@ inline auto ramp_mean(const metal_table_texture bins, const Segment segment, con
 
 // --- [GRADIENTS]
 
-inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point, const float2 extent) -> float2 {
+inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point, const float2 extent) -> float3 {
     const auto radial = [&] {
         const float2 scaled = point / extent;
         const float level = metal::fast::length(scaled);
-        return float2(level, level > 0.0F ? metal::fast::length(scaled / (extent * level)) : 1.0F / extent.y);
+        return float3(level, level > 0.0F ? scaled / (extent * level) : float2(0.0F, 1.0F / extent.y));
     };
     const auto box = [&] {
         const float2 reach = metal::abs(point / extent);
-        return reach.x >= reach.y ? float2(reach.x, 1.0F / extent.x) : float2(reach.y, 1.0F / extent.y);
+        const float2 slope = metal::copysign(1.0F / extent, point);
+        return reach.x >= reach.y ? float3(reach.x, slope.x, 0.0F) : float3(reach.y, 0.0F, slope.y);
     };
     switch (kind) {
     case gradient_kind_code_linear:
-        return float2(0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x));
+        return float3(0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x), 0.0F);
     case gradient_kind_code_radial:
         return radial();
-    case gradient_kind_code_angular:
-        return float2(metal::precise::atan2(point.y, point.x) / math_tau + 0.5F, 1.0F / (math_tau * metal::fast::length(point)));
+    case gradient_kind_code_angular: {
+        const float radius = metal::length(point);
+        return radius > 0.0F ? float3(metal::precise::atan2(point.y, point.x) / math_tau + 0.5F, (float2(-point.y, point.x) / radius) / (math_tau * radius)) : float3(0.5F, INFINITY, 0.0F);
+    }
     case gradient_kind_code_box:
         return box();
     }
@@ -96,10 +99,9 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void ramp_bins(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    constant Ramp_bins& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void ramp_bins(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant Ramp_bins& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float at = (float(position.y * output.get_width() + position.x) + 0.5F) / float(output.get_width() * output.get_height());
     const float level = parameters.profile == metal_wave_profile_code_square ? float(at >= 1.0F - parameters.duty) : wave_level(parameters.profile, at);
     const float4 color = ramp_sample(colors, 0U, colors.get_width(), parameters.offset, level);
@@ -108,8 +110,8 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
 
 [[kernel]] void ramp_totals(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> bins [[texture(1)]],
-    metal::texture2d<float, metal::access::read> within [[texture(2)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> within [[texture(2)]]) {
+    const uint2 position = grid_position();
     const uint2 last = uint2(bins.get_width() - 1U, position.y * output.get_width() + position.x);
     output.write(within.read(last) + bins.read(last), position);
 }
@@ -119,13 +121,14 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
     metal::texture2d<float, metal::access::read> within [[texture(2)]],
     metal::texture2d<float, metal::access::read> totals [[texture(3)]],
     metal::texture2d<float, metal::access::read> groups [[texture(4)]],
-    constant Ramp_gradient& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
-    const auto [at, slope] = gradient_parameter(parameters.kind, transform(parameters.frame) * float3(float2(position), 1.0F), float2(parameters.extent));
-    const float footprint = slope / float(metal::min(output.get_width(), output.get_height()));
+    constant Ramp_gradient& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const auto frame = transform(parameters.frame);
+    const float3 gradient = gradient_parameter(parameters.kind, frame * float3(float2(position), 1.0F), float2(parameters.extent));
+    const float footprint = metal::all(metal::isfinite(gradient.yz)) ? metal::length(float2(metal::dot(gradient.yz, frame[0]), metal::dot(gradient.yz, frame[1]))) : INFINITY;
     const auto segment = ramp_segment(bins, within, totals, groups);
     const auto wrap = parameters.kind == gradient_kind_code_angular ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp;
-    output.write(ramp_mean(bins, segment, float2(at, footprint), wrap), position);
+    output.write(ramp_mean(bins, segment, float2(gradient.x, footprint), wrap), position);
 }
 
 [[kernel]] void stripe_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -133,32 +136,31 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
     metal::texture2d<float, metal::access::read> within [[texture(2)]],
     metal::texture2d<float, metal::access::read> totals [[texture(3)]],
     metal::texture2d<float, metal::access::read> groups [[texture(4)]],
-    constant Stripe_layer& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
-    const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
+    constant Stripe_layer& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const auto frame = transform(parameters.frame);
+    const float2 point = frame * float3(float2(position), 1.0F);
     const float2 bend = float2(parameters.bend);
     const float2 direction = float2(metal::select(-bend.y, bend.y, point.x >= 0.0F), bend.x);
     const float radius = metal::fast::length(point);
     const float travel = metal::mix(metal::dot(point, direction), radius, parameters.radial);
-    const float slope = metal::fast::length(metal::mix(direction, radius > 0.0F ? point / radius : direction, parameters.radial));
+    const float2 gradient = metal::mix(direction, radius > 0.0F ? point / radius : direction, parameters.radial);
     const float at = metal::fract(travel / parameters.wavelength) + parameters.start;
-    const float width = slope / (parameters.wavelength * float(metal::min(output.get_width(), output.get_height())));
+    const float width = metal::length(float2(metal::dot(gradient, frame[0]), metal::dot(gradient, frame[1]))) / parameters.wavelength;
     output.write(ramp_mean(bins, ramp_segment(bins, within, totals, groups), float2(at, width), metal_wrap_mode_code_periodic), position);
 }
 
-[[kernel]] void corner_colors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    constant float& ease [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void corner_colors(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant float& ease [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
     const auto color = [&](const uint index) { return colors.read(uint2(index, 0U)); };
     output.write(corner_shade(uv, ease, color(0U), color(1U), color(2U), color(3U)), position);
 }
 
-[[kernel]] void color_field_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> points [[texture(1)]],
-    constant Color_field_layer& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void color_field_layer(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> points [[texture(1)]], constant Color_field_layer& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
     const auto site = [&](const uint index) { return points.read(uint2(2U * index, 0U)).xy; };
     const auto color = [&](const uint index) { return points.read(uint2(2U * index + 1U, 0U)); };
@@ -169,10 +171,9 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
     output.write(premultiply(painted), position);
 }
 
-[[kernel]] void grid_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    constant Grid_layer& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void grid_layer(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant Grid_layer& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const auto color = [&](const uint index) { return colors.read(uint2(index, 0U)); };
     output.write(grid_shade(parameters, color(0U), color(1U), color(2U), transform(parameters.frame) * float3(float2(position), 1.0F)), position);
 }

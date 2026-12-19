@@ -27,23 +27,28 @@ static_assert(sizeof(metal_star_parameters) == 152U && alignof(metal_star_parame
 #ifdef __METAL_VERSION__
 static inline auto star_glare(const float gain) -> float { return gain / (1.0F + gain); }
 
-static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain) -> float {
+[[gnu::always_inline]] static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain) -> float {
     constexpr float seen = 0.001F;
     const float lit = gain * star_glare(gain) / seen;
     return size * metal::clamp(2.0F * metal::max(metal::fast::powr(metal::max(lit * stars.halo, 0.0F), 1.0F / 3.0F), metal::fast::sqrt(metal::max(lit * stars.spikes, 0.0F))), 3.5F, 64.0F);
 }
 
-static inline auto star_smear(const metal_star_parameters stars, const float2 at, const Scatter_lattice lattice) -> float2 {
+[[gnu::always_inline]] static inline auto star_smear(const metal_star_parameters stars, const float2 at, const Scatter_lattice lattice) -> float2 {
     return float2(stars.streak) * metal::fast::exp2(stars.elements.parallax * lattice.depth) + at * (lattice.approach * stars.flight);
 }
 
 template <typename Read, typename Tint>
-[[gnu::always_inline]] static inline auto star_light(const metal_star_parameters stars, const float2 at, const float pixel, const Read read, const Tint tint) -> float3 {
+[[gnu::always_inline]] static inline auto star_light(const metal_star_parameters stars,
+    const float2 at,
+    const float pixel,
+    const Read read,
+    const Tint tint,
+    const float placement = -1.0F,
+    const float2 variation = float2(0.0F),
+    const float rotation = 0.0F,
+    const float ray_width = 1.0F) -> float3 {
     const metal_scatter_parameters scatter = stars.elements;
     const float finest = 0.6F * pixel;
-    const float jitter = 1.0F - scatter.evenness;
-    const float2 slopes = float2(scatter.growth, scatter.rise);
-    const float2 limits = metal::max(float2(scatter.size.value, scatter.gain.value), 0.0F) * metal::max(float2(scatter.size.least, scatter.gain.least), 1.0F);
     const auto lit = [&](const float3 held, const Scattered star, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
         const float radius = metal::min(star_reach(stars, star.size, star.gain), 2.0F * lattice.cell);
         const float2 smear = star_smear(stars, star.site, lattice);
@@ -55,18 +60,18 @@ template <typename Read, typename Tint>
             const float squared = distance / (star.size * star.size);
             const float edge = 1.0F - distance / (radius * radius);
             const float fall = 1.0F / (1.0F + 0.25F * squared);
-            const auto spikes = [&] {
+            const auto spikes = [&]() __attribute__((always_inline)) {
                 const float sector = math_tau / stars.points;
-                const float angle = metal::precise::atan2(delta.y, delta.x);
-                const float across = metal::fast::sqrt(squared) * metal::sin(angle - sector * metal::rint(angle / sector));
+                const float angle = metal::precise::atan2(delta.y, delta.x) - rotation;
+                const float across = metal::fast::sqrt(squared) * metal::sin(angle - sector * metal::rint(angle / sector)) / ray_width;
                 return stars.spikes * metal::fast::exp(-across * across);
             };
-            const auto twinkled = [&] {
+            const auto twinkled = [&]() __attribute__((always_inline)) {
                 const float3 phase = stars.rate * stars.elements.time + 64.0F * star.draw.y + float3(0.0F, 0.17F, 0.31F);
                 const float3 noise = float3(gradient_noise(phase.x, star.key), gradient_noise(phase.y, star.key), gradient_noise(phase.z, star.key));
                 return metal::fast::exp2(stars.twinkle * noise);
             };
-            const float rays = stars.spikes > 0.0F && stars.points > 0.0F ? spikes() : 0.0F;
+            const float rays = stars.spikes > 0.0F && stars.points > 0.0F && ray_width > 0.0F ? spikes() : 0.0F;
             const float glare = fall * (stars.halo * metal::fast::sqrt(fall) + rays);
             const float spread = metal::fast::exp(-0.5F * squared) + star_glare(star.gain) * glare;
             const float light = star.gain * star.share / (1.0F + trail / (star.size * metal::fast::sqrt(math_tau)));
@@ -77,9 +82,10 @@ template <typename Read, typename Tint>
     };
     const auto planned = [&](const int level) __attribute__((always_inline)) {
         const Scatter_lattice lattice = scatter_lattice(scatter, level);
+        const float jitter = placement < 0.0F ? 1.0F - scatter.evenness : placement;
         const float bound = 2.0F * lattice.cell;
         const float half_cell = 0.5F * jitter * lattice.cell;
-        const float2 most = limits * metal::fast::exp2(slopes * lattice.depth + metal::max(slopes, 0.0F));
+        const float2 most = scatter_attribute_bound(scatter, lattice, variation);
         const float max_radius = metal::min(star_reach(stars, metal::max(most.x, finest), most.y), bound);
         const float max_radius2 = max_radius * max_radius * 1.002F;
         const float k = lattice.approach * stars.flight;
@@ -88,7 +94,7 @@ template <typename Read, typename Tint>
         const float v_len = metal::length(v);
         const bool tight = s_min > 0.1F;
         const float r_eff = tight ? metal::min(max_radius / s_min, bound) : bound;
-        const float bound_pad = k > 0.5F ? (2.0F * k - 1.0F) / s_min * max_radius : 0.0F;
+        const float bound_pad = tight && k > 0.5F ? (2.0F * k - 1.0F) / s_min * max_radius : 0.0F;
         const float tau_max = tight && v_len > 1e-6F ? metal::min(1.0F / s_min, (bound + bound_pad) / v_len) : 0.0F;
         const float2 sweep = v * tau_max;
         const float sweep_len = v_len * tau_max;
@@ -131,6 +137,6 @@ template <typename Read, typename Tint>
     };
     return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F
                ? float3(0.0F)
-               : scatter_swept(scatter, at, finest, read, float3(0.0F), planned, near_site, lit, scatter_start(scatter), int(scatter.levels) - 1);
+               : scatter_swept(scatter, at, finest, read, float3(0.0F), planned, near_site, lit, scatter_start(scatter), int(scatter.levels) - 1, Scatter_projection<float3>{}, placement, variation);
 }
 #endif

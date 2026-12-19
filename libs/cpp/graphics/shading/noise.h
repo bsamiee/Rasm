@@ -95,6 +95,7 @@ typedef struct metal_noise_parameters {
     metal_noise_source_parameters source;
     metal_packed_float3x2 frame;
     metal_seed_parameters seed;
+    float fourth_coordinate;
 } metal_noise_parameters;
 
 typedef struct metal_normals_parameters {
@@ -117,7 +118,7 @@ static_assert(sizeof(metal_gabor_parameters) == 12U && alignof(metal_gabor_param
 static_assert(sizeof(metal_magic_parameters) == 4U && alignof(metal_magic_parameters) == 4U);
 static_assert(sizeof(metal_wave_noise_parameters) == 16U && alignof(metal_wave_noise_parameters) == 4U);
 static_assert(sizeof(metal_noise_source_parameters) == 104U && alignof(metal_noise_source_parameters) == 4U);
-static_assert(sizeof(metal_noise_parameters) == 140U && alignof(metal_noise_parameters) == 4U);
+static_assert(sizeof(metal_noise_parameters) == 144U && alignof(metal_noise_parameters) == 4U);
 static_assert(sizeof(metal_normals_parameters) == 20U && alignof(metal_normals_parameters) == 4U);
 static_assert(sizeof(metal_tiled_parameters) == 48U && alignof(metal_tiled_parameters) == 8U);
 
@@ -136,7 +137,7 @@ struct Noise_point {
         : at(point, 0.0F), rank(3) {}
 
     Noise_point(const float4 point, const int dimensions = 4)
-        : at(point), rank(dimensions) {}
+        : at(point), rank(metal::clamp(dimensions, 1, 4)) {}
 
     auto operator*(const float scale) const -> Noise_point { return {at * scale, rank}; }
 };
@@ -369,13 +370,17 @@ static inline auto period_product(const float left, const float right) -> float 
 
 static inline auto gabor(const Noise_point point, const metal_gabor_parameters wavelet, const uint field) -> float2 {
     constexpr uint impulses = 8U;
-    const int rank = metal::clamp(point.rank, 2, 3);
+    const int rank = metal::clamp(point.rank, 2, 4);
     const float isotropy = 1.0F - wavelet.anisotropy;
     const Lattice_point lattice = lattice_split({point.at, metal::min(point.rank, rank)});
     const auto oriented = [&](const float4 draw) -> float4 {
         const float2 turn = bearing(wavelet.orientation + (rank == 2 ? draw.x - 0.5F : draw.y) * M_PI_F * isotropy);
         const float2 tilt = rank == 2 ? float2(0.0F, 1.0F) : bearing(M_PI_F / 2.0F + draw.x * M_PI_F * isotropy);
-        return float4(tilt.y * turn, tilt.x, 0.0F);
+        const auto hypersphere = [&] {
+            const float angle = metal::asin(metal::sqrt(draw.x)) * isotropy;
+            return float4(metal::cos(angle) * turn, metal::sin(angle) * bearing(math_tau * draw.z));
+        };
+        return rank == 4 ? hypersphere() : float4(tilt.y * turn, tilt.x, 0.0F);
     };
     const auto packet = [&](const float2 phasor, const float4 neighbor, const uint2 fields) -> float2 {
         const int4 cell = lattice_neighbor(lattice.cell, neighbor);
@@ -383,10 +388,11 @@ static inline auto gabor(const Noise_point point, const metal_gabor_parameters w
         const float4 reach = lattice.local - neighbor - ranked(center, rank);
         const float spread = metal::length_squared(reach);
         const auto wave = [&]() -> float2 {
-            const float projected = metal::dot(reach, oriented(unit_draws(cell, fields.y)));
+            const float4 draw = unit_draws(cell, fields.y);
+            const float projected = metal::dot(reach, oriented(draw));
             const float window = metal::exp(-M_PI_F * spread) * (0.5F + 0.5F * metal::cospi(spread));
             const float phase = 2.0F * period_product(wavelet.frequency, projected);
-            return metal::copysign(window, center.w - 0.5F) * float2(metal::cospi(phase), metal::sinpi(phase));
+            return metal::copysign(window, (rank == 4 ? draw.w : center.w) - 0.5F) * float2(metal::cospi(phase), metal::sinpi(phase));
         };
         return spread < 1.0F ? phasor + wave() : phasor;
     };
@@ -569,9 +575,10 @@ static inline auto basis_sample(const metal_noise_source_parameters source, cons
     const auto wave = [&]() -> float {
         const float2 travel = float2(metal::select(point.x, metal::length(point.xy), source.wave.type == metal_wave_type_code_rings), point.z);
         const float2 phase = travel - metal::rint(travel);
-        const float periods = phase.x - phase.y + source.wave.phase / math_tau;
+        const float slice = source.dimensions == 4 ? point.w : 0.0F;
+        const float periods = phase.x - phase.y + source.wave.phase / math_tau + (slice - metal::rint(slice));
         const auto bent = [&]() -> float {
-            const Noise_point within{float4(point.xy, 0.0F, 0.0F) * (math_tau / 20.0F * source.wave.detail_scale), source.dimensions};
+            const Noise_point within{float4(point.xy, 0.0F, slice) * (math_tau / 20.0F * source.wave.detail_scale), source.dimensions};
             return periods + source.distortion * fbm(within, source.octaves, branch(field, 0U)) / math_tau;
         };
         return wave_level(source.wave.profile, source.distortion == 0.0F ? periods : bent());

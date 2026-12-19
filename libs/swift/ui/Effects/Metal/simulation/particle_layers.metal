@@ -59,14 +59,7 @@ static inline auto particle_image_sample(const metal::texture2d<float> image, co
 
 static inline auto image_particle_uv(const uint slot, const uint2 lattice) -> float2 { return (float2(slot % lattice.x, slot / lattice.x) + 0.5F) / float2(lattice); }
 
-static inline auto image_position_key(const float2 position) -> uint {
-    const uint2 packed = uint2(metal::saturate(position) * 32767.0F);
-    const uint2 groups = (packed | (packed << 8U)) & 0x00FF00FFU;
-    const uint2 nibbles = (groups | (groups << 4U)) & 0x0F0F0F0FU;
-    const uint2 pairs = (nibbles | (nibbles << 2U)) & 0x33333333U;
-    const uint2 alternating = (pairs | (pairs << 1U)) & 0x55555555U;
-    return 1U + (alternating.x | (alternating.y << 1U));
-}
+static inline auto image_position_key(const float2 position) -> uint { return 1U + morton_code(ushort2(metal::saturate(position) * float(metal::numeric_limits<ushort>::max() >> 1U))); }
 
 static inline auto image_luminance_key(const float4 color) -> uint {
     const float luminance = straight_luma(color);
@@ -136,12 +129,11 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     device Image_particle* const particles [[buffer(0)]],
     constant uint4& lattices [[buffer(1)]],
     constant shader_image_placement& bounds [[buffer(2)]],
-    constant float4& motion [[buffer(3)]],
-    constant uint2& parameters [[buffer(4)]],
-    const device uint2* const correspondence [[buffer(5)]],
+    constant shader_image_particle_motion& motion [[buffer(3)]],
+    const device uint2* const correspondence [[buffer(4)]],
     const uint index [[thread_position_in_grid]]) {
     const bool covering = shader_image_pairing(image_pairing) == shader_image_pairing_covered;
-    const uint slots = parameters.x;
+    const uint slots = motion.slots;
     const uint2 counts = covering ? correspondence[2U * slots + sizeof(uint4) / sizeof(uint2)] : uint2(0U);
     const uint total = metal::max(counts.x, counts.y);
     const auto covered = [&]() {
@@ -175,16 +167,16 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float2 to = endpoints[1].uv;
         const float2 first = from.x >= 0.0F ? bounds.source.xy + from * bounds.source.zw : bounds.target.xy + to * bounds.target.zw;
         const float2 second = to.x >= 0.0F ? bounds.target.xy + to * bounds.target.zw : first;
-        const float progress = motion.x;
+        const float progress = motion.progress;
         const float movement = metal::sinpi(progress);
         const float along = metal::smoothstep(0.0F, 1.0F, progress);
         const float2 path_uv = from.x >= 0.0F && to.x >= 0.0F ? metal::mix(from, to, along) : metal::max(from, to);
-        const float excursion = motion.y * movement;
-        const float2 displacement = excursion != 0.0F ? particle_curl(path_uv, 0.12F, parameters.y) * excursion : float2(0.0F);
+        const float excursion = motion.excursion * movement;
+        const float2 displacement = excursion != 0.0F ? particle_curl(path_uv, motion.turbulence_scale, motion.seed) * excursion : float2(0.0F);
         const auto from_ink = [&]() { return endpoints[0].visible ? particle_image_sample(source, from, 0.25F / float2(lattices.xy)) : float4(0.0F); };
         const auto to_ink = [&]() { return endpoints[1].visible ? particle_image_sample(target, to, 0.25F / float2(lattices.zw)) : float4(0.0F); };
         const float4 ink = progress == 0.0F ? from_ink() : progress == 1.0F ? to_ink() : metal::mix(from_ink(), to_ink(), progress);
-        const float radius = motion.z * (1.0F - motion.w * (1.0F - movement));
+        const float radius = motion.radius * (1.0F - motion.shrink * (1.0F - movement));
         return {float4(metal::mix(first, second, along) + displacement, radius, 0.0F), ink};
     };
     particles[index] = !covering || index < total ? evaluate() : Image_particle{float4(0.0F), float4(0.0F)};

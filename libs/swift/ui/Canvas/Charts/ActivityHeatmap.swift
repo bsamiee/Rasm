@@ -7,6 +7,179 @@ internal import Interface
 internal import OrderedCollections
 public import SwiftUI
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct ActivityDay: Equatable, Sendable {
+    public let date: Date
+    public let level: Int
+    public let accessibilityLabel: LocalizedStringResource?
+
+    public init(_ date: Date, level: Int, accessibilityLabel: LocalizedStringResource? = nil) {
+        self.date = date
+        self.level = level
+        self.accessibilityLabel = accessibilityLabel
+    }
+}
+
+struct ActivityCell: Equatable, Sendable {
+    let date: Date
+    let week: Double
+    let weekday: Int
+    let level: Int
+    let hasSample: Bool
+    let color: Color
+    let labelText: String
+    let valueText: String
+    let fillRatio: Double
+    var start: Double { week + (1 - fillRatio) / 2 }
+    var end: Double { week + (1 + fillRatio) / 2 }
+}
+
+struct ActivityCalendar: Equatable, Sendable {
+    let calendar: Calendar
+    let days: Range<Date>
+    let weekCount: Int
+    private let firstWeekCenter: Date
+
+    init?(_ range: ClosedRange<Date>, calendar: Calendar) {
+        switch (
+            calendar.dateInterval(of: .day, for: range.lowerBound), calendar.dateInterval(of: .day, for: range.upperBound), calendar.dateInterval(of: .weekOfYear, for: range.lowerBound),
+            calendar.dateInterval(of: .weekOfYear, for: range.upperBound)
+        ) {
+        case (let firstDay?, let lastDay?, let firstWeek?, let lastWeek?) where lastDay.end > firstDay.start:
+            let lastCenter = lastWeek.start.addingTimeInterval(lastWeek.duration / 2)
+            let offset = calendar.dateComponents([.weekOfYear], from: firstWeek.start, to: lastCenter).weekOfYear
+            switch offset {
+            case let weeks? where weeks >= 0 && weeks < Int.max:
+                self.calendar = calendar
+                days = firstDay.start..<lastDay.end
+                firstWeekCenter = firstWeek.start.addingTimeInterval(firstWeek.duration / 2)
+                weekCount = weeks + 1
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+
+    func week(at index: Int) -> Range<Date>? {
+        let center = (0..<weekCount).contains(index) ? calendar.date(byAdding: .weekOfYear, value: index, to: firstWeekCenter) : nil
+        return center.flatMap { center in calendar.dateInterval(of: .weekOfYear, for: center) }.flatMap { week in
+            let start = max(days.lowerBound, week.start)
+            let end = min(days.upperBound, week.end)
+            return start < end ? start..<end : nil
+        }
+    }
+
+    func weekIndex(containing date: Date) -> Int? {
+        switch (days.contains(date), calendar.dateInterval(of: .weekOfYear, for: date), calendar.dateInterval(of: .weekOfYear, for: firstWeekCenter)) {
+        case (true, let selected?, let first?): calendar.dateComponents([.weekOfYear], from: first.start, to: selected.start).weekOfYear
+        default: nil
+        }
+    }
+
+    func date(atWeek index: Int, weekday: Int) -> Date? { week(at: index).flatMap { dates(in: $0).first { calendar.component(.weekday, from: $0) == weekday } } }
+
+    func allDates() -> some Sequence<Date> { dates(in: days) }
+
+    func dates(in range: Range<Date>) -> some Sequence<Date> {
+        sequence(first: range.lowerBound) { date in calendar.dateInterval(of: .day, for: date).map(\.end).flatMap { end in end > date && range.contains(end) ? end : nil } }
+    }
+}
+
+struct ActivityHeatmapModel: Equatable, Sendable {
+    let dates: ActivityCalendar
+    let daysByDate: [Date: ActivityDay]
+    let weekdayOrder: [Int]
+    let maxLevel: Int
+
+    init?(days: [ActivityDay], range: ClosedRange<Date>, calendar: Calendar) {
+        switch ActivityCalendar(range, calendar: calendar) {
+        case nil: return nil
+        case let dates?:
+            self.dates = dates
+            let normalized = days.lazy.filter(\.date.timeIntervalSinceReferenceDate.isFinite).map { day in (calendar.startOfDay(for: day.date), day) }.filter { dates.days.contains($0.0) }
+            let map = Dictionary(normalized, uniquingKeysWith: { _, latest in latest })
+            daysByDate = map
+            let weekdayCount = max(1, calendar.shortStandaloneWeekdaySymbols.count)
+            weekdayOrder = (0..<weekdayCount).map { index in (index + calendar.firstWeekday - 1) % weekdayCount + 1 }
+            maxLevel = map.values.map(\.level).max() ?? 0
+        }
+    }
+
+    func probe(date: Date) -> ChartProbeOutcome<Date, ActivityDay> {
+        let day = dates.calendar.startOfDay(for: date)
+        return switch (dates.days.contains(day), daysByDate[day]) {
+        case (false, _): .outOfRange
+        case (true, let entry?): .hit(position: day, value: entry)
+        case (true, nil): .missing(position: day)
+        }
+    }
+
+    func probe(week: Double, weekday: Int) -> ChartProbeOutcome<Date, ActivityDay> {
+        switch week.isFinite ? Int(exactly: week.rounded(.down)) : nil {
+        case let index?: dates.date(atWeek: index, weekday: weekday).map(probe(date:)) ?? .outOfRange
+        case nil: .outOfRange
+        }
+    }
+
+    func label(for date: Date, locale: Locale) -> String {
+        let day = dates.calendar.startOfDay(for: date)
+        switch daysByDate[day]?.accessibilityLabel {
+        case let custom?: return custom.resolved(in: locale)
+        case nil:
+            let style = Date.FormatStyle(locale: dates.calendar.locale ?? locale, calendar: dates.calendar, timeZone: dates.calendar.timeZone).month().day().year()
+            return day.formatted(style)
+        }
+    }
+
+    func valueLabel(for outcome: ChartProbeOutcome<Date, ActivityDay>, locale: Locale) -> String {
+        switch outcome {
+        case .hit(_, let entry): return entry.level.formatted(.number.locale(locale))
+        case .missing: return String(localized: "No Activity", bundle: .module, locale: locale)
+        case .outOfRange: return ""
+        }
+    }
+
+    func visibleProjection(weeks: ClosedRange<Int>, colors: [Color], fillRatio: Double, locale: Locale) -> (cells: [ActivityCell], months: OrderedDictionary<Double, Date>) {
+        let calendar = dates.calendar
+        func monthStart(for week: Range<Date>?) -> Date? { week.flatMap { range in calendar.dateInterval(of: .month, for: range.lowerBound)?.start } }
+        let weekRanges = weeks.map { index in (index: index, range: dates.week(at: index)) }
+        let priorWeek = (index: weeks.lowerBound - 1, range: dates.week(at: weeks.lowerBound - 1))
+        let monthEntries = chain(CollectionOfOne(priorWeek), weekRanges).adjacentPairs().compactMap { previous, current -> (Double, Date)? in
+            current.range.flatMap { week in monthStart(for: week) != monthStart(for: previous.range) ? (Double(current.index) + 0.5, week.lowerBound) : nil }
+        }
+        let cells = weekRanges.flatMap { entry -> [ActivityCell] in
+            entry.range.map { week in
+                dates.dates(in: week).map { date in
+                    let input = daysByDate[date]
+                    let value = input?.level ?? 0
+                    let level = min(max(0, colors.count - 1), max(0, value))
+                    let outcome: ChartProbeOutcome<Date, ActivityDay> = input.map { .hit(position: date, value: $0) } ?? .missing(position: date)
+                    return ActivityCell(
+                        date: date, week: Double(entry.index), weekday: calendar.component(.weekday, from: date), level: value, hasSample: input != nil, color: colors.isEmpty ? .clear : colors[level],
+                        labelText: label(for: date, locale: locale), valueText: valueLabel(for: outcome, locale: locale), fillRatio: fillRatio)
+                }
+            } ?? []
+        }
+        return (cells, OrderedDictionary(uniqueKeysWithValues: monthEntries))
+    }
+
+    func accessibilityProjection(locale: Locale, layoutDirection: LayoutDirection) -> ChartAccessibilityProjection {
+        let levelTitle = String(localized: "Activity Level", bundle: .module, locale: locale)
+        return ChartAccessibilityProjection(
+            title: String(localized: "Activity Heatmap", bundle: .module, locale: locale), yAxisTitle: levelTitle, yRange: 0...Double(max(1, maxLevel)), locale: locale,
+            layoutDirection: layoutDirection
+        ) {
+            let points = dates.allDates().map { date in
+                let title = label(for: date, locale: locale)
+                return ChartAccessibilityProjection.Point(x: .category(title), y: daysByDate[date].map { Double($0.level) }, label: title)
+            }
+            let axisTitle = String(localized: "Date", bundle: .module, locale: locale)
+            return (.categorical(title: axisTitle, categories: points.compactMap(\.label)), [.init(name: levelTitle, isContinuous: false, points: points)])
+        }
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct ActivityHeatmap: View {
@@ -91,9 +264,9 @@ public struct ActivityHeatmap: View {
                 case .outOfRange: nil
                 }
             }
-            chart(model, colors: colors).accessibilityChartDescriptor(ChartAccessibilityDescriptorBridge(projection: accessibility)).accessibilityValue(
-                spoken ?? Text(verbatim: ""), isEnabled: spoken != nil
-            ).chartLegend(position: .bottom, alignment: .trailing) { (showsLegend ? colors : nil).map(legend(colors:)) }.focusable(isEnabled).onKeyPress(
+            chart(model, colors: colors).accessibilityChartDescriptor(accessibility).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartLegend(
+                position: .bottom, alignment: .trailing
+            ) { (showsLegend ? colors : nil).map(legend(colors:)) }.focusable(isEnabled).onKeyPress(
                 keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
             ) { press in
                 switch press.modifiers {

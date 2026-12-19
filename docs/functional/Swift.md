@@ -4,7 +4,7 @@ Functional, expression-oriented Swift with strict memory safety, Algorithms, Asy
 
 ## [01]-[SHAPES]
 
-Struct fields multiply states and enum cases add them, so one owner holds shared fields once beside an enum of what differs:
+Use fields for independent values and enum cases for alternatives.
 
 ```swift
 struct Order: Identifiable, Sendable {
@@ -19,19 +19,19 @@ enum Phase: Equatable, Sendable {
 }
 ```
 
-- Declared types enforce an `init` invariant, name cases consumers match, own operations, or hold a group signatures repeat, other groups are tuples
-- One type replaces N differing in tag, stage, or arity (a generic or pack), in size (`Vector<let n: Int>` over `[n of Double]`), or in kind (an enum)
+- Declare types for invariants, cases, and reusable operations. Return local groups as labeled tuples
+- Use generics for element types or stages, packs for varying arity, and value generics for dimensions known at compile time
 - Synthesize `Codable` where storage matches the wire shape. Decode through the validating initializer when construction enforces an invariant
 - `RawRepresentable` structs refuse a bad value in `init?(rawValue:)`, which decoding calls for `String`, `Bool`, integer, `Float`, or `Double` alone
 - `place() -> Cart<Placed> where Stage == Draft` consumes a `Cart<Stage>: ~Copyable` draft
 - `Tagged<Self, UUID>` takes `Hashable`, `Comparable`, and `Codable` from its raw value and never unifies with another owner's ID
-- `IdentifiedArrayOf<Line>` holds order and lookup in one value: `lines[id: id]` reads and `ids` is an `OrderedSet`
-- Both attributes make `phase.placed` a `Date?`, `.is(\.draft)` tests, and `case \.draft:` matches
+- `IdentifiedArrayOf<Line>` preserves order and supports `lines[id: id]`. Its `ids` is an `OrderedSet`
+- `@CasePathable` adds `.is(\.draft)` and `case \.draft:` matching. Dynamic member lookup adds `phase.placed` as a `Date?`
 - `Line` holds `id` and `amount`, `Event` is `place(Date)`, `ship(Carrier, at: Date)`, or `cancel(Refusal)`, and `Refused` holds `phase` and `event`
 
 ## [02]-[FUNCTIONS]
 
-Methods take their subject first, key paths and case constructors serve as functions, and a predicate is a value with an algebra:
+Pass key paths, case constructors, and predicates as functions.
 
 ```swift
 struct Rule<Subject>: Sendable {
@@ -45,23 +45,25 @@ struct Rule<Subject>: Sendable {
 ```
 
 - `rules.reduce(Rule { _ in true }, &&)` folds rules, `large.pullback(\.total)` lifts one to `Order`, and `~=` matches `case express && !flagged:`
-- Overloads collapse: arity into a pack (`where repeat each Value: P`), input into `some Sequence<Item>`, result into `as type: T.Type`
-- Parameters every caller fills from one value take that value whole, and an `inout` out-parameter becomes a returned tuple
-- `borrowing` reads a noncopyable argument, `consuming` ends it, `sending` moves a value across isolation, and `borrow { }` lends noncopyable storage
+- Accept `some Sequence<Item>` for one pass and require `Collection` when the operation reuses indices
+- Default expressions infer generics left open by other arguments. Use a constrained overload when another argument can determine the type
+- Take a shared input once. Return related results as a tuple and use `inout` for exclusive updates to caller storage
+- `borrowing` lends a value, `consuming` takes ownership, and `borrow { }` lends stored data
+- Call borrowed methods inside nonescaping closures (`map { operation($0) }`). Bound method values can capture `self` beyond its borrow
 - One-use bodies stay at the call unless the operation belongs to the type or expresses a recursive or generic relation
 - Declarations stay `internal`, `package` crosses modules, `public` states the library contract, and memberwise `init` is at most `internal`
 
 ## [03]-[BRANCHING]
 
-Branches are expressions: `switch` matches the values that decide a branch, and `map` and `flatMap` compose synchronous optional work:
+Match inputs with `switch` and compose optionals with `map` and `flatMap`.
 
-| [INDEX] | [STATEMENT]                                 | [EXPRESSION]                                                                     |
-| :-----: | :------------------------------------------ | :------------------------------------------------------------------------------- |
-|  [01]   | `if let x { f(x) } else { b }`              | `x.map(f) ?? b`, or an optional `switch` when an arm suspends or throws          |
-|  [02]   | `var v = a; if c { v = b }`, `switch c { }` | `let v = c ? b : a` for values, or a `switch` over a domain enum                 |
-|  [03]   | `if n < 0 { } else if n < 10 { }`           | `switch n { case ..<0: .low; case 0..<10: .normal; default: .high }`             |
-|  [04]   | `if case .x(let p) = v { p } else { nil }`  | `v.x` or `v[case: \.x]` on a case-pathable enum, `v.is(\.x)` for a `Bool`        |
-|  [05]   | `do { return try f() } catch { return b }`  | `switch Result(catching: f)` to answer by reason, with `await` for an async call |
+| [INDEX] | [STATEMENT]                                 | [EXPRESSION]                                                                        |
+| :-----: | :------------------------------------------ | :---------------------------------------------------------------------------------- |
+|  [01]   | `if let x { f(x) } else { b }`              | `x.map(f) ?? b`, or an optional `switch` for a suspending or typed throwing default |
+|  [02]   | `var v = a; if c { v = b }`, `switch c { }` | `let v = c ? b : a` for values, or a `switch` over a domain enum                    |
+|  [03]   | `if n < 0 { } else if n < 10 { }`           | `switch n { case ..<0: .low; case 0..<10: .normal; default: .high }`                |
+|  [04]   | `if case .x(let p) = v { p } else { nil }`  | `v.x` or `v[case: \.x]` on a case-pathable enum, `v.is(\.x)` for a `Bool`           |
+|  [05]   | `do { return try f() } catch { return b }`  | `switch Result(catching: f)` to answer by reason, with `await` for an async call    |
 
 ```swift
 extension Phase {
@@ -77,20 +79,20 @@ extension Phase {
 ```
 
 - List refused cases of closed enums, `default` for an open value domain, and `@unknown default` after known cases of nonfrozen imported enums
-- `switch` expressions yield one value or throw per arm. Bind shared work first and keep a costly read in the arm that needs it
+- Bind shared work before a `switch`. Each case yields a value or throws. Keep costly reads in the case that needs them
 - Each `where` guards one pattern, and `case let (cart?, carrier?)` unwraps both optionals together
-- Flags select a value or effect description, and owned modes become cases carrying their own data
+- Keep one SwiftUI view for changes to modifier values. Use a builder `switch` for distinct views and stable IDs for repeated content
 
 ## [04]-[ITERATION]
 
-Iteration is the member naming its shape, an unfold, or a fold, and each step returns a new value:
+Unfold successive states. Fold to accumulate a value.
 
 | [INDEX] | [SHAPE]       | [MEMBER]                                                                                                                |
 | :-----: | :------------ | :---------------------------------------------------------------------------------------------------------------------- |
 |  [01]   | Running state | `reductions(_:)`, `reductions(_:_:)`, `lazy.reductions` ending at `prefix(while:)`                                      |
 |  [02]   | Runs, strides | `adjacentPairs()`, `windows(ofCount:)`, `chunked(by:)`, `chunked(on:)`, `chunks(ofCount:)`, `striding(by:)`             |
 |  [03]   | Split, search | `partitioned(by:)` (false first), `partitioningIndex(where:)`, `firstNonNil(_:)`, `minAndMax()`, `min(count:sortedBy:)` |
-|  [04]   | Key, group    | `keyed(by:)` (last wins, where `Dictionary(uniqueKeysWithValues:)` traps), `grouped(by:)`, `uniqued(on:)`               |
+|  [04]   | Key, group    | `keyed(by:)` (last wins), `grouped(by:)` (all), `uniqued(on:)` (first wins)                                             |
 |  [05]   | Join, nest    | `chain(_:_:)`, `joined(by:)`, `compacted()`, `product(_:_:)`, `combinations(ofCount:)`, `indexed()`                     |
 
 ```swift
@@ -102,15 +104,18 @@ func reachable<Node: Hashable>(from root: Node, _ successors: @escaping (Node) -
 }
 ```
 
-- `TreeSet` shares unchanged nodes where `Set` copies its table
+- Use `TreeSet` when retained versions can share unchanged nodes
+- Use `indexed()` for indices and `enumerated()` for offsets. Keep indices with their collection
+- `partitioningIndex(where:)` finds the first true element or `endIndex` in a false-then-true partition. Random access makes it logarithmic
+- Choose a collision policy for external keys. Unique-key initializers require unique input
 - Without guaranteed tail calls, unfolds replace deep recursion and `adjacentPairs().first { prior, next in prior == next }` finds a fixed point
 - `indirect enum` folds take one closure per case (`fold<R>(_ value: (Decimal) -> R, _ sum: (R, R) -> R) -> R`), so `fold({ $0 }, +)` evaluates
-- Folds over `span.indices` borrow each element in place of copying it
-- Split an overloaded chain at a typed `let` or narrow a step to a call (`{ String($0) }` over `String.init`)
+- Fold over `span.indices` and pass elements to borrowing operations
+- Split overloaded chains at typed bindings. Use `{ String($0) }` to narrow `String.init`
 
 ## [05]-[FAILURE]
 
-Absence is `T?`, an expected failure `throws(E)`, a stored outcome `Result`, a defect a trap, and independent checks accumulate:
+Use `T?` for absence, `throws(E)` for expected failure, and `Result` for a stored outcome. Accumulate independent rejection reasons. Reserve traps for defects.
 
 ```swift
 struct Rejected<Reason: Error>: Error {
@@ -126,40 +131,48 @@ func validated<Value, Reason: Error>(_ value: Value, by checks: [(Value) -> Reas
 }
 ```
 
-- `do throws(E)` binds `error` as `E` in `catch` with no cast, `catch where` answers one reason, and `throw .init(...)` infers `E`
-- Host failures convert once through one generic `catching(as:_:)` per error type, its case holding the source error as its own type, never its text
-- Closure literals throw `any Error` unless they state `throws(E) in`, function references keep `E`, and non-throwing closures bind `E` to `Never`
-- `map`, `filter`, `count(where:)`, `mapValues`, `merge`, `Optional.map` and `flatMap`, `Result.get()`, `Result(catching:)`, `Mutex.withLock` keep `E`
+- `do throws(E)` binds `error` as `E`. A `catch where` recovers one reason and forwards unmatched failures
+- Classify external errors once. Keep the source error or domain value in the case
+- Pass a typed function or spell `throws(E) in`. Unconstrained throwing literals can infer `any Error`
+- Generic `throws(E)` transforms like `Sequence.map` preserve `E`. A `rethrows` overload widens a throwing argument's error
 - Throwing right operands of `??`, `&&`, or `||` widen `E`. Switch on presence to keep a default's typed failure
-- `reduce`, `compactMap`, `Sequence.flatMap`, `first(where:)`, and `forEach` widen `E`. Use eager `map` to run every element before consumption
-- Async folds widen a throwing stream's `Failure`, and nonthrowing stream transforms preserve it
+- Preserve `E` with eager typed `map` before a total fold or lazy `Result` values to stop at the first match or failure
+- Nonthrowing async `map` preserves `Failure`. Terminal operations such as `first(where:)` can widen it
 
 ## [06]-[EFFECTS]
 
-Swift has no effect system, so a pure core returns effects as data and a shell performs them through dependencies passed as values:
+Return decisions and effect descriptions as values. Execute them through supplied dependencies.
 
 ```swift
 struct Gateway: Sendable { let charge: @Sendable (Order) async throws(Declined) -> Receipt }
 func chargeAll(_ orders: IdentifiedArrayOf<Order>, through gateway: Gateway) async -> [Order.ID: Result<Receipt, Declined>] {
     await withTaskGroup { group in
-        orders.forEach { order in group.addTask { (order.id, await Result { () async throws(Declined) in try await gateway.charge(order) }) } }
+        orders.forEach { order in
+            group.addTask {
+                let outcome = await Result { () async throws(Declined) in try await gateway.charge(order) }
+                return (order.id, outcome)
+            }
+        }
         return await Dictionary(uniqueKeysWithValues: group)
     }
 }
 ```
 
-- `async let` runs a fixed set of children, a task group any number by `addTask` in `forEach`, each a `Result`, as throwing groups widen `E`
-- Fold a stream to exhaustion or stop at a terminal element with `first(where:)`, and across isolation await the actor owning the state
-- Nonisolated `async` functions run on the caller's actor, `@concurrent` moves work off it, and `Task.immediate` runs to its first suspension
-- `~Copyable` handle owners release in `deinit`, `consuming func close()` ends in `discard self`, `defer` awaits `withTaskCancellationShield` cleanup
-- `Mutex.withLock` returns the next action for its caller to perform unlocked
+- Use `async let` for fixed child tasks and task groups for variable counts. Return `Result` from children to preserve typed failures
+- Task groups yield completion order. Include an index or ID for ordered or keyed results
+- Async iterators return `nil` on subsequent reads after returning `nil` or throwing
+- `nonisolated(nonsending)` inherits caller isolation. `NonisolatedNonsendingByDefault` infers it
+- Use `@concurrent` to switch off the caller's actor. Reconcile actor state after an `await` before committing
+- Transfer disconnected values with `sending`. Return an action from `Mutex.withLock` to perform it unlocked
+- Release `~Copyable` handles in `deinit`. A consuming `close()` that already releases the handle uses `discard self`
+- Use `withTaskCancellationShield` for awaited cleanup that must finish after cancellation
 - `makeStream(of:)` bridges a callback, `notifications(named:)` an observer, and `Observations { model.isReady }.contains(true)` awaits observed state
 - AsyncAlgorithms adds `merge`, `combineLatest`, `debounce(for:)`, `removeDuplicates()`, `chunks(ofCount:or:)`, and `share()`, which replays nothing
-- `try await operation?()` runs a selected async operation, and `forEach` runs collection effects with no typed failure to forward
+- `try await operation?()` runs a selected async operation. `forEach` runs synchronous effects without collecting their results
 
 ## [07]-[DENSITY]
 
-N near-identical declarations collapse into one table, one derivation, or one generic member the compiler checks:
+Share repeated decisions through one table, derivation, or generic operation.
 
 ```swift
 enum Channel: UInt8, CaseIterable, Codable, Sendable {
@@ -174,32 +187,30 @@ enum Channel: UInt8, CaseIterable, Codable, Sendable {
 }
 ```
 
-- Raw values hold the column a decoder reads, one `traits` tuple every other, and synthesized `Comparable` ranks cases as declared without a raw value
+- Use raw values for storage and `traits` for derived behavior. Eligible enums without raw values synthesize declaration-order `Comparable`
 - `phase.case` reads a hashable `PartialCaseKeyPath` that `grouped(by: \.phase.case)` buckets on, and `Phase.allCasePaths` lists every case
-- One result builder on an `Array.init` builds `[Effect] { shown.map(Effect.hide) }`, its `buildPartialBlock` folding any part count
+- Combine successive builder components with `buildPartialBlock`, as in `[Effect] { shown.map(Effect.hide) }`
 - Members repeated across types become one protocol extension over the shared requirement, or an attached macro where they read declaration syntax
 
 ## [08]-[SMELLS]
 
-Each smell names its rebuild:
-
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                                              |
 | :-----: | :-------------------------------------------------------------- | :--------------------------------------------------------------------- |
 |  [01]   | `guard test else { return a }`, `if test { return a }` chains   | One `switch` with an arm per exit, `flatMap` chain                     |
-|  [02]   | Untyped `throws`, `any Error`, `.mapError { }.get()` chains     | `throws(E)`, one generic function converting host calls                |
+|  [02]   | Untyped domain failures, repeated host error conversion         | `throws(E)` and one conversion at the boundary                         |
 |  [03]   | `try?` or `catch` answering `nil` or `false` for a typed reason | `catch where` per answered reason, `switch Result(catching: f)`        |
-|  [04]   | `Task { }` per event, `AsyncStream { continuation in }`         | One consumer task over `makeStream(of:)`, `Task.immediate`             |
+|  [04]   | `Task { }` per event, `AsyncStream { continuation in }`         | One consumer task over `makeStream(of:)`                               |
 |  [05]   | `addObserver` or `DispatchQueue` callbacks, `sleep` in a loop   | `notifications(named:)`, `Observations`, `actor`, `AsyncTimerSequence` |
 |  [06]   | `for`, `while`, `repeat`, `var` filled by a loop                | `map`, `first(where:)`, `group.allSatisfy(\.self)`, `forEach`          |
-|  [07]   | `enumerated()` reaching a neighbor, `while` over a cursor       | `adjacentPairs()`, `windows(ofCount:)`, `sequence(first:next:)`        |
+|  [07]   | Index arithmetic to read neighbors, `while` over a cursor       | `adjacentPairs()`, `windows(ofCount:)`, `sequence(first:next:)`        |
 |  [08]   | ID wrapper, dictionary keyed by its value's ID, case reader     | `Tagged`, `IdentifiedArray`, `@CasePathable`                           |
 |  [09]   | One-use private helper, one-call wrapper over a standard member | Body or member at its caller (`partitioned(by:)`)                      |
 |  [10]   | `static` functions over one `inout` value, assign-only `init`   | Methods returning the next value, memberwise `init` when accessible    |
 |  [11]   | Fields one event sets together, dictionaries sharing a key      | One optional struct or enum case, one dictionary of structs            |
-|  [12]   | Entry copied out of a dictionary, edited, and stored back       | `merging(_:uniquingKeysWith:)`, `Dictionary(grouping:by:)`             |
+|  [12]   | Dictionary edited by copying entries or building groups by hand | Subscript with default, `merging(_:uniquingKeysWith:)`, or `grouping`  |
 |  [13]   | One case tested across many members (`kind == .archive`)        | `traits` column or closure field per case                              |
 |  [14]   | Protocol per closure, wrapper restating a value's fields        | Struct of closures, `@dynamicMemberLookup` over a key path             |
 |  [15]   | Error case holding a `String` message or subject                | Case holding the source error or domain value, text from a `switch`    |
-|  [16]   | Unsafe borrow for a Swift consumer                              | Swift 6.5 `Span(ofOne:)`, `RawSpan(bytesOf:)` for `ConvertibleToBytes` |
+|  [16]   | Unsafe borrow for a Swift consumer                              | `Span(ofOne:)`, `RawSpan(bytesOf:)` for `ConvertibleToBytes`           |
 |  [17]   | `Dictionary(uniqueKeysWithValues: dict.map { ... })`            | `mapKeyedValues`                                                       |
 |  [18]   | One attribute repeated on each declaration of a file            | `default @MainActor`, `default @available(...)` at file scope          |

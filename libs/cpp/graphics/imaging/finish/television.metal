@@ -1,7 +1,7 @@
 #include "graphics/imaging/finish/television.h"
+#include "graphics/imaging/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,9 +20,8 @@ INSTANTIATE_STITCHABLE("cross_color", television, Cross_color_parameters, cross_
 [[kernel]] void video_sync(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> taps [[texture(1)]],
     constant Video_sync& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 position = grid_position(origin);
     const uint field = seeded(parameters.seed);
     const float height = float(output.get_height());
     const int line = int(scanline(position.y, parameters.lines, output.get_height()));
@@ -32,13 +31,21 @@ INSTANTIATE_STITCHABLE("cross_color", television, Cross_color_parameters, cross_
     const uint tap_count = taps.get_width();
     const int half_taps = int(tap_count / 2U);
     const uint jitter_stream = branch(field, 2U);
-    const auto jittered = [&](const auto& self, const float sum, const uint tap) -> float {
-        const int row = line + int(tap) - half_taps;
-        return tap < tap_count ? self(self, metal::fma(taps.read(uint2(tap, 0U)).x, normal_quantile(unit_draws(int4(0, row, 0, 0), jitter_stream).x), sum), tap + 1U) : sum;
+    const auto jittered = [&]() __attribute__((always_inline)) {
+        const float sum = fold(0U, tap_count, 1U, 0.0F, [&](const uint tap, const float held) {
+            const int row = line + int(tap) - half_taps;
+            return metal::fma(taps.read(uint2(tap, 0U)).x, normal_quantile(unit_draws(int4(0, row, 0, 0), jitter_stream).x), held);
+        });
+        return parameters.jitter * sum;
+    };
+    const auto line_jitter = [&] {
+        const bool same_line = metal::simd_all(line == metal::simd_broadcast_first(line));
+        const float value = !same_line || metal::simd_is_first() ? jittered() : 0.0F;
+        return same_line ? metal::simd_broadcast_first(value) : value;
     };
     const float distance = metal::abs(crest - metal::rint(crest / height) * height);
     const float wrinkle = parameters.wrinkle_band > 0.0F ? parameters.wrinkle * metal::saturate(1.0F - distance / parameters.wrinkle_band) : 0.0F;
-    const float jitter = parameters.jitter != 0.0F ? parameters.jitter * jittered(jittered, 0.0F, 0U) : 0.0F;
+    const float jitter = parameters.jitter != 0.0F ? line_jitter() : 0.0F;
     const float peak = parameters.head_peak;
     const float head = band < peak ? metal::saturate(band / peak) : peak < 1.0F ? metal::saturate((1.0F - band) / (1.0F - peak)) : 0.0F;
     const float shift = ((line & 1) == 0 ? 0.0F : parameters.interlace) + jitter + wrinkle + parameters.switching * head;

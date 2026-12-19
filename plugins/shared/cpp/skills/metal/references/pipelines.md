@@ -2,93 +2,97 @@
 
 ## [01]-[FUNCTION_CONSTANTS]
 
-Kernels declare `constant <type> <name> [[function_constant(<index>)]]` at program scope, and specialization errors appear at pipeline build time:
+Declare a function constant at program scope with `[[function_constant(index)]]` when specialization removes work or bindings.
 
-| [INDEX] | [MISTAKE]                                           | [ANSWER]                                       |
-| :-----: | :-------------------------------------------------- | :--------------------------------------------- |
-|  [01]   | Required function constant left unset               | Function specialization fails                  |
-|  [02]   | Constant set with another `MTLDataType`             | Nil function and an `NSError`                  |
-|  [03]   | Array length taken from a constant                  | Compile error                                  |
-|  [04]   | Function of a namespace looked up by its short name | Nil function, as its name is `<scope>::<name>` |
-
-- `functionConstantsDictionary` on an unspecialized `MTLFunction` lists each `index`, `type`, and `required` flag for validation before specialization
-- Use function constants for finite algorithm variants and ordinary arguments for frequently changing values
-- For optional resources, condition the binding with `[[function_constant(flag)]]` and the access with scalar `?:`
-- `is_function_constant_defined(<name>)` tests optional constants inside functions, avoiding `-Wglobal-constructors` warnings at program scope
+- Read `functionConstantsDictionary` on an unspecialized function for each index, type, and required flag
+- Set required values in `MTLFunctionConstantValues` using each declared `MTLDataType`. Missing or mistyped values fail specialization
+- Use `MTL4SpecializedFunctionDescriptor` for functions declaring constants and `MTL4LibraryFunctionDescriptor` for functions without them
+- Condition optional bindings with `[[function_constant(flag)]]` and their reads with scalar `?:`
+- Call `is_function_constant_defined` inside functions. Program-scope evaluation can require global initialization
+- Use template arguments for array extents. Function constants become available at pipeline creation
+- Resolve entry points through `MTLLibrary.functionNames`, including namespace qualifiers or the explicit `[[host_name]]`
 
 ## [02]-[COMPILATION_AND_SPECIALIZATION]
 
-`MTL4Compiler` can accelerate pipeline builds using compatible archives in `lookupArchives`. Compile off the frame path and keep a pipeline variant for each distinct descriptor and constant set.
+Prepare pipeline states before rendering. Share one pending compilation and its completed result per device and immutable pipeline description.
+
+- Derive cache keys and native descriptors from the same values, including library identity, stage functions, constants, linking, and output state
+- Include reflection, indirect command support, and scheduling settings when they change the compiled pipeline
+- Use async compiler methods in Swift and completion methods returning `MTL4CompilerTask` in Objective-C
+- Hand prepared states to synchronous encoders. A cold synchronous build must leave any existing async compilation entry intact
+
+Build an unspecialized render pipeline when formats or blend states vary within a shared pipeline. Mark the varying fields with `MTLPixelFormatUnspecialized` or `MTL4BlendStateUnspecialized`. Derive each descriptor from the original base.
 
 ```objcpp
-auto build_compute_async(id<MTL4Compiler> compiler,
-                         NSArray<id<MTL4Archive>>* archives,
-                         id<MTLLibrary> library,
-                         NSString* name,
-                         MTLFunctionConstantValues* constants,
-                         MTLNewComputePipelineStateCompletionHandler on_complete) -> id<MTL4CompilerTask> {
-    MTL4LibraryFunctionDescriptor* const function = [MTL4LibraryFunctionDescriptor new];
-    function.library = library;
-    function.name = name;
-    MTL4SpecializedFunctionDescriptor* const specialized = [MTL4SpecializedFunctionDescriptor new];
-    specialized.functionDescriptor = function;
-    specialized.constantValues = constants;
-    MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
-    descriptor.label = name;
-    descriptor.computeFunctionDescriptor = specialized;
-    MTL4CompilerTaskOptions* const task_options = [MTL4CompilerTaskOptions new];
-    task_options.lookupArchives = archives;
-    return [compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:task_options completionHandler:on_complete];
+auto specialize_attachment(id<MTL4Compiler> compiler,
+                           id<MTLRenderPipelineState> base,
+                           NSUInteger attachment,
+                           MTLPixelFormat format,
+                           MTL4BlendState blend,
+                           NSError** error) -> id<MTLRenderPipelineState> {
+    auto* const descriptor = static_cast<MTL4RenderPipelineDescriptor*>([base newRenderPipelineDescriptorForSpecialization]);
+    descriptor.colorAttachments[attachment].pixelFormat = format;
+    descriptor.colorAttachments[attachment].blendingState = blend;
+    return [compiler newRenderPipelineStateBySpecializationWithDescriptor:descriptor pipeline:base error:error];
 }
 ```
 
-Build the base from an `MTL4RenderPipelineDescriptor` with `MTLPixelFormatUnspecialized` and `MTL4BlendStateUnspecialized` on the attachment. Specialize variants from that base.
+- Derive a variant key from its base and specialized fields, retaining the base while its identity is in use
+- Specialization changes only unspecialized fields. Omitted fields default and a specialized result cannot be specialized again
 
-```objcpp
-auto specialize_blend_state(id<MTL4Compiler> compiler,
-                            id<MTLRenderPipelineState> unspecialized_pso,
-                            MTLPixelFormat target_format,
-                            MTL4BlendState blend_state,
-                            NSError** error) -> id<MTLRenderPipelineState> {
-    auto* const render = static_cast<MTL4RenderPipelineDescriptor*>([unspecialized_pso newRenderPipelineDescriptorForSpecialization]);
-    render.colorAttachments[0].pixelFormat = target_format;
-    render.colorAttachments[0].blendingState = blend_state;
-    return [compiler newRenderPipelineStateBySpecializationWithDescriptor:render pipeline:unspecialized_pso error:error];
-}
-```
+## [03]-[LINKING]
 
-- Specialization updates only fields the base left unspecialized. Any such fields omitted from the specialization take their defaults
-- Use `MTL4PipelineStageDynamicLinkingDescriptor` for compute and `MTL4RenderPipelineDynamicLinkingDescriptor` for render to link callable functions
-- Functions without constants pass `MTL4LibraryFunctionDescriptor` as `computeFunctionDescriptor`
-- Match archive lookups to the same function and pipeline descriptors, including specialized constant values
+Match the linkage to when the caller chooses a function and how compiled code is reused.
 
-## [03]-[ARCHIVES]
+| [INDEX] | [WORK]                        | [DESCRIPTOR]                                |
+| :-----: | :---------------------------- | :------------------------------------------ |
+|  [01]   | Fixed function graph          | `MTL4StitchedFunctionDescriptor`            |
+|  [02]   | Functions linked as Metal IR  | `MTL4StaticLinkingDescriptor`               |
+|  [03]   | Binary functions or libraries | `MTL4PipelineStageDynamicLinkingDescriptor` |
 
-Configure `MTL4PipelineDataSetSerializer` with `MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors` for scripts or `MTL4PipelineDataSetSerializerConfigurationCaptureBinaries` for GPU binaries. Combine both flags for both outputs.
+- Key a stitched graph by ordered calls and connections. Nodes can share a function declaration
+- Place internal call targets in `privateFunctionDescriptors` when the pipeline exports no handles for them
+- Compile reusable visible or intersection functions with `MTL4BinaryFunctionDescriptor` and pass them as `binaryLinkedFunctions`
+- Enable binary linking and attach render linkage to each consuming stage via `MTL4RenderPipelineDynamicLinkingDescriptor`
+- Query `supportsFunctionPointers` or `supportsFunctionPointersFromRender` before exporting indirect call targets
+- Get each function handle and visible or intersection table from the pipeline that uses it
+- Set `maxCallStackDepth` from the indirect call graph and use function groups to bound candidates at each call site
+- Share large utility functions in a dynamic library when the device supports it. Link consumers by the library's install name
 
-1. Attach the serializer to the `MTL4CompilerDescriptor`
-2. Build each pipeline state through that compiler
-3. Call `serializeAsArchiveAndFlushToURL:error:` for the active GPU or write `serializeAsPipelinesScriptWithError:` output to a `.mtl4-json` file
-4. Rewrite recorded library paths for the build machine and compile the script
-5. Load the archive with `newArchiveWithURL:error:`. For direct lookup through `MTL4Archive`, handle a miss by compiling the descriptor
+## [04]-[ARCHIVES]
+
+Harvest the descriptors used to make real pipelines. A serializer receives data from the compiler that owns it.
+
+1. Set `captureDescriptors` for pipeline scripts, `captureBinaries` for active GPU binaries, and both when both artifacts have a consumer
+2. Attach `MTL4PipelineDataSetSerializer` to the compiler descriptor before compiling the pipeline variants
+3. Write `serializeAsPipelinesScript` to a `.mtl4-json` file for offline translation, or call `serializeAsArchiveAndFlush` for a device-built archive
+4. Compile the script for the target GPU family and deployment, resolving its library entries to the same shader builds
 
 ```bash
-xcrun metal-tt -gpu-family metal4 "-macos-version-min=$deployment_target" -L "$library_dir" "$pipeline_script" -o "$archive"
+xcrun metal-tt -gpu-family "$gpu_family" "-macos-version-min=$deployment_target" -L "$library_dir" "$pipeline_script" -o "$archive"
 ```
 
-`metal-tt` resolves relative library paths against its working directory and directories supplied with `-L`.
+- Resolve relative script library paths from the working directory or `-L` search directories
+- Load archives through the pipeline device and order compatible `MTL4Archive` values by priority in `MTL4CompilerTaskOptions.lookupArchives`
+- For direct archive lookup, compile the same descriptor on a miss. Keep library changes and specialization changes in artifact identity
 
-## [04]-[REFLECTION]
+## [05]-[REFLECTION]
 
-Shader reflection reports the bindings and ABI of the specialized pipeline:
-- `MTL4PipelineOptions.shaderReflection` set to `MTL4ShaderReflectionBindingInfo | MTL4ShaderReflectionBufferTypeInfo` reports layout
-- `bufferDataSize`, `bufferAlignment`, and `bufferStructType.members` report a bound struct's size, alignment, and offsets
-- `packed_float3` and `float3` both reflect as `MTLDataTypeFloat3`, and only layout offsets and alignment tell them apart
+Read library reflection for discovery. Shape encoding from the specialized pipeline's active bindings.
 
-## [05]-[FORWARD_PROGRESS]
+- Use `MTLLibrary.reflectionForFunctionWithName:` to discover parameters, bindings, and `[[user_annotation]]` without compiling a pipeline
+- Request `.bindingInfo` on the specialized pipeline and read `MTLBinding.isUsed`, kind, access, and index when laying out bindings
+- Request `.bufferTypeInfo` for layout and read `bufferDataSize`, `bufferAlignment`, member offsets, and array strides
+- Derive layout from those sizes and offsets because both `packed_float3` and `float3` reflect as `MTLDataTypeFloat3`
+- Keep an unavailable reflection result distinct from a reflected function with zero bindings
 
-For blocking kernels, `[[forward_progress_usage(<mode>)]]` accepts `automatic`, `weak`, or `simdgroup_parallel`. An explicit descriptor mode takes precedence over an explicit kernel mode. Read the resolved pipeline state's `forwardProgressUsage` and handle creation failure for unsupported device and stage combinations.
+## [06]-[FORWARD_PROGRESS]
 
-Mark long-lived kernels with `[[persistent]]` or request `optimizeForPersistentKernel` on the descriptor. Avoid the `Weak` mode for persistent scheduling. Query `recommendedPersistentThreadgroupsPerGridForThreadsPerThreadgroup:` for the chosen group size and dispatch only with a nonzero recommendation.
+Separate finite producers and consumers into dispatches when completion needs other threadgroups to run. A release-acquire pair orders memory after publication.
 
-`#pragma METAL contention_relief` accepts `default`, `automatic`, or `none`. The descriptor's `contentionRelief` applies to functions using `default`. Separately compiled functions retain their configuration.
+- Set `[[forward_progress_usage(automatic|weak|simdgroup_parallel)]]` or the descriptor's `forwardProgressUsage` for a blocking kernel
+- Explicit descriptor modes override explicit kernel modes. Plan scheduling from the resolved mode on the compiled pipeline
+- Use `[[persistent]]` or `optimizeForPersistentKernel` with a nonweak progress mode for long-lived kernels
+- Use a nonzero `recommendedPersistentThreadgroupsPerGridForThreadsPerThreadgroup:` result with the same group size used to obtain it
+- Set `#pragma METAL contention_relief` to `automatic` or `none` to override the descriptor where a function needs its own setting
+- Functions in `default` take the descriptor's `contentionRelief`. Separately compiled functions keep their compiled setting

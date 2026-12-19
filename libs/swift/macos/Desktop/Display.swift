@@ -165,9 +165,9 @@ public struct MenuBarClearance: Hashable, Sendable {
 
         public var id: CGDirectDisplayID { displayFrame.id.rawValue }
 
-        public var toQuartz: CGAffineTransform { Self.flip(displayFrame.bounds, frame) }
+        public var toQuartz: CGAffineTransform { toAppKit.inverted() }
 
-        public var toAppKit: CGAffineTransform { toQuartz.inverted() }
+        public var toAppKit: CGAffineTransform { .quartzToAppKit(quartz: displayFrame.bounds, appKit: frame) }
 
         public var notchRect: CGRect? {
             switch (auxiliaryTopLeftArea, auxiliaryTopRightArea) {
@@ -178,8 +178,6 @@ public struct MenuBarClearance: Hashable, Sendable {
         }
 
         public subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
-
-        fileprivate static func flip(_ bounds: CGRect, _ frame: CGRect) -> CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: bounds.minX - frame.minX, ty: bounds.minY + frame.maxY) }
     }
 
     // --- [STAGE_MANAGER]
@@ -227,7 +225,7 @@ extension NSScreen {
     package func workArea(bezelRadii: BezelRadii? = nil) -> Display.WorkArea? {
         cgDirectDisplayID.flatMap { (id: CGDirectDisplayID) -> Display.WorkArea? in
             let (bounds, safe) = (CGDisplayBounds(id), safeAreaInsets)
-            let toQuartz = Display.WorkArea.flip(bounds, frame)
+            let toQuartz = CGAffineTransform.quartzToAppKit(quartz: bounds, appKit: frame).inverted()
             let unobscured = CGRect(x: frame.minX + safe.left, y: frame.minY + safe.bottom, width: max(0, frame.width - safe.left - safe.right), height: max(0, frame.height - safe.bottom - safe.top))
             let usable = visibleFrame.intersection(unobscured).applying(toQuartz).intersection(bounds)
             let quartz = { (area: CGRect?) -> CGRect? in area.flatMap { area in area.isFiniteNonEmpty ? area.applying(toQuartz) : nil } }

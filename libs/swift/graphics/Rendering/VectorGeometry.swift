@@ -158,9 +158,10 @@ public struct VectorSceneData: Hashable, Sendable {
 
     public func hash(into hasher: inout Hasher) { hasher.combine(hash) }
 
-    public var tilesX: UInt32 { (viewportWidth - 1) / tileSize + 1 }
-
-    public var tilesY: UInt32 { (viewportHeight - 1) / tileSize + 1 }
+    public var tileGrid: MTLSize {
+        let tiles = vector_tile_grid(uniforms)
+        return MTLSize(width: Int(tiles.x), height: Int(tiles.y), depth: 1)
+    }
 
     private var uniforms: VectorTileUniforms {
         .init(backgroundColor: backgroundColor, viewportWidth: viewportWidth, viewportHeight: viewportHeight, tileSize: tileSize, primitiveCount: UInt32(clamping: primitives.count))
@@ -192,20 +193,22 @@ public struct VectorSceneData: Hashable, Sendable {
 
     func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary, geometry: VectorGeometryBuffers) async throws(RenderingError) -> VectorSceneBuffers {
         let device = frameRing.device
-        let grid = MTLSize(width: Int(tilesX), height: Int(tilesY), depth: 1)
-        let tileCount = UInt64(tilesX) * UInt64(tilesY)
+        let grid = tileGrid
+        let tileCount = UInt64(grid.width) * UInt64(grid.height)
         let tileLimit = min(UInt64(UInt32.max), UInt64(device.maxBufferLength / MemoryLayout<VectorTileBin>.stride))
-        try RenderingError.require((1...tileLimit).contains(tileCount), .capacity(Int(clamping: tileCount), limit: Int(clamping: tileLimit)))
+        try RenderingError.require(tileCount <= tileLimit, .capacity(Int(clamping: tileCount), limit: Int(clamping: tileLimit)))
         let ranges = primitives.map { [uniforms] in VectorTileRange(bounds: $0.bounds, strokeWidth: $0.strokeWidth, uniforms: uniforms) }
-        let indexCount = ranges.reduce(UInt128(1)) { total, range in total + UInt128(range.extent.x) * UInt128(range.extent.y) }
+        let indexCount = max(1, ranges.reduce(UInt64.zero) { total, range in total + UInt64(range.extent.x) * UInt64(range.extent.y) })
         let stride = MemoryLayout<UInt32>.stride
-        let indexLimit = min(Int(UInt32.max) - 1, device.maxBufferLength / stride)
-        try RenderingError.require(indexCount <= UInt128(indexLimit), .capacity(Int(clamping: indexCount), limit: indexLimit))
+        let indexLimit = min(Int(UInt32.max), device.maxBufferLength / stride)
+        try RenderingError.require(indexCount <= UInt64(indexLimit), .capacity(Int(clamping: indexCount), limit: indexLimit))
         let rangeBuffer = try device.buffer(copying: ranges.span, label: "VectorTileRanges")
         let tileBinBuffer = try device.buffer(of: VectorTileBin.self, count: Int(tileCount), options: .storageModeShared, label: "VectorTileBins")
         let tilePrimitiveBuffer = try device.buffer(of: UInt32.self, count: Int(indexCount), options: .storageModeShared, label: "VectorTilePrimitives")
         let pipeline = try await pipelineLibrary.computePipeline(functionName: "vector_tile_bins")
-        let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
+        let required = MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1)
+        let spans = MTLSize(width: 1 + (grid.width - 1) / required.width, height: grid.height, depth: grid.depth)
+        let group = try Renderer.threadgroupSize(for: .threadgroups(spans, threadsPerThreadgroup: required), pipeline: pipeline)
         let ticket = try await frameRing.submit(label: "VectorTileBins") { graph throws(RenderingError) in
             let table = try VectorGeometry.bindBuffers([geometry.uniforms, rangeBuffer, tileBinBuffer, tilePrimitiveBuffer], into: &graph)
             let usages =
@@ -214,7 +217,7 @@ public struct VectorSceneData: Hashable, Sendable {
             try graph.computePass(label: "VectorTileBins", usages: usages) { pass in
                 pass.setArgumentTable(table)
                 pass.setComputePipelineState(pipeline)
-                pass.dispatchThreadgroups(grid, threadsPerThreadgroup: group)
+                pass.encoder.dispatchThreadgroups(threadgroupsPerGrid: spans, threadsPerThreadgroup: group)
             }
         }
         _ = try await ticket.completion()

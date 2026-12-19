@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Encoding
+public import OrderedCollections
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -226,15 +227,15 @@ public struct SchemeSeeds: Codable, Equatable, Hashable, Sendable {
 
 public struct SolvedSchemeRoles: Codable, Equatable, Hashable, Sendable {
     public let values: [SchemeRoleKey: PerceptualColor]
-    public let chart: [PerceptualColor]
-    public let chartIndices: [Int]
+    public let chart: OrderedDictionary<Int, PerceptualColor>
     public let sequential: [PerceptualColor]
     public let diverging: [PerceptualColor]
 
-    fileprivate init(values: [SchemeRoleKey: PerceptualColor], chart: [PerceptualColor], chartIndices: [Int], sequential: [PerceptualColor], diverging: [PerceptualColor]) {
+    private enum CodingKeys: String, CodingKey { case values, chart, chartIndices, sequential, diverging }
+
+    fileprivate init(values: [SchemeRoleKey: PerceptualColor], categorical: OrderedDictionary<Int, PerceptualColor>, sequential: [PerceptualColor], diverging: [PerceptualColor]) {
         self.values = values
-        self.chart = chart
-        self.chartIndices = chartIndices
+        self.chart = categorical
         self.sequential = sequential
         self.diverging = diverging
     }
@@ -247,17 +248,28 @@ public struct SolvedSchemeRoles: Codable, Equatable, Hashable, Sendable {
             return switch indices.count {
             case chart.count where Set(indices).count == chart.count && indices.allSatisfy({ (0..<Int.max).contains($0) }):
                 try Self(
-                    values: fields.decode([SchemeRoleKey: PerceptualColor].self, forKey: .values), chart: chart, chartIndices: indices,
+                    values: fields.decode([SchemeRoleKey: PerceptualColor].self, forKey: .values), categorical: OrderedDictionary(uniqueKeysWithValues: zip(indices, chart)),
                     sequential: fields.decode([PerceptualColor].self, forKey: .sequential), diverging: fields.decode([PerceptualColor].self, forKey: .diverging))
             default: throw DecodingError.dataCorruptedError(forKey: .chartIndices, in: fields, debugDescription: "Chart colors require distinct nonnegative indices.")
             }
         }
     }
 
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(values, forKey: .values)
+            try fields.encode(Array(chart.values), forKey: .chart)
+            try fields.encode(Array(chart.keys), forKey: .chartIndices)
+            try fields.encode(sequential, forKey: .sequential)
+            try fields.encode(diverging, forKey: .diverging)
+        }
+    }
+
     public subscript(key: SchemeRoleKey) -> PerceptualColor { values[key] ?? .clear }
 
     fileprivate var series: [(SchemeColorKey, PerceptualColor)] {
-        zip(chartIndices, chart).map { index, color in (.categorical(index), color) } + sequential.enumerated().map { index, color in (.sequential(index), color) }
+        chart.map { index, color in (.categorical(index), color) } + sequential.enumerated().map { index, color in (.sequential(index), color) }
             + diverging.enumerated().map { index, color in (.diverging(index), color) }
     }
 }
@@ -373,9 +385,10 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
             default: return nil
             }
         }.reduce(initial) { _, next in next }.accepted
-        let indices = chart.map(\.index)
-        let lightRoles = SolvedSchemeRoles(values: lightSolved.values, chart: chart.map(\.light), chartIndices: indices, sequential: lightSolved.sequential, diverging: lightSolved.diverging)
-        let darkRoles = SolvedSchemeRoles(values: darkSolved.values, chart: chart.map(\.dark), chartIndices: indices, sequential: darkSolved.sequential, diverging: darkSolved.diverging)
+        let lightRoles = SolvedSchemeRoles(
+            values: lightSolved.values, categorical: OrderedDictionary(uniqueKeysWithValues: chart.map { ($0.index, $0.light) }), sequential: lightSolved.sequential, diverging: lightSolved.diverging)
+        let darkRoles = SolvedSchemeRoles(
+            values: darkSolved.values, categorical: OrderedDictionary(uniqueKeysWithValues: chart.map { ($0.index, $0.dark) }), sequential: darkSolved.sequential, diverging: darkSolved.diverging)
         return Self(
             seeds: seeds, variant: variant, contrast: contrast, policy: policy, distinction: distinction, gamut: gamut, lightViewing: resolved.lightViewing, darkViewing: resolved.darkViewing,
             light: lightRoles, dark: darkRoles)
@@ -416,7 +429,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
                 default: start.withOKLCH(lightness: { _ in lightness }, in: gamut)
                 }
             }
-            func accepts(_ color: PerceptualColor) -> Bool { scheme(replacing(color)).verify().isEmpty }
+            func accepts(_ color: PerceptualColor) -> Bool { !scheme(replacing(color)).verificationFindings().contains { _ in true } }
             return accepts(start)
                 ? replacing(start)
                 : {
@@ -443,7 +456,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
     }
 
     private func validated() throws(ColorError) -> Self {
-        switch verify().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
+        switch verificationFindings().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
         case let worst?: throw ColorError(.unverified(worst))
         case nil: self
         }
@@ -476,38 +489,40 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         washSpecs.first { item in item.key == role }.map { spec in policy.separation(for: spec.key, unit: distinction) } ?? (role != ground && groundOrder.contains(role) ? distinction : nil)
     }
 
-    public func verify() -> [VerificationFinding] {
+    public func verify() -> [VerificationFinding] { Array(verificationFindings()) }
+
+    private func verificationFindings() -> some Sequence<VerificationFinding> {
         let contexts: [(mode: SchemeMode, roles: SolvedSchemeRoles, backdrops: [(layers: [SchemeRoleKey], color: PerceptualColor)], sight: SightModel)] = [
             (.light, light, buildBackdrops(from: light.values), lightViewing.sight), (.dark, dark, buildBackdrops(from: dark.values), darkViewing.sight)
         ]
         let contrastSpecs = SchemeRoleKey.allCases.compactMap { role in requirement(for: role).map { (role: role, requirement: $0, group: fillGroups.first { $0.label == role }) } }
         func checkContrast(
             mode: SchemeMode, sight: SightModel, target: SchemeColorKey, color: PerceptualColor, requirement: ContrastRequirement, behind: [(layers: [SchemeRoleKey], color: PerceptualColor)]
-        ) -> [VerificationFinding] {
-            product(behind, requirement.checks).compactMap { backdrop, check in
+        ) -> some Sequence<VerificationFinding> {
+            product(behind, requirement.checks).lazy.compactMap { backdrop, check -> VerificationFinding? in
                 let measured = color.contrast(against: backdrop.color, algorithm: check.algorithm, view: sight.view).map(abs) ?? 0
                 return isShort(measured, minimum: check.minimum)
                     ? .contrast(mode: mode, target: target, backdrop: backdrop.layers, algorithm: check.algorithm, measured: measured, minimum: check.minimum) : nil
             }
         }
-        let contrastFindings = product(contexts, contrastSpecs).flatMap { context, spec in
+        let contrastFindings = product(contexts, contrastSpecs).lazy.flatMap { context, spec in
             let behind = spec.group.map { group in [group.rest, group.hover, group.pressed].map { fill in ([fill], context.roles[fill]) } } ?? context.backdrops
             return checkContrast(mode: context.mode, sight: context.sight, target: .role(spec.role), color: context.roles[spec.role], requirement: spec.requirement, behind: behind)
         }
         let chartFloor = policy.chartRequirements(for: contrast).first ?? .init()
-        let seriesFindings = contexts.flatMap { context in
-            context.roles.series.flatMap { key, color in checkContrast(mode: context.mode, sight: context.sight, target: key, color: color, requirement: chartFloor, behind: context.backdrops) }
+        let seriesFindings = contexts.lazy.flatMap { context in
+            context.roles.series.lazy.flatMap { key, color in checkContrast(mode: context.mode, sight: context.sight, target: key, color: color, requirement: chartFloor, behind: context.backdrops) }
         }
-        let gamutFindings: [VerificationFinding] = contexts.flatMap { context in
+        let gamutFindings = contexts.lazy.flatMap { context in
             let tokens = SchemeRoleKey.allCases.map { role in (SchemeColorKey.role(role), context.roles[role]) }
-            return (tokens + context.roles.series).compactMap { target, color -> VerificationFinding? in
+            return (tokens + context.roles.series).lazy.compactMap { target, color -> VerificationFinding? in
                 let channels = color.linear(gamut)
                 let excursion = max(0, -simd_reduce_min(channels), simd_reduce_max(channels) - 1)
                 return excursion > 1e-6 ? .gamut(mode: context.mode, target: target, gamut: gamut, excursion: excursion) : nil
             }
         }
         let separationRoles = groundOrder + washSpecs.map(\.key)
-        let distinctionFindings: [VerificationFinding] = product(contexts, product(separationRoles, groundOrder)).compactMap { context, pair in
+        let distinctionFindings = product(contexts, product(separationRoles, groundOrder)).lazy.compactMap { context, pair -> VerificationFinding? in
             let (role, base) = pair
             return separation(role: role, ground: base).flatMap { minimum in
                 let composited = context.roles[role].composited(over: context.roles[base])
@@ -515,7 +530,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
                 return isIndistinct(distance, minimum: minimum) ? VerificationFinding.distinction(mode: context.mode, role: role, backdrop: base, distance: distance, minimum: minimum) : nil
             }
         }
-        return contrastFindings + seriesFindings + gamutFindings + distinctionFindings
+        return chain(chain(contrastFindings, seriesFindings), chain(gamutFindings, distinctionFindings))
     }
 }
 

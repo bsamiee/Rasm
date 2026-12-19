@@ -19,6 +19,8 @@ public struct SubmissionRetentions: Sendable {
 
     public init() {}
 
+    package init(allocations: [any MTLAllocation]) { self.allocations = allocations }
+
     func validateDevice(_ device: any MTLDevice) throws(RenderingError) {
         let resources = chain(allocations, viewResources).lazy.compactMap(\.owningDevice)
         let textureDevices = memorylessTextures.lazy.map(\.device)
@@ -149,10 +151,15 @@ public final class ResidencyLedger: Sendable {
         var count = 1
     }
 
+    private struct PersistentReference {
+        let allocation: any MTLAllocation
+        var owners: Set<ObjectIdentifier?>
+    }
+
     private struct State: ~Copyable {
         let persistentSet: any MTLResidencySet
         let transientSet: any MTLResidencySet
-        var persistentAllocations: [ObjectIdentifier: any MTLAllocation] = [:]
+        var persistentAllocations: [ObjectIdentifier: PersistentReference] = [:]
         var transientReferences: [ObjectIdentifier: TransientReference] = [:]
         var pendingRelease: [ObjectIdentifier: any MTLAllocation] = [:]
         var attachedSets: OrderedDictionary<ObjectIdentifier, AttachedSet> = [:]
@@ -263,24 +270,7 @@ public final class ResidencyLedger: Sendable {
         }
     }
 
-    public func registerPersistent(_ allocations: some Collection<any MTLAllocation>) {
-        switch allocations.isEmpty {
-        case true: ()
-        case false:
-            state.withLock { held in
-                let additions = allocations.filter { allocation in
-                    (allocation as? any MTLTexture)?.storageMode != .memoryless && held.persistentAllocations.updateValue(allocation, forKey: ObjectIdentifier(allocation)) == nil
-                }
-                Self.applyChanges(to: held.persistentSet, adding: additions)
-                let transfers = additions.filter { allocation in
-                    let identifier = ObjectIdentifier(allocation)
-                    return held.transientReferences[identifier] != nil || held.pendingRelease.removeValue(forKey: identifier) != nil
-                }
-                Self.applyChanges(to: held.transientSet, removing: transfers)
-                pendingReleaseCount.store(held.pendingRelease.count, ordering: .releasing)
-            }
-        }
-    }
+    public func registerPersistent(_ allocations: some Collection<any MTLAllocation>) { updatePersistent(adding: allocations) }
 
     public func registerPersistent(_ buffers: ArraySlice<any MTLBuffer>) { registerPersistent(buffers.lazy.map { $0 as any MTLAllocation }) }
 
@@ -290,20 +280,61 @@ public final class ResidencyLedger: Sendable {
         registerPersistent(chain(computeAllocations, renderAllocations))
     }
 
-    public func removePersistent(_ allocations: some Collection<any MTLAllocation>) {
-        switch allocations.isEmpty {
-        case true: ()
-        case false:
+    public func removePersistent(_ allocations: some Collection<any MTLAllocation>) { updatePersistent(removing: allocations) }
+
+    package func updatePersistent(adding allocations: some Collection<any MTLAllocation> = [], removing released: some Collection<any MTLAllocation> = [], owner: ObjectIdentifier? = nil) {
+        switch (allocations.isEmpty, released.isEmpty) {
+        case (true, true): ()
+        default:
             state.withLock { held in
-                let removals: [any MTLAllocation] = allocations.compactMap { held.persistentAllocations.removeValue(forKey: ObjectIdentifier($0)) }
-                let transfers = removals.filter { held.transientReferences[ObjectIdentifier($0)] != nil }
-                Self.applyChanges(to: held.transientSet, adding: transfers)
-                Self.applyChanges(to: held.persistentSet, removing: removals)
+                let additions = allocations.filter { allocation in
+                    let identifier = ObjectIdentifier(allocation)
+                    switch (allocation as? any MTLTexture)?.storageMode {
+                    case .memoryless: return false
+                    default:
+                        switch held.persistentAllocations[identifier] {
+                        case .some:
+                            held.persistentAllocations[identifier]?.owners.insert(owner)
+                            return false
+                        case nil:
+                            held.persistentAllocations[identifier] = PersistentReference(allocation: allocation, owners: [owner])
+                            return true
+                        }
+                    }
+                }
+                let removals = released.compactMap { allocation -> (any MTLAllocation)? in
+                    let identifier = ObjectIdentifier(allocation)
+                    held.persistentAllocations[identifier]?.owners.remove(owner)
+                    return held.persistentAllocations[identifier]?.owners.isEmpty == true ? held.persistentAllocations.removeValue(forKey: identifier)?.allocation : nil
+                }
+                let promoted = additions.filter { allocation in
+                    let identifier = ObjectIdentifier(allocation)
+                    let pending = held.pendingRelease.removeValue(forKey: identifier)
+                    return held.transientReferences[identifier] != nil || pending != nil
+                }
+                let demoted = removals.filter { held.transientReferences[ObjectIdentifier($0)] != nil }
+                Self.applyChanges(to: held.transientSet, adding: demoted)
+                Self.applyChanges(to: held.persistentSet, adding: additions, removing: removals)
+                Self.applyChanges(to: held.transientSet, removing: promoted)
+                pendingReleaseCount.store(held.pendingRelease.count, ordering: .releasing)
             }
         }
     }
 
-    func removePersistent(_ buffers: [any MTLBuffer]) { removePersistent(buffers.lazy.map { $0 as any MTLAllocation }) }
+    package static func roots(of allocations: some Sequence<any MTLAllocation>) -> [any MTLAllocation] {
+        let resident = { (allocation: any MTLAllocation) -> any MTLAllocation in
+            let root = storage(of: allocation)
+            return (root as? any MTLResource)?.heap ?? root
+        }
+        return Array(
+            allocations.lazy.flatMap { allocation -> [any MTLAllocation] in
+                switch allocation {
+                case let texture as any MTLTexture where texture.storageMode == .memoryless: []
+                case let tensor as any MTLTensor: [resident(tensor)] + tensor.auxiliaryPlanes.lazy.compactMap(\.buffer).map(resident)
+                default: [resident(allocation)]
+                }
+            }.uniqued(on: ObjectIdentifier.init))
+    }
 
     public func acquireTransient(_ allocations: [any MTLAllocation]) {
         switch allocations.count {
@@ -368,7 +399,7 @@ public final class ResidencyLedger: Sendable {
         Self.applyChanges(to: held.transientSet, adding: additions, removing: Array(removals.values))
     }
 
-    private static func applyChanges(to set: any MTLResidencySet, adding additions: [any MTLAllocation] = [], removing removals: [any MTLAllocation] = []) {
+    package static func applyChanges(to set: any MTLResidencySet, adding additions: [any MTLAllocation] = [], removing removals: [any MTLAllocation] = []) {
         switch additions.count {
         case 0: ()
         default: set.addAllocations(additions)

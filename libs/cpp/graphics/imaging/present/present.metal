@@ -1,5 +1,5 @@
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/present/present.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 
@@ -20,24 +20,24 @@ struct Present_sample {
 
 namespace {
 
-auto oriented(const float2 corner, constant Present_uniforms& uniforms) -> float2 {
-    return float2(corner.x, uniforms.flipped != 0U ? 1.0F - corner.y : corner.y);
+auto oriented(const float2 corner, constant Present_uniforms& uniforms) -> float2 { return float2(corner.x, uniforms.flipped != 0U ? 1.0F - corner.y : corner.y); }
+
+auto plane_distance(const float2 point, constant Present_half_plane& plane) -> float {
+    const float2 start = float2(plane.start);
+    const float2 along = float2(plane.end) - start;
+    return metal::dot(float2(along.y, -along.x), point - start);
 }
 
 auto clipped_vertex(const float4 position, const float2 point, constant Present_uniforms& uniforms) -> Present_vertex {
-    const float2 start = float2(uniforms.half_plane.start);
-    const float2 along = float2(uniforms.half_plane.end) - start;
     const float4 bounds = float4(uniforms.clip);
     const float4 edges = float4(point - bounds.xy, bounds.zw - point);
-    return {position, oriented(point, uniforms), {metal::dot(float2(along.y, -along.x), point - start), edges.x, edges.y, edges.z, edges.w}};
+    return {position, oriented(point, uniforms), {plane_distance(point, uniforms.half_plane), edges.x, edges.y, edges.z, edges.w}};
 }
 
 auto inside(const float2 point, constant Present_uniforms& uniforms) -> bool {
     const float4 bounds = float4(uniforms.clip);
-    const float2 start = float2(uniforms.half_plane.start);
-    const float2 along = float2(uniforms.half_plane.end) - start;
     return metal::all(point >= bounds.xy && point < bounds.zw)
-        && (metal::all(along == 0.0F) || metal::dot(float2(along.y, -along.x), point - start) > 0.0F);
+           && (metal::all(float2(uniforms.half_plane.start) == float2(uniforms.half_plane.end)) || plane_distance(point, uniforms.half_plane) > 0.0F);
 }
 
 auto discarded() -> float4 {
@@ -45,11 +45,13 @@ auto discarded() -> float4 {
     return float4(0.0F);
 }
 
-auto sampled_image(const float2 at, const metal::texture2d<float> source, constant Present_uniforms& uniforms) -> float4 {
+template <typename Decode>
+auto sampled(const float2 at, const metal::texture2d<float> source, constant Present_uniforms& uniforms, const bool decode_before_filter, const Decode decode) -> float4 {
     constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
     const auto sample = [&] {
-        return uniforms.software_linear != 0U ? bilinear(source, at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp)
-                                              : source.sample(linear, at, metal::level(0.0F));
+        return uniforms.software_linear != 0U || decode_before_filter
+                   ? bilinear(source, at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), decode)
+                   : decode(source.sample(linear, at, metal::level(0.0F)));
     };
     return uniforms.opacity == 0.0F ? float4(0.0F) : uniforms.opacity * sample();
 }
@@ -63,9 +65,10 @@ auto mapped_premultiplied(const float4 linear, constant Present_color& color) ->
             const float knee = peak * (peak / color.source_peak);
             const auto roll = [&] {
                 const float rise = peak - knee;
-                const float ratio = (metal::min(high, color.source_peak) - knee) / rise;
-                const float bend = 1.0F - rise / (color.source_peak - knee);
-                return output * ((knee + rise * ratio / (1.0F + ratio * bend)) / high);
+                const float above = metal::min(high, color.source_peak) - knee;
+                const float remaining = 1.0F - above / (color.source_peak - knee);
+                const float shoulder = above / metal::fma(remaining, rise, above);
+                return output * (metal::fma(shoulder, rise, knee) / high);
             };
             return high > knee && peak > knee ? roll() : output;
         };
@@ -83,14 +86,8 @@ auto mapped_premultiplied(const float4 linear, constant Present_color& color) ->
 }
 
 auto sampled_color(const float2 at, const metal::texture2d<float> source, constant Present_uniforms& uniforms, constant Present_color& color) -> float4 {
-    const auto decode = [&color](const float4 stored) { return display_decoded(stored, color.source); };
-    const auto sample = [&] {
-        constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
-        const bool needs_texels = uniforms.software_linear != 0U || transferred(color.source.encoding) || color.source.alpha == metal_pixel_alpha_straight;
-        return needs_texels ? bilinear(source, at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), decode)
-                            : decode(source.sample(linear, at, metal::level(0.0F)));
-    };
-    return mapped_premultiplied(uniforms.opacity == 0.0F ? float4(0.0F) : uniforms.opacity * sample(), color);
+    const bool decode_before_filter = transferred(color.source.encoding) || color.source.alpha == metal_pixel_alpha_straight;
+    return mapped_premultiplied(sampled(at, source, uniforms, decode_before_filter, [&](const float4 stored) { return display_decoded(stored, color.source); }), color);
 }
 
 }
@@ -137,26 +134,27 @@ auto sampled_color(const float2 at, const metal::texture2d<float> source, consta
         const float3 world = world_point(uniforms.camera, point * extent_of(uniforms.camera.lens), distance);
         return transform(uniforms.world_to_clip) * float4(world, 1.0F);
     };
-    return {metal::isfinite(distance) ? projected() : float4(NAN), point};
+    return {metal::isfinite(distance) ? projected() : float4(0.0F, 0.0F, 2.0F, 1.0F), point};
 }
 
 [[fragment]] float4 present_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]]) {
-    return sampled_image(in.at, source, uniforms);
+    return sampled(in.at, source, uniforms, false, [](const float4 color) { return color; });
 }
 
-[[fragment]] float4 present_projected_fragment(
-    const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_projected_uniforms& uniforms [[buffer(0)]]) {
+[[fragment]] float4 present_projected_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_projected_uniforms& uniforms [[buffer(0)]]) {
     const constant Present_uniforms& presentation = uniforms.presentation;
-    return inside(in.at, presentation) ? sampled_image(oriented(in.at, presentation), source, presentation) : discarded();
+    return inside(in.at, presentation) ? sampled(oriented(in.at, presentation), source, presentation, false, [](const float4 color) { return color; }) : discarded();
 }
 
-[[fragment]] float4 present_color_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]],
-    constant Present_uniforms& uniforms [[buffer(0)]], constant Present_color& color [[buffer(1)]]) {
+[[fragment]] float4 present_color_fragment(
+    const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]], constant Present_color& color [[buffer(1)]]) {
     return sampled_color(in.at, source, uniforms, color);
 }
 
-[[fragment]] float4 present_projected_color_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]],
-    constant Present_projected_uniforms& uniforms [[buffer(0)]], constant Present_color& color [[buffer(1)]]) {
+[[fragment]] float4 present_projected_color_fragment(const Present_sample in [[stage_in]],
+    const metal::texture2d<float> source [[texture(0)]],
+    constant Present_projected_uniforms& uniforms [[buffer(0)]],
+    constant Present_color& color [[buffer(1)]]) {
     const constant Present_uniforms& presentation = uniforms.presentation;
     return inside(in.at, presentation) ? sampled_color(oriented(in.at, presentation), source, presentation, color) : discarded();
 }
@@ -167,23 +165,24 @@ auto sampled_color(const float2 at, const metal::texture2d<float> source, consta
 }
 
 [[kernel]] void present_convert(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Present_color& color [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    const metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    constant Present_color& color [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float4 stored = source.read(position);
-    const bool identity = color.source.encoding == color.destination.encoding && color.source.alpha == color.destination.alpha && color.destination.alpha != metal_pixel_alpha_opaque
-        && color.destination_peak <= 0.0F;
+    const bool identity =
+        color.source.encoding == color.destination.encoding && color.source.alpha == color.destination.alpha && color.destination.alpha != metal_pixel_alpha_opaque && color.destination_peak <= 0.0F;
     output.write(identity ? stored : mapped_premultiplied(display_decoded(stored, color.source), color), position);
 }
 
-[[kernel]] void depth_meters(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> distances [[texture(1)]],
-    constant Depth_meters& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void depth_meters(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> distances [[texture(1)]], constant Depth_meters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float distance = distances.read(position).r;
     output.write(float4(float3(surface_depth(distance) ? distance * parameters.meters : INFINITY), 1.0F), position);
 }
 
-[[kernel]] void unit_normals(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sums [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void unit_normals(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sums [[texture(1)]]) {
+    const uint2 position = grid_position();
     const float3 sum = sums.read(position).rgb;
     const float3 magnitude = metal::abs(sum);
     const float scale = metal::max3(magnitude.x, magnitude.y, magnitude.z);

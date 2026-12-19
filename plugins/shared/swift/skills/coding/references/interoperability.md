@@ -15,7 +15,8 @@ func sumCxxBytes<S: CxxSpan>(_ cxxSpan: borrowing S, label: std.string) -> (sum:
 ```
 
 When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports `CxxStdlib`:
-- Bridge C++ `std::span<const T>` (`CxxSpan`) directly via `unsafe Span<T>(_unsafeCxxSpan: cxxSpan)` without copying elements
+- Annotate the C++ owner's lifetime at the declaration so a `std::span` overload imports as a Swift `Span` or `MutableSpan`
+- When borrowing from an imported `CxxSpan` directly, keep the backing owner's lifetime across the use of the resulting Swift view
 - Pass C++ containers (`borrowing CxxVector` / `std.string`) with `borrowing` to avoid C++ copy-constructor calls at Swift call sites
 - Convert `std.string` via explicit `String(cxxString)` and `std.string(swiftString)` initializers
 - Mark every C++ function exposed to Swift `noexcept` (`cpp:interoperability`); an exception reaching Swift aborts the process
@@ -103,18 +104,18 @@ enum DecodedAttribute: Equatable, Sendable {
 Use a typed weak import for a known symbol that may be absent. Use runtime `dlopen`/`dlsym` when the library or symbol is selected at runtime.
 
 ```swift
-struct DynamicSymbolLookup: Sendable {
-    let version: (@convention(c) () -> Int32)?
-
-    init(libraryPath: String, symbolName: String) {
-        version = unsafe dlopen(libraryPath, RTLD_LAZY | RTLD_LOCAL).flatMap { unsafe dlsym($0, symbolName) }.map {
-            unsafe unsafeBitCast($0, to: (@convention(c) () -> Int32).self)
+func libraryVersion(at path: String, symbol: String) -> Int32? {
+    unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL).flatMap { library in
+        defer { _ = unsafe dlclose(library) }
+        return unsafe dlsym(library, symbol).map { address in
+            let version = unsafe unsafeBitCast(address, to: (@convention(c) () -> Int32).self)
+            return version()
         }
     }
 }
 ```
 
-- Keep `dlopen` handles open for the process lifetime when caching function pointers, as a loaded library answers with the same handle
+- Keep the owning `dlopen` reference alive through every call and callback using its symbols. Release it when all users have finished
 - C shims expose a weak function as a nullable function pointer, called as `function?()`, and that call handles its result's ownership
 - Use `swift:debugging` to read symbol bindings and exports of a built binary
 
@@ -173,5 +174,5 @@ nonisolated final class StreamContext: Sendable {
 
 - Under a target or file `MainActor` default, callback holders and trampolines state `nonisolated`, or they compile and trap on a Rust thread
 - Respect `MemoryLayout<T>.size` vs `.stride` tail-padding differences by keeping cross-language records `#[repr(C)]` with explicit padding
-- Copy borrowed Rust slice bytes inside synchronous callbacks before returning, then release the retained context once in `finish`
+- Copy slice bytes during the synchronous callback. Release the retained context once after the foreign producer has stopped every callback
 - Propagate Swift `Task` cancellation to async Rust tasks via `withTaskCancellationHandler` flipping a lock-free `AtomicBool` cancel handle

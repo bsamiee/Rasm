@@ -36,15 +36,27 @@ constant bool print_dots [[function_constant(1)]];
     const auto ray_at = [&](const float2 offset) { return viewport::view_ray(view, size, shading::sample_position(p) + offset); };
     const shading::Ray_segment center = ray_at(0.0F);
     const float distance = viewport::plane_hit(grid, center);
-    const float3 point = center.origin + center.direction * distance;
-    const bool visible = distance > 0.0F && metal::isfinite(distance) && distance < style.w && viewport::view_depth(view, point) <= viewport::positive_depth(view, surface);
+    const bool intersects = distance > 0.0F && distance < style.w;
+    const float3 point = intersects ? center.origin + center.direction * distance : grid.origin;
+    const bool visible = intersects && viewport::view_depth(view, point) <= viewport::positive_depth(view, surface);
     const auto mark = [&]() {
-        const auto uv_at = [&](const shading::Ray_segment ray) { return viewport::plane_uv(grid, ray.origin + ray.direction * viewport::plane_hit(grid, ray)); };
         const float2 center_uv = viewport::plane_uv(grid, point);
-        const float2 footprint = metal::abs(uv_at(ray_at(float2(1.0F, 0.0F))) - center_uv) + metal::abs(uv_at(ray_at(float2(0.0F, 1.0F))) - center_uv);
+        const auto difference = [&](const float2 axis) {
+            const auto delta = [&](const shading::Ray_segment ray, const float travel) { return metal::abs(viewport::plane_uv(grid, ray.origin + ray.direction * travel) - center_uv); };
+            const auto reverse = [&] {
+                const auto ray = ray_at(-axis);
+                const float travel = viewport::plane_hit(grid, ray);
+                return travel > 0.0F && metal::isfinite(travel) ? delta(ray, travel) : float2(0.0F);
+            };
+            const auto ray = ray_at(axis);
+            const float travel = viewport::plane_hit(grid, ray);
+            return travel > 0.0F && metal::isfinite(travel) ? delta(ray, travel) : reverse();
+        };
+        const float2 footprint = difference(float2(1.0F, 0.0F)) + difference(float2(0.0F, 1.0F));
         const float ratio = metal::max(metal::max(footprint.x, footprint.y) * 4.0F / style.x, 1.0F);
-        const float hierarchy = metal::fast::log2(ratio) / metal::fast::log2(style.y);
-        const float spacing = style.x * metal::fast::exp2(metal::floor(hierarchy) * metal::fast::log2(style.y));
+        const float stride = metal::fast::log2(style.y);
+        const float hierarchy = metal::fast::log2(ratio) / stride;
+        const float spacing = style.x * metal::fast::exp2(metal::floor(hierarchy) * stride);
         const auto tier = [&](const float interval, const float width) {
             const float2 delta = center_uv / interval;
             return metal::max(
@@ -122,10 +134,11 @@ constant bool print_dots [[function_constant(1)]];
         const float cosine = metal::dot(normal, axis);
         const auto aspect = [&]() {
             const float3 flat = shading::unit(normal - cosine * axis);
-            return metal::fract(metal::precise::atan2(metal::dot(flat, metal::cross(axis, north)), metal::dot(flat, north)) / (2.0F * M_PI_F) + 1.0F) * (2.0F * M_PI_F);
+            const float2 direction(metal::dot(flat, north), metal::dot(flat, metal::cross(axis, north)));
+            return metal::any(direction != 0.0F) ? math_tau * metal::fract(metal::precise::atan2(direction.y, direction.x) / math_tau) : 0.0F;
         };
-        const float polar = metal::precise::acos(metal::clamp(cosine, -1.0F, 1.0F));
-        return mode == 1.0F ? aspect() : mode == 2.0F ? M_PI_2_F - polar : polar;
+        const float clamped_cosine = metal::clamp(cosine, -1.0F, 1.0F);
+        return mode == 1.0F ? aspect() : mode == 2.0F ? metal::precise::asin(clamped_cosine) : metal::precise::acos(clamped_cosine);
     };
     const auto shade = [&]() {
         const float angle = measure(p, world.xyz);
@@ -134,7 +147,7 @@ constant bool print_dots [[function_constant(1)]];
             const float4 neighbor = positions.read(index);
             const auto difference = [&]() {
                 const float delta = metal::abs(measure(index, neighbor.xyz) - angle);
-                return mode == 1.0F ? metal::min(delta, 2.0F * M_PI_F - delta) : delta;
+                return mode == 1.0F ? metal::min(delta, math_tau - delta) : delta;
             };
             return neighbor.w > 0.0F ? difference() : 0.0F;
         };

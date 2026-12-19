@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import Effects
+internal import Metal
 internal import Rendering
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

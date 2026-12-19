@@ -284,15 +284,13 @@ private struct ValueScrubbingModifier: ViewModifier {
                     }
                 }
             }
-            switch updated.isEmpty {
-            case true: return .ignored
-            case false:
+            return updated.first.map { _ in
                 finishWheel()
                 onEditingChanged?(true)
                 updated.forEach { channel, value in channel.write(value) }
                 onEditingChanged?(false)
                 return .handled
-            }
+            } ?? .ignored
         default: break
         }
         let steps = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: axes, layoutDirection: layoutDirection)

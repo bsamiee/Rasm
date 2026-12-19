@@ -78,16 +78,20 @@ extension Recognition {
             case .capture(let delivered): ([], delivered, true)
             case .labels(let labels): (labels, pixels, false)
             }
-        let request = RecognizeDocumentsRequest(
-            languages: RecognizeDocumentsRequest.recognitionLanguages(for: [language]).matched, words: Array(labels),
-            candidates: labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount, barcodes: barcodes, minimumTextHeight: policy.minimumTextHeight)
-        let classify: (any Error) -> AutomationError.Reason = { error in
-            switch error {
-            case VisionError.requestCancelled: .cancelled
-            default: .foundation(error as NSError)
-            }
-        }
-        let documents: [DocumentObservation.Container] = try await AutomationError.catching(as: classify) { try await request.perform(on: image).map(\.document) }
+        let parameters = DocumentRecognitionParameters(
+            minimumTextHeight: policy.minimumTextHeight, maximumCandidateCount: labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount, detectsBarcodes: barcodes)
+        let result = try await AutomationError.catching(
+            as: { (error: VisionRecognitionError) in
+                switch error.reason {
+                case .cancelled: .cancelled
+                case .vision(let cause): .foundation(cause)
+                case .unsupportedLanguages: .foundation(error as NSError)
+                }
+            },
+            { () async throws(VisionRecognitionError) in
+                try await VisionRecognizer.observeDocuments(in: image, options: RecognitionOptions(parameters: parameters, languages: [language], words: Array(labels)), allowingLanguageFallback: true)
+            })
+        let documents = result.documents.map(\.document)
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let tables: [DocumentObservation.Container.Table] = documents.flatMap(\.tables)
         let trailing: Set<NormalizedRect> = Set(
@@ -98,7 +102,7 @@ extension Recognition {
         let lines: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap(\.text.lines).flatMap {
             (line: RecognizedTextObservation) -> [(text: String, box: NormalizedRect, trailing: Bool)] in
             let marked = trailing.contains(line.boundingBox)
-            let matched: (candidate: Vision.RecognizedText, spans: [Range<String.Index>])? = line.topCandidates(request.textRecognitionOptions.maximumCandidateCount).lazy.map {
+            let matched: (candidate: Vision.RecognizedText, spans: [Range<String.Index>])? = line.topCandidates(result.request.textRecognitionOptions.maximumCandidateCount).lazy.map {
                 (candidate: Vision.RecognizedText) -> (candidate: Vision.RecognizedText, spans: [Range<String.Index>]) in
                 let words: [Substring] = candidate.string.split(whereSeparator: \.isWhitespace)
                 let named: [Range<String.Index>] = words.indices.flatMap { first in words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex } }.filter {

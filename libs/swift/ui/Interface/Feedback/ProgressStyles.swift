@@ -401,20 +401,20 @@ private struct ReadingLabels<Label: View, Value: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var stacked: Bool { axis == .vertical || dynamicTypeSize.isAccessibilitySize }
+    private var layoutAxis: Axis { dynamicTypeSize.isAccessibilitySize ? .vertical : axis }
 
     var renderedLabel: some View { label?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.primary).firstTextMidlineGuide(role: role) }
 
-    var renderedValue: some View { readingValue(role: stacked ? .caption : role) }
+    var renderedValue: some View { readingValue(role: layoutAxis == .vertical ? .caption : role) }
 
     @ViewBuilder var body: some View {
         let vertical = VStack(alignment: .leading, spacing: theme.spacing.xxs) {
             renderedLabel
             readingValue(role: .caption)
         }
-        if stacked {
-            vertical
-        } else {
+        switch layoutAxis {
+        case .vertical: vertical
+        case .horizontal:
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                     renderedLabel

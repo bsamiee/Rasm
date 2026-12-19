@@ -121,7 +121,12 @@ template <typename At>
 
 template <typename Effect, typename At>
 [[gnu::always_inline]] static inline auto limited(const Effect effect, const At at, const Limit_share share) -> half4 {
-    return metal::quad_any(share.amount > 0.0F) ? drawn(effect, at, share.mode, share.amount) : at.center();
+    const bool applies = share.amount > 0.0F;
+    const auto in_quad = [&] {
+        const half4 altered = drawn(effect, at, share.mode, share.amount);
+        return applies ? altered : at.center();
+    };
+    return metal::quad_any(applies) ? in_quad() : at.center();
 }
 
 template <typename Effect, typename At>
@@ -195,6 +200,10 @@ template <typename Effect>
 #define INSTANTIATE_EFFECT(name, form, ...) \
     INSTANTIATE_STITCHABLE(name, form, __VA_ARGS__); \
     INSTANTIATE_STITCHABLE("limited_" name, limited_##form, __VA_ARGS__)
+
+#define INSTANTIATE_IMAGE_EFFECT(name, form, ...) \
+    INSTANTIATE_EFFECT(name, form, __VA_ARGS__); \
+    INSTANTIATE_KERNEL("image_" name, image_effect, __VA_ARGS__)
 
 // --- [TEXTURES]
 

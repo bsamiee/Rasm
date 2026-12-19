@@ -9,23 +9,13 @@ internal import os
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private enum WireOutcome<Success: Encodable>: Encodable {
-    case success(Success)
-    case failure(DarwinExportsError)
-
+private struct WireOutcome<Success: Encodable>: Encodable {
+    let result: Result<Success, DarwinExportsError>
     private enum CodingKeys: String, CodingKey { case error = "$error" }
-
-    init(_ result: Result<Success, DarwinExportsError>) {
-        self =
-            switch result {
-            case .success(let value): .success(value)
-            case .failure(let error): .failure(error)
-            }
-    }
 
     func encode(to encoder: any Encoder) throws(EncodingError) {
         do {
-            switch self {
+            switch result {
             case .success(let value):
                 var container = encoder.singleValueContainer()
                 try container.encode(value)
@@ -79,8 +69,8 @@ private func recognitionResponse<Parameters: Decodable & Sendable, Outcome: Enco
 ) async -> String? {
     let outcome = await Result { () async throws(DarwinExportsError) -> Outcome in
         let decoded: RecognitionOptions<Parameters> = try DarwinExportsError.catching(as: DarwinExportsError.malformed) { () throws(DecodingError) in
-            switch String(validating: json, as: UTF8.self) {
-            case let text? where !text.utf8.contains(0):
+            switch Result(catching: { _ = try UTF8Span(validating: json.span) }) {
+            case .success where !json.contains(0):
                 do { return try JSONDecoder().decode(RecognitionOptions<Parameters>.self, from: json) } catch {
                     throw error as? DecodingError ?? .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: error))
                 }
@@ -93,7 +83,7 @@ private func recognitionResponse<Parameters: Decodable & Sendable, Outcome: Enco
     let encode = { (outcome: Result<Outcome, DarwinExportsError>) -> Result<Data, DarwinExportsError> in
         Result { () throws(DarwinExportsError) -> Data in
             try DarwinExportsError.catching(as: DarwinExportsError.encoding) { () throws(EncodingError) in
-                do { return try encoder.encode(WireOutcome(outcome)) } catch {
+                do { return try encoder.encode(WireOutcome(result: outcome)) } catch {
                     throw error as? EncodingError ?? .invalidValue(outcome, .init(codingPath: [], debugDescription: "", underlyingError: error))
                 }
             }

@@ -211,20 +211,27 @@ struct Layer_styles {
             const half4 samples = ring(float2(0.0F), radius);
             return half2(metal::max(metal::max(samples.x, samples.y), metal::max(samples.z, samples.w)), metal::min(metal::min(samples.x, samples.y), metal::min(samples.z, samples.w)));
         };
-        const half4 drop = enabled(shader_layer_effect_flags_drop_shadow) && inside < 1.0H ? at.site.colors[0] * coverage(-record.drop_shadow_offset, record.drop_shadow_radius) : half4(0.0H);
-        const half4 outer =
-            enabled(shader_layer_effect_flags_outer_glow) && inside < 1.0H ? at.site.colors[2] * metal::saturate(2.0H * (coverage(float2(0.0F), record.outer_glow_radius) - inside)) : half4(0.0H);
+        const auto profile = [](const half amount, const float falloff) { return half(layer_coverage_falloff(float(amount), falloff)); };
+        const half4 drop = enabled(shader_layer_effect_flags_drop_shadow) && inside < 1.0H
+                               ? at.site.colors[0] * profile(coverage(-record.drop_shadow_offset, record.drop_shadow_radius), record.drop_shadow_falloff)
+                               : half4(0.0H);
+        const half4 outer = enabled(shader_layer_effect_flags_outer_glow) && inside < 1.0H
+                                ? at.site.colors[2] * profile(metal::saturate(2.0H * (coverage(float2(0.0F), record.outer_glow_radius) - inside)), record.outer_glow_falloff)
+                                : half4(0.0H);
         const auto details = [&] {
             const bool has_inner_shadow = enabled(shader_layer_effect_flags_inner_shadow);
             const bool has_satin = enabled(shader_layer_effect_flags_satin);
             const half shifted = has_inner_shadow || has_satin ? coverage(-record.inner_shadow_offset, record.inner_shadow_radius) : 0.0H;
-            const half4 inset = has_inner_shadow ? at.site.colors[1] * (1.0H - shifted) : half4(0.0H);
-            const half4 satin = has_satin ? at.site.colors[1] * metal::abs(shifted - coverage(record.inner_shadow_offset, record.inner_shadow_radius)) : half4(0.0H);
-            const half4 glow = enabled(shader_layer_effect_flags_inner_glow) ? at.site.colors[3] * metal::saturate(2.0H * (inside - coverage(float2(0.0F), record.inner_glow_radius))) : half4(0.0H);
+            const half4 inset = has_inner_shadow ? at.site.colors[1] * profile(1.0H - shifted, record.inner_shadow_falloff) : half4(0.0H);
+            const half4 satin =
+                has_satin ? at.site.colors[1] * profile(metal::abs(shifted - coverage(record.inner_shadow_offset, record.inner_shadow_radius)), record.inner_shadow_falloff) : half4(0.0H);
+            const half4 glow = enabled(shader_layer_effect_flags_inner_glow)
+                                   ? at.site.colors[3] * profile(metal::saturate(2.0H * (inside - coverage(float2(0.0F), record.inner_glow_radius))), record.inner_glow_falloff)
+                                   : half4(0.0H);
             const auto raised = [&] {
                 const float2 axis = record.bevel_depth * record.facing;
                 const half lighting = alpha(-axis) - alpha(axis);
-                return at.site.colors[lighting >= 0.0H ? 5U : 6U] * metal::abs(lighting);
+                return at.site.colors[lighting >= 0.0H ? 5U : 6U] * profile(metal::abs(lighting), record.bevel_falloff);
             };
             const half4 bevel = enabled(shader_layer_effect_flags_bevel) ? raised() : half4(0.0H);
             const half4 lit = blend_normal_premul(blend_normal_premul(blend_normal_premul(inset, glow), satin), bevel);

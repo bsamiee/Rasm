@@ -298,11 +298,11 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         travel: SIMD2<Float> = SIMD2(repeating: 0.003), turn: Angle = .degrees(0.15), sway: Float = 0.8, tremor: Float = 5, tremorMix: Float = 0.25, coupling: Float = 0.5, zoom: Float = 1,
         octaves: Octaves = Octaves(), seed: Int32 = 0)
 
-    case parametricDisplacement(strength: CGFloat = 14, map: Coverage? = .clouds(scale: 0.15))
+    case parametricDisplacement(strength: CGFloat = 14, map: Coverage? = .clouds(scale: 0.15), sampleRadius: CGFloat = 1, axes: SIMD2<Float> = .one)
     case lensWarp(k1: CGFloat = -0.18, k2: CGFloat = 0.04, p1: CGFloat = 0, p2: CGFloat = 0, k3: CGFloat = 0, zoom: CGFloat = 1, fit: CGFloat = 1, direction: LensDirection = .distort)
     case projectionReproject(tiltX: CGFloat = 0, tiltY: CGFloat = 0.15, zoom: CGFloat = 1)
     case curvedEdgeScroll(edgeBand: CGFloat = 0.18, curlPixels: CGFloat = 18, pinch: CGFloat = 0.015)
-    case embossRelief(strength: CGFloat = 1.25, angle: Angle = .degrees(-45), grayMix: CGFloat = 0)
+    case embossRelief(strength: CGFloat = 1.25, angle: Angle = .degrees(-45), grayMix: CGFloat = 0, sampleRadius: CGFloat = 1, midpoint: CGFloat = 0.5)
     case pixelSort(
         lowThreshold: CGFloat = 0.2, highThreshold: CGFloat = 0.85, spanLength: CGFloat? = nil, axis: SortAxis = .horizontal, descending: Bool = false, jitter: CGFloat = 0, seed: Int32 = 0,
         metric: SortMetric = .luma)
@@ -320,13 +320,18 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             (amplitude.follows?.drivers ?? []).union(rise != 0 || evolution != 0 || (noise?.drift.width ?? 0) != 0 || (noise?.drift.height ?? 0) != 0 || (noise?.evolution ?? 0) != 0 ? .clock : [])
         case .waveEquation(_, let rate, _): rate != 0 ? .clock : []
         case .cameraShake(_, _, let sway, let tremor, _, _, _, _, _): sway != 0 || tremor != 0 ? .clock : []
-        case .parametricDisplacement(_, let map): map?.drivers ?? []
+        case .parametricDisplacement(_, let map, _, _): map?.drivers ?? []
         case .liquify: .drag
         case .lensWarp, .projectionReproject, .curvedEdgeScroll, .embossRelief, .pixelSort, .meshDeform, .twirl, .bulge, .kaleidoscope, .polar, .panorama, .affine, .cornerPin: []
         }
     }
 
-    internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? { if case .ripple(let waves) = self { waves.compactMap(\.lifetime) } else { nil } }
+    internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
+        switch self {
+        case .ripple(let waves): waves.compactMap(\.lifetime)
+        default: nil
+        }
+    }
 
     // --- [ENCODING]
 
@@ -346,8 +351,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             let device = graph.commandQueue.device
             try destination.validateWrite(inputs: [source, image].compactMap(\.self), device: device, matchingSize: false)
             try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
-            try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
-            try RenderingError.require(source.storageMode != .memoryless && destination.storageMode != .memoryless, .storageMode(.memoryless))
             try RenderingError.require(session.device === device, .sameDevice)
             let pixel = Float(context.pixelLength)
             let vertical = axis == .vertical
@@ -356,7 +359,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             try RenderingError.require(pixel.isFinite && pixel > 0 && lineLength > 0 && lineLength <= 65_534 && lineCount > 0, .parameters)
             let record = Self.sortRecord(
                 low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
-            let padded = max(DescendingKeySort.minimumLength, 1 << (Int.bitWidth - max(0, lineLength - 1).leadingZeroBitCount))
+            let padded = DescendingKeySort.paddedLength(for: lineLength)
             let keys = try session.resources(of: Self.self, for: (lineCount, padded), in: graph) { allocator throws(RenderingError) in
                 try allocator.buffer(of: SIMD2<UInt32>.self, count: lineCount * padded, label: "Warp.SortKeys")
             }
@@ -437,9 +440,12 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
                 octaves: octaves.layout, seed: Self.seed(seed, stream: SeedStream.cameraShake.rawValue))
             let expansion = 0.5 * diagonal * (min(2, abs(gain)) + max(pose.zoom, 1 / pose.zoom) - 1)
             return Self.drawn(.shake, Float(context.time), reach: simd_abs(travel) * (scale * side) + expansion, payload: Data(elements: [pose]))
-        case .parametricDisplacement(let strength, let map):
-            let record = DisplacementRecord(map: (map ?? .whole).record(at: context.time), strength: Float(strength) * scale, photographic: map == nil ? 1 : 0)
-            return Self.drawn(.displacement, record, reach: SIMD2(repeating: max(pixel, abs(record.strength))), image: map?.picture?.image)
+        case .parametricDisplacement(let strength, let map, let sampleRadius, let axes):
+            let amount = axes * (Float(strength) * scale)
+            let radius = Float(sampleRadius) * pixel
+            let record = DisplacementRecord(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
+            return radius.isNormal && radius > 0 && amount.x.isFinite && amount.y.isFinite && amount != .zero
+                ? Self.drawn(.displacement, record, reach: simd_max(SIMD2(repeating: radius), simd_abs(amount)), image: map?.picture?.image) : .unchanged
         case .lensWarp(let k1, let k2, let p1, let p2, let k3, let zoom, let fit, let direction):
             let fold = Self.lensFold(k1: Double(k1), k2: Double(k2), k3: Double(k3))
             let lens = LensDistortionParameters(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3), fold: fold)
@@ -458,9 +464,13 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         case .curvedEdgeScroll(let edgeBand, let curlPixels, let pinch):
             let record = EdgeCurlRecord(band: Float(min(max(edgeBand, .leastNormalMagnitude), 0.5)), curl: Float(curlPixels) * scale, pinch: Float(pinch) * scale)
             return Self.drawn(.edgeCurl, record, reach: SIMD2(extent.x * 0.5 * abs(record.pinch), abs(record.curl)))
-        case .embossRelief(let strength, let angle, let grayMix):
-            let record = EmbossRecord(facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)))
-            return Self.drawn(.emboss, record, reach: SIMD2(repeating: pixel))
+        case .embossRelief(let strength, let angle, let grayMix, let sampleRadius, let midpoint):
+            let radius = Float(sampleRadius) * pixel
+            let record = EmbossRecord(
+                facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)), radius: radius,
+                midpoint: Float(min(max(midpoint, 0), 1)))
+            return radius.isFinite && radius >= 0 && record.facing.x.isFinite && record.facing.y.isFinite && record.strength.isFinite
+                ? Self.drawn(.emboss, record, reach: simd_abs(record.facing) * radius) : .unchanged
         case .pixelSort(let lowThreshold, let highThreshold, let spanLength, let axis, let descending, let jitter, let seed, let metric)
         where pixel.isFinite && pixel > 0 && jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true):
             let vertical = axis == .vertical
@@ -499,50 +509,42 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         let a = 7 * k3
         let b = 5 * k2
         let c = 3 * k1
-        let d = 1.0
-        let polish: (Double) -> Double = { initial in
-            (0..<4).reduce(initial) { value, _ in
-                let evaluated = ((a * value + b) * value + c) * value + d
-                let slope = (3 * a * value + 2 * b) * value + c
-                return slope.isFinite && abs(slope) > 1e-18 ? value - evaluated / slope : value
+        func roots() -> [Double] {
+            switch (a, b) {
+            case (0, 0): return c < 0 ? [-1 / c] : []
+            case (0, _):
+                let discriminant = (-4 * b).addingProduct(c, c)
+                let q = -0.5 * (c + copysign(discriminant.squareRoot(), c))
+                return discriminant >= 0 ? [q / b, 1 / q] : []
+            default:
+                let shift = b / (3 * a)
+                let p = (c / (3 * a)).addingProduct(-shift, shift)
+                let q = (0.5 / a).addingProduct(shift, shift * shift - 0.5 * c / a)
+                let cube = p * p * p
+                let discriminant = cube.addingProduct(q, q)
+                let tolerance = cube.ulp + (q * q).ulp
+                switch discriminant {
+                case let value where value > tolerance:
+                    let u = cbrt(-q - copysign(value.squareRoot(), q))
+                    return [u - p / u - shift]
+                case let value where value < -tolerance:
+                    let radius = (-p).squareRoot()
+                    let angle = acos(min(max(-q / (-cube).squareRoot(), -1), 1)) / 3
+                    return (0..<3).map { 2 * radius * cos(angle - 2 * .pi * Double($0) / 3) - shift }
+                default:
+                    let u = cbrt(-q)
+                    return [2 * u - shift, -u - shift]
+                }
             }
         }
-        let candidates: [Double] =
-            switch (abs(a) <= 1e-15, abs(b) <= 1e-15) {
-            case (true, true): c < 0 ? [-d / c] : []
-            case (true, false):
-                {
-                    let discriminant = c * c - 4 * b * d
-                    let root = discriminant.squareRoot()
-                    let q = -0.5 * (c + copysign(root, c))
-                    return discriminant < 0 ? [] : q == 0 ? [(-c + root) / (2 * b), (-c - root) / (2 * b)] : [q / b, d / q]
-                }()
-            case (false, _):
-                {
-                    let b1 = b / a
-                    let c1 = c / a
-                    let d1 = d / a
-                    let shift = b1 / 3
-                    let p = c1 - b1 * b1 / 3
-                    let q = (2 * b1 * b1 * b1) / 27 - (b1 * c1) / 3 + d1
-                    let discriminant = 0.25 * q * q + (p * p * p) / 27
-                    return if discriminant > 1e-18 {
-                        {
-                            let root = discriminant.squareRoot()
-                            return [cbrt(-0.5 * q + root) + cbrt(-0.5 * q - root) - shift]
-                        }()
-                    } else if abs(p) <= 1e-15 { [-cbrt(q) - shift] } else if discriminant >= -1e-18 { [3 * q / p - shift, -1.5 * q / p - shift] } else {
-                        {
-                            let radius = 2 * (-p / 3).squareRoot()
-                            let angle = acos(min(max(3 * q / (p * radius), -1), 1)) / 3
-                            return (0..<3).map { index in radius * cos(angle - 2 * .pi * Double(index) / 3) - shift }
-                        }()
-                    }
-                }()
-            }
-        func positive(_ root: Double) -> Bool { root.isFinite && root > 0 }
-        let roots: [Double] = candidates.filter(positive).map(polish)
-        return roots.filter(positive).min().map(Float.init) ?? .infinity
+        func positive(_ x: Double) -> Bool { x.isFinite && x > 0 }
+        func refined(_ x: Double) -> Double {
+            let value = 1.0.addingProduct(x, c.addingProduct(x, b.addingProduct(a, x)))
+            let derivative = c.addingProduct(x, (2 * b).addingProduct(3 * a, x))
+            let next = x - value / derivative
+            return positive(next) && abs(value) > Double.ulpOfOne ? next : x
+        }
+        return roots().lazy.filter(positive).map { refined(refined($0)) }.min().map(Float.init) ?? .infinity
     }
 
     private static func distortPoint(_ point: SIMD2<Double>, lens: LensDistortionParameters) -> SIMD2<Double>? {
@@ -651,7 +653,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
     private static func vector(_ point: UnitPoint) -> SIMD2<Float> { SIMD2(Float(point.x), Float(point.y)) }
 
     private static func drawn(_ function: WarpFunction, _ record: some BitwiseCopyable, reach: SIMD2<Float>, image: Image? = nil, payload: Data = Data()) -> EffectDraw {
-        EffectDraw(function, record, payload: payload, image: image, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
+        EffectDraw(function, record, payload: payload, images: [image], reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
     }
 
     private static func centered(_ function: WarpFunction, _ field: some BitwiseCopyable, at center: UnitPoint, reach: SIMD2<Float>) -> EffectDraw {

@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/optics/bloom.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -21,25 +21,22 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void bloom_downsample(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> finer [[texture(1)]],
-    constant Bloom_downsample& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void bloom_downsample(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> finer [[texture(1)]], constant Bloom_downsample& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float2 scale = float2(texture_extent(finer)) / float2(texture_extent(output));
     const float2 center = (float2(position) + 0.5F) * scale;
     const auto tap = [&](const float2 at, const float weight) __attribute__((always_inline)) { return metal::float2x4(float4(finer.sample(linear_clamp, at).rgb, 1.0F) * weight, float4(weight)); };
-    const auto karis = [](const float4 color) { return 1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b))); };
-    const auto unit = [](const float4) { return 1.0F; };
-    const float2 spacing = scale * 0.5F;
-    const float3 glow = parameters.weighted != 0U ? blur_karis(tap, center, spacing, karis).rgb : blur_karis(tap, center, spacing, unit).rgb;
+    const auto response = [weighted = parameters.weighted != 0U](const float4 color) { return weighted ? 1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b))) : 1.0F; };
+    const float3 glow = blur_karis(tap, center, scale * 0.5F, response).rgb;
     output.write(float4(glow, 0.0F), position);
 }
 
 [[kernel]] void bloom_merge(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> fine [[texture(1)]],
     metal::texture2d<float, metal::access::sample> coarse [[texture(2)]],
-    constant Bloom_merge& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Bloom_merge& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const auto expanded = [&] {
         const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
         const float3 glow = float3(parameters.tint) * cubic_bspline(coarse, uv).rgb;
@@ -51,8 +48,8 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
 [[kernel]] void ghost_copies(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> narrow [[texture(1)]],
     metal::texture2d<float, metal::access::sample> wide [[texture(2)]],
-    constant Ghost_copies& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Ghost_copies& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
     const float2 center = extent / 2.0F;
     const float2 offset = pixel_offset(position, extent);
@@ -77,8 +74,8 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     output.write(float4(sum(sum, 0, float3(0.0F)), 0.0F), position);
 }
 
-[[kernel]] void spread_veiling(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Spread_veiling_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void spread_veiling(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Spread_veiling_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const int2 at = int2(position) + int2(parameters.block.left, parameters.block.top);
     const int2 size = int2(parameters.block.width, parameters.block.height);
     const auto spencer = [&] {

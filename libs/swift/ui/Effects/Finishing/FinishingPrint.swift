@@ -8,11 +8,6 @@ internal import simd
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct FinishingStructureTensor: Equatable, Sendable {
-    private struct Fields: Sendable {
-        let tensor: any MTLTexture
-        let smoothed: any MTLTexture
-    }
-
     public let coherence: Float
     private let sigma: Float
 
@@ -24,9 +19,10 @@ public struct FinishingStructureTensor: Equatable, Sendable {
     fileprivate func passes(source: any MTLTexture, session: ComputeEffectSession, in graph: borrowing PassGraph) throws(RenderingError) -> (tensor: any MTLTexture, passes: [Pass]) {
         let (width, height) = (source.width, source.height)
         let fields = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-            Fields(
+            (
                 tensor: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.StructureTensor"),
-                smoothed: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.TensorRows"))
+                smoothed: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.TensorRows")
+            )
         }
         return (
             fields.tensor,
@@ -134,24 +130,34 @@ public struct FinishingHatching: ComputeEffect, Equatable {
     public let ink: Color
     public let paper: Color
     public let seed: UInt32
+    public let orientationStrength: Float
 
-    public init(layers: [FinishingHatchLayer], fallbackAngle: Angle, ink: Color, paper: Color, structure: FinishingStructureTensor = FinishingStructureTensor(), seed: UInt32 = 0) {
+    public init(
+        layers: [FinishingHatchLayer], fallbackAngle: Angle, ink: Color, paper: Color, structure: FinishingStructureTensor = FinishingStructureTensor(), seed: UInt32 = 0,
+        orientationStrength: Float = 1
+    ) {
         self.layers = layers
         self.fallbackAngle = fallbackAngle
         self.structure = structure
         self.ink = ink
         self.paper = paper
         self.seed = seed
+        self.orientationStrength = orientationStrength.isFinite ? simd_clamp(orientationStrength, 0, 1) : 1
     }
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
-        let (tensor, preparation) = try structure.passes(source: source, session: session, in: graph)
+        let (tensor, preparation): ((any MTLTexture)?, [Pass]) =
+            switch orientationStrength > 0 && !layers.isEmpty {
+            case true: try structure.passes(source: source, session: session, in: graph)
+            case false: (nil, [])
+            }
         let record = ImageHatchRecord(
             ink: EffectDraw.stored(context.resolveRGBA(ink), in: context, for: destination.pixelFormat),
-            paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), angle: fallbackAngle.turned, seed: seed, layers: UInt32(layers.count))
+            paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), angle: fallbackAngle.turned, seed: seed, layers: UInt32(layers.count),
+            orientation_strength: orientationStrength)
         let draw = EffectLibrary.pass("image_hatch", textures: [destination, source, tensor], buffers: [.value(record), .array(layers.isEmpty ? [HatchLayerRecord()] : layers.map(\.record))])
         try EffectLibrary.encode(preparation + [draw], into: &graph)
     }
@@ -161,14 +167,27 @@ public struct FinishingSpotInk: ComputeEffect, Equatable {
     public let plates: [FinishingInkPlate]
     public let paper: SIMD3<Float>
     public let grain: Float
+    public let grainFrequency: Float
+    public let inkLimit: Float
+    public let regularization: Float
+    public let iterations: UInt8
     public let seed: UInt32
 
-    public init(plates: [FinishingInkPlate], paper: SIMD3<Float>, grain: Float = 0, seed: UInt32 = 0) throws(RenderingError) {
+    public init(
+        plates: [FinishingInkPlate], paper: SIMD3<Float>, grain: Float = 0, seed: UInt32 = 0, grainFrequency: Float = 0.65, inkLimit: Float? = nil, regularization: Float = 0.002,
+        iterations: UInt8 = 18
+    ) throws(RenderingError) {
         try RenderingError.require(2...Int(shader_ink_plate_capacity) ~= plates.count, .capacity(plates.count, limit: Int(shader_ink_plate_capacity)))
-        try RenderingError.require(paper.isFinite && paper.min() > 0 && grain.isFinite, .parameters)
+        let maximum = Float(plates.count)
+        let limit = inkLimit ?? maximum
+        try RenderingError.require(paper.isFinite && paper.min() > 0 && [grain, grainFrequency, limit, regularization].allSatisfy(\.isFinite), .parameters)
         self.plates = plates
         self.paper = paper
         self.grain = max(0, grain)
+        self.grainFrequency = max(0, grainFrequency)
+        self.inkLimit = min(maximum, max(0, limit))
+        self.regularization = max(0, regularization)
+        self.iterations = max(1, iterations)
         self.seed = seed
     }
 
@@ -176,9 +195,9 @@ public struct FinishingSpotInk: ComputeEffect, Equatable {
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
-        let plate: (Int) -> InkPlateRecord = { index in plates.indices.contains(index) ? plates[index].record : InkPlateRecord() }
-        let record = SpotInkRecord(plates: (plate(0), plate(1), plate(2), plate(3)), paper: paper, grain: grain, seed: seed, count: UInt32(plates.count))
-        try EffectLibrary.encode([EffectLibrary.pass("spot_ink", textures: [destination, source], buffers: [.value(record)])], into: &graph)
+        let record = SpotInkRecord(
+            paper: paper, grain: grain, grain_frequency: grainFrequency, ink_limit: inkLimit, regularization: regularization, seed: seed, count: UInt32(plates.count), iterations: UInt32(iterations))
+        try EffectLibrary.encode([EffectLibrary.pass("spot_ink", textures: [destination, source], buffers: [.value(record), .array(plates.map(\.record))])], into: &graph)
     }
 }
 
@@ -192,9 +211,10 @@ public struct FinishingWatercolor: ComputeEffect {
 
     public init(
         paperHeight: any MTLTexture, flattenRadius: Float, edgeDarkening: Float, bleed: Float, granulation: Float, bloom: Float, regions: (any MTLTexture)? = nil, paperRepeat: Float = 1,
-        seed: UInt32 = 0
+        seed: UInt32 = 0, edgeRange: ClosedRange<Float> = 0.015...0.15, paperAngle: Angle = .zero
     ) throws(RenderingError) {
         try RenderingError.require([flattenRadius, edgeDarkening, bleed, granulation, bloom, paperRepeat].allSatisfy(\.isFinite) && flattenRadius >= 0 && paperRepeat > 0, .parameters)
+        try RenderingError.require(edgeRange.lowerBound >= 0 && edgeRange.upperBound.isFinite && edgeRange.lowerBound < edgeRange.upperBound && paperAngle.radians.isFinite, .parameters)
         switch regions?.pixelFormat {
         case .r8Uint, .r16Uint, .r32Uint, nil: ()
         case let format?: throw .init(.unmet(.pixelFormat(format)))
@@ -203,8 +223,8 @@ public struct FinishingWatercolor: ComputeEffect {
         self.regions = regions
         self.flattenRadius = flattenRadius
         record = WatercolorRecord(
-            edgeDarkening: max(0, edgeDarkening), bleed: max(0, bleed), granulation: max(0, granulation), bloom: max(0, bloom), scale: max(2, flattenRadius + 2 * max(0, bleed)),
-            paperRepeat: paperRepeat, seed: seed)
+            edge_range: SIMD2(edgeRange.lowerBound, edgeRange.upperBound), edgeDarkening: max(0, edgeDarkening), bleed: max(0, bleed), granulation: max(0, granulation), bloom: max(0, bloom),
+            scale: max(2, flattenRadius + 2 * max(0, bleed)), paperRepeat: paperRepeat, paper_angle: paperAngle.turned, seed: seed)
     }
 
     public func encode(
@@ -213,13 +233,17 @@ public struct FinishingWatercolor: ComputeEffect {
         try destination.validateWrite(inputs: [source, regions].compactMap(\.self), device: graph.commandQueue.device)
         try destination.validateWrite(inputs: [paperHeight], device: graph.commandQueue.device, matchingSize: false)
         let (width, height) = (destination.width, destination.height)
-        let pigment = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.WatercolorPigment")
-        }
-        try EffectLibrary.encode(
-            [
-                EffectLibrary.pass("wash_flatten", textures: [pigment, source, regions], buffers: [.value(0.5 * flattenRadius)]),
-                EffectLibrary.pass("watercolor", textures: [destination, pigment, paperHeight, regions], buffers: [.value(record)])
-            ], into: &graph)
+        let (pigment, preparation): (any MTLTexture, [Pass]) =
+            switch flattenRadius {
+            case 0: (source, [])
+            default:
+                try { () throws(RenderingError) in
+                    let pigment = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+                        try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.WatercolorPigment")
+                    }
+                    return (pigment, [EffectLibrary.pass("wash_flatten", textures: [pigment, source, regions], buffers: [.value(0.5 * flattenRadius)])])
+                }()
+            }
+        try EffectLibrary.encode(preparation + [EffectLibrary.pass("watercolor", textures: [destination, pigment, paperHeight, regions], buffers: [.value(record)])], into: &graph)
     }
 }

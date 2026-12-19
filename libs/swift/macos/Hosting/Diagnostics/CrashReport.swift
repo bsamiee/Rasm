@@ -253,16 +253,17 @@ extension CrashReport {
     // --- [HISTORY]
 
     package static func reports(
-        since earliest: Date = .distantPast, limit: Int = .max, in directories: [URL] = directories, configuration: Configuration = .init(), where matching: (Self) -> Bool
+        since earliest: Date = .distantPast, modifiedSince modification: Date? = nil, limit: Int = .max, in directories: [URL] = directories, configuration: Configuration = .init(),
+        where matching: (Self) -> Bool
     ) -> (reports: [Self], failures: [HostingError]) {
-        let listed = directories.map { directory in list(directory, since: earliest) }
-        let reads = listed.flatMap(\.files).compactMap { file in read(file, since: earliest, headerScanLimit: configuration.headerScanLimit) }
+        let listed = directories.map { directory in list(directory, since: modification ?? earliest) }
+        let reads = listed.flatMap(\.files).compactMap { file in read(file.url, since: earliest, headerScanLimit: configuration.headerScanLimit) }
         let reports = reads.compactMap { result in result[case: \.success] }.filter(matching).min(count: max(limit, 0)) { first, second in first.date > second.date }
         let failures = listed.flatMap(\.failures) + reads.compactMap { result in result[case: \.failure] }
         return (reports, failures)
     }
 
-    private static func list(_ directory: URL, since earliest: Date) -> (files: [URL], failures: [HostingError]) {
+    private static func list(_ directory: URL, since earliest: Date) -> (files: [(url: URL, modified: Date)], failures: [HostingError]) {
         let listed = Result { () throws(HostingError) in
             try HostingError.catching(at: directory) { try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) } ?? [] }
         }
@@ -272,26 +273,30 @@ extension CrashReport {
         }
     }
 
-    private static func modified(_ entries: some Sequence<URL>, since earliest: Date) -> (files: [URL], failures: [HostingError]) {
-        let checks: [Result<URL?, HostingError>] = entries.map { url in
-            Result { () throws(HostingError) in
-                let metadata: URLResourceValues? = try HostingError.catching(at: url) { try url.ifPresent { try url.resourceValues(forKeys: keys) } }
-                return metadata.flatMap { values in values.isRegularFile == true && values.isHidden == false && (values.contentModificationDate ?? .distantPast) >= earliest ? url : nil }
-            }
+    private static func modified(_ entries: some Sequence<URL>, since earliest: Date) -> (files: [(url: URL, modified: Date)], failures: [HostingError]) {
+        let items = entries.map { url -> (file: (url: URL, modified: Date)?, failure: HostingError?) in
+            do throws(HostingError) {
+                let metadata = try HostingError.catching(at: url) { try url.ifPresent { try url.resourceValues(forKeys: keys) } }
+                let file = metadata.flatMap { values -> (URL, Date)? in
+                    let date = values.contentModificationDate ?? .distantPast
+                    return values.isRegularFile == true && values.isHidden == false && date >= earliest ? (url, date) : nil
+                }
+                return (file, nil)
+            } catch { return (nil, error) }
         }
-        return (checks.compactMap { check in check[case: \.success].flatMap(\.self) }, checks.compactMap { check in check[case: \.failure] })
+        return (items.compactMap(\.file), items.compactMap(\.failure))
     }
 
     // --- [STREAM]
 
     package static func written(since earliest: Date, in directory: URL = directories[0], configuration: Configuration = .init()) -> some AsyncSequence<Result<Self, HostingError>, Never> & Sendable {
-        let initial: (read: Set<URL>, found: [Result<Self, HostingError>]) = ([], [])
+        let initial: (read: [URL: Date], found: [Result<Self, HostingError>]) = ([:], [])
         let folder = directory.filePath
         let written: FileEvent.Flags = [.itemCreated, .itemRenamed, .itemModified]
         let direct: @Sendable (FileEvent) -> Bool = { event in event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: written) && event.url.filePath.removingLastComponent() == folder }
         let headerScanLimit = configuration.headerScanLimit
         return FileEvent.events(of: [directory]).reductions(into: initial) { held, change in
-            let listed: (files: [URL], failures: [HostingError]) =
+            let listed: (files: [(url: URL, modified: Date)], failures: [HostingError]) =
                 switch change {
                 case .success(.resumed): ([], [])
                 case .success(.fresh): list(directory, since: earliest)
@@ -299,11 +304,13 @@ extension CrashReport {
                 case .success(.events(let batch, _)): modified(Set(batch.filter(direct).map(\.url)), since: earliest)
                 case .failure(let failure): ([], [HostingError(.file(failure))])
                 }
-            let reads: [(url: URL, report: Result<Self, HostingError>?)] = listed.files.filter { file in !held.read.contains(file) }.map { file in
-                (file, read(file, since: earliest, headerScanLimit: headerScanLimit))
+            let observed = listed.files.compactMap { file in
+                let result = held.read[file.url] == file.modified ? nil : read(file.url, since: earliest, headerScanLimit: headerScanLimit)
+                return result.map { (file: file, result: $0) }
             }
-            held.read.formUnion(reads.filter { entry in entry.report?[case: \.failure] == nil }.map(\.url))
-            held.found = listed.failures.map(Result<Self, HostingError>.failure) + reads.compactMap(\.report)
+            let versions = observed.compactMap { entry in entry.result[case: \.success].map { _ in (entry.file.url, entry.file.modified) } }
+            held.read.merge(versions) { _, latest in latest }
+            held.found = listed.failures.map(Result<Self, HostingError>.failure) + observed.map(\.result)
         }.flatMap(\.found.async)
     }
 

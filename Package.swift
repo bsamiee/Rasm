@@ -99,7 +99,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     (library("Containers", "libs/swift/data/Containers", ["Encoding", "CasePaths", "OrderedCollections"]), nil),
     (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "HeapModule"]), []),
     (library("Encoding", "libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths"]), ["Processes", "Search", "AsyncAlgorithms", "CasePathsCore", "PropertyBased"]),
-    (library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths"]), ["Encoding"]),
+    (library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths", "OrderedCollections"]), ["Encoding"]),
     (
         library(
             "Rendering", "libs/swift/graphics/Rendering",
@@ -190,8 +190,9 @@ let exported: [(target: Target, suite: [String]?)] = [
             swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "Interface", "Rendering"]
     ),
     (
-        library("Canvas", "libs/swift/ui/Canvas", ["Color", "Desktop", "Effects", "Encoding", "Interface", "Pointer", "Rendering", "Algorithms", "OrderedCollections"], swift: resourceSwiftSettings),
-        ["Pointer"]
+        library(
+            "Canvas", "libs/swift/ui/Canvas", ["Color", "Desktop", "Effects", "Encoding", "Interface", "Pointer", "Rendering", "Algorithms", "HeapModule", "OrderedCollections"],
+            swift: resourceSwiftSettings), ["Pointer"]
     ), (library("Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "AsyncAlgorithms", "CasePaths"]), nil),
 
     // --- [APPLICATIONS]

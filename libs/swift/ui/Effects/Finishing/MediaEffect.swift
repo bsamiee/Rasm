@@ -78,7 +78,7 @@ public enum MediaEffect: DrawnEffect {
         blotches: Scatter = .init(spacing: 0.4, size: 0.02, density: 0.12, brightness: -2, growth: 1, life: 0.6, seed: 2), window: FilmWindow? = nil)
     case crtRaster(
         curvature: CGFloat = 0, scanlineStrength: CGFloat = 0.55, maskStrength: CGFloat = 0.22, scanlineCount: CGFloat = 480, triads: Int? = nil, fade: CGFloat = 0, sweepRate: Double = 60_000 / 1001,
-        misalignment: SIMD3<Float> = .zero)
+        misalignment: SIMD3<Float> = .zero, interlaced: Bool = false, phosphorGap: CGFloat = 0.16)
     case vhsStatic(
         tracking: CGFloat = 0, chromaBleed: CGFloat = 4.5, snowAmount: CGFloat = 0.25, seed: UInt32 = 0, rate: Double = 60_000 / 1001, snowDensity: Varying = 0.003, snowLength: CGFloat = 72 / 1080,
         noise: CGFloat = 0.03, noiseLink: CGFloat = 0.6, headSwitch: CGFloat = 0.025, lines: Int = 480)
@@ -97,7 +97,7 @@ public enum MediaEffect: DrawnEffect {
         switch self {
         case .grain(_, _, _, _, let rate, _, _, _, _, _, _): rate > 0 ? .clock : []
         case .damage, .vhsStatic, .blockGlitch: .clock
-        case .crtRaster(_, _, _, _, _, let fade, let rate, _): fade > 0 && rate > 0 ? .clock : []
+        case .crtRaster(_, let scanlines, _, _, _, let fade, let rate, _, let interlaced, _): rate > 0 && (fade > 0 || (interlaced && scanlines > 0)) ? .clock : []
         case .dither(_, _, _, _, let rate, _): rate > 0 ? .clock : []
         case .jpegDegrade, .halftone, .mosaic, .asciiMosaic: []
         }
@@ -166,16 +166,17 @@ public enum MediaEffect: DrawnEffect {
                 depth: Float(max(0, flicker)), position: Float(time * max(0, flickerRate)), octaves: fine,
                 seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.filmFlicker.rawValue))
             let record = FilmDamageRecord(specks: small, dirt: dust, blotches: large, marks: marks, flutter: flutter, weave: offset)
-            return EffectDraw(MediaFunction.damage, record, image: specks.picture ?? dirt.picture ?? blotches.picture, reach: square(Float(motion)))
-        case .crtRaster(let curvature, let scanlineStrength, let maskStrength, let scanlineCount, let triads, let fade, let sweepRate, let miss):
+            return EffectDraw(MediaFunction.damage, record, images: specks.pictures + dirt.pictures + blotches.pictures, reach: square(Float(motion)))
+        case .crtRaster(let curvature, let scanlineStrength, let maskStrength, let scanlineCount, let triads, let fade, let sweepRate, let miss, let interlaced, let phosphorGap):
             let width = Float(size.width) / pixel
             let height = Float(size.height) / pixel
             let pitch = max(4, triads.map { width / Float(max(1, $0)) } ?? pixels * 8 / 1080)
             let sweep = time * max(0, sweepRate)
+            let maxLines = min(CGFloat(Int32.max), CGFloat(max(1, height / 2)))
             let raster = VideoRasterParameters(
-                lines: Int32(min(max(1, scanlineCount), CGFloat(max(1, height / 2)))), interlaced: 0, count: 0, beam: SIMD2(1, 1), mask: PhosphorMaskParameters(gap: 0.16, period: SIMD2(1, 2)),
-                pitch: pitch, strength: Self.unit(maskStrength), depth: Self.unit(scanlineStrength), misalignment: .init(x: miss.x, y: miss.y, z: miss.z), fade: Float(max(0, fade)),
-                sweep: Float(sweep - floor(sweep)))
+                lines: Int32(min(max(1, scanlineCount), maxLines)), interlaced: interlaced ? 1 : 0, count: Int64(period(sweepRate)), beam: SIMD2(1, 1),
+                mask: PhosphorMaskParameters(gap: min(Self.unit(phosphorGap), Float(1).nextDown), period: SIMD2(1, 2)), pitch: pitch, strength: Self.unit(maskStrength),
+                depth: Self.unit(scanlineStrength), misalignment: .init(x: miss.x, y: miss.y, z: miss.z), fade: Float(max(0, fade)), sweep: sweep.isFinite ? Float(sweep - floor(sweep)) : 0)
             let record = PhosphorRecord(raster: raster, curvature: Float(min(max(curvature, 0), 0.5)))
             return EffectDraw(MediaFunction.phosphor, record, reach: CGSize(width: size.width * CGFloat(record.curvature), height: size.height * CGFloat(record.curvature)))
         case .vhsStatic(let tracking, let chromaBleed, let snowAmount, let seed, let rate, let snowDensity, let snowLength, let noise, let noiseLink, let headSwitch, let lineCount):
@@ -194,7 +195,7 @@ public enum MediaEffect: DrawnEffect {
                 density: density, snow: snowy, noise: interference, tracking: Float(max(0, tracking)), bleed: Float(max(0, chromaBleed)) * shortSide / 1080 * scale, headSwitch: Self.unit(headSwitch),
                 weave: Float(sin(time * 7)) * pixel * 0.4)
             return EffectDraw(
-                MediaFunction.tape, record, image: snowDensity.follows?.picture?.image,
+                MediaFunction.tape, record, images: [snowDensity.follows?.picture?.image],
                 reach: CGSize(width: CGFloat(record.tracking + record.headSwitch * shortSide + abs(record.weave) + record.bleed), height: 0))
         case .blockGlitch(let blockSize, let displacement, let density, let seed, let rate, let aspect, let split, let corruption, let stops, let levels):
             let cell = Double(max(1 / pixels, Float(blockSize) / 1080))
@@ -205,7 +206,7 @@ public enum MediaEffect: DrawnEffect {
                 blocks: blocks, aspect: Float(max(aspect, 0.125)), displacement: Float(abs(displacement)) * shortSide / 1080 * scale, split: split, corruption: Self.unit(corruption),
                 stops: Float(max(0, stops)))
             let reach = record.displacement * max(1, abs(split.x), abs(split.y))
-            return EffectDraw(MediaFunction.glitch, record, image: scatter.picture, reach: CGSize(width: CGFloat(reach), height: 0))
+            return EffectDraw(MediaFunction.glitch, record, images: scatter.pictures, reach: CGSize(width: CGFloat(reach), height: 0))
         case .jpegDegrade(let quality, let color, let generations):
             let reach = 32 * pixel
             let record = JPEGParameters(quality: Self.percent(quality), color: color, generations: max(0, generations), hasCodedSize: 0, width: 0, height: 0)
@@ -213,7 +214,7 @@ public enum MediaEffect: DrawnEffect {
         case .dither(let levels, let spread, let mode, let seed, let rate, let thresholds):
             return EffectDraw(
                 thresholds == nil ? mode.function : MediaFunction.blue,
-                DitherRecord(levels: Float(max(2, levels)), spread: Float(min(max(spread, 0), 2)), seed: rate > 0 ? seed &+ period(rate) : seed), image: thresholds)
+                DitherRecord(levels: Float(max(2, levels)), spread: Float(min(max(spread, 0), 2)), seed: rate > 0 ? seed &+ period(rate) : seed), images: [thresholds])
         case .halftone(let pitch, let separation, let paper, let ink, let shape, let dotGain, let black, let limit, let gamma):
             let step = max(1, Float(pitch) * pixels / 1080)
             let plates: (code: HalftoneSeparation, cyan: ImageHalftone.Plate, magenta: ImageHalftone.Plate, yellow: ImageHalftone.Plate, key: ImageHalftone.Plate) =
@@ -234,11 +235,9 @@ public enum MediaEffect: DrawnEffect {
             return EffectDraw(MediaFunction.mosaic, record, colors: [context.resolveRGBA(grout)], reach: square(record.block))
         case .asciiMosaic(let cellSize, let foregroundTint, let tintOpacity, let background, let follow):
             let record = GlyphMosaicRecord(pitch: max(pixel, Float(cellSize) * shortSide / 1080), follow: Self.unit(follow))
-            let colors = [
-                context.resolveColor(foregroundTint, fallback: \.accent, opacity: foregroundTint == nil ? 0 : min(max(tintOpacity, 0), 1)), context.resolveColor(background, fallback: \.canvas)
-            ]
+            let colors = [context.resolveColor(foregroundTint, fallback: \.accent, opacity: foregroundTint == nil ? 0 : min(max(tintOpacity, 0), 1)), background.map(context.resolveRGBA) ?? .zero]
             let atlas = Self.glyphs.map { Image(decorative: $0, scale: 1) }
-            return EffectDraw(MediaFunction.glyphs, record, colors: colors, image: atlas, reach: square(1.5 * record.pitch))
+            return EffectDraw(MediaFunction.glyphs, record, colors: colors, images: [atlas], reach: square(1.5 * record.pitch))
         }
     }
 
@@ -289,8 +288,8 @@ public enum MediaEffect: DrawnEffect {
                 return texture
             }
             let pitch = max(1, Float(size) * Float(min(source.width, source.height)) / 1080)
-            let palette = [context.resolveColor(foreground, fallback: \.accent, opacity: foreground == nil ? 1 : min(max(opacity, 0), 1)), context.resolveColor(background, fallback: \.canvas)].map {
-                color in EffectDraw.stored(color, in: context, for: destination.pixelFormat)
+            let palette = [context.resolveColor(foreground, fallback: \.accent, opacity: foreground == nil ? 1 : min(max(opacity, 0), 1)), background.map(context.resolveRGBA) ?? .zero].map { color in
+                EffectDraw.stored(color, in: context, for: destination.pixelFormat)
             }
             let colors = try ImageColorTable(palette, on: atlas.device)
             let luma = PerceptualColor.rec709LuminanceWeightsFloat

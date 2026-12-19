@@ -1,3 +1,4 @@
+internal import EffectsLayout
 internal import Metal
 internal import Rendering
 
@@ -7,10 +8,10 @@ internal enum DescendingKeySort: Sendable {
     case blocks
     case exchange(bits: Int)
 
-    private static let blockStages = 10
-    private static let exchangedBits = 4
+    private static let blockStages = Int(shader_key_block_stages)
+    static let exchanges = (1...4).map { Self.exchange(bits: $0) }
 
-    internal static let minimumLength = 1 << blockStages
+    static func paddedLength(for count: Int) -> Int { 1 << max(blockStages, Int.bitWidth - (max(1, count) - 1).leadingZeroBitCount) }
 
     internal var function: String {
         switch self {
@@ -23,15 +24,16 @@ internal enum DescendingKeySort: Sendable {
 
     internal static func passes(_ keys: any MTLBuffer, length: Int, runs: Int = 1, encoded: (Self, [Pass.Argument], Pass.Grid) -> Pass) -> [Pass] {
         func pass(_ kernel: Self, _ stage: Int, _ step: Int) -> Pass {
-            let bits =
+            let grid: Pass.Grid =
                 switch kernel {
-                case .blocks: 1
-                case .exchange(let bits): bits
+                case .blocks: .threadgroups(MTLSize(width: (runs * length) >> blockStages, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1 << (blockStages - 1), height: 1, depth: 1))
+                case .exchange(let bits): .threads(MTLSize(width: (runs * length) >> bits, height: 1, depth: 1))
                 }
-            return encoded(kernel, [.buffer(keys), .value(SIMD4(UInt32(stage), UInt32(step), UInt32(length - 1), 0))], .threads(MTLSize(width: (runs * length) >> bits, height: 1, depth: 1)))
+            let settings = shader_key_step(stage: UInt32(stage), step: UInt32(step), direction_mask: UInt32(length - 1))
+            return encoded(kernel, [.buffer(keys), .value(settings)], grid)
         }
-        let merges = (blockStages..<max(blockStages, length.trailingZeroBitCount)).flatMap { stage in
-            stride(from: stage, through: blockStages, by: -exchangedBits).map { step in pass(.exchange(bits: min(exchangedBits, step - blockStages + 1)), stage, step) } + [
+        let merges = (blockStages..<length.trailingZeroBitCount).flatMap { stage in
+            stride(from: stage, through: blockStages, by: -exchanges.count).map { step in pass(exchanges[min(exchanges.count - 1, step - blockStages)], stage, step) } + [
                 pass(.blocks, stage, blockStages - 1)
             ]
         }

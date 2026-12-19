@@ -25,9 +25,18 @@ public struct Terminal: ~Copyable, Sendable {
 
     // --- [LIFECYCLE]
 
-    public let primary: FileDescriptor
-    public private(set) var secondary: FileDescriptor?
+    private let primaryDescriptor: OwnedFileDescriptor
+    private var secondaryDescriptor: OwnedFileDescriptor?
     public let name: FilePath
+
+    public var primary: FileDescriptor { primaryDescriptor.descriptor }
+
+    public var secondary: FileDescriptor? {
+        switch secondaryDescriptor {
+        case let owner?: owner.descriptor
+        case nil: nil
+        }
+    }
 
     public init(size: Size? = nil, attributes: termios? = nil) throws(Errno) {
         let descriptor = try fileCall { posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC) }
@@ -56,17 +65,9 @@ public struct Terminal: ~Copyable, Sendable {
             _ = try fileCall { unsafe ioctl(second.descriptor.rawValue, TIOCSWINSZ, &window) }
         case nil: ()
         }
-        primary = first.intoRaw()
-        secondary = second.intoRaw()
+        primaryDescriptor = consume first
+        secondaryDescriptor = consume second
         name = path
-    }
-
-    deinit {
-        _ = Darwin.close(primary.rawValue)
-        switch secondary {
-        case let descriptor?: _ = Darwin.close(descriptor.rawValue)
-        case nil: ()
-        }
     }
 
     public var size: Size {
@@ -82,10 +83,5 @@ public struct Terminal: ~Copyable, Sendable {
         _ = try fileCall { unsafe ioctl(primary.rawValue, TIOCSWINSZ, &windowSize) }
     }
 
-    public mutating func closeSecondary() throws(Errno) {
-        switch secondary.take() {
-        case let descriptor?: try descriptor.closeTyped()
-        case nil: ()
-        }
-    }
+    public mutating func closeSecondary() throws(Errno) { try secondaryDescriptor.take()?.close() }
 }

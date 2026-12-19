@@ -218,11 +218,16 @@ nonisolated extension Provider {
         switch desktopBundleIdentifier {
         case nil: return (try await work(), [])
         case let identifier?:
-            let closed = await Result { () async throws(ApplicationError) -> (value: Result<Value, AccountError>, reopened: [RunningApplication]) in
-                try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
+            let (outcome, reopened, restoration) = try await AccountError.catching(
+                as: { (failure: ApplicationError) in failure.reason == .refused ? .desktopRunning(self) : .application(failure) },
+                { () async throws(ApplicationError) in
+                    try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
+                })
+            let cleanup: Result<Void, AccountError> = restoration.map { .failure(.init(.application($0))) } ?? .success(())
+            return switch outcome {
+            case .success(let value): (try cleanup.map { _ in value }.get(), reopened)
+            case .failure(let failure): throw failure.releasing(cleanup)
             }
-            let (outcome, reopened) = try closed.mapError { (error: ApplicationError) -> AccountError in AccountError(error.reason == .refused ? .desktopRunning(self) : .application(error)) }.get()
-            return (try outcome.get(), reopened)
         }
     }
 }

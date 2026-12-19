@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 namespace {
@@ -40,50 +40,55 @@ inline auto mosaic_ranked(const float2 point, const float exponent, const float 
 }
 
 inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, const uint2 glyph, const uint side, const float2 local) -> float {
-    const float2 clamped_local = metal::clamp(local - 0.5F, 0.0F, float(side - 1U));
-    const uint2 base = uint2(metal::floor(clamped_local));
-    const uint2 next = metal::min(base + 1U, side - 1U);
-    const float2 weight = clamped_local - float2(base);
     const uint2 origin = glyph * side;
-    const float top = metal::mix(atlas.read(origin + base).a, atlas.read(origin + uint2(next.x, base.y)).a, weight.x);
-    const float bottom = metal::mix(atlas.read(origin + uint2(base.x, next.y)).a, atlas.read(origin + next).a, weight.x);
-    return metal::mix(top, bottom, weight.y);
+    const auto filtered = [&] {
+        constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
+        const float2 point = metal::clamp(local - 0.5F, 0.0F, float(side - 1U));
+        const uint2 base = metal::min(uint2(point), side - 2U);
+        const float2 weight = point - float2(base);
+        const int2 at = int2(origin + base);
+        const auto [upper_left, upper_right] = atlas.block_read<2, 1>(edge, at);
+        const auto [lower_left, lower_right] = atlas.block_read<2, 1>(edge, at, int2(0, 1));
+        const float2 rows = metal::mix(float2(upper_left.a, lower_left.a), float2(upper_right.a, lower_right.a), weight.x);
+        return metal::mix(rows.x, rows.y, weight.y);
+    };
+    return side > 1U ? filtered() : atlas.read(origin).a;
 }
+
+inline auto mean_color(const float4 stored) -> float4 { return stored.a <= 0.0F ? float4(0.0F) : stored.a < 1.0F ? stored : premultiply(stored); }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void cell_means(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
+    const uint2 position = grid_position();
     const uint2 pixels = texture_extent(input);
     const uint2 cells = texture_extent(output);
     const uint2 low = position * pixels;
     const uint2 high = low + pixels;
-    const uint2 last = (high - 1U) / cells;
+    const uint2 first = low / cells;
+    const uint2 end = (high - 1U) / cells + 1U;
     const float2 inverse = 1.0F / float2(pixels);
     const auto share = [&](const uint2 at, const uint axis) -> float {
         return float(metal::min((at[axis] + 1U) * cells[axis], high[axis]) - metal::max(at[axis] * cells[axis], low[axis])) * inverse[axis];
     };
-    const auto swept = [&](const auto& self, const float4 row, const uint2 at) -> float4 {
-        const float4 stored = input.read(at);
-        const float4 associated = stored.a <= 0.0F ? float4(0.0F) : stored.a < 1.0F ? stored : premultiply(stored);
-        const float4 next = metal::fma(associated, float4(share(at, 0U)), row);
-        return at.x < last.x ? self(self, next, at + uint2(1U, 0U)) : next;
+    const auto row = [&](const uint y, const float4 sum) __attribute__((always_inline)) {
+        const auto column = [&](const uint x, const float4 held) __attribute__((always_inline)) {
+            const uint2 at = uint2(x, y);
+            return metal::fma(mean_color(input.read(at)), float4(share(at, 0U)), held);
+        };
+        return sum + fold(first.x, end.x, 1U, float4(0.0F), column) * share(uint2(first.x, y), 1U);
     };
-    const auto summed = [&](const auto& self, const float4 sum, const uint2 at) -> float4 {
-        const float4 next = sum + swept(swept, float4(0.0F), at) * share(at, 1U);
-        return at.y < last.y ? self(self, next, at + uint2(0U, 1U)) : next;
-    };
-    output.write(summed(summed, float4(0.0F), low / cells), position);
+    output.write(fold(first.y, end.y, 1U, float4(0.0F), row), position);
 }
 
 [[kernel]] void mosaic_cells(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> means [[texture(2)]],
     metal::texture2d<float, metal::access::read> grout [[texture(3)]],
-    constant Mosaic_finish& finish [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Mosaic_finish& finish [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float2 grid = float2(texture_extent(means));
     const float2 period = float2(texture_extent(output)) / grid;
     const float2 point = (float2(position) + 0.5F) / period;
@@ -97,23 +102,21 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
 [[kernel]] void mosaic_site_means(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> reference [[texture(1)]],
     metal::texture2d<float, metal::access::read> fine [[texture(2)]],
-    constant Mosaic_sites& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Mosaic_sites& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float2 pixels = float2(texture_extent(reference));
     const float2 fine_size = float2(texture_extent(fine));
     const metal_voronoi_parameters voronoi = parameters.cells.voronoi;
     const float2 center = float2(0.5F * (1.0F - voronoi.randomness));
     const int2 cell = mosaic_origin(pixels, parameters.pitch, center) + int2(position);
     const uint field = seeded(parameters.seed);
-    const float2 site = float2(cell) + unit_draws(int4(cell, 0, 0), field).xy * voronoi.randomness;
+    const float2 site = float2(cell) + cell_site(int4(cell, 0, 0), float4(0.0F), 2, voronoi.randomness, field).xy;
     const uint samples = metal::clamp(uint(metal::ceil(2.5F * parameters.pitch)), 4U, 10U);
     const float span = 2.5F;
     const float step = span / float(samples);
     const auto uv_of = [&](const float2 query) __attribute__((always_inline)) { return (query + center) * parameters.pitch / pixels + 0.5F; };
-    const auto read_fine = [&](const float2 uv) __attribute__((always_inline)) {
-        const float4 stored = bilinear(fine, metal::saturate(uv) * fine_size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
-        return stored.a <= 0.0F ? float4(0.0F) : stored.a < 1.0F ? stored : premultiply(stored);
-    };
+    const auto read_fine = [&](const float2 uv)
+                               __attribute__((always_inline)) { return mean_color(bilinear(fine, metal::saturate(uv) * fine_size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp)); };
     const auto sample_at = [&](const auto& self, const uint index, const float4 color, const uint count) -> float4 {
         const uint2 tap = uint2(index % samples, index / samples);
         const float2 query = site + ((float2(tap) + 0.5F) * step - 0.5F * span);
@@ -130,8 +133,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> means [[texture(2)]],
     metal::texture2d<float, metal::access::read> grout [[texture(3)]],
-    constant Mosaic_sites& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Mosaic_sites& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float2 pixels = float2(texture_extent(output));
     const float2 point = pixel_offset(position, pixels) / parameters.pitch;
     const uint field = seeded(parameters.seed);
@@ -166,8 +169,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
 [[kernel]] void halftone_plates(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> inks [[texture(2)]],
-    constant Halftone_plates& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Halftone_plates& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float4 source = input.read(position);
     const float4 color = unpremultiply_translucent(source);
     const float2 point = pixel_offset(position, float2(texture_extent(output)));
@@ -177,8 +180,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     output.write(color.a == 0.0F ? source : premultiply_translucent(float4(printed, color.a)), position);
 }
 
-[[kernel]] void glyph_ranks(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]]) {
+    const uint2 position = grid_position();
     const uint2 cell = uint2(position.x % means.get_width(), position.x / means.get_width());
     const auto ink_of = [=](const uint glyph) {
         const float ink = table_entry(means, glyph).a;
@@ -192,18 +195,16 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     output.write(float4(float2(cell), 0.0F, 1.0F), uint2(ranked(ranked, 0U, 0U), 0U));
 }
 
-[[kernel]] void glyph_alignment(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> means [[texture(1)]],
-    constant Glyph_alignment& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void glyph_alignment(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], constant Glyph_alignment& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const int2 cell = int2(position);
     const auto level = [&](const int2 at) { return metal::dot(float3(parameters.luminance), unpremultiply(clamped(means, cell + at)).rgb); };
     const float2 gradient = float2(level(int2(1, 0)) - level(int2(-1, 0)), level(int2(0, 1)) - level(int2(0, -1)));
     const float2 cardinal = float2(gradient.y, -gradient.x);
     const float2 tangent = cardinal.x < 0.0F ? -cardinal : cardinal;
     const float angle = metal::any(gradient != 0.0F) ? metal::precise::atan2(tangent.y, tangent.x) * parameters.follow : 0.0F;
-    const float2 rotation = float2(metal::cos(angle), metal::sin(angle));
-    output.write(float4(rotation, 0.0F, 1.0F), position);
+    output.write(float4(bearing(angle), 0.0F, 1.0F), position);
 }
 
 [[kernel]] void glyph_tiles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -212,8 +213,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<float, metal::access::read> means [[texture(3)]],
     metal::texture2d<float, metal::access::read> ranks [[texture(4)]],
     metal::texture2d<float, metal::access::read> colors [[texture(5)]],
-    constant Glyph_tiles& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Glyph_tiles& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const uint2 pixels = texture_extent(output);
     const uint2 center = (2U * position + 1U) * texture_extent(means);
     const uint2 cell = center / (2U * pixels);

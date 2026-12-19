@@ -131,11 +131,6 @@ public struct FinishingRelight: ComputeEffect {
 }
 
 public struct FinishingMotionBlur: ComputeEffect {
-    private struct Motion: Sendable {
-        let velocity: any MTLTexture
-        let maxima: any MTLTexture
-    }
-
     public let depth: FinishingDepth
     public let current: ViewportCamera
     public let previous: ViewportCamera
@@ -160,20 +155,22 @@ public struct FinishingMotionBlur: ComputeEffect {
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source, depth.texture], device: graph.commandQueue.device)
         let (width, height) = (destination.width, destination.height)
-        let tiles = MTLSize(width: (width + tile - 1) / tile, height: (height + tile - 1) / tile, depth: 1)
-        let motion = try session.resources(of: Self.self, for: (width, height, tile), in: graph) { allocator throws(RenderingError) in
-            Motion(
+        let side = min(tile, max(width, height))
+        let tiles = MTLSize(width: tilesCovering(width, side: side), height: tilesCovering(height, side: side), depth: 1)
+        let motion = try session.resources(of: Self.self, for: (width, height, side), in: graph) { allocator throws(RenderingError) in
+            (
                 velocity: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.CameraVelocity"),
-                maxima: try allocator.texture(width: tiles.width, height: tiles.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima"))
+                maxima: try allocator.texture(width: tiles.width, height: tiles.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima")
+            )
         }
         let record = CameraBlurRecord(
-            previous: previous.clipFromWorld, depth: depth.range, shutter: shutter, reach: min(maximumRadius, Float(max(width, height))) * 2, taps: UInt32(taps), tile: UInt32(tile))
+            previous: previous.clipFromWorld, depth: depth.range, shutter: shutter, reach: min(maximumRadius, Float(max(width, height))) * 2, taps: UInt32(taps), tile: UInt32(side))
+        let maximum = try EffectLibrary.computePipeline(depth.kernel("camera_motion_maximum"), device: graph.commandQueue.device)
+        let group = MTLSize(width: maximum.threadExecutionWidth, height: 1, depth: 1)
         try EffectLibrary.encode(
             [
                 EffectLibrary.pass(depth.kernel("camera_velocity"), textures: [motion.velocity, depth.texture], buffers: [.value(current.uniforms), .value(record)]),
-                EffectLibrary.pass(
-                    depth.kernel("camera_motion_maximum"), textures: [motion.maxima, motion.velocity, depth.texture], buffers: [.value(record)],
-                    grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))),
+                Pass(pipeline: maximum, bindings: Pass.bindings([motion.maxima, motion.velocity, depth.texture], buffers: [.value(record)]), grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
                 EffectLibrary.pass(depth.kernel("camera_motion_blur"), textures: [destination, source, motion.velocity, motion.maxima, depth.texture], buffers: [.value(record)])
             ], into: &graph)
     }
@@ -185,11 +182,6 @@ public struct FinishingGuidedFilter: ComputeEffect {
     internal enum Channels: UInt32, Sendable {
         case scalar = 1
         case color = 4
-    }
-
-    private struct Fields: Sendable {
-        let first: any MTLTexture
-        let second: any MTLTexture
     }
 
     public let guide: (any MTLTexture)?
@@ -219,15 +211,16 @@ public struct FinishingGuidedFilter: ComputeEffect {
         switch radius {
         case 0: return [EffectLibrary.pass("field_copy", textures: [output, source])]
         default:
-            let width = (source.width + downsample - 1) / downsample
-            let rows = (source.height + downsample - 1) / downsample
+            let width = tilesCovering(source.width, side: downsample)
+            let rows = tilesCovering(source.height, side: downsample)
             let fields = try session.resources(of: Self.self, for: (width, rows, channels), in: graph) { allocator throws(RenderingError) in
                 let height = rows * Int(channels.rawValue)
-                return Fields(
+                return (
                     first: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideA"),
-                    second: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideB"))
+                    second: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideB")
+                )
             }
-            let reach = UInt32((min(max(source.width, source.height), Int(radius)) + downsample - 1) / downsample)
+            let reach = UInt32(tilesCovering(min(max(source.width, source.height), Int(radius)), side: downsample))
             let record = Pass.Argument.value(GuidedFilterRecord(reach: reach, channels: channels.rawValue, tolerance: edgeTolerance * edgeTolerance))
             return [
                 EffectLibrary.pass("guided_moments", textures: [fields.first, source, guide], buffers: [record], grid: .threads(MTLSize(width: width, height: rows, depth: 1))),
@@ -337,5 +330,7 @@ public struct FinishingDehaze: ComputeEffect {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func tilesCovering(_ extent: Int, side: Int) -> Int { 1 + (extent - 1) / side }
 
 extension SIMD3<Float> { internal var isFinite: Bool { x.isFinite && y.isFinite && z.isFinite } }

@@ -39,7 +39,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     // --- [SELECTION]
 
-    @Environment(\.chartStyle) private var chartStyle
+    @Environment(\.chartStyle) private var presentationStyle
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
@@ -140,11 +140,9 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                     ).onChange(of: model.lineViewport?.positions) { updatePlotFrames(plotFrames, using: proxy) }
                     inspectionOverlay(using: proxy)
                 }
-            }.accessibilityChartDescriptor(ChartAccessibilityDescriptorBridge(projection: accessibility)).chartPlotHover(showsHover).focusable(isEnabled).accessibilityValue(
-                spoken ?? Text(verbatim: ""), isEnabled: spoken != nil
-            ).onKeyPress(keys: model.verticalDomain ? [.upArrow, .downArrow, .home, .end, .escape] : [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]) { press in
-                navigate(press)
-            }.accessibilityAdjustableAction { direction in
+            }.accessibilityChartDescriptor(accessibility).chartPlotHover(showsHover).focusable(isEnabled).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).onKeyPress(
+                keys: model.verticalDomain ? [.upArrow, .downArrow, .home, .end, .escape] : [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
+            ) { press in navigate(press) }.accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment where isEnabled: advance(forward: true)
                 case .decrement where isEnabled: advance(forward: false)
@@ -223,17 +221,17 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             let positions = visibleLength == nil ? nil : visiblePositions
             let marks = model.lineMarks(
                 viewport, visible: positions, axis: plotAxis, containerWidth: plotFrames?.container.width ?? 0, pixelLength: pixelLength, preservesTangents: interpolation != nil,
-                maximumMarks: maximumVisibleMarks, defaultBudget: chartStyle.defaultMarkBudget)
+                maximumMarks: maximumVisibleMarks, defaultBudget: presentationStyle.defaultMarkBudget)
             let lower = min(viewport.values.lowerBound, valueGuides.min() ?? viewport.values.lowerBound)
             let upper = max(viewport.values.upperBound, valueGuides.max() ?? viewport.values.upperBound)
             SeriesChartMarksView(
                 model: model, style: style, visible: marks, positionLabel: positionLabel, valueLabel: valueLabel, seriesLabel: seriesLabel, domainGuides: domainGuides, valueGuides: valueGuides,
-                differentiate: differentiate, chartStyle: chartStyle, theme: theme
+                differentiate: differentiate, chartStyle: presentationStyle, theme: theme
             ).chartYScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = [lower, upper] })
         default:
             SeriesChartMarksView(
                 model: model, style: style, visible: nil, positionLabel: positionLabel, valueLabel: valueLabel, seriesLabel: seriesLabel, domainGuides: domainGuides, valueGuides: valueGuides,
-                differentiate: differentiate, chartStyle: chartStyle, theme: theme)
+                differentiate: differentiate, chartStyle: presentationStyle, theme: theme)
         }
     }
 
@@ -302,16 +300,11 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             let leading = positions.first.flatMap { proxy.position(forX: $0) }
             let trailing = positions.last.flatMap { proxy.position(forX: $0) }
             switch (leading, trailing) {
-            case (let leading?, let trailing?) where leading.isFinite && trailing.isFinite:
-                let span = min(leading, trailing)...max(leading, trailing)
-                switch span.contains(coordinate) {
-                case false: return nil
-                case true:
-                    return model.nearest(in: positions) { position in
-                        proxy.position(forX: position).map { candidate in leading <= trailing ? candidate >= coordinate : candidate <= coordinate } ?? false
-                    } distance: { position in
-                        proxy.position(forX: position).flatMap { candidate in viewport.contains(candidate) ? abs(candidate - coordinate) : nil }
-                    }
+            case (let leading?, let trailing?) where leading.isFinite && trailing.isFinite && (min(leading, trailing)...max(leading, trailing)).contains(coordinate):
+                return model.nearest(in: positions) { position in
+                    proxy.position(forX: position).map { candidate in leading <= trailing ? candidate >= coordinate : candidate <= coordinate } ?? false
+                } distance: { position in
+                    proxy.position(forX: position).flatMap { candidate in viewport.contains(candidate) ? abs(candidate - coordinate) : nil }
                 }
             default: return nil
             }
@@ -439,15 +432,15 @@ private struct SeriesChartMarksView<Position: Plottable & Sendable>: View where 
         let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
         let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
         let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
-        let hasCustomSymbol = model.seriesStyles.values.contains { $0.symbol != nil }
-        switch hasCustomSymbol {
-        case true:
+        switch model.seriesStyles.values.first(where: { $0.symbol != nil }) {
+        case .some:
+            let groups = Dictionary(grouping: points, by: \.series)
             ForEach(model.labels.keys.elements, id: \.self) { seriesID in
-                let subset = points.filter { $0.series == seriesID }
+                let subset = groups[seriesID, default: []]
                 let shape = model.seriesStyles[seriesID]?.symbol?.shape ?? .circle
                 PointPlot(subset, x: x, y: y).foregroundStyle(by: series).symbol(shape).accessibilityHidden(true)
             }
-        case false: PointPlot(points, x: x, y: y).foregroundStyle(by: series).accessibilityHidden(true)
+        case nil: PointPlot(points, x: x, y: y).foregroundStyle(by: series).accessibilityHidden(true)
         }
     }
 
@@ -456,16 +449,16 @@ private struct SeriesChartMarksView<Position: Plottable & Sendable>: View where 
         let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
         let run: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(Text("Run", bundle: .module), \.run)
         let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
-        let hasCustomStroke = model.seriesStyles.values.contains { $0.lineWidth != nil || $0.dash != nil }
-        switch hasCustomStroke {
-        case true:
+        switch model.seriesStyles.values.first(where: { $0.lineWidth != nil || $0.dash != nil }) {
+        case .some:
+            let groups = Dictionary(grouping: lines, by: \.series)
             ForEach(model.labels.keys.elements, id: \.self) { seriesID in
-                let subset = lines.filter { $0.series == seriesID }
+                let subset = groups[seriesID, default: []]
                 let styleSpec = model.seriesStyles[seriesID]
                 let stroke = StrokeStyle(lineWidth: styleSpec?.lineWidth ?? 2, dash: styleSpec?.dash ?? [])
                 LinePlot(subset, x: x, y: y, series: run).foregroundStyle(by: series).lineStyle(stroke).interpolationMethod(interpolation)
             }
-        case false:
+        case nil:
             let plot = LinePlot(lines, x: x, y: y, series: run).foregroundStyle(by: series)
             switch differentiate ? series : nil {
             case let style?: plot.lineStyle(by: style).interpolationMethod(interpolation)

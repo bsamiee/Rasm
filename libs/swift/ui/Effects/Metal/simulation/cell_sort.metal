@@ -2,14 +2,6 @@
 
 #include "simulation/cells.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <uint... Lane>
-static inline auto block_total(const device uint4* const block, metal::integer_sequence<uint, Lane...>) -> uint {
-    const uint4 partial = (... + block[Lane]);
-    return partial.x + partial.y + partial.z + partial.w;
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void cell_sort_count(const device float2* const points [[buffer(0)]],
@@ -23,14 +15,18 @@ static inline auto block_total(const device uint4* const block, metal::integer_s
     slots[index] = uint2(bucket, metal::atomic_fetch_add_explicit(counts + bucket, 1U, metal::memory_order_relaxed));
 }
 
-[[kernel]] void cell_sort_reduce(const device uint4* const counts [[buffer(0)]], device uint* const totals [[buffer(1)]], const uint index [[thread_position_in_grid]]) {
-    totals[index] = block_total(counts + index * 32U, metal::make_integer_sequence<uint, 32>{});
+[[kernel]] void cell_sort_reduce(
+    const device uint4* const counts [[buffer(0)]], device uint* const totals [[buffer(1)]], const uint index [[thread_position_in_grid]], const uint block [[threadgroup_position_in_grid]]) {
+    const uint4 own = counts[index];
+    const uint total = metal::simd_sum(own.x + own.y + own.z + own.w);
+    static_cast<void>(metal::simd_is_first() ? (totals[block] = total) : total);
 }
 
-[[kernel]] void cell_sort_scan(device uint4* const counts [[buffer(0)]], const device uint* const carries [[buffer(1)]], const uint index [[thread_position_in_grid]]) {
+[[kernel]] void cell_sort_scan(
+    device uint4* const counts [[buffer(0)]], const device uint* const carries [[buffer(1)]], const uint index [[thread_position_in_grid]], const uint block [[threadgroup_position_in_grid]]) {
     const uint4 own = counts[index];
     const uint3 within(own.x, own.x + own.y, own.x + own.y + own.z);
-    counts[index] = carries[index / 32U] + metal::simd_prefix_exclusive_sum(within.z + own.w) + uint4(0U, within);
+    counts[index] = carries[block] + metal::simd_prefix_exclusive_sum(within.z + own.w) + uint4(0U, within);
 }
 
 [[kernel]] void cell_sort_scatter(

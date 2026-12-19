@@ -41,8 +41,8 @@ public enum BlurEffect: DrawnEffect {
     case gaussian(radius: CGFloat = 8, sigma: CGFloat? = nil, axis: GaussianAxis = .both, edge: BlurEdge = .normalize)
     case progressive(radius: Varying, edge: BlurEdge = .normalize)
     case backdrop(radius: CGFloat = 20, saturation: CGFloat = 1.4, tint: Color? = nil, tintOpacity: CGFloat = 0, falloff: CGFloat = 0.55, brightness: CGFloat = 1)
-    case directional(mode: Smear = .zoom, strength: CGFloat = 18, angle: Angle = .zero, center: UnitPoint = .center, taper: CGFloat = 0)
-    case spectralRainbow(spread: CGFloat = 10, angle: Angle = .zero)
+    case directional(mode: Smear = .zoom, strength: CGFloat = 18, angle: Angle = .zero, center: UnitPoint = .center, taper: CGFloat = 0, edge: BlurEdge = .clamp)
+    case spectralRainbow(spread: CGFloat = 10, angle: Angle = .zero, edge: BlurEdge = .clamp)
 
     public var drivers: EffectDriver {
         switch self {
@@ -86,15 +86,16 @@ public enum BlurEffect: DrawnEffect {
             return EffectDraw(BlurFunction.gaussian, record, reach: CGSize(width: CGFloat(record.radius * direction.x), height: CGFloat(record.radius * direction.y)))
         case .progressive(let radius, let edge):
             let record = FieldBlurRecord(radius: radius.record(at: context.time, scale: budget.sampleScale), taps: taps, edge: edge)
-            return EffectDraw(BlurFunction.field, record, image: radius.follows?.picture?.image, reach: Self.square(abs(record.radius.value)))
+            return EffectDraw(BlurFunction.field, record, images: [radius.follows?.picture?.image], reach: Self.square(abs(record.radius.value)))
         case .backdrop(let radius, let saturation, let tint, let opacity, let falloff, let brightness):
             let record = Self.backdrop(radius: context.reduceTransparency ? 0 : radius, saturation: saturation, falloff: falloff, brightness: brightness, budget: budget)
             return EffectDraw(BlurFunction.backdrop, record, colors: [context.resolveColor(tint, fallback: \.surface, opacity: min(max(opacity, 0), 1))], reach: Self.square(record.radius))
-        case .directional(let mode, let strength, let angle, let center, let taper):
-            let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, taper: taper, budget: budget)
-            return EffectDraw(BlurFunction.directional, record, reach: Self.square(record.radius))
-        case .spectralRainbow(let spread, let angle):
-            let record = Self.spectral(spread: spread, angle: angle, budget: budget)
+        case .directional(let mode, let strength, let angle, let center, let taper, let edge):
+            let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, taper: taper, edge: edge, budget: budget)
+            let reach = mode == .straight ? CGPoint(x: abs(cos(angle.radians)), y: abs(sin(angle.radians))) : CGPoint(x: 1, y: 1)
+            return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(record.radius) * reach.x, height: CGFloat(record.radius) * reach.y))
+        case .spectralRainbow(let spread, let angle, let edge):
+            let record = Self.spectral(spread: spread, angle: angle, edge: edge, budget: budget)
             return EffectDraw(BlurFunction.spectral, record, reach: CGSize(width: CGFloat(abs(record.axis.x)), height: CGFloat(abs(record.axis.y))))
         }
     }
@@ -119,14 +120,14 @@ public enum BlurEffect: DrawnEffect {
             taps: Float(max(1, budget.maxBlurTaps)))
     }
 
-    internal static func directional(mode: Smear, strength: CGFloat, angle: Angle, center: UnitPoint, taper: CGFloat, budget: EffectBudget) -> DirectionalBlurRecord {
+    internal static func directional(mode: Smear, strength: CGFloat, angle: Angle, center: UnitPoint, taper: CGFloat, edge: BlurEdge, budget: EffectBudget) -> DirectionalBlurRecord {
         DirectionalBlurRecord(
             center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode,
-            taps: Float(max(1, budget.maxBlurTaps)))
+            taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
     }
 
-    internal static func spectral(spread: CGFloat, angle: Angle, budget: EffectBudget) -> SpectralBlurRecord {
-        SpectralBlurRecord(axis: reach(spread, budget) * SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), taps: Float(max(1, budget.maxBlurTaps)))
+    internal static func spectral(spread: CGFloat, angle: Angle, edge: BlurEdge, budget: EffectBudget) -> SpectralBlurRecord {
+        SpectralBlurRecord(axis: reach(spread, budget) * SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
     }
 
     internal static func kawasePassCount(_ passes: Int, budget: EffectBudget) -> Int { min(max(1, passes), max(1, budget.maxBlurTaps / 2)) }

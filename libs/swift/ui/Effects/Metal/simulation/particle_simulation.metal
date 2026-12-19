@@ -6,10 +6,6 @@
 #include "simulation/cells.h"
 #include "simulation/particle_flow.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Particle_emitter : uint { box, ellipse, ring, point };
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool particle_curls [[function_constant(0)]];
@@ -17,17 +13,6 @@ constant bool particle_flocks [[function_constant(1)]];
 constant bool particle_subemits [[function_constant(2)]];
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Particle_emission {
-    Particle_emitter shape;
-    uint children;
-};
-
-struct Particle_forces {
-    float curl_strength;
-    float curl_scale;
-    float vortex;
-};
 
 struct Particle_vertex_out {
     float4 position [[position]];
@@ -42,9 +27,9 @@ static inline auto particle_life(const shader_particle_state state, const shader
     return state.life - uniforms.delta_time / metal::mix(uniforms.launch.x, uniforms.launch.y, draw);
 }
 
-static inline auto particle_spawn_offset(const float2 draw, const Particle_emitter shape) -> float2 {
-    const float reach = shape == Particle_emitter::ellipse ? metal::fast::sqrt(draw.y) : float(shape == Particle_emitter::ring);
-    return shape == Particle_emitter::box ? 2.0F * draw.xy - 1.0F : reach * float2(metal::fast::cospi(2.0F * draw.x), metal::fast::sinpi(2.0F * draw.x));
+static inline auto particle_spawn_offset(const float2 draw, const shader_particle_emitter shape) -> float2 {
+    const float reach = shape == shader_particle_emitter_ellipse ? metal::fast::sqrt(draw.y) : float(shape == shader_particle_emitter_ring);
+    return shape == shader_particle_emitter_box ? 2.0F * draw - 1.0F : reach * bearing(math_tau * draw.x);
 }
 
 static inline auto particle_tumble_quad(const float2 local, const float3 angles) -> float2 {
@@ -93,8 +78,8 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     constant shader_particle_uniforms& uniforms [[buffer(1)]],
     device uint* const alive_indices [[buffer(2)]],
     device metal::atomic_uint* const indirect [[buffer(3)]],
-    constant Particle_emission& emission [[buffer(4)]],
-    constant Particle_forces& forces [[buffer(5)]],
+    constant shader_particle_emission& emission [[buffer(4)]],
+    constant shader_particle_forces& forces [[buffer(5)]],
     const device shader_particle_state* const previous [[buffer(6), function_constant(particle_subemits)]],
     constant shader_particle_flock& flock [[buffer(7), function_constant(particle_flocks)]],
     const device float4* const neighbors [[buffer(8), function_constant(particle_flocks)]],
@@ -131,7 +116,8 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     };
     const auto emit = [&] {
         const float2 impulse = bearing(uniforms.direction.x + uniforms.direction.y * (draw.y - 0.5F)) * metal::mix(uniforms.launch.z, uniforms.launch.w, draw.z);
-        const float2 origin = uniforms.emitter.xy + uniforms.emitter.zw * particle_spawn_offset(draw.zw, emission.shape);
+        const float2 placement = unit_draws(pcg(uint3(id, seed, branch(uniforms.seed, 1U)))).xy;
+        const float2 origin = uniforms.emitter.xy + uniforms.emitter.zw * particle_spawn_offset(placement, emission.shape);
         return child ? previous[parent_id].position_velocity + float4(0.0F, 0.0F, impulse) : float4(origin, impulse);
     };
     const float4 motion = spawned ? emit() : expired || dt == 0.0F ? state.position_velocity : advect();

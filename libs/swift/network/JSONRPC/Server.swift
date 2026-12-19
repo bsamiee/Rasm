@@ -29,13 +29,15 @@ public struct Server: Service {
         public var allowedUser: UserID?
         public var maxConcurrentCalls: Int?
         public var maxLineBytes: Int
-        public var backlog: Int32?
+        public let backlog: Int32?
+        public let maxConnections: Int?
 
-        public init(allowedUser: UserID? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, backlog: Int32? = nil) {
+        public init(allowedUser: UserID? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, backlog: Int32? = nil, maxConnections: Int? = nil) {
             self.allowedUser = allowedUser
             self.maxConcurrentCalls = maxConcurrentCalls
             self.maxLineBytes = max(0, maxLineBytes)
             self.backlog = backlog.map { max(1, $0) }
+            self.maxConnections = maxConnections.map { max(0, $0) }
         }
 
         var effectiveUser: UserID { allowedUser ?? UserID(rawValue: Darwin.geteuid()) }
@@ -78,7 +80,8 @@ public struct Server: Service {
             switch transport {
             case .socket(let url):
                 try await Socket.serve(
-                    at: url, allowedUser: configuration.effectiveUser, maxLineBytes: configuration.maxLineBytes, backlog: configuration.effectiveBacklog, onReady: onReady, onDrop: onDrop, respond)
+                    at: url, allowedUser: configuration.effectiveUser, maxLineBytes: configuration.maxLineBytes, backlog: configuration.effectiveBacklog, maxConnections: configuration.maxConnections,
+                    onReady: onReady, onDrop: onDrop, respond)
             case .standardStreams, .process:
                 _ = try await transport.withPeer(allowedUser: configuration.effectiveUser, maxLineBytes: configuration.maxLineBytes) { peer async throws(JSONRPCError) in
                     onReady()

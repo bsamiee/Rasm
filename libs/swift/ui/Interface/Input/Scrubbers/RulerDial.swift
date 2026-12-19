@@ -130,17 +130,10 @@ public struct RulerDial: View {
                             }
                         }), scale: scale, axis: axis, pointsPerStep: tickSpacing,
                     onEditingChanged: { editing in
-                        switch editing {
-                        case true:
-                            previewEdit = commitPolicy == .onEnd ? (value, value) : nil
-                            lastHapticMark = hapticMark(for: scale.clamp(value))
-                        case false:
-                            switch previewEdit.take() {
-                            case let draft? where commitPolicy == .onEnd && draft.current.bitPattern != draft.origin.bitPattern: value = draft.current
-                            default: ()
-                            }
-                            lastHapticMark = nil
-                        }
+                        let finished = editing ? nil : previewEdit.take()
+                        finished.flatMap { draft in commitPolicy == .onEnd && draft.current.bitPattern != draft.origin.bitPattern ? draft.current : nil }.map { value = $0 }
+                        previewEdit = editing && commitPolicy == .onEnd ? (value, value) : nil
+                        lastHapticMark = editing ? hapticMark(for: scale.clamp(value)) : nil
                         onEditingChanged?(editing)
                     })
         }
@@ -148,18 +141,7 @@ public struct RulerDial: View {
 
     // --- [RENDERING]
 
-    private func hapticMark(for value: Double) -> Double? {
-        switch hapticPolicy {
-        case .disabled: nil
-        case .endpoints:
-            switch (scale.boundedRange, scale.neutralDetent) {
-            case (let limits?, _) where value == limits.lowerBound || value == limits.upperBound: value
-            case (_, let detent?) where value == detent.value: detent.value
-            default: nil
-            }
-        case .detents: closestMark(to: value)
-        }
-    }
+    private func hapticMark(for value: Double) -> Double? { hapticPolicy.mark(for: value, on: scale, detent: closestMark(to: value)) }
 
     private func closestMark(to value: Double) -> Double {
         let coordinate = (value - scale.origin) / scale.increment

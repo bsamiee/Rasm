@@ -105,11 +105,11 @@ internal enum PipelineSuite {
                 try requireWorkload(
                     result.passTimings.count == expectedPasses.count && Set(result.passTimings.lazy.map(\.label)) == expectedPasses,
                     or: .intervalMissing("\(benchmark.name): expected \(expectedPasses.sorted()), received \(result.passTimings.map(\.label))"))
-                try result.passTimings.forEach { timing throws(WorkloadFailure) in
+                try result.passTimings.forEach { timing in
                     let nanoseconds = timing.duration.flatMap { Int(exactly: ($0 / .nanoseconds(1)).rounded(.towardZero)) }
                     switch (passMetrics[timing.label], nanoseconds) {
                     case (let metric?, let value?) where value > 0: benchmark.measurement(metric, value)
-                    default: throw .intervalMissing("\(benchmark.name): invalid duration for \(timing.label), \(timing.sample.elapsedTicks) ticks at \(timing.timestampFrequency) Hz")
+                    default: throw WorkloadFailure.intervalMissing("\(benchmark.name): invalid duration for \(timing.label), \(timing.sample.elapsedTicks) ticks at \(timing.timestampFrequency) Hz")
                     }
                 }
                 benchmark.measurement(MetalMetrics.gpuNs, try gpuNanoseconds(result, for: benchmark.name))

@@ -10,13 +10,14 @@ constant bool energy_weighted [[function_constant(1)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto visibility(const metal::raytracing::instance_acceleration_structure scene, const float3 origin, const float3 direction, const float distance, const uint mask) -> float {
+static inline auto visibility(const metal::raytracing::instance_acceleration_structure scene, const float3 origin, const float3 direction, const float distance, const uint ray_mask) -> float {
     const metal::raytracing::ray probe(origin, direction, 0.0F, distance);
     metal::raytracing::intersector<metal::raytracing::instancing> query;
-    query.assume_geometry_type(metal::raytracing::geometry_type::triangle);
+    constexpr auto triangles = metal::raytracing::geometry_type::triangle;
+    query.assume_geometry_type(ray_mask <= UCHAR_MAX ? triangles : triangles | metal::raytracing::geometry_type::curve);
     query.force_opacity(metal::raytracing::forced_opacity::opaque);
     query.accept_any_intersection(true);
-    return query.intersect(probe, scene, mask).type == metal::raytracing::intersection_type::none ? 1.0F : 0.0F;
+    return float(query.intersect(probe, scene, ray_mask & UCHAR_MAX).type == metal::raytracing::intersection_type::none);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -57,13 +58,13 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
         const uint mask = as_type<uint>(tracing.z);
         const uint count = settings.count;
         const auto sum = [&](const auto& self, const uint index, const float total) __attribute__((always_inline)) -> float {
-            const auto exposure = [&]() {
+            const auto integrate_sample = [&]() {
                 const float4 sun = sunlight[index];
                 const float cosine = metal::dot(normal, sun.xyz);
                 const float weight = energy_weighted ? sun.w * cosine : sun.w;
-                return cosine > 0.0F ? weight * visibility(scene, origin, sun.xyz, tracing.y, mask) : 0.0F;
+                return cosine > 0.0F ? metal::fma(weight, visibility(scene, origin, sun.xyz, tracing.y, mask), total) : total;
             };
-            return index < count ? self(self, index + 1U, total + exposure()) : total;
+            return index < count ? self(self, index + 1U, integrate_sample()) : total;
         };
         return sum(sum, 0U, has_accumulation ? previous.read(p).r : 0.0F);
     };

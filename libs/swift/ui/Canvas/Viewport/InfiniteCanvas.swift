@@ -331,10 +331,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                     }()
                 case nil: viewport
                 }
-            switch starting == viewport {
-            case false: viewport = starting
-            case true: ()
-            }
+            (starting == viewport ? nil : $viewport)?.wrappedValue = starting
             let base = starting.removingRubberBand(rubberBand, within: contentBounds)
             inertia = nil
             zoomFlight = nil
@@ -687,9 +684,7 @@ public struct CanvasDotGrid: View {
                 let visibleWorld = viewport.visibleWorldBounds(in: drawBounds, margin: max(screenStep * 2, 16))
                 switch visibleWorld.isNull {
                 case true: ()
-                case false:
-                    Self.drawPattern(
-                        pattern, in: graphics, visibleWorld: visibleWorld, worldStep: worldStep, transform: viewport.worldToViewport, radius: radius, strokeWidth: activePolicy.strokeWidth, tint: tint)
+                case false: Self.drawPattern(pattern, in: graphics, visibleWorld: visibleWorld, worldStep: worldStep, viewport: viewport, radius: radius, policy: activePolicy, tint: tint)
                 }
             }
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
@@ -707,141 +702,76 @@ public struct CanvasDotGrid: View {
     }
 
     private static func drawPattern(
-        _ pattern: FieldEffect.GridPattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, transform: CGAffineTransform, radius: CGFloat, strokeWidth: CGFloat, tint: Color
+        _ pattern: FieldEffect.GridPattern, in graphics: GraphicsContext, visibleWorld: CGRect, worldStep: CGFloat, viewport: CanvasViewport, radius: CGFloat, policy: CanvasGridPolicy, tint: Color
     ) {
-        let maxIndexSpan = 512
-        let rawCols = Int(ceil(visibleWorld.width / worldStep)) + 2
-        let rawRows = Int(ceil(visibleWorld.height / worldStep)) + 2
-        let strideStep = max(1, max(rawCols, rawRows) / maxIndexSpan)
-        let effectiveStep = worldStep * CGFloat(strideStep)
-        let startX = Int(floor(visibleWorld.minX / effectiveStep))
-        let endX = Int(ceil(visibleWorld.maxX / effectiveStep))
-        let startY = Int(floor(visibleWorld.minY / effectiveStep))
-        let endY = Int(ceil(visibleWorld.maxY / effectiveStep))
-
-        switch (startX <= endX && startY <= endY, pattern) {
-        case (false, _): ()
-        case (true, .dots):
-            let diameter = max(0.5, radius * 2)
+        let minimumPitch = max(visibleWorld.width, visibleWorld.height) / CGFloat(policy.maximumVisibleIntervals)
+        let matchedPitch = worldStep * max(1, ceil(minimumPitch / worldStep))
+        let pitch = matchedPitch.isFinite ? matchedPitch : max(minimumPitch, worldStep)
+        let xStep = pattern == .hexagon ? 1.5 * pitch : pitch
+        let yStep: CGFloat =
+            switch pattern {
+            case .hexagon: sqrt(3.0) * pitch
+            case .triangle: sqrt(3.0) * 0.5 * pitch
+            default: pitch
+            }
+        func axis(_ lower: CGFloat, length: CGFloat, step: CGFloat) -> (indices: ClosedRange<Int>, first: CGFloat, odd: Bool)? {
+            let period = step * 2
+            let phase = lower.truncatingRemainder(dividingBy: period)
+            let local = phase < 0 ? phase + period : phase
+            let first = local.truncatingRemainder(dividingBy: step)
+            return Int(exactly: ceil((length + first) / step)).map { count in (0...max(0, count), -first, local >= step) }
+        }
+        switch (axis(visibleWorld.minX, length: visibleWorld.width, step: xStep), axis(visibleWorld.minY, length: visibleWorld.height, step: yStep)) {
+        case (let columns?, let rows?):
+            let origin = visibleWorld.origin.applying(viewport.worldToViewport)
+            let local = CGAffineTransform(translationX: origin.x, y: origin.y).rotated(by: viewport.rotation.radians).scaledBy(x: viewport.scale, y: viewport.scale)
+            let dotRadius = max(0.5 / viewport.scale, radius * 2 / viewport.scale) * 0.5
+            let left = columns.first
+            let right = left + CGFloat(columns.indices.upperBound) * xStep
+            let top = rows.first
+            let bottom = top + CGFloat(rows.indices.upperBound) * yStep
+            let vertices: [CGPoint] =
+                pattern == .hexagon
+                ? (0..<6).map { index in
+                    let angle = CGFloat(index) * .pi / 3
+                    return CGPoint(x: cos(angle) * pitch, y: sin(angle) * pitch)
+                } : []
             let path = Path { path in
-                (startY...endY).forEach { iy in
-                    let wy = CGFloat(iy) * effectiveStep
-                    (startX...endX).forEach { ix in
-                        let projected = CGPoint(x: CGFloat(ix) * effectiveStep, y: wy).applying(transform)
-                        path.addEllipse(in: CGRect(x: projected.x - radius, y: projected.y - radius, width: diameter, height: diameter))
+                rows.indices.forEach { row in
+                    let y = top + CGFloat(row) * yStep
+                    let oddRow = row.isMultiple(of: 2) == rows.odd
+                    switch pattern {
+                    case .grid, .triangle, .brick: path.addLines([CGPoint(x: left, y: y), CGPoint(x: right + pitch / 2, y: y)])
+                    default: ()
                     }
-                }
-            }
-            graphics.fill(path, with: .color(tint))
-        case (true, .grid):
-            let minY = CGFloat(startY) * effectiveStep
-            let maxY = CGFloat(endY) * effectiveStep
-            let minX = CGFloat(startX) * effectiveStep
-            let maxX = CGFloat(endX) * effectiveStep
-            let path = Path { path in
-                (startX...endX).forEach { ix in
-                    let wx = CGFloat(ix) * effectiveStep
-                    path.move(to: CGPoint(x: wx, y: minY).applying(transform))
-                    path.addLine(to: CGPoint(x: wx, y: maxY).applying(transform))
-                }
-                (startY...endY).forEach { iy in
-                    let wy = CGFloat(iy) * effectiveStep
-                    path.move(to: CGPoint(x: minX, y: wy).applying(transform))
-                    path.addLine(to: CGPoint(x: maxX, y: wy).applying(transform))
-                }
-            }
-            graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, strokeWidth))
-        case (true, .checker):
-            let path = Path { path in
-                (startY..<endY).forEach { iy in
-                    let wy = CGFloat(iy) * effectiveStep
-                    (startX..<endX).forEach { ix in
-                        switch (ix + iy).isMultiple(of: 2) {
-                        case true:
-                            let wx = CGFloat(ix) * effectiveStep
-                            let corners = [CGPoint(x: wx, y: wy), CGPoint(x: wx + effectiveStep, y: wy), CGPoint(x: wx + effectiveStep, y: wy + effectiveStep), CGPoint(x: wx, y: wy + effectiveStep)]
-                                .map { $0.applying(transform) }
-                            path.addLines(corners)
+                    let columnCount = pattern == .grid && row != rows.indices.lowerBound ? 0 : columns.indices.count
+                    (0..<columnCount).forEach { column in
+                        let x = left + CGFloat(column) * xStep
+                        let oddColumn = column.isMultiple(of: 2) == columns.odd
+                        switch pattern {
+                        case .dots: path.addEllipse(in: CGRect(x: x - dotRadius, y: y - dotRadius, width: dotRadius * 2, height: dotRadius * 2))
+                        case .grid: path.addLines([CGPoint(x: x, y: top), CGPoint(x: x, y: bottom)])
+                        case .checker where oddColumn == oddRow: path.addRect(CGRect(x: x, y: y, width: xStep, height: yStep))
+                        case .checker: ()
+                        case .brick:
+                            let start = x + (oddRow ? pitch / 2 : 0)
+                            path.addLines([CGPoint(x: start, y: y), CGPoint(x: start, y: y + yStep)])
+                        case .hexagon:
+                            let center = y + (oddColumn ? yStep / 2 : 0)
+                            path.addLines(vertices.map { CGPoint(x: x + $0.x, y: center + $0.y) })
                             path.closeSubpath()
-                        case false: ()
+                        case .triangle:
+                            let start = x + (oddRow ? pitch / 2 : 0)
+                            path.addLines([CGPoint(x: start - pitch / 2, y: y + yStep), CGPoint(x: start, y: y), CGPoint(x: start + pitch / 2, y: y + yStep)])
                         }
                     }
                 }
+            }.applying(local)
+            switch pattern {
+            case .dots, .checker: graphics.fill(path, with: .color(tint))
+            case .grid, .brick, .hexagon, .triangle: graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, policy.strokeWidth))
             }
-            graphics.fill(path, with: .color(tint))
-        case (true, .brick):
-            let minX = CGFloat(startX) * effectiveStep
-            let maxX = CGFloat(endX) * effectiveStep
-            let path = Path { path in
-                (startY...endY).forEach { iy in
-                    let wy = CGFloat(iy) * effectiveStep
-                    path.move(to: CGPoint(x: minX, y: wy).applying(transform))
-                    path.addLine(to: CGPoint(x: maxX, y: wy).applying(transform))
-                    let stagger: CGFloat = iy.isMultiple(of: 2) ? 0 : effectiveStep * 0.5
-                    (startX...endX).forEach { ix in
-                        let wx = CGFloat(ix) * effectiveStep + stagger
-                        path.move(to: CGPoint(x: wx, y: wy).applying(transform))
-                        path.addLine(to: CGPoint(x: wx, y: wy + effectiveStep).applying(transform))
-                    }
-                }
-            }
-            graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, strokeWidth))
-        case (true, .hexagon):
-            let hexH = sqrt(3.0) * effectiveStep
-            let hexW = 1.5 * effectiveStep
-            let cStart = Int(floor(visibleWorld.minX / hexW)) - 1
-            let cEnd = Int(ceil(visibleWorld.maxX / hexW)) + 1
-            let rStart = Int(floor(visibleWorld.minY / hexH)) - 1
-            let rEnd = Int(ceil(visibleWorld.maxY / hexH)) + 1
-            let offsets: [CGPoint] = (0..<6).map { index in
-                let angle = CGFloat(index) * .pi / 3
-                return CGPoint(x: cos(angle) * effectiveStep, y: sin(angle) * effectiveStep)
-            }
-            let path = Path { path in
-                switch cStart <= cEnd && rStart <= rEnd {
-                case false: ()
-                case true:
-                    (rStart...rEnd).forEach { row in
-                        (cStart...cEnd).forEach { col in
-                            let cx = CGFloat(col) * hexW
-                            let cy = CGFloat(row) * hexH + (col.isMultiple(of: 2) ? 0 : hexH * 0.5)
-                            let vertices = offsets.map { CGPoint(x: cx + $0.x, y: cy + $0.y).applying(transform) }
-                            path.addLines(vertices)
-                            path.closeSubpath()
-                        }
-                    }
-                }
-            }
-            graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, strokeWidth))
-        case (true, .triangle):
-            let triH = sqrt(3.0) * 0.5 * effectiveStep
-            let rStart = Int(floor(visibleWorld.minY / triH)) - 1
-            let rEnd = Int(ceil(visibleWorld.maxY / triH)) + 1
-            let cStart = Int(floor(visibleWorld.minX / effectiveStep)) - 1
-            let cEnd = Int(ceil(visibleWorld.maxX / effectiveStep)) + 1
-            let path = Path { path in
-                switch cStart <= cEnd && rStart <= rEnd {
-                case false: ()
-                case true:
-                    (rStart...rEnd).forEach { row in
-                        let y0 = CGFloat(row) * triH
-                        let y1 = y0 + triH
-                        let shift: CGFloat = row.isMultiple(of: 2) ? 0 : effectiveStep * 0.5
-                        let minX = CGFloat(cStart) * effectiveStep + shift
-                        let maxX = CGFloat(cEnd) * effectiveStep + shift
-                        path.move(to: CGPoint(x: minX, y: y0).applying(transform))
-                        path.addLine(to: CGPoint(x: maxX, y: y0).applying(transform))
-                        (cStart...cEnd).forEach { col in
-                            let x0 = CGFloat(col) * effectiveStep + shift
-                            path.move(to: CGPoint(x: x0, y: y0).applying(transform))
-                            path.addLine(to: CGPoint(x: x0 + effectiveStep * 0.5, y: y1).applying(transform))
-                            path.move(to: CGPoint(x: x0, y: y0).applying(transform))
-                            path.addLine(to: CGPoint(x: x0 - effectiveStep * 0.5, y: y1).applying(transform))
-                        }
-                    }
-                }
-            }
-            graphics.stroke(path, with: .color(tint), lineWidth: max(0.5, strokeWidth))
+        default: ()
         }
     }
 }

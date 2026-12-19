@@ -3,9 +3,9 @@
 #include "coverage.h"
 #include "effect.h"
 #include "graphics/effects/light.h"
+#include "graphics/shading/brdf.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
-#include "graphics/shading/optics.h"
 #include "graphics/shading/primitives.h"
 #include "materials/finish_lighting.h"
 
@@ -98,7 +98,11 @@ struct Glitter {
             const float3 halfway = safe_normalize(record.light.xyz + float3(0.0F, 0.0F, 1.0F));
             const float width = record.roughness * record.roughness + record.light.w * record.light.w;
             const auto read = scatter_reader(record.flakes, at.place(), [&](const float2 position) { return at.clamped(position); });
-            const auto reach = [pixel](const float size, const float, const Scatter_lattice lattice) { return metal::min(metal::max(size, 1.5F * pixel) * 2.2F, 2.0F * lattice.cell); };
+            const float spike_reach = record.spike_gain > 0.0F ? record.spike_reach : 0.0F;
+            const auto reach = [pixel, spike_reach](const float size, const float, const Scatter_lattice lattice) {
+                return metal::min(metal::max(size, metal::max(size, 1.5F * pixel) * spike_reach), 2.0F * lattice.cell);
+            };
+            const auto spike_frame = rotation(record.spike_angle);
             const float glint = scatter_fold(
                 record.flakes.elements, at.site.centered() / side, reach, 1.35F * pixel, read, 0.0F, [&](const float held, const Scattered flake, const float2 offset, const Scatter_lattice) {
                     const float theta = record.tilt * metal::fast::sqrt(flake.draw.x);
@@ -107,9 +111,12 @@ struct Glitter {
                     const float align = metal::saturate(metal::dot(normal, halfway));
                     const float spark = metal::fast::exp((align - 1.0F) / metal::max(width, 1e-5F));
                     const float disc = scatter_disc(flake, offset, record.softness, pixel);
-                    const float2 local = offset / metal::max(flake.size, pixel);
-                    const float cross = metal::fast::exp(-metal::abs(local.x) * 3.2F - metal::abs(local.y) * 0.85F) + metal::fast::exp(-metal::abs(local.y) * 3.2F - metal::abs(local.x) * 0.85F);
-                    const float star = cross * spark * spark * 0.55F;
+                    const auto spikes = [&] {
+                        const float2 local = metal::abs(spike_frame * offset) / metal::max(flake.size, pixel);
+                        const float2 arms = metal::fast::exp(-(local * 3.2F + local.yx * 0.85F));
+                        return (arms.x + arms.y) * spark * spark * record.spike_gain;
+                    };
+                    const float star = spike_reach > 0.0F ? spikes() : 0.0F;
                     return held + flake.share * flake.gain * (disc * spark + star);
                 });
             return reflected_surface(at.site, original, at.site.linear(at.site.colors[0]).rgb * (record.opacity * glint * 1.4F));
@@ -139,9 +146,11 @@ struct Coat {
             const float3 specular_tint = unpremultiply(at.linear(at.colors[1])).rgb;
             const float3 view = float3(0.0F, 0.0F, 1.0F);
             const float brushed_roughness = metal::saturate(record.roughness + 0.08F * metal::abs(grooves));
-            const Surface_lighting surface{normal, tangent, tint, view, brushed_roughness, record.metalness, record.brush, 0.0F, brushed_roughness, 0.0F, float4(0.0F)};
-            const Surface_lobes lobes = surface_lobes(surface);
-            const float3 direct = lit_lobe(lobes, record.light) * specular_tint;
+            const auto lobes = shading::make_brdf_lobes(normal,
+                tangent,
+                view,
+                {.base_color = packed_float3(tint), .roughness = brushed_roughness, .metalness = record.metalness, .anisotropy = record.brush, .coat_roughness = brushed_roughness});
+            const float3 direct = shading::evaluate_brdf_lobe(lobes, record.light) * specular_tint;
             const float3 reflected = metal::reflect(-view, normal);
             const float3 env = studio_environment(reflected, float2(brushed_roughness, 1.15F));
             const float facing = metal::saturate(normal.z);

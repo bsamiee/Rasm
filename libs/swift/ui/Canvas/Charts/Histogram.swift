@@ -5,6 +5,119 @@ internal import Foundation
 internal import Interface
 public import SwiftUI
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct HistogramBin: Equatable, Identifiable, Sendable {
+    let lowerBound: Double
+    let upperBound: Double
+    let count: Int
+    var id: Double { lowerBound }
+
+    var midpoint: Double { lowerBound / 2 + upperBound / 2 }
+    var range: ClosedRange<Double> { lowerBound...upperBound }
+
+    static func counts(_ samples: [Double], binCount: Int? = nil) -> [Self] {
+        let finite = samples.filter(\.isFinite)
+        return finite.minAndMax().map { low, high in
+            let limit = Double.greatestFiniteMagnitude
+            let padding = low == high ? max(0.5, abs(low) * 0.05) : 0
+            let lower = max(-limit, low - padding)
+            let upper = min(limit, high + padding)
+            let candidates = thresholdCandidates(finite: finite, low: low, high: high, lower: lower, upper: upper, binCount: binCount)
+            let start = min(lower, candidates.first ?? lower)
+            let end = max(upper, candidates.last ?? upper)
+            let thresholds = Array(chain(chain(CollectionOfOne(start), candidates), CollectionOfOne(end)).sorted().uniqued())
+            let ranges = NumberBins(thresholds: thresholds)
+            let last = ranges.endIndex - 1
+            let bins = finite.lazy.map { sample in (min(last, max(ranges.startIndex, ranges.index(for: sample))), 1) }
+            let frequencies = Dictionary(bins, uniquingKeysWith: +)
+            return ranges.indices.map { index in
+                let range = ranges[index]
+                return Self(lowerBound: range.lowerBound, upperBound: range.upperBound, count: frequencies[index, default: 0])
+            }
+        } ?? []
+    }
+
+    private static func thresholdCandidates(finite: [Double], low: Double, high: Double, lower: Double, upper: Double, binCount: Int?) -> [Double] {
+        let span = upper - lower
+        let magnitude = max(abs(low), abs(high))
+        let resolution = max(low.ulp, high.ulp)
+        let sampleCount = Double(finite.count)
+        switch binCount {
+        case _ where high == low.nextUp, nil where low == high: return []
+        case let count?:
+            let unit = NumberBins<Double>(range: 0...1, count: max(1, count))
+            return unit.thresholds.dropFirst().dropLast().map { fraction in span.isFinite ? lower.addingProduct(span, fraction) : (lower * (1 - fraction)).addingProduct(upper, fraction) }
+        case nil where span / sampleCount > max(resolution, Double.leastNormalMagnitude.squareRoot()) && magnitude < (Double.greatestFiniteMagnitude / (4 * sampleCount)).squareRoot():
+            return NumberBins(data: finite).thresholds
+        case nil:
+            let origin = span.isFinite ? low : 0
+            let scale = span.isFinite ? span : magnitude
+            let values = finite.map { value in (value - origin) / scale }
+            let normalized = NumberBins(data: values, minimumStride: resolution / scale)
+            let limit = Double.greatestFiniteMagnitude
+            return normalized.thresholds.map { value in min(limit, max(-limit, origin.addingProduct(value, scale))) }
+        }
+    }
+}
+
+struct HistogramModel: Equatable, Sendable {
+    let bins: [HistogramBin]
+    let totalSamples: Int
+    let excludedSamples: Int
+    let domain: ClosedRange<Double>?
+    let maximumCount: Int
+
+    init(_ samples: [Double], binCount: Int? = nil) {
+        let computed = HistogramBin.counts(samples, binCount: binCount)
+        bins = computed
+        totalSamples = computed.reduce(0) { sum, bin in sum + bin.count }
+        excludedSamples = max(0, samples.count - totalSamples)
+        domain = computed.first.flatMap { first in computed.last.map { last in first.lowerBound...last.upperBound } }
+        maximumCount = computed.map(\.count).max() ?? 0
+    }
+
+    func binIndex(containing value: Double) -> Int? {
+        switch value.isFinite {
+        case false: return nil
+        case true:
+            let index = bins.partitioningIndex { bin in bin.upperBound > value }
+            return switch (bins.indices.contains(index), bins.last) {
+            case (true, _) where value >= bins[index].lowerBound: index
+            case (false, let last?) where value == last.upperBound: bins.endIndex - 1
+            default: nil
+            }
+        }
+    }
+
+    func probe(value: Double) -> ChartProbeOutcome<ClosedRange<Double>, HistogramBin> {
+        switch binIndex(containing: value) {
+        case let index?:
+            let bin = bins[index]
+            return switch bin.count {
+            case 0: .missing(position: bin.range)
+            default: .hit(position: bin.range, value: bin)
+            }
+        case nil: return .outOfRange
+        }
+    }
+
+    func rangeLabel(for bin: HistogramBin, locale: Locale) -> String { "\(bin.lowerBound.formatted(.number.locale(locale)))–\(bin.upperBound.formatted(.number.locale(locale)))" }
+
+    func bin(matching range: ClosedRange<Double>) -> HistogramBin? { binIndex(containing: range.lowerBound).flatMap { index in bins[index].range == range ? bins[index] : nil } }
+
+    func accessibilityProjection(locale: Locale, layoutDirection: LayoutDirection) -> ChartAccessibilityProjection {
+        let countTitle = String(localized: "Count", bundle: .module, locale: locale)
+        return ChartAccessibilityProjection(
+            title: String(localized: "Histogram", bundle: .module, locale: locale), yAxisTitle: countTitle, yRange: 0...Double(max(1, maximumCount)), locale: locale, layoutDirection: layoutDirection
+        ) {
+            let categories = bins.map { rangeLabel(for: $0, locale: locale) }
+            let points = zip(bins, categories).map { bin, label in ChartAccessibilityProjection.Point(x: .category(label), y: Double(bin.count), label: label) }
+            return (.categorical(title: String(localized: "Value", bundle: .module, locale: locale), categories: categories), [.init(name: countTitle, isContinuous: false, points: points)])
+        }
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Histogram: View {
@@ -34,12 +147,11 @@ public struct Histogram: View {
         case []: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.bar")
         default:
             let transient = showsHover && !suppressesPointerHover ? hovered : nil
-            let inspectedBin = selected.wrappedValue.flatMap { range in model.bins.first { $0.range == range } } ?? transient.flatMap { range in model.bins.first { $0.range == range } }
-            let spoken: Text? = selected.wrappedValue.flatMap { range in
-                model.bins.first { $0.range == range }.map { bin in Text("\(model.rangeLabel(for: bin, locale: locale)): \(bin.count, format: .number)", bundle: .module) }
-            }
+            let selectedBin = selected.wrappedValue.flatMap(model.bin(matching:))
+            let inspectedBin = selectedBin ?? transient.flatMap(model.bin(matching:))
+            let spoken = selectedBin.map { bin in Text("\(model.rangeLabel(for: bin, locale: locale)): \(bin.count, format: .number)", bundle: .module) }
             let position = Binding(
-                get: { selected.wrappedValue.flatMap { range in model.bins.first { $0.range == range }?.midpoint } },
+                get: { selected.wrappedValue.flatMap(model.bin(matching:))?.midpoint },
                 set: { value in selected.wrappedValue = value.flatMap(model.binIndex(containing:)).map { model.bins[$0].range } })
             let accessibility = model.accessibilityProjection(locale: locale, layoutDirection: layoutDirection)
 
@@ -66,9 +178,9 @@ public struct Histogram: View {
                     case nil: EmptyView()
                     }
                 }
-            }.accessibilityChartDescriptor(ChartAccessibilityDescriptorBridge(projection: accessibility)).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartPlotHover(
-                showsHover
-            ).focusable(isEnabled).onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]) { press in
+            }.accessibilityChartDescriptor(accessibility).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartPlotHover(showsHover).focusable(isEnabled).onKeyPress(
+                keys: [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
+            ) { press in
                 switch press.modifiers {
                 case [] where isEnabled:
                     let destination: ClosedRange<Double>? =

@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/optics/tone.h"
-#include "graphics/shading/primitives.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,8 +14,8 @@ constexpr constant uint tone_max_slices = 128U;
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> levels [[texture(2)]],
     metal::texture2d<float, metal::access::read> range [[texture(3)]],
-    constant Tone_stops& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Tone_stops& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float raw_level = levels.read(position).r;
     const float level = metal::isfinite(raw_level) ? raw_level : 0.0F;
     const float stop = parameters.density > 0.0F ? metal::clamp((level - range.read(uint2(0, 0)).r) * parameters.density, 0.0F, float(parameters.slices - 2)) : 0.0F;
@@ -49,34 +49,30 @@ constexpr constant uint tone_max_slices = 128U;
             const float weight = placed.y;
             const uint low = metal::min(uint(placed.z), slices - 2U);
             const float above = weight * metal::fract(placed.z);
-            const float below = weight - above;
             const float level = placed.x;
-            each(0U, uint(below > 0.0F), 1U, [&](const uint) {
-                static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * low], level * below, metal::memory_order_relaxed));
-                static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * low + 1U], below, metal::memory_order_relaxed));
-            });
-            each(0U, uint(above > 0.0F), 1U, [&](const uint) {
-                static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * (low + 1U)], level * above, metal::memory_order_relaxed));
-                static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * (low + 1U) + 1U], above, metal::memory_order_relaxed));
-            });
+            const auto deposit = [&](const uint slice, const float contribution) __attribute__((always_inline)) {
+                each(0U, uint(contribution > 0.0F), 1U, [&](const uint) {
+                    static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * slice], level * contribution, metal::memory_order_relaxed));
+                    static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * slice + 1U], contribution, metal::memory_order_relaxed));
+                });
+            };
+            deposit(low, weight - above);
+            deposit(low + 1U, above);
         });
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(lane, slices, lanes, [&](const uint slice) {
-        const auto combine = [&](const auto& self, const uint index, const float2 sum) -> float2 {
+        const auto added = [&](const uint index, const float2 sum) {
             const float2 term(
                 metal::atomic_load_explicit(&bins[index][2U * slice], metal::memory_order_relaxed), metal::atomic_load_explicit(&bins[index][2U * slice + 1U], metal::memory_order_relaxed));
-            return index + 1U < waves ? self(self, index + 1U, sum + term) : sum + term;
+            return sum + term;
         };
-        totals[slice] = combine(combine, 0U, float2(0.0F));
+        totals[slice] = fold(0U, waves, 1U, float2(0.0F), added);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(lane, pairs, lanes, [&](const uint pair) { slabs.write(float4(totals[2U * pair], totals[2U * pair + 1U]), cell, pair); });
     each(0U, uint(lane == 0U), 1U, [&](const uint) {
-        const auto summed = [&](const auto& self, const uint slice, const float2 total) -> float2 {
-            return slice + 1U < slices ? self(self, slice + 1U, total + totals[slice]) : total + totals[slice];
-        };
-        const float2 total = slices > 0U ? summed(summed, 0U, float2(0.0F)) : float2(0.0F);
+        const float2 total = fold(0U, slices, 1U, float2(0.0F), [&](const uint slice, const float2 sum) { return sum + totals[slice]; });
         cells.write(float4(total, 0.0F, 0.0F), cell);
     });
 }
@@ -108,8 +104,8 @@ constexpr constant uint tone_max_slices = 128U;
     metal::texture2d<float, metal::access::read> stops [[texture(2)]],
     metal::texture2d_array<float, metal::access::sample> slabs [[texture(3)]],
     metal::texture2d<float, metal::access::sample> cells [[texture(4)]],
-    constant Local_tone_parameters& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Local_tone_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float4 color = source.read(position);
     const auto gain = [&] {
         const float4 placed = stops.read(position);
@@ -136,7 +132,7 @@ constexpr constant uint tone_max_slices = 128U;
     output.write(color.a > 0.0F ? float4(color.rgb * gain(), color.a) : color, position);
 }
 
-[[kernel]] void exposure_half(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void exposure_half(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]]) {
+    const uint2 position = grid_position();
     output.write(float4(source.read(uint2(0, 0)).r), position);
 }

@@ -75,18 +75,15 @@ inline constexpr auto tile_pass = [](const Compute_harness& harness, const vecto
     const auto ranges = primitives
                         | std::views::transform([uniforms](const vector_primitive& primitive) { return vector_tiles_covered(primitive.bounds, primitive.stroke_width, uniforms); })
                         | std::ranges::to<std::vector>();
-    const auto threads = MTLSizeMake(32, 1, 1);
     return Dispatch{
         .entry = "vector_tile_bins",
-        .grid = MTLSizeMake(threads.width * grid.x, grid.y, 1),
-        .buffers = {
-            {.index = 0, .buffer = checked(harness.upload(std::array{uniforms}))},
-            {.index = 1, .buffer = checked(harness.upload(ranges))},
-            {.index = 2, .buffer = checked(harness.upload(std::vector<vector_tile_bin>(tile_count_of(uniforms), {UINT32_MAX, UINT32_MAX})))},
-            {.index = 3, .buffer = checked(harness.upload(initial))}
-        },
-        .threadgroup = threads,
-        .threadgroups = MTLSizeMake(grid.x, grid.y, 1)
+        .grid = MTLSizeMake(grid.x, grid.y, 1),
+        .buffers =
+            {{.index = 0, .buffer = checked(harness.upload(std::array{uniforms}))},
+                {.index = 1, .buffer = checked(harness.upload(ranges))},
+                {.index = 2, .buffer = checked(harness.upload(std::vector<vector_tile_bin>(tile_count_of(uniforms), {UINT32_MAX, UINT32_MAX})))},
+                {.index = 3, .buffer = checked(harness.upload(initial))}},
+        .simd_rows = true
     };
 };
 

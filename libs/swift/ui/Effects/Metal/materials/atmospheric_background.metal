@@ -4,16 +4,6 @@
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Atmosphere {
-    float3 ground;
-    float ground_radius;
-    float ceiling_radius;
-    float turbidity;
-    uint samples;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto sphere_distance(const float3 point, const float3 ray, const float radius) -> float2 {
@@ -24,13 +14,13 @@ static inline auto sphere_distance(const float3 point, const float3 ray, const f
     return -projection + float2(-delta, delta);
 }
 
-static inline auto atmosphere_density(const float3 point, const Atmosphere atmosphere) -> float2 {
-    const float altitude = metal::max(0.0F, metal::fast::length(point) - atmosphere.ground_radius);
-    return metal::fast::exp(-altitude * float2(1.0F / 8.0F, 1.0F / 1.2F));
+static inline auto atmosphere_density(const float3 point, const shader_sky_air air) -> float2 {
+    const float altitude = metal::max(0.0F, metal::fast::length(point) - air.planet_radius);
+    return metal::fast::exp(-altitude / air.scale_heights);
 }
 
-static inline auto transmittance(const float2 depth, const Atmosphere atmosphere) -> float3 {
-    return metal::fast::exp(-depth.x * float3(0.005802F, 0.013558F, 0.033100F) - depth.y * (0.003996F * atmosphere.turbidity));
+static inline auto transmittance(const float2 depth, const shader_sky_air air) -> float3 {
+    return metal::fast::exp(-depth.x * float3(0.005802F, 0.013558F, 0.033100F) - depth.y * (0.003996F * air.turbidity));
 }
 
 static inline auto scaled_complement(const float2 value) -> float2 {
@@ -38,15 +28,15 @@ static inline auto scaled_complement(const float2 value) -> float2 {
     return fitted / ((fitted - 1.0F) * metal::fast::sqrt(M_PI_F) * value + metal::fast::sqrt(M_PI_F * value * value + fitted * fitted));
 }
 
-static inline auto optical_depth(const float3 point, const float3 sun, const Atmosphere atmosphere) -> float2 {
-    const float2 scale = float2(8.0F, 1.2F);
+static inline auto optical_depth(const float3 point, const float3 sun, const shader_sky_air air) -> float2 {
+    const float2 scale = air.scale_heights;
     const float radius = metal::fast::length(point);
     const float cosine = metal::dot(point, sun) / radius;
     const float closest = radius * metal::fast::sqrt(metal::max(0.0F, 1.0F - cosine * cosine));
-    const float2 outward = metal::fast::sqrt(0.5F * M_PI_F * radius * scale) * scaled_complement(metal::fast::sqrt(0.5F * radius / scale) * metal::abs(cosine))
-                           * metal::fast::exp((atmosphere.ground_radius - radius) / scale);
-    const auto grazing = [&] { return 2.0F * metal::fast::sqrt(0.5F * M_PI_F * closest * scale) * metal::fast::exp((atmosphere.ground_radius - closest) / scale) - outward; };
-    return cosine >= 0.0F ? outward : closest < atmosphere.ground_radius ? float2(1e4F) : grazing();
+    const float2 outward =
+        metal::fast::sqrt(0.5F * M_PI_F * radius * scale) * scaled_complement(metal::fast::sqrt(0.5F * radius / scale) * metal::abs(cosine)) * metal::fast::exp((air.planet_radius - radius) / scale);
+    const auto grazing = [&] { return 2.0F * metal::fast::sqrt(0.5F * M_PI_F * closest * scale) * metal::fast::exp((air.planet_radius - closest) / scale) - outward; };
+    return cosine >= 0.0F ? outward : closest < air.planet_radius ? float2(1e4F) : grazing();
 }
 
 static inline auto anisotropic_phase(const float cosine, const float g) -> float {
@@ -54,22 +44,22 @@ static inline auto anisotropic_phase(const float cosine, const float g) -> float
     return (1.0F - g * g) * (0.25F * M_1_PI_F) / (d * metal::fast::sqrt(d));
 }
 
-static inline auto sky_scattering(const float3 origin, const float3 ray, const float3 sun, const Atmosphere atmosphere) -> float4 {
-    const float samples = float(atmosphere.samples);
-    const float ground = sphere_distance(origin, ray, atmosphere.ground_radius).x;
+static inline auto sky_scattering(const float3 origin, const float3 ray, const float3 sun, const shader_sky_air air) -> float4 {
+    const float samples = float(air.samples);
+    const float ground = sphere_distance(origin, ray, air.planet_radius).x;
     const bool solid = ground > 0.0F;
-    const float reach = solid ? ground : sphere_distance(origin, ray, atmosphere.ceiling_radius).y;
+    const float reach = solid ? ground : sphere_distance(origin, ray, air.planet_radius + air.atmosphere_height).y;
     const float cosine = metal::dot(ray, sun);
     const float rayleigh = (3.0F / 16.0F) * M_1_PI_F * (1.0F + cosine * cosine);
     const float3 air_scattering = float3(0.005802F, 0.013558F, 0.033100F) * rayleigh;
-    const float aerosol_scattering = 0.00365F * atmosphere.turbidity * anisotropic_phase(cosine, 0.76F);
+    const float aerosol_scattering = 0.00365F * air.turbidity * anisotropic_phase(cosine, air.aerosol_asymmetry);
     const auto arrived = [&](const float3 scattered, const float2 depth) {
-        const float3 view = transmittance(depth, atmosphere);
+        const float3 view = transmittance(depth, air);
         const auto ground_light = [&]() {
             const float3 point = origin + ray * reach;
             const float3 normal = safe_normalize(point);
-            const float3 sunlight = transmittance(optical_depth(point + 0.02F * normal, sun, atmosphere), atmosphere);
-            return atmosphere.ground * view * sunlight * (M_1_PI_F * metal::saturate(metal::dot(normal, sun)));
+            const float3 sunlight = transmittance(optical_depth(point + 0.02F * normal, sun, air), air);
+            return air.ground * view * sunlight * (M_1_PI_F * metal::saturate(metal::dot(normal, sun)));
         };
         return float4((scattered + (solid ? ground_light() : float3(0.0F))) * 14.0F, solid ? 0.0F : rec709_luma(view));
     };
@@ -77,11 +67,11 @@ static inline auto sky_scattering(const float3 origin, const float3 ray, const f
         const auto next = [&]() -> float4 {
             const float fraction = (float(index) + 0.5F) / samples;
             const float3 point = origin + ray * (reach * fraction * fraction);
-            const float2 density = atmosphere_density(point, atmosphere) * (2.0F * reach * fraction / samples);
-            const float3 light = transmittance(depth + 0.5F * density + optical_depth(point, sun, atmosphere), atmosphere);
+            const float2 density = atmosphere_density(point, air) * (2.0F * reach * fraction / samples);
+            const float3 light = transmittance(depth + 0.5F * density + optical_depth(point, sun, air), air);
             return self(self, scattered + light * (density.x * air_scattering + density.y * aerosol_scattering), depth + density, index + 1U);
         };
-        return index < atmosphere.samples ? next() : arrived(scattered, depth);
+        return index < air.samples ? next() : arrived(scattered, depth);
     };
     return scatter(scatter, float3(0.0F), float2(0.0F), 0U);
 }
@@ -149,8 +139,8 @@ struct Cloud_field {
 
 static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Cloud_field field) -> float4 {
     constexpr metal::sampler interpolate(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    constexpr float earth_radius = 6360.0F;
     const shader_clouds clouds = field.clouds;
+    const float earth_radius = clouds.planet_radius;
     const float2 size(field.shading.get_width(), field.shading.get_height());
     const Cloud_grid grid = Cloud_grid::covering(clouds, size.x);
     const float3 origin(0.0F, earth_radius + clouds.altitude, 0.0F);
@@ -161,7 +151,7 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
     const bool below = clouds.altitude < clouds.base.x;
     const bool above = clouds.altitude > clouds.base.y;
     const float raw_entry = below ? low_hits.y : above ? (metal::isfinite(high_hits.x) ? metal::max(0.0F, high_hits.x) : far_limit) : 0.0F;
-    const float raw_exit = below ? high_hits.y : above ? (low_hits.x > 0.0F ? low_hits.x : high_hits.y) : (low_hits.x > 0.0F ? low_hits.x : high_hits.y);
+    const float raw_exit = below || !(low_hits.x > 0.0F) ? high_hits.y : low_hits.x;
     const float entry = metal::isfinite(raw_entry) ? metal::max(0.0F, raw_entry) : far_limit;
     const float exit = metal::isfinite(raw_exit) ? metal::min(far_limit, raw_exit) : 0.0F;
     const float3 sun = safe_normalize(clouds.sun);
@@ -204,14 +194,13 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void clear_sky_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_air& air [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
-    const Atmosphere atmosphere{air.ground, 6360.0F, 6460.0F, air.turbidity, air.samples};
     const float2 uv = (float2(pixel) + 0.5F) / float2(output.get_width(), output.get_height());
     const float altitude = 2.0F * uv.y - 1.0F;
     const float vertical = metal::copysign(altitude * altitude, altitude);
     const float level = metal::fast::sqrt(metal::max(0.0F, 1.0F - vertical * vertical));
     const float3 ray = float3(level * metal::fast::sinpi(uv.x), vertical, level * metal::fast::cospi(uv.x));
     const float3 sun = float3(0.0F, air.sun, metal::fast::sqrt(metal::max(0.0F, 1.0F - air.sun * air.sun)));
-    output.write(sky_scattering(float3(0.0F, atmosphere.ground_radius + air.altitude, 0.0F), ray, sun, atmosphere), pixel);
+    output.write(sky_scattering(float3(0.0F, air.planet_radius + air.altitude, 0.0F), ray, sun, air), pixel);
 }
 
 template <bool Mask>
@@ -227,9 +216,9 @@ template <bool Mask>
     const float4 scattered = lookup.sample(interpolate, sky_coordinate(ray, sky.sun));
     const float angle = metal::dot(ray, sky.sun);
     const float width = 0.8F / extent.y;
-    const float sun_disc = metal::smoothstep(metal::cos(0.00465F + width), metal::cos(metal::max(0.0F, 0.00465F - width)), angle);
+    const float sun_disc = sky.solar_radius > 0.0F ? metal::smoothstep(metal::cos(sky.solar_radius + width), metal::cos(metal::max(0.0F, sky.solar_radius - width)), angle) : 0.0F;
     const float coverage = Mask ? metal::saturate(mask.sample(interpolate, uv).x) : 1.0F;
-    const float3 color = (scattered.rgb + sun_disc * scattered.a * float3(18.0F, 16.4F, 13.0F)) * sky.exposure;
+    const float3 color = (scattered.rgb + sun_disc * scattered.a * sky.solar_radiance) * sky.exposure;
     output.write(premultiply(float4(display_encoded(color, sky.encoding), coverage)), pixel);
 }
 
@@ -253,9 +242,16 @@ template <bool History>
     const float2 uv = (float2(pixel) + 0.5F) / extent;
     const float4 live = cloud_opacity(view_ray(uv, extent.x / extent.y, float4(clouds.camera.direction, clouds.camera.spread)), float2(pixel), Cloud_field{clouds, shading});
     const auto temporal = [&]() {
-        const float4 previous = history.sample(interpolate, uv);
-        const float agreement = 1.0F - metal::smoothstep(0.045F, 0.35F, metal::abs(previous.a - live.a));
-        return metal::mix(live, previous, clouds.history * agreement);
+        const float2 reprojected = uv + clouds.history_offset;
+        const auto reconstructed = [&] {
+            const float4 previous = history.sample(interpolate, reprojected);
+            const float3 peak = metal::max(metal::abs(previous.rgb), metal::abs(live.rgb));
+            const float3 relative = metal::abs(previous.rgb - live.rgb) / (1.0F + peak);
+            const float difference = metal::max(metal::abs(previous.a - live.a), clouds.history_rejection * metal::max3(relative.x, relative.y, relative.z));
+            const float agreement = 1.0F - metal::smoothstep(0.045F, 0.35F, difference);
+            return present(previous) && agreement > 0.0F ? metal::mix(live, previous, clouds.history * agreement) : live;
+        };
+        return metal::all(reprojected >= 0.0F && reprojected <= 1.0F) && clouds.history > 0.0F ? reconstructed() : live;
     };
     output.write(History ? temporal() : live, pixel);
 }

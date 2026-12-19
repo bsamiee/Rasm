@@ -149,9 +149,10 @@ private struct SwitcherThumbnail: Hashable, Sendable {
     init?(source: Source, isVisible: Bool, box: CGSize, at displayScale: CGFloat, quality: Quality, configuration: SwitcherConfiguration) {
         let fit = min(box.width / source.bounds.width, box.height / source.bounds.height)
         let dimension = max(source.bounds.width, source.bounds.height) * fit * displayScale
-        switch dimension {
-        case let pixels where pixels.isFinite && pixels > 0 && !source.bounds.isEmpty:
-            longestSide = Int(min(quality.largestPixelDimension(in: configuration), pixels.rounded(.up)))
+        let limit = min(quality.largestPixelDimension(in: configuration), dimension.rounded(.up)).rounded(.down)
+        switch Int(exactly: limit) {
+        case let side? where dimension.isFinite && side > 0 && !source.bounds.isEmpty:
+            longestSide = side
             (self.source, self.isVisible, self.quality) = (source, isVisible, quality)
         default: return nil
         }
@@ -161,8 +162,8 @@ private struct SwitcherThumbnail: Hashable, Sendable {
         let tolerance = 1 / max(1, source.scale)
         let containsWindow = bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(source.bounds)
         let expectedBounds = !children.isEmpty || source.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(bounds)
-        let expected = fittedPixelSize(for: bounds, at: source.scale, longestSide: longestSide)
-        return !bounds.isEmpty && containsWindow && expectedBounds && abs(image.width - expected.width) <= 1 && abs(image.height - expected.height) <= 1
+        return containsWindow && expectedBounds
+            && fittedPixelSize(for: bounds, at: source.scale, longestSide: longestSide).map { expected in abs(image.width - expected.width) <= 1 && abs(image.height - expected.height) <= 1 } == true
     }
 }
 
@@ -244,8 +245,7 @@ private struct SwitcherThumbnailDemand: Equatable {
             runner = Task { [weak self] in
                 let catalog = await capture.catalog()
                 await withDiscardingTaskGroup { group in
-                    SwitcherThumbnail.Quality.allCases.forEach { quality in
-                        let queue = requests.filter { request in request.quality == quality }
+                    Dictionary(grouping: requests, by: \.quality).forEach { quality, queue in
                         _ = group.addTaskUnlessCancelled(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
                             await queue.async.prefix(while: { _ in !Task.isCancelled }).forEach { request in
                                 let captured = await Result { () async throws(WindowServerError) in
@@ -287,9 +287,13 @@ private struct SwitcherThumbnailDemand: Equatable {
             images[request] = nil
             images[request] = image
             let newest = images.reversed()
-            let prioritized = chain(newest.lazy.filter { key, _ in key.quality == .preview }, newest.lazy.filter { key, _ in key.quality == .tile }).prefix(2 * maximumTiles + 1)
-            let costs = prioritized.reductions(0) { total, entry in total + entry.value.bytesPerRow * entry.value.height }.dropFirst()
-            let retained = zip(prioritized, costs).prefix { _, cost in cost <= maximumBytes }.map(\.0)
+            let capacity = 2 * min(maximumTiles, images.count / 2) + 1
+            let prioritized = chain(newest.lazy.filter { key, _ in key.quality == .preview }, newest.lazy.filter { key, _ in key.quality == .tile }).prefix(capacity)
+            let remaining = prioritized.lazy.reductions(maximumBytes) { budget, entry in
+                let (stride, rows) = (entry.value.bytesPerRow, max(1, entry.value.height))
+                return budget >= 0 && stride <= budget / rows ? budget - stride * rows : -1
+            }.dropFirst()
+            let retained = zip(prioritized, remaining).prefix { _, budget in budget >= 0 }.map(\.0)
             images = OrderedDictionary(uniqueKeysWithValues: retained.reversed())
         case (true, .noFrame), (true, .captured): unavailable.insert(request)
         case (false, _): ()
@@ -636,7 +640,7 @@ struct SwitcherPanelView: View {
     ) -> SwitcherThumbnailDemand {
         let maximumTiles = configuration.maximumCachedTiles
         let neighbors = min(layout.columns, maximumTiles)
-        let vicinity = items.dropFirst(max(0, state.selectedIndex - neighbors)).prefix(2 * neighbors + 1)
+        let vicinity = items.dropFirst(max(0, state.selectedIndex - neighbors)).prefix(2 * min(neighbors, items.count / 2) + 1)
         let priority = chain([preview, selected].compactMap(\.self), chain(items.lazy.filter { candidate in visible.contains(candidate.target) }, vicinity)).uniqued(on: \.target)
         let immediate = preview.flatMap { candidate in request(candidate, from: sources, in: previewSize, quality: .preview) }.map { [$0] } ?? []
         let tiles = priority.lazy.compactMap { candidate in request(candidate, from: sources, in: layout.imageSize, quality: .tile) }.prefix(maximumTiles)

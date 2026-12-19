@@ -257,7 +257,7 @@ public static class ShaderTypes {
     }
 
     extension(NoiseSource source) {
-        public Fin<metal_noise_source_parameters> Parameters(double time) {
+        public Fin<metal_noise_source_parameters> Parameters(double time, float fourthCoordinate = 0f) {
             metal_noise_source_parameters basis = source.Basis.Parameters;
             bool wave = source.Basis is NoiseBasis.Wave;
             bool rings = source.Basis is NoiseBasis.Wave { Noise.WaveType: var waveType } && waveType == WaveType.Rings;
@@ -271,8 +271,9 @@ public static class ShaderTypes {
             return Fault.Unless(
                     double.IsFinite(time) && float.IsNormal(scaleX) && float.IsNormal(scaleY)
                     && float.IsFinite(source.DriftX) && float.IsFinite(source.DriftY) && float.IsFinite(source.Evolution)
-                    && float.IsFinite(driftX) && float.IsFinite(driftY) && float.IsFinite(evolution),
-                    ImagingReason.Range, (time, scaleX, scaleY, source.DriftX, source.DriftY, source.Evolution))
+                    && float.IsFinite(driftX) && float.IsFinite(driftY) && float.IsFinite(evolution)
+                    && (fourthCoordinate is 0f || (basis.dimensions == NoiseDimensions.Four.Key && float.IsFinite(fourthCoordinate))),
+                    ImagingReason.Range, (time, scaleX, scaleY, source.DriftX, source.DriftY, source.Evolution, fourthCoordinate))
                 .Map(_ => basis with { scale_x = scaleX, scale_y = scaleY, drift_x = driftX, drift_y = driftY, evolution = evolution });
 
             static float Turns(float rate, double elapsed, double period) {

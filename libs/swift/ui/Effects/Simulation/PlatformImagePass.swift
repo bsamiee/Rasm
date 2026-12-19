@@ -1,3 +1,4 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import simd
@@ -104,24 +105,29 @@ public enum PlatformImagePass: Sendable {
 
     // --- [TONE]
 
-    private enum ToneLattice {}
+    public static var learnedToneWeightCount: Int { MemoryLayout<shader_learned_tone_model>.size / MemoryLayout<Float>.stride }
 
     public static func learnedTone(
         source: any MTLTexture, thumbnail: any MTLTexture, destination: any MTLTexture, weights: [Float], session: ComputeEffectSession, into graph: inout PassGraph,
-        grid: SIMD3<UInt32> = SIMD3(16, 16, 8), strength: Float = 1
+        grid: SIMD3<UInt32> = SIMD3(16, 16, 8), strength: Float = 1, gainStops: ClosedRange<Float> = -8...8, thumbnailRadius: Float = 0.5
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [source], device: device)
         try destination.validateField(inputs: [thumbnail], device: device, matchingSize: false)
-        try RenderingError.require(weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1, .parameters)
-        let (gain, bias) = try session.resources(of: ToneLattice.self, for: grid, in: graph) { allocator throws(RenderingError) in
+        try RenderingError.require(
+            weights.count == learnedToneWeightCount && weights.allSatisfy(\.isFinite) && strength.isFinite && gainStops.lowerBound.isFinite && gainStops.upperBound.isFinite && thumbnailRadius.isFinite
+                && thumbnailRadius >= 0 && grid.x > 0 && grid.y > 0 && grid.z > 1, .parameters)
+        let (gain, bias) = try session.resources(of: shader_learned_tone_model.self, for: grid, in: graph) { allocator throws(RenderingError) in
             let lattice: (String) throws(RenderingError) -> any MTLTexture = { label throws(RenderingError) in
                 try allocator.texture(width: Int(grid.x), height: Int(grid.y), pixelFormat: .rgba16Float, label: label, depth: Int(grid.z))
             }
             return (try lattice("Tone.Gain"), try lattice("Tone.Bias"))
         }
-        let prediction = EffectLibrary.pass("learned_tone_predict", textures: [gain, bias, thumbnail], buffers: [.array(weights)])
-        let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(min(max(0, strength), 1))])
+        let storageLimit = Float(Float16.greatestFiniteMagnitude.exponent)
+        let stops = gainStops.clamped(to: -storageLimit...storageLimit)
+        let prediction = EffectLibrary.pass("learned_tone_predict", textures: [gain, bias, thumbnail], buffers: [.array(weights), .value(thumbnailRadius)])
+        let grade = shader_learned_tone_grade(strength: min(max(0, strength), 1), gain_stops: .init(x: stops.lowerBound, y: stops.upperBound))
+        let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(grade)])
         try EffectLibrary.encode([prediction, apply], into: &graph)
     }
 }

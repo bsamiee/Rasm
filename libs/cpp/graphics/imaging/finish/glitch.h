@@ -43,12 +43,16 @@ inline auto glitch_block(const metal_scatter_parameters blocks, const float aspe
 }
 
 inline auto glitch_offsets_at(const float2 point, const float2 extent, const Glitch_offsets parameters) -> float4 {
-    const float4 block = glitch_block(parameters.blocks, parameters.aspect, point, extent);
-    const float2 frame = metal::simd_broadcast_first(metal::simd_is_first() ? unit_draws(int4(0), branch(seeded(parameters.blocks.seed), 3U)).xy : float2(0.0F));
-    const float2 moved = float2(parameters.shift) * (2.0F * block.xy - 1.0F) * block.z;
-    const float turn = parameters.tear != 0.0F ? point.y / parameters.tear_period + frame.x : 0.0F;
-    const float2 tear = float2(parameters.tear * (metal::fract(turn) - 0.5F), 0.0F);
-    return float4(-moved - tear, metal::mix(1.0F, 2.0F * frame.y - 1.0F, parameters.jitter), 1.0F);
+    const float2 shift = parameters.shift;
+    const auto displaced = [&] {
+        const float4 block = glitch_block(parameters.blocks, parameters.aspect, point, extent);
+        return shift * (2.0F * block.xy - 1.0F) * block.z;
+    };
+    const bool fluctuates = parameters.tear != 0.0F || parameters.jitter != 0.0F;
+    const float2 frame = fluctuates ? metal::simd_broadcast_first(metal::simd_is_first() ? unit_draws(int4(0), branch(seeded(parameters.blocks.seed), 3U)).xy : float2(0.0F)) : float2(0.0F);
+    const float tear = parameters.tear != 0.0F ? parameters.tear * (metal::fract(point.y / parameters.tear_period + frame.x) - 0.5F) : 0.0F;
+    const float2 moved = metal::any(shift != 0.0F) ? displaced() : float2(0.0F);
+    return float4(-moved - float2(tear, 0.0F), metal::mix(1.0F, 2.0F * frame.y - 1.0F, parameters.jitter), 1.0F);
 }
 
 inline auto glitch_bent(const float4 signal, const float4 block, const Glitch_corruption parameters) -> float4 {

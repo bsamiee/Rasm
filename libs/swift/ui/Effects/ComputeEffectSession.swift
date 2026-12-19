@@ -33,37 +33,16 @@ public final class ComputeEffectSession: Sendable {
     }
 
     public final class Allocator: Sendable {
-        private enum Lifecycle {
-            case open
-            case sealed
-        }
-
-        private struct Ledger: Sendable {
-            var allocations: [any MTLAllocation] = []
-            var lifecycle = Lifecycle.open
-        }
-
         public let device: any MTLDevice
-        private let recorded = Mutex(Ledger())
+        private let recorded = Mutex<SubmissionRetentions?>(.init())
 
         fileprivate init(device: any MTLDevice) { self.device = device }
 
-        public func track(_ allocation: any MTLAllocation) {
-            recorded.withLock { held in
-                switch held.lifecycle {
-                case .open: held.allocations.append(allocation)
-                case .sealed: ()
-                }
-            }
-        }
+        public func track(_ allocation: any MTLAllocation) { recorded.withLock { $0?.allocations.append(allocation) } }
 
         public func track(_ allocations: some Sequence<any MTLAllocation>) {
-            recorded.withLock { held in
-                switch held.lifecycle {
-                case .open: held.allocations.append(contentsOf: allocations)
-                case .sealed: ()
-                }
-            }
+            let retentions = SubmissionRetentions(allocations: Array(allocations))
+            recorded.withLock { $0?.allocations.append(contentsOf: retentions.allocations) }
         }
 
         public func texture(
@@ -106,12 +85,7 @@ public final class ComputeEffectSession: Sendable {
             return built
         }
 
-        fileprivate func seal() -> [any MTLAllocation] {
-            recorded.withLock { held in
-                held.lifecycle = .sealed
-                return held
-            }.allocations
-        }
+        fileprivate func seal() -> SubmissionRetentions { recorded.withLock { $0.take() ?? SubmissionRetentions() } }
     }
 
     // --- [STATE]
@@ -125,15 +99,15 @@ public final class ComputeEffectSession: Sendable {
         let effect: ObjectIdentifier
     }
 
-    private enum ResidencyPhase {
-        case inactive
-        case active
-    }
-
     private struct CachedEntry {
         let key: [ConcurrencyExtras.AnyHashableSendable]
         let value: any Sendable
-        let rootIDs: [ObjectIdentifier]
+        let roots: [any MTLAllocation]
+        let retentions: SubmissionRetentions
+
+        func resolve<Value: Sendable>(key: [ConcurrencyExtras.AnyHashableSendable], as _: Value.Type) -> (value: Value, retentions: SubmissionRetentions)? {
+            self.key == key ? (value as? Value).map { ($0, retentions) } : nil
+        }
     }
 
     private struct AllocationReference {
@@ -145,11 +119,23 @@ public final class ComputeEffectSession: Sendable {
         var queue: (any MTL4CommandQueue)?
         weak var ring: FrameRing?
         var revision: UInt64 = 0
+        var cacheEpoch: UInt64 = 0
         var policy: ResidencyPolicy
-        var phase = ResidencyPhase.inactive
+        var requested = false
         var resources: [ResourceSlot: CachedEntry] = [:]
         var manualRefs: [ObjectIdentifier: Int] = [:]
         var allocationRefs: [ObjectIdentifier: AllocationReference] = [:]
+
+        func checkQueue(_ queue: any MTL4CommandQueue, device: any MTLDevice) throws(RenderingError) {
+            try RenderingError.require((self.queue ?? queue) === queue && queue.device === device, .sameRing)
+        }
+
+        mutating func evict(scope: [ConcurrencyExtras.AnyHashableSendable]) -> [any MTLAllocation] {
+            cacheEpoch &+= 1
+            let evicted = resources.keys.filter { scope.isEmpty || $0.scope.starts(with: scope) }
+            let released = evicted.flatMap { resources.removeValue(forKey: $0)?.roots ?? [] }
+            return releaseRootIDs(released.map(ObjectIdentifier.init))
+        }
 
         mutating func retainRoots(_ roots: [any MTLAllocation]) -> [any MTLAllocation] {
             roots.compactMap { root in
@@ -205,60 +191,42 @@ public final class ComputeEffectSession: Sendable {
 
         deinit {
             held.withLock { state in
-                let allocations = state.allocationRefs.values.map(\.allocation)
-                state.ring?.residency.removePersistent(allocations)
-                switch (residencySet, state.phase) {
-                case (let set?, .active):
-                    set.endResidency()
+                detach(in: &state)
+                residencySet.map { set in
+                    (state.requested ? set.endResidency : nil)?()
                     set.removeAllAllocations()
                     set.commit()
-                case (let set?, .inactive):
-                    set.removeAllAllocations()
-                    set.commit()
-                case (nil, _): ()
                 }
-                state.phase = .inactive
-                state.ring = nil
-                state.allocationRefs.removeAll()
-                state.resources.removeAll()
-                state.manualRefs.removeAll()
             }
         }
 
-        func applyResidencyDiff(in state: inout StorageState, adding added: [any MTLAllocation] = [], removing removed: [any MTLAllocation] = []) {
-            switch (residencySet, added.first, removed.first) {
-            case (let set?, .some, .some):
-                set.addAllocations(added)
-                set.removeAllocations(removed)
-                set.commit()
-            case (let set?, .some, nil):
-                set.addAllocations(added)
-                set.commit()
-            case (let set?, nil, .some):
-                set.removeAllocations(removed)
-                set.commit()
-            case (nil, _, _), (.some, nil, nil): ()
-            }
+        func detach(in state: inout StorageState) {
             switch (state.ring, state.policy) {
-            case (let ring?, .resident):
-                ring.residency.registerPersistent(added)
-                ring.residency.removePersistent(removed)
-            case (let ring?, .onDemand), (let ring?, .dormant): ring.residency.removePersistent(removed)
-            case (nil, _): ()
+            case (let ring?, .resident): ring.residency.updatePersistent(removing: state.allocationRefs.values.lazy.map(\.allocation), owner: ObjectIdentifier(self))
+            default: ()
+            }
+            state.ring = nil
+        }
+
+        func applyResidencyDiff(in state: inout StorageState, adding added: [any MTLAllocation] = [], removing removed: [any MTLAllocation] = []) {
+            residencySet.map { ResidencyLedger.applyChanges(to: $0, adding: added, removing: removed) }
+            switch (state.ring, state.policy) {
+            case (let ring?, .resident): ring.residency.updatePersistent(adding: added, removing: removed, owner: ObjectIdentifier(self))
+            default: ()
             }
             syncPhase(in: &state)
         }
 
         func syncPhase(in state: inout StorageState) {
-            let wantsExplicit: ResidencyPhase = state.policy == .resident && !state.allocationRefs.isEmpty ? .active : .inactive
-            switch (residencySet, state.phase, wantsExplicit) {
-            case (let set?, .inactive, .active):
+            let desired = state.policy == .resident && !state.allocationRefs.isEmpty
+            switch (residencySet, state.requested, desired) {
+            case (let set?, false, true):
                 set.requestResidency()
-                state.phase = .active
-            case (let set?, .active, .inactive):
+                state.requested = true
+            case (let set?, true, false):
                 set.endResidency()
-                state.phase = .inactive
-            case (nil, _, _), (_, .active, .active), (_, .inactive, .inactive): ()
+                state.requested = false
+            default: ()
             }
         }
     }
@@ -292,12 +260,11 @@ public final class ComputeEffectSession: Sendable {
             let limit = device.recommendedMaxWorkingSetSize
             let ratio = limit > 0 ? Double(allocated) / Double(limit) : 0
             let resolvedState: ResidencyState =
-                switch (storage.residencySet, state.policy, state.phase) {
-                case (nil, _, _): .fallback
-                case (.some, .resident, .active): .resident
-                case (.some, .resident, .inactive): state.allocationRefs.isEmpty ? .dormant : .resident
-                case (.some, .onDemand, _): .onDemand
-                case (.some, .dormant, _): .dormant
+                switch (storage.residencySet, state.policy) {
+                case (nil, _): .fallback
+                case (.some, .resident): state.requested ? .resident : .dormant
+                case (.some, .onDemand): .onDemand
+                case (.some, .dormant): .dormant
                 }
             return ResidencySnapshot(
                 state: resolvedState, policy: state.policy, trackedAllocationCount: state.allocationRefs.count, residentAllocationCount: storage.residencySet?.allocationCount ?? 0,
@@ -309,10 +276,9 @@ public final class ComputeEffectSession: Sendable {
         storage.held.withLock { state in
             let previous = state.policy
             state.policy = policy
-            let all = state.allocationRefs.values.map(\.allocation)
-            switch (state.ring, previous, policy) {
-            case (let ring?, .onDemand, .resident), (let ring?, .dormant, .resident): ring.residency.registerPersistent(all)
-            case (let ring?, .resident, .onDemand), (let ring?, .resident, .dormant): ring.residency.removePersistent(all)
+            switch (state.ring, previous == .resident, policy == .resident) {
+            case (let ring?, false, true): ring.residency.updatePersistent(adding: state.allocationRefs.values.lazy.map(\.allocation), owner: ObjectIdentifier(storage))
+            case (let ring?, true, false): ring.residency.updatePersistent(removing: state.allocationRefs.values.lazy.map(\.allocation), owner: ObjectIdentifier(storage))
             default: ()
             }
             storage.syncPhase(in: &state)
@@ -334,20 +300,14 @@ public final class ComputeEffectSession: Sendable {
                 state.ring = ring
                 state.queue = ring.commandQueue
                 switch state.policy {
-                case .resident: ring.residency.registerPersistent(state.allocationRefs.values.map(\.allocation))
+                case .resident: ring.residency.updatePersistent(adding: state.allocationRefs.values.lazy.map(\.allocation), owner: ObjectIdentifier(storage))
                 case .onDemand, .dormant: ()
                 }
             }
         }
     }
 
-    public func detachFromRing() {
-        storage.held.withLock { state in
-            let allocations = state.allocationRefs.values.map(\.allocation)
-            state.ring?.residency.removePersistent(allocations)
-            state.ring = nil
-        }
-    }
+    public func detachFromRing() { storage.held.withLock { storage.detach(in: &$0) } }
 
     public func track(_ allocations: some Sequence<any MTLAllocation>) throws(RenderingError) {
         let roots = try Self.residentRoots(of: allocations, device: device)
@@ -359,7 +319,7 @@ public final class ComputeEffectSession: Sendable {
     }
 
     public func untrack(_ allocations: some Sequence<any MTLAllocation>) {
-        let roots = Self.residentRootsUnchecked(of: allocations)
+        let roots = ResidencyLedger.roots(of: allocations)
         storage.held.withLock { state in
             let releasedIDs: [ObjectIdentifier] = roots.compactMap { root in
                 let id = ObjectIdentifier(root)
@@ -369,7 +329,7 @@ public final class ComputeEffectSession: Sendable {
                     return id
                 case .some:
                     state.manualRefs[id]? -= 1
-                    return nil
+                    return id
                 case nil: return nil
                 }
             }
@@ -380,42 +340,18 @@ public final class ComputeEffectSession: Sendable {
 
     public func useResidency(in graph: borrowing PassGraph) throws(RenderingError) {
         let queue = graph.commandQueue
-        let commandBuffer = graph.commandBuffer
-        let setToAttach: (any MTLResidencySet)? = try storage.held.withLock { state throws(RenderingError) in
-            switch state.queue ?? queue {
-            case let bound where bound === queue && queue.device === device: ()
-            default: throw .init(.unmet(.sameRing))
-            }
-            storage.syncPhase(in: &state)
-            let coveredByRing = state.ring != nil && state.policy == .resident
-            return switch (storage.residencySet, state.allocationRefs.first) {
-            case (let set?, .some) where !coveredByRing: set
-            default: nil
-            }
+        let retentions = try storage.held.withLock { state throws(RenderingError) in
+            try state.checkQueue(queue, device: device)
+            return SubmissionRetentions(allocations: state.resources.values.flatMap(\.retentions.allocations) + state.manualRefs.keys.compactMap { state.allocationRefs[$0]?.allocation })
         }
-        switch setToAttach {
-        case let set?: commandBuffer.useResidencySet(set)
-        case nil: ()
-        }
+        graph.retainAllocations(retentions)
     }
 
     public func reset() {
         storage.held.withLock { state in
-            switch scope.first {
-            case nil:
-                let released = state.resources.values.flatMap(\.rootIDs)
-                state.resources.removeAll(keepingCapacity: true)
-                state.queue = state.ring?.commandQueue
-                state.revision = 0
-                let removed = state.releaseRootIDs(released)
-                storage.applyResidencyDiff(in: &state, removing: removed)
-            case .some:
-                let evicted = state.resources.filter { entry in entry.key.scope.starts(with: scope) }
-                let released = evicted.values.flatMap(\.rootIDs)
-                evicted.keys.forEach { slot in state.resources.removeValue(forKey: slot) }
-                let removed = state.releaseRootIDs(released)
-                storage.applyResidencyDiff(in: &state, removing: removed)
-            }
+            (state.queue, state.revision) = scope.isEmpty ? (state.ring?.commandQueue, 0) : (state.queue, state.revision)
+            let removed = state.evict(scope: scope)
+            storage.applyResidencyDiff(in: &state, removing: removed)
         }
     }
 
@@ -438,7 +374,7 @@ public final class ComputeEffectSession: Sendable {
         let signature = Self.signature(of: repeat each key)
         return try cached(of: effect, signature: signature, in: graph) { () throws(RenderingError) in
             let value = try make()
-            return (value, allocations(value))
+            return (value, SubmissionRetentions(allocations: allocations(value)))
         }
     }
 
@@ -470,65 +406,54 @@ public final class ComputeEffectSession: Sendable {
     // --- [INTERNALS]
 
     private func cached<Value: Sendable>(
-        of effect: Any.Type, signature: [ConcurrencyExtras.AnyHashableSendable], in graph: borrowing PassGraph, build: () throws(RenderingError) -> (value: Value, allocations: [any MTLAllocation])
+        of effect: Any.Type, signature: [ConcurrencyExtras.AnyHashableSendable], in graph: borrowing PassGraph, build: () throws(RenderingError) -> (value: Value, retentions: SubmissionRetentions)
     ) throws(RenderingError) -> Value {
         let queue = graph.commandQueue
         let revision = graph.historyRevision
         let slot = ResourceSlot(scope: scope, effect: ObjectIdentifier(effect))
-        let existing: Value? = try storage.held.withLock { state throws(RenderingError) in
-            switch state.queue ?? queue {
-            case let bound where bound === queue && queue.device === device: ()
-            default: throw .init(.unmet(.sameRing))
-            }
+        let reservation = try storage.held.withLock { state throws(RenderingError) in
+            try state.checkQueue(queue, device: device)
             switch state.revision {
+            case let previous where previous > revision: throw .init(.cancelled)
             case revision: ()
             default:
-                let released = state.resources.values.flatMap(\.rootIDs)
-                state.resources.removeAll(keepingCapacity: true)
+                let removed = state.evict(scope: [])
                 state.revision = revision
-                let removed = state.releaseRootIDs(released)
                 storage.applyResidencyDiff(in: &state, removing: removed)
             }
-            return state.resources[slot].flatMap { entry in entry.key == signature ? entry.value as? Value : nil }
+            state.queue = queue
+            let entry = state.resources[slot]
+            return (epoch: state.cacheEpoch, prior: entry?.key, hit: entry?.resolve(key: signature, as: Value.self))
         }
-        let resolved: Value =
-            switch existing {
-            case let hit?: hit
-            case nil:
-                try { () throws(RenderingError) in
-                    let built = try build()
-                    let roots = try Self.residentRoots(of: built.allocations, device: device)
-                    let rootIDs = roots.map(ObjectIdentifier.init)
-                    return try storage.held.withLock { state throws(RenderingError) in
-                        switch state.queue ?? queue {
-                        case let bound where bound === queue && queue.device === device: ()
-                        default: throw .init(.unmet(.sameRing))
-                        }
-                        switch state.revision {
-                        case revision: ()
-                        default:
-                            let released = state.resources.values.flatMap(\.rootIDs)
-                            state.resources.removeAll(keepingCapacity: true)
-                            state.revision = revision
-                            let removed = state.releaseRootIDs(released)
-                            storage.applyResidencyDiff(in: &state, removing: removed)
-                        }
-                        switch state.resources[slot].flatMap({ entry in entry.key == signature ? entry.value as? Value : nil }) {
-                        case let winner?: return winner
-                        case nil:
-                            let replaced = state.resources[slot]?.rootIDs ?? []
-                            let added = state.retainRoots(roots)
-                            let removed = state.releaseRootIDs(replaced)
-                            state.queue = queue
-                            state.resources[slot] = CachedEntry(key: signature, value: built.value, rootIDs: rootIDs)
-                            storage.applyResidencyDiff(in: &state, adding: added, removing: removed)
-                            return built.value
-                        }
-                    }
-                }()
+        switch reservation.hit {
+        case let hit?:
+            graph.retainAllocations(hit.retentions)
+            return hit.value
+        case nil:
+            let built = try build()
+            let roots = try Self.residentRoots(of: built.retentions.allocations, device: device)
+            let currentRevision = graph.historyRevision
+            let retained = try storage.held.withLock { state throws(RenderingError) -> (value: Value, retentions: SubmissionRetentions) in
+                switch (state.cacheEpoch, currentRevision) {
+                case (reservation.epoch, revision): ()
+                default: throw .init(.cancelled)
+                }
+                try state.checkQueue(queue, device: device)
+                let entry = state.resources[slot]
+                switch entry?.resolve(key: signature, as: Value.self) {
+                case let winner?: return winner
+                case nil where entry?.key != reservation.prior: return built
+                case nil:
+                    let added = state.retainRoots(roots)
+                    let removed = state.releaseRootIDs(entry?.roots.map(ObjectIdentifier.init) ?? [])
+                    state.resources[slot] = CachedEntry(key: signature, value: built.value, roots: roots, retentions: built.retentions)
+                    storage.applyResidencyDiff(in: &state, adding: added, removing: removed)
+                    return built
+                }
             }
-        try useResidency(in: graph)
-        return resolved
+            graph.retainAllocations(retained.retentions)
+            return retained.value
+        }
     }
 
     private static func signature<each Key: Hashable & Sendable>(of key: repeat each Key) -> [ConcurrencyExtras.AnyHashableSendable] {
@@ -537,53 +462,10 @@ public final class ComputeEffectSession: Sendable {
         return values
     }
 
-    private static func owningDevice(of allocation: any MTLAllocation) -> (any MTLDevice)? {
-        switch allocation {
-        case let resource as any MTLResource: resource.device
-        case let heap as any MTLHeap: heap.device
-        case let pipeline as any MTLComputePipelineState: pipeline.device
-        case let pipeline as any MTLRenderPipelineState: pipeline.device
-        case let pipeline as any MTL4MachineLearningPipelineState: pipeline.device
-        default: nil
-        }
-    }
-
-    private static func rootAllocations(of allocation: any MTLAllocation) -> [any MTLAllocation] {
-        switch allocation {
-        case let texture as any MTLTexture where texture.storageMode == .memoryless: []
-        case let texture as any MTLTexture:
-            switch texture.parent {
-            case let parent?: rootAllocations(of: parent)
-            case nil:
-                {
-                    let backing: any MTLAllocation = texture.buffer ?? texture
-                    return [(backing as? any MTLResource)?.heap ?? backing]
-                }()
-            }
-        case let tensor as any MTLTensor:
-            {
-                let primary: any MTLAllocation = tensor.buffer ?? tensor
-                let primaryRoot: any MTLAllocation = (primary as? any MTLResource)?.heap ?? primary
-                return [primaryRoot] + tensor.auxiliaryPlanes.compactMap(\.buffer).flatMap(rootAllocations(of:))
-            }()
-        case let resource as any MTLResource: [resource.heap ?? resource]
-        default: [allocation]
-        }
-    }
-
     private static func residentRoots(of allocations: some Sequence<any MTLAllocation>, device: any MTLDevice) throws(RenderingError) -> [any MTLAllocation] {
-        let flattened = allocations.flatMap(rootAllocations(of:))
-        switch flattened.first(where: { root in owningDevice(of: root).map { owner in owner !== device } ?? false }) {
-        case .some: throw .init(.unmet(.sameDevice))
-        case nil:
-            var seen: Set<ObjectIdentifier> = []
-            return flattened.filter { root in seen.insert(ObjectIdentifier(root)).inserted }
-        }
-    }
-
-    private static func residentRootsUnchecked(of allocations: some Sequence<any MTLAllocation>) -> [any MTLAllocation] {
-        var seen: Set<ObjectIdentifier> = []
-        return allocations.flatMap(rootAllocations(of:)).filter { root in seen.insert(ObjectIdentifier(root)).inserted }
+        let roots = ResidencyLedger.roots(of: allocations)
+        try RenderingError.require(!roots.contains(where: { $0.owningDevice.map { $0 !== device } ?? false }), .sameDevice)
+        return roots
     }
 
     private static func allocatePyramid(
@@ -664,6 +546,9 @@ extension MTLTexture {
     internal func validateWrite(inputs: [any MTLTexture] = [], device: (any MTLDevice)? = nil, matchingSize: Bool = true, usage required: MTLTextureUsage = .shaderWrite) throws(RenderingError) {
         try validateField(inputs: inputs, device: device ?? self.device, matchingSize: matchingSize)
         try RenderingError.require(usage.contains(required), .textureUsage(usage))
+        let sampled = required.contains(.shaderWrite) ? [self] + inputs : inputs
+        try RenderingError.require(sampled.allSatisfy { !$0.isFramebufferOnly }, .framebufferAccess)
+        try RenderingError.require(sampled.allSatisfy { $0.storageMode != .memoryless }, .storageMode(.memoryless))
         switch inputs.first(where: { image in image.usage != .unknown && !image.usage.contains(.shaderRead) }) {
         case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
         case nil: ()

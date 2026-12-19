@@ -36,7 +36,7 @@ static_assert(__builtin_offsetof(metal_brdf_parameters, reserved) == 52U);
 
 namespace shading {
 
-constexpr constant float brdf_film_bandwidths[5] = {0.041F, 0.040F, 0.041F, 0.043F, 0.045F};
+constexpr constant float brdf_film_bandwidths[optical_band_count] = {0.041F, 0.040F, 0.041F, 0.043F, 0.045F};
 
 struct Brdf_lobes {
     metal::float3x3 frame;
@@ -74,7 +74,7 @@ static inline auto thin_film_reflectance(const float angle, const float3 optical
         const float2 power = metal::saturate((sum_squared + product * phase) / (1.0F + product * product + product * phase));
         return optical_cie_d65_weights[band] * (0.5F * (power.x + power.y));
     };
-    return wavelength(0U) + wavelength(1U) + wavelength(2U) + wavelength(3U) + wavelength(4U);
+    return integrate_bands(wavelength, metal::make_integer_sequence<uint, optical_band_count>{});
 }
 
 static inline auto ggx_normal_distribution(const float3 half_vector, const float2 roughness) -> float {
@@ -90,6 +90,7 @@ static inline auto ggx_smith_visibility(const float3 view, const float3 light, c
 }
 
 static inline auto ggx_isotropic_lobe(const float3 normal, const float3 view, const float3 base, const float roughness, const float4 source) -> float3 {
+#pragma METAL fp math_mode(safe)
     const float3 light = safe_normalize(source.xyz);
     const float n_dot_l = metal::dot(normal, light);
     const auto lit = [&]() -> float3 {
@@ -103,14 +104,14 @@ static inline auto ggx_isotropic_lobe(const float3 normal, const float3 view, co
         const float denom = n_dot_h * n_dot_h * (a2 - 1.0F) + 1.0F;
         const float ndf = a2 * M_1_PI_F / metal::max(denom * denom, 1e-5F);
         const float vis = 0.5F / metal::max(n_dot_l * metal::fast::sqrt(n_dot_v * n_dot_v * (1.0F - a2) + a2) + n_dot_v * metal::fast::sqrt(n_dot_l * n_dot_l * (1.0F - a2) + a2), 1e-5F);
-        const float3 fresnel = metal::mix(float3(0.04F), float3(1.0F), fresnel_schlick(v_dot_h, 0.0F));
+        const float3 fresnel = fresnel_schlick(v_dot_h, float3(0.04F));
         const float3 diffuse = base * M_1_PI_F * (1.0F - fresnel);
         return (diffuse + fresnel * (ndf * vis)) * metal::min(n_dot_l, 1.0F);
     };
     return n_dot_l > 0.0F ? lit() : float3(0.0F);
 }
 
-static inline auto make_brdf_lobes(const float3 normal, const float3 tangent, const float3 view, const metal_brdf_parameters material) -> Brdf_lobes {
+static inline auto make_brdf_lobes(const float3 normal, const float3 tangent, const float3 view, const metal_brdf_parameters material, const float dielectric_f0 = 0.04F) -> Brdf_lobes {
     const metal::float3x3 frame = metal::float3x3(tangent, metal::cross(normal, tangent), normal);
     const float alpha = metal::max(0.0025F, material.roughness * material.roughness);
     const float aspect = metal::sqrt(1.0F - 0.9F * metal::abs(material.anisotropy));
@@ -120,7 +121,7 @@ static inline auto make_brdf_lobes(const float3 normal, const float3 tangent, co
     return {
         frame,
         view * frame,
-        metal::mix(float3(0.04F), base, material.metalness),
+        metal::mix(float3(dielectric_f0), base, material.metalness),
         base * ((1.0F - material.metalness) * M_1_PI_F),
         metal::sqrt(metal::max(base, 0.0F)) * (material.sheen * (2.0F + 1.0F / cloth_alpha) * (0.5F * M_1_PI_F)),
         float4(material.film_thickness, material.film_ior, material.substrate_ior, material.film_strength),
@@ -139,7 +140,7 @@ static inline auto evaluate_brdf_lobe(const Brdf_lobes surface, const float4 sou
         const float no_v = metal::saturate(view.z);
         const float vo_h = metal::saturate(metal::dot(view, half_vector));
         const float2 broad = metal::min(metal::sqrt(surface.width_squared + source.w * source.w), 1.0F);
-        const float3 fresnel = metal::mix(surface.f0, 1.0F, fresnel_schlick(vo_h, 0.0F));
+        const float3 fresnel = fresnel_schlick(vo_h, surface.f0);
         const float3 reflected = surface.film.w > 0.0F ? metal::mix(fresnel, thin_film_reflectance(vo_h, surface.film.xyz), surface.film.w) : fresnel;
         const float3 body = surface.diffuse * (1.0F - reflected) + reflected * ggx_normal_distribution(half_vector, broad) * ggx_smith_visibility(view, light, broad);
         const auto draped = [&]() -> float3 {

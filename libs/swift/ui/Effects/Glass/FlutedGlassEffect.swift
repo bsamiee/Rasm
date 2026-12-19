@@ -45,19 +45,25 @@ public struct FlutedGlassEffect: DrawnEffect {
         self.reflectance = reflectance
     }
 
-    public var authoredColors: Set<Color> { Set(lighting.lights.prefix(1).map(\.color)) }
+    public var authoredColors: Set<Color> { Set(lighting.glassLightColors) }
 
     public var degradesOnReduceTransparency: Bool { true }
 
     public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let scale = Float(budget.sampleScale)
-        let reflection = lighting.glassReflection(in: context)
+        let reflection = lighting.glassLighting(in: context)
         let record = FlutedGlassRecord(
-            reflection: reflection.lobe, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound),
+            lighting: reflection.record, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound),
             reflectance: pointwiseMax(reflectance, .zero), profile: profile, pitch: Float(max(pitch, context.pixelLength)), depth: Float(max(depth, 0)) * scale, diffusion: Float(max(blur, 0)) * scale,
             phase: Float(phase.truncatingRemainder(dividingBy: 1)), rim: min(max(highlight, 0), 1), index: max(refractiveIndex, 1), legibility: min(max(preservesText, 0), 1),
             opacity: min(max(strength, 0), 1), cross_blur: max(0, crossBlur), valley: min(max(valleyTransmittance, 0), 1), shoulder: min(max(flatShoulder, 0), 1))
-        let reach = max(Float(context.pixelLength), record.depth + record.diffusion * max(1, record.cross_blur))
-        return EffectDraw(GlassFunction.fluted, record, colors: [reflection.color], reach: GlassEffect.reach(reach))
+        let across = pointwiseMax(record.across, -record.across)
+        let along = SIMD2(across.y, across.x)
+        let inverseIndex = 1 / record.index
+        let bend = record.depth * max(0, 1 - inverseIndex * inverseIndex).squareRoot()
+        let cross = record.diffusion * record.cross_blur
+        let reach = pointwiseMax(across * Float(context.pixelLength), along * record.diffusion + across * bend)
+        let spread = pointwiseMax(reach, across * (bend + cross))
+        return EffectDraw(GlassFunction.fluted, record, payload: reflection.lights, reach: CGSize(width: CGFloat(spread.x), height: CGFloat(spread.y)))
     }
 }

@@ -5,26 +5,26 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <bool TestBounds>
 [[gnu::always_inline]] static inline auto vector_layering(
     const device vector_primitive* const primitives, const device uint32_t* const molecules, const device vector_clip_span* const clip_spans, const device vector_clip* const clips) {
     return [=](const half4 backdrop, const uint index, const uint2 position, const float2 point, const float pixel_width) __attribute__((always_inline)) {
-        const vector_primitive primitive = primitives[index];
+        const device vector_primitive& primitive = primitives[index];
         const float width = metal::max(primitive.stroke_width, 0.0F);
-        const bool has_fill = primitive.fill_color.a > 0.0F;
-        const bool has_stroke = width > 0.0F && primitive.stroke_color.a > 0.0F;
-        const float clip = has_fill || has_stroke ? vector_clip_mask(clip_spans[index], clips, molecules, point, pixel_width) : 0.0F;
+        const bool2 painted = float2(primitive.fill_color.a, primitive.stroke_color.a) > 0.0F && bool2(true, width > 0.0F);
+        const float clip = metal::any(painted) && (!TestBounds || vector_reaches(primitive, point)) ? vector_clip_mask(clip_spans[index], clips, molecules, point, pixel_width) : 0.0F;
         const auto shaded = [&]() __attribute__((always_inline)) {
             const auto mode = static_cast<Blending_mode_code>(primitive.blend_mode);
             const bool dissolve = mode == blending_mode_code_dissolve;
             const float2 draws = dissolve ? unit_draws(pcg(uint3(position, index))).xy : float2(0.0F);
-            const float2 field = vector_field(primitive, molecules, point, (has_stroke ? 0.5F * width : 0.0F) + pixel_width);
+            const float2 field = vector_field(primitive, molecules, point, (painted.y ? 0.5F * width : 0.0F) + pixel_width);
             const auto paint = [&](const half4 under, const float4 ink, const float area, const float draw) __attribute__((always_inline)) {
                 const float opacity = ink.a * area * clip;
                 const float alpha = dissolve ? float(draw < opacity) : opacity;
                 return alpha > 0.0F ? blend_premultiplied(under, half4(premultiply(float4(ink.rgb, alpha))), mode) : under;
             };
-            const half4 filled = has_fill ? paint(backdrop, primitive.fill_color, sdf_aa_fill(vector_signed_distance(field, primitive.fill_rule), pixel_width), draws.x) : backdrop;
-            return has_stroke ? paint(filled, primitive.stroke_color, field_stroke(field.y, width, pixel_width), draws.y) : filled;
+            const half4 filled = painted.x ? paint(backdrop, primitive.fill_color, sdf_aa_fill(vector_signed_distance(field, primitive.fill_rule), pixel_width), draws.x) : backdrop;
+            return painted.y ? paint(filled, primitive.stroke_color, field_stroke(field.y, width, pixel_width), draws.y) : filled;
         };
         return clip > 0.0F ? shaded() : backdrop;
     };
@@ -48,7 +48,7 @@
     const device vector_clip_span* const clip_spans [[buffer(5)]],
     const device vector_clip* const clips [[buffer(6)]]) -> half4 {
     const float pixel_width = metal::max(metal::length(metal::dfdx(in.sample_point)), metal::length(metal::dfdy(in.sample_point)));
-    return vector_layering(primitives, molecules, clip_spans, clips)(backdrop, in.primitive_index, uint2(in.position.xy), in.sample_point, pixel_width);
+    return vector_layering<false>(primitives, molecules, clip_spans, clips)(backdrop, in.primitive_index, uint2(in.position.xy), in.sample_point, pixel_width);
 }
 
 [[kernel]] void vector_resolve_compute(metal::texture2d<half, metal::access::write> output [[texture(0)]],
@@ -63,13 +63,8 @@
     const float2 point = float2(gid) + 0.5F;
     const uint2 tile = gid / uniforms.tile_size;
     const vector_tile_bin bin = bins[tile.y * vector_tile_grid(uniforms).x + tile.x];
-    const auto layered = vector_layering(primitives, molecules, clip_spans, clips);
-    const auto resolve = [&, end = bin.offset + bin.count](const auto& self, const half4 backdrop, const uint slot) __attribute__((always_inline)) -> half4 {
-        const auto next = [&]() __attribute__((always_inline)) {
-            const uint index = indices[slot];
-            return vector_reaches(primitives[index], point) ? layered(backdrop, index, gid, point, 1.0F) : backdrop;
-        };
-        return slot < end ? self(self, next(), slot + 1U) : backdrop;
-    };
+    const auto layered = vector_layering<true>(primitives, molecules, clip_spans, clips);
+    const auto resolve = [&, end = bin.offset + bin.count](const auto& self, const half4 backdrop, const uint slot)
+                             __attribute__((always_inline)) -> half4 { return slot < end ? self(self, layered(backdrop, indices[slot], gid, point, 1.0F), slot + 1U) : backdrop; };
     output.write(resolve(resolve, premultiply(half4(uniforms.background_color)), bin.offset), gid);
 }

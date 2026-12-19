@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 internal import Encoding
 internal import Foundation
@@ -27,44 +28,45 @@ struct MetricKitReports: Service {
     func log(_ reports: some AsyncSequence<MetricReport, Never>) async {
         await reports.forEach { report in
             let results = report.intervalEntries.first.map { _ in report.intervalEntries.fullDayEntry.values } ?? []
-            let empty: (hitch: (seconds: Double, animation: Double, ratio: Double)?, count: Int, names: [String]) = (nil, 0, [])
-            let totals = results.reduce(into: empty) { totals, result in
+            let hitch: HitchTimeMetric? = results.firstNonNil { result in
                 switch result {
-                case .hitchTime(let metric):
-                    let value = (metric.totalHitchTime.converted(to: .seconds).value, metric.totalAnimationTime.converted(to: .seconds).value, metric.ratio.converted(to: .baseUnit()).value)
-                    totals.hitch = totals.hitch.map { prior in (prior.seconds + value.0, prior.animation + value.1, max(prior.ratio, value.2)) } ?? value
-                case .signpostInterval(let metric):
-                    totals.count += metric.totalCount
-                    totals.names.append("\(metric.signpostCategory).\(metric.signpostName)")
-                    let sample: (seconds: Double, animation: Double, ratio: Double)? =
-                        switch (metric.totalHitchTime, metric.totalAnimationTime, metric.hitchTimeRatio) {
-                        case (nil, nil, nil): nil
-                        case (let seconds, let animation, let ratio):
-                            (seconds?.converted(to: .seconds).value ?? 0, animation?.converted(to: .seconds).value ?? 0, ratio?.converted(to: .baseUnit()).value ?? 0)
-                        }
-                    totals.hitch =
-                        sample.map { value in totals.hitch.map { prior in (prior.seconds + value.seconds, prior.animation + value.animation, max(prior.ratio, value.ratio)) } ?? value } ?? totals.hitch
-                default: ()
+                case .hitchTime(let metric): metric
+                default: nil
                 }
             }
-            let hitchMetadata: Logging.Logger.Metadata =
-                totals.hitch.map { hitch in
-                    [
-                        "hitch.total_ms": .stringConvertible(hitch.seconds * 1000), "hitch.animation_ms": .stringConvertible(hitch.animation * 1000),
-                        "hitch.max_ratio_ms_per_s": .stringConvertible(hitch.ratio)
-                    ]
-                } ?? [:]
-            let signpostMetadata: Logging.Logger.Metadata =
-                totals.names.isEmpty
+            let signposts: [SignpostIntervalMetric] = results.compactMap { result in
+                switch result {
+                case .signpostInterval(let metric): metric
+                default: nil
+                }
+            }
+            let intervals: [Logging.Logger.MetadataValue] = signposts.map { metric in
+                .dictionary(
+                    ["category": "\(metric.signpostCategory, privacy: .public)", "name": "\(metric.signpostName, privacy: .public)", "count": .stringConvertible(metric.totalCount)].merging(
+                        hitchFields(metric.totalHitchTime, metric.totalAnimationTime, metric.hitchTimeRatio)
+                    ) { primary, _ in primary })
+            }
+            let scope = signposts.map { metric in "\(metric.signpostCategory).\(metric.signpostName)" }.joined(separator: ", ")
+            let signpostFields: Logging.Logger.Metadata =
+                signposts.isEmpty
                 ? [:]
                 : [
-                    "signpost.interval_count": .stringConvertible(totals.names.count), "signpost.total_count": .stringConvertible(totals.count),
-                    "signpost.names": "\(totals.names.joined(separator: ", "), privacy: .public)"
+                    "signpost.interval_count": .stringConvertible(signposts.count),
+                    "signpost.total_count": .stringConvertible(signposts.reduce(Int128.zero) { total, metric in total + Int128(metric.totalCount) }), "signpost.names": "\(scope, privacy: .public)",
+                    "signpost.intervals": .array(intervals)
                 ]
-            let extra = hitchMetadata.merging(signpostMetadata) { _, added in added }
-            let level: Logging.Logger.Level = (totals.hitch?.seconds ?? 0) > 0 ? .warning : .notice
+            let extra = hitchFields(hitch?.totalHitchTime, hitch?.totalAnimationTime, hitch?.ratio).merging(signpostFields) { primary, _ in primary }
+            let hitching = (hitch?.totalHitchTime.value ?? 0) > 0 || signposts.contains { metric in (metric.totalHitchTime?.value ?? 0) > 0 }
+            let level: Logging.Logger.Level = hitching ? .warning : .notice
             log(report, as: (level, "Metrics reported by MetricKit", report.environment?.latestApplicationVersion, nil, extra))
         }
+    }
+
+    private func hitchFields(_ time: Measurement<UnitDuration>?, _ animation: Measurement<UnitDuration>?, _ ratio: Measurement<HitchTimeRatio>?) -> Logging.Logger.Metadata {
+        [
+            "hitch.total_ms": time.map { .stringConvertible($0.converted(to: .milliseconds).value) }, "hitch.animation_ms": animation.map { .stringConvertible($0.converted(to: .milliseconds).value) },
+            "hitch.max_ratio_ms_per_s": ratio.map { .stringConvertible($0.converted(to: .baseUnit()).value) }
+        ].compactMapValues(\.self)
     }
 
     func log(_ reports: some AsyncSequence<DiagnosticReport, Never>) async {
@@ -74,38 +76,32 @@ struct MetricKitReports: Service {
                 OTelAttribute.service.version: "\(report.environment.applicationVersion, privacy: .public)",
                 OTelAttribute.process.pid: report.environment.pid.map(Logging.Logger.MetadataValue.stringConvertible)
             ]
-            let emit: (() -> Void)? =
+            let diagnostic: (level: Logging.Logger.Level, message: Logging.Logger.Message, tree: CallStackTree?)? =
                 switch report.result {
                 case .crash: nil
-                case .hang(let hang): { logDiagnostic(level: .error, message: "Hang of \(hang.hangDuration.formatted()) reported by MetricKit", tree: hang.callStackTree, base: base) }
+                case .hang(let hang): (.error, "Hang of \(hang.hangDuration.formatted()) reported by MetricKit", hang.callStackTree)
                 case .cpuException(let exception):
-                    {
-                        let (cpu, sampled): (String, String) = (exception.totalCPUTime.formatted(), exception.totalSampledTime.formatted())
-                        logDiagnostic(level: .error, message: "CPU exception reported by MetricKit: \(cpu) of CPU time over \(sampled) sampled", tree: exception.callStackTree, base: base)
-                    }
+                    (.error, "CPU exception reported by MetricKit: \(exception.totalCPUTime.formatted()) of CPU time over \(exception.totalSampledTime.formatted()) sampled", exception.callStackTree)
                 case .diskWriteException(let exception):
-                    {
-                        logDiagnostic(
-                            level: .error, message: "Disk write exception reported by MetricKit: \(exception.totalBytesWritten.formatted(.byteCount(style: .file))) written",
-                            tree: exception.callStackTree, base: base)
-                    }
-                case .appLaunch(let launch): { logDiagnostic(level: .notice, message: "Launch of \(launch.launchDuration.formatted()) reported by MetricKit", tree: launch.callStackTree, base: base) }
-                @unknown default: { logger.notice("Diagnostic of an unknown kind reported by MetricKit", metadata: base.compactMapValues(\.self)) }
+                    (.error, "Disk write exception reported by MetricKit: \(exception.totalBytesWritten.formatted(.byteCount(style: .file))) written", exception.callStackTree)
+                case .appLaunch(let launch): (.notice, "Launch of \(launch.launchDuration.formatted()) reported by MetricKit", launch.callStackTree)
+                @unknown default: (.notice, "Diagnostic of an unknown kind reported by MetricKit", nil)
                 }
-            emit?()
+            diagnostic.map { entry in
+                let stack: Logging.Logger.MetadataValue? = entry.tree.flatMap { tree in
+                    let heavier: (CallStackFrame, CallStackFrame) -> Bool = { first, second in (first.sampleCount ?? 0) < (second.sampleCount ?? 0) }
+                    let thread = tree.callStackThreads.first { $0.threadAttributed == true } ?? tree.callStackThreads.first
+                    return thread?.rootFrames.max(by: heavier).map { root in
+                        let lines = sequence(first: root) { $0.subFrames.max(by: heavier) }.map { frame in
+                            let binary = frame.binaryName(from: tree) ?? frame.binaryUUID?.uuidString ?? "unnamed binary"
+                            return frame.offsetIntoBinaryTextSegment.map { offset in "\(binary) + 0x\(String(offset, radix: 16))" } ?? binary
+                        }
+                        return "\(lines.joined(separator: "\n"), privacy: .public)"
+                    }
+                }
+                logger.log(level: entry.level, entry.message, metadata: base.merging([OTelAttribute.code.stacktrace: stack]) { _, value in value }.compactMapValues(\.self))
+            }
         }
-    }
-
-    private func logDiagnostic(level: Logging.Logger.Level, message: Logging.Logger.Message, tree: CallStackTree, base: [String: Logging.Logger.MetadataValue?]) {
-        let heavier: (CallStackFrame, CallStackFrame) -> Bool = { first, second in (first.sampleCount ?? 0) < (second.sampleCount ?? 0) }
-        let thread = tree.callStackThreads.first { thread in thread.threadAttributed == true } ?? tree.callStackThreads.first
-        let frames = thread?.rootFrames.max(by: heavier).map { root in sequence(first: root) { frame in frame.subFrames.max(by: heavier) } }
-        let stack = frames?.map { frame in
-            let binary = frame.binaryName(from: tree) ?? frame.binaryUUID?.uuidString ?? "unnamed binary"
-            return frame.offsetIntoBinaryTextSegment.map { offset in "\(binary) + 0x\(String(offset, radix: 16))" } ?? binary
-        }
-        let fields = base.merging([OTelAttribute.code.stacktrace: stack.map { lines in "\(lines.joined(separator: "\n"), privacy: .public)" }]) { _, value in value }
-        logger.log(level: level, message, metadata: fields.compactMapValues(\.self))
     }
 
     func log<Report: Encodable>(_ report: Report, as entry: (level: Logging.Logger.Level, message: Logging.Logger.Message, version: String?, pid: pid_t?, extra: Logging.Logger.Metadata)) {
@@ -114,9 +110,7 @@ struct MetricKitReports: Service {
         ].compactMapValues(\.self)
         let fields = base.merging(entry.extra) { _, added in added }
         switch Result(catching: { try encoder.encode(report) }) {
-        case .success(let body):
-            let rendered = String(validating: body, as: UTF8.self).map { text in ["report": Logging.Logger.MetadataValue.string(text)] } ?? [:]
-            logger.log(level: entry.level, entry.message, metadata: fields.merging(rendered) { _, body in body })
+        case .success(let body): logger.log(level: entry.level, entry.message, metadata: fields.merging(["report": .string(String(decoding: body, as: UTF8.self))]) { _, body in body })
         case .failure(let error): logger.log(level: entry.level, entry.message, error: error, metadata: fields)
         }
     }

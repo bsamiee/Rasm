@@ -1,3 +1,4 @@
+internal import HashTreeCollections
 internal import OrderedCollections
 internal import SwiftUI
 
@@ -27,7 +28,6 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
     // --- [STORAGE]
 
     let rows: OrderedDictionary<Item.ID, Row>
-    let ids: Set<Item.ID>
     private let siblings: [Item.ID?: OrderedSet<Item.ID>]
     let isUnique: Bool
 
@@ -50,7 +50,6 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
         }
         rows = entries.rows
         isUnique = entries.isUnique
-        ids = Set(rows.keys)
         siblings = Dictionary(grouping: rows.values, by: \.parent).mapValues { branch in OrderedSet(branch.map(\.id)) }
     }
 
@@ -67,14 +66,7 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
         }
     }
 
-    func includingAncestors(of matches: Set<Item.ID>) -> Set<Item.ID> {
-        rows.values.reversed().reduce(into: matches) { included, row in
-            switch (included.contains(row.id), row.parent) {
-            case (true, let parent?): _ = included.insert(parent)
-            default: break
-            }
-        }
-    }
+    func includingAncestors(of matches: Set<Item.ID>) -> Set<Item.ID> { Set(matches.reduce(TreeSet(matches)) { included, id in included.union(ancestors(of: id).prefix { !included.contains($0) }) }) }
 
     func visible(expanded: Set<Item.ID>, including included: Set<Item.ID>? = nil) -> [Row] {
         let isIncluded: (Item.ID) -> Bool = { included?.contains($0) ?? true }
@@ -118,19 +110,19 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
         let parent = destination.collectionID
         let destinationExists = parent.map { rows[$0]?.isBranch == true && !selected.contains($0) && !ancestors(of: $0).contains(where: selected.contains) } ?? true
         let siblings = children(of: parent)
-        let anchorExists =
+        let insertion: Int? =
             switch destination.position {
-            case .before(let anchor): siblings.contains(anchor) && !selected.contains(anchor)
-            case .end: true
+            case .before(let anchor) where !selected.contains(anchor): siblings.firstIndex(of: anchor)
+            case .before: nil
+            case .end: siblings.endIndex
             }
-        switch (isUnique && !selected.isEmpty && selected.count == ids.count && selected.isSubset(of: self.ids), destinationExists, anchorExists) {
-        case (true, true, true):
-            let indexed = ids.compactMap { id in (ancestors(of: id).contains(where: selected.contains) ? nil : rows.index(forKey: id)).map { (id: id, index: $0) } }
-            let roots = indexed.sorted { left, right in left.index < right.index }.map(\.id)
+        switch (isUnique && !selected.isEmpty && selected.count == ids.count && selected.allSatisfy({ rows[$0] != nil }), destinationExists, insertion) {
+        case (true, true, let insertion?):
+            let roots = ids.lazy.filter { id in !ancestors(of: id).contains(where: selected.contains) }.compactMap(rows.index(forKey:)).sorted().map { rows.elements[$0].key }
+            let start = insertion - roots.count
+            let unchanged = start >= siblings.startIndex && siblings[start..<insertion].elementsEqual(roots)
             let permitted = roots.allSatisfy { id in rows[id].map { row in allows(row.item, row.parent, parent) } == true }
-            let alreadyInParent = roots.allSatisfy { siblings.contains($0) }
-            let changes = !alreadyInParent || ReorderDifference<Item.ID, Item.ID?>.move(sources: roots, position: destination.position, in: siblings.elements) != nil
-            return permitted && changes ? roots : nil
+            return !unchanged && permitted ? roots : nil
         default: return nil
         }
     }
@@ -139,8 +131,8 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
         let moving = Set(sources)
         let incoming = sources.compactMap { rows[$0]?.item }
         let target = destination.collectionID
-        let affected = Set(sources.flatMap { Array(ancestors(of: $0)) } + (target.map { [$0] + Array(ancestors(of: $0)) } ?? []))
-        let content: (Item.ID?, [Item.ID: Item]) -> [Item] = { parent, edits in
+        let affected = Set(sources.flatMap(ancestors(of:))).union(target.map { [$0] + Array(ancestors(of: $0)) } ?? [])
+        func content(_ parent: Item.ID?, _ edits: TreeDictionary<Item.ID, Item>) -> [Item] {
             let remaining = children(of: parent).filter { !moving.contains($0) }
             let existing = remaining.compactMap { id in edits[id] ?? rows[id]?.item }
             switch (parent == target, destination.position) {
@@ -151,13 +143,13 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
                 return Array(existing[..<split]) + incoming + Array(existing[split...])
             }
         }
-        let edits: [Item.ID: Item] =
+        let edits: TreeDictionary<Item.ID, Item> =
             switch path {
             case let children?:
-                rows.values.reversed().lazy.filter { row in affected.contains(row.id) }.reduce(into: [:]) { edits, row in
+                affected.compactMap { rows[$0] }.sorted { left, right in left.depth > right.depth }.reduce(TreeDictionary<Item.ID, Item>()) { edits, row in
                     var item = row.item
                     item[keyPath: children] = content(row.id, edits)
-                    edits[row.id] = item
+                    return edits.merging(CollectionOfOne((row.id, item))) { _, updated in updated }
                 }
             case nil: [:]
             }

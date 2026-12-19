@@ -39,6 +39,14 @@ typedef struct shader_starfield {
     float density;
     float dust;
     float warm;
+    simd_float2 variation;
+    float jitter;
+    float rotation;
+    float ray_width;
+    float margin;
+    simd_float3 extinction;
+    simd_float2 dust_range;
+    uint32_t palette_count;
 } shader_starfield;
 
 typedef struct shader_noise_field {
@@ -141,7 +149,7 @@ typedef struct shader_alpha_outline {
 } shader_alpha_outline;
 
 static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
-static_assert(sizeof(shader_starfield) == 432U && alignof(shader_starfield) == 16U);
+static_assert(sizeof(shader_starfield) == 480U && alignof(shader_starfield) == 16U);
 static_assert(sizeof(shader_noise_field) == 208U && alignof(shader_noise_field) == 16U);
 static_assert(sizeof(shader_plasma_bands) == 40U && alignof(shader_plasma_bands) == 8U);
 static_assert(sizeof(shader_plasma_field) == 32U && alignof(shader_plasma_field) == 16U);

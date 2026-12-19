@@ -218,24 +218,38 @@ struct Halftone_screen {
     }
 };
 
+struct Mosaic_cell {
+    float2 center;
+    float2 pitch;
+    float2 local;
+
+    auto sample(const Layer_site at, const float2 offset) const -> float4 { return at.site.linear(at.clamped(center + offset * pitch)); }
+
+    auto mean(const Layer_site at) const -> float4 {
+        const auto corner = [&](const float2 sign) { return sample(at, sign * 0.25F); };
+        return 0.25F * (corner(float2(-1.0F)) + corner(float2(1.0F)) + corner(float2(-1.0F, 1.0F)) + corner(float2(1.0F, -1.0F)));
+    }
+};
+
+static inline auto mosaic_cell(const Site at, const float spacing) -> Mosaic_cell {
+    const float2 cells = metal::max(metal::rint(at.extent() / spacing), 1.0F);
+    const float2 pitch = at.extent() / cells;
+    const float2 cell = at.uv() * cells;
+    const float2 base = metal::floor(cell);
+    return {at.bounds.xy + (base + 0.5F) * pitch, pitch, cell - base - 0.5F};
+}
+
 struct Mosaic {
     shader_mosaic record;
 
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
-        const float2 cells = metal::max(metal::rint(site.extent() / record.block), 1.0F);
-        const float2 pitch = site.extent() / cells;
-        const float2 cell = site.uv() * cells;
-        const float2 base = metal::floor(cell);
-        const float2 center = site.bounds.xy + (base + 0.5F) * pitch;
-        const auto tap = [&](const float2 direction) { return site.linear(at.clamped(center + 0.25F * direction * pitch)); };
-        const float4 mean = (tap(float2(-1.0F)) + tap(float2(1.0F, -1.0F)) + tap(float2(-1.0F, 1.0F)) + tap(float2(1.0F))) * 0.25F;
-        const float2 local = cell - base - 0.5F;
-        const float2 edge = (0.5F - metal::abs(local)) * pitch;
-        const float2 normal = edge.x < edge.y ? float2(metal::sign(local.x), 0.0F) : float2(0.0F, metal::sign(local.y));
+        const Mosaic_cell cell = mosaic_cell(site, record.block);
+        const float2 edge = (0.5F - metal::abs(cell.local)) * cell.pitch;
+        const float2 normal = edge.x < edge.y ? float2(metal::sign(cell.local.x), 0.0F) : float2(0.0F, metal::sign(cell.local.y));
         const Mosaic_finish finish{record.grout / site.pixel, record.bevel / site.pixel, record.light};
         const float4 grout = unpremultiply(site.linear(site.colors[0]));
-        return site.shown(tiled_color(site.linear(at.center()), mean, grout, metal::min(edge.x, edge.y) / site.pixel, normal, finish));
+        return site.shown(tiled_color(site.linear(at.center()), cell.mean(at), grout, metal::min(edge.x, edge.y) / site.pixel, normal, finish));
     }
 };
 
@@ -247,22 +261,17 @@ struct Glyph_mosaic {
         const auto printed = [&] {
             constexpr metal::sampler glyphs(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
             const float count = float(site.image.get_width() / site.image.get_height());
-            const float2 cells = metal::max(metal::rint(site.extent() / record.pitch), 1.0F);
-            const float2 pitch = site.extent() / cells;
-            const float2 cell = site.uv() * cells;
-            const float2 base = metal::floor(cell);
-            const float2 center = site.bounds.xy + (base + 0.5F) * pitch;
-            const auto sample = [&](const float2 delta) { return site.linear(at.clamped(center + delta * pitch)); };
-            const float4 mean = 0.25F * (sample(float2(-0.25F)) + sample(float2(0.25F)) + sample(float2(-0.25F, 0.25F)) + sample(float2(0.25F, -0.25F)));
+            const Mosaic_cell cell = mosaic_cell(site, record.pitch);
+            const auto luma = [&](const float2 delta) { return straight_luma(cell.sample(at, delta)); };
+            const float4 mean = cell.mean(at);
             const float rank = metal::min(metal::floor(count * metal::saturate(straight_luma(mean))), count - 1.0F);
             const auto alignment = [&] {
-                const float2 gradient(
-                    straight_luma(sample(float2(1.0F, 0.0F))) - straight_luma(sample(float2(-1.0F, 0.0F))), straight_luma(sample(float2(0.0F, 1.0F))) - straight_luma(sample(float2(0.0F, -1.0F))));
+                const float2 gradient(luma(float2(1.0F, 0.0F)) - luma(float2(-1.0F, 0.0F)), luma(float2(0.0F, 1.0F)) - luma(float2(0.0F, -1.0F)));
                 const float2 tangent = float2(gradient.y, -gradient.x) * metal::select(-1.0F, 1.0F, gradient.y >= 0.0F);
                 return metal::length_squared(tangent) > 0.0F ? record.follow * metal::precise::atan2(tangent.y, tangent.x) : 0.0F;
             };
             const float turn = record.follow > 0.0F ? alignment() : 0.0F;
-            const float2 uv = rotation(turn) * (cell - base - 0.5F) + 0.5F;
+            const float2 uv = rotation(turn) * cell.local + 0.5F;
             const float inset = 0.5F / float(site.image.get_height());
             const float2 tile = metal::clamp(uv, inset, 1.0F - inset);
             const float mark = metal::all(uv == metal::saturate(uv)) ? float(site.image.sample(glyphs, float2((rank + tile.x) / count, tile.y)).a) : 0.0F;
@@ -273,7 +282,7 @@ struct Glyph_mosaic {
             const float3 ink = metal::mix(unpremultiply(mean).rgb, tint.rgb, tint.a);
             return site.shown(premultiply(float4(metal::mix(under, ink, mark), original.a)));
         };
-        return site.image.get_height() > 1U ? printed() : at.center();
+        return !metal::is_null_texture(site.image) && site.image.get_height() > 1U && site.image.get_width() >= site.image.get_height() ? printed() : at.center();
     }
 };
 

@@ -1,6 +1,6 @@
 ---
 name: metal
-description: "Use when writing, reviewing, or debugging Metal shaders and host code, including device selection, GPU families, shared layouts, SIMD-group work, GPU synchronization, residency, pipeline compilation, tensors, framework interop, validation, and GPU captures"
+description: "Use when writing, reviewing, profiling, or debugging Metal shaders and host code, including visual effects, sampling, GPU families, shared layouts, dispatch, synchronization, residency, compilation, tensors, and framework interop"
 ---
 
 # [METAL]
@@ -10,6 +10,7 @@ description: "Use when writing, reviewing, or debugging Metal shaders and host c
 - [02]-[PIPELINES](references/pipelines.md): Pipeline states, archives, reflection, and forward progress
 - [03]-[TENSORS](references/tensors.md): Tensor kernels and machine learning passes
 - [04]-[FRAMEWORKS](references/frameworks.md): MPS, MPSGraph, MetalFX, Core Image, and SwiftUI shaders
+- [05]-[APPEARANCE](references/appearance.md): Effect controls, distributions, filter support, lighting, color, and motion
 
 Use `cpp:interoperability` for host language bindings and `cpp:testing` for GPU test oracles.
 
@@ -102,7 +103,9 @@ Metal scalar and vector layouts map to these host types:
 
 Shading code is functional and expression-oriented, with transforms in value-returning functions and entry points performing resource reads, collectives, and writes. Use `[[stitchable]]` for functions that a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`. Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy.
 
-Use generic references for library functions shared across mutable address spaces. Pass constant-buffer records by value to pure functions or use an explicit `constant T&` parameter. Use `const device T&` when a fast rejection test needs only the first few fields of a device record.
+Unqualified pointers and references can address `thread`, `threadgroup`, or `device` storage. Read a uniform record through `constant T&` and pass the values a transform uses. Keep large per-element records behind `const device T&` when a rejection test reads few fields.
+
+Choose the representation by what varies. A slider changes a uniform. Stable element identity selects its random draws. A coverage map changes a field across the image. A function constant can remove a resource binding or specialize a finite algorithm choice. Keep the function constant and its binding layout together when constructing the pipeline.
 
 Protect error-free transformations from reassociation at the start of the function body. TwoSum returns the rounded sum and its rounding error under round-to-nearest arithmetic with no overflow or flushing of subnormals.
 
@@ -140,7 +143,7 @@ Threads of different threadgroups exchange memory through `coherent(device)` and
 - Release and acquire operations fail to compile without `mem_flags`
 - `access::read_write` textures take `image.fence()` between one thread's write and its next read of the same texel
 
-For a small stencil, fold over static tap offsets and let the sampler extend the edge. Dispatch one thread per destination texel across a destination that has the source dimensions and separate storage.
+Metal 4.1 sampler reads limit each offset component to `-8...7`. Add wider displacements to the signed coordinate before calling `read`, as in `image.read(edge, first + int2(tap))`. For a small stencil, fold over static tap offsets and let the sampler extend the edge. Dispatch one thread per destination texel across a destination that has the source dimensions and separate storage.
 
 ```metal
 template <int... Tap>
@@ -180,10 +183,12 @@ Partitions reserve a contiguous range per SIMD-group at each end of the output, 
 }
 ```
 
-- Whole-group collectives run before divergent branches; reductions inside a branch include active lanes alone
+- Whole-group collectives run before divergent branches. A reduction inside a branch includes only active lanes
 - `threads_per_simdgroup` stays full in a partial SIMD-group, where `simd_sum(1U)` counts the threads that run
-- Read `threadExecutionWidth` and `maxTotalThreadsPerThreadgroup` from the compiled pipeline before choosing threadgroup dimensions
-- Use `dispatchThreads:threadsPerThreadgroup:` for exact grids on devices supporting nonuniform groups
+- Preserve a pipeline's nonzero `requiredThreadsPerThreadgroup` in every dimension, including indirect dispatches
+- Size flexible groups from the pipeline's `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup`, and scratch requirements
+- Dispatch independent elements with `dispatchThreads:threadsPerThreadgroup:` where the device supports nonuniform groups
+- Dispatch whole groups for fixed tiles and scans. Give inactive lanes the reduction identity and suppress their output writes
 - Allocate dynamic scratch with `setThreadgroupMemoryLength:atIndex:` in multiples of 16 bytes
 - For cooperative tile loads, stride by the actual `threads_per_threadgroup` at grid edges and keep every thread reaching each `threadgroup_barrier`
 - Lanes waiting on a lock can stall its holder. Prefer separate dispatches with barriers over cross-group spinning
@@ -196,27 +201,29 @@ On GPUs supporting framebuffer fetch, read a render attachment at the current fr
 
 ## [04]-[COMPILATION_AND_ANALYSIS]
 
-Compile and analyze under the same language, target, include, and math flags. Run a separate syntax check because `--analyze` suppresses compiler warnings.
+Build and analyze each source with the same architecture, deployment target, language, include order, definitions, and math flags. Collect compiler warnings during compilation because `--analyze` suppresses them. Invalidate each AIR object from its compiler dependencies and flags, then link the ordered objects.
 
 ```bash
-xcrun -sdk macosx metal --config "$metal_config" -fsyntax-only "$shader"
+xcrun -sdk macosx metal --config "$metal_config" -MMD -MF "$depfile" -gline-tables-only -frecord-sources -c "$shader" -o "$air"
 xcrun -sdk macosx metal --config "$metal_config" --analyze --analyzer-output text "$shader"
-xcrun -sdk macosx metal --config "$metal_config" -gline-tables-only "$shader" -o "$metallib"
+xcrun -sdk macosx metal --config "$metal_config" -frecord-sources "$air" -o "$metallib"
 ```
 
 - Use `<CFGDIR>` in a config path relative to the config file. Compile runtime source offline with options matching its `MTLCompileOptions`
-- Use `static inline` for unexported functions. Inspect AIR with `-S -emit-llvm` for surviving self-calls in runtime folds
+- Record sources when compiling and linking. Use `-frecord-sources=flat` at link time to write a separate `.metallibsym` companion
+- Use `static inline` for unexported functions. Inspect optimized AIR with `-S -emit-llvm` for surviving self-calls in runtime folds
+- For a surviving call, shorten live captures and return a scalar or vector. An aggregate result can require a hidden return pointer
 
 Inspect target GPU code with `metal-tt`. Compare the same specialization and architecture, and measure execution time separately.
 
 ```bash
 jq -n --arg path "$metallib" --arg function "alias:lib#$kernel" \
   '{libraries: {paths: [{label: "lib", path: $path}]}, pipelines: {compute_pipelines: [{compute_function: $function}]}}' > "$kernel.mtlp-json"
-xcrun metal-tt -arch "${ xcrun metal-arch;}" "${kernel}.mtlp-json" -o "${kernel}.gpu"
+xcrun metal-tt -arch "$architecture" "${kernel}.mtlp-json" -o "${kernel}.gpu"
 xcrun metal-objdump -h -s --section=__compute "$kernel.gpu"
 ```
 
-- Inspect the lowered code before moving uniform arithmetic to the host. GPU translation can lift it into a constant program
+- Constant buffer loads at fixed offsets can move to a GPU constant program. Inspect the translation before moving arithmetic to the host
 
 Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these transformations:
 
@@ -228,7 +235,8 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 
 - `-fmetal-math-fp32-functions=precise` (`MTLMathFloatingPointFunctionsPrecise`) selects precise FP32 `metal::` functions independently of math mode
 - `#pragma METAL fp math_mode(<mode>)` changes arithmetic in its scope. Called functions retain their settings
-- No pragma sets FP32 functions (`math_fp32_functions` fails); use `-fmetal-math-fp32-functions`, `MTL_MATH_FP32_FUNCTIONS`, or `fast::`/`precise::`
+- Set FP32 defaults with `MTL_MATH_FP32_FUNCTIONS` in Xcode. Explicit `fast::` and `precise::` calls retain their own precision
+- `-fmetal-rtz-fp-conversion` rounds narrowing floating-point conversions toward zero. Arithmetic keeps its rounding behavior
 - `metal` derives target triple and language revision from `-mmacosx-version-min` or `MACOSX_DEPLOYMENT_TARGET`, so commands pass no `-std=metal*`
 - Use `#pragma METAL fp contract(off)` when separate rounding is required within an expression
 - Choose `metal::fast::` per call when its input domain, special values, and error meet the numerical contract
@@ -256,11 +264,15 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR
 
 - API Validation checks host encoding, including invalid bindings and launch dimensions
 - Shader Validation instruments out-of-bounds accesses and use of nonresident resources
+- With `MTL_SHADER_VALIDATION_DEFAULT_STATE=none`, opt pipelines in through `MTL4PipelineOptions.shaderValidation`
+- `MTL_SHADER_VALIDATION_ENABLE_PIPELINES` selects labels or UIDs. Read `shaderValidation` on the compiled state for the effective setting
 - Line tables map Shader Validation reports to source. Shader Validation zero-fills invalid reads and drops writes by default
 - Ordering errors, partial-group mistakes, and NaN propagation can survive both validation layers
 - `MTL_HUD_ENABLED=1` displays runtime GPU metrics during interactive profiling
 
 ## [07]-[CAPTURES_AND_LOGGING]
+
+Use `metalperftrace collect --last "$window" "$directory"` for recent frame history and `metalperftrace overview --json "$trace"` to locate a slow interval. Metal System Trace shows CPU and GPU waits and overlap. Replay a scoped capture to inspect a dispatch's bindings, resource contents, and shader cost.
 
 Launch with `MTL_CAPTURE_ENABLED=1` for a headless capture. To capture from code, create the device before checking `supportsDestination:`. Start capture with an `MTLCaptureDescriptor` targeting a `.gputrace` URL, submit and wait for the captured work, then call `stopCapture`. To capture an existing process, choose a boundary with `gpucapture boundaries --pid "$pid"`.
 

@@ -1,9 +1,11 @@
+internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,10 +18,17 @@ public struct ShardTransition: Equatable, Sendable {
     public let edge: Color
     public let pieces: Scatter
     public let concentration: Double
+    public let fade: ClosedRange<CGFloat>
+    public let tilt: Float
+    public let rimWidth: CGFloat
+    public let glint: Float
+    public let reveal: CGFloat
+    public let ambient: Float
 
     public init(
         count: Int = 48, impact: UnitPoint = .center, spin: Angle = .degrees(105), gravity: CGFloat = 360, spread: CGFloat = 170, edge: Color = .white.opacity(0.4), seed: UInt32 = 1,
-        density: Varying = 1, evenness: Double = 0.25, concentration: Double = 0.58
+        density: Varying = 1, evenness: Double = 0.25, concentration: Double = 0.58, fade: ClosedRange<CGFloat> = 0.65...1, tilt: Float = 0.7, rimWidth: CGFloat = 1.75, glint: Float = 0.28,
+        reveal: CGFloat = 0.12, ambient: Float = 0.65
     ) {
         self.count = min(max(2, count), 256)
         self.impact = impact
@@ -30,6 +39,12 @@ public struct ShardTransition: Equatable, Sendable {
         let cell = 1 / Double(ceil(sqrt(Double(self.count))))
         self.pieces = Scatter(spacing: cell, size: Varying(cell), density: density, evenness: evenness, seed: seed)
         self.concentration = min(max(0, concentration), 1)
+        self.fade = fade
+        self.tilt = tilt
+        self.rimWidth = rimWidth
+        self.glint = glint
+        self.reveal = reveal
+        self.ambient = ambient
     }
 
     public struct Prepared: Sendable {
@@ -65,9 +80,14 @@ public struct ShardTransition: Equatable, Sendable {
             case nil: ()
             }
             try RenderingError.require(!textures.contains { input in StorageIdentity.overlaps(input, output) }, .disjointStorage)
+            let fadeStart = transitionProgress(settings.fade.lowerBound)
+            let fade = SIMD2(fadeStart, max(fadeStart, transitionProgress(settings.fade.upperBound)))
+            let angle = Float(settings.spin.radians)
             let record = ShardBreak(
-                edge: context.resolveLinearSRGB(settings.edge), extent: SIMD2(Float(output.width), Float(output.height)), spin: Float(settings.spin.radians), gravity: Float(max(0, settings.gravity)),
-                spread: Float(max(0, settings.spread)), frame: frame)
+                edge: context.resolveLinearSRGB(settings.edge), extent: SIMD2(Float(output.width), Float(output.height)), fade: fade, spin: angle.isFinite ? angle : 0,
+                gravity: Self.magnitude(Float(settings.gravity)), spread: Self.magnitude(Float(settings.spread)), tilt: Self.magnitude(settings.tilt),
+                rimWidth: Self.magnitude(Float(settings.rimWidth)), glint: Self.magnitude(settings.glint), reveal: transitionProgress(settings.reveal),
+                ambient: transitionProgress(Double(settings.ambient)), frame: frame)
             let scratch = try graph.scratch.allocate(record)
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.workingFormat, width: output.width, height: output.height, mipmapped: false)
             descriptor.storageMode = .memoryless
@@ -91,20 +111,22 @@ public struct ShardTransition: Equatable, Sendable {
                 case let table?:
                     scope.setRenderPipelineState(pipeline)
                     scope.setArgumentTable(table, atStages: [.vertex, .fragment])
-                    scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: vertexCount + 3)
+                    scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: vertexCount + 3)
                 case nil: ()
                 }
                 scope.setRenderPipelineState(resolvePipeline)
                 scope.setArgumentTable(resolveTable, atStages: .fragment)
-                scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+                scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
             }
         }
+
+        private static func magnitude(_ value: Float) -> Float { value.isFinite ? max(0, value) : 0 }
     }
 
     @concurrent public func prepare(
         in library: PipelineLibrary, pixelFormat: MTLPixelFormat, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)
     ) async throws(RenderingError) -> Prepared {
-        try RenderingError.require(pieces.picture == nil && !pieces.needsLight || image != nil, .requiredInput)
+        try RenderingError.require(pieces.pictures.isEmpty && !pieces.needsLight || image != nil, .requiredInput)
         let points = try library.device.buffer(of: SIMD4<Float>.self, count: count, options: .storageModeShared)
         let encoding = image.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? DisplayEncoding.srgb
         let placement = EffectLibrary.pass(
@@ -140,7 +162,7 @@ public struct ShardTransition: Equatable, Sendable {
             let velocity = SIMD2<Float>(travel / max(0.025, distance) * (0.48 + 0.78 * Double(draws[index].z))) + SIMD2<Float>(0, -0.56)
             let spin = 2 * draws[index].w - 1
             let delay = Float(min(0.55, distance * 0.40 + 0.04 * Double(draws[index].w)))
-            return zip(polygon, polygon.dropFirst() + polygon.prefix(1)).flatMap { opening, edge in
+            return chain(polygon, polygon.prefix(1)).adjacentPairs().flatMap { opening, edge in
                 [site, opening, edge].map { point in
                     TransitionShard(pivot: SIMD2<Float>(site), point: SIMD2<Float>(point), edge: SIMD2<Float>(edge), velocity: velocity, spin: spin, delay: delay, opening: SIMD2<Float>(opening))
                 }
@@ -151,9 +173,10 @@ public struct ShardTransition: Equatable, Sendable {
     private static func clip(_ vertices: [SIMD2<Double>], on site: SIMD2<Double>, awayFrom neighbor: SIMD2<Double>) -> [SIMD2<Double>] {
         let normal = neighbor - site
         let center = (site + neighbor) / 2
-        return zip(vertices, vertices.dropFirst() + vertices.prefix(1)).flatMap { start, end -> [SIMD2<Double>] in
-            let a = (start.x - center.x) * normal.x + (start.y - center.y) * normal.y
-            let b = (end.x - center.x) * normal.x + (end.y - center.y) * normal.y
+        let distances = chain(vertices, vertices.prefix(1)).lazy.map { point in (point, simd_dot(point - center, normal)) }
+        return distances.adjacentPairs().flatMap { first, second -> [SIMD2<Double>] in
+            let (start, a) = first
+            let (end, b) = second
             let crossing = (a <= 0) != (b <= 0) ? start + (end - start) * (a / (a - b)) : nil
             return [crossing, b <= 0 ? end : nil].compactMap(\.self)
         }

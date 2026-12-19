@@ -3,10 +3,6 @@
 #include "graphics/effects/enhancement.h"
 #include "graphics/shading/instantiation.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Box_result : uint { mean, fitted };
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [GUIDED_FILTER]
@@ -28,7 +24,7 @@ enum class Box_result : uint { mean, fitted };
     record.channels == 1U ? strip(0U) : strips(0U, 1U, 2U, 3U);
 }
 
-template <Box_result Result, uint Column>
+template <uint Column, bool Fitted = false>
 [[kernel]] void guided_box(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> input [[texture(1)]],
     constant shader_guided_filter& record [[buffer(0)]],
@@ -40,12 +36,12 @@ template <Box_result Result, uint Column>
     constexpr float2 step(1U - Column, Column);
     const auto tap = [&](const float offset) { return input.sample(enhancement::pixel_sampler, metal::clamp(float2(id) + 0.5F + step * offset, first, last)); };
     const float4 mean = enhancement::box_mean(record.reach, tap);
-    output.write(Result == Box_result::fitted ? enhancement::regression(mean, record.tolerance) : mean, id);
+    output.write(Fitted ? enhancement::regression(mean, record.tolerance) : mean, id);
 }
 
-INSTANTIATE_KERNEL("guided_box_rows", guided_box, Box_result::mean, 0U);
-INSTANTIATE_KERNEL("guided_box_columns", guided_box, Box_result::mean, 1U);
-INSTANTIATE_KERNEL("guided_fit_columns", guided_box, Box_result::fitted, 1U);
+INSTANTIATE_KERNEL("guided_box_rows", guided_box, 0U);
+INSTANTIATE_KERNEL("guided_box_columns", guided_box, 1U);
+INSTANTIATE_KERNEL("guided_fit_columns", guided_box, 1U, true);
 
 [[kernel]] void guided_filter(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> guide [[texture(1)]],

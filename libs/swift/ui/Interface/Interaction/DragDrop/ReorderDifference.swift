@@ -57,8 +57,8 @@ extension ReorderDifference where ItemID: Hashable, CollectionID: Hashable {
         }
     }
 
-    public func apply<C: RangeReplaceableCollection>(to collections: inout OrderedDictionary<CollectionID, C>, targetCollection: CollectionID) where C.Element: Identifiable, C.Element.ID == ItemID {
-        Self.apply(sources: sources, position: destination.position, to: &collections, targetCollection: targetCollection)
+    public func apply<C: RangeReplaceableCollection>(to collections: inout OrderedDictionary<CollectionID, C>) where C.Element: Identifiable, C.Element.ID == ItemID {
+        Self.apply(sources: sources, position: destination.position, to: &collections, targetCollection: destination.collectionID)
     }
 
     private static func insertionIndex(at position: Destination.Position, in ids: OrderedSet<ItemID>) -> Int? {

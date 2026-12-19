@@ -132,6 +132,8 @@ private struct RenderPipelineKey: Hashable {
     let supportIndirectCommandBuffers: Bool
     let colorAttachmentMappingState: MTL4LogicalToPhysicalColorAttachmentMappingState
     let reflectionRawValue: UInt
+
+    var label: String { "\(vertexFunction)+\(fragmentFunction)" }
 }
 
 private struct AttachmentSpecializationKey: Hashable {
@@ -194,7 +196,7 @@ private struct MachineLearningPipelineKey: Hashable {
     let reflectionRawValue: UInt
 }
 
-private struct PipelineCache<Key: Hashable & Sendable, Value: Sendable>: ~Copyable, Sendable {
+struct PipelineCache<Key: Hashable & Sendable, Value: Sendable>: ~Copyable, Sendable {
     private enum Entry: Sendable {
         case compiling(Task<Result<Value, RenderingError>, Never>)
         case ready(Value)
@@ -242,7 +244,8 @@ private struct PipelineCache<Key: Hashable & Sendable, Value: Sendable>: ~Copyab
             return entries.withLock { cache in
                 switch cache[key] {
                 case .ready(let current): return current
-                default:
+                case .compiling: return pipeline
+                case nil:
                     cache[key] = .ready(pipeline)
                     return pipeline
                 }
@@ -264,13 +267,14 @@ public actor PipelineLibrary {
     public nonisolated let library: any MTLLibrary
     private nonisolated let functionNames: Set<String>
     private nonisolated let compiler: any MTL4Compiler
-    private let archivingCompiler: (any MTL4Compiler)?
+    private nonisolated let archivingCompiler: (any MTL4Compiler)?
     private let serializer: (any MTL4PipelineDataSetSerializer)?
-    private var lookupArchives: [any MTL4Archive]
+    private nonisolated let lookupArchives: Mutex<[any MTL4Archive]>
     private nonisolated let computeCache = PipelineCache<ComputePipelineKey, any MTLComputePipelineState>()
     private nonisolated let renderCache = PipelineCache<RenderPipelineKey, any MTLRenderPipelineState>()
     private let specializedRenderCache = PipelineCache<SpecializationKey, (base: any MTLRenderPipelineState, pipeline: any MTLRenderPipelineState)>()
     private let mlCache = PipelineCache<MachineLearningPipelineKey, any MTL4MachineLearningPipelineState>()
+    nonisolated let colorPrograms = PipelineCache<[String], any MTLComputePipelineState>()
 
     public static func loadEffectsLibrary(device: any MTLDevice, bundle: Bundle? = nil) throws(RenderingError) -> any MTLLibrary {
         let resources = bundle ?? .module
@@ -278,7 +282,7 @@ public actor PipelineLibrary {
         return try RenderingError.bridging(as: mapError) { try device.makeDefaultLibrary(bundle: resources) }
     }
 
-    public init(device: any MTLDevice, library: (any MTLLibrary)? = nil, captureBinariesForArchive: Bool = false, lookupArchives: [any MTL4Archive] = []) throws(RenderingError) {
+    public init(device: any MTLDevice, library: (any MTLLibrary)? = nil, capture: MTL4PipelineDataSetSerializerConfiguration = [], lookupArchives: [any MTL4Archive] = []) throws(RenderingError) {
         let resolvedLibrary: any MTLLibrary =
             switch library {
             case _ where !device.supportsFamily(.metal4): throw .init(.metal4Unsupported)
@@ -290,7 +294,7 @@ public actor PipelineLibrary {
         compilerDescriptor.label = "MetalPipeline.Compiler"
         let compilerFailure: (NSError) -> RenderingError.Reason = { error in .creationFailed(.compiler, error) }
         let compiler = try RenderingError.bridging(as: compilerFailure) { try device.makeCompiler(descriptor: compilerDescriptor) }
-        let archiveConfiguration: MTL4PipelineDataSetSerializerConfiguration? = captureBinariesForArchive ? .captureBinaries : nil
+        let archiveConfiguration: MTL4PipelineDataSetSerializerConfiguration? = capture.isEmpty ? nil : capture
         let archiveFailure: (NSError) -> RenderingError.Reason = { error in .creationFailed(.pipelineArchive, error) }
         let archivePair: (compiler: any MTL4Compiler, serializer: any MTL4PipelineDataSetSerializer)? = try archiveConfiguration.map { configuration throws(RenderingError) in
             try RenderingError.bridging(as: archiveFailure) {
@@ -309,7 +313,7 @@ public actor PipelineLibrary {
         self.compiler = compiler
         self.archivingCompiler = archivePair?.compiler
         self.serializer = archivePair?.serializer
-        self.lookupArchives = lookupArchives
+        self.lookupArchives = Mutex(lookupArchives)
     }
 
     // --- [ARCHIVES]
@@ -317,13 +321,21 @@ public actor PipelineLibrary {
     public func loadArchive(at url: URL) throws(RenderingError) {
         let mapError: (NSError) -> RenderingError.Reason = { error in .archiveSerializationFailed(url, error) }
         let archive = try RenderingError.bridging(as: mapError) { try device.makeArchive(url: url) }
-        lookupArchives.append(archive)
+        lookupArchives.withLock { $0.append(archive) }
     }
 
     public func serializeArchive(to url: URL) throws(RenderingError) {
         let mapError: (NSError) -> RenderingError.Reason = { error in .archiveSerializationFailed(url, error) }
         switch serializer {
         case let serializer?: try RenderingError.bridging(as: mapError) { try serializer.serializeAsArchiveAndFlush(url: url) }
+        case nil: throw .init(.unavailable(.pipelineSerializer))
+        }
+    }
+
+    public func serializePipelineScript(to url: URL) throws(RenderingError) {
+        let mapError: (NSError) -> RenderingError.Reason = { .archiveSerializationFailed(url, $0) }
+        switch serializer {
+        case let serializer?: try RenderingError.bridging(as: mapError) { try serializer.serializeAsPipelinesScript().write(to: url, options: .atomic) }
         case nil: throw .init(.unavailable(.pipelineSerializer))
         }
     }
@@ -343,7 +355,7 @@ public actor PipelineLibrary {
             functionName: functionName, linkage: linkage, supportIndirectCommandBuffers: supportIndirectCommandBuffers, reflectionRawValue: reflection.rawValue,
             constants: try Self.validatedConstants(constantValues))
         let activeCompiler = functionName == TimestampPrimer.functionName ? compiler : (archivingCompiler ?? compiler)
-        let archives = lookupArchives
+        let archives = lookupArchives.withLock { $0 }
         return try await computeCache.value(for: key) { [library] in
             Self.launch { () async throws(RenderingError) in try await Self.compileComputePipeline(key, library: library, compiler: activeCompiler, archives: archives) }
         }
@@ -355,22 +367,12 @@ public actor PipelineLibrary {
         colorAttachmentMappingState: MTL4LogicalToPhysicalColorAttachmentMappingState = .identity, reflection: MTL4ShaderReflection = []
     ) async throws(RenderingError) -> any MTLRenderPipelineState {
         try validateFunctionNames([vertexFunction, fragmentFunction])
-        switch (colorPixelFormats.count, rasterSampleCount) {
-        case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): ()
-        case (0...maximumColorAttachmentCount, _): throw .init(.unmet(.sampleCount(rasterSampleCount)))
-        default: throw .init(.unmet(.capacity(colorPixelFormats.count, limit: maximumColorAttachmentCount)))
-        }
-        let attachments = colorPixelFormats.enumerated().map { index, pixelFormat in
-            RenderColorAttachment(
-                pixelFormat: unspecialized ? .invalid : pixelFormat, blendMode: unspecialized ? .unspecialized : (index < blendModes.count ? blendModes[index] : .disabled),
-                writeMaskRawValue: (index < writeMasks.count ? writeMasks[index] : .all).rawValue)
-        }
-        let key = RenderPipelineKey(
-            vertexFunction: vertexFunction, fragmentFunction: fragmentFunction, attachments: attachments, rasterSampleCount: rasterSampleCount,
-            vertexConstants: try Self.validatedConstants(vertexConstants ?? functionConstants), fragmentConstants: try Self.validatedConstants(functionConstants),
-            supportIndirectCommandBuffers: supportIndirectCommandBuffers, colorAttachmentMappingState: colorAttachmentMappingState, reflectionRawValue: reflection.rawValue)
+        let key = try renderKey(
+            vertexFunction: vertexFunction, fragmentFunction: fragmentFunction, colorPixelFormats: colorPixelFormats, blendModes: blendModes, rasterSampleCount: rasterSampleCount,
+            writeMasks: writeMasks, functionConstants: functionConstants, vertexConstants: vertexConstants, reflection: reflection, unspecialized: unspecialized,
+            supportIndirectCommandBuffers: supportIndirectCommandBuffers, colorAttachmentMappingState: colorAttachmentMappingState)
         let activeCompiler = archivingCompiler ?? compiler
-        let archives = lookupArchives
+        let archives = lookupArchives.withLock { $0 }
         return try await renderCache.value(for: key) { [library] in
             Self.launch { () async throws(RenderingError) in try await Self.compileRenderPipeline(key, library: library, compiler: activeCompiler, archives: archives) }
         }
@@ -385,7 +387,9 @@ public actor PipelineLibrary {
             try validateFunctionNames(CollectionOfOne(functionName))
             let descriptor = Self.makeComputePipelineDescriptor(key, library: library)
             let mapError: (NSError) -> RenderingError.Reason = { error in .pipelineCompilationFailed(functionName, error) }
-            return try RenderingError.bridging(as: mapError) { try compiler.makeComputePipelineState(descriptor: descriptor, compilerTaskOptions: nil) }
+            let options = Self.makeTaskOptions(archives: lookupArchives.withLock { $0 })
+            let activeCompiler = functionName == TimestampPrimer.functionName ? compiler : (archivingCompiler ?? compiler)
+            return try RenderingError.bridging(as: mapError) { try activeCompiler.makeComputePipelineState(descriptor: descriptor, compilerTaskOptions: options) }
         }
     }
 
@@ -393,25 +397,16 @@ public actor PipelineLibrary {
         vertex: String, fragment: String, colorPixelFormats: [MTLPixelFormat], blendModes: [PipelineBlendMode] = [], rasterSampleCount: Int = 1, writeMasks: [MTLColorWriteMask] = [],
         functionConstants: FunctionConstants? = nil, vertexConstants: FunctionConstants? = nil, reflection: MTL4ShaderReflection = [], prepared: Bool = false
     ) throws(RenderingError) -> any MTLRenderPipelineState {
-        switch (colorPixelFormats.count, rasterSampleCount) {
-        case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): ()
-        case (0...maximumColorAttachmentCount, _): throw .init(.unmet(.sampleCount(rasterSampleCount)))
-        default: throw .init(.unmet(.capacity(colorPixelFormats.count, limit: maximumColorAttachmentCount)))
-        }
-        let label = "\(vertex)+\(fragment)"
-        let attachments = colorPixelFormats.enumerated().map { index, pixelFormat in
-            RenderColorAttachment(
-                pixelFormat: pixelFormat, blendMode: index < blendModes.count ? blendModes[index] : .disabled, writeMaskRawValue: (index < writeMasks.count ? writeMasks[index] : .all).rawValue)
-        }
-        let key = RenderPipelineKey(
-            vertexFunction: vertex, fragmentFunction: fragment, attachments: attachments, rasterSampleCount: rasterSampleCount,
-            vertexConstants: try Self.validatedConstants(vertexConstants ?? functionConstants), fragmentConstants: try Self.validatedConstants(functionConstants), supportIndirectCommandBuffers: false,
-            colorAttachmentMappingState: .identity, reflectionRawValue: reflection.rawValue)
-        return try renderCache.value(for: key, named: label, prepared: prepared) { () throws(RenderingError) in
+        let key = try renderKey(
+            vertexFunction: vertex, fragmentFunction: fragment, colorPixelFormats: colorPixelFormats, blendModes: blendModes, rasterSampleCount: rasterSampleCount, writeMasks: writeMasks,
+            functionConstants: functionConstants, vertexConstants: vertexConstants, reflection: reflection)
+        return try renderCache.value(for: key, named: key.label, prepared: prepared) { () throws(RenderingError) in
             try validateFunctionNames([vertex, fragment])
             let descriptor = try Self.makeRenderPipelineDescriptor(key, library: library)
-            let mapError: (NSError) -> RenderingError.Reason = { error in .pipelineCompilationFailed(label, error) }
-            return try RenderingError.bridging(as: mapError) { try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil) }
+            let options = Self.makeTaskOptions(archives: lookupArchives.withLock { $0 })
+            return try RenderingError.bridging(as: { .pipelineCompilationFailed(key.label, $0) }) {
+                try (archivingCompiler ?? compiler).makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: options)
+            }
         }
     }
 
@@ -428,7 +423,7 @@ public actor PipelineLibrary {
         let options = descriptor.options ?? MTL4PipelineOptions(reflection: [])
         options.shaderReflection.formUnion(reflection)
         descriptor.options = options
-        return try await Self.compileRender(descriptor, label: label, compiler: archivingCompiler ?? compiler, archives: lookupArchives)
+        return try await Self.compileRender(descriptor, label: label, compiler: archivingCompiler ?? compiler, archives: lookupArchives.withLock { $0 })
     }
 
     public func specializeRenderPipeline(_ basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor) async throws(RenderingError) -> any MTLRenderPipelineState {
@@ -462,7 +457,7 @@ public actor PipelineLibrary {
         pipelineDescriptor.supportIndirectCommandBuffers = supportIndirectCommandBuffers ? .enabled : .disabled
         pipelineDescriptor.options = MTL4PipelineOptions(reflection: reflection)
         let activeCompiler = archivingCompiler ?? compiler
-        let taskOptions = Self.makeTaskOptions(archives: lookupArchives)
+        let taskOptions = Self.makeTaskOptions(archives: lookupArchives.withLock { $0 })
         return try await Self.compileCompute(compiler: activeCompiler, descriptor: pipelineDescriptor, taskOptions: taskOptions, label: resolvedLabel)
     }
 
@@ -498,6 +493,27 @@ public actor PipelineLibrary {
         case let missing?: throw .init(.functionNotFound([missing]))
         case nil: ()
         }
+    }
+
+    private nonisolated func renderKey(
+        vertexFunction: String, fragmentFunction: String, colorPixelFormats: [MTLPixelFormat], blendModes: [PipelineBlendMode], rasterSampleCount: Int, writeMasks: [MTLColorWriteMask],
+        functionConstants: FunctionConstants?, vertexConstants: FunctionConstants?, reflection: MTL4ShaderReflection, unspecialized: Bool = false, supportIndirectCommandBuffers: Bool = false,
+        colorAttachmentMappingState: MTL4LogicalToPhysicalColorAttachmentMappingState = .identity
+    ) throws(RenderingError) -> RenderPipelineKey {
+        switch (colorPixelFormats.count, rasterSampleCount) {
+        case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): ()
+        case (0...maximumColorAttachmentCount, _): throw .init(.unmet(.sampleCount(rasterSampleCount)))
+        default: throw .init(.unmet(.capacity(colorPixelFormats.count, limit: maximumColorAttachmentCount)))
+        }
+        let attachments = colorPixelFormats.enumerated().map { index, pixelFormat in
+            RenderColorAttachment(
+                pixelFormat: unspecialized ? .invalid : pixelFormat, blendMode: unspecialized ? .unspecialized : (index < blendModes.count ? blendModes[index] : .disabled),
+                writeMaskRawValue: (index < writeMasks.count ? writeMasks[index] : .all).rawValue)
+        }
+        return RenderPipelineKey(
+            vertexFunction: vertexFunction, fragmentFunction: fragmentFunction, attachments: attachments, rasterSampleCount: rasterSampleCount,
+            vertexConstants: try Self.validatedConstants(vertexConstants ?? functionConstants), fragmentConstants: try Self.validatedConstants(functionConstants),
+            supportIndirectCommandBuffers: supportIndirectCommandBuffers, colorAttachmentMappingState: colorAttachmentMappingState, reflectionRawValue: reflection.rawValue)
     }
 
     private static func validatedConstants(_ values: FunctionConstants?) throws(RenderingError) -> FunctionConstants? {
@@ -577,7 +593,7 @@ public actor PipelineLibrary {
 
     private nonisolated static func makeRenderPipelineDescriptor(_ key: RenderPipelineKey, library: any MTLLibrary) throws(RenderingError) -> sending MTL4RenderPipelineDescriptor {
         let descriptor = MTL4RenderPipelineDescriptor()
-        descriptor.label = "\(key.vertexFunction)+\(key.fragmentFunction)"
+        descriptor.label = key.label
         descriptor.vertexFunctionDescriptor = makeFunctionDescriptor(library: library, name: key.vertexFunction, constantValues: key.vertexConstants)
         descriptor.fragmentFunctionDescriptor = makeFunctionDescriptor(library: library, name: key.fragmentFunction, constantValues: key.fragmentConstants)
         descriptor.rasterSampleCount = key.rasterSampleCount
@@ -602,7 +618,7 @@ public actor PipelineLibrary {
     private nonisolated static func compileRenderPipeline(
         _ key: RenderPipelineKey, library: any MTLLibrary, compiler: any MTL4Compiler, archives: [any MTL4Archive]
     ) async throws(RenderingError) -> any MTLRenderPipelineState {
-        try await compileRender(makeRenderPipelineDescriptor(key, library: library), label: "\(key.vertexFunction)+\(key.fragmentFunction)", compiler: compiler, archives: archives)
+        try await compileRender(makeRenderPipelineDescriptor(key, library: library), label: key.label, compiler: compiler, archives: archives)
     }
 
     private nonisolated static func compileMachineLearningPipeline(

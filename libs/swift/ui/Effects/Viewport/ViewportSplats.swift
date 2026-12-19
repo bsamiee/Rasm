@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -34,12 +35,9 @@ public struct ViewportSplats: Sendable {
         try await Self(
             keyGeneration: library.computePipeline(functionName: "viewport_splat_keys", reflection: PipelineLibrary.bindingReflection),
             blockSorting: library.computePipeline(functionName: DescendingKeySort.blocks.function, reflection: PipelineLibrary.bindingReflection),
-            exchanges: [
-                library.computePipeline(functionName: DescendingKeySort.exchange(bits: 1).function, reflection: PipelineLibrary.bindingReflection),
-                library.computePipeline(functionName: DescendingKeySort.exchange(bits: 2).function, reflection: PipelineLibrary.bindingReflection),
-                library.computePipeline(functionName: DescendingKeySort.exchange(bits: 3).function, reflection: PipelineLibrary.bindingReflection),
-                library.computePipeline(functionName: DescendingKeySort.exchange(bits: 4).function, reflection: PipelineLibrary.bindingReflection)
-            ], drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
+            exchanges: DescendingKeySort.exchanges.concurrentMap { kernel async throws(RenderingError) in
+                try await library.computePipeline(functionName: kernel.function, reflection: PipelineLibrary.bindingReflection)
+            }, drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
             format: format)
     }
 
@@ -52,7 +50,8 @@ public struct ViewportSplats: Sendable {
         let count = splats.count
         let minBounds = crop?.minimum ?? SIMD3(repeating: -.infinity)
         let maxBounds = crop?.maximum ?? SIMD3(repeating: .infinity)
-        let extent = SIMD4(Float(target.width), Float(target.height), min(max(0.5, supportSigma), 8), max(0, minimumPixelVariance))
+        let support = min(max(Float.ulpOfOne.squareRoot(), supportSigma), 8)
+        let extent = SIMD4(Float(target.width), Float(target.height), support, max(0, minimumPixelVariance))
         let settings = SplatViewRecord(camera: camera.uniforms, counts: SIMD4(UInt32(count), degree.rawValue, 0, 0), lower: SIMD4(minBounds, 0), upper: SIMD4(maxBounds, 0), extent: extent)
         let constants = try graph.scratch.allocate(settings)
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
@@ -72,7 +71,7 @@ public struct ViewportSplats: Sendable {
     private func sorted(
         _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, uniforms: ScratchSlice, indirect: ScratchSlice, into graph: inout PassGraph
     ) throws(RenderingError) -> (keys: any MTLBuffer, projections: any MTLBuffer) {
-        let padded = max(DescendingKeySort.minimumLength, 1 << (Int.bitWidth - max(0, splats.count - 1).leadingZeroBitCount))
+        let padded = DescendingKeySort.paddedLength(for: splats.count)
         let device = graph.commandQueue.device
         let keys = try device.buffer(of: SIMD2<UInt32>.self, count: padded)
         let projections = try device.buffer(of: SIMD4<Float>.self, count: 3 * max(1, splats.count))

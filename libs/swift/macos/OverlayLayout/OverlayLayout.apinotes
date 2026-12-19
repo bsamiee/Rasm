@@ -156,6 +156,8 @@ Tags:
     SwiftName: sheenWidth
   - Name: ramp_count
     SwiftName: rampCount
+  - Name: glow_extent_multiplier
+    SwiftName: glowExtentMultiplier
 - Name: overlay_focus_border_instance
   SwiftName: FocusBorderInstance
   Fields:

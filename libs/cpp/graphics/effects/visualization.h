@@ -22,6 +22,21 @@ typedef enum shader_comparison_mode : uint32_t {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct shader_series_reduction {
+    simd_uint2 samples;
+    uint32_t columns;
+    uint32_t bucket_size;
+    float peak;
+} shader_series_reduction;
+
+typedef struct shader_series_column {
+    simd_float2 endpoints;
+    simd_float2 extent;
+    float mean_square;
+    uint32_t finite_count;
+    uint32_t sample_count;
+} shader_series_column;
+
 typedef struct shader_series_style {
     simd_float4 viewport;
     simd_float4 style;
@@ -65,10 +80,17 @@ typedef struct shader_image_comparison {
 } shader_image_comparison;
 
 typedef struct shader_heat_cells {
-    simd_float4 geometry;
-    simd_float4 treatment;
     simd_float4 missing;
     simd_float4 hatch;
+    simd_float2 domain;
+    float gap;
+    float corner_radius;
+    float smoothing;
+    uint32_t levels;
+    float hatch_pitch;
+    float hatch_angle;
+    float hatch_width;
+    float hatch_phase;
 } shader_heat_cells;
 
 typedef struct shader_line_convolution {
@@ -131,13 +153,15 @@ typedef struct shader_flow_particle {
 } shader_flow_particle;
 
 static_assert(sizeof(shader_comparison_mode) == 4U && alignof(shader_comparison_mode) == 4U);
+static_assert(sizeof(shader_series_reduction) == 24U && alignof(shader_series_reduction) == 8U);
+static_assert(sizeof(shader_series_column) == 32U && alignof(shader_series_column) == 8U);
 static_assert(sizeof(shader_series_style) == 48U && alignof(shader_series_style) == 16U);
 static_assert(sizeof(shader_waveform_style) == 64U && alignof(shader_waveform_style) == 16U);
 static_assert(sizeof(shader_density_style) == 48U && alignof(shader_density_style) == 16U);
 static_assert(sizeof(shader_scatter_mark) == 32U && alignof(shader_scatter_mark) == 8U);
 static_assert(sizeof(shader_scatter_style) == 64U && alignof(shader_scatter_style) == 16U);
 static_assert(sizeof(shader_image_comparison) == 48U && alignof(shader_image_comparison) == 16U);
-static_assert(sizeof(shader_heat_cells) == 64U && alignof(shader_heat_cells) == 16U);
+static_assert(sizeof(shader_heat_cells) == 80U && alignof(shader_heat_cells) == 16U);
 static_assert(sizeof(shader_line_convolution) == 32U && alignof(shader_line_convolution) == 16U);
 static_assert(sizeof(shader_glyph_style) == 176U && alignof(shader_glyph_style) == 16U);
 static_assert(sizeof(shader_dry_media) == 48U && alignof(shader_dry_media) == 16U);

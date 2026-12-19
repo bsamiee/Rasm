@@ -156,14 +156,21 @@ public struct MaterialEffect: DrawnEffect {
     public var lighting: MaterialLighting
     public var origin: SIMD3<Float>
     public var metersPerPoint: Float
+    public var projectedScale: Float
+    public var reliefStrength: Float
     public var opacity: Float
     public var seed: UInt32
 
-    public init(pattern: Pattern, lighting: MaterialLighting = .init(), origin: SIMD3<Float> = .zero, metersPerPoint: Float = 0.001, opacity: Float = 1, seed: UInt32 = 0) {
+    public init(
+        pattern: Pattern, lighting: MaterialLighting = .init(), origin: SIMD3<Float> = .zero, metersPerPoint: Float = 0.001, opacity: Float = 1, seed: UInt32 = 0, projectedScale: Float = 1,
+        reliefStrength: Float = 1
+    ) {
         self.pattern = pattern
         self.lighting = lighting
         self.origin = origin
         self.metersPerPoint = metersPerPoint
+        self.projectedScale = projectedScale
+        self.reliefStrength = reliefStrength
         self.opacity = opacity
         self.seed = seed
     }
@@ -230,7 +237,7 @@ public struct MaterialEffect: DrawnEffect {
     }
 
     private func finish(scale: Float, context: EffectContext) -> SurfaceFinishRecord {
-        lighting.record(film: pattern.film, origin: origin, scale: scale, opacity: opacity, seed: seed, context: context)
+        lighting.record(film: pattern.film, origin: origin, scale: scale, opacity: opacity, seed: seed, reliefStrength: reliefStrength, projectedScale: projectedScale, context: context)
     }
 
     private func draw(layered: Bool, context: EffectContext) -> EffectDraw {

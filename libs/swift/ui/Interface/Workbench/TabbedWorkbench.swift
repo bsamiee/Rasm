@@ -135,18 +135,10 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
     }
 
     func focusContent(in window: NSWindow) -> Bool {
-        switch host {
-        case let host?:
-            @MainActor func containsFocus() -> Bool { FocusTrap.containsResponder(window.firstResponder, inside: host.view) }
-            @MainActor func restoreRemembered() -> Bool {
-                switch host.responder {
-                case let view? where (view === host.view || view.isDescendant(of: host.view)) && FocusRestoreStack.canRestore(view, in: window): window.makeFirstResponder(view) && containsFocus()
-                default: false
-                }
-            }
-            return containsFocus() || restoreRemembered() || (FocusTrap.focusInitialTarget(inside: host.view, in: window) && containsFocus())
-        case nil: return false
-        }
+        host.map { mount in
+            FocusTrap.containsResponder(window.firstResponder, inside: mount.view) || FocusTrap.restoreResponder(mount.responder, inside: mount.view, in: window)
+                || FocusTrap.focusInitialTarget(inside: mount.view, in: window)
+        } ?? false
     }
 
     func scheduleFocus() {
@@ -374,7 +366,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                     : Button {
                         Task { await close(tab.id, panel: panel) }
                     } label: {
-                        Image(systemName: "xmark").accessibilityLabel(Text(WorkbenchStrings.closeNamed(String(localized: name))))
+                        Image(systemName: "xmark").accessibilityLabel(Text(PanelDescriptor.closeTitle(name)))
                     }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: focusedTabControl == .close(tab.id), tier: .pill)
                         .disabled(closing.contains(tab.id))
             }.font(theme.typography.caption).foregroundStyle(isTabActive ? theme.colors.primary : theme.colors.secondary).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).padding(

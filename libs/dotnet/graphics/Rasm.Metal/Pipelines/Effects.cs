@@ -88,6 +88,7 @@ internal static partial class ShaderCalls {
                         (float)shadow.Settings.Bias.Meters, shadow.Settings.Strength),
                     steps = (uint)shadow.Settings.Steps,
                     samples = (uint)shadow.Settings.Samples,
+                    seed = unchecked((uint)shadow.Settings.Seed),
                     has_normals = shadow.NormalMap.IsSome.Flag,
                 }) { Taps = (long)shadow.Settings.Steps * shadow.Settings.Samples },
                 [shadow.PositionMap, shadow.NormalMap.IfNone(shadow.PositionMap), shadow.Input]),
@@ -177,11 +178,12 @@ internal static partial class ShaderCalls {
             Finishing.DecodeGain decode => DecodeGain(decode),
             Finishing.Leak leak => Kernel(new PixelKernel<Light_leak>(new Light_leak {
                 color = leak.Color,
-                angle = leak.Angle,
-                time = leak.Time,
-                exposure = leak.Strength,
-                seed = leak.Seed,
-            }), []),
+                light = new() {
+                    angle = (float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau),
+                    time = leak.Time, exposure = leak.Exposure, seed = leak.Settings.Seed, falloff = leak.Settings.Falloff,
+                    spread = leak.Settings.Spread, drift = leak.Settings.Drift, lobes = leak.Settings.Lobes,
+                },
+            }) { Taps = leak.Settings.Lobes }, []),
             Finishing.Engraving engraving => Kernel(new PixelKernel<Engraving>(new Engraving {
                 angles = engraving.Angles,
                 spacing = engraving.Spacing,

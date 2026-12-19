@@ -18,13 +18,12 @@ struct Material_view {
             const float scale = field.finish.scale;
             const Surface_location place{float3((at.position - at.bounds.xy) * scale, 0.0F) + field.finish.origin.xyz, float3(dx * scale, 0.0F), float3(dy * scale, 0.0F)};
             const Surface_material surface = pattern(field, place, straight);
-            const float2 slope = float2(metal::dfdx(surface.height), metal::dfdy(surface.height));
+            const float2 slope = field.finish.relief_strength * float2(metal::dfdx(surface.height), metal::dfdy(surface.height));
             const float2 span = float2(metal::fast::length(place.dx), metal::fast::length(place.dy));
-            const float3 normal = height_normal(slope, span);
-            const float variance = metal::length_squared(slope / metal::max(span, 1e-6F));
-            const float3 lit = pattern_color(pattern, surface, normal, variance, field, straight);
+            const float4 relief = height_differential(slope, span);
+            const float3 lit = pattern_color(pattern, surface, relief.xyz, relief.w, field, straight);
             const float4 finish = premultiply(float4(lit, straight.a * surface.color.a));
-            return at.shown(metal::mix(premultiply(straight), finish, field.finish.opacity));
+            return straight.a > 0.0F ? at.shown(metal::mix(premultiply(straight), finish, field.finish.opacity)) : at.color;
         };
         return metal::quad_any(straight.a > 0.0F) ? finished() : at.color;
     }

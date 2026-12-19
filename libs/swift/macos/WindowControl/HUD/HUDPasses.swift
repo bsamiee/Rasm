@@ -4,7 +4,6 @@ internal import Effects
 internal import Foundation
 internal import Interface
 @unsafe @preconcurrency internal import Metal
-internal import Observation
 internal import OverlayLayout
 internal import QuartzCore
 internal import Rendering
@@ -247,7 +246,7 @@ struct FocusBorderPassInput {
         return FocusBorderUniforms(
             viewport: viewport.abi, time: time * configuration.cycleRate, hdrBoost: configuration.hdrBoost, railWidth: configuration.railWidth, sheenWidth: configuration.sheenWidth,
             style: configuration.style.shaderValue, flags: flags, phase: phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, rampCount: UInt32(ramp.count),
-            dash: (configuration.dashPattern ?? .init()).resolved)
+            dash: (configuration.dashPattern ?? .init()).resolved, glowExtentMultiplier: Float(configuration.haloExtentMultiplier))
     }
 
     fileprivate func bindings(in viewport: HUDOverlayViewport, scratch: inout ScratchArena) throws(RenderingError) -> [BufferBinding] {
@@ -318,130 +317,25 @@ enum HUDPass {
     }
 
     fileprivate func encoding(
-        in viewport: HUDOverlayViewport, device: any MTLDevice, scratch: inout ScratchArena
-    ) throws(RenderingError) -> (shader: HUDShaderPass, buffers: [BufferBinding], texture: (any MTLTexture)?, vertices: Int, instances: Int)? {
+        in viewport: HUDOverlayViewport, device: any MTLDevice
+    ) throws(RenderingError) -> (texture: (any MTLTexture)?, vertices: Int, instances: Int, bind: (inout ScratchArena) throws(RenderingError) -> [BufferBinding])? {
         switch self {
-        case .radialMenu(let uniforms): (shader, try scratch.bind(uniforms, [] as [UInt32]), nil, (Int(max(uniforms.segmentCount, RadialMenuConfiguration.minimumSegments)) + 1) * 2, 1)
+        case .radialMenu(let uniforms):
+            (nil, (Int(max(uniforms.segmentCount, RadialMenuConfiguration.minimumSegments)) + 1) * 2, 1, { arena throws(RenderingError) in try arena.bind(uniforms, [] as [UInt32]) })
         case .zoneQuads(let input) where input.indices.isEmpty, .zoneField(let input) where input.indices.isEmpty: nil
-        case .zoneQuads(let input): (shader, try scratch.bind(input.abi(in: viewport), input.instances), nil, 4, input.indices.count)
-        case .zoneField(let input): (shader, try scratch.bind(input.abi(in: viewport), input.instances), nil, 4, 1)
+        case .zoneQuads(let input): (nil, 4, input.indices.count, { arena throws(RenderingError) in try arena.bind(input.abi(in: viewport), input.instances) })
+        case .zoneField(let input): (nil, 4, 1, { arena throws(RenderingError) in try arena.bind(input.abi(in: viewport), input.instances) })
         case .tilingGuides(let guides) where guides.isEmpty: nil
-        case .tilingGuides(let guides): (shader, try scratch.bind(ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: []).abi(in: viewport), guides), nil, 4, guides.count)
-        case .focusBorders(let input): (shader, try input.bindings(in: viewport, scratch: &scratch), nil, 10, input.instances.count)
-        case .windowProxies(let input, nil) where input.mode == .edgePeek: (shader, try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), nil, 4, input.instances.count)
-        case .windowProxies(let input, let texture?)
-        where texture.device === device && texture.textureType == .type2D && !texture.isFramebufferOnly && (texture.usage.isEmpty || texture.usage.contains(.shaderRead)):
-            (shader, try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), texture, 4, input.instances.count)
-        case .windowProxies(_, nil): nil
+        case .tilingGuides(let guides):
+            (nil, 4, guides.count, { arena throws(RenderingError) in try arena.bind(ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: []).abi(in: viewport), guides) })
+        case .focusBorders(let input) where input.instances.isEmpty: nil
+        case .focusBorders(let input): (nil, 10, input.instances.count, { arena throws(RenderingError) in try input.bindings(in: viewport, scratch: &arena) })
         case .windowProxies(_, let texture?) where texture.device !== device: throw .init(.unmet(.sameDevice))
         case .windowProxies(_, let texture?) where texture.textureType != .type2D: throw .init(.unmet(.textureType(.type2D)))
-        case .windowProxies(_, .some): throw .init(.unmet(.textureUsage(.shaderRead)))
-        }
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor @Observable final class HUDPipelineRegistry {
-    struct RetryPolicy: Sendable {
-        static let standard = Self()
-
-        var maxAttempts = 6
-        var baseDelayMilliseconds = 125
-    }
-
-    enum Entry {
-        case compiling(Task<Result<any MTLRenderPipelineState, RenderingError>, Never>)
-        case ready(any MTLRenderPipelineState)
-        case rejected(RenderingError)
-        case coolingDown(RenderingError, attempts: Int, until: ContinuousClock.Instant)
-
-        var pipeline: (any MTLRenderPipelineState)? {
-            get throws(RenderingError) {
-                switch self {
-                case .compiling, .coolingDown: nil
-                case .ready(let pipeline): pipeline
-                case .rejected(let error): throw error
-                }
-            }
-        }
-    }
-
-    private struct Key: Hashable {
-        let device: ObjectIdentifier
-        let shader: HUDShaderPass
-        let pixelFormat: MTLPixelFormat
-        let reflection: UInt
-    }
-
-    static let shared = HUDPipelineRegistry()
-
-    @ObservationIgnored var retryPolicy = RetryPolicy.standard
-    @ObservationIgnored private var libraries: [ObjectIdentifier: PipelineLibrary] = [:]
-    @ObservationIgnored private var entries: [Key: Entry] = [:]
-    private(set) var revision = 0
-
-    func entry(for shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflection: MTL4ShaderReflection = []) -> Entry {
-        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat, reflection: reflection.rawValue)
-        return switch entries[key] {
-        case .coolingDown(_, let failures, let deadline) where ContinuousClock.now >= deadline: compile(key, device: device, failedAttempts: failures)
-        case let entry?: entry
-        case nil: compile(key, device: device, failedAttempts: 0)
-        }
-    }
-
-    private func compile(_ key: Key, device: any MTLDevice, failedAttempts: Int) -> Entry {
-        let policy = retryPolicy
-        let entry = Entry.compiling(
-            Task {
-                let result = await Result { () async throws(RenderingError) -> any MTLRenderPipelineState in
-                    let library =
-                        switch libraries[key.device] {
-                        case let cached?: cached
-                        case nil: try PipelineLibrary(device: device, library: try PipelineLibrary.loadEffectsLibrary(device: device, bundle: .module))
-                        }
-                    libraries[key.device] = library
-                    return try await library.renderPipeline(
-                        vertexFunction: key.shader.entryPoints.vertex, fragmentFunction: key.shader.entryPoints.fragment, colorPixelFormats: [key.pixelFormat], blendModes: [.premultipliedAlpha],
-                        functionConstants: key.shader.functionConstants, reflection: MTL4ShaderReflection(rawValue: key.reflection))
-                }
-                switch result {
-                case .success(let pipeline): entries[key] = .ready(pipeline)
-                case .failure(let error) where error.reason.isRetryableHUDCompilationFailure:
-                    let failures = min(failedAttempts + 1, policy.maxAttempts)
-                    let deadline = ContinuousClock.now.advanced(by: .milliseconds(policy.baseDelayMilliseconds << failures))
-                    entries[key] = .coolingDown(error, attempts: failures, until: deadline)
-                    retainRetry(at: deadline)
-                case .failure(let error): entries[key] = .rejected(error)
-                }
-                revision &+= 1
-                return result
-            })
-        entries[key] = entry
-        return entry
-    }
-
-    private func retainRetry(at deadline: ContinuousClock.Instant) {
-        Task { [weak self] in
-            do {
-                try await ContinuousClock().sleep(until: deadline)
-                self?.revision &+= 1
-            } catch {}
-        }
-    }
-}
-
-extension RenderingError.Reason {
-    fileprivate var isRetryableHUDCompilationFailure: Bool {
-        switch self {
-        case .unavailable, .creationFailed, .libraryNotFound, .cancelled: true
-        case .pipelineCompilationFailed(_, let error) where error.domain == MTLLibraryErrorDomain:
-            switch MTLLibraryError.Code(rawValue: UInt(clamping: error.code)) {
-            case .unsupported, .compileFailure, .compileWarning, .functionNotFound: false
-            default: true
-            }
-        case .pipelineCompilationFailed: true
-        default: false
+        case .windowProxies(_, let texture?) where texture.isFramebufferOnly || (!texture.usage.isEmpty && !texture.usage.contains(.shaderRead)): throw .init(.unmet(.textureUsage(.shaderRead)))
+        case .windowProxies(let input, let texture) where !input.instances.isEmpty && (texture != nil || input.mode == .edgePeek):
+            (texture, 4, input.instances.count, { arena throws(RenderingError) in try arena.bind(input.abi(in: viewport), input.instances.map(\.abi)) })
+        case .windowProxies: nil
         }
     }
 }
@@ -454,29 +348,24 @@ func clampedHUDMetrics<each Metric: FloatingPoint>(_ values: repeat each Metric)
 
 extension PassGraph {
     @MainActor mutating func hudPass(_ passes: [HUDPass], viewport: HUDOverlayViewport, target: any MTLTexture, loadAction: MTLLoadAction = .clear, onEncoded: () -> Void = {}) throws(RenderingError) {
-        let encodings = try passes.map { pass throws(RenderingError) in try pass.encoding(in: viewport, device: target.device, scratch: &scratch) }.compactMap(\.self).filter { encoding in
-            encoding.instances > 0
-        }
-        let draws = try encodings.map { encoding throws(RenderingError) in
-            try HUDPipelineRegistry.shared.entry(for: encoding.shader, pixelFormat: target.pixelFormat, device: target.device).pipeline.map { pipeline throws(RenderingError) in
-                (pipeline: pipeline, table: try argumentTable(buffers: encoding.buffers, textures: [encoding.texture]), encoding: encoding)
+        let encodings = try passes.map { pass throws(RenderingError) in try pass.encoding(in: viewport, device: target.device).map { (pass.shader, $0) } }.compactMap(\.self)
+        let draws = try encodings.map { shader, encoding throws(RenderingError) in
+            try HUDPipelineRegistry.shared.entry(for: shader, pixelFormat: target.pixelFormat, device: target.device).pipeline.map { pipeline throws(RenderingError) in
+                let buffers = try encoding.bind(&scratch)
+                let table = try argumentTable(buffers: buffers, textures: [encoding.texture])
+                return (pipeline: pipeline, table: table, buffers: buffers, texture: encoding.texture, vertices: encoding.vertices, instances: encoding.instances)
             }
         }.compactMap(\.self)
-        let descriptor = MTL4RenderPassDescriptor()
-        descriptor.colorAttachments[0].texture = target
-        descriptor.colorAttachments[0].loadAction = loadAction
-        descriptor.colorAttachments[0].clearColor = MTLClearColor()
-        descriptor.colorAttachments[0].storeAction = .store
-        let usages =
-            draws.flatMap(\.encoding.buffers).compactMap(\.allocation).map { PassResourceUsage(resource: $0, access: .read(stages: [.vertex, .fragment])) }
-            + draws.compactMap(\.encoding.texture).map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
-        try renderPass(descriptor: descriptor, label: "WindowHUD", usages: usages) { scope in
-            scope.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(target.width), height: Double(target.height), znear: 0, zfar: 1))
-            scope.setScissorRect(MTLScissorRect(x: 0, y: 0, width: target.width, height: target.height))
+        let buffers = draws.flatMap(\.buffers).compactMap(\.allocation)
+        let bufferUses = buffers.map { PassResourceUsage(resource: $0, access: .read(stages: [.vertex, .fragment])) }
+        let textureUses = draws.compactMap(\.texture).map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
+        try renderPass(descriptor: .color(target, load: loadAction), label: "WindowHUD", usages: bufferUses + textureUses) { scope in
+            scope.encoder.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(target.width), height: Double(target.height), znear: 0, zfar: 1))
+            scope.encoder.setScissorRect(MTLScissorRect(x: 0, y: 0, width: target.width, height: target.height))
             draws.forEach { draw in
                 scope.setRenderPipelineState(draw.pipeline)
                 scope.setArgumentTable(draw.table, atStages: [.vertex, .fragment])
-                scope.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: draw.encoding.vertices, instanceCount: draw.encoding.instances)
+                scope.encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: draw.vertices, instanceCount: draw.instances)
             }
         }
         switch draws.count {

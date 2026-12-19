@@ -43,6 +43,7 @@ public import System
         case file(FileError)
         case system(Errno)
         case foundation(NSError)
+        case attempts([ApplicationError])
 
         public static func == (lhs: Self, rhs: Self) -> Bool { lhs.wireCase == rhs.wireCase }
 
@@ -51,7 +52,7 @@ public import System
             case .notPermitted: "Allow Automation access for the target application in System Settings (\(Permission.appleEvents.settingsURL.absoluteString))."
             case .absent, .alreadyRunning, .notRunning, .outsideScope, .refused, .noExecutable, .cancelled, .undeclared, .invalidDefinition, .encodingFailed, .activating, .osa, .undelivered,
                 .unanswered, .replied, .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint, .process, .unmatched, .file,
-                .system, .foundation:
+                .system, .foundation, .attempts:
                 nil
             }
         }

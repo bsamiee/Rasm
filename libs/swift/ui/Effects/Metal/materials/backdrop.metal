@@ -2,8 +2,8 @@
 
 #include "effect.h"
 #include "graphics/effects/background.h"
-#include "graphics/effects/lighting.h"
 #include "graphics/imaging/procedural/patterns.h"
+#include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/noise.h"
@@ -175,10 +175,10 @@ struct Silk {
         const float2 fiber = float2(1.0F, 0.0F) * frame;
         const float3 normal = safe_normalize(float3(-gradient, 1.0F));
         const float4 shade = perceptual_mix(record.shadow, record.light, 0.5F + 0.4F * height);
-        const Surface_lighting silk{
-            normal, safe_normalize(float3(fiber, metal::dot(gradient, fiber))), shade.rgb, float3(0.0F, 0.0F, 1.0F), record.roughness, 0.0F, record.anisotropy, 0.0F, 0.0F, record.sheen, float4(0.0F)
-        };
-        const float3 glint = lit_lobe(surface_lobes(silk), record.lamp);
+        const float3 tangent = safe_normalize(float3(fiber, metal::dot(gradient, fiber)));
+        const auto silk = shading::make_brdf_lobes(
+            normal, tangent, float3(0.0F, 0.0F, 1.0F), {.base_color = packed_float3(shade.rgb), .roughness = record.roughness, .anisotropy = record.anisotropy, .sheen = record.sheen});
+        const float3 glint = shading::evaluate_brdf_lobe(silk, record.lamp);
         return float4(shade.rgb * record.ambient + metal::min(glint * record.highlight, record.limit), shade.a);
     }
 };
@@ -293,13 +293,15 @@ struct Ridges {
             const auto rock = [&]() -> float4 {
                 const float below = metal::max(uv.y - ridge, 0.0F);
                 const float shadow = metal::saturate(below * record.sun);
-                const float crest = metal::fast::exp(-below / metal::max(0.012F * (1.0F - 0.45F * depth), band * 2.0F)) * (1.0F - 0.5F * depth);
+                const float crest =
+                    record.crest_gain > 0.0F ? record.crest_gain * metal::fast::exp(-below / metal::max(record.crest_width * (1.0F - 0.45F * depth), band * 2.0F)) * (1.0F - 0.5F * depth) : 0.0F;
                 const float haze = 1.0F - metal::fast::exp(-depth * record.haze * 0.72F);
-                const float4 lit_rock = record.terrain * float4(float3(1.0F - record.shade * shadow), 1.0F) + float4(record.sky.rgb * (0.22F * crest), 0.0F);
+                const float4 lit_rock = record.terrain * float4(float3(1.0F - record.shade * shadow), 1.0F) + float4(record.sky.rgb * crest, 0.0F);
                 return perceptual_mix(lit_rock, record.sky, haze);
             };
-            const float4 next = coverage > 0.0F ? gathered + premultiply(rock(), open * coverage) : gathered;
-            const float rest = open * (1.0F - coverage);
+            const float4 ridge_color = coverage > 0.0F ? rock() : float4(0.0F);
+            const float4 next = gathered + premultiply(ridge_color, open * coverage);
+            const float rest = open * (1.0F - coverage * ridge_color.a);
             return rest > 0.0F && behind + 1U < record.layers ? self(self, next, rest, behind + 1U) : next + premultiply(record.sky, rest);
         };
         return unpremultiply(terrain(terrain, float4(0.0F), 1.0F, 0U));

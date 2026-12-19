@@ -43,7 +43,7 @@ struct Trail_vertex {
     float4 position [[position]];
     float4 color [[flat]];
     float2 local;
-    float2 shape [[flat]];
+    float3 shape [[flat]];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -64,6 +64,7 @@ struct Trail_vertex {
     const metal::texture2d<float> vectors [[texture(0)]],
     const metal::texture2d<half> picture [[texture(1)]],
     const uint index [[thread_position_in_grid]]) -> void {
+#pragma METAL fp math_mode(safe)
     const shader_flow_particle state = previous[index];
     const float age = state.age + step.y;
     const auto velocity = [&](const float2 at) {
@@ -104,6 +105,7 @@ struct Trail_vertex {
     const constant float4& viewport [[buffer(2)]],
     const constant float4* const colors [[buffer(3)]],
     const constant uint& count [[buffer(4)]],
+    const constant float2& appearance [[buffer(5)]],
     const uint corner [[vertex_id]],
     const uint index [[instance_id]]) -> Trail_vertex {
     const shader_flow_particle prior = previous[index];
@@ -115,19 +117,21 @@ struct Trail_vertex {
         const float2 along = travel > 0.0F ? (to - from) / travel : float2(1.0F, 0.0F);
         const float2 side = strip_corner(corner) * 2.0F - 1.0F;
         const float radius = viewport.z > 0.0F ? viewport.z : next.radius;
-        const float reach = radius + 1.0F;
+        const float reach = radius + appearance.y;
         const float2 local = side * float2(0.5F * travel + reach, reach);
         const float2 at = 0.5F * (from + to) + along * local.x + float2(-along.y, along.x) * local.y;
         const float4 tint = visualization_ramp(colors, count, travel / metal::max(viewport.w, FLT_MIN));
-        const float alpha = tint.a * metal::saturate(1.0F - next.age / next.lifetime);
-        return Trail_vertex{visualization_clip(at, viewport.xy), float4(tint.rgb * next.gain, alpha), local, float2(0.5F * travel, radius)};
+        const float remaining = metal::saturate(1.0F - next.age / next.lifetime);
+        const float lifetime = appearance.x == 1.0F ? remaining : appearance.x == 0.0F ? 1.0F : metal::precise::powr(remaining, appearance.x);
+        return Trail_vertex{visualization_clip(at, viewport.xy), float4(tint.rgb * next.gain, tint.a * lifetime), local, float3(0.5F * travel, radius, appearance.y)};
     };
-    return next.gain > 0.0F && prior.generation == next.generation ? stroke() : Trail_vertex{float4(2.0F, 2.0F, 0.0F, 1.0F), float4(0.0F), float2(0.0F), float2(0.0F)};
+    return next.gain > 0.0F && prior.generation == next.generation ? stroke() : Trail_vertex{float4(2.0F, 2.0F, 0.0F, 1.0F), float4(0.0F), float2(0.0F), float3(0.0F)};
 }
 
 [[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], const constant float& deposits [[buffer(0)]]) -> float4 {
     const float2 offset(metal::max(metal::abs(input.local.x) - input.shape.x, 0.0F), input.local.y);
-    const float deposit = input.color.a * sdf_aa_fill(metal::fast::length(offset) - input.shape.y, 1.0F);
+    const float distance = metal::fast::length(offset) - input.shape.y;
+    const float deposit = input.color.a * (input.shape.z > 0.0F ? sdf_aa_fill(distance, input.shape.z) : float(distance < 0.0F));
     const float opacity = deposits == 1.0F ? deposit : 1.0F - metal::precise::powr(1.0F - deposit, deposits);
     return premultiply(float4(input.color.rgb, opacity));
 }

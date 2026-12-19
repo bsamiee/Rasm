@@ -95,7 +95,8 @@ public enum SurfaceFinishEffect: DrawnEffect {
         starSoftness: Float = 0.35)
     case glitter(
         flakes: Scatter = .init(spacing: 0.012, size: 0.0012, density: 0.32, brightness: -1, evenness: 0.3, levels: 3, growth: 0.3, rise: 0.55), tint: Color? = nil, opacity: CGFloat = 0.85,
-        orientation: Position = .pointer(), tilt: Angle = .degrees(65), roughness: Float = 0.13, light: MaterialLighting.Light = .key, edgeSoftness: Float = 0.35)
+        orientation: Position = .pointer(), tilt: Angle = .degrees(65), roughness: Float = 0.13, light: MaterialLighting.Light = .key, edgeSoftness: Float = 0.35, spikeGain: Float = 0.55,
+        spikeReach: Float = 2.2, spikeAngle: Angle = .zero)
     case metallicCoat(
         preset: MetallicPreset? = nil, roughness: CGFloat? = nil, metalness: CGFloat? = nil, brushAmount: CGFloat? = nil, tint: Color? = nil, specularColor: Color? = nil,
         highlight: Position = .pointer(), brushFrequency: SIMD2<Float> = SIMD2(180, 12), brushAngle: Angle = .zero, highlightStrength: Float = 0.45, light: MaterialLighting.Light = .key,
@@ -111,14 +112,14 @@ public enum SurfaceFinishEffect: DrawnEffect {
             orientation.drivers.union(rate.isFinite && rate != 0 ? .clock : []).union(pattern.hasStars ? stars.drivers : [])
         case .foil: []
         case .specularSweep(_, let progress, _, _, _, let rate, _): progress == nil && rate.isFinite && rate != 0 ? .clock : []
-        case .glitter(let flakes, _, _, let orientation, _, _, _, _): orientation.drivers.union(flakes.drivers)
+        case .glitter(let flakes, _, _, let orientation, _, _, _, _, _, _, _): orientation.drivers.union(flakes.drivers)
         case .metallicCoat(_, _, _, _, _, _, let orientation, _, _, _, _, _), .pointGlare(_, let orientation, _, _): orientation.drivers
         }
     }
 
     public var authoredColors: Set<Color> {
         switch self {
-        case .foil(_, _, _, _, let tint, _, _, _, _, _, _, let light, _, _), .glitter(_, let tint, _, _, _, _, let light, _): Set([tint, light.color].compactMap(\.self))
+        case .foil(_, _, _, _, let tint, _, _, _, _, _, _, let light, _, _), .glitter(_, let tint, _, _, _, _, let light, _, _, _, _): Set([tint, light.color].compactMap(\.self))
         case .specularSweep(_, _, _, _, let tint, _, _), .pointGlare(_, _, _, let tint): Set([tint].compactMap(\.self))
         case .metallicCoat(_, _, _, _, let tint, let specular, _, _, _, _, let light, _): Set([tint, specular, light.color].compactMap(\.self))
         }
@@ -137,18 +138,19 @@ public enum SurfaceFinishEffect: DrawnEffect {
         }
         switch self {
         case .foil(let variant, let intensity, let scale, let shift, let tint, let orientation, let rate, let depth, let seed, let hue, let roughness, let light, let stars, let softness):
-            let scatter = variant.hasStars ? stars.record(at: context.time) : ScatterRecord()
+            let active = variant.hasStars ? stars : nil
+            let scatter = active?.record(at: context.time) ?? ScatterRecord()
             let record = FoilRecord(
                 stars: scatter, light: light.bearing(), center: orientation.resolve(context), hue: SIMD2(hue.lowerBound, hue.upperBound - hue.lowerBound), scale: Float(max(0.25, scale)),
                 intensity: Float(min(max(intensity, 0), 1)), phase: Self.turn(Double(shift) + rate * context.time), depth: depth.isFinite ? depth : 0, roughness: min(max(roughness, 0.02), 1),
                 seed: seed, pattern: variant, softness: min(max(softness, 0), 1))
-            return EffectDraw(FinishFunction.foil, record, colors: [beam(light, ink(tint))], image: variant.hasStars ? stars.picture : nil, reach: samples(scatter))
-        case .glitter(let flakes, let tint, let opacity, let orientation, let tilt, let roughness, let light, let softness):
+            return EffectDraw(FinishFunction.foil, record, colors: [beam(light, ink(tint))], images: active?.pictures ?? [], reach: samples(scatter))
+        case .glitter(let flakes, let tint, let opacity, let orientation, let tilt, let roughness, let light, let softness, let spikeGain, let spikeReach, let spikeAngle):
             let scatter = flakes.record(at: context.time)
             let record = GlitterRecord(
                 flakes: scatter, light: light.bearing(offset: (orientation.resolve(context) - 0.5) * 1.4), tilt: min(max(0, Float(tilt.radians)), .pi / 2), roughness: min(max(roughness, 0.02), 1),
-                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(softness, 0), 1))
-            return EffectDraw(FinishFunction.glitter, record, colors: [beam(light, ink(tint))], image: flakes.picture, reach: samples(scatter))
+                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(softness, 0), 1), spike_gain: max(spikeGain, 0), spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
+            return EffectDraw(FinishFunction.glitter, record, colors: [beam(light, ink(tint))], images: flakes.pictures, reach: samples(scatter))
         case .metallicCoat(let preset, let roughness, let metalness, let brush, let tint, let specular, let highlight, let frequency, let angle, let strength, let light, let seed):
             let base = preset?.parameters
             let record = CoatRecord(

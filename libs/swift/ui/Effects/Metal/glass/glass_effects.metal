@@ -8,7 +8,7 @@
 static inline auto glass_edged(const Site at, const float4 through, const float4 transmission, const float3 edge) -> float4 {
     const float3 dense = through.rgb * metal::mix(float3(1.0F), transmission.rgb, metal::saturate(edge.z));
     const float4 body = blend_normal_premul(float4(dense, through.a), at.linear(at.colors[0]));
-    const float4 shadowed = blend_normal_premul(body, at.linear(at.colors[3]) * (transmission.w * metal::saturate(edge.y)));
+    const float4 shadowed = blend_normal_premul(body, at.linear(at.colors[2]) * (transmission.w * metal::saturate(edge.y)));
     return blend_normal_premul(shadowed, at.linear(at.colors[1]) * edge.x);
 }
 
@@ -62,14 +62,13 @@ struct Clear_glass {
             };
             const float4 diffuse = record.frost > 0.0F ? metal::mix(refracted, frosted(), metal::saturate(0.32F * record.frost / site.pixel)) : refracted;
             const float stroke = sdf_aa_stroke(distance, metal::max(record.rim, site.pixel), site.pixel);
-            const float2 light_xy = safe_normalize(record.reflection.xy);
-            const float rim_align = metal::dot(safe_normalize(local), light_xy);
+            const float rim_align = metal::dot(safe_normalize(local), record.lighting.edge);
             const float highlight_edge = stroke * (0.45F + 0.55F * metal::saturate(rim_align));
             const float shadow_edge = stroke * (0.14F + 0.28F * metal::saturate(-rim_align));
             const float thickness = 0.12F + 0.52F * rim * rim + (record.frost > 0.0F ? 0.16F : 0.0F);
             const float4 edged = glass_edged(site, diffuse, record.transmission, float3(highlight_edge, shadow_edge, thickness));
             const float fresnel = dielectric_fresnel(normal.z, index) * record.specular;
-            return site.shown(metal::mix(site.linear(base), glass_reflected(edged, normal, record.reflection, site.linear(site.colors[2]).rgb, fresnel), coverage));
+            return site.shown(metal::mix(site.linear(base), glass_reflected(site, edged, normal, record.lighting, fresnel), coverage));
         };
         return coverage > 0.0F ? glass() : base;
     }
@@ -96,14 +95,14 @@ struct Liquid_lens {
             const float edge = sdf_aa_stroke(contour.distance, 1.5F * site.pixel, site.pixel);
             const float glow = optical_diagonal_band(local, lens.half_size, float3(record.band, record.radius));
             const float fresnel = dielectric_fresnel(surface.normal.z, index) * record.fresnel;
-            const float align = metal::dot(contour.slope, safe_normalize(record.reflection.xy));
+            const float align = metal::dot(contour.slope, record.lighting.edge);
             const float grazing = metal::saturate(1.0F - surface.normal.z);
             const float4 edged = glass_edged(site,
                 refracted,
                 record.transmission,
                 float3(metal::saturate(edge * (0.4F + 0.6F * fresnel + 0.35F * metal::saturate(align))), edge * (0.16F + 0.34F * metal::saturate(-align)), 0.18F + 0.65F * grazing));
             const float4 band = blend_normal_premul(edged, site.linear(site.colors[1]) * metal::saturate(glow * fresnel));
-            const float4 lit = glass_reflected(band, surface.normal, record.reflection, site.linear(site.colors[2]).rgb, fresnel);
+            const float4 lit = glass_reflected(site, band, surface.normal, record.lighting, fresnel);
             return site.shown(metal::mix(original, lit, coverage));
         };
         return coverage > 0.0F ? glass() : base;
@@ -192,7 +191,7 @@ struct Fluted_glass {
             const float valley = metal::mix(record.valley, 1.0F, rib_h);
             const float4 shaded = float4(blurred.rgb * valley, blurred.a);
             const float reflectance = record.rim * metal::fma(record.reflectance.y, dielectric_fresnel(normal.z, record.index), record.reflectance.x);
-            return glass_reflected(shaded, normal, record.reflection, at.site.linear(at.site.colors[0]).rgb, reflectance);
+            return glass_reflected(at.site, shaded, normal, record.lighting, reflectance);
         };
         const half4 base = at.center();
         const auto glass = [&] {

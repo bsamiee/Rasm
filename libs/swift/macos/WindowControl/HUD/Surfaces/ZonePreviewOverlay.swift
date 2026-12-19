@@ -93,6 +93,11 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
 
     public init() {}
 
+    fileprivate func footprintPadding(morphing: Bool, pointsPerPixel: CGFloat) -> CGFloat {
+        let reach = CGFloat(max(glowRadius, max(shadowFeather, 0.5))) * CGFloat(overlay_standard_falloff_extent)
+        return max(padding, reach + (morphing ? CGFloat(morphK) : 0) + 2 * pointsPerPixel)
+    }
+
     mutating func clamp() {
         originHalfExtent = originHalfExtent.flatMap { $0.isFinite ? max(0, $0) : nil }
         (borderWidth, glowRadius, morphK, shadowFeather, hdrBoost, glassRimIntensity, padding) = clampedHUDMetrics(borderWidth, glowRadius, morphK, shadowFeather, hdrBoost, glassRimIntensity, padding)
@@ -215,7 +220,9 @@ struct ZonePreviewEntrance {
                         displayID: snapshot.displayID, frame: style.origin.frame(for: snapshot.target, cursor: cursor, windowFrame: snapshot.windowFrame, halfExtent: style.originHalfExtent))
                 }
             entrance = current
-            let surfaces = snapshot.surfaces(from: current.frame, padding: style.padding)
+            let pixelLength = 1 / (NSScreen.screens.map(\.backingScaleFactor).min() ?? 1)
+            let padding = style.footprintPadding(morphing: snapshot.spannedIndices.count > 1, pointsPerPixel: pixelLength)
+            let surfaces = snapshot.surfaces(from: current.frame, padding: padding)
             let visible = Set(surfaces.map(\.0))
             panels.filter { !visible.contains($0.key) }.values.forEach { panel in
                 panel.dismiss(animated: false)
@@ -284,8 +291,9 @@ struct ZonePreviewOverlayView: View {
             let height = target.height > 0 ? zone.height / target.height : 1
             let transform = CGAffineTransform(a: width, b: 0, c: 0, d: height, tx: zone.minX - target.minX * width - canvas.minX, ty: zone.minY - target.minY * height - canvas.minY)
             let radii = configuration.matchesWindowCornerRadii == true ? snapshot.windowCornerRadii ?? configuration.cornerRadii : configuration.cornerRadii
-            let visible = CGRect(origin: .zero, size: canvas.size).insetBy(dx: -configuration.padding, dy: -configuration.padding)
             let morphing = snapshot.spannedIndices.count > 1
+            let padding = configuration.footprintPadding(morphing: morphing, pointsPerPixel: context.pixelLength)
+            let visible = CGRect(origin: .zero, size: canvas.size).insetBy(dx: -padding, dy: -padding)
             let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> ZoneInstance? in
                 let spanned = snapshot.spannedIndices.contains(index)
                 let active = spanned || snapshot.activeIndices.contains(index)

@@ -248,7 +248,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
         paper.view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
         let defaultZoomRange = paper.zoomRange
         paper.zoomRange = options.validZoomRange ?? defaultZoomRange
-        options.configureScroll?(paper.scrollConfiguration)
+        options.configureInitialScroll?(paper.scrollConfiguration)
         switch savedScale {
         case let scale?: paper.scrollConfiguration.zoomScale = scale
         case nil: break
@@ -385,7 +385,7 @@ public struct PaperMarkupCanvas<ID: Hashable>: View {
     let markup: EditableField<ID, PaperMarkup>
     let features: FeatureSet?
     let maximumLinearExposure: CGFloat?
-    let configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
+    let configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
     let validZoomRange: ClosedRange<CGFloat>?
     let selection: Binding<Set<MarkupOrderedSet.ElementID>>?
     let visibleFrame: Binding<CGRect>?
@@ -395,14 +395,14 @@ public struct PaperMarkupCanvas<ID: Hashable>: View {
 
     public init(
         markup: EditableField<ID, PaperMarkup>, features: FeatureSet? = nil, maximumLinearExposure: CGFloat? = nil,
-        configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)? = nil, zoomRange: ClosedRange<CGFloat>? = nil,
+        configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)? = nil, zoomRange: ClosedRange<CGFloat>? = nil,
         selection: Binding<Set<MarkupOrderedSet.ElementID>>? = nil, visibleFrame: Binding<CGRect>? = nil, adornments: Binding<[MarkupAdornment]>? = nil,
         adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)? = nil, onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)? = nil
     ) {
         self.markup = markup
         self.features = features
         self.maximumLinearExposure = maximumLinearExposure
-        self.configureScroll = configureScroll
+        self.configureInitialScroll = configureInitialScroll
         validZoomRange = zoomRange.flatMap { range in range.lowerBound > 0 && range.upperBound.isFinite ? range : nil }
         self.selection = selection
         self.visibleFrame = visibleFrame

@@ -110,9 +110,9 @@ struct DarwinExportsTests {
         #expect(document.documents.contains { $0.text.transcript.contains("RASM") })
     }
 
-    @Test(arguments: [TextRecognitionLevel.accurate, .fast]) func recognizesRenderedText(level: TextRecognitionLevel) throws {
+    @Test(arguments: ["Accurate", "Fast"]) func recognizesRenderedText(level: String) throws {
         let image = try renderTextImage("RASM 2026")
-        let transcripts: [Transcript] = try unsafe recognize(image, options: #"{"languages":["en-US"],"words":["RASM"],"level":"\#(level.rawValue)"}"#, invoke: DarwinExportsABI.recognizeText)
+        let transcripts: [Transcript] = try unsafe recognize(image, options: #"{"languages":["en-US"],"words":["RASM"],"level":"\#(level)"}"#, invoke: DarwinExportsABI.recognizeText)
         #expect(transcripts.contains { $0.text.contains("RASM") })
     }
 

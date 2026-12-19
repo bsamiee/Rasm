@@ -123,10 +123,9 @@ template <typename Read>
 [[gnu::always_inline, gnu::flatten]] inline auto tetrahedral_sampled(const float3 fraction, const Read corner) -> float3 {
     const auto [high, middle, low] = channel_order(fraction);
     const uint3 axes = uint3(0U, 1U, 2U);
-    const float3 start = corner(int3(0));
-    const float3 first = corner(int3(axes == high));
-    const float3 second = corner(int3(axes != low));
-    return start + fraction[high] * (first - start) + fraction[middle] * (second - first) + fraction[low] * (corner(int3(1)) - second);
+    const float3 ranked(fraction[high], fraction[middle], fraction[low]);
+    const float4 weights = float4(1.0F, ranked) - float4(ranked, 0.0F);
+    return metal::float4x3(corner(int3(0)), corner(int3(axes == high)), corner(int3(axes != low)), corner(int3(1))) * weights;
 }
 
 template <typename Parameters, typename Read>

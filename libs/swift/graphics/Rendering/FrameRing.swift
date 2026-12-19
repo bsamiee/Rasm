@@ -553,8 +553,9 @@ public final class FrameRing: Sendable {
             case nil:
                 switch slotToStore.take() {
                 case .some(var slot):
-                    residency.removePersistent(slot.scratch.trimUnusedSlabs(afterIdleFrames: trimIdleFrames))
-                    residency.registerPersistent(slot.scratch.consumeUnregisteredBuffers())
+                    let retired = slot.scratch.trimUnusedSlabs(afterIdleFrames: trimIdleFrames)
+                    let allocated = slot.scratch.consumeUnregisteredBuffers()
+                    residency.updatePersistent(adding: allocated.lazy.map { $0 as any MTLAllocation }, removing: retired.lazy.map { $0 as any MTLAllocation })
                     residency.acquireTransient(retentions.allocations)
                     held.nextSubmissionID += 1
                     let ticket = held.nextSubmissionID

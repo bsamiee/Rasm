@@ -1,19 +1,18 @@
 #include "graphics/imaging/finish/dither.h"
+#include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto ordered_offset(const Palette_parameters parameters, const float3, const float, const uint2 position) -> float3 {
-    return float3(ordered_threshold(parameters.dither.thresholds, position + dither_origin(parameters.dither.period)));
+    return float3(ordered_threshold(parameters.dither.thresholds, position, parameters.dither.period));
 }
 
 template <auto& Draw>
 inline auto noise_offset(const Palette_parameters parameters, const float3 color, const float spread, const uint2 position) -> float3 {
-    const float3 draw = Draw(parameters.dither.thresholds, position, parameters.dither.period);
     const float max_code = 1.0F / metal::max(spread, 1.0F / 255.0F);
-    return triangular(draw, metal::saturate(color) * max_code, max_code);
+    return noise_threshold<Draw>(parameters.dither, position, metal::saturate(color) * max_code, max_code);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,13 +23,12 @@ template <auto& Offset>
     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
     constant Palette_parameters& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 palette[256];
     const auto entry = cached_table(palette, entries, index, size.x * size.y);
     const uint colors = table_size(entries);
-    const uint2 position = grid_position(within, origin);
+    const uint2 position = grid_position(origin);
     const float4 color = unpremultiply_translucent(input.read(position));
     const float spread = palette_spread(colors);
     const float3 lift = color.a > 0.0F && parameters.strength != 0.0F ? spread * parameters.strength * Offset(parameters, color.rgb, spread, position) : float3(0.0F);
@@ -50,16 +48,19 @@ INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_offset<blue_dra
     threadgroup float4 palette[32];
     threadgroup metal::atomic_float bins[32][4];
     const uint count = seeds.get_width();
-    const uint size = samples.get_width() * samples.get_height();
+    const uint2 extent = texture_extent(samples);
+    const uint size = extent.x * extent.y;
     each(lane, count, width, [&](const uint slot) { palette[slot] = seeds.read(uint2(slot, 0U)); });
     each(0U, passes, 1U, [&](const uint) {
         each(lane, count * 4U, width, [&](const uint index) { metal::atomic_store_explicit(&bins[index / 4U][index % 4U], 0.0F, metal::memory_order_relaxed); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         each(lane, size, width, [&](const uint index) {
-            const float4 pixel = samples.read(uint2(index % samples.get_width(), index / samples.get_width()));
-            const uint slot = uint(nearest_entry(count, 0.0F, [&](const uint at) { return metal::distance_squared(pixel.rgb, palette[at].rgb); }));
-            const float4 value = float4(pixel.rgb, 1.0F) * pixel.a;
-            each(0U, 4U, 1U, [&](const uint channel) { metal::atomic_fetch_add_explicit(&bins[slot][channel], value[channel], metal::memory_order_relaxed); });
+            const float4 pixel = samples.read(uint2(index % extent.x, index / extent.x));
+            each(0U, uint(pixel.a != 0.0F), 1U, [&](const uint) {
+                const uint slot = nearest_entry(count, [&](const uint at) { return metal::distance_squared(pixel.rgb, palette[at].rgb); });
+                const float4 value = float4(pixel.rgb, 1.0F) * pixel.a;
+                each(0U, 4U, 1U, [&](const uint channel) { metal::atomic_fetch_add_explicit(&bins[slot][channel], value[channel], metal::memory_order_relaxed); });
+            });
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         each(lane, count, width, [&](const uint slot) {
@@ -82,8 +83,9 @@ INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_offset<blue_dra
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 weights[64];
     threadgroup float4 palette[256];
-    const auto weight = cached_table(weights, parameters.dither.weights, lane, size.x * size.y);
-    const auto entry = cached_table(palette, entries, lane, size.x * size.y);
+    const uint lanes = size.x * size.y;
+    const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes);
+    const auto entry = cached_table(palette, entries, lane, lanes);
     const uint colors = table_size(entries);
-    diffused(output, input, parameters.dither, weight, parameters.strength, [=](const float3 value) { return nearest_color(entry, colors, value); }, carry, group, lane, size.x * size.y);
+    diffused(output, input, parameters.dither, weight, parameters.strength, [=](const float3 value) { return nearest_color(entry, colors, value); }, carry, group, lane, lanes);
 }

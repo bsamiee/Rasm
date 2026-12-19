@@ -31,7 +31,7 @@ extension Installation {
 }
 
 private struct Held: Sendable {
-    let stamp: [Duration]?
+    let stamp: (directory: Duration, information: Duration)?
     let read: Result<Installation, ApplicationError>
 }
 
@@ -51,10 +51,10 @@ extension Installation {
             let query = NSMetadataQuery()
             let applications = NSPredicate(format: "%K == %@", NSMetadataItemContentTypeKey, UTType.applicationBundle.identifier)
             let updates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage<NSMetadataQuery>.self, bufferSize: bufferCapacity)
-            let (launches, launched) = AsyncStream<[ApplicationError]>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
+            let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
             let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in
-                let notify: (() -> Void)? = [change.oldValue, change.newValue].compacted().joined().contains { application in application.activationPolicy == .regular } ? { launched.yield([]) } : nil
-                notify?()
+                func membership(_ applications: [NSRunningApplication]?) -> Set<URL> { Set((applications ?? []).lazy.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)) }
+                _ = membership(change.oldValue) != membership(change.newValue) ? launched.yield() : nil
             }
             var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: bufferCapacity).makeAsyncIterator()
             query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [applications, spotlight(predicate, within: applications, unknown: applications)])
@@ -73,35 +73,39 @@ extension Installation {
             }
             _ = await started ? gathering.next(isolation: #isolation) : nil
             let initialFailures: [ApplicationError] = started ? [] : [.init(.refused)]
-            let refresh: @MainActor @Sendable ([URL: Held], [ApplicationError]) async -> [URL: Held] = { held, failures in
-                let indexed: [Result<URL, ApplicationError>] = (started ? indexedApplications(in: query).map(Result.success) : []) + (await applicationsOnDisk(in: roots))
-                let running: [URL] = NSWorkspace.shared.runningApplications.filter { application in
-                    !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil && application.matches(predicate)
-                }.compactMap(\.bundleURL)
-                let (listing, reads) = await read(indexed.compactMap { $0[case: \.success] } + running, reusing: held)
-                continuation.yield(
-                    Listing(
-                        installations: listing.installations.filter { installation in installation.matches(predicate) },
-                        unreadable: initialFailures + failures + indexed.compactMap { $0[case: \.failure] } + listing.unreadable))
-                return reads
+            let changes = merge(
+                updates.map { _ in (filesChanged: false, failures: [ApplicationError]()) }, launches.map { _ in (filesChanged: false, failures: [ApplicationError]()) },
+                files.compactMap { delivery -> (filesChanged: Bool, failures: [ApplicationError])? in
+                    switch delivery {
+                    case .success(.events(let batch, _))
+                    where batch.contains(where: { event in
+                        event.mustScanSubDirs || event.url == infoPlist(in: event.url.deletingLastPathComponent().deletingLastPathComponent())
+                            || event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
+                    }): (true, [])
+                    case .success(.fresh), .success(.resumed): (true, [])
+                    case .success(.events): nil
+                    case .failure(let failure): (true, [ApplicationError(.file(failure))])
+                    }
+                })
+            let initial = roots.isEmpty ? [(filesChanged: true, failures: [ApplicationError]())] : []
+            let cache = (catalog: [URL: Held](), disk: Optional<[Result<URL, ApplicationError>]>.none)
+            _ = await chain(initial.async, changes).reduce(into: cache) { @MainActor @Sendable held, change in
+                held.disk = change.filesChanged ? await applicationsOnDisk(in: roots) : held.disk
+                switch held.disk {
+                case let disk?:
+                    let indexed = started ? indexedApplications(in: query) : []
+                    let running: [URL] = NSWorkspace.shared.runningApplications.filter { application in
+                        !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil && application.matches(predicate)
+                    }.compactMap(\.bundleURL)
+                    let (listing, reads) = await read(indexed + disk.compactMap { $0[case: \.success] } + running, reusing: held.catalog)
+                    continuation.yield(
+                        Listing(
+                            installations: listing.installations.filter { installation in installation.matches(predicate) },
+                            unreadable: initialFailures + change.failures + disk.compactMap { $0[case: \.failure] } + listing.unreadable))
+                    held.catalog = reads
+                case nil: ()
+                }
             }
-            _ = await chain(
-                [[ApplicationError]()].async,
-                merge(
-                    updates.map { _ -> [ApplicationError] in [] }, launches,
-                    files.compactMap { delivery -> [ApplicationError]? in
-                        switch delivery {
-                        case .success(.events(let batch, _))
-                        where batch.contains(where: { event in
-                            event.mustScanSubDirs || event.url == infoPlist(in: event.url.deletingLastPathComponent().deletingLastPathComponent())
-                                || event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
-                                    && (!started || roots.contains(event.url.deletingLastPathComponent()))
-                        }): []
-                        case .success(.events), .success(.fresh), .success(.resumed): nil
-                        case .failure(let failure): [ApplicationError(.file(failure))]
-                        }
-                    })
-            ).reduce(into: [URL: Held]()) { @Sendable held, failures in held = await refresh(held, failures) }
         }
         continuation.onTermination = { _ in following.cancel() }
         return listings.removeDuplicates()
@@ -155,13 +159,13 @@ extension Installation {
         let refreshed = await withTaskGroup(of: (bundle: URL, held: Held?).self) { group in
             bundles.forEach { bundle in
                 group.addTask {
-                    let stamp = Result { () throws(ApplicationError) in
-                        try ApplicationError.catching { try bundle.ifPresent { try [Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)] } }
+                    let stamp = Result { () throws(ApplicationError) -> (directory: Duration, information: Duration)? in
+                        try ApplicationError.catching { try bundle.ifPresent { try (Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)) } }
                     }
                     let held: Held? =
                         switch (stamp, kept[bundle]) {
                         case (.success(nil), _): nil
-                        case (.success(let stamp?), let reused?) where reused.stamp == stamp: reused
+                        case (.success(let stamp?), let reused?) where reused.stamp.map({ $0 == stamp }) == true: reused
                         case (.success(let stamp?), _): Held(stamp: stamp, read: Result { () throws(ApplicationError) in try Self(resolvedDirectory: bundle) })
                         case (.failure(let failure), _): Held(stamp: nil, read: .failure(failure))
                         }

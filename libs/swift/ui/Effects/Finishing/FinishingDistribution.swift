@@ -8,21 +8,17 @@ internal import simd
 
 public struct FinishingColorMatch: ComputeEffect {
     public struct Configuration: Equatable, Sendable {
-        public var histogramBins: Int
-        public var maxSampleExtent: Int
+        public let histogramBins: Int
+        public let maxSampleExtent: Int
+        public let adaptation: Float
 
         public static let standard = Self()
 
-        public init(histogramBins: Int = 128, maxSampleExtent: Int = 64) {
+        public init(histogramBins: Int = 128, maxSampleExtent: Int = 64, adaptation: Float = 0.75) {
             self.histogramBins = max(2, histogramBins)
             self.maxSampleExtent = max(1, maxSampleExtent)
+            self.adaptation = adaptation.isFinite ? simd_clamp(adaptation, 0, 1) : 0.75
         }
-    }
-
-    private struct Scratch: Sendable {
-        let table: any MTLTexture
-        let curve: any MTLTexture
-        let histogram: any MTLBuffer
     }
 
     public let lattice: any MTLTexture
@@ -44,32 +40,43 @@ public struct FinishingColorMatch: ComputeEffect {
     ) throws(RenderingError) -> Self {
         try RenderingError.require(2...128 ~= size, .parameters)
         let (side, bins) = (Int(size), configuration.histogramBins)
-        let table: (String) throws(RenderingError) -> any MTLTexture = { label throws(RenderingError) in
-            try session.makeTexture(width: side, height: side, pixelFormat: .rgba16Float, label: label, depth: side)
-        }
+        let lattice = try session.makeTexture(width: side, height: side, pixelFormat: .rgba16Float, label: "Finishing.ColorMatch", depth: side)
         let scratch = try session.resources(of: Self.self, for: (side, bins), in: graph) { allocator throws(RenderingError) in
-            Scratch(
+            (
                 table: try allocator.texture(width: side, height: side, pixelFormat: .rgba16Float, label: "Finishing.ColorMatchScratch", depth: side),
                 curve: try allocator.texture(width: bins, height: 1, pixelFormat: .r32Float, label: "Finishing.MatchQuantile"),
-                histogram: try allocator.buffer(of: SIMD2<UInt32>.self, count: bins, label: "Finishing.MatchHistogram"))
+                histogram: try allocator.buffer(of: SIMD2<UInt32>.self, count: bins, label: "Finishing.MatchHistogram")
+            )
         }
-        let lattice = try table("Finishing.ColorMatch")
         try scratch.curve.validateWrite(inputs: [source, reference], device: graph.commandQueue.device, matchingSize: false)
-        let tables = rounds.isMultiple(of: 2) ? [scratch.table, lattice] : [lattice, scratch.table]
-        let extent = SIMD2(UInt32(min(configuration.maxSampleExtent, max(source.width, reference.width))), UInt32(min(configuration.maxSampleExtent, max(source.height, reference.height))))
+        let iterations = configuration.adaptation > 0 ? Int(rounds) : 0
+        let tables = iterations.isMultiple(of: 2) ? [scratch.table, lattice] : [lattice, scratch.table]
+        let requested = SIMD2(min(configuration.maxSampleExtent, max(source.width, reference.width)), min(configuration.maxSampleExtent, max(source.height, reference.height)))
+        let maximumSamples = Double(UInt32.max / UInt32(UInt8.max))
+        let fraction = min(1, (maximumSamples / (Double(requested.x) * Double(requested.y))).squareRoot())
+        let extent = SIMD2(max(1, UInt32(Double(requested.x) * fraction)), max(1, UInt32(Double(requested.y) * fraction)))
         let samples = Pass.Grid.threads(MTLSize(width: Int(extent.x), height: Int(extent.y), depth: 1))
         let histogram = Pass.Argument.buffer(scratch.histogram)
-        let distributions = (0..<Int(rounds)).flatMap { round in
-            let record = Pass.Argument.value(ColorMatchRecord(samples: extent, bins: UInt32(bins), round: UInt32(round), seed: seed))
-            let current = tables[round % 2]
-            return [
-                Pass.fill(scratch.histogram, range: 0..<scratch.histogram.length, value: 0),
-                EffectLibrary.pass("match_sample", textures: [source, reference, current], buffers: [histogram, record], grid: samples),
-                EffectLibrary.pass("match_accumulate", buffers: [histogram, record], grid: .threads(MTLSize(width: 2, height: 1, depth: 1))),
-                EffectLibrary.pass("match_curve", textures: [scratch.curve], buffers: [histogram]),
-                EffectLibrary.pass("match_remap", textures: [tables[(round + 1) % 2], current, scratch.curve], buffers: [record])
-            ]
-        }
+        let distributions: [Pass] =
+            switch iterations {
+            case 0: []
+            default:
+                try { () throws(RenderingError) in
+                    let pipeline = try EffectLibrary.computePipeline("match_accumulate", device: graph.commandQueue.device)
+                    let grid = Pass.Grid.threadgroups(MTLSize(width: 2, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1))
+                    return (0..<iterations).flatMap { round in
+                        let record = Pass.Argument.value(ColorMatchRecord(samples: extent, bins: UInt32(bins), round: UInt32(round), seed: seed, adaptation: configuration.adaptation))
+                        let current = tables[round % 2]
+                        return [
+                            Pass.fill(scratch.histogram, range: 0..<scratch.histogram.length, value: 0),
+                            EffectLibrary.pass("match_sample", textures: [source, reference, current], buffers: [histogram, record], grid: samples),
+                            Pass(pipeline: pipeline, bindings: Pass.bindings(buffers: [histogram, record]), grid: grid),
+                            EffectLibrary.pass("match_curve", textures: [scratch.curve], buffers: [histogram]),
+                            EffectLibrary.pass("match_remap", textures: [tables[(round + 1) % 2], current, scratch.curve], buffers: [record])
+                        ]
+                    }
+                }()
+            }
         let smooth = EffectLibrary.pass("match_smooth", textures: [lattice, scratch.table])
         try EffectLibrary.encode([EffectLibrary.pass("match_identity", textures: [tables[0]])] + distributions + [smooth], into: &graph)
         return Self(lattice: lattice, strength: 1, protection: nil)
@@ -87,30 +94,35 @@ public struct FinishingColorMatch: ComputeEffect {
 }
 
 public struct FinishingStipple: ComputeEffect, Equatable {
-    private struct Storage: Sendable {
-        let positions: any MTLBuffer
-        let arguments: any MTLBuffer
-        let cells: any MTLBuffer
-        let sums: any MTLBuffer
-    }
-
     public let dotCount: Int
     public let radius: ClosedRange<Float>
     public let rounds: UInt8
     public let seed: UInt32
     public let ink: Color
     public let paper: Color
+    public let jitter: Float
+    public let relaxation: Float
+    public let densityPower: Float
+    public let faintDotThreshold: Float
 
     public var authoredColors: Set<Color> { [ink, paper] }
 
-    public init(dotCount: Int, radius: ClosedRange<Float>, rounds: UInt8, ink: Color, paper: Color, seed: UInt32 = 0) throws(RenderingError) {
+    public init(
+        dotCount: Int, radius: ClosedRange<Float>, rounds: UInt8, ink: Color, paper: Color, seed: UInt32 = 0, jitter: Float = 0.7, relaxation: Float = 0.85, densityPower: Float = 1,
+        faintDotThreshold: Float = 0.12
+    ) throws(RenderingError) {
         try RenderingError.require(dotCount > 0 && radius.lowerBound >= 0 && radius.upperBound.isFinite, .parameters)
+        try RenderingError.require(densityPower.isFinite && densityPower > 0 && [jitter, relaxation, faintDotThreshold].allSatisfy { 0...1 ~= $0 }, .parameters)
         self.dotCount = dotCount
         self.radius = radius
         self.rounds = rounds
         self.seed = seed
         self.ink = ink
         self.paper = paper
+        self.jitter = jitter
+        self.relaxation = relaxation
+        self.densityPower = densityPower
+        self.faintDotThreshold = faintDotThreshold
     }
 
     public func encode(
@@ -120,21 +132,22 @@ public struct FinishingStipple: ComputeEffect, Equatable {
         let (width, height) = (source.width, source.height)
         let pixels = width * height
         try RenderingError.require(dotCount <= pixels, .capacity(dotCount, limit: pixels))
-        let storage = try session.resources(of: Self.self, for: (width, height, dotCount, seed), in: graph) { allocator throws(RenderingError) in
-            Storage(
+        let storage = try session.resources(of: Self.self, for: (width, height, dotCount), in: graph) { allocator throws(RenderingError) in
+            (
                 positions: try allocator.buffer(of: SIMD2<Float>.self, count: dotCount, label: "Finishing.StippleSeeds"),
-                arguments: try allocator.seedArguments(MTLSize(width: dotCount, height: 1, depth: 1), label: "Finishing.StippleArguments"),
                 cells: try allocator.buffer(of: UInt32.self, count: pixels, label: "Finishing.StippleIndex"),
-                sums: try allocator.buffer(of: UInt32.self, count: dotCount * 6, label: "Finishing.StippleSums"))
+                sums: try allocator.buffer(of: UInt32.self, count: dotCount * 6, label: "Finishing.StippleSums")
+            )
         }
         let (seedTarget, neighbors, field) = try EffectLibrary.jumpFlood(width: width, height: height, session: session, in: graph)
-        let columns = min(width, max((dotCount + height - 1) / height, Int((Double(dotCount) * Double(width) / Double(height)).squareRoot().rounded(.up))))
+        let columns = min(width, max(1 + (dotCount - 1) / height, Int((Double(dotCount) * Double(width) / Double(height)).squareRoot().rounded(.up))))
         let maximum = Float(max(width, height))
         let record = Pass.Argument.value(
             StippleRecord(
                 ink: EffectDraw.stored(context.resolveRGBA(ink), in: context, for: destination.pixelFormat),
                 paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), image: SIMD2(UInt32(width), UInt32(height)),
-                grid: SIMD2(UInt32(columns), UInt32((dotCount + columns - 1) / columns)), radius: SIMD2(min(radius.lowerBound, maximum), min(radius.upperBound, maximum)), seed: seed))
+                grid: SIMD2(UInt32(columns), UInt32(1 + (dotCount - 1) / columns)), radius: SIMD2(min(radius.lowerBound, maximum), min(radius.upperBound, maximum)), seed: seed, jitter: jitter,
+                relaxation: relaxation, density_power: densityPower, faint_dot_threshold: faintDotThreshold))
         let (positions, cells, sums) = (Pass.Argument.buffer(storage.positions), Pass.Argument.buffer(storage.cells), Pass.Argument.buffer(storage.sums))
         let dots = Pass.Grid.threads(MTLSize(width: dotCount, height: 1, depth: 1))
         let flood =
@@ -144,11 +157,11 @@ public struct FinishingStipple: ComputeEffect, Equatable {
             ] + neighbors
         let gather = [
             Pass.fill(storage.sums, range: 0..<storage.sums.length, value: 0),
-            EffectLibrary.pass("stipple_measure", textures: [source, field], buffers: [cells, sums], grid: .threads(MTLSize(width: width, height: height, depth: 1))),
+            EffectLibrary.pass("stipple_measure", textures: [source, field], buffers: [cells, sums, record], grid: .threads(MTLSize(width: width, height: height, depth: 1))),
             EffectLibrary.pass("stipple_centroid", buffers: [positions, sums, cells, record], grid: dots)
         ]
-        let initialize = EffectLibrary.seed("stipple_initialize", arguments: storage.arguments, buffers: [positions, record])
+        let initialize = EffectLibrary.pass("stipple_initialize", buffers: [positions, record], grid: dots)
         let paint = EffectLibrary.pass("stipple_dots", textures: [destination, source, field], buffers: [cells, positions, record])
-        try EffectLibrary.encode([initialize] + repeatElement(flood + gather, count: Int(rounds)).joined() + flood + [paint], into: &graph, retiring: storage.arguments)
+        try EffectLibrary.encode([initialize] + repeatElement(flood + gather, count: Int(rounds)).joined() + flood + [paint], into: &graph)
     }
 }

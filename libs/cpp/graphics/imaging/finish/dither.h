@@ -63,9 +63,11 @@ inline auto uniform_coded(const float4 straight, const float max_code, const flo
 
 // --- [THRESHOLDS]
 
-inline auto ordered_threshold(const metal_table_texture thresholds, const uint2 position) -> float { return thresholds.read(position % texture_extent(thresholds)).x; }
-
 inline auto dither_origin(const uint period) -> uint2 { return period == 0U ? uint2(0U) : pcg(uint3(period, 0U, 0U)).xy >> 16U; }
+
+inline auto ordered_threshold(const metal_table_texture thresholds, const uint2 position, const uint period = 0U) -> float {
+    return thresholds.read((position + dither_origin(period)) % texture_extent(thresholds)).x;
+}
 
 inline auto white_draws(const metal_table_texture, const uint2 position, const uint period) -> float3 { return unit_draws(pcg(uint3(position, period))); }
 
@@ -77,6 +79,11 @@ inline auto triangular(const float3 draw, const float3 code, const float max_cod
     const float3 rectangular = draw - 0.5F;
     const float3 centered = rectangular * 2.0F;
     return rectangular + metal::saturate(2.0F * metal::min(code, max_code - code)) * (metal::copysign(1.0F - metal::fast::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered) - rectangular);
+}
+
+template <auto& Draw>
+inline auto noise_threshold(const Dither_parameters dither, const uint2 position, const float3 code, const float max_code) -> float3 {
+    return triangular(Draw(dither.thresholds, position, dither.period), code, max_code);
 }
 
 // --- [PALETTES]
@@ -95,20 +102,17 @@ inline auto palette_spread(const uint colors) -> float {
 }
 
 template <typename Distance>
-[[gnu::always_inline]] inline auto nearest_entry(const uint entries, const float absent, const Distance distance) -> float {
-    const auto nearer = [&](const auto& self, const float2 held, const uint entry) __attribute__((always_inline)) -> float2 {
-        const auto next = [&] {
-            const float2 candidate = float2(float(entry), distance(entry));
-            return metal::select(held, candidate, bool2(candidate.y < held.y));
-        };
-        return entry < entries ? self(self, next(), entry + 1U) : held;
-    };
-    return nearer(nearer, float2(absent, INFINITY), 0U).x;
+[[gnu::always_inline]] inline auto nearest_entry(const uint entries, const Distance distance, const uint absent = 0U) -> uint {
+    const uint2 best = fold(0U, entries, 1U, uint2(absent, as_type<uint>(INFINITY)), [&](const uint entry, const uint2 held) {
+        const float separation = distance(entry);
+        return metal::select(held, uint2(entry, as_type<uint>(separation)), bool2(separation < as_type<float>(held.y)));
+    });
+    return best.x;
 }
 
 template <typename Entry>
 [[gnu::always_inline]] inline auto nearest_color(const Entry entry, const uint entries, const float3 color) -> float3 {
-    return entry(uint(nearest_entry(entries, 0.0F, [&](const uint at) { return metal::distance_squared(color, entry(at).rgb); }))).rgb;
+    return entry(nearest_entry(entries, [&](const uint at) { return metal::distance_squared(color, entry(at).rgb); })).rgb;
 }
 
 // --- [DIFFUSION]
@@ -162,7 +166,7 @@ template <typename Weight, typename Quantize>
     each(0U, steps, 1U, [&](const uint step) {
         const uint first = step < work_size.x ? 0U : (step - work_size.x) / lag + 1U;
         each(first + lane, metal::min(work_size.y, step / lag + 1U), lanes, [&](const uint row) { placed(uint2(step - lag * row, row)); });
-        metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
 }
 #endif

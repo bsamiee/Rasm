@@ -499,10 +499,7 @@ auto encode_render(id<MTL4CommandBuffer> _Nonnull command_buffer,
                 const auto& draw = compiled.draw;
                 bind_arguments(vertex_table, draw.vertex_buffers, draw.vertex_textures);
                 bind_arguments(fragment_table, draw.fragment_buffers, draw.fragment_textures);
-                retained_objects.push_back(compiled.pipeline);
-                if (draw.depth_stencil_state != nil) {
-                    retained_objects.push_back(draw.depth_stencil_state);
-                }
+                retained_objects.insert(retained_objects.end(), {compiled.pipeline, draw.depth_stencil_state});
                 launch(encoder, compiled);
             });
             std::ranges::for_each(start, [&](NSUInteger slot) {
@@ -737,15 +734,20 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
             });
         };
         const Overloaded resolve{
-            [&](const Dispatch& dispatch) -> std::expected<std::variant<Kernel, Fill, Copy, Compiled_render>, Compute_error> {
-                return require(nonempty(dispatch.threadgroups.value_or(dispatch.grid)), Compute_failure::grid, "Dispatch grid must be nonempty")
+            [&](Dispatch dispatch) -> std::expected<std::variant<Kernel, Fill, Copy, Compiled_render>, Compute_error> {
+                const auto extent = dispatch.simd_rows ? dispatch.grid : dispatch.threadgroups.value_or(dispatch.grid);
+                return require(nonempty(extent), Compute_failure::grid, "Dispatch grid must be nonempty")
                     .and_then([&] {
                         return require(
                             valid_bindings(held.device, dispatch), Compute_failure::binding, "Expected valid buffers, textures and threadgroup memory in unique slots on the dispatch device");
                     })
                     .and_then([&] { return kernel_pipeline(dispatch); })
                     .and_then([&](id<MTLComputePipelineState> _Nonnull made) {
-                        const MTLSize sizing_grid = dispatch.threadgroups ? dispatch.threadgroup.value_or(MTLSizeMake(made.threadExecutionWidth, 1, 1)) : dispatch.grid;
+                        const auto width = made.threadExecutionWidth;
+                        const auto row = MTLSizeMake(width, 1, 1);
+                        const auto group_size = dispatch.simd_rows ? row : dispatch.threadgroup;
+                        dispatch.threadgroups = dispatch.simd_rows ? MTLSizeMake(1U + (extent.width - 1U) / width, extent.height, extent.depth) : dispatch.threadgroups;
+                        const MTLSize sizing_grid = dispatch.threadgroups ? group_size.value_or(row) : extent;
                         return present(made.reflection, Compute_failure::pipeline, "Missing compute binding reflection")
                             .and_then([&](MTLComputePipelineReflection* reflection) {
                                 return required_bindings(reflection.bindings, dispatch.buffers, dispatch.textures, dispatch.threadgroup_memory, dispatch.entry);
@@ -755,12 +757,12 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                                     Compute_failure::binding,
                                     std::format("{} threadgroup memory exceeds the device limit", dispatch.entry));
                             })
-                            .and_then([&] { return resolve_group(sizing_grid, held.device, made, dispatch.threadgroup); })
+                            .and_then([&] { return resolve_group(sizing_grid, held.device, made, group_size); })
                             .and_then([&](MTLSize group) {
                                 const auto grid = dispatch.threadgroups.value_or(dispatch.grid);
                                 const auto extent_group = dispatch.threadgroups ? group : MTLSizeMake(1U, 1U, 1U);
                                 return require(dispatch_extent_fits(grid, extent_group), Compute_failure::grid, "Dispatch extent exceeds Metal's grid coordinates").transform([&] {
-                                    return Kernel{.pipeline = made, .group = group, .dispatch = dispatch};
+                                    return Kernel{.pipeline = made, .group = group, .dispatch = std::move(dispatch)};
                                 });
                             });
                     });
@@ -893,9 +895,7 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
                         delivery->landed.notify_all();
                     }];
                     const std::array<id<MTL4CommandBuffer>, 1> submitted{command_buffer};
-                    if (held.written.signaledValue < held.submitted) {
-                        [held.queue waitForEvent:held.written value:held.submitted];
-                    }
+                    [held.queue waitForEvent:held.written value:held.submitted];
                     [held.queue commit:submitted.data() count:submitted.size() options:options];
                     [held.queue signalEvent:held.written value:mark];
                     held.reports[slot] = report;

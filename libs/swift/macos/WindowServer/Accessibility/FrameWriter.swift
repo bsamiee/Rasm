@@ -358,5 +358,3 @@ package final class FrameWriter: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Array where Element == WindowServerError.Reason { fileprivate static func ~= (reasons: Self, error: WindowServerError) -> Bool { reasons.contains(error.reason) } }
-
-extension CGAffineTransform { package static var quartzToAppKit: Self { Self(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGDisplayBounds(CGMainDisplayID()).height) } }

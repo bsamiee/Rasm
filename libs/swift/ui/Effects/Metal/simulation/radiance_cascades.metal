@@ -1,10 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/primitives.h"
+#include "graphics/effects/coverage.h"
+#include "graphics/shading/fields.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool radiance_merges [[function_constant(0)]];
+constant bool radiance_half_storage [[function_constant(1)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,19 +29,18 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
         const bool active = t < extent && ray.a > 0.0001F && metal::all(uint2(cell) < size);
         const float4 material = active ? scene.read(uint2(cell)) : float4(0.0F);
         const float alpha = metal::saturate(material.a);
-        const auto vacant = [&](const uint shift) { return occupied.read(uint2(cell) >> shift, shift - 2U).a == 0.0F; };
+        const auto vacant = [&](const uint shift) { return occupied.read(uint2(cell) >> shift, shift - 2U).r == 0.0F; };
         const int mask = active && alpha == 0.0F && !metal::is_null_texture(occupied) ? (vacant(8U) ? 255 : vacant(6U) ? 63 : vacant(4U) ? 15 : vacant(2U) ? 3 : 0) : 0;
         const int2 remaining = metal::select(cell, ~cell, positive) & mask;
         const float2 boundary = metal::fma(float2(remaining), inverse, next);
         const float end = metal::min3(boundary.x, boundary.y, extent);
         const float distance = end - t;
-        const float opacity = distance <= 0.0F || alpha == 0.0F ? 0.0F
-                              : alpha == 1.0F                   ? 1.0F
-                              : alpha < 0x1p-10F                ? alpha * distance * (1.0F + 0.5F * (1.0F - distance) * alpha)
-                                                                : 1.0F - metal::fast::powr(1.0F - alpha, distance);
-        const float attenuation = falloff == 0.0F ? 1.0F : metal::fast::exp(-falloff * (start + t + 0.5F * distance));
-        const float3 emitted = alpha > 0.0F ? material.rgb * (attenuation * opacity / alpha) : float3(0.0F);
-        const float4 merged = merge_segments(ray, float4(emitted, 1.0F - opacity));
+        const auto absorbed = [&] {
+            const float opacity = alpha == 1.0F ? 1.0F : alpha < 0x1p-10F ? alpha * distance * (1.0F + 0.5F * (1.0F - distance) * alpha) : optical_coverage(-metal::log(1.0F - alpha) * distance);
+            const float attenuation = falloff == 0.0F ? 1.0F : metal::fast::exp(-falloff * (start + t + 0.5F * distance));
+            return merge_segments(ray, float4(material.rgb * (attenuation * opacity / alpha), 1.0F - opacity));
+        };
+        const float4 merged = distance > 0.0F && alpha > 0.0F ? absorbed() : ray;
         const bool2 crossed = boundary <= metal::min(boundary.x, boundary.y);
         const int2 traversed = mask == 0 ? int2(0) : metal::clamp(int2(metal::floor((end - next) * metal::abs(direction))) + 1, int2(0), remaining);
         const int2 advance = metal::select(traversed, remaining + 1, crossed);
@@ -60,14 +61,18 @@ static inline auto cone_average(const metal::texture2d<float, metal::access::sam
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void field_radiance_occupancy(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {
-    const uint2 limit(input.get_width() - 1U, input.get_height() - 1U);
-    const auto row = [&](const uint y) {
-        const auto present = [&](const uint x) { return input.read(metal::min(4U * gid + uint2(x, y), limit)).a > 0.0F; };
-        return present(0U) || present(1U) || present(2U) || present(3U);
+[[kernel]] void field_radiance_occupancy(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant shader_texture_channel& channel [[buffer(0)]],
+    const uint2 gid [[thread_position_in_grid]]) {
+    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
+    const auto row = [&](const int y) {
+        const int2 at = 4 * int2(gid) + int2(0, y);
+        const auto [left, middle_left] = input.block_read<2, 1>(edge, at);
+        const auto [middle_right, right] = input.block_read<2, 1>(edge, at, int2(2, 0));
+        return metal::any(float4(left[channel], middle_left[channel], middle_right[channel], right[channel]) > 0.0F);
     };
-    output.write(float4(float(row(0U) || row(1U) || row(2U) || row(3U))), gid);
+    output.write(float4(float(row(0) || row(1) || row(2) || row(3))), gid);
 }
 
 [[kernel]] void field_radiance_trace(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -88,7 +93,9 @@ static inline auto cone_average(const metal::texture2d<float, metal::access::sam
     const float start = base_interval * (scale - 1.0F) / 3.0F;
     const float4 near = trace_segment(scene, occupied, uv * float2(scene.get_width(), scene.get_height()) + direction * start, direction, base_interval * scale, falloff, start);
     const auto merged = [&] { return merge_segments(near, cone_average(upper, side * 2U, 4U * ray, uv)); };
-    output.write(is_function_constant_defined(radiance_merges) && radiance_merges && near.a > 0.0F ? merged() : near, gid);
+    const float4 result = is_function_constant_defined(radiance_merges) && radiance_merges && near.a > 0.0F ? merged() : near;
+    constexpr float maximum_half = float(HALF_MAX);
+    output.write(is_function_constant_defined(radiance_half_storage) && radiance_half_storage ? float4(metal::clamp(result.rgb, -maximum_half, maximum_half), result.a) : result, gid);
 }
 
 [[kernel]] void field_radiance_resolve(

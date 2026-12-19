@@ -201,12 +201,12 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
         case url
         case executable
 
-        var traits: (title: LocalizedStringKey, field: LocalizedStringKey, fileSelectable: Bool) {
+        var traits: (title: LocalizedStringKey, field: LocalizedStringKey) {
             switch self {
-            case .application: ("Application", "Bundle Identifier", false)
-            case .document: ("Document", "File Path", true)
-            case .url: ("URL", "URL", false)
-            case .executable: ("Executable", "Executable Path", true)
+            case .application: ("Application", "Bundle Identifier")
+            case .document: ("Document", "File Path")
+            case .url: ("URL", "URL")
+            case .executable: ("Executable", "Executable Path")
             }
         }
     }
@@ -333,7 +333,9 @@ struct ZoneLayoutEditorView: View {
                 Picker("Mode", selection: Binding(get: { model.mode.kind }, set: { apply(.convert(to: $0)) })) {
                     ForEach(ZoneEditorMode.Kind.allCases, id: \.self) { kind in Text(ZoneEdit.convert(to: kind).traits.title).tag(kind) }
                 }.pickerStyle(.segmented)
-                if case .canvas = model.mode {
+                switch model.mode {
+                case .grid: EmptyView()
+                case .canvas:
                     actions([.add(reference.insetBy(dx: reference.width / 4, dy: reference.height / 4))])
                     Menu("Select Zone") { ForEach(zones.indices, id: \.self) { zone in Button("Zone \(zone + 1)") { model.selection = [zone] } } }.disabled(zones.isEmpty)
                 }
@@ -373,8 +375,8 @@ struct ZoneLayoutEditorView: View {
 
     @ViewBuilder private func geometryControls(size: CGSize, reference: CGRect) -> some View {
         let minimumSize = model.metrics.minimumZoneSize
-        switch (model.mode, size.isPositiveFinite) {
-        case (.grid(let grid), true):
+        switch (model.mode, size.isPositiveFinite, model.selection.first) {
+        case (.grid(let grid), true, _):
             ForEach([LayoutAxis.horizontal, .vertical], id: \.self) { axis in
                 ForEach(grid.dividers(along: axis), id: \.index) { divider in
                     let isAcross = axis == .horizontal
@@ -386,25 +388,23 @@ struct ZoneLayoutEditorView: View {
                     }.position(x: unit.x * size.width, y: unit.y * size.height)
                 }
             }
-        case (.canvas(let canvas), true):
-            if model.selection.count == 1, let zone = model.selection.first, canvas.zones.indices.contains(zone) {
-                let frame = canvas.fitting(canvas.zones[zone], minimumSize: minimumSize)
-                let scale = CGSize(width: size.width / reference.width, height: size.height / reference.height)
-                ZoneGeometryHandle(
-                    kind: .move, space: canvasSpace, title: Text("Move zone \(zone + 1)"),
-                    value: Text("\(frame.minX, format: .number.precision(.fractionLength(0))) from left, \(frame.minY, format: .number.precision(.fractionLength(0))) from top")
-                ) { translation in apply(.reshape(zone, to: frame.offsetBy(dx: translation.width / scale.width, dy: translation.height / scale.height))) }.position(
-                    x: frame.midX * scale.width, y: frame.midY * scale.height)
-                ZoneGeometryHandle(
-                    kind: .resize, space: canvasSpace, title: Text("Resize zone \(zone + 1)"),
-                    value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high")
-                ) { translation in
-                    let width = min(max(minimumSize.width, frame.width + translation.width / scale.width), reference.maxX - frame.minX)
-                    let height = min(max(minimumSize.height, frame.height + translation.height / scale.height), reference.maxY - frame.minY)
-                    apply(.reshape(zone, to: CGRect(origin: frame.origin, size: CGSize(width: width, height: height))))
-                }.position(x: frame.maxX * scale.width, y: frame.maxY * scale.height)
-            }
-        case (_, false): EmptyView()
+        case (.canvas(let canvas), true, let zone?) where model.selection.count == 1 && canvas.zones.indices.contains(zone):
+            let frame = canvas.fitting(canvas.zones[zone], minimumSize: minimumSize)
+            let scale = CGSize(width: size.width / reference.width, height: size.height / reference.height)
+            ZoneGeometryHandle(
+                kind: .move, space: canvasSpace, title: Text("Move zone \(zone + 1)"),
+                value: Text("\(frame.minX, format: .number.precision(.fractionLength(0))) from left, \(frame.minY, format: .number.precision(.fractionLength(0))) from top")
+            ) { translation in apply(.reshape(zone, to: frame.offsetBy(dx: translation.width / scale.width, dy: translation.height / scale.height))) }.position(
+                x: frame.midX * scale.width, y: frame.midY * scale.height)
+            ZoneGeometryHandle(
+                kind: .resize, space: canvasSpace, title: Text("Resize zone \(zone + 1)"),
+                value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high")
+            ) { translation in
+                let width = min(max(minimumSize.width, frame.width + translation.width / scale.width), reference.maxX - frame.minX)
+                let height = min(max(minimumSize.height, frame.height + translation.height / scale.height), reference.maxY - frame.minY)
+                apply(.reshape(zone, to: CGRect(origin: frame.origin, size: CGSize(width: width, height: height))))
+            }.position(x: frame.maxX * scale.width, y: frame.maxY * scale.height)
+        case (.canvas, _, _), (_, false, _): EmptyView()
         }
     }
 
@@ -561,7 +561,7 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                     Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)") }.formatted()).font(.caption2.monospacedDigit())
                 }.tag(candidate.id)
             }.frame(minHeight: rowHeight, idealHeight: rowHeight * CGFloat(min(metrics.maxVisibleCandidateRows, max(1, model.candidates.count))))
-            if let selected = model.candidates.first(where: { $0.id == model.selectedID }) {
+            model.candidates.first(where: { $0.id == model.selectedID }).map { selected in
                 WorkspaceLaunchTargetEditor(
                     draft: Binding {
                         model.launchDrafts[selected.id] ?? WorkspaceLaunchDraft(selected.launchTarget, defaultBundleID: selected.bundleID)
@@ -600,11 +600,17 @@ private struct WorkspaceLaunchTargetEditor: View {
                 Picker("Kind", selection: $draft.kind) { ForEach(WorkspaceLaunchDraft.Kind.allCases, id: \.self) { kind in Text(kind.traits.title).tag(kind) } }
                 HStack {
                     TextField(traits.field, text: $draft.value).textFieldStyle(.bordered)
-                    if traits.fileSelectable { Button("Choose File…") { isChoosingFile = true } }
+                    switch draft.kind {
+                    case .document, .executable: Button("Choose File…") { isChoosingFile = true }
+                    case .application, .url: EmptyView()
+                    }
                 }
-                if draft.kind == .executable {
-                    if !draft.arguments.isEmpty {
-                        ScrollView {
+                switch draft.kind {
+                case .application, .document, .url: EmptyView()
+                case .executable:
+                    draft.arguments.isEmpty
+                        ? nil
+                        : ScrollView {
                             VStack(spacing: theme.spacing.xs) {
                                 ForEach(draft.arguments.enumerated(), id: \.element.id) { index, argument in
                                     HStack {
@@ -623,11 +629,12 @@ private struct WorkspaceLaunchTargetEditor: View {
                                 }
                             }
                         }.frame(idealHeight: CGFloat(min(draft.arguments.count, metrics.maxVisibleArgumentRows)) * (Typography.Role.body.defaultPointSize + theme.spacing.lg))
-                    }
                     Button("Add Argument", systemImage: "plus") { draft.addArgument() }
                 }
-                if let fileError { Text(fileError).font(theme.typography.caption).foregroundStyle(.secondary) }
-                if draft.target == nil { Text("Enter a valid \(Text(traits.field)) to save this launch target.").font(theme.typography.caption).foregroundStyle(.secondary) }
+                Group {
+                    fileError.map { Text($0) }
+                    draft.target == nil ? Text("Enter a valid \(Text(traits.field)) to save this launch target.") : nil
+                }.font(theme.typography.caption).foregroundStyle(.secondary)
             }
         }.fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.item]) { result in
             switch result {

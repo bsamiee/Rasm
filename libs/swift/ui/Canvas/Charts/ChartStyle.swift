@@ -1,5 +1,22 @@
-public import CoreGraphics
+internal import Algorithms
+public import Charts
+internal import CoreGraphics
+internal import Interface
+internal import OrderedCollections
 public import SwiftUI
+
+extension ChartSeriesStyle.Symbol {
+    internal var shape: BasicChartSymbolShape {
+        switch self {
+        case .circle: .circle
+        case .square: .square
+        case .diamond: .diamond
+        case .triangle: .triangle
+        case .cross: .cross
+        case .plus: .plus
+        }
+    }
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -85,3 +102,91 @@ public struct ChartStyle: Equatable, Hashable, Sendable {
 extension EnvironmentValues { @Entry public var chartStyle: ChartStyle = .standard }
 
 extension View { public func chartStyle(_ style: ChartStyle) -> some View { environment(\.chartStyle, style) } }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
+    @Environment(\.chartStyle) private var chartStyle
+    @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.pixelLength) private var pixelLength
+
+    let series: [Series]
+    let overrides: [Series: Color]
+    let showsAxes: Bool
+    var labels: OrderedDictionary<Series, String>?
+    var xLabel: (@MainActor (AxisValue) -> Text?)?
+    var yLabel: (@MainActor (AxisValue) -> Text?)?
+
+    private var colors: [Color] {
+        let palette = theme.colors.chartSeries
+        return (palette.isEmpty ? [theme.colors.accent] : palette).map { color in color.color(for: colorScheme, contrast: contrast).swiftUIColor }
+    }
+
+    func body(content: Content) -> some View {
+        let palette = colors
+        let axisStroke = showsAxes ? StrokeStyle(lineWidth: hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: chartStyle.axisLineWidthMultiplier)) : nil
+        let range = zip(series, palette.cycled()).map { id, color in overrides[id] ?? color }
+        return chart(content, palette: palette, range: range).chartXAxis {
+            axisStroke.map { stroke in
+                AxisMarks { tick in
+                    AxisGridLine(stroke: stroke).foregroundStyle(theme.colors.borderSubtle)
+                    AxisTick(stroke: stroke).foregroundStyle(theme.colors.border)
+                    switch xLabel?(tick) {
+                    case let text?: AxisValueLabel { text.font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
+                    case nil: AxisValueLabel().font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+                    }
+                }
+            }
+        }.chartYAxis {
+            axisStroke.map { stroke in
+                AxisMarks { tick in
+                    AxisGridLine(stroke: stroke).foregroundStyle(theme.colors.borderSubtle)
+                    switch yLabel?(tick) {
+                    case let text?: AxisValueLabel { text.font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
+                    case nil: AxisValueLabel().font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+                    }
+                }
+            }
+        }.background(theme.colors.canvas)
+    }
+
+    @ViewBuilder private func chart(_ content: Content, palette: [Color], range: [Color]) -> some View {
+        let styled = styled(content, colors: palette, range: range)
+        switch labels {
+        case let labels? where !labels.isEmpty:
+            styled.chartLegend(position: .bottom, alignment: .leading) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: theme.spacing.sm) { legend(labels, colors: range) }
+                    VStack(alignment: .leading, spacing: theme.spacing.xxs) { legend(labels, colors: range) }
+                }
+            }
+        case .some: styled.chartLegend(.hidden)
+        case nil: styled
+        }
+    }
+
+    private func legend(_ labels: OrderedDictionary<Series, String>, colors: [Color]) -> some View {
+        let indicatorSize = chartStyle.legendIndicatorSize ?? theme.spacing.xs
+        return ForEach(Array(zip(series, colors)), id: \.0) { id, color in
+            HStack(spacing: theme.spacing.xxs) {
+                Circle().fill(color).frame(width: indicatorSize, height: indicatorSize).accessibilityHidden(true)
+                labels[id].map { Text(verbatim: $0).font(theme.typography.caption) }
+            }
+        }
+    }
+
+    @ViewBuilder private func styled(_ content: Content, colors: [Color], range: [Color]) -> some View {
+        switch series {
+        case []: content.chartForegroundStyleScale(range: colors).foregroundStyle(colors[0])
+        default: content.chartForegroundStyleScale(domain: series, range: range, type: .category).foregroundStyle(colors[0])
+        }
+    }
+}
+
+extension View {
+    public func chartAppearance<Series: Plottable & Hashable>(series: [Series], colors: [Series: Color] = [:], showsAxes: Bool = true) -> some View {
+        modifier(ChartAppearance(series: Array(series.uniqued()), overrides: colors, showsAxes: showsAxes))
+    }
+}

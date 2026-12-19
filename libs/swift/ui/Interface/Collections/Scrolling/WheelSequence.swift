@@ -126,11 +126,12 @@ package enum WheelDelivery {
     private enum Destination {
         case receiver(Receiver)
         case native(NativeRoute)
+        case detached
 
         var receiver: Receiver? {
             switch self {
             case .receiver(let receiver): receiver
-            case .native: nil
+            case .native, .detached: nil
             }
         }
     }
@@ -177,17 +178,12 @@ package enum WheelDelivery {
         let receiver = receivers.removeValue(forKey: ObjectIdentifier(view))
         receiver?.view = nil
         switch (receiver, ownership.owner) {
-        case (let removed?, .receiver(let active)) where removed === active: view.interrupt()
+        case (let removed?, .receiver(let active)) where removed === active:
+            ownership = ownership.map { _ in .detached }
+            view.interrupt()
         default: break
         }
-        switch receivers.isEmpty {
-        case true:
-            ownership = .idle
-            awaitingDirection = nil
-            observation = nil
-            window.map(Self.windows.removeObject(forKey:))
-        case false: break
-        }
+        retireIfIdle()
     }
 
     // --- [ROUTING]
@@ -197,7 +193,10 @@ package enum WheelDelivery {
         ownership = .idle
         awaitingDirection = nil
         owner?.receiver?.view?.interrupt()
+        retireIfIdle()
     }
+
+    private func retireIfIdle() { (receivers.isEmpty && ownership.owner == nil && awaitingDirection == nil ? window : nil).map(Self.windows.removeObject(forKey:)) }
 
     private func handles(_ event: NSEvent) -> Bool {
         switch WheelEvent(event) {
@@ -207,6 +206,7 @@ package enum WheelDelivery {
     }
 
     private func handles(_ event: NSEvent, sample: WheelEvent) -> Bool {
+        defer { retireIfIdle() }
         let timing = sample.timing
         let location = sample.locationInWindow
         let pending = awaitingDirection
@@ -242,6 +242,7 @@ package enum WheelDelivery {
         case (_, _, .native(let route)):
             route.deliver(event)
             return true
+        case (_, _, .detached): return true
         case (.release, _, nil), (.cancel, _, nil):
             pending?.fallback?.deliver(event)
             return pending?.fallback != nil
@@ -288,14 +289,7 @@ package enum WheelDelivery {
 
 @MainActor private final class WheelReceiver: NSView {
     var onDelivery: (@MainActor (WheelDelivery) -> Bool)?
-    var isReceiverEnabled = true {
-        didSet {
-            switch isReceiverEnabled {
-            case true: reconcile()
-            case false: disconnect()
-            }
-        }
-    }
+    var isReceiverEnabled = true { didSet { isReceiverEnabled ? reconcile() : disconnect() } }
 
     private var wheels: WindowWheels?
 

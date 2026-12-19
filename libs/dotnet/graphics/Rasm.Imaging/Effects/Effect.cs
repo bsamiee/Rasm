@@ -106,6 +106,7 @@ public sealed record EffectNeeds {
 
     internal static EffectNeeds FromLeaves(object state)
         => state switch {
+            Starfield field => field.CoverageNeeds,
             Coverage coverage => coverage.Needs,
             CoverageLayer layer => layer.Source.Needs,
             CoverageSource source => source.Needs,

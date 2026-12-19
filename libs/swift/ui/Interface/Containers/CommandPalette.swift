@@ -44,7 +44,28 @@ extension View { func commandPalette(using overlays: OverlayController?, command
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@MainActor private final class CommandPaletteFailureBox { var handler: (@MainActor @Sendable (any Error) -> Void)? }
+public struct PanelSections<Primary: View, Results: View>: View {
+    @Environment(\.theme) private var theme
+    private let containerSpacing: CGFloat?
+    private let sectionSpacing: CGFloat?
+    private let primary: Primary
+    private let results: Results?
+
+    public init(containerSpacing: CGFloat? = nil, sectionSpacing: CGFloat? = nil, showsResults: Bool = true, @ContentBuilder primary: () -> Primary, @ContentBuilder results: () -> Results) {
+        self.containerSpacing = containerSpacing
+        self.sectionSpacing = sectionSpacing
+        self.primary = primary()
+        self.results = showsResults ? results() : nil
+    }
+
+    public var body: some View {
+        let spacing = containerSpacing ?? theme.spacing.contentPadding
+        VStack(alignment: .leading, spacing: sectionSpacing ?? theme.spacing.item) {
+            GlassEffectContainer(spacing: spacing) { primary }
+            results.map { results in GlassEffectContainer(spacing: spacing) { results } }
+        }
+    }
+}
 
 private struct WindowCommandPalette: ViewModifier {
     private struct Installation: Equatable {
@@ -59,10 +80,8 @@ private struct WindowCommandPalette: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.commandPaletteConfiguration) private var configuration
     @State private var dispatch = CommandDispatch()
-    @State private var failureBox = CommandPaletteFailureBox()
 
     func body(content: Content) -> some View {
-        failureBox.handler = configuration.onFailure
         let mount = overlays?.mountID
         let installation = Installation(mount: mount, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey)
         let fallbackWidth = theme.panels.commandPaletteMaxWidth
@@ -92,18 +111,21 @@ private struct WindowCommandPalette: ViewModifier {
                 default: break
                 }
             }
-        }.environment(\.commandCenter, center).observeWindow(onEvent: { event, _ in dispatch.handleWindowEvent(event, center: center) }) { window in dispatch.attach(to: window, center: center) }
-            .onChange(of: installation, initial: true) { [weak failureBox] in
-                center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage) { [weak controller = overlays, weak failureBox] error in
-                    switch (failureBox?.handler, controller, mount) {
-                    case (let handler?, _, _): handler(error)
-                    case (nil, let controller?, let mount?) where controller.mountID == mount:
-                        controller.presentHUD(
-                            OverlayHUDConfiguration(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle"))
-                    default: break
+        }.environment(\.commandCenter, center).observeWindow(
+            onUpdate: {
+                center.onFailure =
+                    configuration.onFailure ?? { [weak controller = overlays] error in
+                        switch (controller, mount) {
+                        case (let controller?, let mount?) where controller.mountID == mount:
+                            controller.presentHUD(
+                                OverlayHUDConfiguration(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle"))
+                        default: break
+                        }
                     }
-                }
-            }.onChange(of: [mount, overlays?.modalEntryID]) { center.rebuild() }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
+            }, onEvent: { event, _ in dispatch.handleWindowEvent(event, center: center) }
+        ) { window in dispatch.attach(to: window, center: center) }.onChange(of: installation, initial: true) {
+            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage)
+        }.onChange(of: [mount, overlays?.modalEntryID]) { center.rebuild() }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
     }
 }
 
@@ -129,23 +151,25 @@ struct CommandPaletteView: View {
 
     var body: some View {
         let matches = center.inventory.results(query: query, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { command in command.id != .palette }
-        let eligibleIDs = matches.map(\.id).filter(center.canSubmit)
+        let order = matches.compactMap { command in center.canSubmit(command.id) ? command.id : nil }
+        let eligible = Set(order)
+        let activeID = activeHighlight(in: order, eligible: eligible)
         let height = configuration.maxHeight
         let fittedHeight = height.isFinite && height > 0 ? height : theme.panels.commandPaletteMaxHeight
 
-        PanelSections(showsResults: true) {
-            searchField(eligibleIDs: eligibleIDs)
+        PanelSections {
+            searchField(eligibleIDs: order, eligible: eligible)
         } results: {
             switch matches.first {
             case nil: ContentUnavailableView.search(text: query)
             case .some:
                 SelectableList(
-                    matches, selection: .activation(selected: Set(highlightedID.map { [$0] } ?? [])), selectionKey: \.id, isSelectable: { center.canSubmit($0.id) }, maxFittedHeight: fittedHeight,
+                    matches, selection: .activation(selected: activeID.map { Set([$0]) } ?? []), selectionKey: \.id, isSelectable: { eligible.contains($0.id) }, maxFittedHeight: fittedHeight,
                     highlightedID: $highlightedID, onActivate: { command in onSelect(command.id) }
                 ) { command, isSelected, isHighlighted in commandRow(command, isSelected: isSelected, isHighlighted: isHighlighted) }.surface(.panel, in: theme.surfaceShape(.panel))
             }
-        }.onExitCommand { (isComposing ? nil : dismissOrClear)?() }.onChange(of: query) { highlightedID = eligibleIDs.first }.onChange(of: eligibleIDs, initial: true) {
-            highlightedID = highlightedID.flatMap { eligibleIDs.contains($0) ? $0 : nil } ?? eligibleIDs.first
+        }.onExitCommand { (isComposing ? nil : dismissOrClear)?() }.onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) {
+            highlightedID = activeHighlight(in: order, eligible: eligible)
         }.padding(.top, theme.spacing.xxl)
     }
 
@@ -164,7 +188,9 @@ struct CommandPaletteView: View {
         }
     }
 
-    private func searchField(eligibleIDs: [CommandID]) -> some View {
+    private func activeHighlight(in order: [CommandID], eligible: Set<CommandID>) -> CommandID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
+
+    private func searchField(eligibleIDs: [CommandID], eligible: Set<CommandID>) -> some View {
         let placeholder = configuration.placeholder ?? .search
         let font = theme.typography.title3.resolve(in: fontContext).ctFont as NSFont
         let ink = NSColor(cgColor: theme.colors.resolved(for: colorScheme, contrast: contrast)[.primary].cgColor) ?? .labelColor
@@ -175,7 +201,7 @@ struct CommandPaletteView: View {
                 isComposing: $isComposing,
                 commands: NativeFieldCommands(
                     onSubmit: { _ in
-                        switch highlightedID.flatMap({ eligibleIDs.contains($0) ? $0 : nil }) ?? eligibleIDs.first {
+                        switch activeHighlight(in: eligibleIDs, eligible: eligible) {
                         case let active?:
                             onSelect(active)
                             return true
@@ -186,16 +212,9 @@ struct CommandPaletteView: View {
                         dismissOrClear()
                         return true
                     },
-                    onMoveUp: { modifiers in
-                        switch modifiers.isEmpty ? RovingDelta.up.listTarget(in: eligibleIDs, current: highlightedID) : nil {
-                        case let id?:
-                            highlightedID = id
-                            return true
-                        case nil: return false
-                        }
-                    },
-                    onMoveDown: { modifiers in
-                        switch modifiers.isEmpty ? RovingDelta.down.listTarget(in: eligibleIDs, current: highlightedID) : nil {
+                    onMove: { steps, modifiers in
+                        let direction: RovingDelta = steps < 0 ? .up : .down
+                        switch modifiers.isEmpty ? direction.listTarget(in: eligibleIDs, current: highlightedID) : nil {
                         case let id?:
                             highlightedID = id
                             return true

@@ -5,6 +5,7 @@ internal import Dispatch
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Synchronization
 internal import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -84,7 +85,7 @@ enum Socket {
     }
 
     static func serve(
-        at url: URL, allowedUser: UserID, maxLineBytes: Int, backlog: Int32, onReady: @Sendable () -> Void, onDrop: @escaping @Sendable (JSONRPCError) -> Void,
+        at url: URL, allowedUser: UserID, maxLineBytes: Int, backlog: Int32, maxConnections: Int?, onReady: @Sendable () -> Void, onDrop: @escaping @Sendable (JSONRPCError) -> Void,
         _ serve: @escaping @Sendable (Peer) async throws(JSONRPCError) -> Void
     ) async throws(JSONRPCError) {
         let failed = { (code: Errno) in JSONRPCError.Reason.socket(url, code) }
@@ -131,17 +132,34 @@ enum Socket {
             }, cleanup: { () throws(JSONRPCError) in try JSONRPCError.catching(as: failed, directory.descriptor.unlock) },
             combine: { primary, cleanup in JSONRPCError(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) })
         let (clients, source, closed) = accepting(on: listener, allowedUser: allowedUser, backlog: backlog, onDrop: onDrop)
+        let connections = Mutex(0)
         onReady()
         let ended = await Result { () async throws(JSONRPCError) in
             try await JSONRPCError.catching {
                 try await withThrowingDiscardingTaskGroup { group in
                     defer { group.cancelAll() }
                     try await clients.forEach { client in
-                        group.addTask {
-                            switch await Result(catching: { () async throws(JSONRPCError) in try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) }) {
-                            case .failure(let failure) where !failure.reason.is(\.cancelled): onDrop(failure)
-                            case .failure, .success: ()
+                        let admitted = connections.withLock { count in
+                            switch maxConnections {
+                            case let limit? where count >= limit: return false
+                            default:
+                                count += 1
+                                return true
                             }
+                        }
+                        let scheduled = (admitted ? client : nil).map { client in
+                            group.addTaskUnlessCancelled {
+                                defer { connections.withLock { $0 -= 1 } }
+                                switch await Result(catching: { () async throws(JSONRPCError) in try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) }) {
+                                case .failure(let failure) where !failure.reason.is(\.cancelled): onDrop(failure)
+                                case .failure, .success: ()
+                                }
+                            }
+                        }
+                        return switch scheduled {
+                        case .some(true): ()
+                        case .some(false): connections.withLock { $0 -= 1 }
+                        case nil: onDrop(JSONRPCError(.atCapacity))
                         }
                     }
                 }
@@ -224,12 +242,7 @@ enum Socket {
         source.setEventHandler {
             _ = sequence(state: source) { source -> Result<Int32, Errno>? in
                 let available = source.isCancelled ? nil : listener.descriptor
-                return available.map { socket in
-                    switch Darwin.accept(socket.rawValue, nil, nil) {
-                    case let descriptor where descriptor >= 0: .success(descriptor)
-                    default: .failure(Errno(rawValue: errno))
-                    }
-                }
+                return available.map { socket in Result(catching: { () throws(Errno) in try fileCall { Darwin.accept(socket.rawValue, nil, nil) } }) }
             }.first { result in
                 switch result {
                 case .failure(.wouldBlock): return true

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "graphics/effects/lighting.h"
+#include "graphics/shading/brdf.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/noise.h"
 #include "materials/finish_lighting.h"
@@ -38,20 +40,34 @@ static inline auto finish_color(const Surface_material sample, const float3 norm
     const float3 projected = across - normal * metal::dot(across, normal);
     const float3 fallback = metal::cross(normal, float3(0.0F, 1.0F, 0.0F));
     const float3 tangent = safe_normalize(metal::length_squared(projected) > 1e-6F ? projected : fallback);
-    const Surface_lighting lighting{
-        normal,
+    const float3 base = sample.color.rgb;
+    const float3 view(0.0F, 0.0F, 1.0F);
+    const float roughness = metal::saturate(metal::fast::sqrt(sample.roughness * sample.roughness + finish.roughness_from_slope * variance));
+    const auto lobes = shading::make_brdf_lobes(normal,
         tangent,
-        sample.color.rgb,
-        float3(0.0F, 0.0F, 1.0F),
-        metal::saturate(metal::fast::sqrt(sample.roughness * sample.roughness + finish.roughness_from_slope * variance)),
-        sample.metalness,
-        finish.anisotropy * sample.anisotropy_weight,
-        finish.clear_coat,
-        finish.coat_roughness,
-        sample.sheen,
-        float4(finish.film.thickness, finish.film.refractive_index, finish.film.substrate_index, finish.film.strength)
+        view,
+        {.base_color = packed_float3(base),
+            .roughness = roughness,
+            .metalness = sample.metalness,
+            .anisotropy = finish.anisotropy * sample.anisotropy_weight,
+            .clear_coat = finish.clear_coat,
+            .coat_roughness = finish.coat_roughness,
+            .sheen = sample.sheen,
+            .film_thickness = finish.film.thickness,
+            .film_ior = finish.film.refractive_index,
+            .substrate_ior = finish.film.substrate_index,
+            .film_strength = finish.film.strength},
+        finish.dielectric_f0);
+    const float fresnel = fresnel_schlick(metal::saturate(metal::dot(view, normal)), finish.dielectric_f0);
+    const float3 specular = metal::mix(float3(fresnel), base, sample.metalness);
+    const metal::float3x3 colors(finish.sky.rgb * finish.sky.a, finish.horizon.rgb * finish.horizon.a, finish.strip.rgb * finish.strip.a);
+    const float3 environment = studio_environment(metal::reflect(-view, normal), float2(roughness, finish.environment), colors);
+    const float3 ambient = base * ((1.0F - sample.metalness) * finish.environment) + environment * specular;
+    const device shader_finish_light* const lights = field.lights();
+    const auto lit = [&](const auto& self, const float3 sum, const uint index) -> float3 {
+        return index < finish.lights ? self(self, sum + shading::evaluate_brdf_lobe(lobes, lights[index].direction) * lights[index].color.rgb, index + 1U) : sum;
     };
-    return shade_finish(lighting, finish, field.lights());
+    return lit(lit, ambient, 0U);
 }
 
 template <typename Pattern>

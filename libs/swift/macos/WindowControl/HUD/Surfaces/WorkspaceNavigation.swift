@@ -289,7 +289,7 @@ struct WorkspaceNavigationView: View {
                     OptionControl("Windows", items: items, selection: .single(selection))
                 }.environment(\.layoutDirection, layoutDirection).frame(width: tab.band.width, height: tab.band.height).position(x: tab.band.midX, y: tab.band.midY)
             }
-            if let workspaceBand {
+            workspaceBand.map { workspaceBand in
                 Picker(
                     "Workspace",
                     selection: Binding(get: { navigation.workspace }, set: { destination in send(.execute(command: .workspace(action: .switchTo(slot: destination.slot, on: destination.surface)))) })

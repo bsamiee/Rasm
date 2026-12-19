@@ -60,9 +60,9 @@ On macOS the default shell includes `apple`. The same slice supplies `ci-apple` 
 - Shell `default` links its `editorTools` at `.cache/editor-tools` on activation, where editors outside any shell run them
 
 Xcode and SwiftPM ownership:
-- Select the newest Xcode release, betas included, with `xcode-select`, as it supplies the SDK and the SwiftPM loading manifests in `xcodebuild`
-- Manifests `xcodebuild` loads (root and its local packages) name the SwiftPM release Xcode embeds, as Xcode refuses newer `swift-tools-version` lines
-- Manifests SwiftPM alone builds (benchmark packages, `BenchmarkSupport`) name the toolchain bundle's release and state settings as package defaults
+- Select the newest Xcode, including betas, for its SDK and embedded SwiftPM. Match `swift-tools-version` to the SwiftPM that loads each manifest
+- Xcode loads the root and local manifests with its embedded SwiftPM, including when an external toolchain compiles the sources
+- Standalone SwiftPM loads benchmark and support manifests with the selected toolchain bundle
 - Each `Package.resolved` pins Swift packages, and no Nix input reaches them
 - Forge's `cpp` row reads `MACOSX_DEPLOYMENT_TARGET` from `Package.swift` for compilers, CMake, `metal`, and SwiftLint
 
@@ -107,7 +107,8 @@ Benchmark manifests:
 - Benchmark packages reach root through `.package(path:)` and name its products under `workspaceIdentity`, the checkout folder name
 - `swift-headless-benchmarks` and `swift-metal-benchmarks` declare one `BenchmarkPlugin` executable per `suites` key at `Benchmarks/<Suite>`
 - Benchmark manifests declare each remote package whose products a suite names (`swift-tagged`)
-- Benchmark manifests state settings in `defaultSwiftSettings` and `defaultLinkerSettings`, and targets add rows as `[.defaults, <row>]`
+- Omitted target settings inherit package defaults. Insert them into an explicit list with `.defaults`
+- Explicit target settings without `.defaults` replace inherited settings, including with an empty list
 - Benchmarks stay outside the root package, as scheme `Rasm-Package` builds every executable target of the root package
 
 ## [04]-[SETTINGS]
@@ -172,8 +173,10 @@ Package, build, and test settings in force:
 |  [12]   | `project.xcproj` in place of `project.pbxproj`    | App projects              | Project files `xcprojformatter` formats and Nx reads   |
 |  [13]   | `testInteropMode`                                 | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability       |
 |  [14]   | `testTimeoutsEnabled`                             | `Rasm-Package.xctestplan` | Time limits on every test                              |
-|  [15]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`      | `Rasm-Package.xctestplan` | Metal API and Rasm shader checks abort on faults       |
+|  [15]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`      | Metal host plan           | Shader faults abort opted-in pipelines                 |
 |  [16]   | Alpha analyzer checkers, `-analyzer-werror`       | `.config/metal.cfg`       | Every MSL analyzer finding fails the check             |
+
+`Rasm-Package-Metal.xctestplan` selects shader validation per pipeline. The compiled pipeline reports the effective state in `shaderValidation`.
 
 Layering rules:
 - Swift and linker settings repeat in each manifest and `app.xcconfig`, and a change edits every copy in one commit
@@ -184,31 +187,32 @@ Layering rules:
 - `PRODUCT_BUNDLE_IDENTIFIER` derives from `PRODUCT_NAME` in `app.xcconfig`, so projects state no bundle id
 
 Metal compilation:
-- `MetalShaderPlugin` compiles a target's `Metal/` folder with the `.metal` files of its direct C dependencies into `default.metallib`
-- `MetalShaderPlugin` passes `<package>/.config/metal.cfg` through `--config`, which its `-fdepfile-entry` row makes an input of every shader
-- `MetalCompiler` decodes `MTL_MATH_MODE`, `MTL_MATH_FP32_FUNCTIONS`, and `MTL_ENABLE_DEBUG_INFO` from the build environment after `metal.cfg`
-- Xcode's own Metal rule compiles no shader, as each `Metal/` folder is excluded, so `MTL_*` rows reach shaders through `MetalCompiler` alone
-- `metal` derives the language revision from `MACOSX_DEPLOYMENT_TARGET`, so no flag names a `-std=metal*` revision
+- `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
+- SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
+- `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
+- Exclude `Metal/` from target sources so the build command owns the shader library
+- Metal selects its language revision from the deployment target
 
 ## [05]-[TARGETS]
 
 `@rasm/nx-swift` infers projects on macOS from `Package.swift`, `*.xcodeproj/project.xcproj`, and `*.xcworkspace/contents.xcworkspacedata`:
 
-| [INDEX] | [PROJECT]                   | [ROOT]                           | [TARGETS]                                                       |
-| :-----: | :-------------------------- | :------------------------------- | :-------------------------------------------------------------- |
-|  [01]   | `Rasm-Package`              | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `test`, `upgrade`, `clean`                    |
+| [INDEX] | [PROJECT]                   | [ROOT]                           | [TARGETS]                                                          |
+| :-----: | :-------------------------- | :------------------------------- | :----------------------------------------------------------------- |
+|  [01]   | `Rasm-Package`              | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `test`, `upgrade`, `clean`                       |
 |  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `check`, `install`, `archive`, `pack`, `clean` |
-|  [03]   | Suites on a shader target   | Suite folder                     | `test-host`, with `metadata.host` `metal`                       |
-|  [04]   | Benchmark packages          | Package folder                   | `upgrade`, `clean`                                              |
-|  [05]   | Benchmark executables       | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound |
-|  [06]   | C and ObjC++ modules        | Module folder                    | `check` and `fix` through `clang-tidy`                          |
-|  [07]   | Other modules               | Target folder                    | None, as graph nodes for `nx affected`                          |
+|  [03]   | Suites on a shader target   | Suite folder                     | `test-host`, with `metadata.host` `metal`                          |
+|  [04]   | Benchmark packages          | Package folder                   | `upgrade`, `clean`                                                 |
+|  [05]   | Benchmark executables       | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound    |
+|  [06]   | C and ObjC++ modules        | Module folder                    | `check` and `fix` through `clang-tidy`                             |
+|  [07]   | Other modules               | Target folder                    | None, as graph nodes for `nx affected`                             |
 
 Inference rules:
 - Root package projects merge into `Rasm-Package`, and packages a workspace scheme builds get no `swift build` or `swift test` target
 - Xcode targets pass `-onlyUsePackageVersionsFromResolvedFile`, `-skipMacroValidation`, `-skipPackagePluginValidation`, and this Mac's arch
 - App `build` defaults to the scheme's launch configuration, and `release` builds Release without archiving
-- `archive` writes each scheme’s `.xcarchive` and `pack` consumes it. Nx runs Xcode tasks exclusively because the schemes share DerivedData and package checkouts
+- `archive` writes each scheme's `.xcarchive` for `pack` to consume
+- Nx serializes Xcode tasks because schemes share DerivedData and package checkouts
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
@@ -226,11 +230,13 @@ Commands:
 - `nx build Rasm-Package` -> compiles the root package and its test targets
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
-- `nx test-host <Target>Tests` -> runs the suite uncached in its default plan or its named plans when none is the default. Use `-c <plan>` to select a named plan
+- `nx test-host <Target>Tests` -> runs uncached using the default plan or all named plans when none is default
+- `nx test-host <Target>Tests -c <plan>` -> runs one named plan
 - `nx check <container>` -> cleans and analyzes each scheme in `$CACHE_DIR/xcode/Analysis`, then runs `swiftlint analyze` over that compiler log
 - `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
-- `nx install <App>` -> reuses intermediates in `.artifacts/swift/<App>/installation/<scheme>/<configuration>` and stages a fresh app and symbols for each install. Use `-c debug` for an unstripped Debug build
-- `nx bench <benchmark target>` -> compares one suite with the merge base of HEAD, `-c smoke` running each case once and `-c stacks` recording allocation stacks
+- `nx install <App>` -> stages an app and symbols using intermediates in `.artifacts/swift/<App>/installation/<scheme>/<configuration>`
+- `nx install <App> -c debug` -> stages an unstripped Debug app
+- `nx bench <benchmark target>` -> compares one suite with the merge base of HEAD. Use `docs/benchmarks/swift.md` for benchmark configurations
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
 - Its upgrade then relinks the workspace lock to the root lock, resolves through `xcodebuild`, and runs both clean commands
 - `nx clean Rasm-Package` -> runs `swift package clean` and one `xcodebuild clean` for the workspace, which removes the build folders of every scheme
@@ -250,7 +256,9 @@ Suites, fixtures, and runs:
 
 ## [07]-[PUBLISHING]
 
-Apps are release projects, and Swift library products stay unpublished:
+SwiftPM rejects products from versioned dependencies when their target graph uses `.unsafeFlags`. Use typed manifest settings for redistributable packages.
+
+Apps are release projects:
 - `MARKETING_VERSION` in project `build-settings` of each `project.xcproj` is the version, and `CURRENT_PROJECT_VERSION` reads it
 - Version actions write `MARKETING_VERSION` into project `build-settings`, and read the current version from the Sparkle appcast
 - Apps sign with `CODE_SIGN_STYLE = Manual` and the SDK's `Apple Development` identity under `DEVELOPMENT_TEAM` of `app.xcconfig`
@@ -344,7 +352,8 @@ Cases that cost sessions time:
 - `.build` in a package folder or the checkout root -> delete it, as a run without `--scratch-path` wrote it
 - `Package.resolved` edited by hand, or the workspace lock replaced by a file -> run `nx upgrade`, which keeps the symlink
 - `.product(name:package:)` written in a target -> add the product to its `catalog` row and name it as a string
-- Soft-deprecation or type-check scope errors -> replace the call with its successor or split the expression, keeping both flags
+- Soft-deprecated API -> adopt its replacement at the owning call
+- Type-check scope error -> bind the ambiguous result at a concrete type or give the closure an explicit result type
 - `project.pbxproj` written -> write `project.xcproj` and format it with `xcrun xcprojformatter`
 - `LM_SKIP_METADATA_EXTRACTION = YES` without a target override -> keep `LM_SKIP_METADATA_EXTRACTION[target=WindowControl] = NO` for App Intents
 - Bundle id or Debug optimization set in a project -> delete the row, as `app.xcconfig` derives the id and holds Debug rows

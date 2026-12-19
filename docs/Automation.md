@@ -77,7 +77,8 @@ Swift pushes a stream Node keeps current: installed applications, running instan
 - `Automation/Session/SessionLifecycle.swift` observes lifetime, enables manual Accessibility once launched, and quits instances
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
-- `Automation/Actions/StepExecution.swift` delivers each step once, waits on `quiescence()`, and checks `PressSurface` for window drags or resizes
+- `ActionExecution.swift` prepares each step and `ActionDelivery.swift` routes input. `ActionConfirmation.swift` owns quiescence and readback
+- `InputPlanning.swift` identifies the pressed window surface for drags and resizes
 - `Automation/Input/InputRoute.swift` posts authenticated events within `from` and `through` bounds, using `withActivation` for background focus
 - `Automation/Session/Standing.swift` records changes to pointer, front application, key focus, and window order during a step
 - `Automation/Session/ForegroundGrant.swift` grants foreground access when a caller requests `activate` or observes `foreground`

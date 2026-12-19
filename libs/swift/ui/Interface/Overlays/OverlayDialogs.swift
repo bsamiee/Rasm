@@ -172,12 +172,8 @@ struct PromptDialogCard: View {
                     },
                     onCancel: {
                         let defersEscape = overlayContext?.requiresTwoStageEscape == true || overlayContext?.hasCloseVeto == true
-                        switch defersEscape {
-                        case true: return false
-                        case false:
-                            handle.dismiss()
-                            return true
-                        }
+                        (defersEscape ? nil : handle)?.dismiss()
+                        return !defersEscape
                     })
             ).overlay(alignment: .leading) {
                 (text.isEmpty && !isComposing ? configuration.placeholder.map { Text($0) } : nil).map { prompt in

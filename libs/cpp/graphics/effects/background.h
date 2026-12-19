@@ -162,6 +162,8 @@ typedef struct shader_ridges {
     float relief;
     float parallax;
     float shade;
+    float crest_width;
+    float crest_gain;
 } shader_ridges;
 
 // --- [SKY]
@@ -177,6 +179,10 @@ typedef struct shader_sky_air {
     float turbidity;
     float sun;
     uint32_t samples;
+    simd_float2 scale_heights;
+    float planet_radius;
+    float atmosphere_height;
+    float aerosol_asymmetry;
 } shader_sky_air;
 
 typedef struct shader_clear_sky {
@@ -184,6 +190,8 @@ typedef struct shader_clear_sky {
     simd_float3 sun;
     float exposure;
     metal_display_encoding encoding;
+    float solar_radius;
+    simd_float3 solar_radiance;
 } shader_clear_sky;
 
 typedef struct shader_clouds {
@@ -203,7 +211,22 @@ typedef struct shader_clouds {
     float erosion;
     float jitter;
     simd_float4 profile;
+    simd_float2 history_offset;
+    float planet_radius;
+    float history_rejection;
 } shader_clouds;
+
+enum { shader_ground_cover_capacity = 32 };
+
+typedef struct shader_ground_species {
+    simd_float2 height;
+    float half_width;
+    float flexibility;
+    simd_float4 tint;
+    simd_float4 root;
+    simd_float4 tip;
+    float cumulative_weight;
+} shader_ground_species;
 
 typedef struct shader_ground_cover {
     shader_coverage cover;
@@ -215,7 +238,7 @@ typedef struct shader_ground_cover {
     simd_uint2 patches;
     uint32_t blades;
     uint32_t species;
-    uint32_t columns;
+    uint32_t rows;
     uint32_t seed;
     float clump;
     float sway;
@@ -223,7 +246,12 @@ typedef struct shader_ground_cover {
     float gust_wavelength;
     float gust_phase;
     float terrain_alignment;
+    simd_float2 taper;
+    float clustering;
+    float distant_width;
 } shader_ground_cover;
+
+enum { shader_weather_maximum_layers = 8 };
 
 typedef struct shader_weather {
     shader_scatter scatter;
@@ -236,6 +264,13 @@ typedef struct shader_weather {
     float sway;
     float haze;
     uint32_t layers;
+    float gust_rate;
+    float trail_cells;
+    float tail_width;
+    float tail_opacity;
+    float head_opacity;
+    float trail_falloff;
+    float edge_softness;
 } shader_weather;
 
 typedef struct shader_snow_cover {
@@ -260,6 +295,52 @@ typedef struct shader_snow_cover {
     uint32_t reserved;
 } shader_snow_cover;
 
+enum { shader_ocean_bands = 3, shader_ocean_wave_maps_per_band = 2, shader_ocean_fft_radix = 16 };
+
+typedef struct shader_ocean_spectrum {
+    simd_float3 sizes;
+    simd_float2 wind;
+    float fetch;
+    float depth;
+    float minimum_wind_speed;
+    float peak_enhancement;
+    float directional_spread;
+    float isotropic_share;
+    uint32_t seed;
+} shader_ocean_spectrum;
+
+typedef struct shader_ocean_evolution {
+    simd_float3 sizes;
+    simd_float2 time;
+    float depth;
+    float choppiness;
+} shader_ocean_evolution;
+
+typedef struct shader_ocean_foam {
+    simd_float3 sizes;
+    simd_float2 displacement;
+    simd_float2 breaking;
+    float retention;
+} shader_ocean_foam;
+
+typedef struct shader_ocean_surface {
+    shader_sky_camera camera;
+    simd_float3 sizes;
+    simd_float3 observer;
+    simd_float3 sun;
+    simd_float3 water;
+    simd_float3 foam;
+    simd_float3 absorption;
+    simd_float2 breaking;
+    float sunlight;
+    float foam_coverage;
+    float roughness;
+    float refractive_index;
+    float depth;
+    float horizon;
+    metal_display_encoding encoding;
+} shader_ocean_surface;
+
 static_assert(sizeof(shader_color_point) == 24U && alignof(shader_color_point) == 8U);
 static_assert(sizeof(shader_color_field) == 20U && alignof(shader_color_field) == 4U);
 static_assert(sizeof(shader_girih) == 80U && alignof(shader_girih) == 16U);
@@ -270,11 +351,16 @@ static_assert(sizeof(shader_threads) == 96U && alignof(shader_threads) == 16U);
 static_assert(sizeof(shader_hex_wave) == 16U && alignof(shader_hex_wave) == 8U);
 static_assert(sizeof(shader_hex_pulse) == 64U && alignof(shader_hex_pulse) == 16U);
 static_assert(sizeof(shader_truchet) == 80U && alignof(shader_truchet) == 16U);
-static_assert(sizeof(shader_ridges) == 80U && alignof(shader_ridges) == 16U);
+static_assert(sizeof(shader_ridges) == 96U && alignof(shader_ridges) == 16U);
 static_assert(sizeof(shader_sky_camera) == 32U && alignof(shader_sky_camera) == 16U);
-static_assert(sizeof(shader_sky_air) == 32U && alignof(shader_sky_air) == 16U);
-static_assert(sizeof(shader_clear_sky) == 64U && alignof(shader_clear_sky) == 16U);
-static_assert(sizeof(shader_clouds) == 128U && alignof(shader_clouds) == 16U);
-static_assert(sizeof(shader_ground_cover) == 224U && alignof(shader_ground_cover) == 16U);
-static_assert(sizeof(shader_weather) == 352U && alignof(shader_weather) == 16U);
+static_assert(sizeof(shader_sky_air) == 64U && alignof(shader_sky_air) == 16U);
+static_assert(sizeof(shader_clear_sky) == 80U && alignof(shader_clear_sky) == 16U);
+static_assert(sizeof(shader_clouds) == 144U && alignof(shader_clouds) == 16U);
+static_assert(sizeof(shader_ground_species) == 80U && alignof(shader_ground_species) == 16U);
+static_assert(sizeof(shader_ground_cover) == 240U && alignof(shader_ground_cover) == 16U);
+static_assert(sizeof(shader_weather) == 384U && alignof(shader_weather) == 16U);
 static_assert(sizeof(shader_snow_cover) == 128U && alignof(shader_snow_cover) == 16U);
+static_assert(sizeof(shader_ocean_spectrum) == 64U && alignof(shader_ocean_spectrum) == 16U);
+static_assert(sizeof(shader_ocean_evolution) == 32U && alignof(shader_ocean_evolution) == 16U);
+static_assert(sizeof(shader_ocean_foam) == 48U && alignof(shader_ocean_foam) == 16U);
+static_assert(sizeof(shader_ocean_surface) == 176U && alignof(shader_ocean_surface) == 16U);
