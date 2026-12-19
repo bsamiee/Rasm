@@ -81,7 +81,7 @@ inline constexpr auto tile_pass = [](const Compute_harness& harness, const vecto
         .buffers =
             {{.index = 0, .buffer = checked(harness.upload(std::array{uniforms}))},
                 {.index = 1, .buffer = checked(harness.upload(ranges))},
-                {.index = 2, .buffer = checked(harness.upload(std::vector<vector_tile_bin>(tile_count_of(uniforms), {UINT32_MAX, UINT32_MAX})))},
+                {.index = 2, .buffer = checked(harness.upload(std::vector<vector_tile_bin>(tile_count_of(uniforms), {.offset = UINT32_MAX, .count = UINT32_MAX})))},
                 {.index = 3, .buffer = checked(harness.upload(initial))}},
         .simd_rows = true
     };

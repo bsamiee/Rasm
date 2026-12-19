@@ -104,10 +104,14 @@ TEST_CASE("Row sorting orders each span by seam phase then key, holds gaps, and 
                 {0.0F, 1, 0, 0}}
         };
         constexpr auto rows = 3UZ;
-        const auto pixels = std::views::indices(width * rows);
-        const auto keys = pixels | std::views::transform([&](std::size_t pixel) { return pattern[(pixel % width + (pixel / width) * 3) % pattern.size()]; }) | std::ranges::to<std::vector>();
-        const auto input = pixels | std::views::transform([=](std::size_t pixel) {
-            return std::array{static_cast<float>(pixel % width), static_cast<float>(pixel / width), -static_cast<float>(pixel), 0.5F};
+        const auto cells = std::views::indices(width * rows) | std::views::transform([=](std::size_t at) { return std::pair{at / width, at % width}; });
+        const auto keys = cells | std::views::transform([&](const auto cell) {
+            const auto [row, column] = cell;
+            return pattern[(column + row * 3) % pattern.size()];
+        }) | std::ranges::to<std::vector>();
+        const auto input = cells | std::views::transform([=](const auto cell) {
+            const auto [row, column] = cell;
+            return std::array{static_cast<float>(column), static_cast<float>(row), -static_cast<float>(row * width + column), 0.5F};
         }) | std::ranges::to<std::vector>();
         const Image image{.extent = MTLSizeMake(width, rows, 1)};
         const auto network = std::bit_ceil(std::max(2UZ, width));

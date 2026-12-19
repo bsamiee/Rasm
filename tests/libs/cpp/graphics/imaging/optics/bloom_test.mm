@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 #include "../image.hpp"
@@ -30,12 +31,14 @@ TEST_CASE("Ghost copies average the narrow and wide sources with cyclic color wi
     @autoreleasepool {
         constexpr auto width = 5UZ;
         constexpr auto height = 3UZ;
-        const auto coordinates = std::views::indices(width * height);
-        const auto narrow = coordinates | std::views::transform([](std::size_t at) static {
-            return std::array{0.125F * static_cast<float>(1UZ + at % width), 0.25F * static_cast<float>(at / width), 0.875F, 1.0F};
+        const auto cells = std::views::indices(width * height) | std::views::transform([](std::size_t at) static { return std::pair{at / width, at % width}; });
+        const auto narrow = cells | std::views::transform([](const auto cell) static {
+            const auto [y, x] = cell;
+            return std::array{0.125F * static_cast<float>(1UZ + x), 0.25F * static_cast<float>(y), 0.875F, 1.0F};
         }) | std::ranges::to<std::vector>();
-        const auto wide = coordinates | std::views::transform([](std::size_t at) static {
-            return std::array{0.75F, 0.125F * static_cast<float>(height - at / width), 0.25F * static_cast<float>(at % width), 0.25F};
+        const auto wide = cells | std::views::transform([](const auto cell) static {
+            const auto [y, x] = cell;
+            return std::array{0.75F, 0.125F * static_cast<float>(height - y), 0.25F * static_cast<float>(x), 0.25F};
         }) | std::ranges::to<std::vector>();
         const Image image{.extent = MTLSizeMake(width, height, 1)};
         const Ghost_copies settings{.count = count, .first = 1, .last = 1, .modulation = colored ? 1.0F : 0.0F, .shift = 0};
@@ -45,9 +48,9 @@ TEST_CASE("Ghost copies average the narrow and wide sources with cyclic color wi
                 .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
                 .textures = {{.index = 1, .texture = image.plane(narrow, width)}, {.index = 2, .texture = image.plane(wide, width)}}});
         REQUIRE(actual.size() == narrow.size());
-        std::ranges::for_each(coordinates, [&](std::size_t at) {
-            const auto x = at % width;
-            const auto y = at / width;
+        std::ranges::for_each(cells, [&](const auto cell) {
+            const auto [y, x] = cell;
+            const auto at = y * width + x;
             CAPTURE(x, y);
             const auto dx = static_cast<double>(2 * x + 1) / static_cast<double>(width) - 1;
             const auto dy = static_cast<double>(2 * y + 1) / static_cast<double>(height) - 1;
