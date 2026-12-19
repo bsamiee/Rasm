@@ -10,7 +10,9 @@ use pdf_oxide::elements::{LineCap, LineJoin, PathContent, PathOperation};
 use pdf_oxide::ocr::{OcrEngine, OcrOutput, OcrSpan};
 use pdf_oxide::{PdfDocument, geometry, layout};
 use rasm_drawing::pages::Layer;
-use rasm_drawing::{Color, Element, LineworkError, MiterLimit, Path, Pen, Region, Visibility};
+use rasm_drawing::regions::Region;
+use rasm_drawing::strokes::{MiterLimit, Pen};
+use rasm_drawing::{Color, Element, LineworkError, Path, Visibility};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use validated::Validated;
 
@@ -34,10 +36,10 @@ where
     P: IntoIterator<Item = usize>,
     PdfError: From<E>,
 {
-    let engine = crate::engine(document)?;
+    let engine = document.engine()?;
     pages
         .into_iter()
-        .map(|index| crate::page(document, index).and_then(|_| read(&engine, index).map_err(PdfError::from)).map_err(|error| (Subject::Page(index), error)))
+        .map(|index| document.page(index).and_then(|_| read(&engine, index).map_err(PdfError::from)).map_err(|error| (Subject::Page(index), error)))
         .collect::<Validated<Vec<_>, _>>()
         .ok()
         .map_err(PdfError::Refused)
@@ -94,8 +96,8 @@ where P: IntoIterator<Item = usize> {
     };
     let groups = layers::groups(document)?;
     extract(document, pages, |engine, index| {
-        let page = crate::page(document, index)?;
-        let (frame, size) = crate::frame(page);
+        let page = document.page(index)?;
+        let (frame, size) = proofs::frame(page);
         let scale = frame.determinant().abs().sqrt();
         let extracted = match area {
             Some(area) => {
@@ -128,7 +130,7 @@ where P: IntoIterator<Item = usize> {
 pub fn recognize(document: &Document, index: usize, engine: &OcrEngine, raster: &Raster, area: Option<Rect>) -> Result<OcrOutput, PdfError> {
     let image = DynamicImage::ImageRgba8(proofs::render(document, index, raster)?);
     let sheet = Rect::new(0.0, 0.0, f64::from(image.width()), f64::from(image.height()));
-    let (origin, output) = match area.map(|area| area.abs().scale_from_origin(crate::per_point(raster.resolution)).expand().intersect(sheet)) {
+    let (origin, output) = match area.map(|area| area.abs().scale_from_origin(proofs::per_point(raster.resolution)).expand().intersect(sheet)) {
         None => (Point::ORIGIN, engine.ocr_image(&image)?),
         Some(window) if window.is_zero_area() => (window.origin(), OcrOutput { spans: Vec::new(), total_confidence: 0.0 }),
         Some(window) => {

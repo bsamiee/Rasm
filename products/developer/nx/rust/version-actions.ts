@@ -1,12 +1,11 @@
 import { posix } from 'node:path';
-import { patch } from '@decimalturn/toml-patch';
-import { joinPathFragments, type Tree } from '@nx/devkit';
+import { TomlDocument } from '@decimalturn/toml-patch';
+import { joinPathFragments } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Result, Schema, SemVer, SemVerRange, String, Struct, UndefinedOr, flow } from 'effect';
-import { Toml } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { CargoConfig } from '#/cargo-config';
 
@@ -37,17 +36,21 @@ const rows = (file: string, scope: readonly string[], tables: Tables) =>
         ).flat(),
     );
 
-const setField = (value: Record.ReadonlyRecord<string, unknown>, path: readonly string[], next: unknown): Record.ReadonlyRecord<string, unknown> =>
-    Array.matchLeft(path, { onEmpty: () => value, onNonEmpty: (key, rest) => ({ ...value, [key]: Array.isReadonlyArrayEmpty(rest) ? next : setField(Record.get(value, key).pipe(Option.filter(Predicate.isObject), Option.getOrElse(Record.empty)), rest, next) }) });
+const documentOf = Effect.fnUntraced(function* (file: string, text: string) {
+    const document = yield* Effect.try({ try: () => new TomlDocument(text), catch: NxError.from({ _tag: 'Undecodable', files: [file] }, file) });
+    const raw: unknown = document.toJsObject;
+    const manifest = yield* NxWorkspace.decode<typeof Manifest, unknown>(Manifest, file)(raw);
+    return { document, manifest, raw };
+});
 
-const patched = (tree: Tree, edits: readonly { readonly file: string; readonly field: readonly string[]; readonly value: string }[]) => {
-    const patchFile = Effect.fnUntraced(function* ([file, group]: readonly [string, readonly { readonly field: readonly string[]; readonly value: string }[]]) {
-        const text = yield* versionActions.readText(tree, file);
-        const updated = group.reduce((held, { field, value }) => setField(held, field, value), yield* Effect.fromResult(Toml.parse(text)));
-        return { file, text: patch(text, updated) };
+const setField = (value: unknown, path: readonly string[], next: string): unknown =>
+    Array.matchLeft(path, {
+        onEmpty: () => next,
+        onNonEmpty: (key, rest) => {
+            const table = Predicate.isObject(value) ? value : Record.empty<string, unknown>();
+            return { ...table, [key]: setField(Record.get(table, key).pipe(Option.getOrUndefined), rest, next) };
+        },
     });
-    return Effect.forEach(Record.toEntries(Array.groupBy(edits, Struct.get('file'))), patchFile);
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -55,13 +58,23 @@ const RustVersionActions: versionActions['Class'] = versionActions({
     manifests: ['Cargo.toml'],
     options: Schema.Struct(Struct.Record(['workspace', 'registry'], Schema.optionalKey(Schema.NonEmptyString))),
     decode: Effect.fnUntraced(function* ({ text, file }, { tree, options: { workspace = file } }) {
-        const [own, shared] = yield* Effect.all([NxWorkspace.decode(Manifest, file, { parse: Toml.parse })(text), Effect.flatMap(versionActions.readText(tree, workspace), NxWorkspace.decode(Manifest, workspace, { parse: Toml.parse }))]);
-        const catalog = rows(workspace, ['workspace'], shared.workspace ?? {});
+        const member = yield* documentOf(file, text);
+        const own = member.manifest;
         const version = own.package?.version ?? '0.0.0';
+        const dependencies = [...rows(file, [], own), ...Record.collect(own.target ?? {}, (platform, tables) => rows(file, ['target', platform], tables)).flat()];
+        const inherited = !Predicate.isString(version) || dependencies.some(Struct.get('inherited'));
+        const root = inherited && workspace !== file ? yield* documentOf(workspace, yield* versionActions.readText(tree, workspace)) : member;
+        const catalog = Map.groupBy(rows(workspace, ['workspace'], root.manifest.workspace ?? {}), Struct.get('key'));
         return {
             name: own.package?.name,
-            version: Predicate.isString(version) ? { file, field: ['package', 'version'], current: version, inherited: false } : { file: workspace, field: ['workspace', 'package', 'version'], current: shared.workspace?.package?.version ?? '0.0.0', inherited: true },
-            required: [...rows(file, [], own), ...Record.collect(own.target ?? {}, (platform, tables) => rows(file, ['target', platform], tables)).flat()].flatMap((row) => (row.inherited ? catalog.flatMap((held) => (held.key === row.key ? [{ ...held, at: row.at, kind: row.kind }] : [])) : [row])),
+            version: Predicate.isString(version) ? { file, field: ['package', 'version'], current: version, inherited: false } : { file: workspace, field: ['workspace', 'package', 'version'], current: root.manifest.workspace?.package?.version ?? '0.0.0', inherited: true },
+            required: dependencies.flatMap((row) => (row.inherited ? (catalog.get(row.key) ?? []).map((held) => ({ ...held, at: row.at, kind: row.kind })) : [row])),
+            patch: (edits: readonly { readonly file: string; readonly field: readonly string[]; readonly value: string }[]) =>
+                Record.collect(Array.groupBy(edits, Struct.get('file')), (target, group) => {
+                    const { document, raw } = target === file ? member : root;
+                    document.patch(group.reduce((held, { field, value }) => setField(held, field, value), raw));
+                    return { file: target, text: document.toTomlString };
+                }),
         };
     }),
 })({
@@ -105,15 +118,14 @@ const RustVersionActions: versionActions['Class'] = versionActions({
             const stated = required.find((row) => row.current !== undefined && row.root === projectGraph.nodes[dependencyProjectName]?.data.root);
             return { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null };
         }),
-    updateVersion: ({ tree, read }, newVersion) => Effect.flatMap(read(), ({ manifest: { version } }) => patched(tree, [{ ...version, value: newVersion }])),
-    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, read }, { projectGraph, dependenciesToUpdate }) {
+    updateVersion: ({ read }, newVersion) => Effect.map(read(), ({ manifest: { patch, version } }) => patch([{ ...version, value: newVersion }])),
+    updateDependencies: Effect.fnUntraced(function* ({ actions, read }, { projectGraph, dependenciesToUpdate }) {
         const { manifest } = yield* read();
         const preserve = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
         const updates = manifest.required.flatMap((row) =>
             Option.toArray(Option.all({ current: Option.fromUndefinedOr(row.current), value: Record.findFirst(projectGraph.nodes, ({ data }) => data.root === row.root).pipe(Option.flatMap(([name]) => Record.get(dependenciesToUpdate, name))) })).map((stated) => ({ ...row, ...stated })),
         );
-        return yield* patched(
-            tree,
+        return manifest.patch(
             yield* Effect.filter(updates, (row) => {
                 const rangeText = row.current
                     .split(',')

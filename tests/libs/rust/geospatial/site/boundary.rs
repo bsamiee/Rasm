@@ -1,44 +1,41 @@
 use core::assert_matches;
+use core::panic::Location;
 
 use approx::assert_abs_diff_eq;
 use geo_types::{Line, LineString, MultiPolygon, Polygon, Rect};
 use itertools::Itertools as _;
-use rasm_site::{Boundary, Defect, Position, SiteError, measure, zone};
+use rasm_site::boundary::Boundary;
+use rasm_site::{Defect, Position, SiteError, zone};
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::area::square_meter;
 use uom::si::f64::Angle;
 use uom::si::length::meter;
 
-use crate::{Failure, Missing};
+use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn polygon(points: &[(f64, f64)]) -> Polygon<f64> { Polygon::new(LineString::from(points.to_vec()), Vec::new()) }
+fn polygon<const N: usize>(points: [(f64, f64); N]) -> Polygon<f64> { Polygon::new(LineString::from_iter(points), Vec::new()) }
 
 #[rstest]
-#[case::empty(MultiPolygon(Vec::new()), &[(|defect: &Defect| matches!(defect, Defect::Empty)) as fn(&Defect) -> bool])]
-#[case::outside(MultiPolygon(vec![polygon(&[(181.0, 0.0), (181.0, 1.0), (182.0, 0.0)])]), &[(|defect: &Defect| matches!(defect, Defect::Geographic(_))) as fn(&Defect) -> bool])]
-#[case::bow_tie(MultiPolygon(vec![polygon(&[(0.0, 0.0), (2.0, 2.0), (0.0, 3.0), (1.0, 0.0)])]), &[(|defect: &Defect| matches!(defect, Defect::Geometry(_))) as fn(&Defect) -> bool])]
-#[case::crossing(MultiPolygon(vec![polygon(&[(179.0, 0.0), (-179.0, 0.0), (179.0, 1.0)])]), &[(|defect: &Defect| matches!(defect, Defect::Antimeridian(_))) as fn(&Defect) -> bool])]
-#[case::collapsed(
-    MultiPolygon(vec![polygon(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])]),
-    &[|defect: &Defect| matches!(defect, Defect::Geometry(_)), |defect: &Defect| matches!(defect, Defect::Degenerate(_))],
-)]
+#[case::empty(MultiPolygon::empty(), &[(|defect: &Defect| matches!(defect, Defect::Empty)) as fn(&Defect) -> bool])]
+#[case::outside(MultiPolygon::from(polygon([(181.0, 0.0), (181.0, 1.0), (182.0, 0.0)])), &[(|defect: &Defect| matches!(defect, Defect::Geographic(_))) as fn(&Defect) -> bool])]
+#[case::bow_tie(MultiPolygon::from(polygon([(0.0, 0.0), (2.0, 2.0), (0.0, 3.0), (1.0, 0.0)])), &[(|defect: &Defect| matches!(defect, Defect::Geometry(_))) as fn(&Defect) -> bool])]
+#[case::crossing(MultiPolygon::from(polygon([(179.0, 0.0), (-179.0, 0.0), (179.0, 1.0)])), &[(|defect: &Defect| matches!(defect, Defect::Antimeridian(0))) as fn(&Defect) -> bool])]
+#[case::collapsed(MultiPolygon::from(polygon([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])), &[
+    (|defect: &Defect| matches!(defect, Defect::Geometry(_))) as fn(&Defect) -> bool,
+    |defect| matches!(defect, Defect::Degenerate(0)),
+])]
 #[case::accumulated(
-    MultiPolygon(vec![
-        polygon(&[(179.0, 0.0), (-179.0, 0.0), (179.0, 1.0)]),
-        polygon(&[(181.0, 0.0), (182.0, 0.0), (183.0, 0.0)]),
-    ]),
+    MultiPolygon::new(vec![polygon([(179.0, 0.0), (-179.0, 0.0), (179.0, 1.0)]), polygon([(181.0, 0.0), (182.0, 0.0), (183.0, 0.0)])]),
     &[
-        |defect: &Defect| matches!(defect, Defect::Geographic(_)),
-        |defect: &Defect| matches!(defect, Defect::Geometry(_)),
-        |defect: &Defect| matches!(defect, Defect::Antimeridian(_)),
-        |defect: &Defect| matches!(defect, Defect::Degenerate(_)),
+        (|defect: &Defect| matches!(defect, Defect::Geographic(_))) as fn(&Defect) -> bool,
+        |defect| matches!(defect, Defect::Geometry(_)),
+        |defect| matches!(defect, Defect::Antimeridian(0)),
+        |defect| matches!(defect, Defect::Degenerate(1)),
     ],
 )]
 fn invalid_boundaries_accumulate_distinct_defects(#[case] geometry: MultiPolygon<f64>, #[case] required: &[fn(&Defect) -> bool]) {
-    assert_matches!(Boundary::try_from(geometry).err(), Some(SiteError::Geometry { defects })
+    assert_matches!(Boundary::try_from(geometry), Err(SiteError::Geometry { defects })
         if defects.iter().all(|defect| required.iter().any(|matched| matched(defect))) && required.iter().all(|matched| defects.iter().any(matched)));
 }
 
@@ -56,9 +53,9 @@ fn position_rejects_outside_wgs84(#[case] latitude: f64, #[case] longitude: f64)
 #[case::short(79.242_606_146_591, 79.242_240_275_867_16, 0.003_659_987_835_587_765, 118.164_472_899_707, 86.543_241_8)]
 fn survey_matches_karney_geodtest_short(#[case] lat1: f64, #[case] lat2: f64, #[case] lon2: f64, #[case] azimuth: f64, #[case] distance: f64) -> Result<(), Failure> {
     let segment = Line::new((0.0, lat1), (lon2, lat2));
-    let region = Boundary::try_from(MultiPolygon(vec![polygon(&[(0.0, lat1), (lon2, lat2), (0.0, 0.0)])]))?;
-    let survey = measure(&region);
-    let (_, bearing, length) = survey.courses.iter().find(|&&(line, ..)| line == segment).ok_or(Failure::Missing(Missing::GeodesicCourse))?;
+    let region = Boundary::try_from(MultiPolygon::from(polygon([(0.0, lat1), (lon2, lat2), (0.0, 0.0)])))?;
+    let survey = region.survey();
+    let (_, bearing, length) = survey.courses.iter().find(|&&(line, ..)| line == segment).ok_or(Location::caller())?;
     assert_abs_diff_eq!(length.get::<meter>(), distance, epsilon = 1.0e-6);
     assert_abs_diff_eq!(bearing.get::<degree>(), azimuth, epsilon = 2.0e-8);
     Ok(())
@@ -69,8 +66,8 @@ fn survey_matches_karney_geodtest_short(#[case] lat1: f64, #[case] lat2: f64, #[
 #[case::date_line(179.0)]
 #[case::west_date_line(-180.0)]
 fn equatorial_one_degree_square_has_longitude_invariant_geodesic_measure(#[case] west: f64) -> Result<(), SiteError> {
-    let boundary = Boundary::try_from(MultiPolygon(vec![Rect::new((west, 0.0), (west + 1.0, 1.0)).to_polygon()]))?;
-    let survey = measure(&boundary);
+    let boundary = Boundary::try_from(MultiPolygon::from(Rect::new((west, 0.0), (west + 1.0, 1.0)).to_polygon()))?;
+    let survey = boundary.survey();
     assert_abs_diff_eq!(survey.area.get::<square_meter>(), 12_308_778_361.469_452, epsilon = 0.01);
     assert_abs_diff_eq!(survey.perimeter.get::<meter>(), 443_770.917_248_301_96, epsilon = 1.0e-6);
     Ok(())
@@ -78,8 +75,8 @@ fn equatorial_one_degree_square_has_longitude_invariant_geodesic_measure(#[case]
 
 #[test]
 fn antimeridian_split_removes_only_the_shared_seam() -> Result<(), SiteError> {
-    let boundary = Boundary::try_from(MultiPolygon(vec![Rect::new((179.0, 0.0), (180.0, 2.0)).to_polygon(), Rect::new((-180.0, 1.0), (-179.0, 3.0)).to_polygon()]))?;
-    let survey = measure(&boundary);
+    let boundary = Boundary::try_from(MultiPolygon::from_iter([Rect::new((179.0, 0.0), (180.0, 2.0)), Rect::new((-180.0, 1.0), (-179.0, 3.0))].map(Rect::to_polygon)))?;
+    let survey = boundary.survey();
     let meridian = survey
         .courses
         .iter()

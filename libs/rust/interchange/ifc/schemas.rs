@@ -1,15 +1,13 @@
 use core::cell::{LazyCell, OnceCell};
 use core::cmp::Ordering;
-use core::num::TryFromIntError;
+use core::marker::PhantomData;
 use core::ops::RangeInclusive;
 use core::{fmt, iter};
 use std::rc::Rc;
 
 use indexmap::IndexMap;
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use jiff::fmt::temporal::Pieces;
-use petgraph::graphmap::DiGraphMap;
-use petgraph::visit::{Dfs, Visitable as _, Walker as _};
 use serde::de::{self, DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer as _, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::value::Serializer;
@@ -17,12 +15,21 @@ use serde_with::DeserializeAs;
 use serde_with::base64::Base64;
 use uom::si;
 
-use crate::{Composed, DataType, Fault, IfcError, Path, Schema, Value, ValueDescription, stored};
+use crate::model::reached;
+use crate::value::stored;
+use crate::{Composed, Fault, IfcError, Path, QuantityKind, Value};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub trait Attribute: DeserializeOwned {
     const ID: &'static str;
+
+    fn read(node: &Composed) -> Result<Option<Self>, IfcError> { record(node, Self::ID) }
+
+    fn encode(&self, node: &Path) -> Result<(Box<str>, Option<Value>), IfcError>
+    where Self: Serialize {
+        encoded_value(node, Self::ID, self)
+    }
 }
 
 macro_rules! id {
@@ -39,46 +46,65 @@ macro_rules! id {
 
 // --- [PROPERTIES]
 
+#[derive(Debug)]
+pub struct Property<T> {
+    pub mut(self) id: &'static str,
+    value: PhantomData<fn() -> T>,
+}
+
+impl<T> Property<T> {
+    #[must_use]
+    pub const fn new(id: &'static str) -> Self { Self { id, value: PhantomData } }
+
+    pub fn read<'node>(&self, node: &'node Composed) -> Result<Option<T>, IfcError>
+    where T: Deserialize<'node> {
+        record(node, self.id)
+    }
+
+    pub fn encode(&self, node: &Path, value: &T) -> Result<(Box<str>, Option<Value>), IfcError>
+    where T: Serialize {
+        encoded_value(node, self.id, value)
+    }
+}
+
 macro_rules! properties {
-    ($($namespace:literal { $($name:ident($value:ty) $(: $derived:path)?),+ $(,)? })+) => {$($(
-        #[id(concat!($namespace, "::", stringify!($name)))]
-        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize $(, $derived)?)]
-        pub struct $name(pub $value);
-    )+)+};
+    ($namespace:literal { $($name:ident($wire:literal, $value:ty)),+ $(,)? }) => {$(
+        pub const $name: Property<$value> = Property::new(concat!($namespace, "::", $wire));
+    )+};
 }
 
 properties! {
     "bsi::ifc::prop" {
-        Name(Box<str>): Eq,
-        Description(Box<str>): Eq,
-        UsageType(Box<str>): Eq,
-        TypeName(Box<str>): Eq,
-        IsExternal(bool): Eq,
-        NumberOfStoreys(i64): Eq,
-        Station(si::f64::Length),
-        RefElevation(si::f64::Length),
-        ElevationOfRefHeight(si::f64::Length),
-        ElevationOfTerrain(si::f64::Length),
-        Height(si::f64::Length),
-        Width(si::f64::Length),
-        Length(si::f64::Length),
-        Depth(si::f64::Length),
-        NetArea(si::f64::Area),
-        NetSideArea(si::f64::Area),
-        CrossSectionArea(si::f64::Area),
-        Volume(si::f64::Volume),
-        NetVolume(si::f64::Volume),
-    }
-    "bsi::ifc-mat::prop" {
-        StrengthClass(Box<str>): Eq,
-        MoistureContent(f64),
-        MassDensity(f64),
+        NAME("Name", Box<str>),
+        DESCRIPTION("Description", Box<str>),
+        USAGE_TYPE("UsageType", Box<str>),
+        TYPE_NAME("TypeName", Box<str>),
+        IS_EXTERNAL("IsExternal", bool),
+        NUMBER_OF_STOREYS("NumberOfStoreys", i64),
+        STATION("Station", si::f64::Length),
+        REF_ELEVATION("RefElevation", si::f64::Length),
+        ELEVATION_OF_REF_HEIGHT("ElevationOfRefHeight", si::f64::Length),
+        ELEVATION_OF_TERRAIN("ElevationOfTerrain", si::f64::Length),
+        HEIGHT("Height", si::f64::Length),
+        WIDTH("Width", si::f64::Length),
+        LENGTH("Length", si::f64::Length),
+        DEPTH("Depth", si::f64::Length),
+        NET_AREA("NetArea", si::f64::Area),
+        NET_SIDE_AREA("NetSideArea", si::f64::Area),
+        CROSS_SECTION_AREA("CrossSectionArea", si::f64::Area),
+        VOLUME("Volume", si::f64::Volume),
+        NET_VOLUME("NetVolume", si::f64::Volume),
     }
 }
 
-#[id("bsi::ifc-mat::prop::GWP")]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GlobalWarmingPotential(pub IndexMap<Box<str>, f64>);
+properties! {
+    "bsi::ifc-mat::prop" {
+        STRENGTH_CLASS("StrengthClass", Box<str>),
+        MOISTURE_CONTENT("MoistureContent", f64),
+        MASS_DENSITY("MassDensity", f64),
+        GLOBAL_WARMING_POTENTIAL("GWP", IndexMap<Box<str>, f64>),
+    }
+}
 
 // --- [TARGETS]
 
@@ -88,28 +114,167 @@ pub(crate) struct Target {
     pub(crate) reference: Path,
 }
 
+#[serde_with::skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Schema {
+    pub uri: Option<Box<str>>,
+    pub value: ValueDescription,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueDescription {
+    #[serde(flatten)]
+    pub data_type: DataType,
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub optional: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherits: Vec<Box<str>>,
+}
+
+#[serde_with::skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, derive_more::Display)]
+#[serde(tag = "dataType", rename_all_fields = "camelCase")]
+pub enum DataType {
+    #[display("a real number")]
+    Real { quantity_kind: Option<QuantityKind> },
+    #[display("a boolean")]
+    Boolean,
+    #[display("an integer")]
+    Integer,
+    #[display("a string")]
+    String,
+    #[display("an ISO 8601 date")]
+    DateTime,
+    #[display("one of {}", restrictions.options.iter().format(", "))]
+    Enum {
+        #[serde(rename = "enumRestrictions")]
+        restrictions: EnumRestrictions,
+    },
+    #[display("an array of {} to {} items", restrictions.min.unwrap_or_default(), restrictions.max.map_or(Either::Left("any"), Either::Right))]
+    Array {
+        #[serde(rename = "arrayRestrictions")]
+        restrictions: Box<ArrayRestrictions>,
+    },
+    #[display("an object")]
+    Object {
+        #[serde(rename = "objectRestrictions")]
+        restrictions: Option<ObjectRestrictions>,
+    },
+    #[display("a node path")]
+    Reference,
+    #[display("base64 text")]
+    Blob,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnumRestrictions {
+    pub options: Vec<Box<str>>,
+}
+
+#[serde_with::skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArrayRestrictions {
+    pub min: Option<usize>,
+    pub max: Option<usize>,
+    pub value: ValueDescription,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectRestrictions {
+    pub values: IndexMap<Box<str>, ValueDescription>,
+}
+
 // --- [DESCRIPTIONS]
 
 struct Descriptions<'schema> {
     described: Vec<&'schema ValueDescription>,
     undefined: Option<&'schema str>,
-    scope: Rc<(IndexMap<&'schema str, &'schema Schema>, DiGraphMap<&'schema str, ()>)>,
-    element: OnceCell<Option<(Box<Self>, RangeInclusive<usize>)>> = OnceCell::new(),
-    fields: OnceCell<Option<IndexMap<&'schema str, (Self, bool)>>> = OnceCell::new(),
+    scope: Rc<IndexMap<&'schema str, &'schema Schema>>,
+    structure: OnceCell<Structure<'schema>> = OnceCell::new(),
+}
+
+enum Structure<'schema> {
+    Untyped,
+    Scalar,
+    Array { element: Box<Descriptions<'schema>>, lengths: RangeInclusive<usize> },
+    Object(IndexMap<&'schema str, (Descriptions<'schema>, bool)>),
 }
 
 impl<'schema> Descriptions<'schema> {
-    fn new<I>(own: I, scope: &Rc<(IndexMap<&'schema str, &'schema Schema>, DiGraphMap<&'schema str, ()>)>) -> Self
-    where I: IntoIterator<Item = &'schema ValueDescription, IntoIter: Clone> {
-        let own = own.into_iter();
-        let (schemas, inherited) = &**scope;
-        let ancestors = Dfs::from_parts(own.clone().flat_map(|description| &description.inherits).map(|id| &**id).collect(), inherited.visit_map()).iter(inherited).collect::<Vec<_>>();
-        Self {
-            described: own.chain(ancestors.iter().filter_map(|&id| schemas.get(id)).map(|schema| &schema.value)).collect(),
-            undefined: ancestors.into_iter().find(|&id| !schemas.contains_key(id)),
-            scope: scope.clone(),
-            ..
-        }
+    fn new(mut described: Vec<&'schema ValueDescription>, scope: &Rc<IndexMap<&'schema str, &'schema Schema>>) -> Self {
+        let parents = |description: &'schema ValueDescription| description.inherits.iter().map(|id| (&**id, scope.get(&**id).map(|schema| &schema.value)));
+        let direct = described.iter().copied().flat_map(parents).collect::<Vec<_>>();
+        let undefined = reached(direct, |(id, _)| id, |(_, description)| description.into_iter().flat_map(parents)).find_map(|(id, description)| match description {
+            Some(parent) => {
+                described.push(parent);
+                None
+            }
+            None => Some(id),
+        });
+        Self { described, undefined, scope: scope.clone(), .. }
+    }
+
+    fn structure(&self) -> &Structure<'schema> {
+        let array = |arrays: Vec<&'schema ArrayRestrictions>| {
+            let (min, max) = arrays.iter().fold((0, usize::MAX), |(min, max), range| (min.max(range.min.unwrap_or_default()), max.min(range.max.unwrap_or(usize::MAX))));
+            Structure::Array { element: Box::new(Self::new(arrays.into_iter().map(|range| &range.value).collect(), &self.scope)), lengths: min..=max }
+        };
+        let object = |objects: Vec<Option<&'schema ObjectRestrictions>>| {
+            let mut fields = IndexMap::<&str, Vec<_>>::new();
+            objects.into_iter().flatten().flat_map(|object| &object.values).for_each(|(key, description)| fields.entry(key).or_default().push(description));
+            Structure::Object(
+                fields
+                    .into_iter()
+                    .map(|(key, field)| {
+                        let required = field.iter().any(|description| !description.optional);
+                        (key, (Self::new(field, &self.scope), required))
+                    })
+                    .collect(),
+            )
+        };
+        let array_restrictions = |kind: &'schema DataType| match kind {
+            DataType::Array { restrictions } => Some(&**restrictions),
+            DataType::Real { .. }
+            | DataType::Boolean
+            | DataType::Integer
+            | DataType::String
+            | DataType::DateTime
+            | DataType::Enum { .. }
+            | DataType::Object { .. }
+            | DataType::Reference
+            | DataType::Blob => None,
+        };
+        let object_restrictions = |kind: &'schema DataType| match kind {
+            DataType::Object { restrictions } => Some(restrictions.as_ref()),
+            DataType::Real { .. }
+            | DataType::Boolean
+            | DataType::Integer
+            | DataType::String
+            | DataType::DateTime
+            | DataType::Enum { .. }
+            | DataType::Array { .. }
+            | DataType::Reference
+            | DataType::Blob => None,
+        };
+        self.structure.get_or_init(|| {
+            let types = self.described.iter().map(|description| &description.data_type);
+            match self.described.first().map(|description| &description.data_type) {
+                None => Structure::Untyped,
+                Some(DataType::Array { .. }) => types.map(array_restrictions).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, array),
+                Some(DataType::Object { .. }) => types.map(object_restrictions).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, object),
+                Some(DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob) =>
+                    Structure::Scalar,
+            }
+        })
+    }
+
+    fn decode(&self, node: &Path, id: &str, json: &serde_json::Value) -> Result<Value, IfcError> {
+        let mut track = serde_path_to_error::Track::new();
+        self.deserialize(serde_path_to_error::Deserializer::new(json, &mut track)).map_err(|source| IfcError::Invalid {
+            node: node.clone(),
+            attribute: id.into(),
+            source: serde_path_to_error::Error::new(track.path(), source),
+        })
     }
 
     fn scalar<E>(&self, visited: Unexpected<'_>) -> Result<Value, E>
@@ -118,21 +283,7 @@ impl<'schema> Descriptions<'schema> {
             Unexpected::Signed(value) => Some(value as f64),
             Unexpected::Unsigned(value) => Some(value as f64),
             Unexpected::Float(value) => Some(value),
-            Unexpected::Bool(_)
-            | Unexpected::Str(_)
-            | Unexpected::Char(_)
-            | Unexpected::Bytes(_)
-            | Unexpected::Unit
-            | Unexpected::Option
-            | Unexpected::NewtypeStruct
-            | Unexpected::Seq
-            | Unexpected::Map
-            | Unexpected::Enum
-            | Unexpected::UnitVariant
-            | Unexpected::NewtypeVariant
-            | Unexpected::TupleVariant
-            | Unexpected::StructVariant
-            | Unexpected::Other(_) => None,
+            _ => None,
         };
         let decoded = |data_type: Option<&DataType>| match (data_type, visited, number) {
             (None | Some(DataType::Boolean), Unexpected::Bool(value), _) => Ok(Value::Boolean(value)),
@@ -149,16 +300,16 @@ impl<'schema> Descriptions<'schema> {
             (
                 None
                 | Some(
-                    DataType::Real { .. }
-                    | DataType::Boolean
+                    DataType::Boolean
                     | DataType::Integer
+                    | DataType::Real { .. }
                     | DataType::String
                     | DataType::DateTime
                     | DataType::Enum { .. }
-                    | DataType::Array { .. }
-                    | DataType::Object { .. }
                     | DataType::Reference
-                    | DataType::Blob,
+                    | DataType::Blob
+                    | DataType::Array { .. }
+                    | DataType::Object { .. },
                 ),
                 ..,
             ) => Err(E::invalid_type(visited, &self)),
@@ -217,102 +368,37 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
 
     fn visit_u64<E>(self, v: u64) -> Result<Value, E>
     where E: de::Error {
-        self.scalar(match i64::try_from(v) {
-            Ok(signed) => Unexpected::Signed(signed),
-            Err(TryFromIntError { .. }) => Unexpected::Unsigned(v),
-        })
+        self.scalar(if v <= i64::MAX.cast_unsigned() { Unexpected::Signed(v.cast_signed()) } else { Unexpected::Unsigned(v) })
     }
 
     fn visit_seq<A>(self, mut seq: A) -> Result<Value, A::Error>
     where A: SeqAccess<'de> {
-        let (element, lengths) = self
-            .element
-            .get_or_init(|| {
-                let arrays = self
-                    .described
-                    .iter()
-                    .map(|description| match &description.data_type {
-                        DataType::Array { restrictions } => Some(&**restrictions),
-                        DataType::Real { .. }
-                        | DataType::Boolean
-                        | DataType::Integer
-                        | DataType::String
-                        | DataType::DateTime
-                        | DataType::Enum { .. }
-                        | DataType::Object { .. }
-                        | DataType::Reference
-                        | DataType::Blob => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                let lengths =
-                    arrays.iter().filter_map(|restrictions| restrictions.min).max().unwrap_or_default()..=arrays.iter().filter_map(|restrictions| restrictions.max).min().unwrap_or(usize::MAX);
-                Some((Box::new(Descriptions::new(arrays.iter().map(|restrictions| &restrictions.value), &self.scope)), lengths))
-            })
-            .as_ref()
-            .ok_or_else(|| de::Error::invalid_type(Unexpected::Seq, &self))?;
-        let capacity = seq.size_hint().unwrap_or_default();
-        let values = iter::from_fn(|| seq.next_element_seed(&**element).transpose()).try_fold(Vec::with_capacity(capacity), |mut values, value| {
-            value.map(|value| {
-                values.push(value);
-                values
-            })
-        })?;
-        lengths.contains(&values.len()).ok_or_else(|| de::Error::invalid_length(values.len(), &self)).map(|()| Value::Array(values))
+        let (element, lengths) = match self.structure() {
+            Structure::Untyped => Ok((self, None)),
+            Structure::Array { element, lengths } => Ok((&**element, Some(lengths))),
+            Structure::Scalar | Structure::Object(_) => Err(de::Error::invalid_type(Unexpected::Seq, &self)),
+        }?;
+        let mut values = Vec::with_capacity(seq.size_hint().unwrap_or_default());
+        iter::from_fn(|| seq.next_element_seed(element).transpose()).try_for_each(|value| value.map(|value| values.push(value)))?;
+        lengths.is_none_or(|lengths| lengths.contains(&values.len())).ok_or_else(|| de::Error::invalid_length(values.len(), &self)).map(|()| Value::Array(values))
     }
 
     fn visit_map<A>(self, mut map: A) -> Result<Value, A::Error>
     where A: MapAccess<'de> {
-        let fields = self
-            .fields
-            .get_or_init(|| {
-                let objects = self
-                    .described
-                    .iter()
-                    .map(|description| match &description.data_type {
-                        DataType::Object { restrictions } => Some(restrictions.as_ref()),
-                        DataType::Real { .. }
-                        | DataType::Boolean
-                        | DataType::Integer
-                        | DataType::String
-                        | DataType::DateTime
-                        | DataType::Enum { .. }
-                        | DataType::Array { .. }
-                        | DataType::Reference
-                        | DataType::Blob => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>();
-                Some(
-                    objects
-                        .iter()
-                        .copied()
-                        .flat_map(|restrictions| restrictions.values.keys())
-                        .map(|key| &**key)
-                        .unique()
-                        .map(|key| {
-                            let mut described = objects.iter().copied().filter_map(move |restrictions| restrictions.values.get(key));
-                            (key, (Descriptions::new(described.clone(), &self.scope), described.any(|description| !description.optional)))
-                        })
-                        .collect(),
-                )
-            })
-            .as_ref()
-            .ok_or_else(|| de::Error::invalid_type(Unexpected::Map, &self))?;
-        let untyped = LazyCell::new(|| Descriptions::new(iter::empty(), &self.scope));
-        let capacity = map.size_hint().unwrap_or_default();
-        let decoded = iter::from_fn(|| {
+        let fields = match self.structure() {
+            Structure::Untyped => Ok(None),
+            Structure::Object(fields) => Ok(Some(fields)),
+            Structure::Scalar | Structure::Array { .. } => Err(de::Error::invalid_type(Unexpected::Map, &self)),
+        }?;
+        let untyped = LazyCell::new(|| Descriptions::new(Vec::new(), &self.scope));
+        let seed = |key: &str| fields.map_or(self, |fields| fields.get(key).map_or_else(|| &*untyped, |(field, _)| field));
+        let mut decoded = IndexMap::with_capacity(map.size_hint().unwrap_or_default());
+        iter::from_fn(|| {
             let key = map.next_key::<Box<str>>().transpose()?;
-            Some(key.and_then(|key| map.next_value_seed(fields.get(&*key).map_or_else(|| &*untyped, |(field, _)| field)).map(|value| (key, value))))
+            Some(key.and_then(|key| map.next_value_seed(seed(&key)).map(|value| (key, value))))
         })
-        .try_fold(IndexMap::with_capacity(capacity), |mut held, entry| {
-            entry.map(|(key, value)| {
-                held.insert(key, value);
-                held
-            })
-        })?;
-        let missing = fields.iter().filter_map(|(&key, (_, required))| (*required && !decoded.contains_key(key)).then_some(key)).collect::<Vec<_>>();
+        .try_for_each(|entry| entry.map(|(key, value)| drop(decoded.insert(key, value))))?;
+        let missing = fields.into_iter().flatten().filter_map(|(&key, (_, required))| (*required && !decoded.contains_key(key)).then_some(key)).collect::<Vec<_>>();
         missing.is_empty().ok_or_else(|| de::Error::custom(format_args!("missing `{}`", missing.iter().format("`, `")))).map(|()| Value::Object(Box::new(decoded)))
     }
 }
@@ -321,42 +407,31 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
 
 // --- [RECORDS]
 
-pub fn attribute<T>(node: &Composed) -> Result<Option<T>, IfcError>
-where T: Attribute {
-    record(node, T::ID)
+fn encoded_value<T>(node: &Path, id: &str, value: &T) -> Result<(Box<str>, Option<Value>), IfcError>
+where T: Serialize {
+    let json = serde_path_to_error::serialize(value, Serializer).map_err(|source| IfcError::Invalid { node: node.clone(), attribute: id.into(), source })?;
+    Descriptions::new(Vec::new(), &Rc::new(IndexMap::new())).decode(node, id, &json).map(|decoded| (id.into(), Some(decoded)))
 }
 
-pub fn encoded<T>(node: &Path, value: &T) -> Result<(Box<str>, Option<Value>), IfcError>
-where T: Attribute + Serialize {
-    let invalid = |source| IfcError::Invalid { node: node.clone(), attribute: T::ID.into(), source };
-    let json = serde_path_to_error::serialize(value, Serializer).map_err(invalid)?;
-    let mut track = serde_path_to_error::Track::new();
-    Descriptions::new(iter::empty(), &Rc::new((IndexMap::new(), DiGraphMap::new())))
-        .deserialize(serde_path_to_error::Deserializer::new(&json, &mut track))
-        .map(|decoded| (T::ID.into(), Some(decoded)))
-        .map_err(|inner| invalid(serde_path_to_error::Error::new(track.path(), inner)))
+pub(crate) fn record<'node, T>(node: &'node Composed, id: &str) -> Result<Option<T>, IfcError>
+where T: Deserialize<'node> {
+    node.attributes.get(id).map(|value| decode(node, id, value)).transpose()
 }
 
-pub(crate) fn record<T>(node: &Composed, id: &str) -> Result<Option<T>, IfcError>
-where T: DeserializeOwned {
-    node.attributes.get(id).map(|value| serde_path_to_error::deserialize(&**value).map_err(|source| IfcError::Invalid { node: node.path.clone(), attribute: id.into(), source })).transpose()
+pub(crate) fn decode<'value, T>(node: &Composed, id: &str, value: &'value Value) -> Result<T, IfcError>
+where T: Deserialize<'value> {
+    serde_path_to_error::deserialize(value).map_err(|source| IfcError::Invalid { node: node.path.clone(), attribute: id.into(), source })
 }
 
 // --- [DECODING]
 
 pub(crate) fn decoder<'schema>(described: impl IntoIterator<Item = (&'schema str, &'schema Schema)>) -> impl Fn(&Path, &str, &serde_json::Value) -> Result<Value, IfcError> {
-    let schemas = described.into_iter().collect::<IndexMap<_, _>>();
-    let inherited = schemas.iter().flat_map(|(&id, &schema)| schema.value.inherits.iter().map(move |ancestor| (id, &**ancestor))).collect::<DiGraphMap<&str, ()>>();
-    let scope = Rc::new((schemas, inherited));
-    let seeds = scope.0.iter().map(|(&id, &schema)| (id, Descriptions::new(iter::once(&schema.value), &scope))).collect::<IndexMap<_, _>>();
+    let scope = Rc::new(described.into_iter().collect::<IndexMap<_, _>>());
+    let seeds = scope.iter().map(|(&id, &schema)| (id, (&schema.value, OnceCell::new()))).collect::<IndexMap<_, _>>();
     move |node: &Path, id: &str, value: &serde_json::Value| {
-        let seed = seeds.get(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
-        let mut track = serde_path_to_error::Track::new();
-        seed.deserialize(serde_path_to_error::Deserializer::new(value, &mut track)).map_err(|inner| IfcError::Invalid {
-            node: node.clone(),
-            attribute: id.into(),
-            source: serde_path_to_error::Error::new(track.path(), inner),
-        })
+        let (description, cached) = seeds.get(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
+        let seed = cached.get_or_init(|| Descriptions::new(vec![*description], &scope));
+        seed.decode(node, id, value)
     }
 }
 

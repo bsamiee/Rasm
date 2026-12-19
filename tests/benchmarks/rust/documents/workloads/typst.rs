@@ -9,10 +9,13 @@ use ::typst::model::PagedFormat;
 use ::typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use indexmap::IndexMap;
 use itertools::{Itertools as _, iproduct};
-use merman::svg::export::NativeFontLimits;
 use merman::{OperationControl, Renderer, SvgRequest};
+use merman_export::NativeFontLimits;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_typst::{Files, Project, Raster, compile, compile_records, diagrams, paged, query, selector};
+use rasm_typst::compilation::{compile, query, selector};
+use rasm_typst::export::{Raster, paged};
+use rasm_typst::files::Files;
+use rasm_typst::{Project, diagrams};
 use rayon::iter::ParallelIterator as _;
 use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
@@ -29,24 +32,6 @@ enum Warmth {
     Incremental,
 }
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Format {
-    Pdf,
-    Png,
-    Svg,
-}
-
-impl Format {
-    const fn target(self) -> PagedFormat {
-        match self {
-            Self::Pdf => PagedFormat::Pdf,
-            Self::Png => PagedFormat::Png,
-            Self::Svg => PagedFormat::Svg,
-        }
-    }
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PAGES: [u32; 2] = [4, 400];
@@ -54,7 +39,6 @@ const MAIN: &str = "report.typ";
 const ORIGINAL: u32 = 1;
 const REVISED: u32 = 2;
 const SECTION: &str = "<section-record>";
-const MARKS: usize = 12;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -74,11 +58,7 @@ struct Report {
 
 impl Report {
     fn new(pages: u32) -> Self {
-        let main = [
-            "#set page(width: 612pt, height: 792pt, margin: 36pt)\n#set text(font: \"Libertinus Serif\", size: 10pt)\n",
-            &(1..=pages).map(|page| format!("#include \"section-{page}.typ\"\n")).join("#pagebreak()\n"),
-        ]
-        .concat();
+        let main = paginated("#set page(width: 612pt, height: 792pt, margin: 36pt)\n#set text(font: \"Libertinus Serif\", size: 10pt)\n", "section", pages);
         let sections = (1..=pages).map(|page| (section_id(page), Bytes::from_string(section(page, ORIGINAL))));
         Self { files: iter::once((file_id(MAIN), Bytes::from_string(main))).chain(sections).collect(), revised: Bytes::from_string(section(pages, REVISED)), last: section_id(pages), pages }
     }
@@ -100,10 +80,9 @@ struct Ledger {
 struct Rendition {
     document: PagedDocument,
     project: Project,
-    format: Format,
+    format: PagedFormat,
     options: BundleOptions,
     raster: Raster,
-    prior: IndexMap<VirtualPath, u128>,
 }
 
 struct Chart {
@@ -120,6 +99,10 @@ struct Chart {
 fn file_id(path: &str) -> FileId { RootedPath::new(VirtualRoot::Project, must(VirtualPath::new(path))).intern() }
 
 fn section_id(page: u32) -> FileId { file_id(&format!("section-{page}.typ")) }
+
+fn paginated(preamble: &str, prefix: &str, count: u32) -> String {
+    format!("{preamble}{}", (1..=count).format_with("#pagebreak()\n", |page, write| write(&format_args!("#include \"{prefix}-{page}.typ\"\n"))))
+}
 
 fn font_store() -> Arc<FontStore> {
     let mut store = FontStore::new();
@@ -211,7 +194,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 }),
                 "each page keeps its schedule rows and survey bars",
             )?;
-            Ok(digest(records.iter().map(|&(_, (page, revision))| [page.to_le_bytes(), revision.to_le_bytes()].concat())))
+            Ok(digest(records.iter().flat_map(|&(_, (page, revision))| [page.to_le_bytes(), revision.to_le_bytes()])))
         },
     )
     .map(Case::pooled)
@@ -232,20 +215,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
 #metadata(record) <record>
 = Sheet #record.number - #record.title
 #table(columns: 4, ..record.marks.map(mark => [#mark]))
-"
-                            .to_owned(),
+",
                         ),
                     )]),
                 ),
-                records: iproduct!(1..=count, 1..=MARKS)
-                    .map(|(number, mark)| format!("W-{number:04}-{mark:02}"))
-                    .chunks(MARKS)
-                    .into_iter()
-                    .zip(1..)
-                    .map(|(marks, number)| Sheet { number, title: format!("Facade bay {number}"), marks: marks.collect() })
-                    .collect(),
+                records: (1..=count).map(|number| Sheet { number, title: format!("Facade bay {number}"), marks: (1..=12).map(|mark| format!("W-{number:04}-{mark:02}")).collect() }).collect(),
             },
-            |ledger| compile_records::<PagedDocument, _, _, _>(&ledger.project, &ledger.records),
+            |ledger| ledger.project.compile_records::<PagedDocument, _>(&ledger.records),
             |ledger, compiled| {
                 Refused::equal(compiled.len(), ledger.records.len(), "one document per record")?;
                 let found = selector(&ledger.project, "<record>").or_refuse("record selector")?;
@@ -260,15 +236,16 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         .map(Case::pooled),
     )
     .chain(
-        Case::new(
-            iproduct!(Format::VARIANTS, PAGES),
-            |(&format, count)| Id::new("typst-export", format.into(), Size::new(u64::from(count), "pages")),
-            |(&format, count)| {
+        Case::per_call(
+            iproduct!([(PagedFormat::Pdf, "pdf"), (PagedFormat::Png, "png"), (PagedFormat::Svg, "svg")], PAGES),
+            |((_, format), count)| Id::new("typst-export", format, Size::new(u64::from(count), "pages")),
+            |((format, _), count)| {
                 let project = Report::new(count).project(font_store());
-                Rendition { document: must(compile::<PagedDocument>(&project)).output, project, format, options: BundleOptions::default(), raster: Raster::default(), prior: IndexMap::new() }
+                Rendition { document: must(compile::<PagedDocument>(&project)).output, project, format, options: BundleOptions::default(), raster: Raster::default() }
             },
-            |rendition| {
-                paged(&rendition.project, &rendition.document, rendition.format.target(), &rendition.options, &rendition.raster, &rendition.prior)
+            |_| IndexMap::new(),
+            |rendition, prior| {
+                paged(&rendition.project, &rendition.document, rendition.format, &rendition.options, &rendition.raster, &prior)
                     .ok()
                     .map(|export| (export.cache, export.files.collect::<Result<Vec<_>, _>>()))
             },
@@ -276,12 +253,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let (cache, files) = exported.as_ref().map_err(Refused::joining("typst export"))?;
                 let files = files.as_ref().or_refuse("typst export files")?;
                 let expected = match rendition.format {
-                    Format::Pdf => 1,
-                    Format::Png | Format::Svg => rendition.document.pages().len(),
+                    PagedFormat::Pdf => 1,
+                    PagedFormat::Png | PagedFormat::Svg => rendition.document.pages().len(),
                 };
                 Refused::equal(files.len(), expected, "one file per document or page")?;
-                let rerun =
-                    paged(&rendition.project, &rendition.document, rendition.format.target(), &rendition.options, &rendition.raster, cache).ok().map_err(Refused::joining("typst export rerun"))?;
+                let rerun = paged(&rendition.project, &rendition.document, rendition.format, &rendition.options, &rendition.raster, cache).ok().map_err(Refused::joining("typst export rerun"))?;
                 Refused::unless(rerun.removed.is_empty() && rerun.files.count() == 0, "a rerun with the prior cache writes nothing")?;
                 Ok(digest(files.iter().map(|file| file.bytes.as_slice())))
             },
@@ -293,22 +269,20 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             [2_u32, 200],
             |count| Id::new("typst-diagrams", "mermaid", Size::new(u64::from(count), "diagrams")),
             |count| {
-                let main = [
-                    "#import \"report.mermaid.typ\": mermaid\n#show: mermaid\n#set page(width: 420pt, height: 297pt, margin: 24pt)\n",
-                    &(1..=count).map(|diagram| format!("#include \"diagram-{diagram}.typ\"\n")).join("#pagebreak()\n"),
-                ]
-                .concat();
-                let sections = (1..=count)
-                    .map(|diagram| {
-                        let text =
-                            format!("= Bay {diagram}\n```mermaid\nflowchart LR\n  A{diagram}[Bay {diagram}] --> B{diagram}[Column {diagram}]\n  B{diagram} --> C{diagram}[Footing {diagram}]\n```\n");
-                        (file_id(&format!("diagram-{diagram}.typ")), text)
-                    })
-                    .collect::<Vec<_>>();
+                let main = paginated("#import \"report.mermaid.typ\": mermaid\n#show: mermaid\n#set page(width: 420pt, height: 297pt, margin: 24pt)\n", "diagram", count);
+                let mut blocks = Vec::new();
+                let sections = (1..=count).map(|diagram| {
+                    let text =
+                        format!("= Bay {diagram}\n```mermaid\nflowchart LR\n  A{diagram}[Bay {diagram}] --> B{diagram}[Column {diagram}]\n  B{diagram} --> C{diagram}[Footing {diagram}]\n```\n");
+                    let id = file_id(&format!("diagram-{diagram}.typ"));
+                    blocks.extend(diagrams::blocks(&Source::new(id, text.clone())).into_iter().map(|(block, _)| block));
+                    (id, Bytes::from_string(text))
+                });
+                let files = iter::once((file_id(MAIN), Bytes::from_string(main))).chain(sections).collect();
                 let (control, fonts) = (OperationControl::new(), font_store());
                 Chart {
-                    blocks: sections.iter().flat_map(|(id, text)| diagrams::blocks(&Source::new(*id, text.clone()))).map(|(id, _)| id).collect(),
-                    files: iter::once((file_id(MAIN), main)).chain(sections).map(|(id, text)| (id, Bytes::from_string(text))).collect(),
+                    blocks,
+                    files,
                     renderer: Renderer::new(),
                     request: must(diagrams::svg_request(&fonts, ["Libertinus Serif"], SvgRequest::default(), NativeFontLimits::default(), &control)),
                     control,

@@ -7,8 +7,8 @@ use std::sync::nonpoison::Mutex;
 
 use futures::{StreamExt as _, stream};
 use jiff::{SignedDuration, Timestamp};
-use tokio::time;
 use tokio::time::Instant;
+use tokio::{task, time};
 use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use uuid::Uuid;
 
@@ -83,7 +83,9 @@ where
             time::sleep_until(at).await;
             let held = handles.upgrade()?;
             let mut store = held.store.lock();
-            let deadline = store.live.get(&key)?.1;
+            let (_, deadline, expiry) = store.live.get(&key)?;
+            (expiry.as_ref().id() == task::id()).then_some(())?;
+            let deadline = *deadline;
             let ended = (deadline <= Instant::now()).then(|| store.end(key, Ending::Idle(held.retention)));
             drop(store);
             ended.is_none().then_some(((), (handles, key, deadline)))

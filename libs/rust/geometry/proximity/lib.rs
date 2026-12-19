@@ -1,7 +1,9 @@
-#![feature(default_field_values, float_conversions, integer_casts, try_blocks_heterogeneous)]
+#![feature(control_flow_into_value, default_field_values, float_conversions, integer_casts, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
 
 use core::borrow::Borrow;
-use core::num::{NonZero, TryFromIntError};
+use core::cell::Cell;
+use core::iter;
+use core::num::NonZero;
 
 use itertools::Itertools as _;
 use kiddo::kd_tree::ConstructionError;
@@ -9,7 +11,7 @@ use nalgebra::{Isometry3, Point3};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::math::Pose;
-use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy, BvhWorkspace};
+use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy, BvhNode, BvhWorkspace};
 use parry3d_f64::shape::{ShapeType, SharedShape};
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator as _, ParallelIterator as _};
 use validated::Validated;
@@ -47,30 +49,52 @@ impl Assembly {
     where I: IntoIterator<Item = (usize, Option<(Isometry3<f64>, SharedShape)>)> {
         let changes = changes.into_iter().map(|(index, element)| (index, element.map(|(pose, shape)| (Pose::from(pose), shape)))).collect::<Vec<_>>();
         let slots = changes.iter().map(|&(index, _)| index.saturating_add(1)).fold(self.elements.len(), usize::max);
-        let leaves = match changes.iter().map(|&(index, _)| u32::try_from(index)).collect::<Result<Vec<_>, _>>() {
-            Ok(leaves) if slots <= MAX_LEAF_COUNT => Ok(leaves),
-            Ok(_) | Err(TryFromIntError { .. }) => Err(ProximityError::Capacity { count: slots }),
-        };
-        let (leaves, bounds) = Validated::from(leaves).map2(Validated::from(bounds(changes.par_iter().map(|(_, element)| element.as_ref()))), |leaves, bounds| (leaves, bounds)).ok()?;
-        self.elements.resize_with(slots, || None);
-        itertools::izip!(changes, leaves, bounds).for_each(|((index, element), leaf, aabb)| {
-            match aabb {
-                Some(aabb) => {
-                    self.bvh.insert_or_update_partially(aabb, leaf, 0.0);
+        let bounds = Validated::from((slots <= MAX_LEAF_COUNT).ok_or(ProximityError::Capacity { count: slots }))
+            .map2(Validated::from(bounds(changes.par_iter().map(|(_, element)| element.as_ref()))), |(), bounds| bounds)
+            .ok()?;
+        let needed = changes.iter().filter_map(|(index, element)| element.as_ref().map(|_| index + 1)).fold(self.elements.len(), usize::max);
+        self.elements.resize_with(needed, || None);
+        let refit = iter::zip(changes, bounds)
+            .map(|((index, element), aabb)| {
+                let leaf = index.strict_cast::<u32>();
+                match aabb {
+                    Some(aabb) => {
+                        self.bvh.insert_or_update_partially(aabb, leaf, 0.0);
+                        self.elements[index] = element;
+                        true
+                    }
+                    None if self.elements.get_mut(index).and_then(Option::take).is_some() => {
+                        self.bvh.remove(leaf);
+                        true
+                    }
+                    None => false,
                 }
-                None => self.bvh.remove(leaf),
-            }
-            self.elements[index] = element;
+            })
+            .reduce(core::ops::BitOr::bitor)
+            .unwrap_or(false);
+        _ = refit.then(|| {
+            let workspace = self.workspace.get_or_insert_default();
+            self.bvh.refit_parallel(workspace);
+            self.bvh.optimize_incremental(workspace);
         });
-        let workspace = self.workspace.get_or_insert_default();
-        self.bvh.refit_parallel(workspace);
-        self.bvh.optimize_incremental(workspace);
         Ok(())
     }
 
     fn element(&self, leaf: u32) -> Option<(usize, &Pose, &SharedShape)> {
         let index = leaf.strict_cast::<usize>();
         self.elements[index].as_ref().map(|(pose, shape)| (index, pose, shape))
+    }
+
+    fn nearest<T>(&self, limit: f64, aabb_cost: impl Fn(&BvhNode, f64) -> f64, leaf_cost: impl Fn(u32, f64) -> Option<(f64, T)>) -> Option<(f64, T)> {
+        let selected = Cell::new(None::<(u32, f64, T)>);
+        _ = self.bvh.find_best(limit, aabb_cost, |leaf, best| {
+            let (cost, value) = leaf_cost(leaf, best)?;
+            let previous = selected.take();
+            let wins = cost < limit && previous.as_ref().is_none_or(|&(index, distance, _)| cost.total_cmp(&distance).then(leaf.cmp(&index)).is_lt());
+            selected.set(wins.then_some((leaf, cost, value)).or(previous));
+            wins.then(|| cost.next_up())
+        });
+        selected.into_inner().map(|(_, cost, value)| (cost, value))
     }
 }
 
@@ -126,17 +150,8 @@ fn finite(verdicts: impl IntoIterator<Item = bool>) -> Result<(), ProximityError
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod containment;
-mod distances;
-mod pairs;
-mod points;
+pub mod cloud;
+pub mod contacts;
+pub mod projections;
 pub mod rays;
-mod registration;
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-pub use containment::containing;
-pub use distances::{Projection, project};
-pub use pairs::{Clash, Interference, clashes, separations};
-pub use points::{Cloud, Item, Neighborhood, nearest, neighbors, normals};
-pub use registration::{Icp, Kernel, Metric, Registration, Target, fit, register};
+pub mod registration;

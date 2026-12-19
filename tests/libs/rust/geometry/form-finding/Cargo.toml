@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "form-finding"
-path = "main.rs"
+path = "form_finding.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ rasm-form-finding    = { workspace = true }
 rasm-optimization    = { workspace = true }
 rasm-stats           = { workspace = true }
 rstest               = { workspace = true }
-thiserror            = { workspace = true }
+derive_more          = { workspace = true }
 typed_floats         = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

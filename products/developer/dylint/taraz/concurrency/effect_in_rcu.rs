@@ -14,9 +14,11 @@ use rustc_hir::{Body, ClosureKind, Expr, ExprKind, HirId, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_span::sym;
 
-use crate::{emit, expanded_externally, paths};
+use crate::definitions::paths;
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| {
     let updates = paths(tcx, PathNS::Value, &["arc_swap::ArcSwapAny::rcu"]);
@@ -68,8 +70,6 @@ lint!(|tcx, _| {
     effects: FxHashSet<DefId> = effects,
     eager: FxHashSet<DefId> = eager,
 }; EFFECT_IN_RCU: "sends and notifications to shared observers from an `ArcSwapAny::rcu` callback");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, call: &'tcx Expr<'tcx>) {

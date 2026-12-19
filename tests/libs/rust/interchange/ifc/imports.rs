@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use data_encoding::{BASE64, BASE64URL_NOPAD};
 use indexmap::IndexMap;
-use rasm_ifc::imports::{Fetch, Sri, closure, stack};
+use rasm_ifc::imports::{Fetch, Sri};
 use rasm_ifc::{IfcError, Import, Layer, Refusal};
 use rstest::rstest;
 use sha2::{Digest as _, Sha256, Sha384, Sha512};
@@ -12,7 +12,7 @@ use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::{Failure, Missing, header};
+use crate::{Failure, header};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,13 +45,9 @@ async fn closure_verifies_w3c_sri_digests_and_base64url(#[case] alg: Sri, #[case
     digest_input.extend(tamper.then_some(b' '));
     let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), integrity: Some(sri_tag(alg, &digest_input, url_safe).into()) }])?;
     let store = HashMap::from([(main_url.clone(), main_bytes), (child_url, child_bytes)]);
-    let got = closure(
-        &Fetch { lock: Some(Sri::Sha384), .. },
-        async |location: &Url| store.get(location).cloned().ok_or_else(|| IfcError::Refused { url: location.clone(), reason: Refusal::Scheme }),
-        main_url,
-        None,
-    )
-    .await;
+    let got = Fetch { lock: Some(Sri::Sha384), .. }
+        .resolve(async |location: &Url| store.get(location).cloned().ok_or_else(|| IfcError::Refused { url: location.clone(), reason: Refusal::Scheme }), main_url, None)
+        .await;
     if expect_ok {
         let layers = got?;
         let ids = layers.iter().map(|(_, layer)| &*layer.header.id).collect::<Vec<_>>();
@@ -73,7 +69,7 @@ async fn closure_enforces_strongest_sri_algorithm() -> Result<(), Failure> {
     let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), integrity: Some(format!("{good256} {bad512}").into()) }])?;
     let store = HashMap::from([(main_url.clone(), main_bytes), (child_url, child_bytes)]);
     let got =
-        closure(&Fetch { .. }, async |location: &Url| store.get(location).cloned().ok_or_else(|| IfcError::Refused { url: location.clone(), reason: Refusal::Scheme }), main_url.clone(), None).await;
+        Fetch { .. }.resolve(async |location: &Url| store.get(location).cloned().ok_or_else(|| IfcError::Refused { url: location.clone(), reason: Refusal::Scheme }), main_url.clone(), None).await;
     assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Refused { reason: Refusal::Integrity, .. }), "strongest sha512 mismatch must fail even when sha256 matches");
 
     Ok(())
@@ -86,16 +82,16 @@ async fn closure_refuses_unsupported_non_network_import_before_loading() -> Resu
     let bytes = layer_bytes("main", vec![Import { uri: refused.as_str().into(), integrity: None }])?;
     let fixture = layer_bytes("fixture", Vec::new())?;
     let calls = Cell::new(0);
-    let got = closure(
-        &Fetch { .. },
-        async |location: &Url| {
-            calls.set(calls.get() + 1);
-            Ok(if location == &main { bytes.clone() } else { fixture.clone() })
-        },
-        main.clone(),
-        None,
-    )
-    .await;
+    let got = Fetch { .. }
+        .resolve(
+            async |location: &Url| {
+                calls.set(calls.get() + 1);
+                Ok(if location == &main { bytes.clone() } else { fixture.clone() })
+            },
+            main.clone(),
+            None,
+        )
+        .await;
     assert_eq!(calls.get(), 1);
     assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Refused { url, reason: Refusal::Scheme } if *url == refused));
     Ok(())
@@ -115,16 +111,16 @@ async fn closure_orders_diamond_dependencies_after_all_importers_without_duplica
         (base, layer_bytes("base", Vec::new())?),
     ]);
     let calls = Cell::new(0);
-    let got = closure(
-        &Fetch { .. },
-        async |url: &Url| {
-            calls.set(calls.get() + 1);
-            store.get(url).cloned().ok_or_else(|| IfcError::Refused { url: url.clone(), reason: Refusal::Scheme })
-        },
-        main,
-        None,
-    )
-    .await?;
+    let got = Fetch { .. }
+        .resolve(
+            async |url: &Url| {
+                calls.set(calls.get() + 1);
+                store.get(url).cloned().ok_or_else(|| IfcError::Refused { url: url.clone(), reason: Refusal::Scheme })
+            },
+            main,
+            None,
+        )
+        .await?;
     let ids = got.iter().map(|(_, layer)| &*layer.header.id).collect::<Vec<_>>();
     assert_eq!(calls.get(), 4);
     assert_matches!(&ids, ["main", middle @ .., "base"] if middle.iter().copied().collect::<BTreeSet<_>>() == BTreeSet::from(["left", "right"]));
@@ -138,8 +134,8 @@ async fn closure_reports_the_members_of_a_cyclic_import_dependency() -> Result<(
     let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), integrity: None }])?;
     let child_bytes = layer_bytes("child", vec![Import { uri: "main.ifcx".into(), integrity: None }])?;
     let store = HashMap::from([(main.clone(), main_bytes), (child.clone(), child_bytes)]);
-    let got = closure(&Fetch { .. }, async |url: &Url| store.get(url).cloned().ok_or_else(|| IfcError::Refused { url: url.clone(), reason: Refusal::Scheme }), main.clone(), None).await;
-    let errors = got.err().ok_or(Failure::Missing(Missing::CyclicImportRefusal))?;
+    let got = Fetch { .. }.resolve(async |url: &Url| store.get(url).cloned().ok_or_else(|| IfcError::Refused { url: url.clone(), reason: Refusal::Scheme }), main.clone(), None).await;
+    let errors = got.err().ok_or(core::panic::Location::caller())?;
     let cycles = errors
         .iter()
         .filter_map(|error| match error {
@@ -177,7 +173,7 @@ async fn stack_mirror_without_trailing_slash_preserves_final_path_segment() -> R
     let mirror = Url::parse(&format!("{}/mirror", server.uri()))?;
     let mirrors = BTreeMap::from([(prefix, mirror)]);
     let client = reqwest::Client::new();
-    let layers = stack(&client, &Fetch { .. }, &mirrors, Url::parse("https://upstream.invalid/schemas/main.ifcx")?).await?;
+    let layers = Fetch { .. }.stack(&client, &mirrors, Url::parse("https://upstream.invalid/schemas/main.ifcx")?).await?;
     assert_eq!(layers.iter().map(|(_, layer)| &*layer.header.id).collect::<Vec<_>>(), ["main", "base"]);
     Ok(())
 }

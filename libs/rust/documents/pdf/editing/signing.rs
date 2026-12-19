@@ -15,7 +15,8 @@ use reqwest::blocking::Client;
 use reqwest::header::CONTENT_TYPE;
 use url::Url;
 
-use crate::{Document, PdfError, entry, resolved};
+use crate::objects::{entry, resolved};
+use crate::{Document, PdfError};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,8 +51,8 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
                 held => extend(held),
             }
         }
-        (!lopdf::Document::load_metadata_mem(document.data().as_ref())?.encrypted).ok_or(PdfError::Encrypted)?;
-        let bytes = document.data().as_ref().to_vec();
+        (!lopdf::Document::load_metadata_mem(document.bytes())?.encrypted).ok_or(PdfError::Encrypted)?;
+        let bytes = document.bytes().to_vec();
         let mut prior = lopdf::Document::load_mem(&bytes)?;
         prior.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
         let root = prior.trailer.get(ROOT)?.as_reference()?;

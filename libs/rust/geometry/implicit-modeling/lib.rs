@@ -5,6 +5,7 @@ use core::num::{NonZero, TryFromIntError};
 use core::ops::ControlFlow;
 use core::range::RangeInclusive;
 use core::{array, iter};
+use std::sync::OnceLock;
 
 use derive_where::derive_where;
 use fidget::render::{CancelToken, ThreadPool};
@@ -14,15 +15,15 @@ use fidget::var::Var;
 use fidget_core::context::Tree;
 use fidget_core::eval::{BulkEvaluator, TracingEvaluator};
 use fidget_jit::{JitFloatSliceEval, JitGradSliceEval, JitIntervalEval, JitShape};
-use itertools::{Itertools as _, iproduct, izip};
-use nalgebra::{Isometry3, Point3, Unit, Vector3, Vector4};
+use itertools::{Itertools as _, iproduct};
+use nalgebra::{Isometry3, Point3, Vector3, Vector4};
 use parry3d_f64::shape::TriMeshBuilderError;
-use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, ParallelIterator as _};
-use rayon::slice::ParallelSlice as _;
+use rayon::iter::{IndexedParallelIterator as _, ParallelIterator as _};
+use rayon::slice::{ParallelSlice as _, ParallelSliceMut as _};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub impl(crate) trait Sample: Sized + Send {
+pub impl(crate) trait Sample: Default + Send {
     type Eval: BulkEvaluator<Data: Default + Transformable + Sync>;
     fn tape(shape: &Shape) -> &ShapeTape<<Self::Eval as BulkEvaluator>::Tape>;
     fn seed(position: Vector3<f32>) -> [<Self::Eval as BulkEvaluator>::Data; 3];
@@ -31,19 +32,22 @@ pub impl(crate) trait Sample: Sized + Send {
 
 impl Sample for f64 {
     type Eval = JitFloatSliceEval;
-    fn tape(shape: &Shape) -> &ShapeTape<<Self::Eval as BulkEvaluator>::Tape> { &shape.float }
+    fn tape(shape: &Shape) -> &ShapeTape<<Self::Eval as BulkEvaluator>::Tape> { shape.float.get_or_init(|| shape.jit.ez_float_slice_tape()) }
     fn seed(position: Vector3<f32>) -> [f32; 3] { position.into() }
     fn widen(value: f32) -> Option<Self> { value.is_finite().then_some(Self::from(value)) }
 }
 
 impl Sample for (f64, Vector3<f64>) {
     type Eval = JitGradSliceEval;
-    fn tape(shape: &Shape) -> &ShapeTape<<Self::Eval as BulkEvaluator>::Tape> { &shape.grad }
+    fn tape(shape: &Shape) -> &ShapeTape<<Self::Eval as BulkEvaluator>::Tape> { shape.grad.get_or_init(|| shape.jit.ez_grad_slice_tape()) }
     fn seed(position: Vector3<f32>) -> [Grad; 3] {
         let [x, y, z]: [f32; 3] = position.into();
         [Grad::new(x, 1.0, 0.0, 0.0), Grad::new(y, 0.0, 1.0, 0.0), Grad::new(z, 0.0, 0.0, 1.0)]
     }
-    fn widen(value: Grad) -> Option<Self> { Some(Vector4::from(value).cast::<f64>()).filter(|widened| widened.iter().copied().all(f64::is_finite)).map(|widened| (widened.w, widened.xyz())) }
+    fn widen(value: Grad) -> Option<Self> {
+        let value = Vector4::from(value);
+        value.iter().copied().all(f32::is_finite).then(|| (f64::from(value.w), value.xyz().cast::<f64>()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,14 +78,13 @@ pub struct Field {
 #[derive_where(Debug)]
 pub struct Shape {
     origin: Point3<f64>,
-    offset: [Var; 3],
-    half: [Var; 3],
+    bounds_vars: [Var; 6],
     #[derive_where(skip)]
-    float: ShapeTape<<JitFloatSliceEval as BulkEvaluator>::Tape>,
+    float: OnceLock<ShapeTape<<JitFloatSliceEval as BulkEvaluator>::Tape>>,
     #[derive_where(skip)]
-    grad: ShapeTape<<JitGradSliceEval as BulkEvaluator>::Tape>,
+    grad: OnceLock<ShapeTape<<JitGradSliceEval as BulkEvaluator>::Tape>>,
     #[derive_where(skip)]
-    interval: ShapeTape<<JitIntervalEval as TracingEvaluator>::Tape>,
+    interval: OnceLock<ShapeTape<<JitIntervalEval as TracingEvaluator>::Tape>>,
     #[derive_where(skip)]
     jit: JitShape,
 }
@@ -89,12 +92,10 @@ pub struct Shape {
 impl From<Field> for Shape {
     fn from(Field { origin, tree }: Field) -> Self {
         let (x, y, z) = Tree::axes();
-        let offset = array::from_fn(|_| Var::new());
-        let half = array::from_fn(|_| Var::new());
-        let [ox, oy, oz] = offset.map(Tree::from);
-        let [hx, hy, hz] = half.map(Tree::from);
+        let bounds_vars = array::from_fn(|_| Var::new());
+        let [ox, oy, oz, hx, hy, hz] = bounds_vars.map(Tree::from);
         let jit = JitShape::from(tree.remap_xyz(x.clone() + ox, y.clone() + oy, z.clone() + oz).max((x.abs() - hx).max(y.abs() - hy).max(z.abs() - hz)));
-        Self { origin, offset, half, float: jit.ez_float_slice_tape(), grad: jit.ez_grad_slice_tape(), interval: jit.ez_interval_tape(), jit }
+        Self { origin, bounds_vars, float: OnceLock::new(), grad: OnceLock::new(), interval: OnceLock::new(), jit }
     }
 }
 
@@ -124,12 +125,6 @@ pub struct Evaluation<'caller> {
     pub vars: Option<&'caller ShapeVars<f32>> = None,
     #[derive_where(skip)]
     pub cancel: Option<CancelToken> = None,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Cell {
-    lower: Vector3<f32>,
-    upper: Vector3<f32>,
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -169,50 +164,47 @@ pub fn project(
     iterations: NonZero<u32>,
     points: impl IntoIterator<Item: Borrow<Point3<f64>>>,
 ) -> Result<Vec<Option<Point3<f64>>>, ImplicitError> {
-    let map_error = |active: &[usize], error: ImplicitError| match error {
-        ImplicitError::NotFinite { index } => ImplicitError::NotFinite { index: active[index] },
-        unmapped @ (ImplicitError::Evaluation(_)
-        | ImplicitError::Singular { .. }
-        | ImplicitError::Resolution { .. }
-        | ImplicitError::Cancelled
-        | ImplicitError::Capacity { .. }
-        | ImplicitError::Mesh(_)) => unmapped,
-    };
-    let steps = (0..iterations.get()).try_fold(points.into_iter().map(|point| ControlFlow::Continue(*point.borrow())).collect_vec(), |steps, _| {
-        let active = steps.iter().positions(ControlFlow::is_continue).collect_vec();
-        let samples = (!active.is_empty())
-            .then(|| sample::<(f64, Vector3<f64>)>(shape, evaluation, steps.iter().copied().filter_map(ControlFlow::continue_value)).map_err(|error| map_error(&active, error)))
-            .transpose()?
-            .unwrap_or_default();
-        Ok::<_, ImplicitError>(
-            steps
-                .into_iter()
-                .scan(samples.into_iter(), |samples, step| {
-                    Some(match step.map_continue(|point| (point, samples.next())) {
-                        ControlFlow::Continue((point, Some((residual, _)))) if residual.abs() <= tolerance => ControlFlow::Break(point),
-                        ControlFlow::Continue((point, Some((residual, gradient)))) if let Some((normal, norm)) = Unit::try_new_and_get(gradient, 0.0) =>
-                            ControlFlow::Continue(point - normal.into_inner() * (residual / norm)),
-                        ControlFlow::Continue((point, _)) => ControlFlow::Continue(point),
-                        ControlFlow::Break(point) => ControlFlow::Break(point),
-                    })
-                })
-                .collect_vec(),
-        )
-    })?;
-    let remaining = steps.iter().positions(ControlFlow::is_continue).collect_vec();
-    let settled = (!remaining.is_empty())
-        .then(|| sample::<f64>(shape, evaluation, steps.iter().copied().filter_map(ControlFlow::continue_value)).map_err(|error| map_error(&remaining, error)))
-        .transpose()?
-        .unwrap_or_default();
-    Ok(steps
-        .into_iter()
-        .scan(settled.into_iter(), |settled, step| {
-            Some(match step {
-                ControlFlow::Continue(point) => settled.next().filter(|value: &f64| value.abs() <= tolerance).map(|_| point),
-                ControlFlow::Break(point) => Some(point),
-            })
+    fn active<S>(shape: &Shape, evaluation: &Evaluation<'_>, vars: &ShapeVars<f32>, pending: &[(usize, Point3<f64>)]) -> Result<Vec<S>, ImplicitError>
+    where S: Sample {
+        evaluate(shape, evaluation, vars, pending.iter().map(|&(_, point)| local(shape.origin, point))).map_err(|error| match error {
+            ImplicitError::NotFinite { index } => ImplicitError::NotFinite { index: pending[index].0 },
+            other => other,
         })
-        .collect())
+    }
+
+    let vars = bind(shape, evaluation, shape.origin, None);
+    let advance = |point: &mut Point3<f64>, (value, gradient): (f64, Vector3<f64>)| match value.abs() {
+        magnitude if magnitude <= tolerance => Some(*point),
+        _ => {
+            *point -= newton_displacement(value, gradient).unwrap_or_default();
+            None
+        }
+    };
+    let mut pending = points.into_iter().map(|point| *point.borrow()).enumerate().collect_vec();
+    let mut projected = vec![None; pending.len()];
+    (0..iterations.get())
+        .try_for_each(|_| {
+            let samples = (!pending.is_empty()).then(|| active::<(f64, Vector3<f64>)>(shape, evaluation, &vars, &pending)).transpose();
+            match samples {
+                Err(error) => ControlFlow::Break(Err(error)),
+                Ok(None) => ControlFlow::Break(Ok(())),
+                Ok(Some(samples)) => {
+                    iter::zip(&mut pending, samples).for_each(|((index, point), sample)| projected[*index] = advance(point, sample));
+                    pending.retain(|&(index, _)| projected[index].is_none());
+                    ControlFlow::Continue(())
+                }
+            }
+        })
+        .break_value()
+        .transpose()?;
+    let samples = active::<f64>(shape, evaluation, &vars, &pending)?;
+    iter::zip(pending, samples).for_each(|((index, point), value)| projected[index] = (value.abs() <= tolerance).then_some(point));
+    Ok(projected)
+}
+
+fn newton_displacement(value: f64, gradient: Vector3<f64>) -> Option<Vector3<f64>> {
+    let squared = gradient.norm_squared();
+    (squared > 0.0).then(|| gradient * (value / squared))
 }
 
 pub fn classify(shape: &Shape, evaluation: &Evaluation<'_>, domain: Domain) -> Result<Classification, ImplicitError> {
@@ -222,15 +214,15 @@ pub fn classify(shape: &Shape, evaluation: &Evaluation<'_>, domain: Domain) -> R
 pub fn bounds(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, search: Domain) -> Result<Option<Domain>, ImplicitError> {
     let vars = bind(shape, evaluation, search.center, None);
     let mut evaluator = ShapeTracingEval::default();
-    subdivide(evaluation.cancel.as_ref(), depth(search.half.max(), size)?, centered(search.half), None, &mut |enclosed: Option<Cell>, cell @ Cell { lower, upper }, leaf| {
+    subdivide(evaluation.cancel.as_ref(), depth(search.half.max(), size)?, centered(search.half), None, &mut |enclosed: Option<RangeInclusive<Vector3<f32>>>, cell, leaf| {
         let classification = enclosed
-            .is_none_or(|Cell { lower: least, upper: most }| (lower - least).min() < 0.0 || (most - upper).min() < 0.0)
+            .is_none_or(|bounds| (cell.start - bounds.start).min() < 0.0 || (bounds.last - cell.last).min() < 0.0)
             .then(|| interval(&mut evaluator, shape, &vars, cell).map(Classification::from))
             .transpose()?;
         Ok(match (classification, leaf) {
             (None | Some(Classification::Inside | Classification::Outside), _) => ControlFlow::Break(enclosed),
             (Some(Classification::Straddling), true) =>
-                ControlFlow::Break(Some(enclosed.map_or(cell, |Cell { lower: least, upper: most }| Cell { lower: least.inf(&lower), upper: most.sup(&upper) }))),
+                ControlFlow::Break(Some(enclosed.map_or(cell, |bounds| RangeInclusive { start: bounds.start.inf(&cell.start), last: bounds.last.sup(&cell.last) }))),
             (Some(Classification::Straddling), false) => ControlFlow::Continue(enclosed),
         })
     })
@@ -238,70 +230,81 @@ pub fn bounds(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, search: Dom
 }
 
 fn bind(shape: &Shape, evaluation: &Evaluation<'_>, center: Point3<f64>, half: Option<Vector3<f32>>) -> ShapeVars<f32> {
+    let mut bound = ShapeVars::new();
     evaluation
         .vars
         .into_iter()
         .flatten()
         .map(|(&index, &value)| (index, value))
         .chain(
-            iter::chain(shape.offset, shape.half)
-                .zip(iter::chain(&local(shape.origin, center), &half.unwrap_or_else(|| Vector3::repeat(f32::INFINITY))).copied())
+            iter::zip(shape.bounds_vars, iter::chain(&local(shape.origin, center), &half.unwrap_or_else(|| Vector3::repeat(f32::INFINITY))).copied())
                 .filter_map(|(var, value)| var.index().map(|index| (index, value))),
         )
-        .fold(ShapeVars::new(), |mut bound, (index, value)| {
+        .for_each(|(index, value)| {
             bound.insert(index, value);
-            bound
-        })
+        });
+    bound
 }
 
 fn evaluate<S>(shape: &Shape, evaluation: &Evaluation<'_>, vars: &ShapeVars<f32>, positions: impl IntoIterator<Item = Vector3<f32>>) -> Result<Vec<S>, ImplicitError>
 where S: Sample {
-    let (xs, ys, zs) = positions
+    let positions = positions
         .into_iter()
         .enumerate()
-        .map(|(index, position)| position.iter().copied().all(f32::is_finite).then(|| <(_, _, _)>::from(S::seed(position))).ok_or(ImplicitError::NotFinite { index }))
-        .collect::<Result<(Vec<_>, Vec<_>, Vec<_>), _>>()?;
+        .map(|(index, position)| position.iter().copied().all(f32::is_finite).then_some(position).ok_or(ImplicitError::NotFinite { index }))
+        .collect::<Result<Vec<_>, _>>()?;
     let size = evaluation.batch.get();
-    let batch = |evaluator: &mut ShapeBulkEval<S::Eval>,
-                 chunk: usize,
-                 x: &[<S::Eval as BulkEvaluator>::Data],
-                 y: &[<S::Eval as BulkEvaluator>::Data],
-                 z: &[<S::Eval as BulkEvaluator>::Data]|
-     -> Result<Vec<S>, ImplicitError> {
+    let scratch = || (ShapeBulkEval::<S::Eval>::default(), <[Vec<_>; 3]>::default());
+    let batch = |(evaluator, axes): &mut (ShapeBulkEval<S::Eval>, [Vec<_>; 3]), (chunk, (points, output)): (usize, (&[Vector3<f32>], &mut [S]))| -> Result<(), ImplicitError> {
         cancellation_point(evaluation.cancel.as_ref())?;
-        evaluator.eval_with_vars(S::tape(shape), x, y, z, vars)?.iter().copied().zip(chunk * size..).map(|(value, index)| S::widen(value).ok_or(ImplicitError::NotFinite { index })).collect()
+        axes.iter_mut().for_each(|axis| {
+            axis.clear();
+            axis.reserve(points.len());
+        });
+        let [xs, ys, zs] = axes;
+        points.iter().copied().map(S::seed).for_each(|[x, y, z]| {
+            xs.push(x);
+            ys.push(y);
+            zs.push(z);
+        });
+        let values = evaluator.eval_with_vars(S::tape(shape), xs, ys, zs, vars)?;
+        iter::zip(output, values.iter().copied()).zip(chunk * size..).try_for_each(|((sample, value), index)| {
+            *sample = S::widen(value).ok_or(ImplicitError::NotFinite { index })?;
+            Ok(())
+        })
     };
+    let mut output = iter::repeat_with(S::default).take(positions.len()).collect::<Vec<_>>();
     match evaluation.threads {
-        None => izip!(xs.chunks(size), ys.chunks(size), zs.chunks(size))
-            .enumerate()
-            .scan(ShapeBulkEval::default(), |evaluator, (chunk, (x, y, z))| Some(batch(evaluator, chunk, x, y, z)))
-            .flatten_ok()
-            .collect(),
-        Some(pool) => pool.run(|| {
-            (xs.par_chunks(size), ys.par_chunks(size), zs.par_chunks(size))
-                .into_par_iter()
-                .enumerate()
-                .map_init(ShapeBulkEval::default, |evaluator, (chunk, (x, y, z))| batch(evaluator, chunk, x, y, z))
-                .collect::<Result<Vec<_>, _>>()
-                .map(|batches| batches.into_iter().flatten().collect())
-        }),
-    }
+        None => {
+            let mut state = scratch();
+            iter::zip(positions.chunks(size), output.chunks_mut(size)).enumerate().try_for_each(|chunk| batch(&mut state, chunk))
+        }
+        Some(pool) => pool.run(|| positions.par_chunks(size).zip(output.par_chunks_mut(size)).enumerate().try_for_each_init(scratch, batch)),
+    }?;
+    Ok(output)
 }
 
 fn cancellation_point(cancel: Option<&CancelToken>) -> Result<(), ImplicitError> { cancel.is_none_or(|token| !token.is_cancelled()).ok_or(ImplicitError::Cancelled) }
 
-fn interval(evaluator: &mut ShapeTracingEval<JitIntervalEval>, shape: &Shape, vars: &ShapeVars<f32>, Cell { lower, upper }: Cell) -> Result<Interval, ImplicitError> {
+fn interval(evaluator: &mut ShapeTracingEval<JitIntervalEval>, shape: &Shape, vars: &ShapeVars<f32>, RangeInclusive { start, last }: RangeInclusive<Vector3<f32>>) -> Result<Interval, ImplicitError> {
+    let tape = shape.interval.get_or_init(|| shape.jit.ez_interval_tape());
     evaluator
-        .eval_with_vars(&shape.interval, Interval::new(lower.x, upper.x), Interval::new(lower.y, upper.y), Interval::new(lower.z, upper.z), vars)
+        .eval_with_vars(tape, Interval::new(start.x, last.x), Interval::new(start.y, last.y), Interval::new(start.z, last.z), vars)
         .map(|(enclosure, _)| enclosure)
         .map_err(|ShapeTracingEvalError::MissingVar(source)| ImplicitError::from(ShapeBulkEvalError::from(source)))
 }
 
-fn subdivide<A>(cancel: Option<&CancelToken>, depth: u8, cell: Cell, state: A, visit: &mut impl FnMut(A, Cell, bool) -> Result<ControlFlow<A, A>, ImplicitError>) -> Result<A, ImplicitError> {
-    let children = |Cell { lower, upper }: Cell| {
-        let middle = lower.lerp(&upper, 0.5);
-        let halves = [(lower, middle), (middle, upper)];
-        iproduct!(halves, halves, halves).map(|((xl, xu), (yl, yu), (zl, zu))| Cell { lower: Vector3::new(xl.x, yl.y, zl.z), upper: Vector3::new(xu.x, yu.y, zu.z) })
+fn subdivide<A>(
+    cancel: Option<&CancelToken>,
+    depth: u8,
+    cell: RangeInclusive<Vector3<f32>>,
+    state: A,
+    visit: &mut impl FnMut(A, RangeInclusive<Vector3<f32>>, bool) -> Result<ControlFlow<A, A>, ImplicitError>,
+) -> Result<A, ImplicitError> {
+    let children = |RangeInclusive { start, last }: RangeInclusive<Vector3<f32>>| {
+        let middle = start.zip_map(&last, f32::midpoint);
+        let halves = [(start, middle), (middle, last)];
+        iproduct!(halves, halves, halves).map(|((xl, xu), (yl, yu), (zl, zu))| RangeInclusive { start: Vector3::new(xl.x, yl.y, zl.z), last: Vector3::new(xu.x, yu.y, zu.z) })
     };
     cancellation_point(cancel)?;
     match (visit(state, cell, depth == 0)?, depth.checked_sub(1)) {
@@ -320,16 +323,11 @@ fn local(origin: Point3<f64>, point: Point3<f64>) -> Vector3<f32> { (point - ori
 
 fn world(origin: Point3<f64>, position: Vector3<f32>) -> Point3<f64> { origin + position.cast::<f64>() }
 
-fn centered(half: Vector3<f32>) -> Cell { Cell { lower: -half, upper: half } }
+fn centered(half: Vector3<f32>) -> RangeInclusive<Vector3<f32>> { RangeInclusive { start: -half, last: half } }
 
-fn span(origin: Point3<f64>, Cell { lower, upper }: Cell) -> RangeInclusive<Point3<f64>> { RangeInclusive { start: world(origin, lower), last: world(origin, upper) } }
+fn span(origin: Point3<f64>, RangeInclusive { start, last }: RangeInclusive<Vector3<f32>>) -> RangeInclusive<Point3<f64>> { RangeInclusive { start: world(origin, start), last: world(origin, last) } }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod expressions;
-mod meshing;
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-pub use expressions::{Form, Lattice, Truss, UnitCell, distance, lattice, shell, solid, truss};
-pub use meshing::{Boundary, Surface, mesh};
+pub mod expressions;
+pub mod meshing;

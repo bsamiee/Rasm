@@ -1,35 +1,35 @@
+use core::assert_matches;
 use core::cell::Cell;
 use core::future::ready;
+use core::panic::Location;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::Arc;
 
 use futures::{StreamExt as _, TryStreamExt as _, stream};
-use rasm_mcp::{Hub, McpError, ResourceRouter, Routers, Server, Settings, resync};
+use rasm_mcp::routing::resources::ResourceRouter;
+use rasm_mcp::routing::{Routers, Server, Settings};
+use rasm_mcp::{Hub, resync};
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, ORIGIN};
-use rmcp::model::{ClientCapabilities, ErrorCode, Implementation, Resource, SubscriptionFilter};
+use rmcp::model::{
+    CallToolRequest, CallToolRequestParams, ClientCapabilities, CreateTaskResult, ErrorCode, GetTaskParams, GetTaskRequest, Implementation, InitializeRequest, InitializeRequestParams, JsonObject,
+    JsonRpcRequest, PingRequest, ProtocolVersion, RequestId, Resource, ServerNotification, SubscribeRequestMethod, SubscriptionFilter, UnsubscribeRequestMethod,
+};
 use rmcp::transport::StreamableHttpServerConfig;
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::{tool, tool_router};
 use rstest::rstest;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-use tokio::sync::{Notify, watch};
-use tokio_stream::wrappers::WatchStream;
-use tokio_util::task::AbortOnDropHandle;
+use tokio::sync::Notify;
 
+use crate::Failure;
+use crate::http::endpoint;
 use crate::protocol::Client;
-use crate::{Failure, Missing};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-struct SharedApp {
-    sub_starts: Arc<AtomicUsize>,
-    watched: watch::Sender<u64>,
-    slow_gate: Arc<Notify>,
-}
+#[derive(Debug, Clone, Default)]
+struct SharedApp(Arc<Notify>);
 
 impl Server for SharedApp {}
 
@@ -37,7 +37,7 @@ impl Server for SharedApp {}
 impl SharedApp {
     #[tool(description = "Blocks until slow_gate notifies")]
     async fn slow(&self) -> String {
-        self.slow_gate.notified().await;
+        self.0.notified().await;
         "finished".to_owned()
     }
 }
@@ -58,7 +58,7 @@ impl SharedApp {
     json!({"method":"notifications/resources/updated","params":{"uri":"a://1"}}),
 ])]
 fn resync_emits_only_enabled_list_notifications_and_every_uri(#[case] filter: Value, #[case] uris: &[&str], #[case] expected: Vec<Value>) -> Result<(), Failure> {
-    let filter: SubscriptionFilter = serde_path_to_error::deserialize(filter).map_err(serde_path_to_error::Error::into_inner)?;
+    let filter: SubscriptionFilter = serde_path_to_error::deserialize(filter)?;
     let actual = resync(&filter, uris.iter().map(|&uri| uri.to_owned())).map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
     let ordered = |values: Vec<Value>| Vec::from_iter(itertools::Itertools::sorted_by_cached_key(values.into_iter(), Value::to_string));
     assert_eq!(ordered(actual), ordered(expected), "{filter:?}, {uris:?}");
@@ -68,76 +68,68 @@ fn resync_emits_only_enabled_list_notifications_and_every_uri(#[case] filter: Va
 #[tokio::test(start_paused = true)]
 async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_rejects_new_calls() -> Result<(), Failure> {
     let sub_starts = Arc::new(AtomicUsize::new(0));
-    let watched = watch::Sender::new(0_u64);
-    let slow_gate = Arc::new(Notify::new());
+    let starts = sub_starts.clone();
+    let app = SharedApp::default();
+    let uri = "shared://item";
     let resources = ResourceRouter::default().resource(
-        Resource::new("shared://item", "Item"),
+        Resource::new(uri, "Item"),
         |_| ready("v".to_owned()),
-        |app: SharedApp| {
-            app.sub_starts.fetch_add(1, Ordering::SeqCst);
-            WatchStream::from_changes(app.watched.subscribe()).map(drop)
+        move |_| {
+            starts.fetch_add(1, Ordering::SeqCst);
+            stream::pending()
         },
     );
     let captured = Cell::new(None);
     let hub = Hub::routed(Implementation::new("shared", "1.0.0"), Settings { task_after: Some(Duration::ZERO), .. }, async |routers: Routers<SharedApp>| {
         captured.set(Some(routers.clone()));
-        [routers.tools(SharedApp::tool_router()), routers.resources(resources)]
-            .into_iter()
-            .collect::<Result<(), _>>()
-            .and(Ok(SharedApp { sub_starts: sub_starts.clone(), watched: watched.clone(), slow_gate: slow_gate.clone() }))
-            .map_err(McpError::from)
+        routers.tools(SharedApp::tool_router())?;
+        routers.resources(resources)?;
+        Ok(app.clone())
     })
     .await?;
-    let routers = captured.take().ok_or(Failure::Missing(Missing::CapturedRouters))?;
+    let routers = captured.take().ok_or(Location::caller())?;
 
     let (mut first, mut second) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
-    assert_eq!(first.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));
-    assert_eq!(second.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));
+    first.subscription::<SubscribeRequestMethod>(1, uri).await?;
+    second.subscription::<SubscribeRequestMethod>(1, uri).await?;
     assert_eq!(sub_starts.load(Ordering::SeqCst), 1, "two subscribers share one subscription task");
-    assert_eq!(second.asked(2, "resources/unsubscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));
+    second.subscription::<UnsubscribeRequestMethod>(2, uri).await?;
 
     (0..80).for_each(|_| routers.notify_resource_list_changed());
     let saw_resync_uri = stream::unfold(&mut first, async |client| Some((client.next().await, client)))
         .take(10)
-        .try_any(|msg| ready(msg["method"] == "notifications/resources/updated" && msg["params"]["uri"] == "shared://item"))
+        .try_any(|message| ready(matches!(message.into_notification(), Some(ServerNotification::ResourceUpdatedNotification(updated)) if updated.params.uri == uri)))
         .await?;
     assert!(saw_resync_uri, "lagged broadcast triggers resync for subscribed URI");
 
-    let task_caps = serde_json::to_value(ClientCapabilities::builder().enable_tasks().build())?;
+    let task_caps = ClientCapabilities::builder().enable_tasks().build();
     let mut task_client = Client::opened_with(&hub, task_caps.clone()).await?;
     let mut other_client = Client::opened_with(&hub, task_caps).await?;
-    let created = task_client.asked(10, "tools/call", json!({ "name": "slow", "arguments": {} })).await?;
-    assert_eq!(created["result"]["resultType"], "task", "slow call materializes an async task");
-    let task_id = created["result"]["taskId"].as_str().ok_or(Failure::Missing(Missing::TaskId))?.to_owned();
-    let stolen = other_client.asked(11, "tasks/get", json!({ "taskId": task_id })).await?;
-    assert_eq!(stolen["error"]["code"], json!(ErrorCode::INVALID_PARAMS.0), "other connection cannot read task");
-    assert_eq!(stolen["error"]["data"]["_tag"], "Task", "error tag names Task ownership violation");
+    let created: CreateTaskResult = task_client.asked(10, CallToolRequest::new(CallToolRequestParams::new("slow").with_arguments(JsonObject::new()))).await?;
+    let stolen = other_client.answer(11, GetTaskRequest::new(GetTaskParams::new(created.task.task_id))).await?;
+    assert_matches!(stolen, Err(error) if error.code == ErrorCode::INVALID_PARAMS && error.data.as_ref().is_some_and(|data| data["_tag"] == "Task"), "other connection cannot read task");
 
-    slow_gate.notify_waiters();
+    app.0.notify_one();
     hub.drain().await;
-    let after_drain = task_client.asked(12, "ping", json!({})).await?;
-    assert_eq!(after_drain["error"]["code"], json!(ErrorCode::INTERNAL_ERROR.0), "requests after drain are refused");
-    assert_eq!(after_drain["error"]["data"]["_tag"], "Stopping", "error tag names Stopping");
+    let after_drain = task_client.answer(12, PingRequest::default()).await?;
+    assert_matches!(after_drain, Err(error) if error.code == ErrorCode::INTERNAL_ERROR && error.data.as_ref().is_some_and(|data| data["_tag"] == "Stopping"), "requests after drain are refused");
     Ok(())
 }
 
 #[tokio::test]
 async fn hub_http_enforces_bound_origin_allowlist() -> Result<(), Failure> {
-    let hub = Hub::routed(Implementation::new("http", "1.0.0"), Settings { .. }, async |_: Routers<SharedApp>| {
-        Ok(SharedApp { sub_starts: Arc::new(AtomicUsize::new(0)), watched: watch::Sender::new(0), slow_gate: Arc::new(Notify::new()) })
+    let hub = Hub::routed(Implementation::new("http", "1.0.0"), Settings { .. }, async |_| Ok(SharedApp::default())).await?;
+    let config = StreamableHttpServerConfig::default().with_allowed_hosts(vec!["localhost".to_owned()]);
+    endpoint(&hub, config, async |address| {
+        let client = reqwest::Client::builder().no_proxy().build()?;
+        let params = InitializeRequestParams::new(ClientCapabilities::default(), Implementation::new("origin-client", "1")).with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
+        let initialize = JsonRpcRequest::new(RequestId::Number(1), InitializeRequest::new(params));
+        let sent = |origin: &str| client.post(format!("http://{address}/mcp")).header(ORIGIN, origin).header(ACCEPT, "application/json, text/event-stream").json(&initialize).send();
+        let allowed = sent(&format!("http://{address}")).await?;
+        assert_eq!(allowed.status(), StatusCode::OK, "bound origin allowed: {allowed:?}");
+        let rejected = sent("http://elsewhere.example").await?;
+        assert_eq!(rejected.status(), StatusCode::FORBIDDEN, "foreign origin rejected with 403: {rejected:?}");
+        Ok(())
     })
-    .await?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let address = listener.local_addr()?;
-    let service = hub.http(address, LocalSessionManager::default().into(), StreamableHttpServerConfig::default().with_allowed_hosts(vec!["localhost".to_owned()]));
-    let _serving = AbortOnDropHandle::new(tokio::spawn(axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future()));
-
-    let client = reqwest::Client::new();
-    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } });
-    let sent = |origin: &str| client.post(format!("http://{address}/mcp")).header(ORIGIN, origin).header(ACCEPT, "application/json, text/event-stream").json(&initialize).send();
-    let allowed = sent(&format!("http://{address}")).await?;
-    assert_eq!(allowed.status(), StatusCode::OK, "bound origin allowed: {allowed:?}");
-    let rejected = sent("http://evil.example").await?;
-    assert_eq!(rejected.status(), StatusCode::FORBIDDEN, "foreign origin rejected with 403: {rejected:?}");
-    Ok(())
+    .await
 }

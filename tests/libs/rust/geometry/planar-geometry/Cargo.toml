@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "planar-geometry"
-path = "main.rs"
+path = "planar_geometry.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ proptest             = { workspace = true }
 rasm-planar-geometry = { workspace = true }
 rstest               = { workspace = true }
 spade                = { workspace = true }
-thiserror            = { workspace = true }
+derive_more          = { workspace = true }
 typed_floats         = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

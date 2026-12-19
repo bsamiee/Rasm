@@ -2,7 +2,7 @@ use core::range::RangeInclusive;
 
 use basin::{BrentRoot, RootError};
 use itertools::Either;
-use rasm_solar_geometry::Sun;
+use rasm_site::solar::Sun;
 use solar_positioning::SolarPosition;
 use thermalcomfort::clothing::{CloDynamicAshraeOptions, CloDynamicIsoOptions, clo_dynamic_ashrae, clo_dynamic_iso};
 use thermalcomfort::environment::{OperativeTemperatureInputs, OperativeTemperatureOptions, operative_temperature};
@@ -29,7 +29,8 @@ use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::velocity::meter_per_second;
 use uom::typenum::P4;
 
-use crate::{Hour, Hours, Refusal, WeatherError, atmospheric, cos_zenith, humidity, measure, position, positive, quantity, refused, stefan_boltzmann, temperature};
+use crate::completion::{cos_zenith, position, stefan_boltzmann};
+use crate::{Hour, Hours, Refusal, WeatherError, atmospheric, humidity, measure, positive, quantity, refused, temperature};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -120,7 +121,10 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
     let inside = air > LOWEST && positive(pressure) && (0.0..=1.0).contains(&relative_humidity.get::<ratio>()) && (0.0..f64::INFINITY).contains(&hr);
     refused((!inside).then_some(Refusal::Psychrometric { dry_bulb, relative_humidity, pressure }))?;
     let balance = |wet_bulb: f64| {
-        let (latent, recovered, condensate): (f64, f64, f64) = if wet_bulb >= 0.0 { (LATENT_HEAT, 2.326, 4.186) } else { (2830.0, 0.24, 2.1) };
+        let (latent, recovered, condensate): (f64, f64, f64) = match wet_bulb {
+            0.0.. => (LATENT_HEAT, 2.326, 4.186),
+            _ => (2830.0, 0.24, 2.1),
+        };
         let saturated = psy_ta_rh(Temperature::from_celsius(wet_bulb), thermalcomfort::Humidity::from_ratio(1.0), options).hr.as_kilograms_per_kilogram();
         DRY_AIR_HEAT.mul_add(wet_bulb - air, recovered.mul_add(-wet_bulb, latent) * saturated) / condensate.mul_add(-wet_bulb, VAPOUR_HEAT.mul_add(air, latent)) - hr
     };
@@ -164,31 +168,32 @@ pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition
         let dry_bulb = hour.dry_bulb?;
         let (surfaces, transmittance, half_sky) = (surfaces.unwrap_or(dry_bulb), transmittance.get::<ratio>(), 0.5 * sky_view.get::<ratio>());
         let longwave = (hour.infrared? * half_sky / stefan_boltzmann() + surfaces.powi(P4::new()) * (1.0 - half_sky)).sqrt().sqrt().get::<temperature_interval::kelvin>();
-        let solar = if sun.is_sun_up() {
-            let (direct, diffuse) = (hour.direct_irradiance?, hour.diffuse_irradiance?);
-            let (sine, cosine) = (Angle::new::<degree>(sun.azimuth()) - facing).sin_cos();
-            let gain = |altitude: Angle, sharp: Angle, radiation: f64, f_svv: f64, f_bes: f64, occupant: SolarGainOptions| {
-                solar_gain(
-                    SolarGainInputs {
-                        sol_altitude: thermalcomfort::Angle::from_radians(altitude.get::<radian>()),
-                        sharp: thermalcomfort::Angle::from_radians(sharp.get::<radian>()),
-                        sol_radiation_dir: thermalcomfort::HeatFluxDensity::from_watts_per_square_meter(radiation),
-                        sol_transmittance: transmittance,
-                        f_svv,
-                        f_bes,
-                    },
-                    SolarGainOptions { round_output: false, ..occupant },
-                )
-                .delta_mrt
-                .as_celsius()
-            };
-            let scattered = (direct * cos_zenith(&sun) + diffuse).get::<watt_per_square_meter>().mul_add(options.floor_reflectance, diffuse.get::<watt_per_square_meter>());
-            let reflected = SolarGainOptions { posture: SolarGainPosture::Standing, floor_reflectance: 1.0, ..options };
-            gain(Angle::new::<degree>(sun.elevation_angle()), sine.abs().atan2(cosine), direct.get::<watt_per_square_meter>(), 0.0, sunlit.get::<ratio>(), options)
-                + gain(Angle::HALF_TURN / 2.0, Angle::ZERO, scattered, sky_view.get::<ratio>(), 0.0, reflected)
-                - gain(Angle::ZERO, Angle::ZERO, scattered, sky_view.get::<ratio>(), 0.0, reflected)
-        } else {
-            0.0
+        let solar = match sun.is_sun_up().then_some(sun) {
+            None => 0.0,
+            Some(sun) => {
+                let (direct, diffuse) = (hour.direct_irradiance?, hour.diffuse_irradiance?);
+                let (sine, cosine) = (Angle::new::<degree>(sun.azimuth()) - facing).sin_cos();
+                let gain = |altitude: Angle, sharp: Angle, radiation: f64, f_svv: f64, f_bes: f64, occupant: SolarGainOptions| {
+                    solar_gain(
+                        SolarGainInputs {
+                            sol_altitude: thermalcomfort::Angle::from_radians(altitude.get::<radian>()),
+                            sharp: thermalcomfort::Angle::from_radians(sharp.get::<radian>()),
+                            sol_radiation_dir: thermalcomfort::HeatFluxDensity::from_watts_per_square_meter(radiation),
+                            sol_transmittance: transmittance,
+                            f_svv,
+                            f_bes,
+                        },
+                        SolarGainOptions { round_output: false, ..occupant },
+                    )
+                    .delta_mrt
+                    .as_celsius()
+                };
+                let scattered = (direct * cos_zenith(&sun) + diffuse).get::<watt_per_square_meter>().mul_add(options.floor_reflectance, diffuse.get::<watt_per_square_meter>());
+                let reflected = SolarGainOptions { posture: SolarGainPosture::Standing, floor_reflectance: 1.0, ..options };
+                gain(Angle::new::<degree>(sun.elevation_angle()), sine.abs().atan2(cosine), direct.get::<watt_per_square_meter>(), 0.0, sunlit.get::<ratio>(), options)
+                    + gain(Angle::HALF_TURN / 2.0, Angle::ZERO, scattered, sky_view.get::<ratio>(), 0.0, reflected)
+                    - gain(Angle::ZERO, Angle::ZERO, scattered, sky_view.get::<ratio>(), 0.0, reflected)
+            }
         };
         Some(Conditions {
             dry_bulb,

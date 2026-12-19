@@ -46,6 +46,7 @@ linebender_resource_handle = { workspace = true }
 linesweeper                = { workspace = true }
 lopdf                      = { workspace = true }
 merman                     = { workspace = true }
+merman-export              = { workspace = true }
 nonempty-collections       = { workspace = true }
 pdf_oxide                  = { workspace = true }
 rand                       = { workspace = true }

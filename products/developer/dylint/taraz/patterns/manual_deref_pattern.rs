@@ -1,16 +1,21 @@
 use clippy_utils::paths::PathNS;
-use clippy_utils::res::{MaybeDef as _, MaybeTypeckRes as _};
+use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeTypeckRes as _};
 use clippy_utils::sugg::Sugg;
 use clippy_utils::sym;
 use clippy_utils::ty::{implements_trait, option_arg_ty};
 use rustc_data_structures::fx::FxHashSet;
 use rustc_errors::Applicability;
+use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{BorrowKind, Expr, ExprKind, LetStmt, MatchSource, Mutability, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{Ty, TypeckResults};
 
-use crate::{Gate, emit, expanded_externally, path, pattern_fields, suggest};
+use crate::definitions::path;
+use crate::gate::Gate;
+use crate::origins::expanded_externally;
+use crate::places::pattern_fields;
+use crate::report::{emit, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -27,6 +32,7 @@ impl Pass {
     fn scrutinee<'tcx>(&self, cx: &LateContext<'tcx>, scrutinee: &'tcx Expr<'tcx>, patterns: impl IntoIterator<Item = &'tcx Pat<'tcx>>) {
         fn preserves_view<'tcx>(typeck: &TypeckResults<'tcx>, optional: bool, pat: &'tcx Pat<'tcx>) -> bool {
             match pat.kind {
+                PatKind::Expr(_) => !matches!(pat.res(typeck), Res::Def(DefKind::Const | DefKind::AssocConst, _)),
                 PatKind::Binding(..) | PatKind::Ref(..) | PatKind::Deref(_) => false,
                 PatKind::Or(alternatives) => alternatives.iter().all(|alternative| preserves_view(typeck, optional, alternative)),
                 PatKind::Guard(inner, _) => preserves_view(typeck, optional, inner),

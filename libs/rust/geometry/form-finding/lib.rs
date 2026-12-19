@@ -4,11 +4,12 @@ use core::iter;
 use core::num::NonZero;
 
 use faer::sparse::linalg::LuError;
+use faer::sparse::linalg::matmul::sparse_dense_matmul;
 use faer::sparse::linalg::solvers::SymbolicLu;
 use faer::sparse::{Argsort, CreationError, Pair, SparseColMat, SymbolicSparseColMat, Triplet};
-use faer::{ColRef, Mat, MatRef, RowRef};
+use faer::{Accum, ColRef, Mat, MatRef, RowRef, get_global_parallelism};
 use itertools::Itertools as _;
-use nalgebra::{DVector, DVectorView, Point3, Vector3};
+use nalgebra::{DVector, Point3, Vector3};
 use nonempty_collections::NEVec;
 use petgraph::unionfind::UnionFind;
 #[cfg(feature = "inverse")]
@@ -82,34 +83,28 @@ impl Network {
                 Node::Free { .. } => None,
             }),
         );
-        let mut components = edges.iter().fold(UnionFind::<usize>::new(nodes.len()), |mut components, &[first, second]| {
+        let ground = nodes.len();
+        let mut components = UnionFind::<usize>::new(ground + 1);
+        iter::chain(edges.iter().copied(), supported.iter().positions(Option::is_some).map(|node| [ground, node])).for_each(|[first, second]| {
             components.union(first, second);
-            components
         });
-        let support = supported
-            .iter()
-            .positions(Option::is_some)
-            .reduce(|first, second| {
-                components.union(first, second);
-                first
-            })
-            .map(|node| components.find_mut(node));
-        (0..nodes.len()).filter(|&node| Some(components.find_mut(node)) != support).map(|node| Err(FormError::Floating { node })).collect::<Validated<(), _>>().ok()?;
-        drop(components);
+        (0..ground).filter(|&node| !components.equiv(node, ground)).map(|node| Err(FormError::Floating { node })).collect::<Validated<(), _>>().ok()?;
         let incidence = |ranks: &[Option<usize>]| {
             let entries =
                 edges.iter().enumerate().flat_map(|(edge, ends)| iter::zip(ends, [1.0, -1.0]).filter_map(move |(&end, sign)| Some(Triplet::new(edge, ranks[end]?, sign)))).collect::<Vec<_>>();
             Validated::from(SparseColMat::<usize, f64>::try_new_from_triplets(edges.len(), ranks.iter().flatten().count(), &entries).map_err(FormError::from))
         };
         let (free, supports) = incidence(&index).map2(incidence(&supported), |free, supports| (free, supports)).ok()?;
-        (try bikeshed Result<Self, FormError> {
-            let anchors = supports.as_ref() * positions.as_ref();
-            let pattern = grounded(&index, &edges, iter::repeat(1.0)).map(|(pair, _)| pair).collect::<Vec<_>>();
-            let (symbolic, argsort) = SymbolicSparseColMat::<usize>::try_new_from_indices(loads.nrows(), loads.nrows(), &pattern)?;
-            let lu = SymbolicLu::try_new(symbolic.as_ref()).map_err(LuError::Generic)?;
-            Self { nodes, edges, index, free, supports, anchors, loads, symbolic, argsort, lu }
-        })
-        .map_err(NEVec::new)
+        let pattern = grounded(&index, &edges, iter::repeat(1.0)).map(|(pair, _)| pair).collect::<Vec<_>>();
+        let (symbolic, argsort) = SymbolicSparseColMat::<usize>::try_new_from_indices(loads.nrows(), loads.nrows(), &pattern).map_err(FormError::from)?;
+        let lu = SymbolicLu::try_new(symbolic.as_ref()).map_err(|error| FormError::Factorization(LuError::Generic(error)))?;
+        let anchors = supports.as_ref() * positions.as_ref();
+        Ok(Self { nodes, edges, index, free, supports, anchors, loads, symbolic, argsort, lu })
+    }
+
+    fn edge_input(&self, input: Input, found: usize, invalid: impl Iterator<Item = usize>) -> Result<(), NEVec<FormError>> {
+        let expected = self.edges.len();
+        iter::chain((found != expected).then_some(FormError::Shape { input, expected, found }), invalid.map(|index| FormError::Entry { input, index })).map(Err).collect::<Validated<(), _>>().ok()
     }
 }
 
@@ -162,7 +157,7 @@ where I: IntoIterator<Item = f64> {
             start.map(|start| (Pair::new(start, start), weight)),
             end.map(|end| (Pair::new(end, end), weight)),
             start.zip(end).map(|(start, end)| (Pair::new(start, end), -weight)),
-            start.zip(end).map(|(start, end)| (Pair::new(end, start), -weight)),
+            end.zip(start).map(|(end, start)| (Pair::new(end, start), -weight)),
         ]
         .into_iter()
         .flatten()
@@ -171,40 +166,41 @@ where I: IntoIterator<Item = f64> {
 
 // --- [EQUILIBRIUM]
 
-fn spans(network: &Network, free: MatRef<'_, f64>) -> Mat<f64> { &network.anchors + network.free.as_ref() * free }
+fn spans(network: &Network, free: MatRef<'_, f64>) -> Mat<f64> {
+    let mut spans = network.anchors.clone();
+    sparse_dense_matmul(spans.as_mut(), Accum::Add, network.free.as_ref(), free, 1.0, get_global_parallelism());
+    spans
+}
 
-fn balance<'network>(network: &'network Network, spans: MatRef<'_, f64>, densities: DVectorView<'_, f64>) -> (Mat<f64>, impl FnOnce() -> Mat<f64> + use<'network>) {
-    let weighted = ColRef::from_slice(densities.as_slice()).as_diagonal() * spans;
-    (&network.loads - network.free.as_ref().transpose() * &weighted, move || network.supports.as_ref().transpose() * &weighted)
+fn balance(network: &Network, spans: MatRef<'_, f64>, densities: &[f64]) -> (Mat<f64>, Mat<f64>) {
+    let weighted = ColRef::from_slice(densities).as_diagonal() * spans;
+    let mut residual = network.loads.clone();
+    sparse_dense_matmul(residual.as_mut(), Accum::Add, network.free.as_ref().transpose(), weighted.as_ref(), -1.0, get_global_parallelism());
+    (residual, weighted)
 }
 
 fn vector(row: RowRef<'_, f64>) -> Vector3<f64> { Vector3::from_iterator(row.iter().copied()) }
 
-fn form(network: &Network, free: MatRef<'_, f64>, spans: MatRef<'_, f64>, densities: DVectorView<'_, f64>, (residual, supports): (Mat<f64>, impl FnOnce() -> Mat<f64>)) -> Form {
-    let supports = supports();
+fn form(network: &Network, free: MatRef<'_, f64>, spans: MatRef<'_, f64>, densities: &[f64], (residual, weighted): (Mat<f64>, Mat<f64>)) -> Form {
+    let supports = network.supports.as_ref().transpose() * weighted;
+    let mut moved = iter::zip(free.row_iter(), residual.row_iter()).map(|(position, residual)| (Point3::from(vector(position)), -vector(residual)));
+    let mut held = supports.row_iter().map(vector);
     let (positions, reactions) = network
         .nodes
         .iter()
-        .scan((iter::zip(free.row_iter(), residual.row_iter()), supports.row_iter()), |(moved, held), &node| {
-            Some(match node {
-                Node::Support(position) => held.next().map(|reaction| (position, vector(reaction))),
-                Node::Free { .. } => moved.next().map(|(position, imbalance)| (Point3::from(vector(position)), -vector(imbalance))),
-            })
+        .filter_map(|&node| match node {
+            Node::Support(position) => held.next().map(|reaction| (position, reaction)),
+            Node::Free { .. } => moved.next(),
         })
-        .flatten()
         .unzip();
     let lengths = DVector::from_iterator(spans.nrows(), spans.row_iter().map(|span| span.norm_l2()));
-    Form { positions, forces: densities.component_mul(&lengths), lengths, reactions }
+    let forces = DVector::from_iterator(lengths.len(), iter::zip(densities, lengths.iter()).map(|(density, length)| density * length));
+    Form { positions, forces, lengths, reactions }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub mod densities;
 #[cfg(feature = "inverse")]
-mod goals;
+pub mod inverse;
 pub mod relaxation;
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-#[cfg(feature = "inverse")]
-pub use goals::{Goal, Measure, Optimum, optima};

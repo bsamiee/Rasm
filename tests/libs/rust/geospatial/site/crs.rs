@@ -1,17 +1,19 @@
 use core::assert_matches;
+use core::panic::Location;
 use std::borrow::Cow;
 
 use approx::assert_abs_diff_eq;
 use geo_types::{Point, Rect};
 use nalgebra::Point3;
-use rasm_site::{Context, Crs, Encoding, Position, SiteError, Transformation};
+use rasm_site::crs::{Context, Crs, Encoding, Transformation};
+use rasm_site::{Position, SiteError};
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 
-use crate::{Failure, Missing};
+use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -146,7 +148,7 @@ fn utm_wkt_round_trip_canonicalizes_epsg_and_pipeline_is_not_crs() -> Result<(),
 }
 
 #[test]
-fn mismatched_authority_identifier_does_not_replace_a_custom_operation() -> Result<(), Failure> {
+fn mismatched_authority_identifier_does_not_replace_a_custom_operation() -> Result<(), SiteError> {
     let registered = Crs::try_from(Cow::Borrowed("EPSG:32631"))?;
     let original = registered.encode(Encoding::Wkt(None))?;
     let modified = original.replace("Longitude of natural origin\",3,", "Longitude of natural origin\",4,");
@@ -168,13 +170,12 @@ fn area_of_use_matches_epsg_registry_and_splits_the_antimeridian(#[case] code: &
 
 #[test]
 fn projected_bounds_match_web_mercator_closed_form() -> Result<(), Failure> {
-    use core::f64::consts::FRAC_PI_4;
     let projected = Crs::try_from(Cow::Borrowed("EPSG:3857"))?;
     let forward = Transformation::new(Crs::WGS84, projected, Context::default())?;
     let bounds = forward.bounds([Rect::new((1.0, -2.0), (3.0, 4.0))], 21)?;
-    let [actual] = bounds.as_array::<1>().ok_or(Failure::Missing(Missing::SingleProjectedRectangle))?;
+    let [actual] = bounds.as_array::<1>().ok_or(Location::caller())?;
     let radius = 6_378_137.0;
-    let y = |latitude: f64| radius * (FRAC_PI_4 + latitude.to_radians() / 2.0).tan().ln();
+    let y = |latitude: f64| radius * latitude.to_radians().sin().atanh();
     assert_abs_diff_eq!(actual.min().x, radius * 1.0_f64.to_radians(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(actual.max().x, radius * 3.0_f64.to_radians(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(actual.min().y, y(-2.0), epsilon = 1.0e-6);

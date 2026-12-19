@@ -1,25 +1,34 @@
-use std::assert_matches;
+use core::assert_matches;
+use core::ops::RangeInclusive;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use color::{AlphaColor, Srgb};
 use itertools::EitherOrBoth;
+use newtype_uuid::TypedUuid;
 use nonempty_collections::nev;
-use proptest::{prop_assert, property_test};
-use rasm_bcf::{BcfError, Coloring, Component, Components, IfcGuid, Presentation, Text, Uuid, ViewSetupHint, Visibility, presentation, read, visibility};
+use proptest::strategy::Strategy;
+use proptest::{collection, prop_assert_eq, property_test, sample};
+use rasm_bcf::markup::{Topic, Viewpoint};
+use rasm_bcf::visualization::{Coloring, Component, Components, Presentation, ViewSetupHint, Visibility};
+use rasm_bcf::{BcfError, Constraint, IfcGuid, Issues, Text};
 use rstest::rstest;
+use typed_floats::InvalidNumber;
+use uuid::Uuid;
 
-use crate::{Failure, text, topic_uuid, viewpoint_uuid, zip_bytes};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const VERSION_3: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="3.0"/>"#;
+use crate::errors::Failure;
+use crate::fixtures::viewpoint_fixture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn guid_ref(raw: u128) -> EitherOrBoth<IfcGuid, Text> { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(raw))) }
 
 fn component(raw: u128) -> Component { Component { originating_system: None, reference: guid_ref(raw) } }
+
+fn hints(size: RangeInclusive<usize>) -> impl Strategy<Value = Vec<Option<ViewSetupHint>>> {
+    let values: &[_] = &[None, Some(ViewSetupHint::Spaces), Some(ViewSetupHint::SpaceBoundaries), Some(ViewSetupHint::Openings)];
+    collection::vec(sample::select(values), size)
+}
 
 #[rstest]
 #[case::default_true_unlisted(true, false, None, true)]
@@ -37,7 +46,7 @@ fn presentation_follows_visibility_and_hint_xor_truth_table(#[case] default: boo
         visibility: Some(Visibility { default, view_setup_hints: BTreeSet::from([ViewSetupHint::Spaces]), exceptions: is_exception.then(|| component(42)).into_iter().collect() }),
         coloring: Vec::new(),
     };
-    let present = presentation(&components);
+    let present = components.presentation();
     assert_eq!(present(Some(&target), hint).is_some(), want_visible, "default={default} exception={is_exception} hint={hint:?}");
 }
 
@@ -46,62 +55,36 @@ fn presentation_applies_selection_and_first_coloring_precedence() -> Result<(), 
     let red = AlphaColor::<Srgb>::from_rgb8(255, 0, 0);
     let blue = AlphaColor::<Srgb>::from_rgb8(0, 0, 255);
     let id = IfcGuid::from(Uuid::from_u128(10));
-    let tool = text("revit-10")?;
-    let both: EitherOrBoth<IfcGuid, Text> = EitherOrBoth::Both(id, tool.clone());
+    let tool = Text::try_new("revit-10")?;
+    let both = EitherOrBoth::Both(id, tool.clone());
     let components = Components {
         selection: vec![Component { originating_system: None, reference: EitherOrBoth::Right(tool) }],
         visibility: None,
-        coloring: vec![Coloring { color: red, components: nev![Component { originating_system: None, reference: EitherOrBoth::Left(id) }] }, Coloring {
-            color: blue,
-            components: nev![Component { originating_system: None, reference: EitherOrBoth::Left(id) }],
-        }],
+        coloring: [red, blue].map(|color| Coloring { color, components: nev![component(10)] }).into(),
     };
-    let present = presentation(&components);
+    let present = components.presentation();
     assert_eq!(present(Some(&both), None), Some(Presentation { selected: true, color: Some(red) }));
     assert_eq!(present(None, None), Some(Presentation { selected: false, color: None }));
     Ok(())
 }
 
 #[property_test]
-fn visibility_builder_roundtrips_through_presentation(
-    default: bool,
-    #[strategy = proptest::collection::vec(0_u8..=3, 1..=8)] vis_hints: Vec<u8>,
-    #[strategy = proptest::collection::vec(0_u8..=3, 0..=8)] hid_hints: Vec<u8>,
-) {
-    let decode_hint = |code: u8| match code {
-        1 => Some(ViewSetupHint::Spaces),
-        2 => Some(ViewSetupHint::SpaceBoundaries),
-        3 => Some(ViewSetupHint::Openings),
-        _ => None,
-    };
-    let visible: Vec<_> = vis_hints.iter().enumerate().map(|(index, &hint)| (component((index + 1).strict_cast::<u128>()), decode_hint(hint))).collect();
-    let hidden: Vec<_> = hid_hints.iter().enumerate().map(|(index, &hint)| (component((index + 100).strict_cast::<u128>()), decode_hint(hint))).collect();
-    let built = visibility(default, visible.clone(), hidden.clone());
-    let components = Components { selection: Vec::new(), visibility: Some(built), coloring: Vec::new() };
-    let present = presentation(&components);
-    visible.iter().try_for_each(|(comp, hint)| {
-        prop_assert!(present(Some(&comp.reference), *hint).is_some(), "visible item missing: default={} hint={:?}", default, hint);
-        Ok(())
-    })?;
-    hidden.iter().try_for_each(|(comp, hint)| {
-        prop_assert!(present(Some(&comp.reference), *hint).is_none(), "hidden item shown: default={} hint={:?}", default, hint);
+fn visibility_builder_roundtrips_through_presentation(default: bool, #[strategy = hints(1..=8)] visible: Vec<Option<ViewSetupHint>>, #[strategy = hints(0..=8)] hidden: Vec<Option<ViewSetupHint>>) {
+    let visible = (1..).zip(visible.iter().copied());
+    let hidden = (100..).zip(hidden.iter().copied());
+    let to_component = |(id, hint)| (component(id), hint);
+    let built = Visibility::from_components(default, visible.clone().map(to_component), hidden.clone().map(to_component));
+    let components = Components { visibility: Some(built), ..Components::default() };
+    let present = components.presentation();
+    [visible.zip(core::iter::repeat(true)), hidden.zip(core::iter::repeat(false))].into_iter().flatten().try_for_each(|((id, hint), expected)| {
+        prop_assert_eq!(present(Some(&guid_ref(id)), hint).is_some(), expected, "component {} with default={} hint={:?}", id, default, hint);
         Ok(())
     })?;
 }
 
-#[rstest]
-#[case::parallel_up("0", "0", "1", "0", "0", "1")]
-#[case::zero_direction("0", "0", "0", "0", "1", "0")]
-#[case::near_collinear_underflow("0", "0", "1", "1e-200", "0", "1")]
-fn camera_refuses_degenerate_or_near_collinear_vectors(#[case] dx: &str, #[case] dy: &str, #[case] dz: &str, #[case] ux: &str, #[case] uy: &str, #[case] uz: &str) -> Result<(), Failure> {
-    let tid = topic_uuid(0x8300);
-    let vid = viewpoint_uuid(0x8301);
-    let markup = format!(
-        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Cam</Title>
-  <CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor>
-  <Viewpoints><ViewPoint Guid="{vid}"><Viewpoint>{vid}.bcfv</Viewpoint></ViewPoint></Viewpoints>
-</Topic></Markup>"#
-    );
+fn perspective_viewpoint([dx, dy, dz]: [&str; 3], [ux, uy, uz]: [&str; 3], aspect_ratio: f64) -> Result<Cursor<Vec<u8>>, Failure> {
+    let tid = TypedUuid::<Topic>::from_u128(0x8300);
+    let vid = TypedUuid::<Viewpoint>::from_u128(0x8301);
     let bcfv = format!(
         r#"<VisualizationInfo Guid="{vid}">
   <PerspectiveCamera>
@@ -109,12 +92,38 @@ fn camera_refuses_degenerate_or_near_collinear_vectors(#[case] dx: &str, #[case]
     <CameraDirection><X>{dx}</X><Y>{dy}</Y><Z>{dz}</Z></CameraDirection>
     <CameraUpVector><X>{ux}</X><Y>{uy}</Y><Z>{uz}</Z></CameraUpVector>
     <FieldOfView>60</FieldOfView>
-    <AspectRatio>1</AspectRatio>
+    <AspectRatio>{aspect_ratio}</AspectRatio>
   </PerspectiveCamera>
 </VisualizationInfo>"#
     );
-    let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/{vid}.bcfv"), bcfv.as_bytes())])?;
-    let got = read(Cursor::new(bytes));
-    assert_matches!(got, Err(errors) if matches!(errors.first(), BcfError::Element { element, .. } if element.as_ref() == "CameraUpVector"), "dir=({dx},{dy},{dz}) up=({ux},{uy},{uz})");
+    viewpoint_fixture(tid, vid, "Cam", &bcfv)
+}
+
+#[rstest]
+#[case::parallel_up(["0", "0", "1"], ["0", "0", "1"])]
+#[case::zero_direction(["0", "0", "0"], ["0", "1", "0"])]
+#[case::near_collinear_underflow(["0", "0", "1"], ["1e-200", "0", "1"])]
+fn camera_refuses_degenerate_or_near_collinear_vectors(#[case] direction: [&str; 3], #[case] up: [&str; 3]) -> Result<(), Failure> {
+    let got = Issues::read(perspective_viewpoint(direction, up, 1.0)?);
+    assert_matches!(got, Err(errors) if matches!(errors.first(), BcfError::Element { element, .. } if element.as_ref() == "CameraUpVector"), "direction={direction:?} up={up:?}");
+    Ok(())
+}
+
+#[rstest]
+#[case::zero(0.0, Some(InvalidNumber::Zero))]
+#[case::negative(-1.5, Some(InvalidNumber::Negative))]
+#[case::nan(f64::NAN, None)]
+#[case::inf(f64::INFINITY, None)]
+fn aspect_ratio_refuses_non_positive_or_non_finite(#[case] ratio: f64, #[case] expected: Option<InvalidNumber>) -> Result<(), Failure> {
+    let got = Issues::read(perspective_viewpoint(["0", "0", "1"], ["0", "1", "0"], ratio)?);
+    assert_matches!(
+        got, Err(errors) if matches!(
+            &errors[..], [BcfError::Content { element, source, .. }] if element.as_ref() == "AspectRatio" && (
+                matches!(source.as_ref(), BcfError::AspectRatio { ratio: found, source } if found.total_cmp(&ratio).is_eq() && Some(source) == expected.as_ref()) ||
+                matches!(source.as_ref(), BcfError::Constrained(Constraint::Finite(found))
+                    if expected.is_none() && (found.total_cmp(&ratio).is_eq() || found.is_nan() && ratio.is_nan()))
+            )
+        ), "aspect ratio {ratio}"
+    );
     Ok(())
 }

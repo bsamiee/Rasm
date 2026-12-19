@@ -8,7 +8,7 @@ use fidget::shapes::Blend;
 use fidget::var::Var;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Affine3, Matrix3, Point3, Vector3};
-use statrs::statistics::{Data, OrderStatistics as _};
+use rayon::slice::ParallelSliceMut as _;
 
 use crate::{Evaluation, Field, ImplicitError, Shape, sample};
 
@@ -67,17 +67,29 @@ pub fn solid(evaluation: &Evaluation<'_>, kind: Lattice, cell: UnitCell, form: F
         Form::Network => nodal(kind),
         Form::Sheet => nodal(kind).abs(),
     };
-    let count = NonZero::<u32>::from(resolution).get();
+    let count = resolution.get();
     let step = TAU / f64::from(count);
     let grid = iproduct!(0..count, 0..count, 0..count).map(|(x, y, z)| Point3::new(x, y, z).map(|index| (f64::from(index) + 0.5) * step));
-    let mut levels = Data::new(sample::<f64>(&Shape::from(Field { origin: Point3::origin(), tree: tree.clone() }), evaluation, grid)?);
-    let base = levels.quantile(0.0).cast::<f32>();
-    let scaled = Tree::constant(f32::from(resolution.get())) * density;
+    let mut levels = sample::<f64>(&Shape::from(Field { origin: Point3::origin(), tree: tree.clone() }), evaluation, grid)?;
+    match evaluation.threads {
+        None => levels.sort_unstable_by(f64::total_cmp),
+        Some(pool) => pool.run(|| levels.par_sort_unstable_by(f64::total_cmp)),
+    }
+    let quantile = |knot| match knot {
+        0 => levels[0],
+        last if last == count => levels[levels.len() - 1],
+        _ => {
+            let rank = (u64::from(count).pow(2) * u64::from(knot)).strict_cast::<usize>();
+            let fraction = (1.0 + f64::from(knot) / f64::from(count)) / 3.0;
+            fraction.mul_add(levels[rank] - levels[rank - 1], levels[rank - 1])
+        }
+    };
+    let scaled = Tree::constant(f32::from(count)) * density;
     Ok(tree.remap_affine(cell.phase)
-        - (0..=resolution.get())
-            .map(|knot| (knot, levels.quantile(f64::from(knot) / f64::from(count)).cast::<f32>()))
+        - (0..=count)
+            .map(|knot| (knot, quantile(knot).cast::<f32>()))
             .array_windows()
-            .fold(Tree::constant(base), |graded, [(knot, low), (_, high)]| graded + (high - low) * (scaled.clone() - f32::from(knot)).max(0.0_f32).min(1.0_f32)))
+            .fold(Tree::constant(levels[0].cast::<f32>()), |graded, [(knot, low), (_, high)]| graded + (high - low) * (scaled.clone() - f32::from(knot)).max(0.0_f32).min(1.0_f32)))
 }
 
 #[must_use]

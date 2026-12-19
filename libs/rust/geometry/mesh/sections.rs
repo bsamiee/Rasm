@@ -1,9 +1,11 @@
+use core::cell::LazyCell;
 use core::num::NonZero;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
 use itertools::Itertools as _;
 use manifold_rust::cancel::CancelToken;
+use manifold_rust::cross_section::CrossSection;
 use manifold_rust::linalg;
 use nalgebra::{Isometry3, Point2, Point3, Vector3};
 use parry3d_f64::query::{IntersectResult, SplitResult};
@@ -36,7 +38,7 @@ pub fn trim<'solid>(solid: &'solid Solid, plane: &Isometry3<f64>, token: Option<
         Some((nearest, _)) if nearest >= -epsilon => Ok(Some(Trim { solid: Cow::Borrowed(solid), cap: None })),
         Some((_, farthest)) if farthest > epsilon => Ok(Solid::checked(Operation::Trim, solid.0.trim_by_plane(normal, bias), token)?.map(|trimmed| {
             let retained = originals(solid).collect::<HashSet<_>>();
-            let cap = originals(&trimmed).find(|cap| !retained.contains(cap)).and_then(crate::original_id);
+            let cap = originals(&trimmed).find(|cap| !retained.contains(cap)).and_then(crate::solid::original_id);
             Trim { solid: Cow::Owned(trimmed), cap }
         })),
         Some(_) | None => Ok(None),
@@ -45,20 +47,20 @@ pub fn trim<'solid>(solid: &'solid Solid, plane: &Isometry3<f64>, token: Option<
 
 #[must_use]
 pub fn contours(solid: &Solid, plane: &Isometry3<f64>, contours: impl IntoIterator<Item = Contour>) -> Vec<Vec<Vec<Vec<Point2<f64>>>>> {
-    let local = solid.0.transform(&crate::columns(&plane.inverse().to_homogeneous()));
+    let local = LazyCell::new(|| solid.0.transform(&crate::solid::columns(&plane.inverse().to_homogeneous())));
+    let components = |section: &[CrossSection]| {
+        section
+            .iter()
+            .filter(|polygon| !polygon.is_empty())
+            .map(|polygon| polygon.to_polygons().into_iter().map(|ring| ring.into_iter().map(crate::solid::coordinates).collect()).collect())
+            .collect::<Vec<_>>()
+    };
+    let silhouette = LazyCell::new(|| local.project().decompose());
     contours
         .into_iter()
         .map(|contour| match contour {
-            Contour::Section { height } => local.slice(height),
-            Contour::Silhouette => local.project(),
-        })
-        .map(|section| {
-            section
-                .decompose()
-                .into_iter()
-                .filter(|polygon| !polygon.is_empty())
-                .map(|polygon| polygon.to_polygons().into_iter().map(|ring| ring.into_iter().map(crate::coordinates).collect()).collect())
-                .collect()
+            Contour::Section { height } => components(&local.slice(height).decompose()),
+            Contour::Silhouette => components(&silhouette),
         })
         .collect()
 }
@@ -81,5 +83,5 @@ pub fn segments(mesh: &TriMesh, plane: &Isometry3<f64>, epsilon: Option<Strictly
 fn halfspace<V>(plane: &Isometry3<f64>) -> (V, f64)
 where V: From<[f64; 3]> {
     let normal = plane.rotation * Vector3::z();
-    (crate::coordinates(normal), normal.dot(&plane.translation.vector))
+    (crate::solid::coordinates(normal), normal.dot(&plane.translation.vector))
 }

@@ -27,7 +27,8 @@ backon          = "1.7.0"
 blocking        = "1.7.0"
 futures         = "0.3.34"
 futures-channel = "0.3.34"
-futures-core    = "0.3.34" # Defines futures types
+futures-core    = "0.3.34"                                                                   # Defines futures types
+spin            = { version = "0.9.9", default-features = false, features = ["spin_mutex"] }
 tokio           = "1.54.2"
 tokio-stream    = "0.1.19"
 tokio-util      = "0.7.20"
@@ -85,7 +86,6 @@ datasketches = { version = "0.7.1", features = ["tdigest"] }
 enum-map     = { version = "3.1.0", features = ["serde"] }
 fixedbitset  = "0.5.9"
 hashbrown    = "0.17.2"                                      # `entry_ref` inserts an owned key on a miss alone, which std maps lack
-imbl         = "7.1.0"
 indexmap     = { version = "2.15.0", features = ["serde"] }
 itertools    = "0.16.0"
 either       = "1.19.0"                                      # Defines itertools types
@@ -93,6 +93,7 @@ smallvec     = "1.16.6"                                      # Defines kurbo typ
 
 # --- [SERIALIZATION]
 
+bstr                = { version = "1.14.0", default-features = false }
 bytes               = { version = "1.12.2", features = ["serde"] }
 memchr              = "2.8.4"
 object              = { version = "0.41.1", default-features = false, features = ["read", "std"] }           # Default `compression` adds flate2 and ruzstd for compressed sections
@@ -111,6 +112,7 @@ serde_path_to_error = "0.1.20"
 serde_urlencoded    = "0.7.1"
 serde_with          = { version = "3.25.0", features = ["base64", "hex", "schemars_1"] }
 toml                = { version = "1.2.3", features = ["preserve_order"] }
+yoke                = { version = "0.8.4", features = ["derive"] }
 
 # --- [SCHEMA]
 
@@ -160,7 +162,7 @@ file-id    = "0.2.3"
 fs-err     = "3.3.2"
 tempfile   = "3.27.0"
 walkdir    = "3.1.1"
-typed-path = { version = "0.13.0", default-features = false } # Default `std` adds std path conversions no member reads
+typed-path = "0.13.0"
 
 # --- [COMPRESSION]
 
@@ -240,38 +242,37 @@ serde_arrow  = { version = "0.16.0-rc.1", features = ["arrow-60"] }
 
 # --- [MATHEMATICS]
 
-almost         = "0.2.0"
-average        = { version = "0.17.0", default-features = false, features = ["std", "serde"] }                          # Default `libm` swaps std math for libm
-bilby          = "0.3.0"
-bytemuck       = "1.25.2"
-csaps          = "0.5.0"                                                                                                # Adds a second itertools, older approx and num-complex through the `alga` default of its sprs, and LGPL-2.1 sprs-ldl
-dashu          = { version = "0.6.3", features = ["num-traits"] }
-faer           = { version = "0.24.4", default-features = false, features = ["std", "rayon", "sparse-linalg"] }         # Default `rand` adds an older rand beside the catalog's, and `npy` NumPy file reads
-gauss-quad     = { version = "0.3.2", default-features = false, features = ["rayon"] }                                  # Default `libm` swaps std math for libm
-glamx          = { version = "0.3.1", features = ["nalgebra"] }
-libm           = "0.2.16"
-nalgebra       = { version = "0.35.0", features = ["serde-serialize", "convert-glam033", "convert-bytemuck", "rayon"] }
-openblas-src   = { version = "0.10", features = ["system"] }
-typenum        = "1.20.1"                                                                                               # Defines nalgebra and uom types
-ndarray        = { version = "0.17.2", features = ["rayon", "serde"] }
-ndarray-interp = "0.6.0"
-num-complex    = "0.4.6"
-num-dual       = "0.16.0"
-num-traits     = "0.2.19"
-rand           = { version = "0.10.5", features = ["chacha"] }
-rand_core      = "0.10.1"                                                                                               # Defines rand types
-rust_decimal   = { version = "1.43.0", features = ["serde-with-str"] }
-sobol_burley   = "0.5.0"
-statrs         = "0.19.1"
-uom            = { version = "0.38.0", features = ["use_serde"] }
+almost       = "0.2.0"
+average      = { version = "0.17.0", default-features = false, features = ["std", "serde"] }                          # Default `libm` swaps std math for libm
+bilby        = "0.3.0"
+bytemuck     = "1.25.2"
+csaps        = "0.5.0"                                                                                                # Adds a second itertools, older approx and num-complex through the `alga` default of its sprs, and LGPL-2.1 sprs-ldl
+dashu        = { version = "0.6.3", features = ["num-traits"] }
+faer         = { version = "0.24.4", default-features = false, features = ["std", "rayon", "sparse-linalg"] }         # Default `rand` adds an older rand beside the catalog's, and `npy` NumPy file reads
+gauss-quad   = { version = "0.3.2", default-features = false, features = ["rayon"] }                                  # Default `libm` swaps std math for libm
+glamx        = { version = "0.3.1", features = ["nalgebra"] }
+libm         = "0.2.16"
+nalgebra     = { version = "0.35.0", features = ["serde-serialize", "convert-glam033", "convert-bytemuck", "rayon"] }
+openblas-src = { version = "0.10", features = ["system"] }
+typenum      = "1.20.1"                                                                                               # Defines nalgebra and uom types
+ndarray      = { version = "0.17.2", features = ["rayon", "serde"] }
+num-complex  = "0.4.6"
+num-dual     = "0.16.0"
+num-traits   = "0.2.19"
+rand         = { version = "0.10.5", features = ["chacha"] }
+rand_core    = "0.10.1"                                                                                               # Defines rand types
+rust_decimal = { version = "1.43.0", features = ["serde-with-str"] }
+sobol_burley = "0.5.0"
+statrs       = "0.19.1"
+uom          = { version = "0.38.0", features = ["use_serde"] }
 
 # --- [SIGNALS]
 
 apodize      = "1.0.0"
 biquad       = "0.6.0"
 ndarray-conv = { version = "0.6.1", features = ["rayon"] }
-ndrustfft    = "0.6.2"
 realfft      = "3.5.1"
+rustdct      = "0.7.1"
 rustfft      = "6.4.1"
 
 # --- [SOLVERS]
@@ -320,7 +321,6 @@ geographiclib-rs  = { version = "0.2.7", default-features = false }             
 grib              = { version = "0.21.0", default-features = false, features = ["jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate", "ccsds-unpack-with-rust-aec"] } # Defaults `jpeg2000-unpack-with-openjpeg` and `ccsds-unpack-with-libaec` build C; its hayro-jpeg2000 sits beside typst's
 proj              = "0.32.0"                                                                                                                                               # Links system PROJ through pkg-config, else builds it from source with `cmake` and a `sqlite3` binary
 proj-sys          = "0.28.0"                                                                                                                                               # PROJ calls `proj` wraps none of (`proj_factors`)
-projjson          = "0.1.1"
 rstar             = "0.14.0"
 solar-positioning = "0.8.0"
 thermalcomfort    = "4.8.1"                                                                                                                                                # Adds a newer heapless beside the older copies
@@ -370,6 +370,7 @@ calamine         = "0.40.0"                                                     
 comemo           = "0.5.1"
 ecow             = ">=0.2.6, <0.3"                                                                                             # Defines typst types, capped at the release typst links
 hayro            = "0.10.0"
+hayro-interpret  = "0.10.0"
 hayro-svg        = "0.10.0"
 hayro-syntax     = "0.10.0"                                                                                                    # Sits beside krilla's older copy, so PDFs cross between them as bytes
 ironcalc         = "0.9.1"                                                                                                     # Adds chrono and chrono-tz beside jiff
@@ -425,40 +426,31 @@ wiremock               = "0.6.5"
 
 # --- [MEMBERS]
 
-rasm-cli                = { path = "libs/rust/runtime/cli", version = "0.1.0" }
-rasm-process            = { path = "libs/rust/runtime/process", version = "0.1.0" }
-rasm-telemetry          = { path = "libs/rust/runtime/telemetry", version = "0.1.0" }
-rasm-console            = { path = "libs/rust/terminal/console", version = "0.1.0" }
-rasm-tui                = { path = "libs/rust/terminal/tui", version = "0.1.0" }
-rasm-http               = { path = "libs/rust/network/http", version = "0.1.0" }
 rasm-mcp                = { path = "libs/rust/ai/mcp", version = "0.1.0" }
-rasm-mesh               = { path = "libs/rust/geometry/mesh", version = "0.1.0" }
-rasm-proximity          = { path = "libs/rust/geometry/proximity", version = "0.1.0" }
-rasm-planar-geometry    = { path = "libs/rust/geometry/planar-geometry", version = "0.1.0" }
-rasm-implicit-modeling  = { path = "libs/rust/geometry/implicit-modeling", version = "0.1.0" }
-rasm-stats              = { path = "libs/rust/numerics/stats", version = "0.1.0" }
-rasm-drawing            = { path = "libs/rust/drawing/drawing", version = "0.1.0" }
-rasm-drawing-views      = { path = "libs/rust/drawing/drawing-views", version = "0.1.0" }
-rasm-drafting           = { path = "libs/rust/drawing/drafting", version = "0.1.0" }
-rasm-pdf                = { path = "libs/rust/documents/pdf", version = "0.1.0" }
-rasm-site               = { path = "libs/rust/geospatial/site", version = "0.1.0" }
-rasm-solar-geometry     = { path = "libs/rust/geospatial/solar-geometry", version = "0.1.0", default-features = false }
-rasm-dependency-graph   = { path = "libs/rust/graphs/dependency-graph", version = "0.1.0" }
-rasm-optimization       = { path = "libs/rust/numerics/optimization", version = "0.1.0", default-features = false }
-rasm-signal-processing  = { path = "libs/rust/numerics/signal-processing", version = "0.1.0" }
 rasm-arrow              = { path = "libs/rust/data/arrow", version = "0.1.0" }
-rasm-network-analysis   = { path = "libs/rust/graphs/network-analysis", version = "0.1.0" }
-rasm-graph-layout       = { path = "libs/rust/graphs/graph-layout", version = "0.1.0" }
+rasm-pdf                = { path = "libs/rust/documents/pdf", version = "0.1.0" }
 rasm-typst              = { path = "libs/rust/documents/typst", version = "0.1.0" }
 rasm-workbooks          = { path = "libs/rust/documents/workbooks", version = "0.1.0" }
-rasm-ifc                = { path = "libs/rust/interchange/ifc", version = "0.1.0" }
+rasm-form-finding       = { path = "libs/rust/geometry/form-finding", version = "0.1.0" }
+rasm-implicit-modeling  = { path = "libs/rust/geometry/implicit-modeling", version = "0.1.0" }
+rasm-mesh               = { path = "libs/rust/geometry/mesh", version = "0.1.0" }
+rasm-planar-geometry    = { path = "libs/rust/geometry/planar-geometry", version = "0.1.0" }
+rasm-proximity          = { path = "libs/rust/geometry/proximity", version = "0.1.0" }
+rasm-site               = { path = "libs/rust/geospatial/site", version = "0.1.0" }
+rasm-weather            = { path = "libs/rust/geospatial/weather", version = "0.1.0" }
+rasm-drafting           = { path = "libs/rust/graphics/drafting", version = "0.1.0" }
+rasm-drawing            = { path = "libs/rust/graphics/drawing", version = "0.1.0" }
 rasm-bcf                = { path = "libs/rust/interchange/bcf", version = "0.1.0" }
 rasm-dwg                = { path = "libs/rust/interchange/dwg", version = "0.1.0" }
-rasm-numerical-analysis = { path = "libs/rust/numerics/numerical-analysis", version = "0.1.0" }
-rasm-regression         = { path = "libs/rust/numerics/regression", version = "0.1.0" }
-rasm-weather            = { path = "libs/rust/geospatial/weather", version = "0.1.0" }
-rasm-dynamic-simulation = { path = "libs/rust/numerics/dynamic-simulation", version = "0.1.0" }
-rasm-form-finding       = { path = "libs/rust/geometry/form-finding", version = "0.1.0" }
+rasm-ifc                = { path = "libs/rust/interchange/ifc", version = "0.1.0" }
+rasm-dynamic-simulation = { path = "libs/rust/mathematics/dynamic-simulation", version = "0.1.0" }
+rasm-graphs             = { path = "libs/rust/mathematics/graphs", version = "0.1.0", default-features = false }
+rasm-numerical-analysis = { path = "libs/rust/mathematics/numerical-analysis", version = "0.1.0" }
+rasm-optimization       = { path = "libs/rust/mathematics/optimization", version = "0.1.0", default-features = false }
+rasm-signal-processing  = { path = "libs/rust/mathematics/signal-processing", version = "0.1.0" }
+rasm-stats              = { path = "libs/rust/mathematics/stats", version = "0.1.0" }
+rasm-telemetry          = { path = "libs/rust/observability/telemetry", version = "0.1.0" }
+rasm-cli                = { path = "libs/rust/terminal/cli", version = "0.1.0", default-features = false }
 taraz-auxiliary         = { path = "tests/products/developer/dylint/taraz/auxiliary" }
 rasm-bench              = { path = "tests/support/rust/bench" }
 rasm-testing            = { path = "tests/support/rust/testing" }

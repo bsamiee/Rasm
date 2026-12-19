@@ -1,0 +1,70 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-mathematics"
+edition.workspace = true
+description       = "Graph algorithms and layout, numerical analysis, simulation, optimization, signals and statistics"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[bench]]
+name    = "timing"
+path    = "timing.rs"
+harness = false
+
+[[bench]]
+name    = "smoke"
+path    = "smoke.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+average                 = { workspace = true }
+clarabel                = { workspace = true }
+criterion               = { workspace = true }
+datasketches            = { workspace = true }
+diffsol                 = { workspace = true }
+dugong                  = { workspace = true }
+enum-map                = { workspace = true }
+good_lp                 = { workspace = true }
+gungraun                = { workspace = true }
+itertools               = { workspace = true }
+kurbo                   = { workspace = true }
+manatee                 = { workspace = true }
+nalgebra                = { workspace = true }
+ndarray                 = { workspace = true }
+nonempty-collections    = { workspace = true }
+num-complex             = { workspace = true }
+num-dual                = { workspace = true }
+nuts-rs                 = { workspace = true }
+petgraph                = { workspace = true }
+quick-xml               = { workspace = true }
+rand                    = { workspace = true }
+rasm-bench              = { workspace = true }
+rasm-dynamic-simulation = { workspace = true }
+rasm-graphs             = { workspace = true, features = ["layout", "networks"] }
+rasm-numerical-analysis = { workspace = true }
+rasm-optimization       = { workspace = true }
+rasm-signal-processing  = { workspace = true }
+rasm-stats              = { workspace = true }
+rayon                   = { workspace = true }
+strict-num              = { workspace = true }
+strum                   = { workspace = true }
+typed_floats            = { workspace = true }
+uom                     = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

@@ -1,15 +1,19 @@
-use core::iter;
 use core::net::SocketAddr;
 use core::num::NonZero;
 use core::ops::Not;
 use core::time::Duration;
+use core::{iter, mem};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
 use dap_types::DataBreakpointAccessType;
 use jiff::SignedDuration;
-use rasm_mcp::{Call, Handle as _, Handles, Progress, Report, RouterError, Routers, Row, Server, ToolError};
+use rasm_mcp::Progress;
+use rasm_mcp::errors::ToolError;
+use rasm_mcp::handles::{Handle as _, Handles};
+use rasm_mcp::report::{Call, Report, Row};
+use rasm_mcp::routing::{RouterError, Routers, Server};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
@@ -22,10 +26,10 @@ use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 use crate::adapter::Language;
+use crate::errors::{DerangError, Fault};
 use crate::session::breakpoints::{self, Registry};
 use crate::session::{Session, inspection, stops};
 use crate::uxp::DeveloperTools;
-use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,12 +41,6 @@ pub(crate) enum Ending {
     Detach,
     #[schemars(description = "End an attached program in place of leaving it running")]
     Terminate,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Notices {
-    Shown,
-    Withheld,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -75,9 +73,9 @@ const RETENTION: SignedDuration = SignedDuration::from_hours(4);
 #[schemars(description = "Session id that session launch or attach answered")]
 pub(crate) struct SessionId(Uuid);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub(crate) enum BreakpointSpec {
+pub(crate) enum BreakpointTarget {
     Number {
         #[serde(flatten)]
         source: BreakpointSource,
@@ -96,8 +94,6 @@ pub(crate) enum BreakpointSpec {
     Function {
         #[schemars(description = "Function to stop on entering, named as the adapter resolves it")]
         function: String,
-        #[serde(flatten)]
-        trigger: Trigger,
     },
     Data {
         #[schemars(description = "Variable whose memory to watch from a stop (breakpoints.add only); stops the program on access")]
@@ -106,45 +102,25 @@ pub(crate) enum BreakpointSpec {
         reference: u64,
         #[schemars(description = "Access that stops the program; the adapter's default when absent")]
         access: Option<DataBreakpointAccessType>,
-        #[serde(flatten)]
-        trigger: Trigger,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct BreakpointSource {
     #[schemars(description = "Absolute source path, or a source a frame or sources row names by URL or angle-bracket name (<string>, <node_internals>/main.js), which takes line alone")]
     pub(crate) file: String,
     #[schemars(description = "Logpoint: print this message, {expression} interpolated, in place of stopping")]
     pub(crate) log: Option<String>,
-    #[serde(flatten)]
-    pub(crate) trigger: Trigger,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct Trigger {
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct BreakpointSpec {
+    #[serde(flatten)]
+    pub(crate) target: BreakpointTarget,
     #[schemars(description = "Stop only when this expression is true")]
     pub(crate) condition: Option<String>,
     #[schemars(description = "Stop on this hit count in the adapter's own syntax: an expression such as >=5 or %2 for debugpy, js-debug, and CodeLLDB, a count for lldb-dap and DNCDbg")]
     pub(crate) hit: Option<String>,
-}
-
-impl BreakpointSpec {
-    pub(crate) const fn source(&self) -> Option<&BreakpointSource> {
-        match self {
-            Self::Number { source, .. } | Self::Statement { source, .. } => Some(source),
-            Self::Data { .. } | Self::Function { .. } => None,
-        }
-    }
-
-    pub(crate) const fn trigger(&self) -> &Trigger {
-        match self {
-            Self::Number { source: BreakpointSource { trigger, .. }, .. }
-            | Self::Statement { source: BreakpointSource { trigger, .. }, .. }
-            | Self::Function { trigger, .. }
-            | Self::Data { trigger, .. } => trigger,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -274,8 +250,8 @@ pub(crate) struct Edit {
     #[serde(default)]
     pub(crate) add: Vec<BreakpointSpec>,
     #[serde(default)]
-    #[schemars(description = "Breakpoints to remove, named as their rows print them")]
-    pub(crate) remove: Vec<String>,
+    #[schemars(description = "Targets to remove, using file and line or statement, function, or watch with reference and access")]
+    pub(crate) remove: Vec<BreakpointTarget>,
     #[schemars(description = "Replaces the armed exception filters")]
     pub(crate) exceptions: Option<Vec<ExceptionFilter>>,
 }
@@ -472,7 +448,7 @@ impl Derang {
         annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn breakpoints(&self, Parameters(edit): Parameters<Edit>) -> Result<Report, ToolError<DerangError>> {
-        self.within(edit.session, None, Notices::Shown, async |session| breakpoints::edit(&session, edit).await).await
+        self.within(edit.session, None, true, async |session| breakpoints::edit(session, edit).await).await
     }
 
     #[tool(
@@ -480,7 +456,7 @@ impl Derang {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn resume(&self, Parameters(resume): Parameters<Resume>, Extension(progress): Extension<Progress>) -> Result<Report, ToolError<DerangError>> {
-        self.within(resume.session, resume.program, Notices::Shown, async |session| stops::resume(&session, resume, &progress).await).await
+        self.within(resume.session, resume.program, true, async |session| stops::resume(session, resume, &progress).await).await
     }
 
     #[tool(
@@ -488,45 +464,33 @@ impl Derang {
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
     async fn read(&self, Parameters(read): Parameters<Read>) -> Result<Report, ToolError<DerangError>> {
-        let notices = match read.of {
-            Subject::Output { .. } => Notices::Withheld,
-            Subject::Frames { .. }
-            | Subject::Scopes { .. }
-            | Subject::Value { .. }
-            | Subject::Threads
-            | Subject::Modules { .. }
-            | Subject::Sources
-            | Subject::Source { .. }
-            | Subject::Exception { .. } => Notices::Shown,
-        };
-        self.within(read.session, read.program, notices, async |session| inspection::read(&session, read).await).await
+        let include_notices = !matches!(read.of, Subject::Output { .. });
+        self.within(read.session, read.program, include_notices, async |session| inspection::read(session, read).await).await
     }
 
     #[tool(description = "Evaluate an expression, run a debugger console command, or set a variable, and answer the result and what the program printed", annotations(open_world_hint = false))]
     async fn evaluate(&self, Parameters(evaluate): Parameters<Evaluate>, cancelled: CancellationToken) -> Result<Report, ToolError<DerangError>> {
-        self.within(evaluate.session, evaluate.program, Notices::Shown, async |session| {
-            cancelled.run_until_cancelled(inspection::evaluate(&session, evaluate)).await.unwrap_or(Err(Fault::Cancelled.into()))
-        })
-        .await
+        self.within(evaluate.session, evaluate.program, true, async |session| cancelled.run_until_cancelled(inspection::evaluate(session, evaluate)).await.unwrap_or(Err(Fault::Cancelled.into())))
+            .await
     }
 
     async fn start<T>(&self, id: SessionId, asked: Start<T, Option<Language>>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Result<Report, ToolError<DerangError>>
     where Target: From<T> {
-        let unwatched = asked.breakpoints.iter().find_map(|spec| match spec {
-            BreakpointSpec::Data { watch, .. } => Some(watch),
-            BreakpointSpec::Number { .. } | BreakpointSpec::Statement { .. } | BreakpointSpec::Function { .. } => None,
+        let unwatched = asked.breakpoints.iter().find_map(|spec| match &spec.target {
+            BreakpointTarget::Data { watch, .. } => Some(watch),
+            BreakpointTarget::Number { .. } | BreakpointTarget::Statement { .. } | BreakpointTarget::Function { .. } => None,
         });
         unwatched.map_or(Ok(()), |watch| Err(DerangError::from(Fault::Unwatched { watch: watch.clone() })))?;
         let target = Target::from(asked.target);
         let derived = match asked.language {
             Some(language) => Some(language),
-            None => Language::of(&target).await?,
+            None => target.language().await?,
         };
         let (language, target) = match derived {
             Some(language) => Ok((language, target)),
             None => Err(DerangError::from(Fault::Language { target: Box::new(target) })),
         }?;
-        let start = Start { language, target, ..asked };
+        let mut start = Start { language, target, ..asked };
         let default = match start.target {
             Target::Launch(_) => 10,
             Target::Attach(_) => 0,
@@ -536,7 +500,7 @@ impl Derang {
         let opening = async {
             let registry = match &kept {
                 Some(before) => before.renew(start.language).await?,
-                None => Registry::of(start.language, &start.breakpoints, start.exceptions.clone()).await?,
+                None => Registry::of(start.language, mem::take(&mut start.breakpoints), start.exceptions.take()).await?,
             };
             Session::open(id, start, &self.folder, registry, &self.tracker, &self.tools).await.map_err(|source| match holder {
                 Some(holder) => DerangError::Held { holder, source: Box::new(source) },
@@ -558,12 +522,9 @@ impl Derang {
         Ok(head.chain(rows).chain(rebound).collect())
     }
 
-    async fn within(&self, id: SessionId, program: Option<usize>, notices: Notices, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Result<Report, ToolError<DerangError>> {
+    async fn within(&self, id: SessionId, program: Option<usize>, include_notices: bool, call: impl AsyncFnOnce(&Session) -> Result<Vec<Row>, DerangError>) -> Result<Report, ToolError<DerangError>> {
         let session = self.sessions.get(id).map_err(DerangError::from)?;
-        let rows = match notices {
-            Notices::Shown => stops::notified(session, call).await.map(Iterator::collect),
-            Notices::Withheld => call(session).await.map(|rows| rows.into_iter().collect()),
-        };
-        Ok(rows.map_err(|source| DerangError::Session { session: id, program, source: Box::new(source) })?)
+        let rows = call(&session).await.map_err(|source| DerangError::Session { session: id, program, source: Box::new(source) })?;
+        Ok(include_notices.then(|| stops::notices(&session)).into_iter().flatten().chain(rows).collect())
     }
 }

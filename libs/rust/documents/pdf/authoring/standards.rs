@@ -9,7 +9,8 @@ use moxcms::ProfileText;
 use pdf_oxide::compliance::PdfXLevel;
 use xot::{Element, NameId, Node, Xot};
 
-use crate::{GTS_PDFX_VERSION, OutputIntent, PDFXID_NAMESPACE, PdfError, Refusal};
+use crate::conformance::{GTS_PDFX_VERSION, OutputIntent, PDFXID_NAMESPACE};
+use crate::{PdfError, Refusal};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

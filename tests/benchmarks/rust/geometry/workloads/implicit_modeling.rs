@@ -6,14 +6,15 @@ use core::range::RangeInclusive;
 use fidget::context::Tree;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Matrix3, Point3, Vector3};
-use parry3d_f64::mass_properties::details::trimesh_signed_volume_and_center_of_mass;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_implicit_modeling::{Boundary, Domain, Evaluation, Field, Lattice, Shape, UnitCell, bounds, lattice, mesh, project, sample};
+use rasm_implicit_modeling::expressions::{Lattice, UnitCell, lattice};
+use rasm_implicit_modeling::meshing::{Boundary, mesh};
+use rasm_implicit_modeling::{Domain, Evaluation, Field, Shape, bounds, project, sample};
 use strum::{IntoStaticStr, VariantArray};
 
-use super::{closed_euler, surface_area};
+use super::{closed_euler, surface_area, volume_and_centroid};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -91,9 +92,10 @@ fn shape(tree: Tree) -> Shape { Shape::from(Field { origin: Point3::origin(), tr
 
 fn domain() -> Domain { must(Domain::new(RangeInclusive { start: Point3::from([-EXTENT; 3]), last: Point3::from([EXTENT; 3]) }).ok_or("degenerate domain")) }
 
-fn lattice_points(resolution: u32) -> Vec<Point3<f64>> {
+fn lattice_points(resolution: u32) -> impl Iterator<Item = Point3<f64>> {
     let spacing = 2.0 * EXTENT / f64::from(resolution);
-    iproduct!(0..resolution, 0..resolution, 0..resolution).map(|(x, y, z)| Point3::new(x, y, z).map(|index| (f64::from(index) + 0.5).mul_add(spacing, -EXTENT))).collect()
+    let axis = (0..resolution).map(move |index| (f64::from(index) + 0.5).mul_add(spacing, -EXTENT));
+    iproduct!(axis.clone(), axis.clone(), axis).map(|(x, y, z)| Point3::new(x, y, z))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -107,7 +109,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Body::Sphere => |point| (point.coords.norm() - 1.0, point.coords.normalize()),
                 Body::Lattice => gyroid,
             };
-            let points = lattice_points(resolution);
+            let points = lattice_points(resolution).collect_vec();
             Samples { shape: shape(body.tree()), expected: points.iter().map(field).collect(), points }
         },
         |input| sample::<(f64, Vector3<f64>)>(&input.shape, &EVALUATION, &input.points),
@@ -143,7 +145,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let surface = output.as_ref().or_refuse("dual contouring refused")?.as_ref().or_refuse("dual contouring found no surface")?;
                 let euler = closed_euler(&surface.mesh, &[])?;
                 Refused::equal(surface.gradients.len(), surface.mesh.vertices().len(), "one gradient per vertex")?;
-                let (volume, centroid) = trimesh_signed_volume_and_center_of_mass(surface.mesh.vertices(), surface.mesh.indices());
+                let (volume, centroid) = volume_and_centroid(&surface.mesh);
                 let cube = (2.0 * EXTENT).powi(3);
                 let radial = match input.body {
                     Body::Sphere => {
@@ -168,45 +170,40 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         )
         .map(Case::pooled),
     )
-    .chain(
-        Case::new(
-            RESOLUTIONS,
-            |resolution| Id::new("interval-bounds", "lattice", Size::new(u64::from(resolution).pow(3), "cells")),
-            |resolution| Enclosure {
-                shape: shape((gyroid_tree().abs() - SHEET).max(ball(RADIUS))),
-                size: 2.0 * EXTENT / f64::from(resolution),
-                search: domain(),
-                inside: lattice_points(64).into_iter().filter(|point| (gyroid(point).0.abs() - f64::from(SHEET)).max(point.coords.norm() - f64::from(RADIUS)) < -1.0e-4).collect(),
-            },
-            |input| bounds(&input.shape, &EVALUATION, input.size, input.search),
-            |input, output| {
-                let RangeInclusive { start, last }: RangeInclusive<Point3<f64>> = (*output.as_ref().or_refuse("bounds refused")?.as_ref().or_refuse("bounds found no surface")?).into();
-                let limit = f64::from(RADIUS) + input.size + SLACK;
-                Refused::unless((0..3).all(|axis| -limit <= start[axis] && last[axis] <= limit), "bounds reach past the clipping sphere by more than one cell")?;
-                Refused::unless(iproduct!(&input.inside, 0..3).all(|(point, axis)| (start[axis] - SLACK..=last[axis] + SLACK).contains(&point[axis])), "bounds exclude an inside sample")?;
-                Ok(digest(iter::chain(start.iter(), last.iter()).map(|bound| bound.to_bits().to_le_bytes())))
-            },
-        ),
-    )
+    .chain(Case::new(
+        RESOLUTIONS,
+        |resolution| Id::new("interval-bounds", "lattice", Size::new(u64::from(resolution).pow(3), "cells")),
+        |resolution| Enclosure {
+            shape: shape((gyroid_tree().abs() - SHEET).max(ball(RADIUS))),
+            size: 2.0 * EXTENT / f64::from(resolution),
+            search: domain(),
+            inside: lattice_points(64).filter(|point| (gyroid(point).0.abs() - f64::from(SHEET)).max(point.coords.norm() - f64::from(RADIUS)) < -1.0e-4).collect(),
+        },
+        |input| bounds(&input.shape, &EVALUATION, input.size, input.search),
+        |input, output| {
+            let RangeInclusive { start, last }: RangeInclusive<Point3<f64>> = (*output.as_ref().or_refuse("bounds refused")?.as_ref().or_refuse("bounds found no surface")?).into();
+            let limit = f64::from(RADIUS) + input.size + SLACK;
+            Refused::unless((0..3).all(|axis| -limit <= start[axis] && last[axis] <= limit), "bounds reach past the clipping sphere by more than one cell")?;
+            Refused::unless(iproduct!(&input.inside, 0..3).all(|(point, axis)| (start[axis] - SLACK..=last[axis] + SLACK).contains(&point[axis])), "bounds exclude an inside sample")?;
+            Ok(digest(iter::chain(start.iter(), last.iter()).map(|bound| bound.to_bits().to_le_bytes())))
+        },
+    ))
     .chain(
         Case::new(
             [1_000_u32, 100_000],
             |count| Id::new("surface-project", "lattice", Size::new(u64::from(count), "points")),
             |count| {
                 let mut rng = ChaCha8Rng::seed_from_u64(42);
-                Probes {
-                    shape: shape(gyroid_tree()),
-                    points: iter::repeat_with(|| rng.random_range(-EXTENT..EXTENT)).tuples().map(|(x, y, z)| Point3::new(x, y, z)).take(count.strict_cast::<usize>()).collect(),
-                }
+                Probes { shape: shape(gyroid_tree()), points: iter::repeat_with(|| Point3::from([(); 3].map(|()| rng.random_range(-EXTENT..EXTENT)))).take(count.strict_cast::<usize>()).collect() }
             },
             |input| project(&input.shape, &EVALUATION, TOLERANCE, const { NonZero::new(32).unwrap() }, &input.points),
             |input, output| {
                 let projected = output.as_ref().or_refuse("projection refused")?;
                 Refused::equal(projected.len(), input.points.len(), "one answer per point")?;
-                let settled = projected.iter().flatten().collect_vec();
-                Refused::unless(settled.len() * 10 >= projected.len() * 9, "fewer than nine in ten points reached the surface")?;
-                settled.iter().try_for_each(|point| Refused::near(gyroid(point).0, 0.0, 2.0 * TOLERANCE, "gyroid residual at a projected point"))?;
-                Ok(digest([settled.len().strict_cast::<u64>().to_le_bytes()]))
+                let count = projected.iter().flatten().count();
+                Refused::unless(count * 10 >= projected.len() * 9, "fewer than nine in ten points reached the surface")?;
+                projected.iter().flatten().try_for_each(|point| Refused::near(gyroid(point).0, 0.0, 2.0 * TOLERANCE, "gyroid residual at a projected point"))?;
+                Ok(digest([count.strict_cast::<u64>().to_le_bytes()]))
             },
         )
         .map(Case::pooled),

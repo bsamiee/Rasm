@@ -5,10 +5,13 @@ use kurbo::{Rect, Size};
 use pdf_oxide::extractors::{PageLabelRange, PageLabelStyle};
 use pdf_oxide::{Destination, OutlineItem};
 use rasm_drawing::pages::Layer;
-use rasm_pdf::{Navigation, Options, PdfError, Refusal, Subject, author, label, read};
+use rasm_pdf::authoring::{Options, author};
+use rasm_pdf::navigation::{Navigation, label, read};
+use rasm_pdf::{PdfError, Refusal, Subject};
 use rstest::rstest;
 
-use crate::{Failure, Missing, base_options, rect_fill, simple_page};
+use crate::errors::Failure;
+use crate::fixtures::{base_options, rect_fill, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,11 +41,8 @@ fn label_returns_none_for_empty_ranges_and_falls_back_before_first_range() {
 
 #[test]
 fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -> Result<(), Failure> {
-    let pages = [
-        simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.1, 0.2, 0.3])?], .. }])?,
-        simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.3, 0.2, 0.1])?], .. }])?,
-        simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.2, 0.3, 0.1])?], .. }])?,
-    ];
+    let pages = [[0.1, 0.2, 0.3], [0.3, 0.2, 0.1], [0.2, 0.3, 0.1]]
+        .try_map(|rgb| simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), rgb)?], .. }]))?;
     let labels =
         vec![PageLabelRange::new(0).with_style(PageLabelStyle::RomanLower).with_start_value(1), PageLabelRange::new(1).with_style(PageLabelStyle::Decimal).with_prefix("S-").with_start_value(1)];
     let outline = vec![OutlineItem {
@@ -67,13 +67,13 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     assert_eq!(read_back.outline[0].children[0].title, "Sheet One");
     assert_eq!(read_back.outline[0].children[1].title, "Sheet Two");
     assert_matches!(read_back.outline[0].dest.as_ref(), Some(Destination::PageIndex(0)));
-    match read_back.outline[0].children[0].dest.as_ref().ok_or(Failure::Missing(Missing::SheetOneDestination))? {
+    match read_back.outline[0].children[0].dest.as_ref().ok_or(core::panic::Location::caller())? {
         Destination::Named(name) => assert_eq!(name, "S-1"),
         Destination::PageIndex(index) => assert_eq!(*index, 1),
     }
     assert_matches!(read_back.outline[0].children[1].dest.as_ref(), Some(Destination::PageIndex(2)));
 
-    let structure = lopdf::Document::load_mem(doc.data().as_ref())?;
+    let structure = lopdf::Document::load_mem(doc.bytes())?;
     let page_ids = structure.page_iter().collect::<Vec<_>>();
     let outlines = structure.dereference(structure.catalog()?.get(b"Outlines")?)?.1.as_dict()?;
     let cover = structure.dereference(outlines.get(b"First")?)?.1.as_dict()?;
@@ -86,18 +86,18 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     let destinations = structure.dereference(tree.get(b"Dests")?)?.1.as_dict()?.get(b"Names")?.as_array()?;
     let (pairs, remainder) = destinations.as_chunks::<2>();
     assert_eq!(remainder, []);
-    let named = pairs.iter().map(|pair| Ok::<_, lopdf::Error>((pair[0].as_str()?.to_vec(), pair[1].as_array()?[0].as_reference()?))).collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-    assert_eq!(named, std::collections::BTreeMap::from([(b"i".to_vec(), page_ids[0]), (b"S-1".to_vec(), page_ids[1]), (b"S-2".to_vec(), page_ids[2])]));
+    let named = pairs.iter().map(|pair| Ok::<_, lopdf::Error>((pair[0].as_str()?, pair[1].as_array()?[0].as_reference()?))).collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
+    assert_eq!(named, std::collections::BTreeMap::from([(b"i".as_slice(), page_ids[0]), (b"S-1".as_slice(), page_ids[1]), (b"S-2".as_slice(), page_ids[2])]));
 
-    let three_page_doc = |navigation: Navigation| -> Result<rasm_pdf::Document, Failure> {
-        let p0 = simple_page(Size::new(100.0, 100.0), Vec::new())?;
-        Ok(author(&[p0.clone(), p0.clone(), p0], &Options { navigation, ..base_options()? })?)
-    };
+    let empty = simple_page(Size::new(100.0, 100.0), Vec::new())?;
+    let empty_pages = [&empty; 3];
+    let options = base_options()?;
+    let three_page_doc = |navigation: Navigation| author(empty_pages, &Options { navigation, ..options.clone() });
 
     let zero_start = Navigation { labels: vec![PageLabelRange::new(0).with_style(PageLabelStyle::Decimal).with_start_value(0)], outline: Vec::new() };
     assert_matches!(
         three_page_doc(zero_start),
-        Err(Failure::Pdf(PdfError::Refused(errors))) if matches!(errors.first(), (Subject::Page(0), PdfError::Numbering(0)))
+        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(0), PdfError::Numbering(0)))
     );
 
     let duplicate_labels = Navigation {
@@ -106,13 +106,13 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     };
     assert_matches!(
         three_page_doc(duplicate_labels),
-        Err(Failure::Pdf(PdfError::Refused(errors))) if matches!(errors.first(), (Subject::Outline, PdfError::Named { refusal: Refusal::Label, .. }))
+        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Outline, PdfError::Named { refusal: Refusal::Label, .. }))
     );
 
     let missing_dest = Navigation { labels: Vec::new(), outline: vec![OutlineItem { title: "Nowhere".to_owned(), dest: Some(Destination::PageIndex(99)), children: Vec::new() }] };
     assert_matches!(
         three_page_doc(missing_dest),
-        Err(Failure::Pdf(PdfError::Refused(errors))) if matches!(errors.first(), (Subject::Outline, PdfError::Named { refusal: Refusal::Destination, .. }))
+        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Outline, PdfError::Named { refusal: Refusal::Destination, .. }))
     );
     Ok(())
 }

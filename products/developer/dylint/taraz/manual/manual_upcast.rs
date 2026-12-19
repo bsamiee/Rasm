@@ -11,15 +11,17 @@ use rustc_middle::ty::{self, CallerBoundsIterator as _, Clause, ExistentialPredi
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 use rustc_type_ir::elaborate::{elaborate, supertraits};
 
-use crate::{Gate, emit, expanded_externally, exported, parameter, pointee};
+use crate::bodies::parameter;
+use crate::gate::Gate;
+use crate::origins::{expanded_externally, exported};
+use crate::report::emit;
+use crate::types::pointee;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     dynamic: Gate = Gate::language(tcx, shared.msrv, sym::trait_upcasting),
 }; MANUAL_UPCAST: "trait methods returning `self` as an object of a supertrait or of `Any`");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_trait_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx TraitItem<'tcx>) {

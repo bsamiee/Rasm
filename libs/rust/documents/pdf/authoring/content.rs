@@ -16,7 +16,10 @@ use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph, Tag};
 use krilla_svg::{SurfaceExt as _, SvgSettings};
 use kurbo::{Affine, Cap, Join, PathEl, Rect, Shape as _, Size};
-use rasm_drawing::{Color, Content, Element, GlyphRun, Pen, Placement, Region, Side, hatches, strokes};
+use rasm_drawing::regions::Region;
+use rasm_drawing::strokes::Pen;
+use rasm_drawing::text::GlyphRun;
+use rasm_drawing::{Color, Content, Element, Placement, Side, hatches, strokes};
 use strict_num::NormalizedF64;
 use usvg::Tree;
 use validated::Validated;
@@ -65,24 +68,19 @@ pub(crate) fn draw(
     fn path<I>(elements: I) -> Option<geom::Path>
     where I: IntoIterator<Item = PathEl> {
         let coordinate = |value: f64| value.cast::<f32>();
-        elements
-            .into_iter()
-            .fold(PathBuilder::new(), |mut builder, element| {
-                match element {
-                    PathEl::MoveTo(point) => builder.move_to(coordinate(point.x), coordinate(point.y)),
-                    PathEl::LineTo(point) => builder.line_to(coordinate(point.x), coordinate(point.y)),
-                    PathEl::QuadTo(control, point) => builder.quad_to(coordinate(control.x), coordinate(control.y), coordinate(point.x), coordinate(point.y)),
-                    PathEl::CurveTo(first, second, point) =>
-                        builder.cubic_to(coordinate(first.x), coordinate(first.y), coordinate(second.x), coordinate(second.y), coordinate(point.x), coordinate(point.y)),
-                    PathEl::ClosePath => builder.close(),
-                }
-                builder
-            })
-            .finish()
+        let mut builder = PathBuilder::new();
+        elements.into_iter().for_each(|element| match element {
+            PathEl::MoveTo(point) => builder.move_to(coordinate(point.x), coordinate(point.y)),
+            PathEl::LineTo(point) => builder.line_to(coordinate(point.x), coordinate(point.y)),
+            PathEl::QuadTo(control, point) => builder.quad_to(coordinate(control.x), coordinate(control.y), coordinate(point.x), coordinate(point.y)),
+            PathEl::CurveTo(first, second, point) => builder.cubic_to(coordinate(first.x), coordinate(first.y), coordinate(second.x), coordinate(second.y), coordinate(point.x), coordinate(point.y)),
+            PathEl::ClosePath => builder.close(),
+        });
+        builder.finish()
     }
     fn stroked<I>(surface: &mut Surface<'_>, elements: I, pen: &Pen, dash: Option<StrokeDash>)
     where I: IntoIterator<Item = PathEl> {
-        path(elements).zip(Some(dash)).into_iter().for_each(|(outline, dash)| {
+        iter::zip(path(elements), [dash]).for_each(|(outline, dash)| {
             surface.set_fill(None);
             surface.set_stroke(Some(Stroke {
                 paint: paint(&pen.color),
@@ -106,55 +104,58 @@ pub(crate) fn draw(
     }
     let tolerance = drawing.options.tolerance;
     let outlined = |region: &Region| path(region.path_elements(tolerance.get()));
-    let drawn = elements.iter().enumerate().fold(Validated::Good(()), |drawn, (index, element)| {
-        let located = |outcome: Result<(), PdfError>| Validated::from(outcome.map_err(|error| (subjects(index), error)));
-        let next = match element {
-            Element::Stroke { path: centerline, pen, linetype } => {
-                leaves.graphic(surface);
-                match linetype {
-                    None => stroked(surface, centerline.iter(), pen, None),
-                    Some(dashed) => strokes::phases(centerline, dashed, tolerance).into_iter().for_each(|(piece, offset, dashes)| {
-                        let period = dashes.iter().sum::<f64>();
-                        let dash = StrokeDash { array: dashes.iter().map(|length| length.cast::<f32>()).collect(), offset: offset.rem_euclid(period).cast::<f32>() };
-                        stroked(surface, piece.iter().copied(), pen, Some(dash));
-                    }),
-                }
-                Validated::Good(())
-            }
-            Element::Fill { region, color, opacity } => outlined(region).map_or(Validated::Good(()), |outline| {
-                leaves.graphic(surface);
-                surface.set_stroke(None);
-                surface.set_fill(Some(fill(color, *opacity, FillRule::EvenOdd)));
-                surface.draw_path(&outline);
-                Validated::Good(())
-            }),
-            Element::Hatch { region, pattern, placement, pen } => match hatches::expand(region, pattern, *placement, tolerance) {
-                Ok(lines) => outlined(region).map_or(Validated::Good(()), |outline| {
+    let drawn = elements
+        .iter()
+        .enumerate()
+        .map(|(index, element)| {
+            let located = |outcome: Result<(), PdfError>| Validated::from(outcome.map_err(|error| (subjects(index), error)));
+            match element {
+                Element::Stroke { path: centerline, pen, linetype } => {
                     leaves.graphic(surface);
-                    surface.push_clip_path(&outline, &FillRule::EvenOdd);
-                    stroked(surface, lines.iter(), pen, None);
-                    surface.pop();
+                    match linetype {
+                        None => stroked(surface, centerline.iter(), pen, None),
+                        Some(dashed) => strokes::phases(centerline, dashed, tolerance).into_iter().for_each(|(piece, offset, dashes)| {
+                            let period = dashes.iter().sum::<f64>();
+                            let dash = StrokeDash { array: dashes.iter().map(|length| length.cast::<f32>()).collect(), offset: offset.rem_euclid(period).cast::<f32>() };
+                            stroked(surface, piece.iter().copied(), pen, Some(dash));
+                        }),
+                    }
+                    Validated::Good(())
+                }
+                Element::Fill { region, color, opacity } => outlined(region).map_or(Validated::Good(()), |outline| {
+                    leaves.graphic(surface);
+                    surface.set_stroke(None);
+                    surface.set_fill(Some(fill(color, *opacity, FillRule::EvenOdd)));
+                    surface.draw_path(&outline);
                     Validated::Good(())
                 }),
-                Err(errors) => Validated::Fail(subjects(index).located()(errors)),
-            },
-            Element::Text { text, .. } => located(Err(PdfError::Named { name: text.content.clone(), refusal: Refusal::Unshaped })),
-            Element::Glyphs { run, color, opacity } => located(glyphs(surface, run, color, *opacity, drawing, leaves)),
-            Element::Placed { content, placement, opacity } => located(placed(surface, content, *placement, *opacity, drawing, leaves)),
-            Element::Clip { region, keep, elements: grouped } => match keep {
-                Side::Inside => outlined(region),
-                Side::Outside => path(iter::chain(sheet.path_elements(tolerance.get()), region.path_elements(tolerance.get()))),
+                Element::Hatch { region, pattern, placement, pen } => match hatches::expand(region, pattern, *placement, tolerance) {
+                    Ok(lines) => outlined(region).map_or(Validated::Good(()), |outline| {
+                        leaves.graphic(surface);
+                        surface.push_clip_path(&outline, &FillRule::EvenOdd);
+                        stroked(surface, lines.iter(), pen, None);
+                        surface.pop();
+                        Validated::Good(())
+                    }),
+                    Err(errors) => Validated::Fail(subjects(index).located()(errors)),
+                },
+                Element::Text { text, .. } => located(Err(PdfError::Named { name: text.content.clone(), refusal: Refusal::Unshaped })),
+                Element::Glyphs { run, color, opacity } => located(glyphs(surface, run, color, *opacity, drawing, leaves)),
+                Element::Placed { content, placement, opacity } => located(placed(surface, content, *placement, *opacity, drawing, leaves)),
+                Element::Clip { region, keep, elements: grouped } => match keep {
+                    Side::Inside => outlined(region),
+                    Side::Outside => path(iter::chain(sheet.path_elements(tolerance.get()), region.path_elements(tolerance.get()))),
+                }
+                .map_or(Validated::Good(()), |mask| {
+                    leaves.close(surface);
+                    surface.push_clip_path(&mask, &FillRule::EvenOdd);
+                    let nested = draw(surface, grouped, sheet, drawing, leaves, &|_| subjects(index));
+                    surface.pop();
+                    nested
+                }),
             }
-            .map_or(Validated::Good(()), |mask| {
-                leaves.close(surface);
-                surface.push_clip_path(&mask, &FillRule::EvenOdd);
-                let nested = draw(surface, grouped, sheet, drawing, leaves, &|_| subjects(index));
-                surface.pop();
-                nested
-            }),
-        };
-        drawn.map2(next, |(), ()| ())
-    });
+        })
+        .collect();
     leaves.close(surface);
     drawn
 }
@@ -210,7 +211,7 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
         surface.pop();
     }
     let address = |bytes: &Arc<[u8]>| Arc::as_ptr(bytes).cast::<u8>().addr();
-    let unit = crate::extent(Size::new(1.0, 1.0))?;
+    let unit = crate::authoring::extent(Size::new(1.0, 1.0))?;
     match content {
         Content::Svg(bytes) => {
             let fonts = &drawing.options.fonts;
@@ -220,7 +221,7 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
             };
             let resolution = drawing.options.resolution;
             enclosed(surface, placement, opacity, leaves, |marked| {
-                let filter_scale = resolution.map_or_else(|| SvgSettings::default().filter_scale, |density| crate::per_point(density).cast::<f32>());
+                let filter_scale = resolution.map_or_else(|| SvgSettings::default().filter_scale, |density| crate::proofs::per_point(density).cast::<f32>());
                 marked.draw_svg(tree, unit, SvgSettings { filter_scale, ..SvgSettings::default() });
             });
         }
@@ -243,8 +244,8 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
             let (source, count) = match drawing.documents.entry(address(bytes)) {
                 Entry::Occupied(held) => held.into_mut(),
                 Entry::Vacant(vacant) => {
-                    let document = Document::new(bytes.to_vec(), None)?;
-                    vacant.insert((crate::embedded(&document)?, document.pages().len()))
+                    let document = Document::new(Arc::new(bytes.clone()), None)?;
+                    vacant.insert((document.embedded()?, document.page_count()))
                 }
             };
             (*page < *count).ok_or(PdfError::Page { index: *page, count: *count })?;

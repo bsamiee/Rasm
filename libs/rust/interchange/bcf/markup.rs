@@ -1,20 +1,26 @@
+use core::cmp::Ordering;
+
 use either::Either;
 use indexmap::{IndexMap, IndexSet};
 use itertools::EitherOrBoth;
 use jiff::{Timestamp, civil};
-use newtype_uuid::TypedUuid;
+use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
 use validated::Validated;
 use xot::Node;
 
-use crate::visualization::Visualization;
-use crate::xml::{Codec, Keyed, Reader, Writer, codec, document, holds_text, required, resolve, sides, stored};
-use crate::{BcfError, Document, FILE, GUID, IS_EXTERNAL, IfcGuid, Image, REFERENCE, TOPIC, Text};
+use crate::visualization::{Image, Visualization};
+use crate::xml::{Codec, GUID, Keyed, Reader, Writer, codec, document, holds_text, required, resolve, sides, stored};
+use crate::{BcfError, Document, IfcGuid, Text};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+pub(crate) const TOPIC: &str = "Topic";
+pub(crate) const FILE: &str = "File";
+pub(crate) const IS_EXTERNAL: &str = "IsExternal";
+pub(crate) const REFERENCE: &str = "Reference";
 const COMMENT: &str = "Comment";
-const DOCUMENT_GUID: &str = "DocumentGuid";
-const URL: &str = "Url";
+pub(crate) const DOCUMENT_GUID: &str = "DocumentGuid";
+pub(crate) const URL: &str = "Url";
 const VIEWPOINT: &str = "Viewpoint";
 const SNAPSHOT: &str = "Snapshot";
 const VISUALIZATION_INFO: &str = "VisualizationInfo";
@@ -108,6 +114,22 @@ pub struct Comment {
 pub struct Viewpoint {
     pub visualization: Option<Visualization>,
     pub snapshot: Option<Image>,
+}
+
+impl TypedUuidKind for Topic {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("topic") } }
+}
+
+impl TypedUuidKind for Comment {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("comment") } }
+}
+
+impl TypedUuidKind for Viewpoint {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("viewpoint") } }
+}
+
+impl TypedUuidKind for DocumentReference {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("document_reference") } }
 }
 
 codec! {
@@ -215,19 +237,22 @@ impl Keyed<TypedUuid<Self>> for Viewpoint {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[must_use]
-pub fn newest(left: Topic, right: Topic) -> Topic {
-    let later = |held: Option<Either<Timestamp, civil::DateTime>>, stated: Option<Either<Timestamp, civil::DateTime>>| match (held, stated) {
-        (Some(Either::Left(_)), Some(Either::Right(_))) | (Some(Either::Right(_)), Some(Either::Left(_))) => false,
-        _ => held < stated,
-    };
-    let (mut newer, mut older) = if later(left.modified_date, right.modified_date) { (right, left) } else { (left, right) };
-    newer.comments.retain(|guid, comment| older.comments.get(guid).is_none_or(|held| !later(comment.modified_date, held.modified_date)));
-    older.comments.extend(newer.comments);
-    older.viewpoints.extend(newer.viewpoints);
-    older.document_references.extend(newer.document_references);
-    older.related_topics.extend(newer.related_topics);
-    Topic { document_references: older.document_references, related_topics: older.related_topics, comments: older.comments, viewpoints: older.viewpoints, ..newer }
+impl Topic {
+    #[must_use]
+    pub fn merge_latest(self, other: Self) -> Self {
+        let chronology = |held: Option<Either<Timestamp, civil::DateTime>>, stated: Option<Either<Timestamp, civil::DateTime>>| match (held, stated) {
+            (Some(Either::Left(_)), Some(Either::Right(_))) | (Some(Either::Right(_)), Some(Either::Left(_))) => Ordering::Equal,
+            _ => held.cmp(&stated),
+        };
+        let (mut newer, mut older) = match chronology(self.modified_date, other.modified_date) {
+            Ordering::Less => (other, self),
+            Ordering::Equal | Ordering::Greater => (self, other),
+        };
+        newer.comments.retain(|guid, comment| older.comments.get(guid).is_none_or(|held| chronology(comment.modified_date, held.modified_date).is_ge()));
+        older.comments.extend(newer.comments);
+        older.viewpoints.extend(newer.viewpoints);
+        older.document_references.extend(newer.document_references);
+        older.related_topics.extend(newer.related_topics);
+        Self { document_references: older.document_references, related_topics: older.related_topics, comments: older.comments, viewpoints: older.viewpoints, ..newer }
+    }
 }

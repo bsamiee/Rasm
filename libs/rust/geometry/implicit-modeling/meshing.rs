@@ -1,15 +1,13 @@
 use core::iter;
 use core::ops::ControlFlow;
-use std::collections::HashMap;
 
 use fidget::mesh::{Mesh, Octree, Settings};
-use fidget::shape::{BoundShape, ShapeBulkEvalError, ShapeTracingEval};
-use itertools::Itertools as _;
-use nalgebra::{Matrix4, Unit, Vector3};
+use fidget::shape::{ShapeBulkEvalError, ShapeTracingEval};
+use nalgebra::{Matrix4, Vector3, Vector4};
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{TriMesh, TriMeshBuilderError};
 
-use crate::{Classification, Domain, Evaluation, ImplicitError, Shape, bind, centered, depth, evaluate, interval, span, subdivide, world};
+use crate::{Classification, Domain, Evaluation, ImplicitError, Shape, bind, centered, depth, evaluate, interval, newton_displacement, span, subdivide, world};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,22 +45,14 @@ pub fn mesh(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, boundary: Bou
         }
     })?;
     let settings = Settings { depth, world_to_model: Matrix4::new_nonuniform_scaling(&octree), threads: evaluation.threads, cancel: evaluation.cancel.clone().unwrap_or_default() };
-    let Mesh { triangles, vertices } = Octree::build(&BoundShape::new(shape.jit.clone(), &vars).map_err(ShapeBulkEvalError::from)?, &settings).ok_or(ImplicitError::Cancelled)?.walk_dual();
-    let hubs = triangles
-        .iter()
-        .map(|triangle| (triangle.z, vertices[triangle.x]))
-        .into_grouping_map()
-        .fold((Vector3::<f32>::zeros(), 0.0_f32), |(sum, count), _, corner| (sum + corner, count + 1.0))
-        .into_iter()
-        .map(|(hub, (sum, count))| (hub, sum / count))
-        .collect_vec();
-    let settled = evaluate::<(f64, Vector3<f64>)>(shape, evaluation, &vars, hubs.iter().map(|&(_, centroid)| centroid))?;
-    let moved = iter::zip(hubs, settled)
-        .filter_map(|((hub, centroid), (value, gradient))| {
-            Unit::try_new_and_get(gradient, 0.0).map(|(normal, norm)| (hub, (centroid.cast::<f64>() - normal.into_inner() * (value / norm)).cast::<f32>()))
-        })
-        .collect::<HashMap<_, _>>();
-    let vertices = vertices.into_iter().enumerate().map(|(index, vertex)| moved.get(&index).copied().unwrap_or(vertex)).collect_vec();
+    let Mesh { triangles, mut vertices } = Octree::build(&shape.jit.bind(&vars).map_err(ShapeBulkEvalError::from)?, &settings).ok_or(ImplicitError::Cancelled)?.walk_dual();
+    let mut corners = vec![Vector4::zeros(); vertices.len()];
+    triangles.iter().for_each(|triangle| corners[triangle.z] += vertices[triangle.x].push(1.0));
+    let centroids = corners.into_iter().enumerate().filter(|(_, sum)| sum.w > 0.0).map(|(index, sum)| (index, sum.xyz() / sum.w)).collect::<Vec<_>>();
+    let settled = evaluate::<(f64, Vector3<f64>)>(shape, evaluation, &vars, centroids.iter().map(|&(_, centroid)| centroid))?;
+    iter::zip(centroids, settled).for_each(|((index, centroid), (value, gradient))| {
+        newton_displacement(value, gradient).into_iter().for_each(|step| vertices[index] = (centroid.cast::<f64>() - step).cast::<f32>());
+    });
     let indices = triangles
         .into_iter()
         .map(|triangle| <[usize; 3]>::from(triangle).try_map(u32::try_from))

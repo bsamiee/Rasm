@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use acadrust::entities::{Entity as _, EntityType, Viewport, ViewportStatusFlags};
-use acadrust::objects::{Dictionary, Layout, ObjectType, PlotPaperUnits, PlotRotation};
+use acadrust::objects::{ObjectType, PlotPaperUnits, PlotRotation};
 use acadrust::sheet_set::{CUSTOM_SHEET_PROP, LayoutReference, SheetSetDatabase, custom_properties, set_custom_property};
 use acadrust::tables::normalize_name;
 use acadrust::{CadDocument, Handle, Vector3};
@@ -13,15 +13,16 @@ use kurbo::{Affine, Point, Rect, Shape as _, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use rasm_drawing::pages::{self, Page};
-use rasm_drawing::{Placement, PositiveLength, Region};
+use rasm_drawing::regions::Region;
+use rasm_drawing::{Placement, PositiveLength};
 use strum::VariantNames as _;
 use uom::si::f64::Length;
 use uom::si::length::millimeter;
 use uom::si::ratio::ratio;
 use validated::Validated;
 
-use crate::linework::{self, Authoring, Context, Projection, curves};
-use crate::{CadError, NOISE, Operation, Refusal, Subject, Unit};
+use crate::projection::{Context, Projection, projected};
+use crate::{Authoring, CadError, NOISE, Operation, Refusal, Subject, Unit, curves};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,8 +40,8 @@ const REFERENCE: &str = "Layout";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option<(&SheetSetDatabase, &str)>) -> Result<Vec<(Arc<str>, Page)>, NEVec<CadError>> {
-    let model = linework::insertion_unit(document, projection)?;
+pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets: Option<(&SheetSetDatabase, &str)>) -> Result<Vec<(Arc<str>, Page)>, NEVec<CadError>> {
+    let model = projection.insertion_unit(document)?;
     let space = document.header.model_space_block_handle;
     let millimeters = PositiveLength::try_new(Length::from(Unit::Millimeters)).ok();
     let nearest = |proportion: f64| NonZero::new(proportion.round().to_int_saturating()).unwrap_or(NonZero::<u32>::MIN);
@@ -96,7 +97,7 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
                     .chain(custom_properties(sheet).into_iter().map(|(field, value, _)| (Arc::from(field), Arc::from(value))))
                     .collect()
             });
-            let drawn = block.map_or_else(|| Ok(Vec::new()), |block| linework::projected(document, &block, &paper, projection)).map_or_else(Validated::Fail, Validated::Good);
+            let drawn = block.map_or_else(|| Ok(Vec::new()), |block| projected(document, &block, &paper, projection)).map_or_else(Validated::Fail, Validated::Good);
             let viewports = ports
                 .iter()
                 .map(|viewport| {
@@ -138,7 +139,7 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
                         view_height: viewport.view_height,
                         ..paper
                     };
-                    let layers = linework::projected(document, "*Model_Space", &inner, projection).map_or_else(Validated::Fail, Validated::Good);
+                    let layers = projected(document, "*Model_Space", &inner, projection).map_or_else(Validated::Fail, Validated::Good);
                     Validated::from(placed).map3(Validated::from(boundary), layers, |placement, boundary, layers| pages::Viewport { boundary: Some(boundary), placement, scale, layers })
                 })
                 .collect::<Validated<Vec<_>, _>>();
@@ -149,8 +150,9 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
         .ok()
 }
 
-pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<CadDocument, NEVec<CadError>> {
-    let mut document = linework::authored(authoring);
+pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<CadDocument, NEVec<CadError>> {
+    let mut document = authoring.document();
+    document.header.paper_space_linetype_scaling = false;
     let insertion = Length::from(authoring.unit);
     let mut distinct = Vec::<(pages::Layer, PositiveLength)>::new();
     let mut candidates = HashMap::<_, Vec<usize>>::new();
@@ -188,30 +190,30 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
         .into_group_map();
     let first = document.block_records.iter().find(|record| record.is_paper_space()).map(|record| record.layout);
     let dictionary = document.header.acad_layout_dict_handle;
-    let renamed = match (first.zip(sheets.first()), document.objects.remove(&dictionary)) {
-        (Some((handle, (key, ..))), Some(ObjectType::Dictionary(layouts))) =>
-            Some(ObjectType::Dictionary(Dictionary { entries: layouts.entries.into_iter().map(|(name, entry)| (if entry == handle { key.to_string() } else { name }, entry)).collect(), ..layouts })),
-        (_, removed) => removed,
+    let first_layout = match (first.zip(sheets.first()), document.objects.get_mut(&dictionary)) {
+        (Some((handle, (key, ..))), Some(ObjectType::Dictionary(layouts))) => Some((handle, key, layouts)),
+        _ => None,
     };
-    document.objects.extend(renamed.map(|object| (dictionary, object)));
+    first_layout.into_iter().for_each(|(handle, key, layouts)| {
+        layouts.entries.iter_mut().filter(|(_, entry)| *entry == handle).for_each(|(name, _)| key.as_ref().clone_into(name));
+    });
     iter::zip(&sheets, iter::chain([first], iter::repeat(None)))
         .map(|((key, size, unit, _), existing)| -> Result<(), CadError> {
             let (factor, millimeters) = ((insertion / **unit).get::<ratio>(), (**unit).get::<millimeter>());
             let handle = existing.map_or_else(|| document.add_layout(key).map_err(|source| CadError::Drawing { operation: Operation::Layout(key.clone()), source }), Ok)?;
-            let sized = document.objects.remove(&handle).map(|object| match object {
-                ObjectType::Layout(layout) => ObjectType::Layout(Layout {
-                    name: key.to_string(),
-                    paper_width: size.width * millimeters,
-                    paper_height: size.height * millimeters,
-                    max_limits: (size.width / factor, size.height / factor),
-                    plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
-                    plot_scale_numerator: insertion.get::<millimeter>(),
-                    plot_scale_denominator: 1.0,
-                    ..layout
-                }),
-                other => other,
+            let layout = match document.objects.get_mut(&handle) {
+                Some(ObjectType::Layout(layout)) => Some(layout),
+                _ => None,
+            };
+            layout.into_iter().for_each(|layout| {
+                key.as_ref().clone_into(&mut layout.name);
+                layout.paper_width = size.width * millimeters;
+                layout.paper_height = size.height * millimeters;
+                layout.max_limits = (size.width / factor, size.height / factor);
+                layout.plot_paper_units = PlotPaperUnits::Millimeters.to_code();
+                layout.plot_scale_numerator = insertion.get::<millimeter>();
+                layout.plot_scale_denominator = 1.0;
             });
-            document.objects.extend(sized.map(|object| (handle, object)));
             Ok(())
         })
         .collect::<Validated<(), _>>()
@@ -234,7 +236,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
         })
         .chunk_by(|(_, unit)| *unit)
         .into_iter()
-        .map(|(unit, run)| linework::written(&mut document, "Model", run.map(|(layer, _)| layer).collect(), unit, authoring))
+        .map(|(unit, run)| authoring.write_layers(&mut document, "Model", run.map(|(layer, _)| layer).collect(), unit))
         .flatten_ok()
         .collect::<Result<Vec<_>, _>>()?;
     sheets
@@ -258,7 +260,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                 })
                 .collect::<Validated<Vec<_>, _>>()
                 .ok()
-                .and_then(|layers| linework::written(&mut document, &key, layers, unit, authoring))
+                .and_then(|layers| authoring.write_layers(&mut document, &key, layers, unit))
                 .map_or_else(Validated::Fail, Validated::Good);
             let paper = Affine::scale(factor.recip()) * flip;
             let ports = placed
@@ -290,7 +292,10 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                         .map(|outline| <[EntityType; 1]>::try_from(curves::curves(&outline)))
                         .transpose()
                         .map_err(|Vec { .. }| refused(index, Refusal::Boundary))?
-                        .map(|[entity]| document.add_entity_to_layout(entity, &key))
+                        .map(|[mut entity]| {
+                            entity.common_mut().invisible = true;
+                            document.add_entity_to_layout(entity, &key)
+                        })
                         .transpose()
                         .map_err(authored)?;
                     let view = Affine::rotate(twist) * mapped.inverse() * center;
@@ -322,7 +327,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
 }
 
 #[must_use]
-pub fn set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Arc<str>, Page)]) -> SheetSetDatabase {
+pub fn sheet_set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Arc<str>, Page)]) -> SheetSetDatabase {
     let mut database = SheetSetDatabase::new(name, "");
     let parent = database.sheet_set().id().to_owned();
     let layouts = match document.objects.get(&document.header.acad_layout_dict_handle) {

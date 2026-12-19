@@ -1,12 +1,16 @@
 use core::{array, iter};
+use std::borrow::Cow;
 
 use calamine::{Data, ExcelDateTime, ExcelDateTimeType, Range, RangeDeserializerBuilder, Reader as _};
-use itertools::iproduct;
+use itertools::{Either, iproduct};
 use jiff::{SignedDuration, civil};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_workbooks::{fill, open, recalculate, records, writing};
+use rasm_workbooks::evaluation::recalculate;
+use rasm_workbooks::reading::{open, records};
+use rasm_workbooks::templates::fill;
+use rasm_workbooks::writing;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use strum::{IntoStaticStr, VariantArray};
@@ -15,12 +19,12 @@ use umya_spreadsheet::{CellRawValue, DefinedName};
 // --- [TYPES] ---------------------------------------------------------------------------
 
 trait Generated: Sized {
-    const KIND: Cells;
+    const KIND: &str;
     const HEADERS: [&'static str; 10];
 
     fn generated(generator: &mut ChaCha8Rng, row: u32) -> Self;
 
-    fn cells(&self) -> [Data; 10];
+    fn cells(self) -> [Data; 10];
 }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -32,13 +36,6 @@ enum Formula {
 
 impl Formula {
     fn inputs(row: u32) -> [f64; 4] { [row % 97 + 1, row % 41 + 1, row % 17, row % 7].map(f64::from) }
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Cells {
-    Float,
-    Mixed,
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -68,7 +65,7 @@ struct Measure {
 }
 
 impl Generated for Measure {
-    const KIND: Cells = Cells::Float;
+    const KIND: &str = "float";
     const HEADERS: [&'static str; 10] = ["quantity", "price", "surcharge", "discount", "cost", "extended", "combined", "net", "doubled", "total"];
 
     fn generated(generator: &mut ChaCha8Rng, _row: u32) -> Self {
@@ -76,7 +73,7 @@ impl Generated for Measure {
         Self { quantity, price, surcharge, discount, cost, extended, combined, net, doubled, total }
     }
 
-    fn cells(&self) -> [Data; 10] { [self.quantity, self.price, self.surcharge, self.discount, self.cost, self.extended, self.combined, self.net, self.doubled, self.total].map(Data::Float) }
+    fn cells(self) -> [Data; 10] { [self.quantity, self.price, self.surcharge, self.discount, self.cost, self.extended, self.combined, self.net, self.doubled, self.total].map(Data::Float) }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -94,7 +91,7 @@ struct Opening {
 }
 
 impl Generated for Opening {
-    const KIND: Cells = Cells::Mixed;
+    const KIND: &str = "mixed";
     const HEADERS: [&'static str; 10] = ["width", "count", "mark", "rated", "surveyed", "height", "level", "finish", "glazed", "issued"];
 
     fn generated(generator: &mut ChaCha8Rng, row: u32) -> Self {
@@ -114,18 +111,18 @@ impl Generated for Opening {
         }
     }
 
-    fn cells(&self) -> [Data; 10] {
+    fn cells(self) -> [Data; 10] {
         let serial =
             |moment: civil::DateTime| Data::DateTime(ExcelDateTime::new(moment.duration_since(civil::date(1899, 12, 30).at(0, 0, 0, 0)).as_secs_f64() / 86_400.0, ExcelDateTimeType::DateTime, false));
         [
             Data::Float(self.width),
             Data::Int(self.count),
-            Data::String(self.mark.clone()),
+            Data::String(self.mark),
             Data::Bool(self.rated),
             serial(self.surveyed),
             Data::Float(self.height),
             Data::Int(self.level),
-            Data::String(self.finish.clone()),
+            Data::String(self.finish),
             Data::Bool(self.glazed),
             serial(self.issued),
         ]
@@ -150,15 +147,15 @@ struct Rows<R> {
 }
 
 impl<R> Rows<R>
-where R: Generated + DeserializeOwned + PartialEq + 'static
+where R: Generated + Clone + DeserializeOwned + PartialEq + 'static
 {
     fn cases() -> impl Iterator<Item = Case> {
         Case::per_call(
             CELLS,
-            |count| Id::new("workbook-records", R::KIND.into(), Size::new(u64::from(count), "cells")),
+            |count| Id::new("workbook-records", R::KIND, Size::new(u64::from(count), "cells")),
             |count| {
-                let expected = generated::<R>(count / COLUMNS);
-                let range = tabulated(Some(R::HEADERS), &expected);
+                let expected = generated::<R>(count / COLUMNS).collect::<Vec<_>>();
+                let range = tabulated(Some(R::HEADERS), expected.iter().cloned().map(R::cells));
                 Self { digest: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range, expected }
             },
             |rows| rows.range.clone(),
@@ -179,33 +176,55 @@ struct Template {
 
 const fn rate(key: f64) -> f64 { key * 1.5 }
 
-fn generated<R>(rows: u32) -> Vec<R>
+fn generated<R>(rows: u32) -> impl ExactSizeIterator<Item = R>
 where R: Generated {
     let mut generator = ChaCha8Rng::seed_from_u64(SEED);
-    (0..rows).map(|row| R::generated(&mut generator, row)).collect()
+    (0..rows).map(move |row| R::generated(&mut generator, row))
 }
 
-fn tabulated<R>(headers: Option<[&'static str; 10]>, records: &[R]) -> Range<Data>
-where R: Generated {
-    let rows = iter::chain(headers.map(|names| names.map(|name| Data::String(name.to_owned()))), records.iter().map(R::cells)).collect::<Vec<_>>();
-    let mut range = Range::new((0, 0), (must(u32::try_from(rows.len())) - 1, COLUMNS - 1));
-    iter::zip(0_u32.., rows).flat_map(|(row, cells)| iter::zip(0_u32.., cells).map(move |(column, datum)| ((row, column), datum))).for_each(|(at, datum)| range.set_value(at, datum));
+fn tabulated(headers: Option<[&str; 10]>, records: impl ExactSizeIterator<Item = [Data; 10]>) -> Range<Data> {
+    let height = must(u32::try_from(records.len())) + u32::from(headers.is_some());
+    let mut range = Range::new((0, 0), (height - 1, COLUMNS - 1));
+    iter::chain(headers.map(|names| names.map(|name| Data::String(name.to_owned()))), records).enumerate().for_each(|(row, cells)| {
+        iter::zip(&mut range[row], cells).for_each(|(target, datum)| *target = datum);
+    });
     range
 }
 
-fn encoded(datum: &Data) -> String {
+fn encoded(datum: &Data) -> Cow<'_, [u8]> {
     match datum {
-        Data::Int(integer) => integer.to_string(),
-        Data::Float(number) => number.to_string(),
-        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => text.clone(),
-        Data::Bool(boolean) => boolean.to_string(),
-        Data::DateTime(serial) => serial.as_f64().to_string(),
-        Data::Error(error) => error.to_string(),
-        Data::Empty => String::new(),
+        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => Cow::Borrowed(text.as_bytes()),
+        datum => Cow::Owned(datum.to_string().into_bytes()),
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+fn written<R>() -> impl Iterator<Item = Case>
+where R: Generated {
+    Case::consumed_per_call(
+        CELLS,
+        |count| Id::new("workbook-write", R::KIND, Size::new(u64::from(count), "cells")),
+        |count| {
+            let range = tabulated(None, generated::<R>(count / COLUMNS).map(R::cells));
+            Block { expected: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range }
+        },
+        |_| rust_xlsxwriter::Worksheet::new(),
+        |block, mut sheet| {
+            let written = writing::block(&mut sheet, (0, 0), &block.range);
+            (sheet, written)
+        },
+        |block, (sheet, written)| {
+            written.or_refuse("worksheet block")?;
+            let mut book = rust_xlsxwriter::Workbook::new();
+            book.push_worksheet(sheet);
+            let bytes = book.save_to_buffer().or_refuse("workbook save")?;
+            let range = open(bytes, None).or_refuse("calamine open")?.worksheet_range_at(0).or_refuse("written sheet")?.or_refuse("written range")?;
+            let actual = digest(range.used_cells().map(|(_, _, datum)| encoded(datum)));
+            Refused::equal(actual, block.expected, "calamine read-back equals the written block").map(|()| actual)
+        },
+    )
+}
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::per_call(
@@ -223,47 +242,49 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             inputs.chain(rates.into_iter().flatten().flat_map(|key| [((12, key), f64::from(key)), ((13, key), rate(f64::from(key)))])).for_each(|(at, amount)| {
                 _ = sheet.cell_mut(at).set_value_number(amount);
             });
-            let (formulas, expected): (Vec<_>, Vec<[f64; 6]>) = match formula {
-                Formula::Sum => iter::zip(1..=rows, iter::once(String::new()).chain((1..rows).map(|prior| format!(",J{prior}"))))
-                    .scan(0.0, |running, (row, carried)| {
-                        let [quantity, price, surcharge, discount] = Formula::inputs(row);
-                        let cost = quantity * price;
-                        let extended = cost + surcharge;
-                        let combined = cost + extended;
-                        let net = combined - discount;
-                        let doubled = net * 2.0;
-                        *running += net + doubled;
-                        Some((
-                            [format!("A{row}*B{row}"), format!("E{row}+C{row}"), format!("SUM(E{row}:F{row})"), format!("G{row}-D{row}"), format!("H{row}*2"), format!("SUM(H{row}:I{row}{carried})")],
-                            [cost, extended, combined, net, doubled, *running],
-                        ))
-                    })
-                    .unzip(),
-                Formula::Lookup => (1..=rows)
-                    .map(|row| {
-                        let [quantity, price, _, discount] = Formula::inputs(row);
-                        let (amount, unit) = (rate(quantity), rate(price));
-                        let priced = amount * price;
-                        let total = priced + unit;
-                        let net = total - discount;
-                        (
-                            [
-                                format!("VLOOKUP(A{row},$L$1:$M${RATES},2,FALSE)"),
-                                format!("E{row}*B{row}"),
-                                format!("INDEX($M$1:$M${RATES},MATCH(B{row},$L$1:$L${RATES},0))"),
-                                format!("F{row}+G{row}"),
-                                format!("H{row}-D{row}"),
-                                format!("SUM(F{row}:I{row})"),
-                            ],
-                            [amount, priced, unit, total, net, priced + unit + total + net],
-                        )
-                    })
-                    .unzip(),
+            let schedule = match formula {
+                Formula::Sum => Either::Left((1..=rows).scan(0.0, |running, row| {
+                    let [quantity, price, surcharge, discount] = Formula::inputs(row);
+                    let cost = quantity * price;
+                    let extended = cost + surcharge;
+                    let combined = cost + extended;
+                    let net = combined - discount;
+                    let doubled = net * 2.0;
+                    *running += net + doubled;
+                    let balance = match row {
+                        1 => format!("SUM(H{row}:I{row})"),
+                        _ => format!("SUM(H{row}:I{row},J{})", row - 1),
+                    };
+                    Some(([format!("A{row}*B{row}"), format!("E{row}+C{row}"), format!("SUM(E{row}:F{row})"), format!("G{row}-D{row}"), format!("H{row}*2"), balance], [
+                        cost, extended, combined, net, doubled, *running,
+                    ]))
+                })),
+                Formula::Lookup => Either::Right((1..=rows).map(|row| {
+                    let [quantity, price, _, discount] = Formula::inputs(row);
+                    let (amount, unit) = (rate(quantity), rate(price));
+                    let priced = amount * price;
+                    let total = priced + unit;
+                    let net = total - discount;
+                    (
+                        [
+                            format!("VLOOKUP(A{row},$L$1:$M${RATES},2,FALSE)"),
+                            format!("E{row}*B{row}"),
+                            format!("INDEX($M$1:$M${RATES},MATCH(B{row},$L$1:$L${RATES},0))"),
+                            format!("F{row}+G{row}"),
+                            format!("H{row}-D{row}"),
+                            format!("SUM(F{row}:I{row})"),
+                        ],
+                        [amount, priced, unit, total, net, priced + unit + total + net],
+                    )
+                })),
             };
-            iter::zip(1_u32.., formulas)
-                .flat_map(|(row, expressions)| iter::zip(iter::zip(5_u32.., iter::repeat(row)), expressions))
-                .for_each(|(at, expression)| _ = sheet.cell_mut(at).set_formula(expression));
-            Schedule { book, expected: expected.into_flattened(), rows }
+            let expected = iter::zip(1_u32.., schedule)
+                .flat_map(|(row, (expressions, expected))| {
+                    iter::zip(5_u32.., expressions).for_each(|(column, expression)| _ = sheet.cell_mut((column, row)).set_formula(expression));
+                    expected
+                })
+                .collect();
+            Schedule { book, expected, rows }
         },
         |schedule| schedule.book.clone(),
         |_, mut book| {
@@ -277,37 +298,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .map(|(row, column)| sheet.cell((column, row)).and_then(umya_spreadsheet::Cell::value_number).or_refuse("formula cell caches a number"))
                 .collect::<Result<Vec<_>, _>>()?;
             Refused::equal(values.len(), schedule.expected.len(), "formula cell count")?;
-            let deviation = iter::zip(&values, &schedule.expected).map(|(actual, expected)| (actual - expected).abs()).fold(0.0, f64::max);
+            let deviation = iter::zip(&values, &schedule.expected).map(|(actual, expected)| (actual - expected).abs()).max_by(f64::total_cmp).unwrap_or_default();
             Refused::near(deviation, 0.0, TOLERANCE, "formulas equal the independent schedule")?;
             Ok(digest(values.iter().map(|number| number.to_bits().to_le_bytes())))
         },
     )
-    .chain(Case::consumed_per_call(
-        iproduct!(Cells::VARIANTS, CELLS),
-        |(&kind, count)| Id::new("workbook-write", kind.into(), Size::new(u64::from(count), "cells")),
-        |(&kind, count)| {
-            let rows = count / COLUMNS;
-            let range = match kind {
-                Cells::Float => tabulated(None, &generated::<Measure>(rows)),
-                Cells::Mixed => tabulated(None, &generated::<Opening>(rows)),
-            };
-            Block { expected: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range }
-        },
-        |_| rust_xlsxwriter::Worksheet::new(),
-        |block, mut sheet| {
-            let written = writing::block(&mut sheet, (0, 0), &block.range);
-            (sheet, written)
-        },
-        |block, (sheet, written)| {
-            written.or_refuse("worksheet block")?;
-            let mut book = rust_xlsxwriter::Workbook::new();
-            book.push_worksheet(sheet);
-            let bytes = book.save_to_buffer().or_refuse("workbook save")?;
-            let range = open(bytes, None).or_refuse("calamine open")?.worksheet_range_at(0).or_refuse("written sheet")?.or_refuse("written range")?;
-            let actual = digest(range.used_cells().map(|(_, _, datum)| encoded(datum)));
-            Refused::equal(actual, block.expected, "calamine read-back equals the written block").map(|()| actual)
-        },
-    ))
+    .chain(written::<Measure>())
+    .chain(written::<Opening>())
     .chain(Rows::<Measure>::cases())
     .chain(Rows::<Opening>::cases())
     .chain(Case::per_call(

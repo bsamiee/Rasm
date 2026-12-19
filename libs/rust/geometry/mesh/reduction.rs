@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::Cursor;
 
 use itertools::{Either, Itertools as _};
@@ -6,7 +7,7 @@ use meshopt::{SimplifyOptions, SimplifyVertex, VertexDataAdapter};
 use nalgebra::Point3;
 use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::math::Vector;
-use parry3d_f64::shape::{TriMesh, TriMeshBuilderError};
+use parry3d_f64::shape::TriMesh;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{MeshError, Operation, Solid};
@@ -43,39 +44,40 @@ pub enum Cloud<'points> {
 
 pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, mesh: &TriMesh) -> Result<Option<Reduced>, MeshError> {
     let Reduction { target_error, triangles, simplifier } = reduction;
-    let positions = positions(mesh.vertices().iter().copied().map(Point3::from), mesh.local_aabb());
-    let vertices = adapter(&positions);
-    let locks = Vec::from_fn(positions.len(), lock);
     let indices = mesh.indices().as_flattened();
     let target = triangles.saturating_mul(3).min(indices.len());
     let target_error = target_error.map_or(f32::INFINITY, |bound| bound.get().cast::<f32>());
     let mut result_error = 0.0;
-    let (simplified, scale) = match simplifier {
-        Simplifier::Topology(options) => (meshopt::simplify_with_locks(indices, &vertices, &locks, target, target_error, options | SimplifyOptions::ErrorAbsolute, Some(&mut result_error)), 1.0),
-        Simplifier::Sloppy => {
-            let scale = meshopt::simplify_scale(&vertices);
-            (meshopt::simplify_sloppy_with_locks(indices, &vertices, &locks, target, (target_error / scale).min(1.0), Some(&mut result_error)), scale)
+    let (simplified, scale) = {
+        let positions = positions(mesh.vertices().iter().copied(), mesh.local_aabb());
+        let vertices = adapter(&positions);
+        let locks = Vec::from_fn(positions.len(), lock);
+        match simplifier {
+            Simplifier::Topology(options) => (meshopt::simplify_with_locks(indices, &vertices, &locks, target, target_error, options | SimplifyOptions::ErrorAbsolute, Some(&mut result_error)), 1.0),
+            Simplifier::Sloppy => {
+                let scale = meshopt::simplify_scale(&vertices);
+                (meshopt::simplify_sloppy_with_locks(indices, &vertices, &locks, target, (target_error / scale).min(1.0), Some(&mut result_error)), scale)
+            }
         }
     };
-    let mut ordered = meshopt::optimize_vertex_cache(&simplified, positions.len());
-    match crate::trimesh(meshopt::optimize_vertex_fetch(&mut ordered, mesh.vertices()), ordered, mesh.flags(), Operation::Reduce) {
-        Ok(reduced) => Ok(Some(Reduced {
-            pinched: reduced
+    match simplified.as_slice() {
+        [] => Ok(None),
+        remaining => {
+            let mut ordered = meshopt::optimize_vertex_cache(remaining, mesh.vertices().len());
+            drop(simplified);
+            let mesh = crate::trimesh(meshopt::optimize_vertex_fetch(&mut ordered, mesh.vertices()), ordered, mesh.flags(), Operation::Reduce)?;
+            let mut edges = HashSet::new();
+            let pinched = mesh
                 .indices()
                 .iter()
                 .flat_map(|&[first, second, third]| [[first, second], [second, third], [third, first]])
-                .counts()
-                .into_iter()
-                .filter(|&(_, count)| count > 1)
-                .map(|([start, end], _)| [start.min(end), start.max(end)])
+                .filter(|&edge| !edges.insert(edge))
+                .map(|[start, end]| [start.min(end), start.max(end)])
                 .sorted_unstable()
                 .dedup()
-                .collect(),
-            mesh: reduced,
-            error: f64::from(result_error * scale),
-        })),
-        Err(MeshError::Mesh { source: TriMeshBuilderError::EmptyIndices, .. }) => Ok(None),
-        Err(error @ (MeshError::Kernel { .. } | MeshError::Invalid { .. } | MeshError::Mesh { .. })) => Err(error),
+                .collect();
+            Ok(Some(Reduced { pinched, mesh, error: f64::from(result_error * scale) }))
+        }
     }
 }
 
@@ -91,13 +93,16 @@ pub fn reduce_points(cloud: Cloud<'_>, target: usize) -> Vec<u32> {
     };
     match points.len() {
         0 => Vec::new(),
-        count => meshopt::simplify_points(&adapter(&positions(points.clone(), Aabb::from_points(points.map(|point| Vector::from(point.coords))))), colors.as_deref(), color_weight, target.min(count)),
+        count => {
+            let points = points.map(|point| Vector::from(point.coords));
+            meshopt::simplify_points(&adapter(&positions(points.clone(), Aabb::from_points(points))), colors.as_deref(), color_weight, target.min(count))
+        }
     }
 }
 
-fn positions(points: impl Iterator<Item = Point3<f64>>, bounds: Aabb) -> Vec<[f32; 3]> {
-    let origin = Point3::from(bounds.center());
-    points.map(|point| <[f32; 3]>::from((point - origin).cast::<f32>())).collect()
+fn positions(points: impl Iterator<Item = Vector>, bounds: Aabb) -> Vec<[f32; 3]> {
+    let origin = bounds.center();
+    points.map(|point| (point - origin).to_array().map(f64::cast::<f32>)).collect()
 }
 
 fn adapter(positions: &[[f32; 3]]) -> VertexDataAdapter<'_> {

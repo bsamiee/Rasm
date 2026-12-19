@@ -49,11 +49,15 @@ describe('sources', () => {
 
 describe('Dylint libraries', () => {
     it.for([
-        { library: 'a member of the workspace', folder: 'crates/lints', files: {} },
-        { library: 'a workspace of its own', folder: 'dylint/lints', files: { 'dylint/lints/Cargo.toml': '[workspace]\n\n[package]\nname = "lints"\nedition = "2024"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n' } },
-    ])('hashes sources of a Dylint library that is $library only on platforms running Dylint', async ({ folder, files }, { crates, hashed }) => {
-        crates({ ...PACKAGES, lints: { manifest: 'publish = false\n\n[lib]\ncrate-type = ["cdylib"]\n', files: { 'src/lib.rs': '' } } });
-        const before = await hashed('kit', 'check', { ...files, 'Cargo.toml': `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "${folder}" }]\n`, [`${folder}/src/lib.rs`]: '' });
+        { library: 'a member of the workspace', folder: 'crates/lints', preamble: '' },
+        { library: 'a workspace of its own', folder: 'dylint/lints', preamble: '[workspace]\n\n' },
+    ])('hashes sources of a Dylint library that is $library only on platforms running Dylint', async ({ folder, preamble }, { crates, hashed }) => {
+        crates(PACKAGES);
+        const before = await hashed('kit', 'check', {
+            'Cargo.toml': `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "${folder}" }]\n`,
+            [`${folder}/Cargo.toml`]: `${preamble}[package]\nname = "lints"\nedition = "2024"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n`,
+            [`${folder}/src/lib.rs`]: '',
+        });
 
         const unread = await hashed('kit', 'check', { [`${folder}/rules/rule.md`]: '# Rule\n' });
         const edited = await hashed('kit', 'check', { [`${folder}/src/lib.rs`]: 'pub fn register() {}\n' });

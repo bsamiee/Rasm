@@ -36,9 +36,10 @@ where I: IntoIterator<Item: Borrow<Redaction>> {
         .into_iter()
         .map(|redaction| {
             let &Redaction { page, area, fill } = Borrow::<Redaction>::borrow(&redaction);
-            crate::page(document, page)
+            document
+                .page(page)
                 .map(|sheet| {
-                    let placed = crate::frame(sheet).0.inverse().transform_rect_bbox(area);
+                    let placed = crate::proofs::frame(sheet).0.inverse().transform_rect_bbox(area);
                     (page, [placed.x0, placed.y0, placed.x1, placed.y1].map(f64::cast::<f32>), fill.map(|color| color.components))
                 })
                 .map_err(|error| (Subject::Page(page), error))
@@ -63,7 +64,7 @@ where I: IntoIterator<Item: Borrow<Redaction>> {
 
 pub fn fill<K>(document: &Document, values: impl IntoIterator<Item = (K, FormFieldValue)>, finish: Finish) -> Result<Document, PdfError>
 where K: AsRef<str> {
-    NonZero::new(count_signatures(&mut crate::engine(document)?)?).map_or(Ok(()), |count| Err(PdfError::Signed(count)))?;
+    NonZero::new(count_signatures(&mut document.engine()?)?).map_or(Ok(()), |count| Err(PdfError::Signed(count)))?;
     let held = values.into_iter().collect::<Vec<_>>();
     let set = |editor: &mut DocumentEditor| held.iter().try_for_each(|(name, value)| editor.set_form_field_value(name.as_ref(), value.clone()));
     let (filled, ()) = edited(document, set)?;
@@ -77,4 +78,4 @@ where K: AsRef<str> {
     }
 }
 
-pub fn form_fields(document: &Document) -> Result<Vec<FormFieldWrapper>, PdfError> { crate::editor(document).and_then(|mut editor| editor.get_form_fields().map_err(PdfError::from)) }
+pub fn form_fields(document: &Document) -> Result<Vec<FormFieldWrapper>, PdfError> { document.editor().and_then(|mut editor| editor.get_form_fields().map_err(PdfError::from)) }

@@ -1,4 +1,5 @@
 use core::assert_matches;
+use core::panic::Location;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -7,10 +8,15 @@ use kurbo::{Rect, Shape as _, Size};
 use nonempty_collections::nev;
 use rasm_drawing::pages::Layer;
 use rasm_drawing::{Element, Visibility};
-use rasm_pdf::{Group, PdfError, Refusal, Standards, author, groups, paths, set};
+use rasm_pdf::authoring::author;
+use rasm_pdf::authoring::standards::Standards;
+use rasm_pdf::extraction::paths;
+use rasm_pdf::layers::{Group, groups, set};
+use rasm_pdf::{PdfError, Refusal};
 use rstest::rstest;
 
-use crate::{Failure, Missing, TOLERANCE, base_options, rect_fill, simple_page};
+use crate::errors::Failure;
+use crate::fixtures::{TOLERANCE, base_options, rect_fill, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +28,7 @@ use crate::{Failure, Missing, TOLERANCE, base_options, rect_fill, simple_page};
 fn layer_visibility_writes_default_configuration_and_usage(#[case] print: Visibility, #[case] view: Visibility, #[case] distinct: bool) -> Result<(), Failure> {
     let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("Walls"), print, view, elements: vec![rect_fill(Rect::new(5.0, 5.0, 40.0, 40.0), [0.1, 0.1, 0.1])?], .. }])?;
     let pdf = author(nev![page], &base_options()?)?;
-    let parsed = lopdf::Document::load_mem(pdf.data().as_ref())?;
+    let parsed = lopdf::Document::load_mem(pdf.bytes())?;
     let properties = parsed.catalog()?.get_deref(b"OCProperties", &parsed)?.as_dict()?;
     let ids = properties.get_deref(b"OCGs", &parsed)?.as_array()?;
     assert_eq!(ids.len(), 1);
@@ -56,7 +62,7 @@ fn updating_one_layer_preserves_other_group_and_refuses_unknown_id() -> Result<(
     }])?;
     let doc = author(nev![page], &base_options()?)?;
     let found = groups(&doc)?;
-    let [(walls, _), (guides, _)] = found.as_array::<2>().ok_or(Failure::Missing(Missing::WallsAndGuides))?;
+    let [(walls, _), (guides, _)] = found.as_array::<2>().ok_or(Location::caller())?;
     let updated = Group { name: Arc::from("Construction"), print: Visibility::Visible, view: Visibility::Hidden };
     let changed = set(&doc, "rasm-test", [(*walls, updated.clone())])?;
     assert_eq!(groups(&changed)?, vec![(*walls, updated), (*guides, Group { name: Arc::from("Guides"), print: Visibility::Hidden, view: Visibility::Visible })]);
@@ -74,7 +80,7 @@ fn pdfa2b_forbids_disagreeing_print_and_view_usage() -> Result<(), Failure> {
         elements: vec![rect_fill(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0, 0.0, 0.0])?],
         ..
     }])?;
-    let options = rasm_pdf::Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()? };
+    let options = rasm_pdf::authoring::Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()? };
     assert_matches!(author(nev![page], &options), Err(PdfError::Named { name, refusal: Refusal::Usage }) if name.as_ref() == "Split");
     Ok(())
 }
@@ -93,7 +99,7 @@ fn empty_layer_does_not_shift_content_associations(#[case] insertion: usize) -> 
     let found = groups(&pdf)?.into_iter().map(|(_, group)| group.name).collect::<BTreeSet<_>>();
     assert_eq!(found, ["Walls", "Doors", "Empty"].into_iter().map(Arc::<str>::from).collect::<BTreeSet<_>>());
     let extracted = paths(&pdf, [0], None, TOLERANCE)?;
-    let page = extracted.first().ok_or(Failure::Missing(Missing::ExtractedPage))?;
+    let page = extracted.first().ok_or(Location::caller())?;
     let actual = page
         .layers
         .iter()

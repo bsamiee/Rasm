@@ -13,7 +13,10 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::Ty;
 
-use crate::{Recorded, Renderings, associated_trait, emit, is_text, suggest};
+use crate::definitions::associated_trait;
+use crate::renderings::{Recorded, Renderings};
+use crate::report::{emit, suggest};
+use crate::types::is_text;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,14 +26,12 @@ enum Rendering<'tcx> {
     Converted { receiver: &'tcx Expr<'tcx>, typed: Option<Ty<'tcx>> },
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     recorded: Recorded = Recorded::new(tcx),
     renderings: Renderings = shared.renderings.clone(),
 }; FORMATTED_TRACING_VALUE: "tracing events and spans recording values rendered to text in place of typed fields");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

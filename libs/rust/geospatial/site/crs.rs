@@ -2,30 +2,27 @@ use core::borrow::Borrow;
 use core::ffi::CStr;
 use core::iter;
 use core::mem::DropGuard;
-use core::ptr::NonNull;
+use core::ptr::{self, NonNull};
 use std::borrow::Cow;
 use std::ffi::CString;
 use std::path::Path;
 
-use geo::BoundingRect;
 use geo_types::{Point, Rect, coord};
 use itertools::Itertools as _;
 use nalgebra::Point3;
 use proj::wkt::WktVersion;
-use proj::{Area, Proj, ProjBuilder, ProjCreateError, ProjError, Transform};
-use proj_sys::{PJ, PJ_CONTEXT, PJ_COORD, PJ_FACTORS, PROJ_ERR_OTHER};
-use projjson::common::{CustomUnit, Measure, PredefinedUnit, Unit, UnitType, ValueAndUnit};
-use projjson::crs::{self, GeodeticCrs, GeodeticCrsType};
-use projjson::cs::{Axis, AxisDirection, CoordinateSystem, CoordinateSystemSubtype};
-use projjson::datum::{DatumEnsemble, Ellipsoid, FlattenedEllipsoid, GeodeticDatum, Sphere, TwoAxisEllipsoid};
-use serde::{Deserialize, Serialize};
-use serde_json::value::Serializer;
-use uom::si::angle::{degree, radian};
+use proj::{Area, Identifier, Proj, ProjBuilder, ProjCreateError, ProjError, Transform};
+use proj_sys::{
+    PJ, PJ_COMPARISON_CRITERION_PJ_COMP_EQUIVALENT_EXCEPT_AXIS_ORDER_GEOGCRS, PJ_CONTEXT, PJ_COORD, PJ_DIRECTION_PJ_FWD, PJ_TYPE_PJ_TYPE_BOUND_CRS, PJ_TYPE_PJ_TYPE_COMPOUND_CRS,
+    PJ_TYPE_PJ_TYPE_DERIVED_PROJECTED_CRS, PJ_TYPE_PJ_TYPE_PROJECTED_CRS, PROJ_ERR_OTHER,
+};
+use serde::{Deserialize, Deserializer, Serialize, de};
+use uom::si::angle::radian;
 use uom::si::f64::{Angle, Length, Ratio};
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 
-use crate::{Boundary, Operation, Position, SiteError, half_turn, located};
+use crate::{Operation, Position, SiteError, half_turn, located};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -58,9 +55,8 @@ pub struct Context<'path> {
     pub search_path: Option<&'path Path>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display, derive_more::AsRef, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display, derive_more::AsRef, Serialize)]
 #[as_ref(str)]
-#[serde(try_from = "Cow<'static, str>")]
 pub struct Crs(Cow<'static, str>);
 
 impl Crs {
@@ -86,96 +82,85 @@ impl Crs {
         Self(Cow::Owned(format!("EPSG:{code}")))
     }
 
+    #[expect(unsafe_code, reason = "PROJ provides projected CRS metadata and cartographic factors only through its C API")]
     pub fn factors(&self) -> Result<(Length, impl Fn(Point3<f64>) -> Result<Factors, SiteError> + use<>), SiteError> {
-        fn projected(definition: crs::Crs) -> Option<crs::ProjectedCrs> {
-            match definition {
-                crs::Crs::Projected(projected) => Some(*projected),
-                crs::Crs::Compound(compound) => become projected(compound.components.into_iter().next()?),
-                crs::Crs::Bound(bound) => become projected(bound.source_crs),
-                crs::Crs::Geodetic(_)
-                | crs::Crs::Vertical(_)
-                | crs::Crs::Engineering(_)
-                | crs::Crs::Parametric(_)
-                | crs::Crs::Temporal(_)
-                | crs::Crs::DerivedGeodetic(_)
-                | crs::Crs::DerivedProjected(_)
-                | crs::Crs::DerivedVertical(_)
-                | crs::Crs::DerivedEngineering(_)
-                | crs::Crs::DerivedParametric(_)
-                | crs::Crs::DerivedTemporal(_) => None,
-            }
-        }
-        let unprojected = || SiteError::Unprojected { crs: self.clone() };
-        let linear = |unit: &Unit| match unit {
-            Unit::Predefined(PredefinedUnit::Metre) => Some(1.0),
-            Unit::Custom(CustomUnit { r#type: UnitType::LinearUnit, conversion_factor: Some(factor), .. }) => Some(f64::from(*factor)),
-            Unit::Predefined(PredefinedUnit::Degree | PredefinedUnit::Unity) | Unit::Custom(CustomUnit { .. }) => None,
+        let refused = |context: *mut PJ_CONTEXT, errno| self.refused()(ProjCreateError::ProjError(proj_message(context, errno)));
+        let context = DropGuard::new(NonNull::new(unsafe { proj_sys::proj_context_create() }).ok_or_else(|| refused(ptr::null_mut(), PROJ_ERR_OTHER.cast_signed()))?, |context| {
+            unsafe { proj_sys::proj_context_destroy(context.as_ptr()) };
+        });
+        let ctx = context.as_ptr();
+        let failed = || refused(ctx, unsafe { proj_sys::proj_context_errno(ctx) });
+        let create = |definition: &str| {
+            let definition = CString::new(definition).map_err(|source| self.refused()(ProjCreateError::ArgumentNulError(source)))?;
+            owned(unsafe { proj_sys::proj_create(ctx, definition.as_ptr()) }).ok_or_else(failed)
         };
-        let metres = |measure: &Measure| match measure {
-            Measure::Value(value) => Some(f64::from(*value)),
-            Measure::ValueAndUnit(ValueAndUnit { value, unit }) => linear(unit).map(|unit| f64::from(*value) * unit),
+        let original = create(self.as_ref())?;
+        let component = |crs| match unsafe { proj_sys::proj_get_type(crs) } {
+            PJ_TYPE_PJ_TYPE_COMPOUND_CRS => Some(owned(unsafe { proj_sys::proj_crs_get_sub_crs(ctx, crs, 0) }).ok_or_else(failed)),
+            PJ_TYPE_PJ_TYPE_BOUND_CRS => Some(owned(unsafe { proj_sys::proj_get_source_crs(ctx, crs) }).ok_or_else(failed)),
+            _ => None,
         };
-        let json = self.encode(Encoding::Projjson)?;
-        let mut document = serde_json::Deserializer::from_str(&json);
-        let definition = serde_path_to_error::deserialize(&mut document)
-            .and_then(|decoded| document.end().map(|()| decoded).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source)))
-            .map_err(self.converted())?;
-        let projected = projected(definition).ok_or_else(unprojected)?;
-        let ellipsoid = match (&projected.base_crs.datum, &projected.base_crs.datum_ensemble) {
-            (Some(GeodeticDatum::GeodeticReferenceFrame(datum)), _) => Some(&datum.ellipsoid),
-            (Some(GeodeticDatum::DynamicGeodeticReferenceFrame(datum)), _) => Some(&datum.ellipsoid),
-            (None, Some(DatumEnsemble { ellipsoid: Some(ellipsoid), .. })) => Some(ellipsoid),
-            (None, None | Some(DatumEnsemble { ellipsoid: None, .. })) => None,
-        }
-        .ok_or_else(unprojected)?;
-        let (major, flattening) = match ellipsoid {
-            Ellipsoid::InverseFlattening(FlattenedEllipsoid { semi_major_axis, inverse_flattening, .. }) => metres(semi_major_axis).map(|major| (major, f64::from(*inverse_flattening).recip())),
-            Ellipsoid::SemiMinorAxis(TwoAxisEllipsoid { semi_major_axis, semi_minor_axis, .. }) =>
-                metres(semi_major_axis).zip(metres(semi_minor_axis)).map(|(major, minor)| (major, 1.0 - minor / major)),
-            Ellipsoid::Sphere(Sphere { radius, .. }) => metres(radius).map(|radius| (radius, 0.0)),
-        }
-        .ok_or_else(unprojected)?;
-        let grid_unit = Length::new::<meter>(projected.coordinate_system.axis.first().and_then(|axis| axis.unit.as_ref()).and_then(linear).ok_or_else(unprojected)?);
-        let axis = |name: &str, abbreviation: &str, direction| Axis {
-            schema: None,
-            r#type: None,
-            name: name.into(),
-            abbreviation: abbreviation.into(),
-            direction,
-            meridian: None,
-            unit: Some(Unit::Predefined(PredefinedUnit::Degree)),
-            minimum_value: None,
-            maximum_value: None,
-            range_meaning: None,
-            id: None,
-            ids: None,
+        let horizontal = iter::successors(component(original.as_ptr()), |crs| component(crs.as_ref().ok()?.as_ptr())).last().transpose()?;
+        let projected = horizontal.as_ref().unwrap_or(&original).as_ptr();
+        matches!(unsafe { proj_sys::proj_get_type(projected) }, PJ_TYPE_PJ_TYPE_PROJECTED_CRS | PJ_TYPE_PJ_TYPE_DERIVED_PROJECTED_CRS).ok_or_else(|| SiteError::Unprojected { crs: self.clone() })?;
+        let normalize = |crs| owned(unsafe { proj_sys::proj_normalize_for_visualization(ctx, crs) }).ok_or_else(failed);
+        let transform = |source, target| {
+            let operation = owned(unsafe { proj_sys::proj_create_crs_to_crs_from_pj(ctx, source, target, ptr::null_mut(), ptr::null()) }).ok_or_else(failed)?;
+            normalize(operation.as_ptr())
         };
-        let projection = serde_path_to_error::serialize(&projected, Serializer).map_err(self.converted())?.to_string();
-        let geographic = GeodeticCrs {
-            r#type: Some(GeodeticCrsType::GeographicCrs),
-            coordinate_system: Some(CoordinateSystem {
-                schema: None,
-                r#type: None,
-                name: None,
-                subtype: CoordinateSystemSubtype::Ellipsoidal,
-                axis: vec![axis("Longitude", "lon", AxisDirection::East), axis("Latitude", "lat", AxisDirection::North)],
-                id: None,
-                ids: None,
-            }),
-            ..projected.base_crs
+        let axis_rate = |crs, axis| {
+            let cs = owned(unsafe { proj_sys::proj_crs_get_coordinate_system(ctx, crs) }).ok_or_else(failed)?;
+            let mut rate = 0.0;
+            let success =
+                unsafe { proj_sys::proj_cs_get_axis_info(ctx, cs.as_ptr(), axis, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), &raw mut rate, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()) };
+            (success != 0).then_some(rate).ok_or_else(failed)
         };
-        let geographic = serde_path_to_error::serialize(&geographic, Serializer).map_err(self.converted())?.to_string();
-        let inverse = Proj::new_known_crs(self.as_ref(), &geographic, None).map_err(self.refused())?;
-        let wgs84 = Proj::new_known_crs(self.as_ref(), Self::WGS84.as_ref(), None).map_err(self.refused())?;
-        let (crs, distortion, eccentricity_squared) = (self.clone(), Distortion::new(self, &projection)?, flattening * (2.0 - flattening));
+        let grid_rate = axis_rate(projected, 0)?;
+        let grid_unit = Length::new::<meter>(grid_rate);
+        let geographic = owned(unsafe { proj_sys::proj_crs_get_geodetic_crs(ctx, projected) }).ok_or_else(failed)?;
+        let inverse = transform(projected, geographic.as_ptr())?;
+        let ordered = normalize(geographic.as_ptr())?;
+        let angular = [axis_rate(ordered.as_ptr(), 0)?, axis_rate(ordered.as_ptr(), 1)?];
+        let ellipsoid = owned(unsafe { proj_sys::proj_get_ellipsoid(ctx, geographic.as_ptr()) }).ok_or_else(failed)?;
+        let (mut major, mut minor) = (0.0, 0.0);
+        (unsafe { proj_sys::proj_ellipsoid_get_parameters(ctx, ellipsoid.as_ptr(), &raw mut major, &raw mut minor, ptr::null_mut(), ptr::null_mut()) } != 0).ok_or_else(failed)?;
+        let eccentricity_squared = (minor / major).mul_add(-minor / major, 1.0);
+        let wgs84 = create(Self::WGS84.as_ref())?;
+        let equivalent = unsafe {
+            proj_sys::proj_get_type(original.as_ptr()) == PJ_TYPE_PJ_TYPE_PROJECTED_CRS
+                && proj_sys::proj_is_equivalent_to_with_ctx(ctx, geographic.as_ptr(), wgs84.as_ptr(), PJ_COMPARISON_CRITERION_PJ_COMP_EQUIVALENT_EXCEPT_AXIS_ORDER_GEOGCRS) != 0
+        };
+        let degree_rate = axis_rate(wgs84.as_ptr(), 0)?;
+        let native_wgs84 = equivalent && angular.iter().all(|rate| rate.total_cmp(&degree_rate).is_eq());
+        let to_wgs84 = (!native_wgs84).then(|| transform(original.as_ptr(), wgs84.as_ptr())).transpose()?;
+        let crs = self.clone();
+        let projection = (to_wgs84, inverse, horizontal.unwrap_or(original), context);
         Ok((grid_unit, move |grid: Point3<f64>| {
-            let (outside, point) = (|| SiteError::Domain { crs: crs.clone(), grid }, Point::new(grid.x, grid.y));
-            let position = located(wgs84.convert(point).map_err(crs.failed())?).ok_or_else(outside)?;
-            let geodetic: Point<f64> = inverse.convert(point).map_err(crs.failed())?;
-            let factors = distortion.at(geodetic).ok_or_else(outside)?;
-            let sin = Angle::new::<degree>(geodetic.y()).get::<radian>().sin();
-            let radius = major * (1.0 - eccentricity_squared).sqrt() / (eccentricity_squared * sin).mul_add(-sin, 1.0);
-            let raised = grid.z.mul_add(grid_unit.get::<meter>(), radius);
+            let (datum_shift, native_transform, projection_crs, proj_context) = &projection;
+            let outside = || SiteError::Domain { crs: crs.clone(), grid };
+            let from_grid = |operation: NonNull<PJ>| {
+                let operation = operation.as_ptr();
+                let [x, y, ..] = unsafe {
+                    proj_sys::proj_errno_reset(operation);
+                    proj_sys::proj_trans(operation, PJ_DIRECTION_PJ_FWD, PJ_COORD { v: [grid.x, grid.y, 0.0, f64::INFINITY] }).v
+                };
+                match unsafe { proj_sys::proj_errno(operation) } {
+                    0 => Ok(Point::new(x, y)),
+                    errno => Err(crs.failed()(ProjError::Conversion(proj_message(proj_context.as_ptr(), errno)))),
+                }
+            };
+            let geodetic = from_grid(**native_transform)?;
+            let [longitude, latitude] = [geodetic.x() * angular[0], geodetic.y() * angular[1]];
+            let position = datum_shift.as_ref().map_or(Ok(geodetic), |operation| from_grid(**operation))?;
+            let position = located(position).ok_or_else(outside)?;
+            let factors = unsafe {
+                proj_sys::proj_errno_reset(projection_crs.as_ptr());
+                proj_sys::proj_factors(projection_crs.as_ptr(), PJ_COORD { v: [longitude, latitude, 0.0, 0.0] })
+            };
+            (unsafe { proj_sys::proj_errno(projection_crs.as_ptr()) } == 0).ok_or_else(outside)?;
+            let sin = latitude.sin();
+            let radius = minor / (eccentricity_squared * sin).mul_add(-sin, 1.0);
+            let raised = grid.z.mul_add(grid_rate, radius);
             let elevation_scale = (raised.is_finite() && raised > 0.0).then_some(raised).map(|height| radius / height).filter(|&scale| scale.is_finite() && scale > 0.0).ok_or_else(outside)?;
             Ok(Factors {
                 position,
@@ -211,8 +196,13 @@ impl Crs {
     fn refused(&self) -> impl Fn(ProjCreateError) -> SiteError { move |source| SiteError::Create { operation: Operation::Crs(self.clone()), source } }
 
     fn failed(&self) -> impl Fn(ProjError) -> SiteError { move |source| SiteError::Proj { operation: Operation::Crs(self.clone()), source } }
+}
 
-    fn converted(&self) -> impl Fn(serde_path_to_error::Error<serde_json::Error>) -> SiteError { move |source| SiteError::Projjson { crs: self.clone(), source } }
+impl<'de> Deserialize<'de> for Crs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where D: Deserializer<'de> {
+        Self::try_from(Cow::deserialize(deserializer)?).map_err(de::Error::custom)
+    }
 }
 
 impl TryFrom<Cow<'static, str>> for Crs {
@@ -223,19 +213,15 @@ impl TryFrom<Cow<'static, str>> for Crs {
         let proj = crs.proj()?;
         proj.create_crs_to_crs_from_pj(&proj, None, None).map_err(crs.refused())?;
         let stated = crs.as_ref().split_once(':');
-        let canonical = proj.identifiers().map_err(crs.failed())?.into_iter().try_find(|identifier| -> Result<bool, SiteError> {
-            if stated == Some((identifier.auth_name.as_str(), identifier.code.as_str())) {
-                Ok(true)
-            } else {
-                match proj.identify(Some(&identifier.auth_name)) {
-                    Err(ProjError::Identify) => Ok(Vec::new()),
-                    identified => identified.map_err(crs.failed()),
-                }?
-                .into_iter()
-                .filter(|&(_, confidence)| confidence == 100)
-                .try_fold(false, |matched, (candidate, _)| Ok(matched || candidate.identifiers().map_err(crs.failed())?.contains(identifier)))
-            }
-        })?;
+        let exact = |identifier: &Identifier| -> Result<bool, SiteError> {
+            let contains = |(candidate, confidence): &(Proj, i32)| Ok::<_, SiteError>(*confidence == 100 && candidate.identifiers().map_err(crs.failed())?.contains(identifier));
+            let identified = || match proj.identify(Some(&identifier.auth_name)) {
+                Err(ProjError::Identify) => Ok::<_, SiteError>(false),
+                candidates => Ok(candidates.map_err(crs.failed())?.into_iter().try_find(contains)?.is_some()),
+            };
+            Ok(stated == Some((identifier.auth_name.as_str(), identifier.code.as_str())) || identified()?)
+        };
+        let canonical = proj.identifiers().map_err(crs.failed())?.into_iter().try_find(exact)?;
         Ok(canonical.map_or(crs, |identifier| Self(Cow::Owned(identifier.to_string()))))
     }
 }
@@ -245,8 +231,7 @@ impl TryFrom<Cow<'static, str>> for Crs {
 #[derive(Debug)]
 pub struct Transformation {
     proj: Proj,
-    from: Crs,
-    to: Crs,
+    pair: [Crs; 2],
 }
 
 impl Transformation {
@@ -254,10 +239,8 @@ impl Transformation {
         let builder = context.search_path.into_iter().try_fold(ProjBuilder::new(), |mut builder, path| {
             builder.set_search_paths(path).map(|()| builder).map_err(|source| SiteError::Proj { operation: Operation::Search(path.to_path_buf()), source })
         })?;
-        let proj = builder
-            .proj_known_crs(from.as_ref(), to.as_ref(), context.area)
-            .map_err(|source| SiteError::Create { operation: Operation::Transformation { from: from.clone(), to: to.clone() }, source })?;
-        Ok(Self { proj, from, to })
+        let proj = builder.proj_known_crs(from.as_ref(), to.as_ref(), context.area).map_err(|source| SiteError::Create { operation: Operation::Transformation([from.clone(), to.clone()]), source })?;
+        Ok(Self { proj, pair: [from, to] })
     }
 
     pub fn apply<G>(&self, mut geometry: G) -> Result<G, SiteError>
@@ -277,72 +260,28 @@ impl Transformation {
             .map_err(|source| self.failed(source))
     }
 
-    fn failed(&self, source: ProjError) -> SiteError { SiteError::Proj { operation: Operation::Transformation { from: self.from.clone(), to: self.to.clone() }, source } }
-}
-
-struct Distortion {
-    context: NonNull<PJ_CONTEXT>,
-    crs: NonNull<PJ>,
-}
-
-#[expect(unsafe_code, reason = "PROJ proj_factors uses proj-sys FFI until proj provides a safe wrapper")]
-impl Distortion {
-    fn new(crs: &Crs, projection: &str) -> Result<Self, SiteError> {
-        let refused = |message: String| crs.refused()(ProjCreateError::ProjError(message));
-        let message = |context: *mut PJ_CONTEXT, errno: i32| {
-            let text = unsafe { proj_sys::proj_context_errno_string(context, errno) };
-            NonNull::new(text.cast_mut()).map_or_else(|| format!("PROJ error number {errno}"), |text| unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy().into_owned())
-        };
-        let definition = CString::new(projection).map_err(|source| crs.refused()(ProjCreateError::ArgumentNulError(source)))?;
-        let context = DropGuard::new(NonNull::new(unsafe { proj_sys::proj_context_create() }).ok_or_else(|| refused(message(core::ptr::null_mut(), PROJ_ERR_OTHER.cast_signed())))?, |allocated| {
-            unsafe { proj_sys::proj_context_destroy(allocated.as_ptr()) };
-        });
-        let created = NonNull::new(unsafe { proj_sys::proj_create(context.as_ptr(), definition.as_ptr()) })
-            .ok_or_else(|| refused(message(context.as_ptr(), unsafe { proj_sys::proj_context_errno(context.as_ptr()) })))?;
-        Ok(Self { context: DropGuard::dismiss(context), crs: created })
-    }
-
-    fn at(&self, geodetic: Point<f64>) -> Option<PJ_FACTORS> {
-        let [longitude, latitude] = [geodetic.x(), geodetic.y()].map(|degrees| Angle::new::<degree>(degrees).get::<radian>());
-        let factors = unsafe {
-            proj_sys::proj_errno_reset(self.crs.as_ptr());
-            proj_sys::proj_factors(self.crs.as_ptr(), PJ_COORD { v: [longitude, latitude, 0.0, 0.0] })
-        };
-        (unsafe { proj_sys::proj_errno(self.crs.as_ptr()) } == 0).then_some(factors)
-    }
-}
-
-#[expect(unsafe_code, reason = "PROJ context and CRS handles release through proj-sys FFI")]
-impl Drop for Distortion {
-    fn drop(&mut self) {
-        unsafe { proj_sys::proj_destroy(self.crs.as_ptr()) };
-        unsafe { proj_sys::proj_context_destroy(self.context.as_ptr()) };
-    }
+    fn failed(&self, source: ProjError) -> SiteError { SiteError::Proj { operation: Operation::Transformation(self.pair.clone()), source } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-impl From<&Boundary> for Area {
-    fn from(value: &Boundary) -> Self {
-        let half = half_turn();
-        let whole = value.extent;
-        let split = whole.min().x.total_cmp(&-half).is_eq() && whole.max().x.total_cmp(&half).is_eq();
-        let (west, east) = if split {
-            value.iter().filter_map(BoundingRect::bounding_rect).fold(
-                (half, -half),
-                |(west, east), rect| {
-                    if rect.center().x >= 0.0 { (west.min(rect.min().x), east) } else { (west, east.max(rect.max().x)) }
-                },
-            )
-        } else {
-            (whole.min().x, whole.max().x)
-        };
-        Self { west, south: whole.min().y, east, north: whole.max().y }
-    }
+#[expect(unsafe_code, reason = "PROJ objects need their matching destructor")]
+fn owned(object: *mut PJ) -> Option<DropGuard<NonNull<PJ>, impl FnOnce(NonNull<PJ>)>> {
+    NonNull::new(object).map(|object| {
+        DropGuard::new(object, |object: NonNull<PJ>| {
+            unsafe { proj_sys::proj_destroy(object.as_ptr()) };
+        })
+    })
+}
+
+#[expect(unsafe_code, reason = "PROJ returns a C string for the context's error number")]
+fn proj_message(context: *mut PJ_CONTEXT, errno: i32) -> String {
+    let message = unsafe { proj_sys::proj_context_errno_string(context, errno) };
+    NonNull::new(message.cast_mut()).map_or_else(|| format!("PROJ error number {errno}"), |message| unsafe { CStr::from_ptr(message.as_ptr()) }.to_string_lossy().into_owned())
 }
 
 fn rects([west, south, east, north]: [f64; 4]) -> impl Iterator<Item = Rect<f64>> {
     let span = |left: f64, right: f64| Rect::new(coord! { x: left, y: south }, coord! { x: right, y: north });
-    let split = west > east;
-    iter::once(span(west, if split { half_turn() } else { east })).chain(split.then(|| span(-half_turn(), east)))
+    let antimeridian = (west > east).then(half_turn);
+    iter::once(span(west, antimeridian.unwrap_or(east))).chain(antimeridian.map(|edge| span(-edge, east)))
 }

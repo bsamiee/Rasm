@@ -22,7 +22,14 @@ Code is functional and expression-oriented, and calls each dependency at the ful
 
 ## [01]-[FUNCTIONS]
 
-Parameter types state every value a function accepts, and its return type every outcome a caller handles:
+Design the module tree around what callers import and the invariants each module protects.
+
+- Crate roots can define the central type, expose related operations with `pub mod` and re-export selected items with `pub use`
+- Keep implementation details private. Use `pub(super)` for a parent, `pub(in crate::domain)` for a subtree and `pub(crate)` across domains
+- Read the call site and the generated API together. Re-export a common item when it makes imports clearer or shields a private implementation
+- Keep one subject with its methods and trait implementations. Split a distinct responsibility into a named child module
+
+Parameter types state every value a function accepts, and its return type every outcome a caller handles.
 - Parameters run from behavior (capability traits, closures) through configuration to the runtime value, and a closure captures the leading ones
 - Parameters take their target type, and callers convert through `.into()` in place of an `impl Into<T>` parameter
 - Callbacks a caller awaits take `impl AsyncFn(A) -> B`, and callbacks spawned as `'static + Send` take `impl Fn(A) -> F`
@@ -32,8 +39,8 @@ Parameter types state every value a function accepts, and its return type every 
 - Values following a rule compute from parameters or a variant's rank (`plan >= Plan::Team`), and a table holds values no rule derives
 - Facts a dependency, crate table, or the build states come from it (`Length::new::<foot>(1.0).get::<inch>()`, a builder default, `env!(..)`)
 - Behavior a dependency owns (`Display`, `FromStr`, `Ord`, `to_ascii_uppercase`, `contains_rect`) is its member, in place of a rebuild from parts
-- One concept is one crate-level `const` every module reads, in place of a local copy or a value rebuilt per call
-- Lints flagging correct code change level in the workspace table or rebuild as project rules, and each level change deletes that lint's `#[expect]`
+- Derive a value from its owner. Keep an independent constant at the narrowest scope that shares it
+- Correct a defective project rule at its source. Resolve compiler and library findings without lowering levels
 - Functions carry no `#[inline]`, `#[cold]`, `hint::cold_path`, or `likely`, as LTO and rustc decide, and a hint enters beside its benchmark
 
 Values differing per platform or build are one `cfg_select!` around the differing part, in item, expression, or type position:
@@ -145,19 +152,18 @@ impl From<&[Reading]> for Profile {
 - `cmp::max_by` returns its second argument on a tie and `min_by` its first, so `max_by(b, a, ..)` matches `if d(a) < d(b) { b } else { a }`
 - Postfix calls chain straight off a block-like `match { .. }` in statement position, with no binding or parentheses
 
-Values chosen by one computed fact are a `match` where a pattern, range, rank, or tuple states the fact, and the conditional expression elsewhere. A `bool` matched by arm, lifted to `Option` then unwrapped or mapped, or joined with its negation restates them, as does an `Option` matched with its payload unread:
+Start with the data that decides a choice. Keep a typed value through the choice so the selected arm can use it.
 
-| [INDEX] | [RESTATED]                                                | [FORM]                                                        |
-| :-----: | :-------------------------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | `match flag { true => a, false => b }`                    | `if flag { a } else { b }`                                    |
-|  [02]   | `c.then_some(a).unwrap_or(b)`                             | `if c { a } else { b }`                                       |
-|  [03]   | `c.then(f).unwrap_or_else(g)`                             | `if c { f() } else { g() }`                                   |
-|  [04]   | `c.then_some(v).map_or_else(f, Ok)`                       | `if c { Ok(v) } else { f() }`                                 |
-|  [05]   | `match xs.iter().find(p) { None => a, Some(_) => b(xs) }` | `if xs.iter().any(p) { b(xs) } else { a }`                    |
-|  [06]   | `(c && x) \|\| (!c && y)`                                 | `if c { x } else { y }`                                       |
-|  [07]   | `(x < 0.0).then_some(a).unwrap_or(b)`                     | `match x { ..0.0 => a, _ => b }`                              |
-|  [08]   | `if a.is_none() && named { x } else { y }`                | `match (a, named) { (None, true) => x, _ => y }`              |
-|  [09]   | `parent.checked_sub(n).map_or(A, \|_\| B)`                | Kind paired with each item (`chain(a.map(\|r\| (A, r)), ..)`) |
+| [INDEX] | [DECISION]                             | [FORM]                                                                   |
+| :-----: | :------------------------------------- | :----------------------------------------------------------------------- |
+|  [01]   | Compare values                         | `left.cmp(&right)`, `min_by_key`, `clamp`                                |
+|  [02]   | Classify a range or input shape        | Range, tuple or slice pattern                                            |
+|  [03]   | Use a found element                    | `find_map`, `map_or_else`, `ok_or_else`                                  |
+|  [04]   | Choose an optional result              | `then` for deferred work, `then_some` for an available value             |
+|  [05]   | Combine independent failures           | `partition_result` or `Validated`                                        |
+|  [06]   | Combine sequences with different roles | Attach the role while each sequence still has its identity, then `chain` |
+
+Use a conditional expression for a lazy boolean choice only when the domain offers no more precise operation. Avoid manufacturing an option, a boolean match or a mutable fold to disguise a branch.
 
 ### [02.1]-[PATTERN_MATCHING]
 
@@ -227,8 +233,8 @@ Depth bound and the shape of the work select the form:
 
 - `become` (`explicit_tail_calls`) runs in the caller's frame, and `extern "tail" fn` pairs (`rust_tail_cc`) call each other across signatures
 - Stack depth includes native callees and implicit `Drop`, `Clone`, and equality traversal, and a tree of uncapped depth keeps its nodes in an arena
-- Graph searches thread a persistent `seen` set through `try_fold(seen.update(node), ..)` over neighbors, breaking on a find, else growing the set
-- Walks refusing a cycle on their path pass each child `path.update(node)` of an `imbl::HashSet`, refusing a node the path holds
+- Use the graph's visit map for reachability. For external object identifiers, a single set can serve a whole traversal
+- Distinguish cycles from shared descendants. Remove path entries on unwind. Use persistent sets when branches coexist
 
 ## [03]-[TYPES]
 
@@ -389,21 +395,21 @@ pub enum LedgerError {
 }
 ```
 
-`Refusal` is a fieldless enum deriving `derive_more::Display` under `#[display(rename_all = "kebab-case")]`, its variant names as its text:
+Choose an error by the recovery available to the caller. Preserve the concrete source and add facts the source lacks.
 - Failures differing only in subject share a variant carrying the subject's existing type. Split variants when callers handle them differently
-- Refusals of a part (a column, a member) are variants of the one crate enum, nesting `Box<Self>` or `NEVec<(Key, Self)>`
+- Group failures at a boundary that shares a recovery decision. Independent operations can expose distinct errors
 - Borrow context or reuse a shared handle when errors would otherwise clone a record
 - Box a rare payload when shrinking frequent `Result` values or futures offsets the allocation. `result_large_err` measures only the error
 - Messages render fields their source omits and branch through `fmt::from_fn`, `Report` printing each source after them
-- Fields named `source` hold the typed foreign error in place of `Box<dyn Error>`, and `FromStr` returns the crate error as its `Err`
+- Fields named `source` hold the typed foreign error in place of `Box<dyn Error>`, and `FromStr` returns the parsing error
 - Refusals the crate decides are its own variant of typed facts, in place of a foreign or text error built from a string (`io::Error::other(..)`)
-- Field names a caller passes print through a fieldless enum under `rename_all = "snake_case"` (`Input::InitialStep` as `initial_step`)
+- Take field names from the decoder path or the argument's own metadata. A second enum spelling those names can drift
 - Context one scope's failures share is one variant holding its `#[source]` fault
 - Quantities, sizes, and durations print with `uom` `into_format_args(<unit>, Abbreviation)`, `bytesize::ByteSize`, and `SignedDuration` under `{:#}`
 - Crates serving tools or commands add the retry or next call as data of their protocol error
 - Foreign errors describing the whole failure stay direct, or reach one variant through `#[error(transparent)]` and `#[from]`
 - Boundaries `map_err` a foreign error into its variant beside an operation field and the path, key, or position it omits, alike at every call
-- Functions returning `Result<_, NEVec<E>>` over the crate error take one `impl From<E> for NEVec<E>`, single-error steps converting by `?`
+- `thiserror` treats `#[from]` as a source. For an aggregate such as `NEVec<E>`, derive `From` separately or use `map_err` to supply it as data
 - Absence a foreign call reports as an error (`io::ErrorKind::NotFound`) becomes `Ok(None)` through one arm matching it alone
 - Discards are one arm naming each error variant they drop (`Err(strum::ParseError::VariantNotFound) => None`)
 

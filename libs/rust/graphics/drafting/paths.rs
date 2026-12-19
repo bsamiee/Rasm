@@ -1,0 +1,58 @@
+use core::iter;
+
+use kurbo::{BezPath, ParamCurve as _, ParamCurveArclen as _, ParamCurveDeriv as _, PathEl, PathSeg, Point, Vec2};
+use rasm_drawing::PositiveLength;
+use uom::si::f64::Length;
+use uom::si::ratio::ratio;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn tangent(segment: PathSeg, parameter: f64) -> Option<Vec2> {
+    let vector = match segment {
+        PathSeg::Line(line) => line.p1 - line.p0,
+        PathSeg::Quad(_) | PathSeg::Cubic(_) => {
+            let first = segment.to_cubic().deriv();
+            let second = first.deriv();
+            let side = match parameter {
+                1.0.. => -1.0,
+                _ => 1.0,
+            };
+            [first.eval(parameter).to_vec2(), second.eval(parameter).to_vec2() * side, (second.p1 - second.p0)].into_iter().find(|&direction| direction != Vec2::ZERO)?
+        }
+    };
+    let unit = vector.normalize();
+    unit.is_finite().then_some(unit)
+}
+
+pub(crate) fn measured(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> impl Iterator<Item = (PathSeg, f64, f64)> {
+    segments.into_iter().scan(0.0, move |total, segment| {
+        let from = *total;
+        *total += segment.arclen(accuracy);
+        Some((segment, from, *total))
+    })
+}
+
+pub(crate) fn stations<I>(measured: &[(PathSeg, f64, f64)], distances: I, accuracy: f64) -> impl Iterator<Item = Option<(PathSeg, f64)>>
+where I: IntoIterator<Item = f64> {
+    distances.into_iter().scan(measured, move |remaining, at| {
+        Some(remaining.iter().position(|&(_, _, to)| to >= at).map(|index| {
+            *remaining = &remaining[index..];
+            let (segment, from, to) = remaining[0];
+            (segment, segment.inv_arclen((at - from).min(to - from), accuracy))
+        }))
+    })
+}
+
+pub(crate) fn polyline(points: impl IntoIterator<Item = Point>) -> BezPath {
+    let mut points = points.into_iter();
+    iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).collect()
+}
+
+pub(crate) fn edges(sizes: impl IntoIterator<Item = f64>) -> impl Iterator<Item = f64> {
+    iter::once(0.0).chain(sizes.into_iter().scan(0.0, |total: &mut f64, size| {
+        *total += size;
+        Some(*total)
+    }))
+}
+
+pub(crate) fn units(length: Length, unit: PositiveLength) -> f64 { (length / *unit).get::<ratio>() }

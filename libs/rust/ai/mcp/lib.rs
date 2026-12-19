@@ -1,15 +1,19 @@
 #![feature(control_flow_into_value, default_field_values, error_reporter, fn_delegation, lock_value_accessors, nonpoison_mutex, sync_nonpoison)]
-#![cfg_attr(feature = "app", feature(associated_type_defaults, deref_patterns, integer_casts))]
+#![cfg_attr(feature = "routing", feature(associated_type_defaults, deref_patterns, integer_casts))]
 
 use core::future::{Ready, ready};
+use core::pin::pin;
+use core::time::Duration;
 
+use futures::future::Either;
 use futures::stream::{self, PollNext};
-use futures::{FutureExt as _, StreamExt as _, TryFutureExt as _, TryStreamExt as _, future};
+use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rmcp::model::ProgressNotificationParam;
+use rmcp::model::{ProgressNotificationParam, ProgressToken};
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, Service};
 use tokio::sync::watch;
+use tokio::time;
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::sync::CancellationToken;
 
@@ -53,19 +57,40 @@ impl Progress {
 
     pub fn relay<F>(&self, context: &RequestContext<RoleServer>, call: F) -> impl Future<Output = F::Output> + Send
     where F: Future<Output: Send> + Send {
-        let (peer, token, finished) = (context.peer.clone(), context.meta.get_progress_token(), CancellationToken::new());
-        let ending = stream::once(finished.clone().cancelled_owned()).map(|()| None);
-        let updates = stream::select_with_strategy(WatchStream::new(self.0.subscribe()).map(Some), ending, |(): &mut ()| PollNext::Left).take_while(|latest| ready(latest.is_some()));
-        let notices = updates.filter_map(move |latest| ready(latest.flatten().zip(token.clone()))).map(|(Update { progress, total, message }, token)| {
-            let notice = total.into_iter().fold(ProgressNotificationParam::new(token, progress), ProgressNotificationParam::with_total);
-            message.into_iter().fold(notice, ProgressNotificationParam::with_message)
-        });
-        let sent = notices.map(Ok).try_for_each(move |notice| {
-            let peer = peer.clone();
-            async move { peer.notify_progress(notice).await }
-        });
-        let sent = sent.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay failed"));
-        future::join(call.inspect(move |_| finished.cancel()), context.ct.clone().run_until_cancelled_owned(sent)).map(|(output, _)| output)
+        let deliver = |token: ProgressToken, operation: F| {
+            let (peer, finished) = (context.peer.clone(), CancellationToken::new());
+            let ending = stream::once(finished.clone().cancelled_owned()).map(|()| None);
+            let updates = WatchStream::new(self.0.subscribe()).filter_map(ready).map(Some);
+            let notices = stream::select_with_strategy(updates, ending, |(): &mut ()| PollNext::Left).take_while(|latest| ready(latest.is_some())).filter_map(ready);
+            let notify = move |Update { progress, total, message }| {
+                let mut notice = ProgressNotificationParam::new(token.clone(), progress);
+                (notice.total, notice.message) = (total, message);
+                let peer = peer.clone();
+                async move { peer.notify_progress(notice).await }
+            };
+            let notifications = notices.map(Ok).try_for_each(notify).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay failed"));
+            let cancelled = context.ct.clone();
+            async move {
+                let mut operation = pin!(operation);
+                let mut sending = pin!(cancelled.run_until_cancelled_owned(notifications));
+                tokio::select! {
+                    biased;
+                    output = &mut operation => {
+                        finished.cancel();
+                        time::timeout(Duration::from_secs(1), sending).await.map_or_else(
+                            |error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay flush expired"),
+                            drop,
+                        );
+                        output
+                    }
+                    _ = &mut sending => operation.await,
+                }
+            }
+        };
+        match context.meta.get_progress_token() {
+            Some(token) => Either::Right(deliver(token, call)),
+            None => Either::Left(call),
+        }
     }
 }
 
@@ -76,25 +101,17 @@ pub fn uses_legacy_lifecycle(context: &RequestContext<RoleServer>) -> bool { con
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-#[cfg(feature = "app")]
-mod app;
-mod error;
-mod handles;
-mod report;
-mod shared;
+pub mod errors;
+pub mod handles;
+#[cfg(feature = "http")]
+pub mod http;
+mod hub;
+pub mod report;
+#[cfg(feature = "routing")]
+pub mod routing;
 mod telemetry;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-#[cfg(feature = "app")]
-pub use app::{
-    CompletionRouter, DeclarationError, Router, RouterError, Routers, Server, Settings,
-    resources::{IntoResourceContents, ResourceRouter},
-    tools::{Elicitation, Violation},
-};
-#[cfg(feature = "stdio")]
-pub use error::{Attachment, StdioError};
-pub use error::{McpError, Next, Remedy, ToolError, fail, refuse};
-pub use handles::{Ending, Handle, HandleError, Handles};
-pub use report::{Call, Report, Row};
-pub use shared::{Connection, Hub, resync};
+pub use errors::McpError;
+pub use hub::{Connection, Hub, resync};

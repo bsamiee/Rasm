@@ -1,6 +1,6 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rules! {
-    mod imports;
-    mod modules;
-}
+mod imports;
+mod modules;
+
+rules! { Passes; imports, modules }

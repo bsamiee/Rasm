@@ -1,7 +1,5 @@
 use std::{io, process};
 
-use serde::Serialize;
-
 use crate::error::{Fault, InvalidCase};
 use crate::{BenchError, Id};
 
@@ -22,14 +20,6 @@ struct RusageInfoV6 {
     trailing: [u64; 14],
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
-pub(crate) struct Counts {
-    instructions: u64,
-    cycles: u64,
-    p_cycles: u64,
-    energy_nj: u64,
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
@@ -40,14 +30,14 @@ pub(crate) struct Counters {
 impl Counters {
     pub(crate) fn open() -> Result<Self, BenchError> { Ok(Self { pid: libc::pid_t::try_from(process::id()).map_err(io::Error::other)? }) }
 
-    pub(crate) fn measure(&self, id: Id, operation: impl FnOnce()) -> Result<Counts, BenchError> {
+    pub(crate) fn measure(&self, id: Id, operation: impl FnOnce()) -> Result<[(&'static str, u64); 4], BenchError> {
         let before = self.read().map_err(Fault::host(id))?;
         operation();
         let after = self.read().map_err(Fault::host(id))?;
         let advanced = |count: fn(&RusageInfoV6) -> u64| count(&after).checked_sub(count(&before)).ok_or_else(|| BenchError::from(Fault::Case { id, reason: InvalidCase::CounterUnavailable }));
         match (advanced(|info| info.instructions)?, advanced(|info| info.cycles)?) {
             (0, _) | (_, 0) => Err(Fault::Case { id, reason: InvalidCase::CounterUnavailable }.into()),
-            (instructions, cycles) => Ok(Counts { instructions, cycles, p_cycles: advanced(|info| info.p_cycles)?, energy_nj: advanced(|info| info.energy_nj)? }),
+            (instructions, cycles) => Ok([("instructions", instructions), ("cycles", cycles), ("p_cycles", advanced(|info| info.p_cycles)?), ("energy_nj", advanced(|info| info.energy_nj)?)]),
         }
     }
 

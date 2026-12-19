@@ -15,15 +15,16 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::mir::{self, AggregateKind, Location, Operand, Rvalue};
 use rustc_middle::ty::{self, BorrowKind, InstanceKind, UpvarCapture};
 
-use crate::{called_once, emit, expanded_externally, parameter_of, suggest};
+use crate::bodies::parameter_of;
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
+use crate::types::called_once;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, _| Pass<'tcx> {
     borrowers: FxHashMap<LocalDefId, PossibleBorrowerMap<'tcx, 'tcx>>,
 }; REDUNDANT_CLONE_IN_CLOSURE: "clones of a captured variable inside an `FnOnce` closure or async block with no later read");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

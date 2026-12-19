@@ -65,7 +65,7 @@ impl Row {
             .into_iter()
             .try_fold((Vec::new(), None, 0), |(mut shown, cursor, used), (key, row)| {
                 let call = next(Some(&key));
-                let (_, total) = print(slice::from_ref(&row), 1, 0, None, used);
+                let total = print(slice::from_ref(&row), 1, 0, None, used, &mut |_| {});
                 if shown.is_empty() || total.saturating_add(self.line("", Some(&call)).as_deref().map_or(0, width)) <= BUDGET {
                     shown.push(row);
                     ControlFlow::Continue((shown, Some((key, call)), total))
@@ -103,9 +103,18 @@ impl IntoCallToolResult for Report {
     fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
         fn gather_levels(rows: &[Row]) -> BTreeSet<usize> { rows.iter().flat_map(|row| iter::chain(row.cut.and_then(|cut| cut.checked_add(1)), gather_levels(&row.rows))).collect() }
         let levels = gather_levels(&self.rows);
-        let fitting = iter::once(0).chain(levels.iter().copied()).map(|level| print(&self.rows, 0, level, None, 0)).find(|(_, used)| *used <= BUDGET);
-        let (lines, _) = fitting.unwrap_or_else(|| print(&self.rows, 0, levels.last().copied().unwrap_or_default(), Some(BUDGET), 0));
-        Ok(CallToolResult::success(vec![ContentBlock::text(lines.join("\n"))]).into())
+        let mut text = String::new();
+        let mut render = |level, budget| {
+            text.clear();
+            print(&self.rows, 0, level, budget, 0, &mut |line| {
+                (!text.is_empty()).then(|| text.push('\n'));
+                text.push_str(line);
+            })
+        };
+        let fits = iter::once(0).chain(levels.iter().copied()).any(|level| render(level, None) <= BUDGET);
+        (!fits).then(|| render(levels.last().copied().unwrap_or_default(), Some(BUDGET)));
+        text.shrink_to(BUDGET * char::MAX.len_utf8());
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
     }
 }
 
@@ -113,20 +122,26 @@ impl IntoCallToolResult for Report {
 
 fn width(line: &str) -> usize { line.chars().count() + 1 }
 
-fn print(rows: &[Row], depth: usize, level: usize, budget: Option<usize>, used: usize) -> (Vec<String>, usize) {
-    let indent = "  ".repeat(depth);
-    let shown = rows.iter().filter(|row| row.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, row)| {
-        let line = row.line(&indent, row.call.as_ref());
-        let cost = *tally + line.as_deref().map_or(0, width);
-        let fits = at == 0 || budget.is_none_or(|limit| cost <= limit);
-        let (nested, total) = fits.then(|| print(&row.rows, depth + usize::from(line.is_some()), level, budget, cost))?;
-        *tally = total;
-        Some((iter::chain(line, nested).collect_vec(), total))
-    });
-    let blocks = shown.collect_vec();
-    let tally = blocks.last().map_or(used, |(_, total)| *total);
-    let hidden = rows.len() - blocks.len();
-    let more = (hidden > 0).then(|| format!("{indent}more: {hidden} rows past the answer budget"));
-    let total = tally + more.as_deref().map_or(0, width);
-    (blocks.into_iter().flat_map(|(lines, _)| lines).chain(more).collect(), total)
+fn print(rows: &[Row], depth: usize, level: usize, budget: Option<usize>, used: usize, emit: &mut impl FnMut(&str)) -> usize {
+    match rows {
+        [] => used,
+        rows => {
+            let indent = "  ".repeat(depth);
+            let shown = rows.iter().filter(|row| row.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, row)| {
+                let line = row.line(&indent, row.call.as_ref());
+                let cost = *tally + line.as_deref().map_or(0, width);
+                (at == 0 || budget.is_none_or(|limit| cost <= limit)).then_some(())?;
+                line.as_deref().into_iter().for_each(&mut *emit);
+                *tally = print(&row.rows, depth + usize::from(line.is_some()), level, budget, cost, emit);
+                Some(*tally)
+            });
+            let (count, tally) = shown.enumerate().last().map_or((0, used), |(index, tally)| (index + 1, tally));
+            let hidden = rows.len() - count;
+            tally
+                + (hidden > 0).then(|| format!("{indent}more: {hidden} rows past the answer budget")).map_or(0, |more| {
+                    emit(&more);
+                    width(&more)
+                })
+        }
+    }
 }

@@ -2,10 +2,11 @@ use core::assert_matches;
 
 use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType};
 use jiff::{SignedDuration, civil};
-use rasm_workbooks::{Value, WorkbooksError, value};
+use rasm_workbooks::WorkbooksError;
+use rasm_workbooks::cells::Value;
 use rstest::rstest;
 
-use crate::Failure;
+use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,7 +33,7 @@ use crate::Failure;
 #[case::iso_duration(Data::DurationIso("PT2H30M".to_owned()), Value::Duration(SignedDuration::from_mins(150)))]
 #[case::iso_duration_days(Data::DurationIso("P1DT12H".to_owned()), Value::Duration(SignedDuration::from_hours(36)))]
 fn value_normalizes_every_valid_cell_kind(#[case] cell: Data, #[case] want: Value<'_>) -> Result<(), Failure> {
-    assert_eq!(value((4, 7), &cell)?, want);
+    assert_eq!(Value::from_cell((4, 7), &cell)?, want);
     Ok(())
 }
 
@@ -47,7 +48,7 @@ fn value_normalizes_every_valid_cell_kind(#[case] cell: Data, #[case] want: Valu
 #[case::bad_iso_duration(Data::DurationIso("not-a-duration".to_owned()))]
 #[case::calendar_month_duration(Data::DurationIso("P1M".to_owned()))]
 fn value_refuses_invalid_moment_cells_with_coordinates(#[case] cell: Data) {
-    assert_matches!(value((9, 3), &cell), Err(WorkbooksError::Moment { cell: (9, 3), .. }));
+    assert_matches!(Value::from_cell((9, 3), &cell), Err(WorkbooksError::Moment { cell: (9, 3), .. }));
 }
 
 #[rstest]
@@ -55,6 +56,6 @@ fn value_refuses_invalid_moment_cells_with_coordinates(#[case] cell: Data) {
 #[case::infinity(f64::INFINITY)]
 #[case::negative_infinity(f64::NEG_INFINITY)]
 fn value_preserves_nonfinite_numeric_cell_without_treating_it_as_date(#[case] number: f64) -> Result<(), Failure> {
-    assert_matches!(value((2, 6), &Data::Float(number))?, Value::Number(observed) if observed.to_bits() == number.to_bits());
+    assert_matches!(Value::from_cell((2, 6), &Data::Float(number))?, Value::Number(observed) if observed.to_bits() == number.to_bits());
     Ok(())
 }

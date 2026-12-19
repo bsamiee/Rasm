@@ -11,12 +11,14 @@ use rustc_middle::ty::layout::LayoutOf as _;
 use rustc_middle::ty::{self, CallerBoundsIterator as _, GenericArg, Ty, TypeVisitableExt as _, TypeckResults};
 use rustc_span::Symbol;
 
-use crate::{associated_trait, derived_impl, impl_owner, is_error, is_text, pointee, result_parts, workspace_def};
+use crate::definitions::{associated_trait, impl_owner};
+use crate::origins::{derived_impl, workspace_def};
+use crate::types::{is_error, is_text, pointee, result_parts};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Cause {
+pub(crate) enum Cause {
     Layout,
     Above,
     Below,
@@ -25,7 +27,7 @@ enum Cause {
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, Copy, strum::IntoStaticStr)]
-enum UntypedKind<'tcx> {
+pub(crate) enum UntypedKind<'tcx> {
     #[strum(serialize = "text callers cannot match")]
     Text,
     #[strum(serialize = "a primitive that names no failure")]
@@ -48,11 +50,11 @@ enum UntypedKind<'tcx> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn derives<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>, derived: Symbol) -> bool {
+pub(crate) fn derives<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>, derived: Symbol) -> bool {
     cx.tcx.get_diagnostic_item(derived).is_some_and(|implemented| cx.tcx.non_blanket_impls_for_ty(implemented, ty).any(|implementation| derived_impl(cx.tcx, implementation)))
 }
 
-fn singular<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
+pub(crate) fn singular<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
     !error.has_param()
         && is_error(cx, error)
         && error.ty_adt_def().is_some_and(|adt| adt.variants().len() == 1 && !adt.is_variant_list_non_exhaustive() && adt.variants().iter().all(|variant| !variant.is_field_list_non_exhaustive()))
@@ -60,7 +62,7 @@ fn singular<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
         && cx.layout_of(error).is_ok_and(|layout| layout.is_zst() && !layout.is_uninhabited())
 }
 
-fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> Option<Cause> {
+pub(crate) fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> Option<Cause> {
     let typeck = cx.typeck_results();
     let expr = (!contains_return(conversion) && !contains_break_or_continue(conversion)).then(|| peel_blocks(conversion))?;
     let selected = match *typeck.expr_ty(expr).kind() {
@@ -97,7 +99,7 @@ fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> 
     }
 }
 
-fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Option<UntypedKind<'tcx>> {
+pub(crate) fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Option<UntypedKind<'tcx>> {
     let (error_trait, display, from) = (cx.tcx.get_diagnostic_item(sym::Error)?, cx.tcx.get_diagnostic_item(sym::Display)?, cx.tcx.get_diagnostic_item(sym::From)?);
     match error.kind() {
         _ if error.is_unit() => Some(UntypedKind::Unit),
@@ -132,7 +134,7 @@ fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Option<Untyped
     }
 }
 
-fn failing<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
+pub(crate) fn failing<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
     !error.is_privately_uninhabited(cx.tcx, cx.typing_env())
         && (is_error(cx, error)
             || error.ty_adt_def().is_some_and(|adt| workspace_def(cx, adt.did()))
@@ -142,7 +144,7 @@ fn failing<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
             })
 }
 
-fn body_output<'tcx>(cx: &LateContext<'tcx>, body: LocalDefId) -> Option<Ty<'tcx>> {
+pub(crate) fn body_output<'tcx>(cx: &LateContext<'tcx>, body: LocalDefId) -> Option<Ty<'tcx>> {
     let typeck = cx.typeck_results();
     let node = cx.tcx.local_def_id_to_hir_id(body);
     typeck
@@ -152,7 +154,7 @@ fn body_output<'tcx>(cx: &LateContext<'tcx>, body: LocalDefId) -> Option<Ty<'tcx
         .or_else(|| if let ty::Coroutine(_, args) = typeck.node_type_opt(node)?.kind() { Some(args.as_coroutine().return_ty()) } else { None })
 }
 
-fn text_source<'tcx, 'hir>(cx: &LateContext<'tcx>, typeck: &TypeckResults<'tcx>, call: &Expr<'hir>) -> Option<&'hir Expr<'hir>> {
+pub(crate) fn text_source<'tcx, 'hir>(cx: &LateContext<'tcx>, typeck: &TypeckResults<'tcx>, call: &Expr<'hir>) -> Option<&'hir Expr<'hir>> {
     let (callee, source) = match call.kind {
         ExprKind::MethodCall(_, source, [], _) => typeck.type_dependent_def_id(call.hir_id).map(|callee| (callee, source)),
         ExprKind::Call(function, [source]) if let ty::FnDef(callee, _) = *typeck.expr_ty(function).kind() => Some((callee, source)),
@@ -168,7 +170,7 @@ fn text_source<'tcx, 'hir>(cx: &LateContext<'tcx>, typeck: &TypeckResults<'tcx>,
     .then_some(source)
 }
 
-fn unread<'tcx>(cx: &LateContext<'tcx>, handler: &Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
+pub(crate) fn unread<'tcx>(cx: &LateContext<'tcx>, handler: &Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
     let closure = match handler.kind {
         ExprKind::Closure(closure) => Some(closure),
         _ => None,
@@ -188,16 +190,28 @@ fn unread<'tcx>(cx: &LateContext<'tcx>, handler: &Expr<'tcx>) -> Option<&'tcx Ex
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rules! {
-    mod debug_main_error;
-    mod decode_without_path;
-    mod discarded_error;
-    mod discarded_error_source;
-    mod error_field_without_sources;
-    mod manual_error_impl;
-    mod partition_by_result;
-    mod redundant_error_conversion;
-    mod source_in_error_message;
-    mod stringified_error;
-    mod untyped_error;
+mod debug_main_error;
+mod decode_without_path;
+mod discarded_error;
+mod discarded_error_source;
+mod error_field_without_sources;
+mod manual_error_impl;
+mod partition_by_result;
+mod redundant_error_conversion;
+mod source_in_error_message;
+mod stringified_error;
+mod untyped_error;
+
+rules! { Passes<'tcx>;
+    debug_main_error,
+    decode_without_path,
+    discarded_error,
+    discarded_error_source,
+    error_field_without_sources,
+    manual_error_impl,
+    partition_by_result,
+    redundant_error_conversion,
+    source_in_error_message,
+    stringified_error<'tcx>,
+    untyped_error<'tcx>,
 }

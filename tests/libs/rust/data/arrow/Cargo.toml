@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "arrow"
-path = "main.rs"
+path = "arrow.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ rstest              = { workspace = true }
 serde               = { workspace = true }
 serde_arrow         = { workspace = true }
 serde_with          = { workspace = true }
-thiserror           = { workspace = true }
+derive_more         = { workspace = true }
 tokio               = { workspace = true, features = ["macros", "rt"] }
 uom                 = { workspace = true }
 uuid                = { workspace = true }

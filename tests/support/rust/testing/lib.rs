@@ -1,10 +1,10 @@
-#![feature(current_thread_id, integer_casts, thread_id_value)]
+#![feature(allocator_ext)]
 
 use core::panic::AssertUnwindSafe;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Termination};
-use std::{env, io, panic};
+use std::{env, io, panic, thread};
 
 use futures::FutureExt as _;
 use tempfile::TempDir;
@@ -38,22 +38,27 @@ pub enum Scope {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+impl Scope {
+    fn settle(folder: TempDir, outcome: &thread::Result<ExitCode>) -> Result<(), Self> {
+        match *outcome {
+            Ok(ExitCode::SUCCESS) => folder.close().map_err(Self::from),
+            _ => Err(Self::Kept { kept: folder.keep() }),
+        }
+    }
+}
+
 pub async fn scoped<T>(within: &Path, test: impl AsyncFnOnce(&Path) -> T) -> Result<(), Scope>
 where T: Termination {
     let folder = TempDir::new_in(within)?;
-    match AssertUnwindSafe(async { test(folder.path()).await }).catch_unwind().await.map(Termination::report) {
-        Ok(ExitCode::SUCCESS) => Ok(folder.close()?),
-        _ => Err(Scope::Kept { kept: folder.keep() }),
-    }
+    let outcome = AssertUnwindSafe(async { test(folder.path()).await.report() }).catch_unwind().await;
+    Scope::settle(folder, &outcome)
 }
 
 pub fn scoped_sync<T>(within: &Path, test: impl FnOnce(&Path) -> T) -> Result<(), Scope>
 where T: Termination {
     let folder = TempDir::new_in(within)?;
-    match panic::catch_unwind(AssertUnwindSafe(|| test(folder.path()))).map(Termination::report) {
-        Ok(ExitCode::SUCCESS) => Ok(folder.close()?),
-        _ => Err(Scope::Kept { kept: folder.keep() }),
-    }
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| test(folder.path()).report()));
+    Scope::settle(folder, &outcome)
 }
 
 #[must_use]
@@ -63,9 +68,10 @@ pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> Command {
     command
         .env_clear()
         .current_dir(dir)
-        .env("HOME", dir)
-        .env("TMPDIR", dir)
+        .envs([("HOME", dir), ("TMPDIR", dir)])
         .envs(["PATH", "SystemRoot"].into_iter().filter_map(|name| env::var_os(name).map(|value| (name, value))))
         .kill_on_drop(true);
+    #[cfg(windows)]
+    command.envs([("USERPROFILE", dir), ("TEMP", dir), ("TMP", dir)]);
     command
 }

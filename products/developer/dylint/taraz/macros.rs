@@ -8,7 +8,7 @@ use rustc_lint::LateContext;
 use rustc_middle::mir::FakeReadCause;
 use rustc_middle::ty::{self, TyCtxt};
 
-use crate::paths;
+use crate::definitions::paths;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -58,8 +58,8 @@ pub(crate) fn has_temporary_drop<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rules! {
-    mod formatting;
-    mod renamed_function_params_in_macro;
-    mod restriction_in_macro;
-}
+mod formatting;
+mod renamed_function_params_in_macro;
+mod restriction_in_macro;
+
+rules! { Passes; formatting, renamed_function_params_in_macro, restriction_in_macro }

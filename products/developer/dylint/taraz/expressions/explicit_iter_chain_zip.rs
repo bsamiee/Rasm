@@ -12,9 +12,14 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::layout::{LayoutError, LayoutOf as _};
 use rustc_middle::ty::{self, Instance, Ty};
 
-use crate::{Gate, associated_trait, emit, expanded_externally, path, paths, receiver_and_arguments, suggest, uses_global_allocator};
+use crate::bodies::receiver_and_arguments;
+use crate::definitions::{associated_trait, path, paths};
+use crate::gate::Gate;
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
+use crate::types::uses_global_allocator;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     adapters: FxHashSet<DefId> = [("core::iter::Iterator::chain", "core::iter::chain"), ("core::iter::Iterator::zip", "core::iter::zip")]
@@ -28,8 +33,6 @@ lint!(|tcx, shared| Pass {
     CHAINED_VEC_ALLOCATION: "direct collection of a chain with an owned `Vec` followed by an array, an `Option`, a single item iterator, or another `Vec` of the same elements",
     EXPLICIT_ITER_CHAIN_ZIP: "`chain` and `zip` calls on a value converted through `into_iter`, `iter`, or `iter_mut` that `iter::chain` and `iter::zip` convert themselves"
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

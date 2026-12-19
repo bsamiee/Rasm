@@ -4,11 +4,10 @@ use core::{cmp, iter};
 
 use faer::sparse::SparseColMatRef;
 use faer::{ColRef, Mat, MatRef};
-use nalgebra::DVector;
+use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
-use validated::Validated;
 
 use crate::{Form, FormError, Input, Network, Node, balance, form, spans};
 
@@ -33,45 +32,39 @@ pub struct Member {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPositiveFinite, steps: NonZero<u32>) -> Result<Form, NEVec<FormError>> {
-    iter::chain(
-        (members.len() != network.edges.len()).then_some(FormError::Shape { input: Input::Members, expected: network.edges.len(), found: members.len() }),
-        members.iter().enumerate().filter_map(|(index, &Member { stiffness, rest, .. })| {
-            (!(stiffness.is_finite() && stiffness > 0.0 && rest.is_finite() && rest >= 0.0)).then_some(FormError::Entry { input: Input::Members, index })
-        }),
-    )
-    .map(Err)
-    .collect::<Validated<(), _>>()
-    .ok()?;
+    let invalid = members.iter().positions(|&Member { stiffness, rest, .. }| !(stiffness.is_finite() && stiffness > 0.0 && rest.is_finite() && rest >= 0.0));
+    network.edge_input(Input::Members, members.len(), invalid)?;
     let (symbolic, values) = network.free.parts();
     let values = values.iter().copied().map(f64::abs).collect::<Vec<_>>();
     let unsigned = SparseColMatRef::new(symbolic, &values);
     let settle = |step: u32, free: &Mat<f64>| {
         let spans = spans(network, free.as_ref());
-        let densities = DVector::from_vec(
-            spans
-                .par_row_iter()
-                .zip(members.par_iter())
-                .map(|(span, &Member { stiffness, rest, response })| {
-                    let stretch = match rest {
-                        slack if slack > 0.0 => 1.0 - slack / span.norm_l2(),
-                        _ => 1.0,
-                    };
-                    let [compression, tension] = cmp::minmax_by(stretch, 0.0, f64::total_cmp);
-                    stiffness
-                        * match response {
-                            Response::Bar => stretch,
-                            Response::Cable => tension,
-                            Response::Strut => compression,
-                        }
-                })
-                .collect(),
-        );
-        let (residual, reactions) = balance(network, spans.as_ref(), densities.as_view());
+        let densities = spans
+            .par_row_iter()
+            .zip(members.par_iter())
+            .map(|(span, &Member { stiffness, rest, response })| {
+                let stretch = match rest {
+                    0.0 => 1.0,
+                    _ => {
+                        let length = span.norm_l2();
+                        (length - rest) / length
+                    }
+                };
+                let [compression, tension] = cmp::minmax_by(stretch, 0.0, f64::total_cmp);
+                stiffness
+                    * match response {
+                        Response::Bar => stretch,
+                        Response::Cable => tension,
+                        Response::Strut => compression,
+                    }
+            })
+            .collect::<Vec<_>>();
+        let (residual, weighted) = balance(network, spans.as_ref(), &densities);
         let peak = residual.row_iter().map(|force| force.norm_l2()).try_fold(0.0_f64, |peak, norm| norm.is_finite().then_some(peak.max(norm)));
         match peak {
             None => ControlFlow::Break(Err(FormError::Diverged { step })),
             Some(peak) if peak <= tolerance.get() => {
-                let settled = form(network, free.as_ref(), spans.as_ref(), densities.as_view(), (residual, reactions));
+                let settled = form(network, free.as_ref(), spans.as_ref(), &densities, (residual, weighted));
                 let finite = settled
                     .lengths
                     .iter()

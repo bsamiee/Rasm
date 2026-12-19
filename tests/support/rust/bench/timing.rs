@@ -1,6 +1,6 @@
 use core::cell::LazyCell;
 
-use criterion::{Bencher, Criterion};
+use criterion::{Bencher, BenchmarkId, Criterion};
 use itertools::Itertools as _;
 use validated::Validated;
 
@@ -17,6 +17,7 @@ pub fn timing(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
     };
     Case::distinct(cases)?
         .into_iter()
+        .map(|(_, case)| case)
         .chunk_by(|case| case.id.operation)
         .into_iter()
         .flat_map(|(operation, family)| {
@@ -29,7 +30,7 @@ pub fn timing(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
                 .into_iter()
                 .map(|case| {
                     let mut prepared = LazyCell::new(|| case.prepared());
-                    group.throughput(case.throughput.clone()).bench_function(case.id.parameter(), |bencher| time(bencher, LazyCell::force_mut(&mut prepared)));
+                    group.throughput(case.throughput.clone()).bench_function(BenchmarkId::new(case.id.regime, case.id.size), |bencher| time(bencher, LazyCell::force_mut(&mut prepared)));
                     LazyCell::into_inner(prepared).ok().transpose().and_then(|mut held| held.as_mut().map_or(Ok(()), Held::recheck))
                 })
                 .collect::<Vec<_>>()

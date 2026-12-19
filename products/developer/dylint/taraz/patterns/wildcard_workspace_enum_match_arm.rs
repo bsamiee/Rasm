@@ -20,7 +20,12 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{AdtDef, Ty, TypeckResults};
 use rustc_span::{Span, Spanned, Symbol};
 
-use crate::{alternatives, constructed, emit, expanded_externally, is_error, paths, pattern_fields, pattern_variant, result_parts, workspace_def};
+use crate::bodies::constructed;
+use crate::definitions::paths;
+use crate::origins::{expanded_externally, workspace_def};
+use crate::places::{alternatives, pattern_fields, pattern_variant};
+use crate::report::emit;
+use crate::types::{is_error, result_parts};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

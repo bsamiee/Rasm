@@ -39,8 +39,8 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
         let factor = format.get::<f64>(keys::C).filter(|factor| factor.is_normal())?;
         Some(text(format.get::<object::String<'_>>(keys::U)?).and_then(|label| unit_length(&label).map(|unit| (factor, unit))))
     };
-    let page = crate::page(document, index)?;
-    let (frame, _) = crate::frame(page);
+    let page = document.page(index)?;
+    let (frame, _) = crate::proofs::frame(page);
     page.raw()
         .get::<Array<'_>>(keys::VP)
         .into_iter()

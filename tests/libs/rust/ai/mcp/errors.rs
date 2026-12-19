@@ -1,6 +1,8 @@
 use std::io;
 
-use rasm_mcp::{Attachment, McpError, Remedy as _, RouterError, StdioError, ToolError, fail, refuse};
+use rasm_mcp::McpError;
+use rasm_mcp::errors::{Attachment, Remedy as _, StdioError, ToolError, fail, refuse};
+use rasm_mcp::routing::RouterError;
 use rmcp::handler::server::tool::IntoCallToolResult as _;
 use rmcp::model::{CallToolResponse, ElicitationAction, ErrorCode};
 use rmcp::{ErrorData, ServiceError};
@@ -8,7 +10,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 use sysexits::ExitCode;
 
-use crate::{Failure, Missing};
+use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,7 +35,7 @@ fn router_error_maps_remedy_and_tool_error_result(#[case] error: RouterError, #[
     assert_eq!(error.next().map(|next| next.to_string()), expected_next.map(str::to_owned), "router next remedy");
     let result = match ToolError(error).into_call_tool_result()? {
         CallToolResponse::Complete(result) => Ok(result),
-        _ => Err(Failure::Missing(Missing::CompleteToolErrorResult)),
+        _ => Err(Failure::Missing(core::panic::Location::caller())),
     }?;
     assert_eq!(result.is_error, Some(true), "ToolError sets is_error = true");
     let text: String = result.content.iter().filter_map(|block| block.as_text()).map(|block| block.text.as_str()).collect();

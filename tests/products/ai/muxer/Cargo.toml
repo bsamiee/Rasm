@@ -11,7 +11,7 @@ ignored = ["mcp-muxer"] # Artifact dependency the suite reads through `CARGO_BIN
 
 [[test]]
 name = "muxer"
-path = "main.rs"
+path = "muxer.rs"
 
 [[bin]]
 name  = "mcp-fixture"
@@ -27,7 +27,7 @@ futures                            = { workspace = true }
 jiff                               = { workspace = true }
 nonempty-collections               = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
-rasm-cli                           = { workspace = true }
+rasm-cli                           = { workspace = true, features = ["command"] }
 rasm-telemetry                     = { workspace = true, features = ["process"] }
 rmcp                               = { workspace = true, features = ["server", "macros", "elicitation", "transport-io"] }
 schemars                           = { workspace = true }
@@ -48,13 +48,14 @@ rmcp         = { workspace = true, features = ["client", "transport-streamable-h
 rstest       = { workspace = true }
 serde_json   = { workspace = true }
 sysinfo      = { workspace = true }
-thiserror    = { workspace = true }
-tokio        = { workspace = true, features = ["process", "rt-multi-thread", "sync"] }
+derive_more  = { workspace = true }
+tokio        = { workspace = true, features = ["io-util", "process", "rt-multi-thread", "sync"] }
+tokio-stream = { workspace = true, features = ["io-util"] }
 url          = { workspace = true }
 validated    = { workspace = true }
 
 [target."cfg(unix)".dev-dependencies]
-nix = { workspace = true }
+nix = { workspace = true, features = ["signal"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

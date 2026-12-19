@@ -1,113 +1,84 @@
 use core::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 use core::num::NonZero;
+use core::panic::Location;
 use std::assert_matches;
 
 use approx::assert_abs_diff_eq;
 use gauss_quad::GaussLegendre;
-use indexmap::IndexMap;
 use nalgebra::{Point3, Vector3};
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, property_test};
 use rasm_ifc::alignment::{Alignment, Evaluation, LinearReference};
-use rasm_ifc::{DataType, Fault, IfcError, Node};
+use rasm_ifc::schemas::{DataType, STATION};
+use rasm_ifc::{Fault, IfcError, Node};
 use rstest::rstest;
-use serde_json::json;
+use serde_json::{Value, json};
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-use crate::{Failure, Missing, composed, layer, meters, name, path, schema};
+use crate::{Failure, composed, layer, meters, name, node, object_schemas, path, schemas};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn build_alignment(h_segs: Vec<serde_json::Value>, v_segs: Vec<serde_json::Value>, c_segs: Vec<serde_json::Value>, eval: &Evaluation) -> Result<(Alignment, Vec<IfcError>), Failure> {
-    let mut nodes = Vec::new();
-    let mut root = Node::new(path("Align")?);
-    [("H", h_segs, "bsi::ifc::alignmenthorizontalsegment"), ("V", v_segs, "bsi::ifc::alignmentverticalsegment"), ("C", c_segs, "bsi::ifc::alignmentcantsegment")]
+fn build_alignment(horizontal: Vec<Value>, vertical: Vec<Value>, cant: Vec<Value>, evaluation: &Evaluation) -> Result<(Alignment, Vec<IfcError>), Failure> {
+    let root_path = path("Align")?;
+    let layout_id = "bsi::ifc::alignment";
+    let layouts = [("H", "bsi::ifc::alignmenthorizontalsegment", horizontal), ("V", "bsi::ifc::alignmentverticalsegment", vertical), ("C", "bsi::ifc::alignmentcantsegment", cant)];
+    let definitions = object_schemas(core::iter::once(layout_id).chain(layouts.iter().map(|&(_, id, _)| id)))
         .into_iter()
-        .filter(|(_, segs, _)| !segs.is_empty())
-        .try_for_each(|(layout_name, segs, attr_id)| -> Result<(), Failure> {
-            let refs = segs
-                .into_iter()
-                .enumerate()
-                .map(|(index, seg)| {
-                    let id = format!("{layout_name}_{index}");
-                    let mut sn = Node::new(path(&id)?);
-                    sn.attributes.insert(attr_id.into(), Some(seg));
-                    nodes.push(sn);
-                    Ok::<_, Failure>(json!({ "ref": id }))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut ln = Node::new(path(layout_name)?);
-            ln.attributes.insert("bsi::ifc::alignment".into(), Some(json!({ "segments": refs })));
-            root.children.insert(name(layout_name)?, Some(path(layout_name)?));
-            nodes.push(ln);
-            Ok(())
-        })?;
-    nodes.push(root);
-    let schemas = IndexMap::from([
-        ("bsi::ifc::alignment".into(), schema(DataType::Object { restrictions: None })),
-        ("bsi::ifc::alignmenthorizontalsegment".into(), schema(DataType::Object { restrictions: None })),
-        ("bsi::ifc::alignmentverticalsegment".into(), schema(DataType::Object { restrictions: None })),
-        ("bsi::ifc::alignmentcantsegment".into(), schema(DataType::Object { restrictions: None })),
-        ("bsi::ifc::prop::Station".into(), schema(DataType::Real { quantity_kind: Some(rasm_ifc::QuantityKind::Length) })),
-    ]);
-    let model = composed(layer("aln", schemas, nodes))?;
-    Ok(Alignment::new(&model, &path("Align")?, eval)?)
+        .chain(schemas([(STATION.id, DataType::Real { quantity_kind: Some(rasm_ifc::QuantityKind::Length) })]))
+        .collect();
+    let layouts = layouts
+        .into_iter()
+        .filter(|(_, _, segments)| !segments.is_empty())
+        .map(|(label, id, segments)| {
+            let segments = segments.into_iter().enumerate().map(|(index, segment)| path(&format!("{label}_{index}")).map(|at| node(at, [(id, segment)]))).collect::<Result<Vec<_>, _>>()?;
+            let references = segments.iter().map(|segment| json!({ "ref": segment.path })).collect::<Vec<_>>();
+            let layout = node(path(label)?, [(layout_id, json!({ "segments": references }))]);
+            Ok::<_, Failure>((name(label)?, layout, segments))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let root = Node { children: layouts.iter().map(|(label, layout, _)| (label.clone(), Some(layout.path.clone()))).collect(), ..Node::new(root_path.clone()) };
+    let nodes = layouts.into_iter().flat_map(|(_, layout, nodes)| nodes.into_iter().chain([layout])).chain([root]).collect();
+    let model = composed(layer("aln", definitions, nodes))?;
+    Alignment::new(&model, &root_path, evaluation).map_err(Failure::from)
+}
+
+fn horizontal(geometry: &str, length: f64, start: [f64; 2], direction: f64, [start_radius, end_radius]: [f64; 2]) -> Value {
+    json!({ "StartPoint": start, "StartDirection": direction, "StartRadiusOfCurvature": start_radius, "EndRadiusOfCurvature": end_radius, "SegmentLength": length, "GeometryType": geometry })
+}
+
+fn vertical(geometry: &str, length: f64, height: f64, [start_gradient, end_gradient]: [f64; 2]) -> Value {
+    json!({ "StartDistAlong": 0.0, "HorizontalLength": length, "StartHeight": height, "StartGradient": start_gradient, "EndGradient": end_gradient, "GeometryType": geometry })
+}
+
+fn cant(geometry: &str, length: f64, [start_left, end_left]: [f64; 2]) -> Value {
+    json!({ "StartDistAlong": 0.0, "HorizontalLength": length, "StartCantLeft": start_left, "StartCantRight": 0.0, "EndCantLeft": end_left, "EndCantRight": 0.0, "GeometryType": geometry })
 }
 
 #[test]
 fn horizontal_circular_arc_clothoid_and_vertical_parabola_match_analytical_oracles() -> Result<(), Failure> {
     let radius = 100.0;
     let arc_len = radius * FRAC_PI_2;
-    let (arc, errs) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0],
-            "StartDirection": 0.0,
-            "StartRadiusOfCurvature": radius,
-            "EndRadiusOfCurvature": radius,
-            "SegmentLength": arc_len,
-            "GeometryType": "CIRCULARARC"
-        })],
-        vec![json!({
-            "StartDistAlong": 0.0,
-            "HorizontalLength": arc_len,
-            "StartHeight": 10.0,
-            "StartGradient": 0.02,
-            "EndGradient": -0.02,
-            "GeometryType": "PARABOLICARC"
-        })],
-        Vec::new(),
-        &Evaluation { .. },
-    )?;
+    let (arc, errs) =
+        build_alignment(vec![horizontal("CIRCULARARC", arc_len, [0.0; 2], 0.0, [radius; 2])], vec![vertical("PARABOLICARC", arc_len, 10.0, [0.02, -0.02])], Vec::new(), &Evaluation { .. })?;
     assert!(errs.is_empty());
-    let end = arc.station(Length::new::<meter>(arc_len)).ok_or(Failure::Missing(Missing::EndStation))?;
+    let end = arc.station(Length::new::<meter>(arc_len)).ok_or(Location::caller())?;
     assert_abs_diff_eq!(end.translation.x, radius, epsilon = 1.0e-9);
     assert_abs_diff_eq!(end.translation.y, radius, epsilon = 1.0e-9);
     assert_abs_diff_eq!(end.translation.z, 10.0, epsilon = 1.0e-9);
-    let mid = arc.station(Length::new::<meter>(arc_len * 0.5)).ok_or(Failure::Missing(Missing::MidStation))?;
+    let mid = arc.station(Length::new::<meter>(arc_len * 0.5)).ok_or(Location::caller())?;
     let expected_mid_z = 0.005_f64.mul_add(arc_len, 10.0);
     assert_abs_diff_eq!(mid.translation.z, expected_mid_z, epsilon = 1.0e-9);
 
     let l_cloth = 80.0;
     let r_end = 200.0;
-    let (cloth, errs_c) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0],
-            "StartDirection": 0.0,
-            "StartRadiusOfCurvature": 0.0,
-            "EndRadiusOfCurvature": r_end,
-            "SegmentLength": l_cloth,
-            "GeometryType": "CLOTHOID"
-        })],
-        Vec::new(),
-        Vec::new(),
-        &Evaluation { .. },
-    )?;
+    let (cloth, errs_c) = build_alignment(vec![horizontal("CLOTHOID", l_cloth, [0.0; 2], 0.0, [0.0, r_end])], Vec::new(), Vec::new(), &Evaluation { .. })?;
     assert!(errs_c.is_empty());
     let gl = GaussLegendre::new(const { NonZero::new(32).unwrap() });
     let want_x = gl.integrate(0.0, l_cloth, |station| (station * station / (2.0 * r_end * l_cloth)).cos());
     let want_y = gl.integrate(0.0, l_cloth, |station| (station * station / (2.0 * r_end * l_cloth)).sin());
-    let got_end = cloth.station(Length::new::<meter>(l_cloth)).ok_or(Failure::Missing(Missing::ClothoidEnd))?;
+    let got_end = cloth.station(Length::new::<meter>(l_cloth)).ok_or(Location::caller())?;
     assert_abs_diff_eq!(got_end.translation.x, want_x, epsilon = 1.0e-10);
     assert_abs_diff_eq!(got_end.translation.y, want_y, epsilon = 1.0e-10);
     Ok(())
@@ -122,22 +93,11 @@ fn horizontal_circular_arc_clothoid_and_vertical_parabola_match_analytical_oracl
 #[case::viennese("VIENNESEBEND", 289.0 / 4096.0)]
 fn horizontal_transitions_have_their_published_quarter_station_curvature_and_continuous_end_tangents(#[case] geometry: &str, #[case] progress: f64) -> Result<(), Failure> {
     let (length, radius) = (80.0, 200.0);
-    let (alignment, errors) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0],
-            "StartDirection": 0.0,
-            "StartRadiusOfCurvature": 0.0,
-            "EndRadiusOfCurvature": radius,
-            "SegmentLength": length,
-            "GravityCenterLineHeight": 0.0,
-            "GeometryType": geometry
-        })],
-        Vec::new(),
-        Vec::new(),
-        &Evaluation { .. },
-    )?;
+    let mut transition = horizontal(geometry, length, [0.0; 2], 0.0, [0.0, radius]);
+    transition["GravityCenterLineHeight"] = json!(0.0);
+    let (alignment, errors) = build_alignment(vec![transition], Vec::new(), Vec::new(), &Evaluation { .. })?;
     assert!(errors.is_empty(), "valid transition returned errors");
-    let heading = |station| alignment.station(Length::new::<meter>(station)).map(|frame| frame.rotation.euler_angles().2).ok_or(Failure::Missing(Missing::TransitionStation));
+    let heading = |station| alignment.station(Length::new::<meter>(station)).map(|frame| frame.rotation.euler_angles().2).ok_or(Failure::Missing(Location::caller()));
     let step = 0.001;
     let quarter = length / 4.0;
     assert_abs_diff_eq!(heading(0.0)?, 0.0, epsilon = 1.0e-12);
@@ -157,29 +117,10 @@ fn horizontal_transitions_have_their_published_quarter_station_curvature_and_con
 #[case::sine("SINECURVE", 0.25 - TAU.recip())]
 #[case::viennese("VIENNESEBEND", 289.0 / 4096.0)]
 fn cant_laws_produce_centerline_height_and_roll_for_rail_head_separation(#[case] geometry: &str, #[case] progress: f64) -> Result<(), Failure> {
-    let (alignment, errors) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0],
-            "StartDirection": 0.0,
-            "StartRadiusOfCurvature": 0.0,
-            "EndRadiusOfCurvature": 0.0,
-            "SegmentLength": 80.0,
-            "GeometryType": "LINE"
-        })],
-        Vec::new(),
-        vec![json!({
-            "StartDistAlong": 0.0,
-            "HorizontalLength": 80.0,
-            "StartCantLeft": 0.0,
-            "StartCantRight": 0.0,
-            "EndCantLeft": 0.2,
-            "EndCantRight": 0.0,
-            "GeometryType": geometry
-        })],
-        &Evaluation { rail_head_distance: Some(meters(2.0)?), .. },
-    )?;
+    let (alignment, errors) =
+        build_alignment(vec![horizontal("LINE", 80.0, [0.0; 2], 0.0, [0.0; 2])], Vec::new(), vec![cant(geometry, 80.0, [0.0, 0.2])], &Evaluation { rail_head_distance: Some(meters(2.0)?), .. })?;
     assert!(errors.is_empty(), "valid cant returned errors");
-    let frame = alignment.station(Length::new::<meter>(20.0)).ok_or(Failure::Missing(Missing::CantStation))?;
+    let frame = alignment.station(Length::new::<meter>(20.0)).ok_or(Location::caller())?;
     assert_abs_diff_eq!(frame.translation.z, 0.1 * progress, epsilon = 1.0e-10);
     assert_abs_diff_eq!(frame.rotation.euler_angles().0, (0.1 * progress).asin(), epsilon = 1.0e-10);
     Ok(())
@@ -188,23 +129,11 @@ fn cant_laws_produce_centerline_height_and_roll_for_rail_head_separation(#[case]
 #[test]
 fn cubic_horizontal_segment_and_vertical_circular_arc_match_coordinate_equations() -> Result<(), Failure> {
     let (length, terminal_radius) = (80.0, 200.0);
-    let (alignment, errors) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0], "StartDirection": 0.0,
-            "StartRadiusOfCurvature": 0.0, "EndRadiusOfCurvature": terminal_radius,
-            "SegmentLength": length, "GeometryType": "CUBIC"
-        })],
-        vec![json!({
-            "StartDistAlong": 0.0, "HorizontalLength": length,
-            "StartHeight": 0.0, "StartGradient": 0.0, "EndGradient": 0.2,
-            "GeometryType": "CIRCULARARC"
-        })],
-        Vec::new(),
-        &Evaluation { .. },
-    )?;
+    let (alignment, errors) =
+        build_alignment(vec![horizontal("CUBIC", length, [0.0; 2], 0.0, [0.0, terminal_radius])], vec![vertical("CIRCULARARC", length, 0.0, [0.0, 0.2])], Vec::new(), &Evaluation { .. })?;
     assert!(errors.is_empty(), "valid cubic and vertical arc returned errors");
     let vertical_radius = length / 0.2_f64.atan().sin();
-    let end = alignment.station(Length::new::<meter>(length)).ok_or(Failure::Missing(Missing::CubicEnd))?;
+    let end = alignment.station(Length::new::<meter>(length)).ok_or(Location::caller())?;
     assert_abs_diff_eq!(end.translation.x, length, epsilon = 1.0e-12);
     assert_abs_diff_eq!(end.translation.y, length.powi(2) / (6.0 * terminal_radius), epsilon = 1.0e-12);
     assert_abs_diff_eq!(end.translation.z, vertical_radius - vertical_radius.mul_add(vertical_radius, -length.powi(2)).sqrt(), epsilon = 1.0e-9);
@@ -217,26 +146,18 @@ fn cubic_horizontal_segment_and_vertical_circular_arc_match_coordinate_equations
 fn alignment_polyline_bounds_spatial_chord_sagitta(#[case] vertical_curvature: f64) -> Result<(), Failure> {
     let (radius, span, sagitta) = (100.0, 40.0, 0.125);
     let (alignment, errors) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0], "StartDirection": 0.0,
-            "StartRadiusOfCurvature": radius, "EndRadiusOfCurvature": radius,
-            "SegmentLength": span, "GeometryType": "CIRCULARARC"
-        })],
-        vec![json!({
-            "StartDistAlong": 0.0, "HorizontalLength": span,
-            "StartHeight": 0.0, "StartGradient": 0.0, "EndGradient": vertical_curvature * span,
-            "GeometryType": "PARABOLICARC"
-        })],
+        vec![horizontal("CIRCULARARC", span, [0.0; 2], 0.0, [radius; 2])],
+        vec![vertical("PARABOLICARC", span, 0.0, [0.0, vertical_curvature * span])],
         Vec::new(),
         &Evaluation { .. },
     )?;
     assert!(errors.is_empty(), "valid spatial alignment returned errors");
-    let polyline = alignment.polyline(meters(sagitta)?).ok_or(Failure::Missing(Missing::AlignmentPolyline))?;
+    let polyline = alignment.polyline(meters(sagitta)?).ok_or(Location::caller())?;
     let vertices = polyline.vertices();
     let station = |point: parry3d_f64::math::Vector| radius * point.x.atan2(radius - point.y);
     let expected = |along: f64| Point3::new(radius * (along / radius).sin(), radius * (1.0 - (along / radius).cos()), 0.5 * vertical_curvature * along.powi(2));
     let actual = |point: parry3d_f64::math::Vector| Point3::new(point.x, point.y, point.z);
-    let (first, last) = vertices.split_first().and_then(|(first, rest)| rest.last().map(|last| (first, last))).ok_or(Failure::Missing(Missing::AlignmentEndpoints))?;
+    let (first, last) = vertices.split_first().and_then(|(first, rest)| rest.last().map(|last| (first, last))).ok_or(Location::caller())?;
     assert_abs_diff_eq!((actual(*first) - expected(0.0)).norm(), 0.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!((actual(*last) - expected(span)).norm(), 0.0, epsilon = 1.0e-10);
     vertices.array_windows::<2>().for_each(|&[left, right]| {
@@ -252,27 +173,8 @@ fn alignment_polyline_bounds_spatial_chord_sagitta(#[case] vertical_curvature: f
 
 #[test]
 fn cant_exceeding_rail_head_distance_is_refused_with_fault_cant() -> Result<(), Failure> {
-    let (_, errs) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0],
-            "StartDirection": 0.0,
-            "StartRadiusOfCurvature": 0.0,
-            "EndRadiusOfCurvature": 0.0,
-            "SegmentLength": 50.0,
-            "GeometryType": "LINE"
-        })],
-        Vec::new(),
-        vec![json!({
-            "StartDistAlong": 0.0,
-            "HorizontalLength": 50.0,
-            "StartCantLeft": 2.0,
-            "StartCantRight": 0.0,
-            "EndCantLeft": 2.0,
-            "EndCantRight": 0.0,
-            "GeometryType": "CONSTANTCANT"
-        })],
-        &Evaluation { rail_head_distance: Some(meters(1.435)?), .. },
-    )?;
+    let (_, errs) =
+        build_alignment(vec![horizontal("LINE", 50.0, [0.0; 2], 0.0, [0.0; 2])], Vec::new(), vec![cant("CONSTANTCANT", 50.0, [2.0; 2])], &Evaluation { rail_head_distance: Some(meters(1.435)?), .. })?;
     assert_eq!(errs.len(), 1);
     assert_matches!(
         errs.first(),
@@ -285,32 +187,7 @@ fn cant_exceeding_rail_head_distance_is_refused_with_fault_cant() -> Result<(), 
 #[test]
 fn negative_segment_length_does_not_corrupt_subsequent_horizontal_stations() -> Result<(), Failure> {
     let (aln, errs) = build_alignment(
-        vec![
-            json!({
-                "StartPoint": [0.0, 0.0],
-                "StartDirection": 0.0,
-                "StartRadiusOfCurvature": 0.0,
-                "EndRadiusOfCurvature": 0.0,
-                "SegmentLength": 10.0,
-                "GeometryType": "LINE"
-            }),
-            json!({
-                "StartPoint": [10.0, 0.0],
-                "StartDirection": 0.0,
-                "StartRadiusOfCurvature": 0.0,
-                "EndRadiusOfCurvature": 0.0,
-                "SegmentLength": -5.0,
-                "GeometryType": "LINE"
-            }),
-            json!({
-                "StartPoint": [10.0, 0.0],
-                "StartDirection": 0.0,
-                "StartRadiusOfCurvature": 0.0,
-                "EndRadiusOfCurvature": 0.0,
-                "SegmentLength": 20.0,
-                "GeometryType": "LINE"
-            }),
-        ],
+        [(0.0, 10.0), (10.0, -5.0), (10.0, 20.0)].into_iter().map(|(x, length)| horizontal("LINE", length, [x, 0.0], 0.0, [0.0; 2])).collect(),
         Vec::new(),
         Vec::new(),
         &Evaluation { .. },
@@ -322,48 +199,24 @@ fn negative_segment_length_does_not_corrupt_subsequent_horizontal_stations() -> 
             if node.to_string() == "H_1" && &**attribute == "bsi::ifc::alignmenthorizontalsegment" && (*value + 5.0).abs() < 1e-12
     );
     assert_abs_diff_eq!(aln.length().get::<meter>(), 30.0, epsilon = 1.0e-12);
-    let at_25 = aln.station(Length::new::<meter>(25.0)).ok_or(Failure::Missing(Missing::Station25))?;
+    let at_25 = aln.station(Length::new::<meter>(25.0)).ok_or(Location::caller())?;
     assert_abs_diff_eq!(at_25.translation.x, 25.0, epsilon = 1.0e-9);
     Ok(())
 }
 
 #[test]
 fn projection_clamps_to_alignment_endpoints_without_returning_none() -> Result<(), Failure> {
-    let (aln, _) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0],
-            "StartDirection": 0.0,
-            "StartRadiusOfCurvature": 0.0,
-            "EndRadiusOfCurvature": 0.0,
-            "SegmentLength": 100.0,
-            "GeometryType": "LINE"
-        })],
-        Vec::new(),
-        Vec::new(),
-        &Evaluation { tolerance: None, .. },
-    )?;
-    let before = aln.projection(Point3::new(-0.5, 1.0, 0.0), meters(0.1)?).ok_or(Failure::Missing(Missing::ClampedStart))?;
+    let (aln, _) = build_alignment(vec![horizontal("LINE", 100.0, [0.0; 2], 0.0, [0.0; 2])], Vec::new(), Vec::new(), &Evaluation { tolerance: None, .. })?;
+    let before = aln.projection(Point3::new(-0.5, 1.0, 0.0), meters(0.1)?).ok_or(Location::caller())?;
     assert_abs_diff_eq!(before.station.get::<meter>(), 0.0, epsilon = 1.0e-9);
-    let after = aln.projection(Point3::new(100.5, -2.0, 0.0), meters(0.1)?).ok_or(Failure::Missing(Missing::ClampedEnd))?;
+    let after = aln.projection(Point3::new(100.5, -2.0, 0.0), meters(0.1)?).ok_or(Location::caller())?;
     assert_abs_diff_eq!(after.station.get::<meter>(), 100.0, epsilon = 1.0e-9);
     Ok(())
 }
 
 #[property_test]
 fn alignment_projection_recovers_station_and_tangent_matches_finite_difference(#[strategy = 1.0_f64..79.0] station: f64, #[strategy = -2.0_f64..2.0] lat: f64) {
-    let (aln, _) = build_alignment(
-        vec![json!({
-            "StartPoint": [0.0, 0.0],
-            "StartDirection": 0.3,
-            "StartRadiusOfCurvature": 0.0,
-            "EndRadiusOfCurvature": 150.0,
-            "SegmentLength": 80.0,
-            "GeometryType": "CLOTHOID"
-        })],
-        Vec::new(),
-        Vec::new(),
-        &Evaluation { .. },
-    )?;
+    let (aln, _) = build_alignment(vec![horizontal("CLOTHOID", 80.0, [0.0; 2], 0.3, [0.0, 150.0])], Vec::new(), Vec::new(), &Evaluation { .. })?;
     let lr = LinearReference { station: Length::new::<meter>(station), offset_lateral: Length::new::<meter>(lat), offset_vertical: Length::new::<meter>(0.0), cartesian_point: [0.0; 3] };
     let placed = aln.placement(&lr).ok_or_else(|| TestCaseError::fail("placement"))?;
     let proj = aln.projection(Point3::from(placed.translation.vector), meters(0.05)?).ok_or_else(|| TestCaseError::fail("projection"))?;

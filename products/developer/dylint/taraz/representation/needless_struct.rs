@@ -10,7 +10,8 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
-use crate::{emit, expanded_externally, exported, generated};
+use crate::origins::{expanded_externally, exported, generated};
+use crate::report::emit;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

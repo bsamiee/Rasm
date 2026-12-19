@@ -1,4 +1,5 @@
 use core::ops::Bound;
+use core::panic::Location;
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
@@ -6,18 +7,20 @@ use itertools::Itertools as _;
 use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
 use parry3d_f64::math::{Pose, Vector};
 use parry3d_f64::partitioning::BvhBuildStrategy;
-use parry3d_f64::query::{self, Ray, ShapeCastOptions};
+use parry3d_f64::query::{self, Ray, RayIntersection, ShapeCastOptions};
 use parry3d_f64::shape::SharedShape;
 use proptest::collection::vec;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
-use rasm_proximity::{Assembly, ProximityError, rays};
+use rasm_proximity::rays::{self, Hit};
+use rasm_proximity::{Assembly, ProximityError};
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rstest::rstest;
 use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
 
+use crate::Failure;
 use crate::queries::shape_items;
-use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,7 +30,7 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
     #[strategy = vec((-2.0_f64..2.0, -2.0_f64..2.0), 3..=6)] targets: Vec<(f64, f64)>,
     #[strategy = 0.0_f64..15.0] reach: f64,
 ) -> Result<(), TestCaseError> {
-    let assembly = Assembly::new(BvhBuildStrategy::Binned, items.clone()).map_err(Failure::from)?;
+    let assembly = Assembly::new(BvhBuildStrategy::Binned, items.iter().cloned()).map_err(Failure::from)?;
     let max = PositiveFinite::try_from(reach)?;
     let inputs: Vec<_> = targets
         .into_iter()
@@ -35,9 +38,9 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
         .chain(items.iter().map(|(pose, _)| Point3::from(pose.translation.vector) + Vector3::new(0.04, 0.03, 0.02)))
         .map(|origin| (origin, Vector3::x_axis(), ..max))
         .collect();
-    let hits = rays::hits(&assembly, inputs.clone())?;
-    let occluded = rays::occluded(&assembly, inputs.clone())?;
-    let crossings = rays::crossings(&assembly, inputs.clone())?;
+    let hits = rays::hits(&assembly, inputs.par_iter().copied())?;
+    let occluded = rays::occluded(&assembly, inputs.par_iter().copied())?;
+    let crossings = rays::crossings(&assembly, inputs.par_iter().copied())?;
     prop_assert_eq!([hits.len(), occluded.len(), crossings.len()], [inputs.len(); 3]);
     inputs.iter().enumerate().try_for_each(|(idx, &(origin, dir, _))| {
         let ray = Ray::new(Vector::from(origin), Vector::from(dir.into_inner()));
@@ -50,25 +53,19 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
         let solid_hit = items.iter().any(|(pose, shape)| shape.cast_ray(&Pose::from(*pose), &ray, reach, true).is_some_and(|time| time < reach));
         prop_assert_eq!(occluded[idx], solid_hit, "solid occlusion from {:?}", origin);
         prop_assert_eq!(crossings[idx].iter().map(|hit| hit.element).collect::<Vec<_>>(), brute.iter().map(|(element, _)| *element).collect::<Vec<_>>());
-        iter::zip(&crossings[idx], &brute).try_for_each(|(actual, (_, expected))| {
+        let compare = |actual: &Hit, expected: &RayIntersection| {
             prop_assert!((actual.time_of_impact - expected.time_of_impact).abs() < 1.0e-9, "ray from {:?}: {:?} vs {:?}", origin, actual, expected);
             prop_assert!((actual.point - Point3::from(ray.point_at(expected.time_of_impact))).norm() < 1.0e-9, "ray witness {:?}", actual);
             prop_assert!((actual.normal - Vector3::from(expected.normal)).norm() < 1.0e-9, "ray normal {:?} vs {:?}", actual, expected);
             prop_assert_eq!((actual.subshape, actual.feature), (expected.subshape, expected.feature));
             Ok(())
-        })?;
+        };
+        iter::zip(&crossings[idx], &brute).try_for_each(|(actual, (_, expected))| compare(actual, expected))?;
         match (hits[idx], brute.first()) {
             (Some(hit), Some((_, wanted))) => {
                 let expected = brute.iter().find(|(element, _)| *element == hit.element).ok_or_else(|| TestCaseError::fail(format!("unseen hit {hit:?}")))?.1;
                 prop_assert!((expected.time_of_impact - wanted.time_of_impact).abs() < 1.0e-9, "nearest hit {:?} vs {:?}", hit, wanted);
-                prop_assert!((hit.time_of_impact - expected.time_of_impact).abs() < 1.0e-9, "hit timing {:?} vs {:?}", hit, expected);
-                prop_assert!(
-                    (hit.point - Point3::from(ray.point_at(expected.time_of_impact))).norm() < 1.0e-9 && (hit.normal - Vector3::from(expected.normal)).norm() < 1.0e-9,
-                    "nearest hit witnesses {:?}",
-                    hit
-                );
-                prop_assert_eq!((hit.subshape, hit.feature), (expected.subshape, expected.feature));
-                Ok(())
+                compare(&hit, &expected)
             }
             (None, None) => Ok(()),
             (actual @ Some(_), expected @ None) | (actual @ None, expected @ Some(_)) => Err(TestCaseError::fail(format!("ray {origin:?}: {actual:?} vs {expected:?}"))),
@@ -85,20 +82,19 @@ fn swept_bvh_matches_nearest_unpruned_shape_cast(
     #[strategy = 1.0_f64..16.0] reach: f64,
     #[strategy = proptest::sample::select(vec![SharedShape::ball(0.4), SharedShape::cuboid(0.2, 0.4, 0.5)])] body: SharedShape,
 ) -> Result<(), TestCaseError> {
-    let assembly = Assembly::new(BvhBuildStrategy::Binned, items.clone()).map_err(Failure::from)?;
+    let assembly = Assembly::new(BvhBuildStrategy::Binned, items.iter().cloned()).map_err(Failure::from)?;
     let pose = Isometry3::from_parts(Translation3::new(-8.0, y, z), UnitQuaternion::from_scaled_axis(Vector3::new(0.1, 0.4, 0.2)));
+    let cast_pose = Pose::from(pose);
     let options = ShapeCastOptions { max_time_of_impact: reach, target_distance: clearance, ..ShapeCastOptions::default() };
     let brute = items
         .iter()
         .enumerate()
-        .map(|(element, (target_pose, target_shape))| {
-            query::cast_shapes(&Pose::from(pose), Vector::X, &*body, &Pose::from(*target_pose), Vector::ZERO, &**target_shape, options)
+        .filter_map(|(element, (target_pose, target_shape))| {
+            query::cast_shapes(&cast_pose, Vector::X, body.as_ref(), &Pose::from(*target_pose), Vector::ZERO, target_shape.as_ref(), options)
                 .map(|candidate| candidate.filter(|hit| hit.time_of_impact < reach).map(|hit| (element, hit)))
+                .transpose()
         })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()?;
     let result = rays::sweeps(&assembly, PositiveFinite::try_from(clearance)?, [(pose, body, Vector3::x_axis(), ..PositiveFinite::try_from(reach)?)]).map_err(Failure::from)?;
     let min = brute.iter().map(|entry| entry.1.time_of_impact).min_by(f64::total_cmp);
     prop_assert_eq!(result.len(), 1);
@@ -116,7 +112,7 @@ fn swept_bvh_matches_nearest_unpruned_shape_cast(
             witness1,
             witness2
         );
-        prop_assert!((hit.normal - Vector3::from(Pose::from(pose).transform_vector(expected.normal1))).norm() < 1.0e-7, "swept normal {:?}", hit);
+        prop_assert!((hit.normal - Vector3::from(cast_pose.transform_vector(expected.normal1))).norm() < 1.0e-7, "swept normal {:?}", hit);
         prop_assert_eq!((hit.status, hit.subshapes), (expected.status, [expected.subshape1, expected.subshape2]));
         Ok(())
     })
@@ -157,8 +153,7 @@ fn ray_range_bounds_matrix_controls_hit_inclusion(#[case] start: Bound<f64>, #[c
             assert_eq!(crossings, vec![vec![]]);
             Ok(())
         }
-        (Some(_), None) => Err(Failure::Missing(Missing::ExcludedRayHit)),
-        (None, Some(_)) => Err(Failure::Missing(Missing::IncludedRayHit)),
+        (Some(_), None) | (None, Some(_)) => Err(Failure::Missing(Location::caller())),
     }
 }
 
@@ -167,7 +162,7 @@ fn zero_length_closed_ray_at_exit_includes_the_surface_crossing() -> Result<(), 
     let wall = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::ball(1.0))])?;
     let zero = as_const!(PositiveFinite, 0.0);
     let ray = [(Point3::new(1.0, 0.0, 0.0), Vector3::x_axis(), zero..=zero)];
-    let hit = rays::hits(&wall, ray.clone())?[0].ok_or(Failure::Missing(Missing::SurfaceHitAtZero))?;
+    let hit = rays::hits(&wall, ray.clone())?[0].ok_or(Location::caller())?;
     assert_abs_diff_eq!(hit.time_of_impact, 0.0, epsilon = 0.0);
     assert_eq!(hit.point, Point3::new(1.0, 0.0, 0.0));
     assert_eq!(rays::crossings(&wall, ray.clone())?, vec![vec![hit]]);
@@ -190,7 +185,7 @@ fn sweep_time_is_gap_minus_clearance_in_original_ray_coordinates() -> Result<(),
     let wall = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::translation(10.0, 0.0, 0.0), SharedShape::cuboid(1.0, 5.0, 5.0))])?;
     let hit =
         rays::sweeps(&wall, as_const!(PositiveFinite, 0.5), [(Isometry3::identity(), SharedShape::ball(1.0), Vector3::x_axis(), as_const!(PositiveFinite, 2.0)..=as_const!(PositiveFinite, 7.5))])?[0]
-            .ok_or(Failure::Missing(Missing::SweepHit))?;
+            .ok_or(Location::caller())?;
     assert_abs_diff_eq!(hit.time_of_impact, 7.5, epsilon = 1.0e-8);
     assert_eq!(hit.element, 0);
     assert_abs_diff_eq!(hit.points[0].x, 8.5, epsilon = 1.0e-8);

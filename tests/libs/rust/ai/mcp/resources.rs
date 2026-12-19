@@ -1,17 +1,21 @@
 use core::assert_matches;
 use core::future::ready;
+use core::panic::Location;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use futures::stream;
-use rasm_mcp::{DeclarationError, Hub, McpError, ResourceRouter, RouterError, Routers, Server, Settings};
+use rasm_mcp::routing::resources::ResourceRouter;
+use rasm_mcp::routing::{DeclarationError, Router, RouterError, Server, Settings};
+use rasm_mcp::{Hub, McpError};
 use rmcp::Json;
-use rmcp::model::{ErrorCode, Implementation, Resource, ResourceTemplate};
+use rmcp::model::{ErrorCode, Implementation, ReadResourceRequest, ReadResourceRequestParams, ReadResourceResult, Resource, ResourceContents, ResourceTemplate};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::Failure;
 use crate::protocol::Client;
-use crate::{Failure, Missing};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,7 +24,7 @@ struct ResourceApp;
 
 impl Server for ResourceApp {}
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct ItemParams {
     id: u32,
     #[serde(default)]
@@ -34,14 +38,15 @@ struct TailParams {
     rest: String,
 }
 
-#[derive(Debug, Serialize)]
-struct Payload {
-    id: u32,
-    ext: Option<String>,
-    limit: Option<u32>,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn resource_hub(router: ResourceRouter<ResourceApp>) -> Result<Arc<Hub<Router<ResourceApp>>>, McpError> {
+    Hub::routed(Implementation::new("resources", "1.0.0"), Settings { .. }, async |routers| {
+        routers.resources(router)?;
+        Ok(ResourceApp)
+    })
+    .await
+}
 
 #[tokio::test(start_paused = true)]
 async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encoding_or_types() -> Result<(), Failure> {
@@ -49,7 +54,7 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
         .resource(Resource::new("app://blob", "Binary"), |_| ready(Bytes::from_static(b"abc")), |_| stream::pending())
         .template(
             ResourceTemplate::new("app://items{/id}/file{.ext}?kind=wall{&limit}", "Item"),
-            |_, params: ItemParams| ready(Json(Payload { id: params.id, ext: params.ext, limit: params.limit })),
+            |_, params: ItemParams| ready(Json(params)),
             |_, _: ItemParams| stream::pending(),
             |_, _, _| ready(Ok::<_, rmcp::ErrorData>(Vec::new())),
         )
@@ -59,29 +64,32 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
             |_, _: TailParams| stream::pending(),
             |_, _, _| ready(Ok::<_, rmcp::ErrorData>(Vec::new())),
         );
-    let hub = Hub::routed(Implementation::new("res", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| routers.resources(router).and(Ok(ResourceApp)).map_err(McpError::from)).await?;
+    let hub = resource_hub(router).await?;
     let mut client = Client::opened(&hub).await?;
+    let read = |uri: &str| ReadResourceRequest::new(ReadResourceRequestParams::new(uri));
 
-    let blob = client.asked(1, "resources/read", json!({ "uri": "app://blob" })).await?;
-    assert_eq!(blob["result"]["contents"][0]["blob"], "YWJj", "Bytes base64 encoded");
+    let blob: ReadResourceResult = client.asked(1, read("app://blob")).await?;
+    assert_matches!(blob.contents.first(), Some(ResourceContents::BlobResourceContents { blob, .. }) if blob == "YWJj", "Bytes base64 encoded");
 
-    let item = client.asked(2, "resources/read", json!({ "uri": "app://items/42/file.json?kind=wall&limit=10" })).await?;
-    let parsed: serde_json::Value = item["result"]["contents"][0]["text"].as_str().ok_or(Failure::Missing(Missing::JsonText))?.parse()?;
+    let item: ReadResourceResult = client.asked(2, read("app://items/42/file.json?kind=wall&limit=10")).await?;
+    let parsed: Value = match item.contents.first() {
+        Some(ResourceContents::TextResourceContents { text, .. }) => Ok(text),
+        _ => Err(Location::caller()),
+    }?
+    .parse()?;
     assert_eq!(parsed, json!({ "id": 42, "ext": "json", "limit": 10 }), "path, dot, and query variables decoded");
 
-    let wrong_literal = client.asked(3, "resources/read", json!({ "uri": "app://items/42/file.json?kind=door&limit=10" })).await?;
-    assert_eq!(wrong_literal["error"]["code"], json!(ErrorCode::RESOURCE_NOT_FOUND.0), "mismatched literal query yields ResourceNotFound");
+    let wrong_literal = client.answer(3, read("app://items/42/file.json?kind=door&limit=10")).await?;
+    assert_matches!(wrong_literal, Err(error) if error.code == ErrorCode::RESOURCE_NOT_FOUND, "mismatched literal query yields ResourceNotFound");
 
-    let tail = client.asked(4, "resources/read", json!({ "uri": "app://files/a/b/c.txt" })).await?;
-    assert_eq!(tail["result"]["contents"][0]["text"], "a/b/c.txt", "final {{+rest}} matches multi-segment path");
+    let tail: ReadResourceResult = client.asked(4, read("app://files/a/b/c.txt")).await?;
+    assert_matches!(tail.contents.first(), Some(ResourceContents::TextResourceContents { text, .. }) if text == "a/b/c.txt", "final {{+rest}} matches multi-segment path");
 
-    let bad_utf8 = client.asked(5, "resources/read", json!({ "uri": "app://files/%FF" })).await?;
-    assert_eq!(bad_utf8["error"]["code"], json!(ErrorCode::INVALID_PARAMS.0), "invalid UTF-8 percent encoding refused");
-    assert_eq!(bad_utf8["error"]["data"]["_tag"], "Encoding", "error tag names Encoding");
+    let bad_utf8 = client.answer(5, read("app://files/%FF")).await?;
+    assert_matches!(bad_utf8, Err(error) if error.code == ErrorCode::INVALID_PARAMS && error.data.as_ref().is_some_and(|data| data["_tag"] == "Encoding"), "invalid UTF-8");
 
-    let bad_type = client.asked(6, "resources/read", json!({ "uri": "app://items/not_a_number/file.json?kind=wall" })).await?;
-    assert_eq!(bad_type["error"]["code"], json!(ErrorCode::INVALID_PARAMS.0), "non-integer id refused");
-    assert_eq!(bad_type["error"]["data"]["_tag"], "Variables", "error tag names Variables");
+    let bad_type = client.answer(6, read("app://items/not_a_number/file.json?kind=wall")).await?;
+    assert_matches!(bad_type, Err(error) if error.code == ErrorCode::INVALID_PARAMS && error.data.as_ref().is_some_and(|data| data["_tag"] == "Variables"), "non-integer id yields Variables");
     Ok(())
 }
 
@@ -96,11 +104,11 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
 async fn unsupported_rfc6570_templates_are_refused_at_registration(#[case] template: &str, #[case] bad_expr: &str) {
     let router = ResourceRouter::default().template(
         ResourceTemplate::new(template, "Bad"),
-        |_, _: serde_json::Value| ready(String::new()),
-        |_, _: serde_json::Value| stream::pending(),
+        |_, _: Value| ready(String::new()),
+        |_, _: Value| stream::pending(),
         |_, _, _| ready(Ok::<_, rmcp::ErrorData>(Vec::new())),
     );
-    let outcome = Hub::routed(Implementation::new("bad", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| routers.resources(router).and(Ok(ResourceApp)).map_err(McpError::from)).await;
+    let outcome = resource_hub(router).await;
     assert_matches!(
         outcome,
         Err(McpError::Router(RouterError::Declarations { errors }))
@@ -116,7 +124,7 @@ async fn duplicate_static_resource_uri_is_refused_as_route_conflict() {
         |_| ready("b".to_owned()),
         |_| stream::pending(),
     );
-    let outcome = Hub::routed(Implementation::new("dup", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| routers.resources(router).and(Ok(ResourceApp)).map_err(McpError::from)).await;
+    let outcome = resource_hub(router).await;
     assert_matches!(
         outcome,
         Err(McpError::Router(RouterError::Declarations { errors })) if errors.iter().any(|err| matches!(err, DeclarationError::Route { .. })),

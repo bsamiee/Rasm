@@ -1,19 +1,23 @@
+use core::panic::Location;
 use core::{assert_matches, iter};
 use std::collections::BTreeMap;
 
 use approx::assert_abs_diff_eq;
 use itertools::Itertools as _;
-use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
 use proptest::prelude::{BoxedStrategy, Just, Strategy as _};
 use proptest::prop_oneof;
 use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state_machine};
-use rasm_proximity::rays::{Hit, Obstruction};
-use rasm_proximity::{Assembly, Clash, Interference, ProximityError, clashes, containing, project, rays, separations};
+use rasm_proximity::contacts::{Clash, Interference, clashes, separations};
+use rasm_proximity::projections::{containing, project};
+use rasm_proximity::rays::Hit;
+use rasm_proximity::{Assembly, ProximityError, rays};
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::as_const;
 
-use crate::{Failure, Missing};
+use crate::Failure;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -79,23 +83,19 @@ impl ReferenceStateMachine for AssemblyRef {
         }
     }
 
-    fn apply(state: Self::State, transition: &Self::Transition) -> Self::State {
+    fn apply(mut state: Self::State, transition: &Self::Transition) -> Self::State {
         match *transition {
-            Step::Place { slot, pose, primitive } => iter::chain(state, [(slot, (pose, primitive))]).collect(),
-            Step::Move { slot, pose } => {
-                let primitive = state[&slot].1;
-                iter::chain(state, [(slot, (pose, primitive))]).collect()
-            }
-            Step::Remove(slot) => state.into_iter().filter(|&(key, _)| key != slot).collect(),
-        }
+            Step::Place { slot, pose, primitive } => state.insert(slot, (pose, primitive)),
+            Step::Move { slot, pose } => state.insert(slot, (pose, state[&slot].1)),
+            Step::Remove(slot) => state.remove(&slot),
+        };
+        state
     }
 }
 
-struct AssemblyHarness;
-
-impl StateMachineTest for AssemblyHarness {
+impl StateMachineTest for AssemblyRef {
     type SystemUnderTest = Assembly;
-    type Reference = AssemblyRef;
+    type Reference = Self;
 
     #[expect(clippy::expect_used, reason = "empty assembly must construct in the model harness")]
     fn init_test(_: &BTreeMap<usize, (Isometry3<f64>, Primitive)>) -> Self::SystemUnderTest { Assembly::new(BvhBuildStrategy::Binned, []).expect("empty model assembly constructs") }
@@ -122,12 +122,11 @@ impl StateMachineTest for AssemblyHarness {
         .collect();
         let tol = as_const!(PositiveFinite, 0.25);
         let projected = |assembly| project(assembly, &probes, None).expect("projection succeeds");
-        let live_projection = projected(state);
-        let fresh_projection = projected(&fresh);
+        let [live_projection, fresh_projection] = [state, &fresh].map(projected);
         assert_eq!(live_projection.len(), probes.len());
-        assert_eq!(
-            live_projection.iter().map(|entry| entry.map(|projection| projection.element)).collect::<Vec<_>>(),
-            fresh_projection.iter().map(|entry| entry.map(|projection| slots[projection.element])).collect::<Vec<_>>()
+        assert!(
+            live_projection.iter().map(|entry| entry.map(|projection| projection.element)).eq(fresh_projection.iter().map(|entry| entry.map(|projection| slots[projection.element]))),
+            "projection elements differ for slots {slots:?}: {live_projection:?} vs {fresh_projection:?}"
         );
         live_projection.into_iter().flatten().zip(fresh_projection.into_iter().flatten()).for_each(|(got, want)| {
             assert_abs_diff_eq!(got.distance, want.distance, epsilon = 1.0e-9);
@@ -135,12 +134,11 @@ impl StateMachineTest for AssemblyHarness {
             assert_eq!(got.subshape, want.subshape);
         });
         let contained = |assembly| containing(assembly, &probes, tol).expect("containing succeeds");
-        let live_containment = contained(state);
-        let fresh_containment = contained(&fresh);
+        let [live_containment, fresh_containment] = [state, &fresh].map(contained);
         assert_eq!(live_containment.len(), probes.len());
-        assert_eq!(
-            live_containment.iter().map(|group| group.iter().map(|projection| projection.element).collect::<Vec<_>>()).collect::<Vec<_>>(),
-            fresh_containment.iter().map(|group| group.iter().map(|projection| slots[projection.element]).collect::<Vec<_>>()).collect::<Vec<_>>()
+        assert!(
+            live_containment.iter().eq_by(&fresh_containment, |got, want| got.iter().map(|entry| entry.element).eq(want.iter().map(|entry| slots[entry.element]))),
+            "containment elements differ for slots {slots:?}: {live_containment:?} vs {fresh_containment:?}"
         );
         live_containment.into_iter().flatten().zip(fresh_containment.into_iter().flatten()).for_each(|(got, want)| {
             assert_abs_diff_eq!(got.distance, want.distance, epsilon = 1.0e-9);
@@ -157,24 +155,31 @@ impl StateMachineTest for AssemblyHarness {
         };
         let live_separations: Vec<_> = separations_for(state).into_iter().sorted_by_key(|clash| clash.left).collect();
         let fresh_separations: Vec<_> = separations_for(&fresh).into_iter().sorted_by_key(|clash| clash.left).collect();
-        assert_eq!(live_separations.iter().map(|clash| clash.left).collect::<Vec<_>>(), fresh_separations.iter().map(|clash| slots[clash.left]).collect::<Vec<_>>());
-        iter::zip(live_separations, fresh_separations).for_each(|(got, want)| assert_abs_diff_eq!(distance(got), distance(want), epsilon = 1.0e-8));
-        let ray_inputs: Vec<_> = probes.iter().map(|probe| (Point3::new(-10.0, probe.y, probe.z), Unit::new_normalize(Vector3::x()), ..)).collect();
-        let crossed = |assembly| rays::crossings(assembly, ray_inputs.clone()).expect("crossings succeeds");
-        let fresh_crossings = crossed(&fresh).into_iter().map(|group| group.into_iter().map(|hit| Hit { element: slots[hit.element], ..hit }).collect()).collect::<Vec<Vec<_>>>();
-        assert_eq!(crossed(state), fresh_crossings);
-        let hits_for = |assembly| rays::hits(assembly, ray_inputs.clone()).expect("hits succeeds");
-        let fresh_hits = hits_for(&fresh).into_iter().map(|hit| hit.map(|hit| Hit { element: slots[hit.element], ..hit })).collect::<Vec<_>>();
-        assert_eq!(hits_for(state), fresh_hits);
-        let occluded_for = |assembly| rays::occluded(assembly, ray_inputs.clone()).expect("occluded succeeds");
+        assert_eq!(live_separations.len(), fresh_separations.len());
+        iter::zip(live_separations, fresh_separations).for_each(|(got, want)| {
+            assert_eq!(got.left, slots[want.left]);
+            assert_abs_diff_eq!(distance(got), distance(want), epsilon = 1.0e-8);
+        });
+        let ray_inputs = || probes.par_iter().map(|probe| (Point3::new(-10.0, probe.y, probe.z), Vector3::x_axis(), ..));
+        let restore = |hit: Hit| Hit { element: slots[hit.element], ..hit };
+        let crossed = |assembly| rays::crossings(assembly, ray_inputs()).expect("crossings succeeds");
+        let [live_crossings, fresh_crossings] = [state, &fresh].map(crossed);
+        assert!(
+            live_crossings.iter().eq_by(&fresh_crossings, |got, want| got.iter().copied().eq(want.iter().copied().map(restore))),
+            "crossings differ for slots {slots:?}: {live_crossings:?} vs {fresh_crossings:?}"
+        );
+        let hits_for = |assembly| rays::hits(assembly, ray_inputs()).expect("hits succeeds");
+        let [live_hits, fresh_hits] = [state, &fresh].map(hits_for);
+        assert!(live_hits.iter().copied().eq(fresh_hits.iter().map(|hit| hit.map(restore))), "hits differ for slots {slots:?}: {live_hits:?} vs {fresh_hits:?}");
+        let occluded_for = |assembly| rays::occluded(assembly, ray_inputs()).expect("occluded succeeds");
         assert_eq!(occluded_for(state), occluded_for(&fresh));
-        let sweep_inputs: Vec<_> = ray_inputs.iter().map(|&(probe, dir, bound)| (Isometry3::translation(probe.x, probe.y, probe.z), SharedShape::ball(0.15), dir, bound)).collect();
-        let swept = |assembly| rays::sweeps(assembly, tol, sweep_inputs.clone()).expect("sweeps succeeds");
-        let fresh_sweeps = swept(&fresh).into_iter().map(|entry| entry.map(|obstruction| Obstruction { element: slots[obstruction.element], ..obstruction })).collect::<Vec<_>>();
-        let live_sweeps = swept(state);
-        assert_eq!(
-            live_sweeps.iter().map(|entry| entry.map(|obstruction| obstruction.element)).collect::<Vec<_>>(),
-            fresh_sweeps.iter().map(|entry| entry.map(|obstruction| obstruction.element)).collect::<Vec<_>>()
+        let body = SharedShape::ball(0.15);
+        let swept =
+            |assembly| rays::sweeps(assembly, tol, ray_inputs().map(|(probe, dir, bound)| (Isometry3::translation(probe.x, probe.y, probe.z), body.clone(), dir, bound))).expect("sweeps succeeds");
+        let [live_sweeps, fresh_sweeps] = [state, &fresh].map(swept);
+        assert!(
+            live_sweeps.iter().map(|entry| entry.map(|hit| hit.element)).eq(fresh_sweeps.iter().map(|entry| entry.map(|hit| slots[hit.element]))),
+            "sweep elements differ for slots {slots:?}: {live_sweeps:?} vs {fresh_sweeps:?}"
         );
         live_sweeps.into_iter().flatten().zip(fresh_sweeps.into_iter().flatten()).for_each(|(got, want)| {
             assert_abs_diff_eq!(got.time_of_impact, want.time_of_impact, epsilon = 1.0e-8);
@@ -205,9 +210,9 @@ fn placement_accumulates_refusals_and_leaves_batch_unapplied() -> Result<(), Fai
         (4, Some((Isometry3::translation(f64::INFINITY, 0.0, 0.0), SharedShape::ball(1.0)))),
         (usize::MAX, Some((Isometry3::translation(1.0e200, 0.0, 0.0), SharedShape::ball(1.0)))),
     ]);
-    let errors = rejected.err().ok_or(Failure::Missing(Missing::PlacementRefusal))?;
+    let errors = rejected.err().ok_or(Location::caller())?;
     assert_matches!(errors.as_ref(), [ProximityError::Capacity { count: usize::MAX }, ProximityError::NonFinite { indices }] if indices.as_ref() == &[1, 2]);
-    let retained = project(&live, &[Point3::new(3.0, 0.0, 0.0)], None)?[0].ok_or(Failure::Missing(Missing::RetainedBall))?;
+    let retained = project(&live, &[Point3::new(3.0, 0.0, 0.0)], None)?[0].ok_or(Location::caller())?;
     assert_eq!(retained.element, 0);
     assert_abs_diff_eq!(retained.distance, 2.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(retained.point.coords.as_slice(), [1.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-12);
@@ -233,5 +238,5 @@ fn placement_batch_obeys_sparse_indices_and_last_change_for_repeated_slot() -> R
 prop_state_machine! {
     #![proptest_config(proptest::test_runner::Config::with_cases(64))]
     #[test]
-    fn incremental_place_matches_fresh_assembly_on_every_step(sequential 1..25 => AssemblyHarness);
+    fn incremental_place_matches_fresh_assembly_on_every_step(sequential 1..25 => AssemblyRef);
 }

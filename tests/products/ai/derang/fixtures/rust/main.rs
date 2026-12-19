@@ -18,11 +18,13 @@ struct Arguments {
 fn main() -> io::Result<()> {
     let names = ["ada", "grace", "linus"];
     let Arguments { paced } = Arguments::parse();
-    paced.then(|| writeln!(io::stdout(), "{}", process::id())).transpose()?;
-    let mut input = paced.then(|| io::stdin().lock().lines());
-    iter::from_fn(|| input.as_mut().map_or(Some(Ok(())), |lines| lines.next().map(|line| line.map(drop)))).enumerate().try_for_each(|(value, received)| {
+    let mut output = io::stdout().lock();
+    paced.then(|| writeln!(output, "{}", process::id())).transpose()?;
+    let mut input = paced.then(|| io::stdin().lock());
+    let steps = iter::repeat_with(|| input.as_mut().map(|stream| stream.skip_until(b'\n')).transpose());
+    steps.take_while(|step| !matches!(step, Ok(Some(0)))).enumerate().try_for_each(|(step_index, received)| {
         received?;
-        let following = value + names.len();
-        writeln!(io::stdout(), "{following}")
+        let following = step_index + names.len();
+        writeln!(output, "{following}")
     })
 }

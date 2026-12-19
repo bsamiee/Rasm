@@ -21,9 +21,14 @@ use rustc_middle::ty::{self, Ty, TyCtxt, TypeVisitableExt as _, UpvarId, UpvarPa
 use rustc_trait_selection::regions::test_region_obligations;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
-use super::{text_source, untyped_kind};
+use crate::bodies::{constructed, fn_item_value, parameter};
+use crate::definitions::{associated_trait, impl_owner, path, paths};
+use crate::errors::{text_source, untyped_kind};
 use crate::macros::{assertions, cargo_test_target};
-use crate::{Renderings, associated_trait, constructed, emit, expanded_externally, fn_item_value, impl_owner, in_test, is_error, is_text, parameter, path, paths, pointee, result_parts, signature};
+use crate::origins::{expanded_externally, in_test};
+use crate::renderings::Renderings;
+use crate::report::emit;
+use crate::types::{is_error, is_text, pointee, result_parts, signature};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

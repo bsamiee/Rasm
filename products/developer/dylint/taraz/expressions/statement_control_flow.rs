@@ -13,7 +13,10 @@ use rustc_middle::ty;
 use rustc_span::Symbol;
 use rustc_span::hygiene::DesugaringKind;
 
-use crate::{called_once, emit, expanded_externally, fn_once_outputs, parameter_of};
+use crate::bodies::parameter_of;
+use crate::origins::expanded_externally;
+use crate::report::emit;
+use crate::types::{called_once, fn_once_outputs};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,7 +66,7 @@ impl Statement {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, a two-arm `match` with one empty arm, `map` run for its effect, `return` before the tail, `Err(..)?`, and reassignment of local variables");
+lint!(STATEMENT_CONTROL_FLOW: "loops, `if` without `else`, empty match arms, `map` for effects, early `return`, `Err(..)?` and local reassignment");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

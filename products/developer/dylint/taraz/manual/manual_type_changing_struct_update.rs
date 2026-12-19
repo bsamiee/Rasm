@@ -8,15 +8,15 @@ use rustc_hir::{Expr, ExprField, ExprKind, StructTailExpr};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 
-use crate::{Gate, emit, expanded_externally, suggest};
+use crate::gate::Gate;
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     gate: Gate = Gate::language(tcx, shared.msrv, sym::type_changing_struct_update),
 }; MANUAL_TYPE_CHANGING_STRUCT_UPDATE: "struct literals copying each unchanged field from the same struct with other type arguments");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

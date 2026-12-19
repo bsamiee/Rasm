@@ -1,7 +1,0 @@
-#![feature(integer_casts)]
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod workloads;
-
-fn main() { rasm_bench::must(rasm_bench::smoke(workloads::cases())) }

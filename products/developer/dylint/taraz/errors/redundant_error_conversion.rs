@@ -12,8 +12,13 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, FieldDef, TypeVisitableExt as _, VariantDef};
 
-use super::derives;
-use crate::{Gate, associated_trait, awaited_output, constructed, derived_impl, emit, expanded_externally, impl_owner, is_error, parameter, result_parts, suggest};
+use crate::bodies::{constructed, parameter};
+use crate::definitions::{associated_trait, impl_owner};
+use crate::errors::derives;
+use crate::gate::Gate;
+use crate::origins::{derived_impl, expanded_externally};
+use crate::report::{emit, suggest};
+use crate::types::{awaited_output, is_error, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

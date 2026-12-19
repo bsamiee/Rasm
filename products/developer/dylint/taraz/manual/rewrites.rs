@@ -15,14 +15,17 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::mir::FakeReadCause;
 use rustc_middle::ty;
 
+use crate::bodies::receiver_and_arguments;
 use crate::template::{Rewrite, Templates};
-use crate::{collects_vec, receiver_and_arguments, signature, uses_global_allocator};
+use crate::types::{collects_vec, signature, uses_global_allocator};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 macro_rules! rewrites {
+    (@when) => { None };
+    (@when $when:path) => { Some($when) };
     ($($lint:ident: $description:literal { $($message:literal ($($hole:ident $(: $($held:path)|+)?),+) [$($before:expr),+ $(,)?] $(if $when:path)? => $after:expr;)+ })+) => {
-        lint!(|tcx, shared| Pass { templates: Templates = Templates::new(tcx, shared, REWRITES) }; $($lint: $description),+);
+        lint!(|tcx, shared| Pass { templates: Templates = Templates::new(tcx, shared.msrv, REWRITES) }; $($lint: $description),+);
 
         static REWRITES: &[Rewrite] = &[$($(Rewrite {
             lint: $lint,
@@ -30,7 +33,7 @@ macro_rules! rewrites {
             holes: &[$((stringify!($hole), &[$($(stringify!($held)),+)?])),+],
             before: &[$(stringify!($before)),+],
             after: stringify!($after),
-            when: &[$($when)?],
+            when: rewrites!(@when $($when)?),
         }),+),+];
     };
 }

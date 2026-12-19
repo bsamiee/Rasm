@@ -5,7 +5,9 @@ use cavalier_contours::shape_algorithms::{IndexedPolyline, OffsetLoop, Shape, Sh
 use itertools::Itertools as _;
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 
-use crate::{Closure, PlanarError, Polyline, Region, Scaling, measured, resulting, surviving};
+use crate::paths::{Closure, Polyline, measured, surviving};
+use crate::regions::{Scaling, resulting};
+use crate::{PlanarError, Region};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,13 +20,13 @@ pub fn parallel(
 ) -> Result<Vec<Polyline<{ Closure::Open }>>, PlanarError> {
     let scaling = Scaling::of([&polyline.outline.polyline]);
     let restored = scaling.inverse();
-    offset(&scaling.indexed(&polyline.outline.polyline), scaling.length(distance.get()), scaling.length(tolerance.get()), touching_loop_behavior, coincident_segment_behavior)
+    offset(&scaling.indexed(&polyline.outline), scaling.length(distance.get()), scaling.length(tolerance.get()), touching_loop_behavior, coincident_segment_behavior)
         .iter()
         .filter_map(|outline| surviving::<{ Closure::Open }>(restored.vertices(outline), tolerance).map(|kept| kept.map(measured)).transpose())
         .collect()
 }
 
-pub fn region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
+pub fn offset_region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
     let rings = iter::chain(&region.shape.ccw_plines, &region.shape.cw_plines).map(|ring| &ring.polyline);
     let scaling = Scaling::of(rings.clone());
     let shape = &Shape::from_plines(rings.map(|outline| scaling.outline(outline)));

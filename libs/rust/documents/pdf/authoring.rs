@@ -20,7 +20,7 @@ use krilla::outline::Outline;
 use krilla::page::PageSettings;
 use krilla::surface::Surface;
 use krilla::tagging::TagTree;
-use kurbo::Point;
+use kurbo::{Point, Size};
 use nonempty_collections::{IntoNonEmptyIterator, NonEmptyIterator as _, nev};
 use pdf_oxide::compliance::validate_pdf_x;
 use rasm_drawing::pages::{self, Destination, Page};
@@ -34,7 +34,7 @@ use self::standards::Standards;
 use self::tagging::Leaves;
 use crate::layers::{self, Group};
 use crate::navigation::{self, Navigation};
-use crate::{Document, PdfError, Refusal, Subject, measurement};
+use crate::{Document, PdfError, Refusal, Subject, measurement, metadata};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
         .map(|(index, page)| {
             let located = |error: PdfError| (Subject::Page(index), error);
             let scale = page.unit.get::<point_computer>();
-            let sized = Validated::from(crate::extent(page.size * scale).map_err(located));
+            let sized = Validated::from(extent(page.size * scale).map_err(located));
             let paper = page
                 .viewports
                 .iter()
@@ -143,7 +143,7 @@ pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
     let mut resizer = fast_image_resize::Resizer::new();
     rasters::frames(tiff)?.into_iter().enumerate().try_for_each(|(index, frame)| {
         let (paper, raster) = frame?;
-        let size = crate::extent(paper)?;
+        let size = extent(paper)?;
         let image = rasters::image(&raster, rasters::target(&raster, paper, options.resolution), &mut resizer).map_err(|error| PdfError::Refused(nev![(Subject::Page(index), error)]))?;
         document.start_page_with(dimensioned(size)).surface().draw_image(image, size);
         Ok::<_, PdfError>(())
@@ -179,16 +179,16 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
     navigation::write(&mut structure, &options.navigation)?;
     let identifiers = structure.page_iter().collect::<Vec<_>>();
     iter::zip(identifiers, sheets).try_for_each(|(identifier, sheet)| {
-        crate::edited_fields(&structure, structure.get_dictionary(identifier)?, &options.application, &sheet.fields, options.created.timestamp())?
+        metadata::edited_fields(&structure, structure.get_dictionary(identifier)?, &options.application, &sheet.fields, options.created.timestamp())?
             .map(|edited| structure.get_dictionary_mut(identifier).map(|dictionary| *dictionary = edited))
             .transpose()
             .map(|_| ())
     })?;
-    let document = crate::saved(structure)?;
+    let document = Document::from_structure(structure)?;
     match &options.standards.press {
         None => Ok(document),
         Some(press) => {
-            let verdict = validate_pdf_x(&mut crate::engine(&document)?, press.level)?;
+            let verdict = validate_pdf_x(&mut document.engine()?, press.level)?;
             verdict.is_compliant.then_some(document).ok_or(PdfError::Nonconforming { level: press.level, errors: verdict.errors })
         }
     }
@@ -196,9 +196,11 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
 
 fn dimensioned(size: geom::Size) -> PageSettings { PageSettings::new(size).with_trim_box(geom::Rect::from_xywh(0.0, 0.0, size.width(), size.height())) }
 
+pub(crate) fn extent(size: Size) -> Result<geom::Size, PdfError> { geom::Size::from_wh(size.width.cast::<f32>(), size.height.cast::<f32>()).ok_or(PdfError::Area(size.to_rect())) }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod content;
 mod rasters;
-pub(crate) mod standards;
+pub mod standards;
 mod tagging;

@@ -1,61 +1,74 @@
 use std::sync::Arc;
 
-use rasm_mcp::{Hub, refuse};
-use rmcp::model::{CancelledNotificationParam, ClientCapabilities, ClientConfig, ClientResult, ConstString as _, ServerNotification, ServerRequest};
+use rasm_mcp::Hub;
+use rasm_mcp::errors::{fail, refuse};
+use rmcp::handler::client::progress::ProgressDispatcher;
+use rmcp::model::{ClientCapabilities, ClientConfig, ClientResult, ServerNotification, ServerRequest};
 #[expect(deprecated, reason = "rmcp deprecates roots under SEP-2577, and servers opened with initialize still ask for them")]
 use rmcp::model::{ListRootsResult, Root};
-use rmcp::service::{NotificationContext, PeerRequestOptions, RequestContext};
-use rmcp::{ErrorData, Peer, RoleClient, RoleServer, Service, ServiceError};
-use tokio::sync::broadcast;
+use rmcp::service::{NotificationContext, RequestContext};
+use rmcp::{ErrorData, RoleClient, Service, ServiceError};
+use tokio::sync::{broadcast, oneshot};
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use super::Relay;
+use super::{Callback, Relay};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(super) struct Upstream(pub(super) Arc<Hub<Relay>>);
+pub(super) struct Upstream {
+    pub(super) hub: Arc<Hub<Relay>>,
+    pub(super) stopping: CancellationToken,
+    pub(super) progress: ProgressDispatcher,
+}
 
 #[expect(deprecated, reason = "rmcp deprecates roots and sampling under SEP-2577, and servers opened with initialize still ask for both")]
 impl Service<RoleClient> for Upstream {
     async fn handle_request(&self, request: ServerRequest, context: RequestContext<RoleClient>) -> Result<ClientResult, ErrorData> {
-        let relay = self.0.service();
-        relay.hear();
-        let routed = async |caller: Result<Peer<RoleServer>, ErrorData>, input: ServerRequest| {
-            let asked = caller?.send_cancellable_request(input, PeerRequestOptions::no_options()).await.map_err(refuse)?;
-            let (peer, id) = (asked.peer.clone(), asked.id.clone());
-            let received = tokio::select! {
-                received = asked.await_response() => received,
-                () = context.ct.cancelled() => peer.notify_cancelled(CancelledNotificationParam::new(Some(id), None)).await.and(Err(ServiceError::Cancelled { reason: None })),
-            };
-            received.map_err(refuse)
+        let dispatched = async {
+            let relay = self.hub.service();
+            relay.hear();
+            match request {
+                ServerRequest::PingRequest(_) => Ok(ClientResult::empty(())),
+                ServerRequest::ListRootsRequest(_) => Ok(ListRootsResult::new(Url::from_directory_path(&relay.command.directory).into_iter().map(Root::new).collect()).into()),
+                asked @ (ServerRequest::CreateMessageRequest(_) | ServerRequest::ElicitRequest(_) | ServerRequest::CustomRequest(_)) => {
+                    let caller = relay.caller(asked.method())?;
+                    let (response, received) = oneshot::channel();
+                    caller.send(Callback { request: asked, response }).await.map_err(fail)?;
+                    received.await.map_err(fail)?
+                }
+                _ => Err(refuse(ServiceError::UnexpectedResponse)),
+            }
         };
-        match request {
-            ServerRequest::PingRequest(_) => Ok(ClientResult::empty(())),
-            ServerRequest::ListRootsRequest(_) => Ok(ListRootsResult::new(Url::from_directory_path(&relay.command.directory).into_iter().map(Root::new).collect()).into()),
-            ServerRequest::CreateMessageRequest(asked) => routed(relay.caller(asked.method.as_str()), asked.into()).await,
-            ServerRequest::ElicitRequest(asked) => routed(relay.caller(asked.method.as_str()), asked.into()).await,
-            ServerRequest::CustomRequest(asked) => routed(relay.caller(&asked.method), asked.into()).await,
-            _ => Err(refuse(ServiceError::UnexpectedResponse)),
+        tokio::select! {
+            biased;
+            () = self.stopping.cancelled() => Err(refuse(ServiceError::TransportClosed)),
+            () = context.ct.cancelled() => Err(refuse(ServiceError::Cancelled { reason: None })),
+            result = dispatched => result,
         }
     }
 
     async fn handle_notification(&self, notification: ServerNotification, _: NotificationContext<RoleClient>) -> Result<(), ErrorData> {
-        let relay = self.0.service();
-        relay.hear();
-        match notification {
-            ServerNotification::ProgressNotification(reported) => relay.progress.handle_notification(reported.params).await,
-            ServerNotification::LoggingMessageNotification(logged) => {
-                tracing::debug!(level = ?logged.params.level, logger = logged.params.logger, data = %logged.params.data, "server log message")
-            }
-            notice @ (ServerNotification::ResourceUpdatedNotification(_)
-            | ServerNotification::ResourceListChangedNotification(_)
-            | ServerNotification::ToolListChangedNotification(_)
-            | ServerNotification::PromptListChangedNotification(_)) => {
-                let (Ok(_) | Err(broadcast::error::SendError(_))) = relay.notifier.send(notice);
-            }
-            _ => {}
-        }
+        self.stopping
+            .run_until_cancelled(async {
+                let relay = self.hub.service();
+                relay.hear();
+                match notification {
+                    ServerNotification::ProgressNotification(reported) => self.progress.handle_notification(reported.params).await,
+                    ServerNotification::LoggingMessageNotification(logged) => {
+                        tracing::debug!(level = ?logged.params.level, logger = logged.params.logger, data = %logged.params.data, "server log message")
+                    }
+                    notice @ (ServerNotification::ResourceUpdatedNotification(_)
+                    | ServerNotification::ResourceListChangedNotification(_)
+                    | ServerNotification::ToolListChangedNotification(_)
+                    | ServerNotification::PromptListChangedNotification(_)) => {
+                        let (Ok(_) | Err(broadcast::error::SendError(_))) = relay.notifier.send(notice);
+                    }
+                    _ => {}
+                }
+            })
+            .await;
         Ok(())
     }
 

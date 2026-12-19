@@ -82,7 +82,7 @@ Iterators built by hand take the std constructor over the state they carry:
 
 Results built across items come from the collect family or a by-value fold, the form decided by what later steps read:
 - Records grown across items fold by value (`fold(init, |state, item| State { count: state.count + 1, ..state })`)
-- Sequences threaded through a fold take `imbl::Vector` (`kept + Vector::unit(run)`, `split_at`), each step sharing structure
+- Collect into the final sequence once. Use a persistent vector when readers retain earlier versions while building later ones
 - Fields read from one collected set derive one by one after it (`reduce(f64::min)`, `sum`)
 - Owned buffers the size of the output fold in place (`fold(limits, |mut limits, row| { Zip::from(&mut limits).and(row).for_each(..); limits })`)
 - Scatters to computed indices fold into one buffer allocated before the fold

@@ -1,4 +1,5 @@
 use core::f64::consts::{PI, TAU};
+use core::fmt::Write as _;
 use core::iter;
 use core::num::NonZero;
 use core::range::Range;
@@ -7,14 +8,16 @@ use std::io::Cursor;
 use bounded_integer::BoundedU8;
 use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
-use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp, ToSpan as _, civil};
+use jiff::tz::{Offset, TimeZone};
+use jiff::{SignedDuration, ToSpan as _, civil};
 use nalgebra::UnitQuaternion;
 use ndarray::{ArrayView1, s};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_site::solar::dome::patches;
+use rasm_site::solar::{Refraction, Sun};
 use rasm_site::{Elevation, Place, Position};
-use rasm_solar_geometry::{Refraction, Sun, patches};
-use rasm_weather::{Hour, Hours, Matrix, Model, Sky, epw, gridded, irradiance, matrix};
+use rasm_weather::sky::{Matrix, Model, Sky, irradiance, matrix};
+use rasm_weather::{Hour, Hours, epw, gridded};
 use strum::VariantArray as _;
 use uom::si::angle::{degree, radian};
 use uom::si::f64::{Angle, HeatFluxDensity, Length, Ratio, ThermodynamicTemperature, Velocity};
@@ -25,7 +28,7 @@ use uom::si::solid_angle::steradian;
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::velocity::meter_per_second;
 
-use super::solar_geometry::{Block, Exposure, place};
+use super::solar::{Block, Exposure, place};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,9 +43,9 @@ enum Distribution {
 
 const RECORDS: [u32; 2] = [744, 87_600];
 const HOURS_PER_YEAR: u32 = 8_760;
-const MONTH_DAYS: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const EXPOSED_DAYS: u32 = 31;
 const WIND: f64 = 20.0;
+const FORECAST: civil::Date = civil::date(2024, 1, 1);
 const LEADS: u16 = 24;
 const LATTICE: u8 = 64;
 
@@ -173,27 +176,32 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         [1_u8, 100],
         |years| (Id::new("typical-year", "multi-year", Size::new(u64::from(years), "years")), Throughput::Elements(u64::from(years) * u64::from(HOURS_PER_YEAR))),
         |years| {
-            let others = (1_u8..).flat_map(|step| [0.125 * f64::from(step), -0.125 * f64::from(step)]).take(usize::from(years - 1)).collect_vec();
-            let planted = WIND + others.iter().sum::<f64>() / f64::from((years - 1).max(1));
-            let winds = iter::once(planted).chain(others.iter().map(|offset| WIND + offset)).collect_vec();
-            let records = civil::date(1991, 1, 1)
+            let others = (1_u8..).flat_map(|step| [0.125 * f64::from(step), -0.125 * f64::from(step)]).take(usize::from(years - 1));
+            let planted = WIND + others.clone().sum::<f64>() / f64::from((years - 1).max(1));
+            let winds = iter::once(planted).chain(others.map(|offset| WIND + offset)).collect_vec();
+            let first = civil::date(1991, 1, 1);
+            let records = first
                 .series(1.day())
-                .take_while(|date| date.year() < 1991 + i16::from(years))
-                .filter(|date| (date.month(), date.day()) != (2, 29))
+                .take_while(|date| date.year() < first.year() + i16::from(years))
+                .filter(|date| date.day_of_year_no_leap().is_some())
+                .map(|date| {
+                    let index = date.year() - first.year();
+                    let month = civil::date(first.year(), date.month(), 1);
+                    let base = (i16::from(date.day()) - 1 + index).rem_euclid(i16::from(month.days_in_month()));
+                    (must(Offset::UTC.to_timestamp(date.at(0, 0, 0, 0))), f64::from(date.month()), f64::from(base), winds[usize::from(index.unsigned_abs())])
+                })
                 .cartesian_product(0..24_i8)
-                .map(|(date, hour)| {
-                    let index = date.year() - 1991;
-                    let base = (i16::from(date.day()) - 1 + index).rem_euclid(i16::from(MONTH_DAYS[usize::from(date.month().unsigned_abs()) - 1]));
-                    let start = must(TimeZone::UTC.to_timestamp(date.at(hour, 0, 0, 0)));
-                    let (month, hour) = (f64::from(date.month()), f64::from(hour));
+                .map(|((midnight, month, base, wind), hour)| {
+                    let start = midnight + SignedDuration::from_hours(i64::from(hour));
+                    let hour = f64::from(hour);
                     Hour {
                         interval: Range { start, end: start + SignedDuration::from_hours(1) },
                         dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(
-                            4.0_f64.mul_add((TAU * (hour - 15.0) / 24.0).cos(), 0.3_f64.mul_add(f64::from(base), 10.0_f64.mul_add((TAU * (month - 7.0) / 12.0).cos(), 12.0))),
+                            4.0_f64.mul_add((TAU * (hour - 15.0) / 24.0).cos(), 0.3_f64.mul_add(base, 10.0_f64.mul_add((TAU * (month - 7.0) / 12.0).cos(), 12.0))),
                         )),
-                        relative_humidity: Some(Ratio::new::<ratio>(0.01_f64.mul_add(f64::from(base), 0.4))),
-                        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>((700.0 * (PI * (hour - 6.0) / 12.0).sin()).max(0.0) * 0.02_f64.mul_add(f64::from(base), 1.0))),
-                        wind_speed: Some(Velocity::new::<meter_per_second>(winds[usize::from(index.unsigned_abs())])),
+                        relative_humidity: Some(Ratio::new::<ratio>(0.01_f64.mul_add(base, 0.4))),
+                        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>((700.0 * (PI * (hour - 6.0) / 12.0).sin()).max(0.0) * 0.02_f64.mul_add(base, 1.0))),
+                        wind_speed: Some(Velocity::new::<meter_per_second>(wind)),
                         ..
                     }
                 })
@@ -211,98 +219,76 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(summary(typical))
         },
     ))
-    .chain(
-        Case::new(
-            [100_u32, 10_000],
-            |sites| (Id::new("grib-sample", "affine", Size::new(u64::from(sites), "sites")), Throughput::Elements(u64::from(sites) * u64::from(LEADS))),
-            |sites| {
-                let (side, span) = (u32::from(LATTICE), u32::from(LATTICE - 1));
-                let cells = span.pow(2);
-                let places = (0..sites)
-                    .map(|index| {
-                        let cell = index * 13 % cells;
-                        let (row, column) = (f64::from(index / cells % 7 + 1) / 8.0, f64::from(index % 7 + 1) / 8.0);
-                        Place {
-                            position: must(Position::try_new(Angle::new::<degree>(f64::from(cell / span) + row), Angle::new::<degree>(f64::from(cell % span) + column))),
-                            elevation: must(Elevation::try_new(Length::new::<meter>(0.0))),
-                            zone: TimeZone::UTC,
-                        }
-                    })
-                    .collect();
-                let section = |number: u8, payload: Vec<u8>| [must(u32::try_from(payload.len() + 5)).to_be_bytes().to_vec(), vec![number], payload].concat();
-                let increments = iproduct!(0..LATTICE, 0..LATTICE).map(|(row, column)| row + 2 * column).collect_vec();
-                let grid = [
-                    vec![0],
-                    side.pow(2).to_be_bytes().to_vec(),
-                    vec![0, 0],
-                    0_u16.to_be_bytes().to_vec(),
-                    vec![6],
-                    vec![255; 15],
-                    side.to_be_bytes().repeat(2),
-                    0_u32.to_be_bytes().to_vec(),
-                    u32::MAX.to_be_bytes().to_vec(),
-                    0_u32.to_be_bytes().repeat(2),
-                    vec![0b0011_0000],
-                    ((side - 1) * 1_000_000).to_be_bytes().repeat(2),
-                    1_000_000_u32.to_be_bytes().repeat(2),
-                    vec![0b0100_0000],
-                ]
-                .concat();
-                let bytes = (1..=LEADS)
-                    .flat_map(|lead| {
-                        let payload = [
-                            section(1, [vec![0, 7, 0, 0, 35, 0, 1], 2024_u16.to_be_bytes().to_vec(), vec![1, 1, 0, 0, 0], vec![0, 1]].concat()),
-                            section(3, grid.clone()),
-                            section(
-                                4,
-                                [
-                                    vec![0, 0],
-                                    0_u16.to_be_bytes().to_vec(),
-                                    vec![0, 0, 2, 0, 1, 0, 0, 0, 1],
-                                    u32::from(lead).to_be_bytes().to_vec(),
-                                    vec![103, 0],
-                                    2_u32.to_be_bytes().to_vec(),
-                                    vec![255; 6],
-                                ]
-                                .concat(),
-                            ),
-                            section(5, [side.pow(2).to_be_bytes().to_vec(), vec![0, 0], (270.0_f32 + f32::from(lead) / 8.0).to_be_bytes().to_vec(), vec![0x80, 3, 0, 0, 8, 0]].concat()),
-                            section(6, vec![255]),
-                            section(7, increments.clone()),
-                            b"7777".to_vec(),
-                        ]
-                        .concat();
-                        [b"GRIB\0\0\0\x02".to_vec(), must(u64::try_from(payload.len() + 16)).to_be_bytes().to_vec(), payload].concat()
-                    })
-                    .collect();
-                Gridded { places, bytes }
-            },
-            |gridded| gridded::read(&gridded.places, [Cursor::new(gridded.bytes.as_slice())]),
-            |gridded, found| {
-                let found = found.as_ref().or_refuse("GRIB sampling")?;
-                Refused::equal(found.len(), gridded.places.len(), "one sample per site")?;
-                let forecast = Timestamp::constant(1_704_067_200, 0);
-                let temperatures = iter::zip(found, &gridded.places)
-                    .map(|(sample, place)| {
-                        let series = sample.members.get(&None).or_refuse("deterministic member")?;
-                        let (sampled, hours): (&Place, &[Hour]) = (series.as_ref(), series.as_ref());
-                        Refused::unless(sample.members.len() == 1 && sample.surface.is_none() && sampled == place && hours.len() == usize::from(LEADS), "site identity and one hour per forecast lead")
-                            .map(|()| iter::zip(iter::repeat(place), hours).zip(1..=LEADS))
-                    })
-                    .flatten_ok()
-                    .map(|reading| {
-                        let ((place, hour), lead) = reading?;
-                        let end = forecast + SignedDuration::from_hours(i64::from(lead));
-                        let expected = 270.0 + 2.0_f64.mul_add(place.position.longitude().get::<degree>(), f64::from(lead) + place.position.latitude().get::<degree>()) / 8.0;
-                        let temperature = hour.dry_bulb.or_refuse("interpolated temperature")?.get::<kelvin>();
-                        Refused::unless(hour.interval.end == end && hour.interval.start == end - SignedDuration::from_hours(1), "forecast valid times")?;
-                        Refused::near(temperature, expected, 1.0e-8, "affine field reproduced").and(Ok(temperature))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(digest(temperatures.into_iter().map(|temperature| (temperature * 1.0e6).round().to_le_bytes())))
-            },
-        ),
-    )
+    .chain(Case::new(
+        [100_u32, 10_000],
+        |sites| (Id::new("grib-sample", "affine", Size::new(u64::from(sites), "sites")), Throughput::Elements(u64::from(sites) * u64::from(LEADS))),
+        |sites| {
+            let (side, span) = (u32::from(LATTICE), u32::from(LATTICE - 1));
+            let cells = span.pow(2);
+            let places = (0..sites)
+                .map(|index| {
+                    let cell = index * 13 % cells;
+                    let (row, column) = (f64::from(index / cells % 7 + 1) / 8.0, f64::from(index % 7 + 1) / 8.0);
+                    Place {
+                        position: must(Position::try_new(Angle::new::<degree>(f64::from(cell / span) + row), Angle::new::<degree>(f64::from(cell % span) + column))),
+                        elevation: must(Elevation::try_new(Length::new::<meter>(0.0))),
+                        zone: TimeZone::UTC,
+                    }
+                })
+                .collect();
+            let section = |number, payload: &[u8]| [must(u32::try_from(payload.len() + 5)).to_be_bytes().as_slice(), &[number], payload].concat();
+            let increments = iproduct!(0..LATTICE, 0..LATTICE).map(|(row, column)| row + 2 * column).collect_vec();
+            let points = side.pow(2).to_be_bytes();
+            let bound = (span * 1_000_000).to_be_bytes();
+            let step = 1_000_000_u32.to_be_bytes();
+            let dimension = side.to_be_bytes();
+            let year = FORECAST.year().cast_unsigned().to_be_bytes();
+            let date = [FORECAST.month().cast_unsigned(), FORECAST.day().cast_unsigned(), 0, 0, 0, 0, 1];
+            let identified = section(1, &[&[0, 7, 0, 0, 35, 0, 1][..], &year, &date].concat());
+            let grid = section(
+                3,
+                &[&[0][..], &points, &[0, 0], &0_u16.to_be_bytes(), &[6], &[255; 15], &dimension, &dimension, &[0; 4], &[255; 4], &[0; 8], &[0b0011_0000], &bound, &bound, &step, &step, &[
+                    0b0100_0000,
+                ]]
+                .concat(),
+            );
+            let bitmap = section(6, &[255]);
+            let values = section(7, &increments);
+            let indicator = b"GRIB\0\0\0\x02";
+            let mut bytes = Vec::new();
+            (1..=LEADS).for_each(|lead| {
+                let product = section(4, &[&[0, 0][..], &0_u16.to_be_bytes(), &[0, 0, 2, 0, 1, 0, 0, 0, 1], &u32::from(lead).to_be_bytes(), &[103, 0], &2_u32.to_be_bytes(), &[255; 6]].concat());
+                let packing = section(5, &[points.as_slice(), &[0, 0], &(270.0_f32 + f32::from(lead) / 8.0).to_be_bytes(), &[0x80, 3, 0, 0, 8, 0]].concat());
+                let sections = [identified.as_slice(), &grid, &product, &packing, &bitmap, &values, b"7777"];
+                let length = must(u64::try_from(indicator.len() + size_of::<u64>() + sections.iter().map(|part| part.len()).sum::<usize>())).to_be_bytes();
+                bytes.extend(iter::chain([indicator.as_slice(), &length], sections).flatten());
+            });
+            Gridded { places, bytes }
+        },
+        |gridded| gridded::read(&gridded.places, [Cursor::new(gridded.bytes.as_slice())]),
+        |gridded, found| {
+            let found = found.as_ref().or_refuse("GRIB sampling")?;
+            Refused::equal(found.len(), gridded.places.len(), "one sample per site")?;
+            let forecast = must(Offset::UTC.to_timestamp(FORECAST.at(0, 0, 0, 0)));
+            iter::zip(found, &gridded.places)
+                .map(|(sample, place)| {
+                    let series = sample.members.get(&None).or_refuse("deterministic member")?;
+                    let (sampled, hours): (&Place, &[Hour]) = (series.as_ref(), series.as_ref());
+                    Refused::unless(sample.members.len() == 1 && sample.surface.is_none() && sampled == place && hours.len() == usize::from(LEADS), "site identity and one hour per forecast lead")
+                        .map(|()| iter::zip(iter::repeat(place), hours).zip(1..=LEADS))
+                })
+                .flatten_ok()
+                .map(|reading| {
+                    let ((place, hour), lead) = reading?;
+                    let end = forecast + SignedDuration::from_hours(i64::from(lead));
+                    let expected = 270.0 + 2.0_f64.mul_add(place.position.longitude().get::<degree>(), f64::from(lead) + place.position.latitude().get::<degree>()) / 8.0;
+                    let temperature = hour.dry_bulb.or_refuse("interpolated temperature")?.get::<kelvin>();
+                    Refused::unless(hour.interval.end == end && hour.interval.start == end - SignedDuration::from_hours(1), "forecast valid times")?;
+                    Refused::near(temperature, expected, 1.0e-8, "affine field reproduced").and(Ok(temperature))
+                })
+                .process_results(|temperatures| digest(temperatures.map(|temperature| (temperature * 1.0e6).round().to_le_bytes())))
+        },
+    ))
 }
 
 fn reading(latitude: Angle, index: u32) -> [f64; 5] {
@@ -319,7 +305,7 @@ fn reading(latitude: Angle, index: u32) -> [f64; 5] {
 
 fn climate(days: u32) -> Hours<Sun> {
     let site = place();
-    let year = Timestamp::constant(1_735_689_600, 0);
+    let year = must(Offset::UTC.to_timestamp(civil::date(2025, 1, 1).at(0, 0, 0, 0)));
     let flux = HeatFluxDensity::new::<watt_per_square_meter>;
     let records = (0..days * 24)
         .map(|index| {
@@ -340,16 +326,9 @@ fn climate(days: u32) -> Hours<Sun> {
 
 fn weather_file(records: u32) -> String {
     let latitude = place().position.latitude();
-    let hours = iter::zip(MONTH_DAYS, 1_u8..).flat_map(|(days, month)| (1..=days).map(move |day| (month, day))).cartesian_product(1..=24_u8).zip(0_u32..);
-    let rows = (2001_u32..).cartesian_product(hours).map(|(year, (((month, day), hour), index))| {
-        let [air, beam, diffuse, global, humidity] = reading(latitude, index);
-        format!(
-            "{year},{month},{day},{hour},60,\"A7,B8\",{air},{dew},{humidity},84900,101,902,311,\
-                 {global},{beam},{diffuse},32000,41000,23000,4567,270,3.7,8,5,12.5,1450,0,012345678,21,0.125,7,3,0.23,4.5,2",
-            dew = air - 5.0
-        )
-    });
-    let header = concat!(
+    let first = civil::date(2001, 1, 1);
+    let hours = first.series(1.day()).take_while(|date| date.year() == first.year()).cartesian_product(1..=24_u8).zip(0_u32..);
+    let mut text = String::from(concat!(
         "LOCATION,Front Range,Colorado,USA,Synthetic annual climate,012345,40,3,0,100\n",
         "DESIGN CONDITIONS,0\n",
         "TYPICAL/EXTREME PERIODS,0\n",
@@ -358,8 +337,19 @@ fn weather_file(records: u32) -> String {
         "COMMENTS 1,Deterministic seasonal climate\n",
         "COMMENTS 2,Hourly observations with every field stated\n",
         "DATA PERIODS,1,1,Data,Tuesday,1/1,12/31"
-    );
-    iter::once(header.to_owned()).chain(rows.take(must(usize::try_from(records)))).join("\n")
+    ));
+    (first.year()..).cartesian_product(hours).take(must(usize::try_from(records))).for_each(|(year, ((date, hour), index))| {
+        let [air, beam, diffuse, global, humidity] = reading(latitude, index);
+        must(write!(
+            text,
+            "\n{year},{month},{day},{hour},60,\"A7,B8\",{air},{dew},{humidity},84900,101,902,311,\
+                 {global},{beam},{diffuse},32000,41000,23000,4567,270,3.7,8,5,12.5,1450,0,012345678,21,0.125,7,3,0.23,4.5,2",
+            month = date.month(),
+            day = date.day(),
+            dew = air - 5.0,
+        ));
+    });
+    text
 }
 
 fn summary(hours: &Hours) -> u64 {

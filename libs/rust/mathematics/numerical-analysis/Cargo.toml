@@ -1,0 +1,51 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-numerical-analysis"
+version           = "0.1.0"
+edition.workspace = true
+publish           = false
+description       = "Numerical analysis: regression, interpolation, splines, roots, and quadrature"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+rayon                = { workspace = true }
+nonempty-collections = { workspace = true, public = true }
+thiserror            = { workspace = true }
+validated            = { workspace = true }
+derive_more          = { workspace = true }
+itertools            = { workspace = true }
+serde                = { workspace = true, public = true }
+nutype               = { workspace = true }
+strict-num           = { workspace = true, public = true }
+typed_floats         = { workspace = true, public = true }
+ordered-float        = { workspace = true }
+almost               = { workspace = true }
+bilby                = { workspace = true, public = true }
+csaps                = { workspace = true, public = true }
+dashu                = { workspace = true }
+faer                 = { workspace = true }
+libm                 = { workspace = true }
+nalgebra             = { workspace = true, public = true }
+ndarray              = { workspace = true, public = true }
+num-complex          = { workspace = true, public = true }
+num-dual             = { workspace = true, public = true }
+num-traits           = { workspace = true }
+basin                = { workspace = true, public = true, features = ["nalgebra"] }
+statrs               = { workspace = true, public = true }
+spade                = { workspace = true, public = true }
+rasm-stats           = { workspace = true, public = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

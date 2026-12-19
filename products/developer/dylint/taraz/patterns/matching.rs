@@ -20,10 +20,14 @@ use rustc_middle::ty;
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 use rustc_span::Symbol;
 
+use crate::bodies::receiver_and_arguments;
+use crate::definitions::path;
+use crate::gate::Gate;
 use crate::macros::has_temporary_drop;
-use crate::{Gate, emit, expanded_externally, in_test, path, receiver_and_arguments, suggest};
+use crate::origins::{expanded_externally, in_test};
+use crate::report::{emit, suggest};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     format_args: FormatArgsStorage = shared.format_args.clone(),
@@ -41,8 +45,6 @@ lint!(|tcx, shared| Pass {
     CHAINED_MATCHES: "repeated native pattern tests over the same stable subject",
     REDUNDANT_FIELD_WILDCARD: "struct patterns naming a field as `_` beside the `..` that already skips it",
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

@@ -1,9 +1,9 @@
+use core::iter;
 use core::mem::{self, Discriminant};
 use core::ops::ControlFlow;
-use core::{array, iter};
 
 use clippy_utils::higher::{ForLoop, Range, RangeTy, While};
-use clippy_utils::paths::{PathNS, lookup_path_str};
+use clippy_utils::paths::{PathNS, lookup_path};
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::source::{snippet, walk_span_to_context};
 use clippy_utils::sugg::{Sugg, make_binop};
@@ -23,9 +23,13 @@ use rustc_middle::ty::adjustment::{Adjust, Adjustment};
 use rustc_middle::ty::fast_reject::{SimplifiedType, TreatParams, simplify_type};
 use rustc_parse::lexer::StripTokens;
 use rustc_parse::{new_parser_from_source_str, unwrap_or_emit_fatal};
-use rustc_span::{FileName, Symbol, SyntaxContext};
+use rustc_span::{FileName, Symbol, SyntaxContext, kw};
 
-use crate::{Gate, Shared, emit, expanded_externally, fn_item_value, impl_owner, path, repeatable, suggest};
+use crate::bodies::{fn_item_value, repeatable};
+use crate::definitions::{impl_owner, path};
+use crate::gate::Gate;
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,10 +59,6 @@ enum Shape {
     Node(Kind, Vec<Self>),
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const HOLES: usize = 3;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 pub(crate) struct Rewrite {
@@ -67,7 +67,7 @@ pub(crate) struct Rewrite {
     pub(crate) holes: &'static [(&'static str, &'static [&'static str])],
     pub(crate) before: &'static [&'static str],
     pub(crate) after: &'static str,
-    pub(crate) when: &'static [for<'tcx> fn(&LateContext<'tcx>, &'tcx Expr<'tcx>, &[&'tcx Expr<'tcx>]) -> bool],
+    pub(crate) when: Option<for<'tcx> fn(&LateContext<'tcx>, &'tcx Expr<'tcx>, &[&'tcx Expr<'tcx>]) -> bool>,
 }
 
 struct Form {
@@ -90,7 +90,7 @@ pub(crate) struct Templates {
 }
 
 impl Templates {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared, rewrites: &'static [Rewrite]) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<rustc_attr_ir::RustcVersion>, rewrites: &'static [Rewrite]) -> Self {
         fn holes(shape: &Shape) -> Vec<usize> {
             match shape {
                 &Shape::Hole(hole) => vec![hole],
@@ -129,13 +129,13 @@ impl Templates {
                 (rewrite, types, after, before)
             })
             .fold(Self::default(), |mut templates, (rewrite, types, after, before)| {
-                let mut compiler = Compiler { tcx, holes: rewrite.holes, types, calls: Vec::new(), copies: &mut templates.copies };
+                let mut compiler = Compiler { tcx, holes: rewrite.holes, types, called: None, copies: &mut templates.copies };
                 let entry: Option<(Kind, Form)> = try {
                     let (written, _) = compiler.shape(&after)?;
-                    let called = compiler.calls.last().copied();
+                    let called = compiler.called;
                     let (shape, _) = compiler.shape(&before)?;
                     let (&head, _) = shape.try_as_node_ref()?;
-                    let gate = called.map_or(Gate::Open, |called| Gate::item(tcx, shared.msrv, Some(called)));
+                    let gate = called.map_or(Gate::Open, |called| Gate::item(tcx, msrv, Some(called)));
                     gate.open().then_some(())?;
                     (head, Form {
                         rewrite,
@@ -160,8 +160,8 @@ impl Templates {
             types: &[Option<SimplifiedType>],
             whole: &Shape,
             parts: &[&'tcx Expr<'tcx>],
-            bound: [Option<&'tcx Expr<'tcx>>; HOLES],
-        ) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
+            bound: &mut [Option<&'tcx Expr<'tcx>>],
+        ) -> Option<()> {
             let (_, shapes) = whole.try_as_node_ref()?;
             (shapes.len() == parts.len()).then_some(())?;
             let effects = parts.iter().map(|&part| {
@@ -172,12 +172,11 @@ impl Templates {
                     _ => None,
                 })
             });
-            iter::zip(shapes, iter::zip(parts, effects)).try_fold(bound, |bound, (shape, (&part, effect))| match shape {
+            iter::zip(shapes, iter::zip(parts, effects)).try_for_each(|(shape, (&part, effect))| match shape {
                 &Shape::Hole(hole) => {
                     let fits = types[hole].is_none_or(|held| simplify_type(cx.tcx, cx.typeck_results().expr_ty_adjusted(part).peel_refs(), TreatParams::AsRigid) == Some(held));
                     let repeats = bound[hole].is_none_or(|earlier| eq_expr_value(cx, earlier.span.ctxt(), earlier.peel_borrows(), part.peel_borrows()));
-                    let placed = array::from_fn::<_, HOLES, _>(|slot| (slot == hole).then_some(part));
-                    (fits && repeats).then_some(array::from_fn(|slot| bound[slot].or(placed[slot])))
+                    (fits && repeats).then(|| _ = bound[hole].get_or_insert(part))
                 }
                 Shape::Node(expected, _) => {
                     let (_, inner) = templates.node(cx, effect).filter(|(kind, _)| kind == expected)?;
@@ -188,8 +187,12 @@ impl Templates {
 
         fn render(site: &mut Site<'_, '_>, form: &rustc_ast::Expr, operand: bool) -> Option<Sugg<'static>> {
             match &form.kind {
-                rustc_ast::ExprKind::Path(None, named) if let [segment] = &*named.segments => site.hole(segment.ident.as_str()),
-                rustc_ast::ExprKind::AddrOf(_, mutability, part) if let Some(hole) = site.form.rewrite.holes.iter().position(|&(hole, _)| pprust::expr_to_string(part) == hole) => {
+                rustc_ast::ExprKind::Path(None, named) => site.hole(named.as_single_argless_ident()?.as_str()),
+                rustc_ast::ExprKind::AddrOf(_, mutability, part)
+                    if let rustc_ast::ExprKind::Path(None, path) = &part.kind
+                        && let Some(ident) = path.as_single_argless_ident()
+                        && let Some(hole) = site.form.rewrite.holes.iter().position(|&(hole, _)| ident.as_str() == hole) =>
+                {
                     let (typeck, held) = (site.cx.typeck_results(), site.holes[hole]);
                     let target = typeck.expr_ty_adjusted(held);
                     let borrow = |written: Sugg<'static>| if mutability.is_mut() { written.mut_addr() } else { written.addr() };
@@ -251,8 +254,13 @@ impl Templates {
             .and_then(|(kind, parts)| Some((self.forms.get(&kind)?, parts)))
             .into_iter()
             .flat_map(|(forms, parts)| forms.iter().map(move |form| (form, parts.clone())))
-            .filter_map(|(form, parts)| Some((form, terminator(form.unit)?, bind(self, cx, &form.types, &form.shape, &parts, [None; HOLES])?)))
-            .find(|&(form, _, bound)| {
+            .filter_map(|(form, parts)| {
+                let suffix = terminator(form.unit)?;
+                let mut bound = iter::repeat_n(None, form.types.len()).collect::<SmallVec<[_; 3]>>();
+                bind(self, cx, &form.types, &form.shape, &parts, &mut bound)?;
+                Some((form, suffix, bound))
+            })
+            .find(|(form, _, bound)| {
                 let held = bound.iter().enumerate().filter_map(|(hole, held)| Some((hole, held.as_ref()?.peel_borrows())));
                 form.repeated.is_empty()
                     || held.clone().all(|(_, held)| repeatable(cx, held) && !typeck.expr_ty(held).peel_refs().has_significant_drop(cx.tcx, cx.typing_env()))
@@ -270,7 +278,7 @@ impl Templates {
             .filter(|_| !expanded_externally(cx, span));
         if let Some((form, suffix, bound)) = found
             && let holes = bound.into_iter().flatten().collect::<Vec<_>>()
-            && form.rewrite.when.iter().all(|when| when(cx, expr, &holes))
+            && form.rewrite.when.is_none_or(|when| when(cx, expr, &holes))
         {
             let mut site = Site { cx, form, expr, holes: &holes, ctxt: span.ctxt(), applicability: form.gate.applicability() };
             let message = form
@@ -368,13 +376,26 @@ struct Compiler<'compiler, 'tcx> {
     tcx: TyCtxt<'tcx>,
     holes: &'static [(&'static str, &'static [&'static str])],
     types: Vec<Option<SimplifiedType>>,
-    calls: Vec<DefId>,
+    called: Option<DefId>,
     copies: &'compiler mut FxHashMap<DefId, DefId>,
 }
 
 impl Compiler<'_, '_> {
     fn named(&mut self, written: &rustc_ast::Expr) -> Option<DefId> {
-        let found = lookup_path_str(self.tcx, PathNS::Value, &pprust::expr_to_string(written).trim_start_matches("::").replace(['<', '>'], ""));
+        let (qualified, path) = match &written.kind {
+            rustc_ast::ExprKind::Path(qualified, path) => Some((qualified.as_deref(), path)),
+            _ => None,
+        }?;
+        let owner = match qualified {
+            Some(qualified)
+                if let rustc_ast::TyKind::Path(None, owner) = &qualified.ty.kind
+                    && qualified.position == 0 =>
+                Some(Some(owner.segments.iter())),
+            Some(_) => None,
+            None => Some(None),
+        }?;
+        let segments = owner.into_iter().flatten().chain(&path.segments).map(|segment| segment.ident.name).filter(|&name| name != kw::PathRoot).collect::<SmallVec<[_; 4]>>();
+        let found = lookup_path(self.tcx, PathNS::Value, &segments);
         let (&first, copies) = found.split_first()?;
         self.copies.extend(copies.iter().map(|&copy| (copy, first)));
         Some(first)
@@ -382,7 +403,7 @@ impl Compiler<'_, '_> {
 
     fn call<'form>(&mut self, called: DefId, receiver: Option<Shape>, arguments: impl IntoIterator<Item = &'form Box<rustc_ast::Expr>>) -> Option<(Shape, Option<SimplifiedType>)> {
         let parts = receiver.into_iter().map(Some).chain(arguments.into_iter().map(|argument| Some(self.shape(argument)?.0))).collect::<Option<_>>()?;
-        self.calls.push(called);
+        self.called = Some(called);
         Some((Shape::Node(Kind::Call(called), parts), simplify_type(self.tcx, self.tcx.fn_sig(called).skip_binder().skip_binder().output().peel_refs(), TreatParams::AsRigid)))
     }
 
@@ -401,10 +422,11 @@ impl Compiler<'_, '_> {
         let untyped = |shape| (shape, None);
         match &form.kind {
             rustc_ast::ExprKind::Paren(inner) => self.shape(inner),
-            rustc_ast::ExprKind::Path(..) => match self.holes.iter().position(|&(hole, _)| pprust::expr_to_string(form) == hole) {
-                Some(hole) => Some((Shape::Hole(hole), self.types[hole])),
-                None => self.named(form).map(|item| untyped(Shape::Node(Kind::Item(item), Vec::new()))),
-            },
+            rustc_ast::ExprKind::Path(qualified, written) =>
+                match written.as_single_argless_ident().filter(|_| qualified.is_none()).and_then(|ident| self.holes.iter().position(|&(hole, _)| ident.as_str() == hole)) {
+                    Some(hole) => Some((Shape::Hole(hole), self.types[hole])),
+                    None => self.named(form).map(|item| untyped(Shape::Node(Kind::Item(item), Vec::new()))),
+                },
             rustc_ast::ExprKind::Call(callee, arguments) => {
                 let item = self.named(callee)?;
                 self.call(item, None, arguments)

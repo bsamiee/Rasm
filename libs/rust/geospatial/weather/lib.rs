@@ -1,40 +1,31 @@
-#![feature(array_try_map, default_field_values, float_conversions, integer_casts, mut_restriction, once_cell_try, type_changing_struct_update)]
+#![feature(array_try_map, default_field_values, deref_patterns, float_conversions, integer_casts, mut_restriction, type_changing_struct_update)]
 
-use core::f64::consts::PI;
 use core::marker::PhantomData;
-use core::num::{NonZero, ParseIntError};
+use core::num::ParseIntError;
 use core::range::Range;
 use core::{fmt, iter};
 
 use basin::RootError;
-use gauss_quad::GaussLegendre;
 use grib::GribError;
 use itertools::Itertools as _;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Span, Timestamp, civil};
+use jiff::{SignedDuration, Timestamp, civil};
 use nalgebra::Vector2;
-use ndarray_interp::BuilderError;
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
-use rasm_site::Place;
-use rasm_solar_geometry::{Refraction, SolarError, Sun, lapsed, sampled};
-use solar_positioning::{PreparedPositions, SolarPosition};
+use rasm_site::solar::{Refraction, Sun};
+use rasm_site::{Place, SiteError};
 use thermalcomfort::environment::ScaleWindSpeedLogError;
 use thermalcomfort::{Humidity, Temperature};
-use uom::ConstZero as _;
-use uom::si::action::planck_constant;
 use uom::si::angle::radian;
-use uom::si::f64::{Action, Angle, HeatCapacity, HeatFluxDensity, Illuminance, Length, Luminance, Pressure, Ratio, ThermodynamicTemperature, Time, Velocity};
-use uom::si::heat_capacity::boltzmann_constant;
-use uom::si::heat_flux_density::watt_per_square_meter;
+use uom::si::f64::{Angle, HeatFluxDensity, Illuminance, Length, Luminance, Pressure, Ratio, ThermodynamicTemperature, Time, Velocity};
 use uom::si::length::meter;
 use uom::si::pressure::pascal;
 use uom::si::ratio::ratio;
 use uom::si::thermodynamic_temperature::kelvin;
-use uom::si::time::second;
-use uom::si::velocity::{meter_per_second, speed_of_light_in_vacuum};
-use uom::si::{self, ISQ, Quantity, SI};
-use uom::typenum::{N3, N4, P1, P2, P3, P4, Z0};
-use validated::Validated;
+use uom::si::velocity::meter_per_second;
+use uom::si::{self, Quantity, SI};
+
+use crate::series::length;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -111,9 +102,9 @@ impl<S> Hours<S> {
                     };
                     [
                         (hour.interval.is_empty() || index.checked_sub(1).and_then(|before| hours.get(before)).is_some_and(|before| hour.interval.start < before.interval.end))
-                            .then_some(Refusal::Hour { index, defect: Defect::Interval }),
-                        iter::chain(values, [height]).flatten().any(|value| !value.is_finite()).then_some(Refusal::Hour { index, defect: Defect::NonFinite }),
-                        hour.present_weather.is_some_and(|digits| digits.iter().any(|&digit| digit > 9)).then_some(Refusal::Hour { index, defect: Defect::Weather }),
+                            .then_some(Refusal::Hour { index, defect: HourDefect::Interval }),
+                        iter::chain(values, [height]).flatten().any(|value| !value.is_finite()).then_some(Refusal::Hour { index, defect: HourDefect::NonFinite }),
+                        hour.present_weather.is_some_and(|digits| digits.iter().any(|&digit| digit > 9)).then_some(Refusal::Hour { index, defect: HourDefect::WeatherCode }),
                     ]
                 })
                 .flatten(),
@@ -123,19 +114,19 @@ impl<S> Hours<S> {
 }
 
 impl Hours {
-    pub fn lit(self, refraction: Option<Refraction>, delta_t: Option<SignedDuration>) -> Result<Hours<Sun>, SolarError> { Sun::new(self.site, refraction, delta_t).map(|site| Hours { site, ..self }) }
+    pub fn lit(self, refraction: Option<Refraction>, delta_t: Option<SignedDuration>) -> Result<Hours<Sun>, SiteError> { Sun::new(self.site, refraction, delta_t).map(|site| Hours { site, ..self }) }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-pub enum Defect {
+pub enum HourDefect {
     #[display("spans an empty or reversed interval or starts before the previous hour ends")]
     Interval,
     #[display("holds a non-finite quantity")]
     NonFinite,
     #[display("holds a present weather digit above 9")]
-    Weather,
+    WeatherCode,
     #[display("lacks a value the operation reads")]
     Incomplete,
     #[display("spans an interval unequal to the first, dividing no hour or ending between steps")]
@@ -145,7 +136,7 @@ pub enum Defect {
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 pub enum Refusal {
     #[error("hour {index} {defect}")]
-    Hour { index: usize, defect: Defect },
+    Hour { index: usize, defect: HourDefect },
     #[error("step {step} is not positive or leaves a remainder of the run from {start}")]
     Resolution { start: Timestamp, step: SignedDuration },
     #[error("series states the one valid time {0} and no duration")]
@@ -192,8 +183,6 @@ pub enum Malformed {
     Time(#[from] jiff::Error),
     #[error(transparent)]
     Grib(#[from] GribError),
-    #[error(transparent)]
-    Lattice(BuilderError),
     #[error("GRIB decode: {}", .0.iter().format("; "))]
     Decode(NEVec<GribError>),
     #[error("{text} names no {term}")]
@@ -225,7 +214,7 @@ pub enum WeatherError {
     #[error(transparent)]
     Wind(#[from] ScaleWindSpeedLogError),
     #[error(transparent)]
-    Solar(#[from] SolarError),
+    Site(#[from] SiteError),
     #[error(transparent)]
     Time(#[from] jiff::Error),
     #[error(transparent)]
@@ -242,116 +231,6 @@ impl From<NEVec<(Record, Malformed)>> for WeatherError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [RESAMPLING]
-
-pub fn resampled<S>(hours: &Hours<S>, step: SignedDuration, gap: SignedDuration) -> Result<Hours<S>, WeatherError>
-where S: Clone {
-    fn received<D>(run: &[Hour], gap: SignedDuration, field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>> + Copy) -> impl FnMut(Range<Timestamp>) -> Option<Quantity<D, SI<f64>, f64>>
-    where D: si::Dimension + ?Sized {
-        let mut midpoint = instant(run, |hour| hour.interval.start.as_nanosecond() + hour.interval.end.as_nanosecond(), gap, field);
-        let samples = run.iter().map(|hour| (hour.interval, field(hour).map(|quantity| quantity.value))).collect_vec();
-        move |interval| {
-            if length(interval) < length(run[run.partition_point(|hour| hour.interval.end <= interval.start)].interval) {
-                midpoint(interval.start.as_nanosecond() + interval.end.as_nanosecond())
-            } else {
-                averaged(&samples, interval, |&(span, _)| span, gap, |&(_, value)| value).map(measure)
-            }
-        }
-    }
-
-    macro_rules! resample {
-        ($run:ident, $intervals:expr; $($point:ident),*; $($flux:ident),*) => {{
-            let ending = |hour: &Hour| hour.interval.end.as_nanosecond() * 2;
-            $(let mut $point = instant($run, ending, gap, |hour| hour.$point);)*
-            $(let mut $flux = received($run, gap, |hour| hour.$flux);)*
-            let toward = |component: fn(Vector2<f64>) -> f64| instant($run, ending, gap, move |hour| hour.wind_direction.map(|direction| Ratio::new::<ratio>(component(heading(direction)))));
-            let (mut east, mut north) = (toward(|vector| vector.x), toward(|vector| vector.y));
-            $intervals.map(|[start, end]| {
-                let interval = Range { start, end };
-                let to = end.as_nanosecond() * 2;
-                let span = Time::new::<second>(length(interval).as_secs_f64());
-                let holding = &$run[$run.partition_point(|hour| hour.interval.end < end)];
-                let precipitation = averaged($run, interval, |hour| hour.interval, gap, |hour| hour.precipitation.map(|depth| depth.value / length(hour.interval).as_secs_f64()))
-                    .map(|rate| Length::new::<meter>(rate * span.value));
-                Hour {
-                    interval,
-                    flags: holding.flags.clone(),
-                    $($point: $point(to),)*
-                    $($flux: $flux(interval),)*
-                    wind_direction: east(to).zip(north(to)).map(|(east, north)| bearing(Vector2::new(east.get::<ratio>(), north.get::<ratio>()))),
-                    ceiling: holding.ceiling,
-                    present_weather: holding.present_weather,
-                    precipitation,
-                    precipitation_period: precipitation.map(|_| span),
-                }
-            }).collect_vec()
-        }};
-    }
-    let period = Span::try_from(step)?;
-    let runs = runs(&hours.records)
-        .map(|(run, interval)| {
-            (step.is_positive() && aligned(length(interval), step)).ok_or(Refusal::Resolution { start: interval.start, step }).map(|()| {
-                resample!(run, interval.start.series(period).take_while(|&at| at < interval.end).chain(iter::once(interval.end)).array_windows::<2>();
-                    dry_bulb, dew_point, relative_humidity, pressure, wind_speed, total_sky_cover, opaque_sky_cover, visibility,
-                    precipitable_water, aerosol_optical_depth, snow_depth, since_snowfall, albedo;
-                    extraterrestrial_horizontal, extraterrestrial_normal, infrared, global_irradiance, direct_irradiance, diffuse_irradiance, global_illuminance, direct_illuminance,
-                    diffuse_illuminance, zenith_luminance
-                )
-            })
-        })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()?;
-    Ok(Hours { site: hours.site.clone(), records: runs.into_iter().flatten().collect() })
-}
-
-fn instant<D>(run: &[Hour], node: impl Fn(&Hour) -> i128, gap: SignedDuration, field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>>) -> impl FnMut(i128) -> Option<Quantity<D, SI<f64>, f64>>
-where D: si::Dimension + ?Sized {
-    let samples = run.iter().enumerate().filter_map(move |(index, hour)| field(hour).map(|quantity| (index, node(hour), quantity)));
-    let mut brackets = iter::once(None).chain(samples.map(Some)).chain(iter::once(None)).tuple_windows().peekable();
-    let gap = gap.as_nanos() * 2;
-    move |at| {
-        _ = brackets.peeking_take_while(|&(_, next)| next.is_some_and(|(_, time, _)| time < at)).last();
-        let near = |time: i128| (time - at).abs() <= gap;
-        match brackets.peek().copied()? {
-            (None, None) => None,
-            (_, Some((_, time, later))) if time <= at => Some(later),
-            (Some((before, earlier_time, earlier)), Some((after, later_time, later))) => (after == before + 1 || later_time - earlier_time <= gap).then(|| {
-                let share = (at - earlier_time) as f64 / (later_time - earlier_time) as f64;
-                measure((later.value - earlier.value).mul_add(share, earlier.value))
-            }),
-            (Some((index, time, value)), None) => (index + 1 == run.len() || near(time)).then_some(value),
-            (None, Some((index, time, value))) => (index == 0 || near(time)).then_some(value),
-        }
-    }
-}
-
-fn averaged<T>(items: &[T], interval: Range<Timestamp>, span: impl Fn(&T) -> Range<Timestamp>, gap: SignedDuration, value: impl Fn(&T) -> Option<f64>) -> Option<f64> {
-    let first = items.partition_point(|item| span(item).end <= interval.start);
-    let (sum, covered) = items
-        .iter()
-        .skip(first)
-        .map_while(|item| {
-            let part = span(item);
-            (part.start < interval.end).then(|| (item, Range { start: part.start.max(interval.start), end: part.end.min(interval.end) }))
-        })
-        .filter_map(|(item, part)| value(item).map(|value| (value, length(part).as_secs_f64())))
-        .fold((0.0, 0.0), |(sum, covered), (value, weight)| (weight.mul_add(value, sum), covered + weight));
-    (covered > 0.0 && length(interval).as_secs_f64() - covered <= gap.as_secs_f64()).then_some(sum / covered)
-}
-
-fn weighted(readings: impl IntoIterator<Item = (f64, f64)>) -> Option<f64> {
-    let (sum, total) = readings.into_iter().fold((0.0, 0.0), |(sum, total), (value, weight)| (weight.mul_add(value, sum), total + weight));
-    (total > 0.0).then_some(sum / total)
-}
-
-fn runs(records: &[Hour]) -> impl Iterator<Item = (&[Hour], Range<Timestamp>)> {
-    records.chunk_by(|earlier, later| earlier.interval.end == later.interval.start).map(|run| (run, Range { start: run[0].interval.start, end: run[run.len() - 1].interval.end }))
-}
-
-fn aligned(duration: SignedDuration, step: SignedDuration) -> bool { duration.as_nanos().checked_rem_euclid(step.as_nanos()) == Some(0) }
-
-fn length(interval: Range<Timestamp>) -> SignedDuration { interval.end.duration_since(interval.start) }
-
 // --- [CALENDAR]
 
 fn zone<S>(hours: &Hours<S>) -> &TimeZone
@@ -367,115 +246,6 @@ where S: AsRef<Place> {
 fn redated(hour: Hour, zone: &TimeZone, year: i16) -> Result<Hour, jiff::Error> {
     let start = zone.to_timestamp(zone.to_datetime(hour.interval.start).with().year(year).build()?)?;
     Ok(Hour { interval: Range { start, end: start.checked_add(length(hour.interval))? }, ..hour })
-}
-
-// --- [COMPLETION]
-
-pub fn completed(hours: &Hours<Sun>) -> Result<Hours<Sun>, WeatherError> {
-    const ERBS_LOW: f64 = 0.22;
-    const ERBS_HIGH: f64 = 0.8;
-    let normal = |horizontal: HeatFluxDensity, prepared: &PreparedPositions, solar: &SolarPosition| {
-        let cosine = cos_zenith(solar);
-        if cosine > 0.0 { (horizontal / cosine).min(extraterrestrial(prepared)) } else { HeatFluxDensity::ZERO }
-    };
-    let lacking = hours.records.iter().positions(|hour| hour.extraterrestrial_horizontal.is_none() || hour.extraterrestrial_normal.is_none()).collect_vec();
-    let incoming = sampled(&hours.site, lacking.iter().map(|&index| hours.records[index].interval), &GaussLegendre::new(const { NonZero::new(3).unwrap() }))?
-        .into_iter()
-        .into_grouping_map_by(|&(member, ..)| lacking[member])
-        .fold((HeatFluxDensity::ZERO, HeatFluxDensity::ZERO), |(on_horizontal, on_normal), &index, (_, prepared, position, duration)| {
-            let arriving = extraterrestrial(&prepared) * (duration.get::<second>() / length(hours.records[index].interval).as_secs_f64());
-            (on_horizontal + arriving * cos_zenith(&position), on_normal + arriving)
-        });
-    let records = hours
-        .records
-        .iter()
-        .enumerate()
-        .map(|(index, hour)| {
-            let incident = lacking.binary_search(&index).is_ok().then(|| incoming.get(&index).copied().unwrap_or_default());
-            let relative_humidity = hour.relative_humidity.or_else(|| hour.dry_bulb.zip(hour.dew_point).map(|(dry_bulb, dew_point)| relative_humidity(dry_bulb, dew_point)));
-            let dew_point = match (hour.dew_point, hour.dry_bulb, relative_humidity) {
-                (None, Some(dry_bulb), Some(humidity)) => dew_point(dry_bulb, humidity)?,
-                (stated, ..) => stated,
-            };
-            let infrared = hour.infrared.or_else(|| {
-                let tenths = hour.opaque_sky_cover.or(hour.total_sky_cover)?.get::<ratio>() * 10.0;
-                let clear = 0.764_f64.mul_add((dew_point?.get::<kelvin>() / 273.0).ln(), 0.787);
-                let emissivity = clear * 0.000_28_f64.mul_add(tenths, -0.0035).mul_add(tenths, 0.0224).mul_add(tenths, 1.0);
-                Some(stefan_boltzmann() * hour.dry_bulb?.powi(P4::new()) * emissivity)
-            });
-            let (direct_irradiance, diffuse_irradiance) = match (hour.global_irradiance, hour.direct_irradiance, hour.diffuse_irradiance) {
-                (Some(global), Some(direct), None) => {
-                    let (_, solar) = position(&hours.site, hour.interval)?;
-                    (Some(direct), Some((global - direct * cos_zenith(&solar)).max(HeatFluxDensity::ZERO)))
-                }
-                (Some(global), None, Some(diffuse)) => {
-                    let (prepared, solar) = position(&hours.site, hour.interval)?;
-                    (Some(normal((global - diffuse).max(HeatFluxDensity::ZERO), &prepared, &solar)), Some(diffuse))
-                }
-                (Some(global), None, None) => {
-                    let (prepared, solar) = position(&hours.site, hour.interval)?;
-                    let arriving = extraterrestrial(&prepared) * cos_zenith(&solar);
-                    let clearness = if arriving > HeatFluxDensity::ZERO { (global / arriving).get::<ratio>() } else { 0.0 };
-                    let fraction = match clearness {
-                        ..=ERBS_LOW => 0.09_f64.mul_add(-clearness, 1.0),
-                        ..=ERBS_HIGH => 12.336_f64.mul_add(clearness, -16.638).mul_add(clearness, 4.388).mul_add(clearness, -0.1604).mul_add(clearness, 0.9511),
-                        _ => 0.165,
-                    };
-                    let diffuse = global * fraction;
-                    (Some(normal(global - diffuse, &prepared, &solar)), Some(diffuse))
-                }
-                (_, direct, diffuse) => (direct, diffuse),
-            };
-            Ok(Hour {
-                dew_point,
-                relative_humidity,
-                extraterrestrial_horizontal: hour.extraterrestrial_horizontal.or_else(|| incident.map(|(on_horizontal, _)| on_horizontal)),
-                extraterrestrial_normal: hour.extraterrestrial_normal.or_else(|| incident.map(|(_, on_normal)| on_normal)),
-                infrared,
-                direct_irradiance,
-                diffuse_irradiance,
-                ..hour.clone()
-            })
-        })
-        .collect::<Result<Vec<_>, WeatherError>>()?;
-    Ok(Hours { site: hours.site.clone(), records })
-}
-
-pub fn elevated<S>(hours: &Hours<S>, surface: Length) -> Result<Hours<S>, WeatherError>
-where S: AsRef<Place> + Clone {
-    let rise = *hours.site.as_ref().elevation - surface;
-    let records = hours
-        .records
-        .iter()
-        .map(|hour| {
-            let lifted = hour.dry_bulb.map(|air| lapsed(air, rise));
-            let dry_bulb = lifted.map(|(air, _)| air);
-            let dew_point = match (dry_bulb, hour.relative_humidity) {
-                (Some(air), Some(humidity)) => dew_point(air, humidity)?,
-                (None | Some(_), _) => hour.dew_point,
-            };
-            Ok(Hour { dry_bulb, dew_point, pressure: hour.pressure.zip(lifted).map(|(stated, (_, scale))| stated * scale), ..hour.clone() })
-        })
-        .collect::<Result<Vec<_>, WeatherError>>()?;
-    Ok(Hours { site: hours.site.clone(), records })
-}
-
-// --- [SOLAR]
-
-fn position(sun: &Sun, interval: Range<Timestamp>) -> Result<(PreparedPositions, SolarPosition), WeatherError> {
-    rasm_solar_geometry::at(interval, 0.5).and_then(|at| rasm_solar_geometry::position(sun, at)).map_err(WeatherError::Solar)
-}
-
-fn extraterrestrial(prepared: &PreparedPositions) -> HeatFluxDensity {
-    const SOLAR_CONSTANT: f64 = 1367.0;
-    HeatFluxDensity::new::<watt_per_square_meter>(prepared.earth_radius_vector().map_or(SOLAR_CONSTANT, |distance| SOLAR_CONSTANT / distance.powi(2)))
-}
-
-fn cos_zenith(solar: &SolarPosition) -> f64 { solar.elevation_angle().to_radians().sin().max(0.0) }
-
-fn stefan_boltzmann() -> Quantity<ISQ<Z0, P1, N3, Z0, N4, Z0, Z0>, SI<f64>, f64> {
-    let (boltzmann, planck, light) = (HeatCapacity::new::<boltzmann_constant>(1.0), Action::new::<planck_constant>(1.0), Velocity::new::<speed_of_light_in_vacuum>(1.0));
-    boltzmann.powi(P4::new()) / (planck.powi(P3::new()) * light.powi(P2::new())) * (2.0 * PI.powi(5) / 15.0)
 }
 
 // --- [CODECS]
@@ -514,18 +284,11 @@ where I: IntoIterator<Item = Refusal> {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod climate;
-mod comfort;
-mod design;
+pub mod climate;
+pub mod comfort;
+mod completion;
+pub mod design;
 pub mod epw;
 pub mod gridded;
-mod sky;
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-pub use climate::{DegreeDayMethod, DegreeDays, Profile, Rose, Statistic, Terrain, wind};
-pub use comfort::{Adaptive, Conditions, Exposure, Index, Limit, Limits, Psychrometrics, Standard, adaptive, dew_point, equivalent, outdoor, pmv, psychrometrics, relative_humidity, utci};
-pub use design::{Annual, Cooling, Design, Edition, Extremes, Heating, Humidification, computed, profile};
-#[cfg(feature = "proximity")]
-pub use sky::irradiance;
-pub use sky::{Light, Matrix, Model, Sky, Spectrum, matrix};
+mod series;
+pub mod sky;

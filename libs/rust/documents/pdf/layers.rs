@@ -13,7 +13,9 @@ use pdf_oxide::compliance::{PdfAPart, PdfUaLevel};
 use rasm_drawing::Visibility;
 use validated::Validated;
 
-use crate::{Document, PdfError, Refusal, Standard, Subject, conformance, entry};
+use crate::conformance::{self, Standard};
+use crate::objects::entry;
+use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,26 +33,26 @@ pub struct Group {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn groups(document: &Document) -> Result<Vec<(ObjectId, Group)>, PdfError> { crate::structure(document).and_then(|structure| entries(&structure)) }
+pub fn groups(document: &Document) -> Result<Vec<(ObjectId, Group)>, PdfError> { document.structure().and_then(|structure| entries(&structure)) }
 
 pub fn set<I>(document: &Document, application: &str, groups: I) -> Result<Document, PdfError>
 where I: IntoIterator<Item: Borrow<(ObjectId, Group)>> {
-    let prior = crate::structure(document)?;
+    let prior = document.structure()?;
     let held = entries(&prior)?;
     let present = held.iter().map(|&(id, _)| id).collect::<HashSet<_>>();
-    let requested = groups
+    let mut requested = groups
         .into_iter()
         .map(|requested| {
             let (id, group): &(ObjectId, Group) = requested.borrow();
             present.contains(id).then(|| (*id, group.clone())).ok_or(PdfError::Group(*id))
         })
         .collect::<Result<HashMap<_, _>, _>>()?;
-    let ocgs = held.into_iter().map(|(id, stated)| (id, requested.get(&id).cloned().unwrap_or(stated))).collect::<Vec<_>>();
+    let ocgs = held.into_iter().map(|(id, stated)| (id, requested.remove(&id).unwrap_or(stated))).collect::<Vec<_>>();
     match &ocgs {
         [] => Ok(document.clone()),
         ocgs => {
             let edits = edits(&prior, ocgs, application)?;
-            crate::revised(document, prior, edits)
+            document.revised(prior, edits)
         }
     }
 }
@@ -71,7 +73,7 @@ fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: &
     });
     let split = ocgs.iter().find(|(_, group)| group.print != group.view);
     split.filter(|_| forbids).map_or(Ok(()), |(_, group)| Err(PdfError::Named { name: group.name.clone(), refusal: Refusal::Usage }))?;
-    let subdictionary = |document: &lopdf::Document, parent: &Dictionary, key: &[u8]| crate::nested(document, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
+    let subdictionary = |document: &lopdf::Document, parent: &Dictionary, key: &[u8]| crate::objects::nested(document, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
     let updated = ocgs
         .iter()
         .map(|(id, group)| {
@@ -164,8 +166,8 @@ pub(crate) fn bind(structure: &mut lopdf::Document, pages: &[Vec<Group>], applic
 
 pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Group)>, PdfError> {
     let absent = Dictionary::new();
-    let properties = crate::nested(structure, structure.catalog()?, &[OCPROPERTIES])?.unwrap_or(&absent);
-    let configuration = crate::nested(structure, properties, &[D])?.unwrap_or(&absent);
+    let properties = crate::objects::nested(structure, structure.catalog()?, &[OCPROPERTIES])?.unwrap_or(&absent);
+    let configuration = crate::objects::nested(structure, properties, &[D])?.unwrap_or(&absent);
     let listed = |parent: &Dictionary, key: &[u8]| entry(structure, parent, key)?.map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).collect::<Result<HashSet<_>, _>>();
     let applications = applications(structure, configuration)?;
     let applied = |event: &[u8]| {
@@ -190,9 +192,13 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
             _ => Visibility::Visible,
         })
     };
-    let (base, overridden) = match entry(structure, configuration, BASE_STATE)?.map(decoded).transpose()? {
-        Some(Visibility::Hidden) => (Visibility::Hidden, on.into_iter().map(|id| (id, Visibility::Visible)).collect::<HashMap<_, _>>()),
-        Some(Visibility::Visible) | None => (Visibility::Visible, off.into_iter().map(|id| (id, Visibility::Hidden)).collect()),
+    let (base, flipped, overridden) = match entry(structure, configuration, BASE_STATE)?.map(decoded).transpose()? {
+        Some(Visibility::Hidden) => (Visibility::Hidden, Visibility::Visible, on),
+        Some(Visibility::Visible) | None => (Visibility::Visible, Visibility::Hidden, off),
+    };
+    let stated = |id, ocg: &Dictionary, governed: &HashSet<ObjectId>, category: &[u8], key: &[u8]| {
+        let usage = governed.contains(&id).then(|| crate::objects::nested(structure, ocg, &[USAGE, category])).transpose()?.flatten();
+        usage.and_then(|usage| entry(structure, usage, key).transpose()).map(|state| state.and_then(decoded)).transpose()
     };
     entry(structure, properties, OCGS)?
         .map(Object::as_array)
@@ -202,13 +208,9 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
         .map(|reference| {
             let id = reference.as_reference().map_err(NEVec::new)?;
             let ocg = structure.get_dictionary(id).map_err(NEVec::new)?;
-            let stated = |governed: &HashSet<ObjectId>, category: &[u8], key: &[u8]| {
-                let usage = governed.contains(&id).then(|| crate::nested(structure, ocg, &[USAGE, category])).transpose()?.flatten();
-                usage.and_then(|usage| entry(structure, usage, key).transpose()).map(|state| state.and_then(decoded)).transpose()
-            };
             Validated::from(ocg.get_deref(NAME, structure).and_then(decode_text_string))
-                .map3(Validated::from(stated(&viewed, VIEW, VIEW_STATE)), Validated::from(stated(&printed, PRINT, PRINT_STATE)), |name, view, print| {
-                    let view = view.or_else(|| overridden.get(&id).copied()).unwrap_or(base);
+                .map3(Validated::from(stated(id, ocg, &viewed, VIEW, VIEW_STATE)), Validated::from(stated(id, ocg, &printed, PRINT, PRINT_STATE)), |name, view, print| {
+                    let view = view.or(overridden.contains(&id).then_some(flipped)).unwrap_or(base);
                     (id, Group { name: Arc::from(name), print: print.unwrap_or(view), view })
                 })
                 .ok()
@@ -226,6 +228,6 @@ fn applications<'structure>(structure: &'structure lopdf::Document, configuratio
         .transpose()?
         .into_iter()
         .flatten()
-        .map(|listed| crate::resolved(structure, listed).and_then(Object::as_dict))
+        .map(|listed| crate::objects::resolved(structure, listed).and_then(Object::as_dict))
         .collect::<Result<Vec<_>, _>>()
 }

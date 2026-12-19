@@ -2,7 +2,7 @@ use core::iter;
 use core::num::NonZero;
 
 use indexmap::IndexMap;
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use nonempty_collections::{NESet, NEVec};
 use petgraph::graphmap::DiGraphMap;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -12,7 +12,7 @@ use uom::si::f64::{Angle, Length};
 use url::Url;
 use validated::Validated;
 
-use crate::schemas::{Attribute as _, Target, attribute, id, record};
+use crate::schemas::{Attribute as _, Target, id, record};
 use crate::{Composed, IfcError, Model, Path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ pub struct SpaceBoundary {
 
 // --- [CLASSIFICATION]
 
-pub fn kind(node: &Composed) -> Result<Option<Kind>, IfcError> { attribute::<Class>(node).map(|class| class.and_then(|class| entity(&class)?.parse().ok())) }
+pub fn kind(node: &Composed) -> Result<Option<Kind>, IfcError> { Class::read(node).map(|class| class.and_then(|class| entity(&class)?.parse().ok())) }
 
 pub(crate) fn entity(Class { code, .. }: &Class) -> Option<&str> { code.trim_end_matches(|letter: char| letter.is_ascii_uppercase() || letter == '_').strip_prefix("Ifc") }
 
@@ -127,14 +127,14 @@ pub fn classifications(node: &Composed) -> Result<IndexMap<&str, Class>, NEVec<I
 }
 
 pub fn classified<'model>(model: &'model Model, code: &str) -> Result<Vec<&'model Composed>, NEVec<IfcError>> {
-    model.holding(Class::ID).filter_map(|node| attribute::<Class>(node).map(|class| class.is_some_and(|class| &*class.code == code).then_some(node)).transpose()).collect::<Validated<Vec<_>, _>>().ok()
+    model.holding(Class::ID).filter_map(|node| Class::read(node).map(|class| class.is_some_and(|class| &*class.code == code).then_some(node)).transpose()).collect::<Validated<Vec<_>, _>>().ok()
 }
 
 // --- [RELATIONS]
 
 pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, NESet<Relation<'model>>>, NEVec<IfcError>> {
     let resolved = |Target { reference }: Target| model.get(&reference).map(|target| &target.path);
-    let bounded = |node: &'model Composed| match attribute::<SpaceBoundary>(node) {
+    let bounded = |node: &'model Composed| match SpaceBoundary::read(node) {
         Err(error) => Validated::fail(error),
         Ok(None) => Validated::Good(Vec::new()),
         Ok(Some(SpaceBoundary { related_element, relating_space })) =>
@@ -172,14 +172,17 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
 }
 
 pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, ()>, NEVec<IfcError>> {
-    let owners = |port: &'model Composed| match model.parents(&port.path).map(|owner| &owner.path).collect::<Vec<_>>() {
-        [] => Vec::from([&port.path]),
-        owners => owners,
+    let owners = |port: &'model Composed| {
+        let mut parents = model.parents(&port.path).map(|owner| &owner.path).peekable();
+        match parents.peek() {
+            Some(_) => Either::Left(parents),
+            None => Either::Right(iter::once(&port.path)),
+        }
     };
     let oriented = |from: &'model Composed, Target { reference }: Target| -> Result<[Option<(&'model Composed, &'model Composed)>; 2], IfcError> {
         use FlowDirection::{NotDefined, Sink, Source, SourceAndSink};
         let to = model.get(&reference)?;
-        Ok(match (attribute::<FlowDirection>(from)?, attribute::<FlowDirection>(to)?) {
+        Ok(match (FlowDirection::read(from)?, FlowDirection::read(to)?) {
             (Some(Source), Some(Source | Sink | SourceAndSink | NotDefined) | None) | (Some(Sink | SourceAndSink | NotDefined) | None, Some(Sink)) => [Some((from, to)), None],
             (Some(Sink), Some(Source | SourceAndSink | NotDefined) | None) | (Some(SourceAndSink | NotDefined) | None, Some(Source)) => [Some((to, from)), None],
             (Some(SourceAndSink | NotDefined) | None, Some(SourceAndSink | NotDefined) | None) => [Some((from, to)), Some((to, from))],
@@ -192,7 +195,7 @@ pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, 
                 .map_or_else(Validated::fail, |targets| targets.into_iter().flatten().map(|target| oriented(port, target)).collect::<Validated<Vec<_>, _>>())
         })
         .collect::<Validated<Vec<_>, _>>()
-        .map(|ports| ports.into_iter().flatten().flatten().flatten().flat_map(|(from, to)| owners(from).into_iter().cartesian_product(owners(to))).collect())
+        .map(|ports| ports.into_iter().flatten().flatten().flatten().flat_map(|(from, to)| owners(from).cartesian_product(owners(to))).collect())
         .ok()
 }
 

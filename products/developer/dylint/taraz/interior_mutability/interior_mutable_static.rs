@@ -8,17 +8,17 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, GenericArg};
 
-use crate::{emit, expanded_externally, generated, in_test, path};
+use crate::definitions::path;
+use crate::origins::{expanded_externally, generated, in_test};
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass<'tcx> {
     lazy: Option<DefId> = path(tcx, PathNS::Type, "std::sync::LazyLock"),
     global_alloc: Option<DefId> = path(tcx, PathNS::Type, "core::alloc::GlobalAlloc"),
     interior: InteriorMut<'tcx> = InteriorMut::new(tcx, &[]),
 }; INTERIOR_MUTABLE_STATIC: "`static` items and `thread_local!` statics holding an interior mutable type");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {

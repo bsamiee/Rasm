@@ -21,6 +21,7 @@ bench   = false
 thiserror        = { workspace = true }
 derive_more      = { workspace = true }
 serde_core       = { workspace = true, public = true }
+bytes            = { workspace = true, public = true }
 jiff             = { workspace = true, public = true }
 secrecy          = { workspace = true, public = true }
 calamine         = { workspace = true, public = true }

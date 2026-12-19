@@ -1,15 +1,19 @@
-use std::assert_matches;
+use core::assert_matches;
+use core::panic::Location;
 use std::collections::BTreeSet;
-use std::io::Cursor;
 
 use indexmap::IndexSet;
 use itertools::{Either, EitherOrBoth};
-use newtype_uuid::{GenericUuid as _, TypedUuid};
-use rasm_bcf::{Comment, Extension, IfcGuid, Uuid, ViewSetupHint, presentation, read};
+use newtype_uuid::TypedUuid;
+use rasm_bcf::markup::{Comment, File, Topic, Viewpoint};
+use rasm_bcf::visualization::ViewSetupHint;
+use rasm_bcf::{Extension, IfcGuid, Issues, Text};
 use rasm_testing::PNG_1X1;
 use rstest::rstest;
+use uuid::Uuid;
 
-use crate::{Failure, Missing, text, topic_uuid, viewpoint_uuid, zip_bytes};
+use crate::errors::Failure;
+use crate::fixtures::{markup_entry, zip_fixture};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,9 +23,9 @@ const VERSION_21: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Version Versi
 
 #[test]
 fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspect_ratio() -> Result<(), Failure> {
-    let tid = topic_uuid(0x2101);
-    let vid = viewpoint_uuid(0x2102);
-    let cid = Uuid::from_u128(0x2103);
+    let tid = TypedUuid::<Topic>::from_u128(0x2101);
+    let vid = TypedUuid::<Viewpoint>::from_u128(0x2102);
+    let cid = TypedUuid::<Comment>::from_u128(0x2103);
     let project_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <ProjectExtension>
   <Project ProjectId="P21"><Name>Legacy Building</Name></Project>
@@ -93,41 +97,41 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
   </PerspectiveCamera>
 </VisualizationInfo>"#
     );
-    let bytes = zip_bytes(&[
+    let issues = Issues::read(zip_fixture(&[
         ("bcf.version", VERSION_21.as_bytes()),
         ("project.bcfp", project_xml.as_bytes()),
         ("extensions.xsd", xsd.as_bytes()),
         ("doc.pdf", b"%PDF-1.4\n"),
-        (&format!("{tid}/markup.bcf"), markup.as_bytes()),
+        (&markup_entry(tid), markup.as_bytes()),
         (&format!("{tid}/arch.ifc"), b"IFC"),
         (&format!("{tid}/viewpoint.bcfv"), bcfv.as_bytes()),
         (&format!("{tid}/snap.png"), PNG_1X1),
-    ])?;
-    let issues = read(Cursor::new(bytes))?;
+    ])?)?;
     assert_eq!(issues.project.as_ref().map(|project| project.id.as_str()), Some("P21"));
     let extensions = &issues.extensions;
-    assert_eq!(extensions[Extension::TopicType], IndexSet::from([text("Issue")?, text("Request")?]), "namespaced XSD TopicType");
-    assert_eq!(extensions[Extension::TopicStatus], IndexSet::from([text("Active")?]), "namespaced XSD TopicStatus");
-    assert_eq!(extensions[Extension::User], IndexSet::from([text("legacy@example.com")?]), "namespaced XSD UserIdType");
+    assert_eq!(extensions[Extension::TopicType], IndexSet::from([Text::try_new("Issue")?, Text::try_new("Request")?]), "namespaced XSD TopicType");
+    assert_eq!(extensions[Extension::TopicStatus], IndexSet::from([Text::try_new("Active")?]), "namespaced XSD TopicStatus");
+    assert_eq!(extensions[Extension::User], IndexSet::from([Text::try_new("legacy@example.com")?]), "namespaced XSD UserIdType");
     let docs = &issues.documents;
     assert_eq!(docs.len(), 1, "internal ../doc.pdf promoted to Document");
-    let doc = docs.values().next().ok_or(Failure::Missing(Missing::UpgradedDocument))?;
+    let doc = docs.values().next().ok_or(Location::caller())?;
     assert_eq!(doc.filename.as_str(), "doc.pdf");
     assert_eq!(doc.content.as_ref(), b"%PDF-1.4\n");
-    let topic = issues.topics.get(&tid).ok_or(Failure::Missing(Missing::Topic))?;
-    assert_eq!(topic.files.iter().map(|file| file.reference.as_ref().map(|resource| (resource.reference.as_str(), resource.content.as_deref()))).collect::<Vec<_>>(), vec![Some((
-        "arch.ifc",
-        Some(b"IFC".as_slice())
-    ))]);
-    assert_eq!(topic.labels, IndexSet::from([text("Arch")?]));
-    assert_eq!(topic.reference_links, vec![text("https://example.com/issue/1")?]);
-    assert_eq!(topic.comments[&TypedUuid::<Comment>::from_untyped_uuid(cid)].remark, EitherOrBoth::Both(text("Check clearance")?, vid));
+    let topic = issues.topics.get(&tid).ok_or(Location::caller())?;
+    assert_matches!(
+        topic.files.as_slice(),
+        [File { reference: Some(resource), .. }] if resource.reference.as_str() == "arch.ifc" && resource.content.as_deref() == Some(b"IFC".as_slice())
+    );
+    assert_eq!(topic.labels, IndexSet::from([Text::try_new("Arch")?]));
+    assert_eq!(topic.reference_links, vec![Text::try_new("https://example.com/issue/1")?]);
+    assert_eq!(topic.comments[&cid].remark, EitherOrBoth::Both(Text::try_new("Check clearance")?, vid));
     assert_eq!(topic.document_references.len(), 2);
     assert!(topic.document_references.values().any(|r| matches!(&r.target, Either::Right(url) if url.as_str() == "https://example.com/ext.pdf")));
     assert!(topic.document_references.values().any(|r| matches!(r.target, Either::Left(id) if docs.contains_key(&id))));
-    let vis = topic.viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
-    assert_eq!(topic.viewpoints[&vid].snapshot.as_ref().map(|image| &*image.content), Some(PNG_1X1));
-    assert_eq!(vis.camera.aspect_ratio.into_inner(), 1.0, "missing BCF 2.1 AspectRatio defaults to 1.0");
+    let viewpoint = topic.viewpoints.get(&vid).ok_or(Location::caller())?;
+    let vis = viewpoint.visualization.as_ref().ok_or(Location::caller())?;
+    assert_eq!(viewpoint.snapshot.as_ref().map(|image| image.content.as_ref()), Some(PNG_1X1));
+    assert_eq!(vis.camera.aspect_ratio.get(), 1.0, "missing BCF 2.1 AspectRatio defaults to 1.0");
     Ok(())
 }
 
@@ -136,8 +140,8 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
 #[case::explicit_true(r#"<Visibility DefaultVisibility="true"/>"#, true)]
 #[case::explicit_false(r#"<Visibility DefaultVisibility="false"/>"#, false)]
 fn bcf21_view_setup_hints_preserve_default_and_category_visibility(#[case] stated: &str, #[case] expected_default: bool) -> Result<(), Failure> {
-    let tid = topic_uuid(0x2110);
-    let vid = viewpoint_uuid(0x2111);
+    let tid = TypedUuid::<Topic>::from_u128(0x2110);
+    let vid = TypedUuid::<Viewpoint>::from_u128(0x2111);
     let markup = format!(
         r#"<Markup>
   <Topic Guid="{tid}" TopicType="Issue" TopicStatus="Open">
@@ -164,14 +168,13 @@ fn bcf21_view_setup_hints_preserve_default_and_category_visibility(#[case] state
   </PerspectiveCamera>
 </VisualizationInfo>"#
     );
-    let bytes = zip_bytes(&[("bcf.version", VERSION_21.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/view.bcfv"), bcfv.as_bytes())])?;
-    let issues = read(Cursor::new(bytes))?;
-    let vis = issues.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
-    let visibility = vis.components.visibility.as_ref().ok_or(Failure::Missing(Missing::Visibility))?;
+    let issues = Issues::read(zip_fixture(&[("bcf.version", VERSION_21.as_bytes()), (&markup_entry(tid), markup.as_bytes()), (&format!("{tid}/view.bcfv"), bcfv.as_bytes())])?)?;
+    let vis = issues.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Location::caller())?;
+    let visibility = vis.components.visibility.as_ref().ok_or(Location::caller())?;
     assert_eq!(visibility.default, expected_default, "BCF 2.1 default for {stated}");
     assert_eq!(visibility.view_setup_hints, BTreeSet::from([ViewSetupHint::Spaces]));
     let wall = EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(0x0001)));
-    let present = presentation(&vis.components);
+    let present = vis.components.presentation();
     assert_eq!(present(Some(&wall), None).is_some(), expected_default, "regular component visibility");
     assert_matches!(present(Some(&wall), Some(ViewSetupHint::Spaces)), Some(_), "SpacesVisible=true must remain visible");
     assert_matches!(present(Some(&wall), Some(ViewSetupHint::Openings)), None, "OpeningsVisible=false must stay hidden");
@@ -180,7 +183,7 @@ fn bcf21_view_setup_hints_preserve_default_and_category_visibility(#[case] state
 
 #[test]
 fn bcf21_topic_without_optional_type_and_status_decodes_cleanly() -> Result<(), Failure> {
-    let tid = topic_uuid(0x2120);
+    let tid = TypedUuid::<Topic>::from_u128(0x2120);
     let markup = format!(
         r#"<Markup>
   <Topic Guid="{tid}">
@@ -190,8 +193,7 @@ fn bcf21_topic_without_optional_type_and_status_decodes_cleanly() -> Result<(), 
   </Topic>
 </Markup>"#
     );
-    let bytes = zip_bytes(&[("bcf.version", VERSION_21.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes())])?;
-    let issues = read(Cursor::new(bytes))?;
+    let issues = Issues::read(zip_fixture(&[("bcf.version", VERSION_21.as_bytes()), (&markup_entry(tid), markup.as_bytes())])?)?;
     let topic = &issues.topics[&tid];
     assert_eq!(topic.title.as_str(), "Optional attrs omitted");
     assert_eq!(topic.r#type, None);

@@ -2,23 +2,22 @@ use core::future::ready;
 use core::iter;
 use core::num::NonZero;
 use core::pin::pin;
-use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use dap_types::{
     Capabilities, EvaluateArguments, EvaluateArgumentsContext, ExceptionDetails, ExceptionInfoArguments, LoadedSourcesArguments, ModulesArguments, Scope, ScopePresentationHint, ScopesArguments,
-    SetExpressionArguments, SetVariableArguments, Source, SourceArguments, StackFrame, StoppedEventReason, ThreadsArgument, Variable, VariablesArguments, VariablesArgumentsFilter, requests,
+    SetExpressionArguments, SetVariableArguments, Source, SourceArguments, StoppedEventReason, ThreadsArgument, Variable, VariablesArguments, VariablesArgumentsFilter, requests,
 };
 use futures::future::OptionFuture;
 use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
 use itertools::{Either, Itertools as _};
-use nonempty_collections::NEVec;
-use rasm_mcp::{Call, Row};
+use rasm_mcp::report::{Call, Row};
 use serde::{Deserialize, Serialize};
 
 use super::{Core, Debuggee, Phase, Stop, stops, wire_name};
-use crate::adapter::Liveness;
+use crate::adapter::attach::Liveness;
+use crate::errors::{DerangError, Fault};
 use crate::tools::{Context, Derang, Evaluate, Form, Read, Subject, Thread};
-use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,18 +31,20 @@ pub(super) enum Demand {
 
 #[derive(Debug)]
 pub(super) struct Selection {
-    pub(super) debuggee: Debuggee,
+    pub(super) debuggee: Arc<Debuggee>,
     pub(super) index: usize,
     pub(super) thread: Option<i64>,
-    frames: Vec<StackFrame>,
-    stops: Vec<Stop>,
+    previous: Option<Arc<stops::PreviousStop>>,
+    phase: Phase,
 }
 
 impl Selection {
-    pub(super) fn holds(&self, thread: i64) -> bool { self.stops.iter().any(|stop| stop.holds(thread)) }
+    fn stops(&self) -> impl Iterator<Item = &Stop> { self.phase.stops().filter(|stop| stop.program == self.index) }
+
+    pub(super) fn holds(&self, thread: i64) -> bool { self.stops().any(|stop| stop.holds(thread)) }
 
     async fn frame_id(&self, thread: Option<i64>, frame: usize) -> Result<u64, DerangError> {
-        match self.frames.get(frame).filter(|_| thread == self.thread) {
+        match self.previous.as_ref().filter(|_| thread == self.thread).and_then(|stop| stop.stack.get(frame)) {
             Some(held) => Ok(held.id),
             None => Ok(self.debuggee.frame(thread, frame).await?.id),
         }
@@ -95,7 +96,7 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
         whole: Option<&Evaluate>,
     ) -> Result<Vec<Row>, DerangError> {
         let (listed, end, total) = variables(&selection.debuggee, container, start, count).await?;
-        keep_containers(session, selection.index, listed.iter().map(Container::from));
+        keep_containers(session, selection.index, selection.debuggee.revision, iter::chain([container], listed.iter().map(Container::from)));
         let deeper = depth.and_then(|depth| NonZero::new(depth.get().saturating_sub(1)));
         let expanding = stream::iter(&listed).then(async |value| {
             OptionFuture::from(deeper.filter(|_| value.variables_reference > 0).map(|deeper| Box::pin(values(session, selection, Container::from(value), 0, None, Some(deeper), whole))))
@@ -123,22 +124,25 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             let first_program = session.first_program();
             session.state.send_modify(|held| held.output.flush());
             let (page, cursor) = session.read(|held| {
-                let lines = held.output.lines.iter().filter(|line| line.index >= since).map(|line| (line.index + 1, line.row(first_program)));
+                let lines = held.output.lines.iter().filter(|line| line.index >= since && (target.is_none() || line.origin.program == target)).map(|line| (line.index + 1, line.row(first_program)));
                 let dropped = held.output.lines.front().and_then(|first| NonZero::new(first.index.saturating_sub(since)));
                 let output = Row::new(["output"]).facts(dropped.map(|dropped| format!("{dropped} older lines dropped")));
-                let (output, cursor) = output.page(lines, |cursor| next(Subject::Output { since: cursor.copied().unwrap_or(held.output.next) }));
+                let (output, cursor) = output.page(lines, |cursor| {
+                    let position = cursor.copied().unwrap_or(held.output.next);
+                    Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Output { since: position }, program: target })
+                });
                 match cursor {
                     Some(cursor) => (output, cursor),
                     None => (output.value("none"), held.output.next),
                 }
             });
-            session.state.send_modify(|held| held.seen.output = held.seen.output.max(cursor));
+            session.state.send_if_modified(|held| (target.is_none() && cursor > held.seen.output).then(|| held.seen.output = cursor).is_some());
             (vec![page], Row::new(["output"]))
         }
         Subject::Frames { thread, start, count } => {
             let threads = match (thread, selection.thread) {
                 (Some(Thread::Id(asked)), _) | (None, Some(asked)) => Some(vec![asked]),
-                (Some(Thread::All), _) if !selection.stops.is_empty() => {
+                (Some(Thread::All), _) if selection.stops().next().is_some() => {
                     let listed = debuggee.connection.request::<requests::Threads>(ThreadsArgument {}).await?.threads;
                     Some(listed.into_iter().map(|listed| listed.id).filter(|&id| selection.holds(id)).collect())
                 }
@@ -192,50 +196,45 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             (rows, tail)
         }
         Subject::Threads => {
-            let (debuggees, stopped) = session.read(|state| (state.debuggees.clone(), state.phase.try_as_stopped_ref().map_or_default(|stops| stops.iter().cloned().collect_vec())));
-            let chosen = debuggees.into_iter().enumerate().skip(session.first_program()).filter(|&(program, _)| target.is_none_or(|asked| program == asked));
-            let answered = stream::iter(chosen).then(async |(program, held)| (program, held.connection.request::<requests::Threads>(ThreadsArgument {}).await, held.threads)).collect::<Vec<_>>().await;
-            let halted = stopped.iter().map(|stop| stop.program).collect::<BTreeSet<_>>();
-            let programs = answered
-                .into_iter()
-                .map(|(program, answer, known)| {
-                    let alive = if halted.contains(&program) { Liveness::Stopped } else { Liveness::Running };
-                    match answer {
-                        Err(DerangError::Fault(Fault::Refused { .. })) => Ok((program, alive, known.into_iter().map(Either::Left).collect_vec())),
-                        Err(DerangError::Died { .. }) => Ok((program, Liveness::Gone, Vec::new())),
-                        Ok(answer) => Ok((program, alive, answer.threads.into_iter().map(Either::Right).collect())),
-                        Err(error) => Err(error),
-                    }
-                })
-                .collect::<Result<Vec<_>, DerangError>>()?;
-            let listed = programs.iter().flat_map(|(program, _, threads)| threads.iter().map(move |thread| (*program, thread)));
-            let mut thread_rows = listed
-                .map(|(program, thread)| {
-                    let (id, name) = match thread {
-                        Either::Left(id) => (*id, None),
-                        Either::Right(named) => (named.id, Some(named.name.clone())),
-                    };
-                    let holding = stopped.iter().filter(|stop| stop.program == program && stop.holds(id)).collect_vec();
-                    let reason = holding.iter().find(|stop| stop.event.thread_id == Some(id)).map(|stop| wire_name(&stop.event.reason));
-                    (program, Row { value: name, ..Row::new([format_args!("thread {id}")]).facts((!holding.is_empty()).then_some("stopped")).facts(reason) })
-                })
-                .into_group_map();
-            let rows = programs.into_iter().map(|(program, liveness, _)| Row::new([format_args!("program {program}")]).value(liveness).rows(thread_rows.remove(&program).into_iter().flatten()));
-            (rows.collect(), Row::new(["threads"]))
+            let first = session.first_program();
+            let included = |index| target.is_none_or(|asked| index == asked);
+            let chosen = session.read(|state| state.debuggees.iter().enumerate().skip(first).filter(|&(index, _)| included(index)).map(|(index, held)| (index, held.clone())).collect_vec());
+            let stopped = selection.phase.stops().filter(|stop| included(stop.program)).into_group_map_by(|stop| stop.program);
+            let row = |program, id, name| {
+                let mut holds = stopped.get(&program).into_iter().flatten().filter(|stop| stop.holds(id)).peekable();
+                let status = holds.peek().map(|_| "stopped");
+                let reason = holds.find(|stop| stop.event.thread_id == Some(id)).map(|stop| wire_name(&stop.event.reason));
+                Row { value: name, ..Row::new([format_args!("thread {id}")]).facts(status).facts(reason) }
+            };
+            let threads = async |(program, held): (usize, Arc<Debuggee>)| {
+                let head = Row::new([format_args!("program {program}")]);
+                let live = if stopped.contains_key(&program) { Liveness::Stopped } else { Liveness::Running };
+                let listed = |thread: dap_types::Thread| row(program, thread.id, Some(thread.name));
+                let known = |&id| row(program, id, None);
+                let answer = OptionFuture::from((!held.ended).then(|| held.connection.request::<requests::Threads>(ThreadsArgument {}))).await.transpose();
+                match answer {
+                    Err(DerangError::Fault(Fault::Refused { .. })) => Ok(head.value(live).rows(held.threads.iter().map(known))),
+                    Ok(None) | Err(DerangError::Died { .. }) => Ok(head.value(Liveness::Gone)),
+                    Ok(Some(answer)) => Ok(head.value(live).rows(answer.threads.into_iter().map(listed))),
+                    Err(error) => Err(error),
+                }
+            };
+            (stream::iter(chosen).then(threads).try_collect().await?, Row::new(["threads"]))
         }
         Subject::Modules { name } => {
-            let served = debuggee.capabilities.supports_modules_request == Some(true) && !debuggee.connection.is_closed();
+            let served = debuggee.capabilities.supports_modules_request == Some(true) && !debuggee.ended && !debuggee.connection.is_closed();
             let asked = served.then(|| debuggee.connection.request::<requests::Modules>(ModulesArguments { start_module: None, module_count: None }));
-            let listed = OptionFuture::from(asked).await.transpose()?.map_or_else(|| debuggee.modules.clone(), |answer| answer.modules);
-            let rows = listed.into_iter().filter(|module| name.as_ref().is_none_or(|name| module.name.contains(name))).map(|module| {
-                let files = [module.symbol_file_path.map(|path| format!("symbols {path}")), module.path.map(|path| format!("path {path}")), module.version];
+            let answer = OptionFuture::from(asked).await.transpose()?;
+            let listed = answer.as_ref().map_or(&debuggee.modules, |reply| &reply.modules);
+            let rows = listed.iter().filter(|module| name.as_ref().is_none_or(|name| module.name.contains(name))).map(|module| {
+                let files = [module.symbol_file_path.as_ref().map(|path| format!("symbols {path}")), module.path.as_ref().map(|path| format!("path {path}"))];
                 let flags = [(module.is_optimized, "optimized"), (module.is_user_code, "user code")].into_iter().filter_map(|(on, flag)| (on == Some(true)).then_some(flag));
-                Row { value: module.symbol_status, ..Row::new(["module", module.name.as_str()]).facts(files.into_iter().flatten()).facts(flags) }
+                Row { value: module.symbol_status.clone(), ..Row::new(["module", module.name.as_str()]).facts(files.into_iter().flatten()).facts(&module.version).facts(flags) }
             });
             (rows.collect(), Row::new(["modules"]))
         }
         Subject::Sources => {
-            debuggee.require(&Capabilities { supports_loaded_sources_request: Some(true), ..Capabilities::default() })?;
+            require!(debuggee, supports_loaded_sources_request)?;
             let sources = debuggee.connection.request::<requests::LoadedSources>(LoadedSourcesArguments {}).await?.sources;
             let rows = sources.into_iter().map(|source| Row { value: source.path.or(source.name), ..Row::new(["source"]).facts(facts(None, source.source_reference.unwrap_or_default())) });
             (rows.collect(), Row::new(["sources"]))
@@ -247,7 +246,8 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             (rows.collect(), Row::new(["source"]))
         }
         Subject::Exception { thread } => {
-            let thrown = selection.stops.iter().filter(|stop| stop.event.reason == StoppedEventReason::Exception).find_map(|stop| stop.event.thread_id.filter(|&id| stop.holds(id)));
+            require!(debuggee, supports_exception_info_request)?;
+            let thrown = selection.stops().filter(|stop| stop.event.reason == StoppedEventReason::Exception).find_map(|stop| stop.event.thread_id.filter(|&id| stop.holds(id)));
             let thread_id = thread.or(thrown).ok_or(DerangError::Unthrown)?;
             let answer = debuggee.connection.request::<ExceptionInfo>(ExceptionInfoArguments { thread_id }).await?;
             (exception_rows(&answer, &evaluation(None, Some(thread_id), Context::Watch)), Row::new(["exception"]))
@@ -270,7 +270,7 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
     let (value, kind, container) = match form {
         Form::Evaluated { context: Context::Watch } => asked(expression, EvaluateArgumentsContext::Watch).await?,
         Form::Evaluated { context: Context::Clipboard } => {
-            debuggee.require(&Capabilities { supports_clipboard_context: Some(true), ..Capabilities::default() })?;
+            require!(debuggee, supports_clipboard_context)?;
             asked(expression, EvaluateArgumentsContext::Clipboard).await?
         }
         Form::Evaluated { context: Context::Repl } => {
@@ -287,6 +287,7 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
             (set.value, set.type_, Container { reference: set.variables_reference.unwrap_or_default(), indexed: set.indexed_variables, named: set.named_variables })
         }
         Form::Set { value, reference } => {
+            require!(debuggee, supports_set_variable)?;
             let searched = reference.is_none().then_some(frame_id.ok_or(DerangError::Thread)).transpose()?;
             let scopes = OptionFuture::from(searched.map(|searched_frame| debuggee.connection.request::<requests::Scopes>(ScopesArguments { frame_id: searched_frame }))).await.transpose()?;
             let readable = scopes.into_iter().flat_map(|answer| answer.scopes).filter(|scope| scope.variables_reference > 0);
@@ -299,7 +300,7 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
             (set.value, set.type_, Container { reference: set.variables_reference.unwrap_or_default(), indexed: set.indexed_variables, named: set.named_variables })
         }
     };
-    keep_containers(session, selection.index, [container]);
+    keep_containers(session, selection.index, debuggee.revision, [container]);
     let result = Row::new(["result"]).value(if value.is_empty() { "none" } else { value.as_str() }).facts(facts(kind.as_deref(), container.reference));
     Ok(iter::once(result).chain(stops::take_output(session, "output")).collect())
 }
@@ -308,26 +309,21 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
 
 pub(super) fn current(session: &Core, target: Option<usize>, demand: Demand) -> Result<Selection, DerangError> {
     session.read(|held| {
-        let ended = match &held.phase {
-            Phase::Failed(cause) => Some(DerangError::Failed { source: cause.clone() }),
-            Phase::Exited { code } => Some(DerangError::Exited { code: *code }),
-            Phase::Detached => Some(DerangError::Detached),
-            Phase::Starting | Phase::Running | Phase::Stopped(_) => None,
-        };
-        match (ended, demand) {
-            (Some(ended), Demand::Live) => Err(ended),
-            (Some(_) | None, Demand::Recorded) | (None, Demand::Live) => Ok(()),
+        match (&held.phase, demand) {
+            (Phase::Failed(cause), Demand::Live) => Err(DerangError::Failed { source: cause.clone() }),
+            (Phase::Exited { code }, Demand::Live) => Err(DerangError::Exited { code: *code }),
+            (Phase::Detached, Demand::Live) => Err(DerangError::Detached),
+            (Phase::Starting | Phase::Running | Phase::Stopped(_), Demand::Live | Demand::Recorded) | (Phase::Exited { .. } | Phase::Failed(_) | Phase::Detached, Demand::Recorded) => Ok(()),
         }?;
         let first = session.first_program();
         let lead = || held.phase.focus(None).map(|stop| stop.program);
-        let available = || held.debuggees.iter().rposition(|debuggee| !debuggee.connection.is_closed()).map(|index| index.max(first));
+        let available = || held.debuggees.iter().rposition(|debuggee| !debuggee.ended && !debuggee.connection.is_closed()).map(|index| index.max(first));
         let index = target.or_else(lead).or_else(available).unwrap_or(first);
         let debuggee = held.debuggees.get(index).filter(|_| index >= first).cloned().ok_or(Fault::Program { index })?;
         let stop = held.phase.focus(Some(index));
         let thread = stop.and_then(|stop| stop.thread(&debuggee.threads));
-        let frames = held.seen.previous.as_ref().zip(stop).and_then(|(visited, stop)| visited.frames_at(stop, thread)).unwrap_or_default();
-        let stops = held.phase.try_as_stopped_ref().into_iter().flat_map(NEVec::iter).filter(|other| other.program == index).cloned().collect();
-        Ok(Selection { debuggee, index, thread, frames, stops })
+        let previous = held.seen.previous.as_ref().filter(|visited| visited.thread == thread && stop.is_some_and(|stop| stop.sequence == visited.sequence)).cloned();
+        Ok(Selection { debuggee, index, thread, previous, phase: held.phase.clone() })
     })
 }
 
@@ -350,7 +346,7 @@ pub(super) async fn variables(debuggee: &Debuggee, container: Container, start: 
         }
         Some(indexed) => {
             let end = end(indexed, Some(ELEMENTS));
-            let named = container.named.filter(|&named| named > 0 && start == 0).map(|_| listed(Some(VariablesArgumentsFilter::Named), None, None));
+            let named = (container.named != Some(0) && start == 0).then(|| listed(Some(VariablesArgumentsFilter::Named), None, None));
             let elements = NonZero::new(end.saturating_sub(start)).map(|page| listed(Some(VariablesArgumentsFilter::Indexed), Some(start), Some(page.get())));
             let (named, elements) = (OptionFuture::from(named).await.transpose()?, OptionFuture::from(elements).await.transpose()?);
             Ok((iter::chain(named, elements).flatten().collect(), end, indexed))
@@ -358,10 +354,10 @@ pub(super) async fn variables(debuggee: &Debuggee, container: Container, start: 
     }
 }
 
-pub(super) fn keep_containers(session: &Core, program: usize, shown: impl IntoIterator<Item = Container>) {
-    let indexed = shown.into_iter().filter(|container| container.indexed.is_some()).map(|container| ((program, container.reference), container));
+pub(super) fn keep_containers(session: &Core, program: usize, revision: u64, shown: impl IntoIterator<Item = Container>) {
+    let indexed = shown.into_iter().filter(|container| container.reference > 0 && container.indexed.is_some()).map(|container| ((program, container.reference), container));
     session.state.send_if_modified(|held| {
-        held.containers.extend(indexed);
+        (!held.phase.ended() && held.debuggees.get(program).is_some_and(|own| !own.ended && own.revision == revision)).then(|| held.containers.extend(indexed));
         false
     });
 }

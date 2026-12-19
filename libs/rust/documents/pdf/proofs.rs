@@ -1,23 +1,28 @@
-use core::alloc;
+use core::cell::LazyCell;
 use core::num::NonZero;
+use core::{alloc, ptr};
 
 use color::{AlphaColor, Srgb, palette};
 use derive_where::derive_where;
-use hayro::hayro_interpret::{InterpreterSettings, RenderContent};
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{RenderCache, RenderSettings, render_into};
+use hayro_interpret::{InterpreterSettings, TransformExt as _};
 use hayro_svg::SvgRenderSettings;
+use hayro_syntax::object::dict::keys::USER_UNIT;
+use hayro_syntax::page::Page;
 use image::buffer::ConvertBuffer as _;
 use image::flat::SampleLayout;
 use image::{FlatSamples, GenericImage as _, ImageError, Pixel, RgbImage, Rgba, RgbaImage};
 use image_compare::{Algorithm, Similarity};
-use kurbo::Affine;
+use kurbo::{Affine, Size};
 use moxcms::{ColorProfile, Layout, RenderingIntent, TransformOptions};
 use rasm_drawing::Resolution;
+use uom::si::linear_number_density::per_inch;
 use validated::Validated;
 use vello_common::pixmap::unpremultiply_rgba8;
 
-use crate::{Document, OutputIntent, PdfError, Subject, page};
+use crate::conformance::OutputIntent;
+use crate::{Document, PdfError, Subject};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,34 +32,14 @@ pub enum Appearance {
     Press { intent: OutputIntent, rendering: RenderingIntent },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Drawn {
-    #[default]
-    PageAndAnnotations,
-    Page,
-    Annotations,
-}
-
-impl Drawn {
-    fn settings(self) -> InterpreterSettings {
-        InterpreterSettings {
-            render_content: match self {
-                Self::PageAndAnnotations => RenderContent::all(),
-                Self::Page => RenderContent::PAGE,
-                Self::Annotations => RenderContent::ANNOTATIONS,
-            },
-            ..InterpreterSettings::default()
-        }
-    }
-}
-
 #[derive(Clone)]
 #[derive_where(Debug)]
 pub struct Raster {
     pub resolution: Resolution,
     pub appearance: Option<Appearance> = None,
     pub tile: NonZero<u16> = NonZero::new(4096).unwrap(),
-    pub drawn: Drawn = Drawn::PageAndAnnotations,
+    #[derive_where(skip(Debug))]
+    pub interpreter: Option<InterpreterSettings> = None,
     #[derive_where(skip(Debug))]
     pub render_settings: Option<RenderSettings> = None,
 }
@@ -62,9 +47,9 @@ pub struct Raster {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<RgbaImage, PdfError> {
-    let page = page(document, index)?;
-    let (frame, paper) = crate::frame(page);
-    let density = crate::per_point(raster.resolution);
+    let page = document.page(index)?;
+    let (frame, paper) = frame(page);
+    let density = per_point(raster.resolution);
     let [width, height] = [paper.width, paper.height].map(|side| (side * density).ceil().to_int_saturating::<u64>());
     let [columns, rows] = [width, height]
         .try_map(|side| u32::try_from(side).ok())
@@ -87,7 +72,8 @@ pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<Rgba
     let tile = raster.tile.get();
     let side = |origin: u32, extent: u32| (extent - origin).saturating_cast::<u16>().min(tile);
     let cache = RenderCache::new();
-    let interpreter_settings = raster.drawn.settings();
+    let default_interpreter = LazyCell::new(InterpreterSettings::default);
+    let interpreter = raster.interpreter.as_ref().unwrap_or_else(|| &default_interpreter);
     let render_settings = raster.render_settings.unwrap_or_default();
     let placement = Affine::scale(density) * frame;
     let mut context = RenderContext::new(side(0, columns), side(0, rows));
@@ -98,7 +84,7 @@ pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<Rgba
     (0..rows).step_by(usize::from(tile)).flat_map(|y| (0..columns).step_by(usize::from(tile)).map(move |x| (x, y))).try_for_each(|(x, y)| {
         let [across, down] = [side(x, columns), side(y, rows)];
         context.reset_and_resize(across, down);
-        render_into(page, &cache, &interpreter_settings, &render_settings, &mut context, Affine::translate((-f64::from(x), -f64::from(y))) * placement);
+        render_into(page, &cache, interpreter, &render_settings, &mut context, Affine::translate((-f64::from(x), -f64::from(y))) * placement);
         context.flush();
         pixmap.resize(across, down);
         context.render_with(&mut pixmap, &mut resources, RasterizerSettings { target_init: TargetInit::Clear(background), ..RasterizerSettings::default() });
@@ -118,16 +104,24 @@ pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<Rgba
     Ok(image)
 }
 
-pub fn svg(document: &Document, index: usize, background: AlphaColor<Srgb>, drawn: Drawn) -> Result<String, PdfError> {
-    page(document, index).map(|sheet| hayro_svg::convert(sheet, &hayro_svg::RenderCache::new(), &drawn.settings(), &SvgRenderSettings { bg_color: background.to_rgba8().to_u8_array() }))
+pub fn svg(document: &Document, index: usize, background: AlphaColor<Srgb>, interpreter: &InterpreterSettings) -> Result<String, PdfError> {
+    document.page(index).map(|sheet| hayro_svg::convert(sheet, &hayro_svg::RenderCache::new(), interpreter, &SvgRenderSettings { bg_color: background.to_rgba8().to_u8_array() }))
 }
 
 pub fn compare(pages: [(&Document, usize); 2], raster: &Raster, algorithm: &Algorithm) -> Result<Similarity, PdfError> {
     let rendered = |part: usize, (document, index): (&Document, usize)| Validated::from(render(document, index, raster).map(|image| image.convert()).map_err(|error| (Subject::Part(part), error)));
+    let similarity = |first: &RgbImage, second: &RgbImage| image_compare::rgb_similarity_structure(algorithm, first, second).map_err(PdfError::from);
     let [before, after] = pages;
-    rendered(0, before)
-        .map2(rendered(1, after), |first: RgbImage, second: RgbImage| image_compare::rgb_similarity_structure(algorithm, &first, &second))
-        .ok()
-        .map_err(PdfError::Refused)?
-        .map_err(PdfError::from)
+    match rendered(0, before) {
+        Validated::Good(first) if before.1 == after.1 && ptr::eq(before.0.as_ref(), after.0.as_ref()) => similarity(&first, &first),
+        first => first.map2(rendered(1, after), |first, second| similarity(&first, &second)).ok().map_err(PdfError::Refused)?,
+    }
+}
+
+pub(crate) fn per_point(resolution: Resolution) -> f64 { resolution.get::<per_inch>() / 72.0 }
+
+pub(crate) fn frame(page: &Page<'_>) -> (Affine, Size) {
+    let unit = page.raw().get::<f64>(USER_UNIT).filter(|unit| unit.is_normal() && unit.is_sign_positive()).unwrap_or(1.0);
+    let (width, height) = page.render_dimensions();
+    (Affine::scale(unit) * page.initial_transform(true).to_kurbo(), Size::new(f64::from(width) * unit, f64::from(height) * unit))
 }

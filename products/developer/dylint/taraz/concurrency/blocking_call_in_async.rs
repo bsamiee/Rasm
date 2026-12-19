@@ -12,9 +12,12 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, Ty};
 use rustc_span::{Span, Symbol};
 
-use crate::{associated_trait, emit, item_path, path, paths, receiver_and_arguments, result_parts};
+use crate::bodies::receiver_and_arguments;
+use crate::definitions::{associated_trait, item_path, path, paths};
+use crate::report::emit;
+use crate::types::result_parts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     calls: FxHashSet<DefId> = paths(
@@ -136,8 +139,6 @@ lint!(|tcx, _| Pass {
     ),
     reported: FxHashSet<Span> = FxHashSet::default(),
 }; BLOCKING_CALL_IN_ASYNC: "blocking `std`, `fs_err`, `futures`, and `tokio` calls inside an async body");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

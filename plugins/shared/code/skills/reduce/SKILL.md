@@ -205,8 +205,8 @@ Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation
 ### [07.7]-[EXPORTS]
 
 Exports state capability once, under one name per concept, at the narrowest visibility level its readers need:
-- Alias, re-export, or forward -> readers on the declaring module
-- Export no package entry lists -> package-internal, or file-private where its own file reads it alone
+- Forwarding with no change to visibility, stability or caller ergonomics -> readers on the declaring module
+- Implementation detail -> narrowest visibility that includes its readers
 - Operations exported one by one beside their concept's object -> members of the object, or file-private where one reader holds them
 - Exported constant or string constant -> derived at each reader from its source, or file-private
 - Readers re-deriving unexported type -> type exported once, each re-derivation deleted

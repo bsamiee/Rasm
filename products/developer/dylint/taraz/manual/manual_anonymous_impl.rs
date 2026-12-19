@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::ty::get_iterator_item_ty;
@@ -10,8 +12,12 @@ use rustc_hir::{Expr, ExprKind, HirId, Item, ItemKind, Node, Path};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, AdtDef};
 
+use crate::definitions::{associated_trait, path};
 use crate::duplication::Bodies;
-use crate::{Gate, associated_trait, collects_vec, derived_impl, emit, expanded_externally, exported, path};
+use crate::gate::Gate;
+use crate::origins::{derived_impl, expanded_externally, exported};
+use crate::report::emit;
+use crate::types::collects_vec;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,10 +27,10 @@ enum Anonymous {
     Generator,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass<'tcx> {
-    bodies: Bodies<'tcx> = Bodies::default(),
+    bodies: Rc<Bodies<'tcx>> = shared.bodies.clone(),
     formatter: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Value, "core::fmt::from_fn")),
     generator: Gate = Gate::language(tcx, shared.msrv, sym::gen_blocks),
     implemented: Vec<(LocalDefId, LocalDefId)> = Vec::new(),
@@ -33,8 +39,6 @@ lint!(|tcx, shared| Pass<'tcx> {
     MANUAL_FMT_FROM_FN: "structs built at one site with only `Display` or `Debug` impls",
     MANUAL_GEN_BLOCK: "structs consumed at one construction site implementing only `Iterator` or `FusedIterator`, with `next` their only method",
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {

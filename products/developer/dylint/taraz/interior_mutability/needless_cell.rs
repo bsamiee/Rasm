@@ -11,9 +11,11 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::{Ident, Span};
 
-use crate::{emit, expanded_externally, resolve};
+use crate::definitions::resolve;
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     operations: FxHashMap<DefId, bool> = resolve(
@@ -31,8 +33,6 @@ lint!(|tcx, _| Pass {
     locals: FxHashMap<BodyId, FxIndexMap<HirId, (HirId, Span, Ident)>> = FxHashMap::default(),
     captures: FxHashMap<LocalDefId, UnordSet<HirId>> = FxHashMap::default(),
 }; NEEDLESS_CELL: "uncaptured local cells over copyable values used only for native value access and replacement");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {

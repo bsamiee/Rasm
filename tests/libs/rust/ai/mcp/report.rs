@@ -1,19 +1,19 @@
 use core::assert_matches;
 
 use itertools::Itertools as _;
-use rasm_mcp::{Call, Report, Row};
+use rasm_mcp::report::{Call, Report, Row};
 use rmcp::handler::server::tool::IntoCallToolResult as _;
 use rmcp::model::{CallToolResponse, JsonObject, object};
 use serde_json::json;
 
-use crate::{Failure, Missing};
+use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn rendered(report: Report) -> Result<String, Failure> {
     match report.into_call_tool_result()? {
         CallToolResponse::Complete(result) => Ok(result.content.iter().filter_map(|block| block.as_text()).map(|block| block.text.as_str()).collect()),
-        _ => Err(Failure::Missing(Missing::CompleteCallToolResponse)),
+        _ => Err(Failure::Missing(core::panic::Location::caller())),
     }
 }
 

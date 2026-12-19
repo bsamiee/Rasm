@@ -1,50 +1,28 @@
-use cavalier_contours::polyline::PlineSource as _;
 use nalgebra::Point2;
-use rasm_planar_geometry::{Closure, PlanarError, Polyline, Region};
+use rasm_planar_geometry::paths::{Closure, Polyline};
+use rasm_planar_geometry::{PlanarError, Region};
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
-use typed_floats::{InvalidNumber, as_const};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Missing {
-    NearestSite,
-    WrappedSlice,
-    ClearanceToWall,
-    ReversedInterval,
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const EPSILON: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-7);
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum Failure {
-    #[error(transparent)]
-    Planar(#[from] PlanarError),
-    #[error(transparent)]
-    Float(#[from] InvalidNumber),
-    #[error("missing expected {0:?}")]
-    Missing(Missing),
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn total_length<const C: Closure>(poly: &Polyline<C>) -> f64 { *poly.lengths.last() }
-
-pub(crate) fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64, eps: StrictlyPositiveFinite) -> Result<Polyline<{ Closure::Closed }>, Failure> {
-    Ok(Polyline::new([(Point2::new(min_x, min_y), 0.0), (Point2::new(max_x, min_y), 0.0), (Point2::new(max_x, max_y), 0.0), (Point2::new(min_x, max_y), 0.0)], eps)?)
+pub(crate) fn linear<const CLOSURE: Closure>(points: impl IntoIterator<Item = (f64, f64)>, tolerance: StrictlyPositiveFinite) -> Result<Polyline<CLOSURE>, PlanarError> {
+    Polyline::new(points.into_iter().map(|(x, y)| (Point2::new(x, y), 0.0)), tolerance)
 }
 
-pub(crate) fn circle(center: Point2<f64>, radius: f64, eps: StrictlyPositiveFinite) -> Result<Polyline<{ Closure::Closed }>, Failure> {
-    Ok(Polyline::new([(Point2::new(center.x - radius, center.y), 1.0), (Point2::new(center.x + radius, center.y), 1.0)], eps)?)
+pub(crate) fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<Polyline<{ Closure::Closed }>, PlanarError> {
+    linear([(min_x, min_y), (max_x, min_y), (max_x, max_y), (min_x, max_y)], EPSILON)
 }
 
-pub(crate) fn region_area(region: &Region) -> f64 {
-    let shape = &region.shape;
-    let positive: f64 = shape.ccw_plines.iter().map(|ring| ring.polyline.area()).sum();
-    let negative: f64 = shape.cw_plines.iter().map(|ring| ring.polyline.area()).sum();
-    positive + negative
+pub(crate) fn circle(center: Point2<f64>, radius: f64) -> Result<Polyline<{ Closure::Closed }>, PlanarError> {
+    Polyline::new([-radius, radius].map(|offset| (Point2::new(center.x + offset, center.y), 1.0)), EPSILON)
+}
+
+pub(crate) fn island_in_moat() -> Result<Region, PlanarError> {
+    let [outer, moat, island] = [10.0, 6.0, 2.0].try_map(|radius: f64| rect(-radius, -radius, radius, radius))?;
+    Region::new([(outer, Some(moat)), (island, None)], EPSILON)
 }

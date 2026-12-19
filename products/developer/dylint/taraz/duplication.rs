@@ -9,7 +9,7 @@ use clippy_utils::source::SpanExt as _;
 use clippy_utils::{SpanlessEq, over, tokenize_with_text};
 use itertools::{Either, Itertools as _};
 use rustc_data_structures::fingerprint::Fingerprint;
-use rustc_data_structures::fx::{FxBuildHasher, FxHashMap};
+use rustc_data_structures::fx::{FxBuildHasher, FxHashMap, FxIndexMap};
 use rustc_data_structures::stable_hash::{StableHash as _, StableHasher};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
@@ -25,7 +25,9 @@ use rustc_middle::ty::{
 use rustc_span::{Pos as _, SyntaxContext, kw};
 use rustc_trait_selection::traits::{ObligationCause, ObligationCtxt};
 
-use crate::{awaited_output, constructed, impl_owner, parameters_match};
+use crate::bodies::{constructed, parameters_match};
+use crate::definitions::impl_owner;
+use crate::types::awaited_output;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,9 +42,8 @@ enum Resolved<'tcx> {
 
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Callable<'tcx> {
-    signature: PolyFnSig<'tcx>,
-    clauses: Clauses<'tcx>,
-    attributes: Fingerprint,
+    pub(crate) declaration: (PolyFnSig<'tcx>, Clauses<'tcx>),
+    pub(crate) attributes: Fingerprint,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -77,7 +78,7 @@ impl<'tcx> Bodies<'tcx> {
                     ty::Asyncness::Yes | ty::Asyncness::No => signature,
                 });
                 let clauses = tcx.mk_clauses_from_iter(tcx.clauses_of(function).instantiate_identity(tcx).clauses.into_iter().map(Unnormalized::skip_normalization));
-                let (signature, clauses) = declaration(tcx, normalized(tcx, function.to_def_id(), Unnormalized::new((signature, clauses)))?, owner(tcx, function));
+                let declaration = declaration(tcx, normalized(tcx, function.to_def_id(), Unnormalized::new((signature, clauses)))?, owner(tcx, function));
                 let attributes = tcx.codegen_fn_attrs(function);
                 let exported = (attributes.contains_extern_indicator() || !attributes.foreign_item_symbol_aliases.is_empty()).then_some(function.to_def_id());
                 let qualifiers = (
@@ -91,7 +92,7 @@ impl<'tcx> Bodies<'tcx> {
                     context.while_hashing_spans(false, |context| (qualifiers, attributes, exported).stable_hash(context, &mut hasher));
                     hasher.finish()
                 });
-                Some(Rc::new(Callable { signature, clauses, attributes }))
+                Some(Rc::new(Callable { declaration, attributes }))
             })
             .clone()
     }
@@ -223,6 +224,9 @@ impl<'tcx> Bodies<'tcx> {
             _ => false,
         });
         let mut inter = spanless.inter_expr(SyntaxContext::root());
+        let trivia = |gap: &str| {
+            tokenize_with_text(gap).all(|(kind, ..)| matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true }))
+        };
         let call_statements = |block: &Block<'_>| {
             let span = block.span;
             let atom = |expr: &Expr<'_>| matches!(expr.kind, ExprKind::Path(_) | ExprKind::Lit(_));
@@ -244,11 +248,7 @@ impl<'tcx> Bodies<'tcx> {
                 .chain(block.stmts.iter().map(|statement| statement.span))
                 .chain([span.shrink_to_hi()])
                 .tuple_windows()
-                .map(|(left, right)| source.get((left.hi() - span.lo()).to_usize()..(right.lo() - span.lo()).to_usize()))
-                .collect::<Option<Vec<_>>>()?
-                .into_iter()
-                .flat_map(tokenize_with_text)
-                .all(|(kind, ..)| matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true }))
+                .all(|(left, right)| source.get((left.hi() - span.lo()).to_usize()..(right.lo() - span.lo()).to_usize()).is_some_and(trivia))
                 .then_some(())
         };
         let ordered = |operation: &Resolved<'tcx>| match *operation {
@@ -270,18 +270,14 @@ impl<'tcx> Bodies<'tcx> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn ordered_groups<K, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)>
+pub(crate) fn ordered_groups<K, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)>
 where K: Eq + Hash {
-    rows.enumerate()
-        .map(|(order, (key, value))| (key, (order, value)))
-        .into_grouping_map_with_hasher(FxBuildHasher)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .sorted_unstable_by_key(|(_, values)| values[0].0)
-        .map(|(key, values)| (key, values.into_iter().map(|(_, value)| value).collect()))
+    let mut groups = FxIndexMap::<_, Vec<_>>::default();
+    rows.for_each(|(key, value)| groups.entry(key).or_default().push(value));
+    groups.into_iter()
 }
 
-fn owner(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<Ty<'_>> {
+pub(crate) fn owner(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<Ty<'_>> {
     let item = function.to_def_id();
     impl_owner(tcx, item).or_else(|| tcx.trait_of_assoc(item).map(|_| tcx.types.self_param))
 }
@@ -293,7 +289,7 @@ fn const_parameter(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, path: Res) -> Op
     }
 }
 
-fn resolved_item<'tcx>(tcx: TyCtxt<'tcx>, called: DefId, arguments: GenericArgs<'tcx>) -> Option<(DefId, GenericArgs<'tcx>)> {
+pub(crate) fn resolved_item<'tcx>(tcx: TyCtxt<'tcx>, called: DefId, arguments: GenericArgs<'tcx>) -> Option<(DefId, GenericArgs<'tcx>)> {
     match tcx.opt_associated_item(called).map(|item| item.container) {
         Some(ty::AssocContainer::TraitImpl(declared)) => {
             let owner = tcx.parent(called);
@@ -304,12 +300,12 @@ fn resolved_item<'tcx>(tcx: TyCtxt<'tcx>, called: DefId, arguments: GenericArgs<
     }
 }
 
-fn canonical<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, owner: Option<Ty<'tcx>>) -> T
+pub(crate) fn canonical<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, owner: Option<Ty<'tcx>>) -> T
 where T: TypeFoldable<TyCtxt<'tcx>> {
     declaration(tcx, tcx.erase_and_anonymize_regions(value), owner.map(|owner| tcx.erase_and_anonymize_regions(owner)))
 }
 
-fn declaration<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, owner: Option<Ty<'tcx>>) -> T
+pub(crate) fn declaration<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, owner: Option<Ty<'tcx>>) -> T
 where T: TypeFoldable<TyCtxt<'tcx>> {
     struct Declaration<'tcx> {
         tcx: TyCtxt<'tcx>,
@@ -349,7 +345,7 @@ where T: TypeFoldable<TyCtxt<'tcx>> {
     value.fold_with(&mut Declaration { tcx, owner })
 }
 
-fn normalized<'tcx, T>(tcx: TyCtxt<'tcx>, owner: DefId, value: Unnormalized<'tcx, T>) -> Option<T>
+pub(crate) fn normalized<'tcx, T>(tcx: TyCtxt<'tcx>, owner: DefId, value: Unnormalized<'tcx, T>) -> Option<T>
 where T: TypeFoldable<TyCtxt<'tcx>> + Copy {
     Some(value.skip_normalization()).filter(|stated| !stated.has_aliases()).or_else(|| {
         let (infcx, param_env) = tcx.infer_ctxt().build_with_typing_env(TypingEnv::non_body_analysis(tcx, owner));
@@ -363,7 +359,7 @@ where T: TypeFoldable<TyCtxt<'tcx>> + Copy {
     })
 }
 
-fn substitute_types<'tcx, T, F>(tcx: TyCtxt<'tcx>, value: T, substitute: F) -> T
+pub(crate) fn substitute_types<'tcx, T, F>(tcx: TyCtxt<'tcx>, value: T, substitute: F) -> T
 where
     T: TypeFoldable<TyCtxt<'tcx>>,
     F: Fn(Ty<'tcx>) -> Option<Ty<'tcx>>,
@@ -373,8 +369,8 @@ where
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rules! {
-    mod duplicate_body;
-    mod duplicate_trait_constant;
-    mod duplicate_type;
-}
+mod duplicate_body;
+mod duplicate_type;
+mod trait_constants;
+
+rules! { Passes<'tcx>; duplicate_body<'tcx>, trait_constants<'tcx>, duplicate_type<'tcx> }

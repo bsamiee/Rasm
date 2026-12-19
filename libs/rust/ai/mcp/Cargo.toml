@@ -5,7 +5,7 @@ name              = "rasm-mcp"
 version           = "0.1.0"
 edition.workspace = true
 publish           = false
-description       = "MCP service parts over rmcp: one service shared by many connections, request tracing, agent reports with next calls, and a routed server framework with elicitation"
+description       = "Model Context Protocol services with shared connections, tool and resource routing, progress, and HTTP and stdio transports"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -18,13 +18,16 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-http  = ["rmcp/transport-streamable-http-server"]
-stdio = ["dep:rasm-process", "dep:sysexits", "rmcp/transport-io"]
-app   = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:strsim", "dep:strum", "rmcp/elicitation"]
+http    = ["dep:axum", "dep:http", "dep:http-body-util", "dep:nonempty-collections", "dep:sysexits", "rmcp/transport-streamable-http-server", "tokio/net"]
+stdio   = ["dep:rasm-cli", "dep:sysexits", "rmcp/transport-io"]
+routing = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:strsim", "dep:strum", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
+axum                               = { workspace = true, optional = true, public = true }
+http                               = { workspace = true, optional = true, public = true }
+http-body-util                     = { workspace = true, optional = true }
 futures                            = { workspace = true, public = true }
 futures-core                       = { workspace = true, public = true }
 tokio                              = { workspace = true, features = ["macros", "rt", "sync", "time"], public = true }
@@ -60,7 +63,7 @@ tracing                            = { workspace = true }
 rasm-telemetry                     = { workspace = true }
 
 [target."cfg(unix)".dependencies]
-rasm-process = { workspace = true, optional = true }
+rasm-cli = { workspace = true, optional = true, features = ["stdio"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

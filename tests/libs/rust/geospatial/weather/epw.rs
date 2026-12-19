@@ -4,8 +4,9 @@ use core::range::{Range, RangeInclusive};
 use jiff::{SignedDuration, Timestamp, civil};
 use proptest::{prop_assert_eq, property_test};
 use rasm_site::Place;
+use rasm_weather::design::{Annual, Edition};
 use rasm_weather::epw::{self, Day, Epw, Keyword, Kind, Period, Station, Term};
-use rasm_weather::{Annual, Ceiling, Edition, Hour, Hours, Malformed, Record, WeatherError};
+use rasm_weather::{Ceiling, Hour, Hours, Malformed, Record, WeatherError};
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::f64::{

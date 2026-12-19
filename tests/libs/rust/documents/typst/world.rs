@@ -1,53 +1,56 @@
 use core::assert_matches;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, Read as _};
+use std::sync::Arc;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use jiff::ZonedDateTime;
-use rasm_typst::{Files, HttpDownloader, Project, Root, TypesetError, fonts};
+use rasm_typst::files::http::Downloader;
+use rasm_typst::files::{Files, Root};
+use rasm_typst::{Project, TypstError, fonts};
 use rstest::rstest;
 use typst::diag::{FileError, PackageError};
 use typst::foundations::{Bytes, Datetime, Duration};
-use typst::syntax::package::{PackageSpec, PackageVersion};
+use typst::syntax::package::PackageSpec;
 use typst::syntax::{RootedPath, VirtualPath, VirtualRoot};
 use typst::text::FontStyle;
 use typst::{Features, World as _};
 use typst_kit::downloader::Downloader as _;
 use typst_kit::files::{FileLoader as _, FsRoot};
-use typst_kit::packages::{FsPackages, SystemPackages, UniversePackages};
 use validated::Validated;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::fixture::{Failure, Missing, file_id, fonts_store};
+use crate::errors::Failure;
+use crate::fixture::{file_id, local_package, tempdir};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[test]
 fn fonts_load_both_faces_in_a_ttc_collection() -> Result<(), Failure> {
-    let collection = Bytes::new(include_bytes!("fixtures/Cousine-test-collection.ttc").to_vec());
-    let loaded = fonts(vec![collection]).ok().map_err(Failure::Errors)?;
-    assert_eq!(loaded.into_iter().map(|(_, info)| (info.family, info.variant.style)).collect::<Vec<_>>(), vec![("Cousine".to_owned(), FontStyle::Normal), ("Cousine".to_owned(), FontStyle::Italic)]);
+    let collection = Bytes::new(include_bytes!("fixtures/Cousine-test-collection.ttc"));
+    let loaded = fonts::load([collection]).ok()?;
+    assert_eq!(loaded.into_iter().map(|(_, info)| (info.family, info.variant.style)).collect::<Vec<_>>(), [("Cousine".to_owned(), FontStyle::Normal), ("Cousine".to_owned(), FontStyle::Italic)]);
     Ok(())
 }
 
 #[test]
 fn corrupt_font_buffers_accumulate_indexed_failures() -> Result<(), Failure> {
-    let (font, _) = typst_kit::fonts::embedded().next().ok_or(Failure::Missing(Missing::EmbeddedFont))?;
-    let mixed = vec![font.data().clone(), Bytes::new(b"not-a-font".to_vec()), Bytes::new(b"also-bad".to_vec())];
+    let (font, _) = typst_kit::fonts::embedded().next().ok_or(core::panic::Location::caller())?;
+    let mixed = [font.data().clone(), Bytes::new(b"not-a-font"), Bytes::new(b"also-bad")];
     assert_matches!(
-        fonts(mixed),
+        fonts::load(mixed),
         Validated::Fail(errors) if errors.len().get() == 2
-            && errors.iter().any(|error| matches!(error, TypesetError::Font { index: 1, face: 0, .. }))
-            && errors.iter().any(|error| matches!(error, TypesetError::Font { index: 2, face: 0, .. }))
+            && errors.iter().any(|error| matches!(error, TypstError::Font { index: 1, face: 0, .. }))
+            && errors.iter().any(|error| matches!(error, TypstError::Font { index: 2, face: 0, .. }))
     );
     Ok(())
 }
 
 #[test]
 fn files_obeys_overlay_diagram_disk_precedence() -> Result<(), Failure> {
-    let temp = crate::fixture::tempdir()?;
+    let temp = tempdir()?;
     let folder = temp.path();
     fs_err::write(folder.join("doc.typ"), "from-disk")?;
     fs_err::write(folder.join("only_disk.typ"), "disk-only")?;
@@ -65,10 +68,10 @@ fn files_obeys_overlay_diagram_disk_precedence() -> Result<(), Failure> {
         ..Files::default()
     };
 
-    assert_eq!(files.load(doc_id).map(|bytes| bytes.as_slice().to_vec()), Ok(b"from-overlay".to_vec()));
+    assert_eq!(files.load(doc_id)?.as_slice(), b"from-overlay");
     assert_eq!(files.resolve(doc_id), Ok(None), "memory file resolves to None");
-    assert_eq!(files.load(diag_id).map(|bytes| bytes.as_slice().to_vec()), Ok(b"<svg/>".to_vec()));
-    assert_eq!(files.load(disk_id).map(|bytes| bytes.as_slice().to_vec()), Ok(b"disk-only".to_vec()));
+    assert_eq!(files.load(diag_id)?.as_slice(), b"<svg/>");
+    assert_eq!(files.load(disk_id)?.as_slice(), b"disk-only");
     assert_matches!(files.resolve(disk_id), Ok(Some(resolved)) if resolved.ends_with("only_disk.typ"));
 
     Ok(())
@@ -76,12 +79,9 @@ fn files_obeys_overlay_diagram_disk_precedence() -> Result<(), Failure> {
 
 #[test]
 fn files_refuses_existing_local_package_when_not_locked() -> Result<(), Failure> {
-    let folder = crate::fixture::tempdir()?;
-    let location = folder.path().join("local/unlisted/0.1.0");
-    fs_err::create_dir_all(&location)?;
-    fs_err::write(location.join("lib.typ"), "Available")?;
-    let blocked_spec = PackageSpec { namespace: "local".into(), name: "unlisted".into(), version: PackageVersion { major: 0, minor: 1, patch: 0 } };
-    let packages = SystemPackages::from_parts(Some(FsPackages::new(folder.path())), None, UniversePackages::with_url(HttpDownloader(reqwest::blocking::Client::new()), "http://127.0.0.1:1"));
+    let folder = tempdir()?;
+    let blocked_spec: PackageSpec = "@local/unlisted:0.1.0".parse()?;
+    let packages = local_package(folder.path(), &blocked_spec, &[("lib.typ", b"Available")])?;
     let pkg_id = RootedPath::new(VirtualRoot::Package(blocked_spec.clone()), VirtualPath::new("lib.typ")?).intern();
     let files = Files { packages: Some(packages), locked: Some(HashSet::new()), ..Files::default() };
     assert_matches!(files.load(pkg_id), Err(FileError::Package(PackageError::NotFound(spec))) if spec == blocked_spec);
@@ -93,7 +93,7 @@ fn files_refuses_existing_local_package_when_not_locked() -> Result<(), Failure>
 #[cfg(unix)]
 #[test]
 fn project_root_does_not_read_through_symlink_to_parent() -> Result<(), Failure> {
-    let folder = crate::fixture::tempdir()?;
+    let folder = tempdir()?;
     let base = folder.path().join("root");
     fs_err::create_dir_all(&base)?;
     fs_err::write(folder.path().join("neighbor.typ"), "outside project")?;
@@ -114,7 +114,7 @@ fn project_root_does_not_read_through_symlink_to_parent() -> Result<(), Failure>
 #[case::overflow_offset_refused(Some(Duration::construct(i64::MAX, 0, 0, 0, 0)), None)]
 fn project_today_handles_timezone_rollover_and_refuses_overflowing_offsets(#[case] offset: Option<Duration>, #[case] want: Option<Datetime>) -> Result<(), Failure> {
     let now: ZonedDateTime = "2026-06-15T00:30:00+02:00[Europe/Berlin]".parse()?;
-    let project = Project::new(&HashMap::<String, String>::new(), Features::default(), fonts_store(), Files::default(), VirtualPath::new("main.typ")?, now)?;
+    let project = Project::new(&BTreeMap::<String, String>::new(), Features::default(), Arc::default(), Files::default(), VirtualPath::new("main.typ")?, now)?;
     assert_eq!(project.today(offset), want);
     Ok(())
 }
@@ -122,27 +122,27 @@ fn project_today_handles_timezone_rollover_and_refuses_overflowing_offsets(#[cas
 #[tokio::test]
 async fn http_downloader_streams_body_and_maps_http_status_to_io_error_kind() -> Result<(), Failure> {
     let server = MockServer::start().await;
-    Mock::given(method("GET")).and(path("/ok.tar.gz")).respond_with(ResponseTemplate::new(200).set_body_bytes(b"payload-bytes".to_vec())).mount(&server).await;
-    Mock::given(method("GET")).and(path("/missing")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
-    Mock::given(method("GET")).and(path("/boom")).respond_with(ResponseTemplate::new(500)).mount(&server).await;
+    let body = b"payload-bytes";
+    let route = |route, response| Mock::given(method("GET")).and(path(route)).respond_with(response);
+    let success = route("/ok.tar.gz", ResponseTemplate::new(200).set_body_bytes(body.as_slice()));
+    let missing = route("/missing", ResponseTemplate::new(404));
+    let failure = route("/boom", ResponseTemplate::new(500));
+    tokio::join!(success.mount(&server), missing.mount(&server), failure.mount(&server));
 
     let base = server.uri();
-    tokio::task::spawn_blocking(move || -> Result<(), Failure> {
-        let downloader = HttpDownloader(reqwest::blocking::Client::new());
+    tokio::task::spawn_blocking(move || {
+        let downloader = Downloader(reqwest::blocking::Client::builder().no_proxy().build()?);
         let (length, mut reader) = downloader.stream(&(), &format!("{base}/ok.tar.gz"))?;
-        let mut body = Vec::new();
-        let _read = reader.read_to_end(&mut body)?;
-        assert_eq!(length, Some(13));
-        assert_eq!(body, b"payload-bytes");
+        let mut read = Vec::new();
+        reader.read_to_end(&mut read)?;
+        assert_eq!((length, read.as_slice()), (Some(body.len()), body.as_slice()));
 
         let not_found = downloader.stream(&(), &format!("{base}/missing")).err();
         assert_matches!(not_found, Some(error) if error.kind() == io::ErrorKind::NotFound);
 
         let server_error = downloader.stream(&(), &format!("{base}/boom")).err();
         assert_matches!(server_error, Some(error) if error.kind() == io::ErrorKind::Other);
-        Ok(())
+        Ok::<_, Failure>(())
     })
-    .await??;
-
-    Ok(())
+    .await?
 }

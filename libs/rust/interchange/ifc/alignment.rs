@@ -1,10 +1,10 @@
-use core::f64::consts::{PI, TAU};
+use core::f64::consts::PI;
 use core::num::NonZero;
 
 use gauss_quad::GaussLegendre;
 use itertools::Itertools as _;
 use nalgebra::{ComplexField as _, Isometry3, Point2, Point3, Rotation2, Translation3, UnitQuaternion, Vector2};
-use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
+use nonempty_collections::NEVec;
 #[cfg(feature = "geometry")]
 use parry3d_f64::{math::Vector, shape::Polyline};
 use rasm_drawing::PositiveLength;
@@ -13,7 +13,7 @@ use uom::si::f64::Length;
 use uom::si::length::meter;
 use validated::Validated;
 
-use crate::schemas::{Attribute, Station, Target, attribute, id};
+use crate::schemas::{Attribute, STATION, Target, id};
 use crate::{Composed, Fault, IfcError, Model, Path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ impl Alignment {
     pub fn new(model: &Model, path: &Path, evaluation: &Evaluation) -> Result<(Self, Vec<IfcError>), NEVec<IfcError>> {
         fn records<'model, T>(segments: &[&'model Composed]) -> Validated<Vec<(&'model Path, T)>, IfcError>
         where T: Attribute {
-            segments.iter().filter_map(|segment| attribute::<T>(segment).transpose().map(|record| record.map(|record| (&segment.path, record)))).collect()
+            segments.iter().filter_map(|segment| T::read(segment).transpose().map(|record| record.map(|record| (&segment.path, record)))).collect()
         }
         fn placed<T, U>(node: &Path, distance: f64, length: f64, geometry: Result<U, Fault>) -> Result<Segment<U>, IfcError>
         where T: Attribute {
@@ -123,15 +123,19 @@ impl Alignment {
                 reason,
             })
         }
-        fn ordered<U>(segments: Vec<Segment<U>>) -> Option<NEVec<Segment<U>>> {
-            segments.into_iter().sorted_by(|left, right| left.distance.total_cmp(&right.distance)).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>)
+        fn ordered<U>(mut segments: Vec<Segment<U>>) -> Option<NEVec<Segment<U>>> {
+            segments.sort_by(|left, right| left.distance.total_cmp(&right.distance));
+            NEVec::try_from_vec(segments)
         }
-        let curvature = |radius: f64| if radius == 0.0 { 0.0 } else { radius.recip() };
+        let curvature = |radius: f64| match radius {
+            0.0 => 0.0,
+            _ => radius.recip(),
+        };
         let alignment = model.get(path)?;
         let segments = alignment
             .children
             .values()
-            .filter_map(|layout| attribute::<Segments>(layout).transpose())
+            .filter_map(|layout| Segments::read(layout).transpose())
             .collect::<Validated<Vec<_>, _>>()
             .ok()?
             .into_iter()
@@ -139,7 +143,7 @@ impl Alignment {
             .map(|Target { reference }| model.get(&reference))
             .collect::<Validated<Vec<_>, _>>()
             .ok()?;
-        let stations = alignment.children.values().filter_map(|child| attribute::<Station>(child).transpose()).collect::<Validated<Vec<_>, _>>();
+        let stations = alignment.children.values().filter_map(|child| STATION.read(child).transpose()).collect::<Validated<Vec<_>, _>>();
         let (horizontals, verticals, cants, stations) = records::<HorizontalSegment>(&segments)
             .map4(records::<VerticalSegment>(&segments), records::<CantSegment>(&segments), stations, |horizontals, verticals, cants, stations| (horizontals, verticals, cants, stations))
             .ok()?;
@@ -159,7 +163,8 @@ impl Alignment {
                 };
                 let geometry = transition.and_then(|transition| {
                     let [_, reached, _] = progress(transition, 1.0);
-                    let (entry, change) = (start_cant_left - start_cant_right, (end_cant_left - end_cant_right) - (start_cant_left - start_cant_right));
+                    let entry = start_cant_left - start_cant_right;
+                    let change = end_cant_left - end_cant_right - entry;
                     let exit = change.mul_add(reached, entry);
                     match evaluation.rail_head_distance.map(|distance| distance.into_inner().get::<meter>()) {
                         Some(distance) if entry.abs() > distance => Err(Fault::Cant { cant: entry, distance }),
@@ -197,7 +202,10 @@ impl Alignment {
             .into_iter()
             .scan(0.0, |reached: &mut f64, (node, record)| {
                 let distance = *reached;
-                *reached = if record.segment_length.is_finite() && record.segment_length >= 0.0 { distance + record.segment_length } else { distance };
+                *reached = match record.segment_length {
+                    length if length.is_finite() && length >= 0.0 => distance + length,
+                    _ => distance,
+                };
                 Some((node, distance, record))
             })
             .map(
@@ -242,7 +250,7 @@ impl Alignment {
             None => Err(NEVec::try_from_vec(failures).unwrap_or_else(|| IfcError::Attribute { node: path.clone(), attribute: HorizontalSegment::ID.into(), reason: Fault::Absent }.into())),
             Some(horizontal) => Ok((
                 Self {
-                    start: Length::new::<meter>(stations.into_iter().map(|Station(station)| station.get::<meter>()).min_by(f64::total_cmp).unwrap_or_default()),
+                    start: Length::new::<meter>(stations.into_iter().map(|station| station.get::<meter>()).min_by(f64::total_cmp).unwrap_or_default()),
                     horizontal,
                     vertical: ordered(vertical),
                     cant,
@@ -271,10 +279,8 @@ impl Alignment {
 
     #[must_use]
     pub fn projection(&self, point: Point3<f64>, chord: PositiveLength) -> Option<LinearReference> {
-        let (seed, _) = self.samples(chord).min_by(|(_, left), (_, right)| {
-            let distance = |frame: &Isometry3<f64>| nalgebra::distance_squared(&Point3::from(frame.translation.vector), &point);
-            distance(left).total_cmp(&distance(right))
-        })?;
+        let (seed, _) =
+            self.samples(chord).map(|(along, frame)| (along, nalgebra::distance_squared(&Point3::from(frame.translation.vector), &point))).min_by(|(_, left), (_, right)| left.total_cmp(right))?;
         let span = self.length().get::<meter>();
         let along = (0..self.evaluation.iterations.get()).try_fold(seed, |along, _| self.frame(along).map(|frame| (along + frame.inverse_transform_point(&point).x).clamp(0.0, span)))?;
         let local = self.frame(along)?.inverse_transform_point(&point);
@@ -296,13 +302,9 @@ impl Alignment {
     fn samples(&self, chord: PositiveLength) -> impl Iterator<Item = (f64, Isometry3<f64>)> {
         fn ends<T>(layout: &NEVec<Segment<T>>) -> impl Iterator<Item = f64> { layout.iter().flat_map(|segment| [segment.distance, segment.distance + segment.length]) }
         let (sagitta, span) = (chord.into_inner().get::<meter>(), self.length().get::<meter>());
-        let breaks = ends(&self.horizontal)
-            .chain(self.vertical.iter().flat_map(ends))
-            .chain(self.cant.iter().flat_map(ends))
-            .filter(|along| (0.0..=span).contains(along))
-            .sorted_by(f64::total_cmp)
-            .dedup()
-            .collect::<Vec<_>>();
+        let mut breaks = ends(&self.horizontal).chain(self.vertical.iter().flat_map(ends)).chain(self.cant.iter().flat_map(ends)).filter(|along| (0.0..=span).contains(along)).collect::<Vec<_>>();
+        breaks.sort_by(f64::total_cmp);
+        breaks.dedup();
         let last = breaks.last().copied();
         let bend = |&Segment { length, geometry: Curve { entry, change, lean, plan, .. }, .. }: &Segment<Curve>, run: f64| {
             let ratio = rate(run, length);
@@ -347,7 +349,16 @@ impl Alignment {
                 let (sine, cosine) = (direction + swept).sin_cos();
                 Vector2::new(cosine, sine) * (arc * swept.sinc())
             }
-            Plan::Spiral(_) => Vector2::new(self.rule.integrate(0.0, arc, |at| heading(at).cos()), self.rule.integrate(0.0, arc, |at| heading(at).sin())),
+            Plan::Spiral(_) =>
+                self.rule
+                    .iter()
+                    .map(|&(node, weight)| {
+                        let station = (arc * node).midpoint(arc);
+                        let (sine, cosine) = heading(station).sin_cos();
+                        Vector2::new(cosine, sine) * weight
+                    })
+                    .sum::<Vector2<f64>>()
+                    * (arc * 0.5),
             Plan::Cubic => Rotation2::new(direction) * Vector2::new(arc, (rate(change, length) / 6.0).mul_add(arc, entry * 0.5) * arc * arc),
         };
         let position = start + displacement;
@@ -455,7 +466,12 @@ fn at<T>(layout: &NEVec<Segment<T>>, along: f64, tolerance: f64) -> Option<(&Seg
     Some(along - segment.distance).filter(|run| (-tolerance..=segment.length + tolerance).contains(run)).map(|run| (segment, run))
 }
 
-fn rate(change: f64, length: f64) -> f64 { if length > 0.0 { change / length } else { 0.0 } }
+fn rate(change: f64, length: f64) -> f64 {
+    match length {
+        length if length > 0.0 => change / length,
+        _ => 0.0,
+    }
+}
 
 fn superelevation(layout: &NEVec<Segment<Superelevation>>, along: f64, tolerance: f64) -> Option<[f64; 3]> {
     let (&Segment { length, geometry: Superelevation { elevation, cant, rise, twist, transition }, .. }, run) = at(layout, along, tolerance)?;
@@ -473,8 +489,16 @@ fn progress(transition: Transition, ratio: f64) -> [f64; 3] {
         Transition::Helmert if ratio <= 0.5 => [2.0 / 3.0 * ratio.powi(3), 2.0 * ratio * ratio, 4.0 * ratio],
         Transition::Helmert => [(2.0 / 3.0 * rest).mul_add(rest * rest, ratio - 0.5), (-2.0 * rest).mul_add(rest, 1.0), 4.0 * rest],
         Transition::Bloss => [(-0.5 * ratio).mul_add(ratio.powi(3), ratio.powi(3)), (-2.0 * ratio).mul_add(ratio * ratio, 3.0 * ratio * ratio), 6.0 * ratio * rest],
-        Transition::Cosine => [0.5_f64.mul_add(ratio, -((PI * ratio).sin() / TAU)), 0.5 * (1.0 - (PI * ratio).cos()), 0.5 * PI * (PI * ratio).sin()],
-        Transition::Sine => [(0.5 * ratio).mul_add(ratio, ((TAU * ratio).cos() - 1.0) / (TAU * TAU)), ratio - (TAU * ratio).sin() / TAU, 1.0 - (TAU * ratio).cos()],
+        Transition::Cosine => {
+            let (sine, cosine) = (0.5 * PI * ratio).sin_cos();
+            let product = sine * cosine;
+            [0.5_f64.mul_add(ratio, -product / PI), sine * sine, PI * product]
+        }
+        Transition::Sine => {
+            let (sine, cosine) = (PI * ratio).sin_cos();
+            let scaled = sine / PI;
+            [0.5 * ratio.mul_add(ratio, -(scaled * scaled)), (-scaled).mul_add(cosine, ratio), 2.0 * sine * sine]
+        }
         Transition::Viennese => [
             ratio.powi(5) * ratio.mul_add(ratio.mul_add((-2.5_f64).mul_add(ratio, 10.0), -14.0), 7.0),
             ratio.powi(4) * ratio.mul_add(ratio.mul_add((-20.0_f64).mul_add(ratio, 70.0), -84.0), 35.0),

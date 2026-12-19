@@ -10,16 +10,16 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, VariantDef};
 
-use super::fieldless_local_enum;
-use crate::{derived_impl, emit, expanded_externally, generated, paths};
+use crate::definitions::paths;
+use crate::origins::{derived_impl, expanded_externally, generated};
+use crate::report::emit;
+use crate::representation::fieldless_local_enum;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     variants: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["strum::VariantArray"]).into_iter().filter(|array| tcx.extern_crate(array.krate).is_some_and(ExternCrate::is_direct)).collect(),
 }; MANUAL_VARIANT_ARRAY: "borrowed slices listing every variant of a fieldless local `Copy` enum in declaration order");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

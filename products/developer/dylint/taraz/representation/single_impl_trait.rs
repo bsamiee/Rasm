@@ -11,16 +11,15 @@ use rustc_middle::ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_span::Span;
 
-use crate::{emit, expanded_externally, exported};
+use crate::origins::{expanded_externally, exported};
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, _| Pass {
     traits: Vec<LocalDefId>,
     objects: FxIndexMap<LocalDefId, Vec<Span>>,
 }; SINGLE_IMPL_TRAIT: "crate-private safe traits with one implementor");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {

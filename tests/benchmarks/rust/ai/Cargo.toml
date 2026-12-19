@@ -40,7 +40,7 @@ harness = false
 
 [dependencies]
 clap      = { workspace = true }
-rasm-mcp  = { workspace = true, features = ["app", "http"] }
+rasm-mcp  = { workspace = true, features = ["routing", "http"] }
 rmcp      = { workspace = true, features = ["macros", "server", "transport-io"] }
 schemars  = { workspace = true }
 serde     = { workspace = true }
@@ -48,6 +48,10 @@ thiserror = { workspace = true }
 tokio     = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
+http-body-util      = { workspace = true }
+hyper               = { workspace = true }
+hyper-util          = { workspace = true }
+tokio               = { workspace = true, features = ["rt-multi-thread"] }
 axum                = { workspace = true }
 backon              = { workspace = true }
 bytes               = { workspace = true }
@@ -60,12 +64,13 @@ itertools           = { workspace = true }
 mcp-muxer           = { workspace = true }
 rand                = { workspace = true }
 rasm-bench          = { workspace = true }
+rasm-testing        = { workspace = true }
 reqwest             = { workspace = true }
 serde_json          = { workspace = true }
 serde_path_to_error = { workspace = true }
 strum               = { workspace = true }
 tempfile            = { workspace = true }
-tokio-util          = { workspace = true, features = ["codec"] }
+tokio-util          = { workspace = true, features = ["codec", "rt"] }
 url                 = { workspace = true }
 validated           = { workspace = true }
 

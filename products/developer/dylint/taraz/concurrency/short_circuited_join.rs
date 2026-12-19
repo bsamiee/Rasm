@@ -8,9 +8,13 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 
-use crate::{emit, expanded_externally, paths, receiver_and_arguments, result_parts};
+use crate::bodies::receiver_and_arguments;
+use crate::definitions::paths;
+use crate::origins::expanded_externally;
+use crate::report::emit;
+use crate::types::result_parts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     buffers: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::stream::StreamExt::buffered", "futures::stream::StreamExt::buffer_unordered"]),
@@ -20,8 +24,6 @@ lint!(|tcx, _| Pass {
     try_collects: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["core::iter::Iterator::try_collect", "itertools::Itertools::try_collect"]),
     process_results: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["itertools::process_results", "itertools::Itertools::process_results"]),
 }; SHORT_CIRCUITED_JOIN: "completed native future batches collected into a `Result` that keeps only the first error");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

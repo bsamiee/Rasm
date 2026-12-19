@@ -3,14 +3,15 @@ use core::num::NonZero;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 
-use hayro_syntax::object::dict::keys::{COUNT, D, DEST, DESTS, FIRST, LAST, NAMES, NEXT, NUMS, OUTLINES, P, PAGE_LABELS, PARENT, PREV, S, ST, TITLE, TYPE};
+use hayro_syntax::object::dict::keys::{COUNT, DEST, DESTS, FIRST, LAST, NAMES, NEXT, NUMS, OUTLINES, P, PAGE_LABELS, PARENT, PREV, S, ST, TITLE, TYPE};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, dictionary, text_string};
 use pdf_oxide::extractors::{PageLabelExtractor, PageLabelRange, PageLabelStyle};
 use pdf_oxide::{Destination, OutlineItem};
 use validated::Validated;
 
-use crate::{Document, PdfError, Refusal, Subject, engine};
+use crate::objects::{place, present};
+use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,7 +28,7 @@ pub struct Navigation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn read(document: &Document) -> Result<Navigation, PdfError> {
-    let engine = engine(document)?;
+    let engine = document.engine()?;
     engine.get_outline().and_then(|outline| PageLabelExtractor::extract(&engine).map(|labels| Navigation { outline: outline.unwrap_or_default(), labels })).map_err(PdfError::from)
 }
 
@@ -52,14 +53,17 @@ fn formatted(range: &PageLabelRange, page: usize) -> Option<String> {
 }
 
 #[must_use]
-pub(crate) fn assembled<'part, I>(parts: I) -> Navigation
-where I: IntoIterator<Item = (&'part Navigation, &'part [usize])> {
+pub(crate) fn assembled<'part, I, P>(parts: I) -> Navigation
+where
+    I: IntoIterator<Item = (&'part Navigation, P)>,
+    P: ExactSizeIterator<Item = usize> + Clone,
+{
     let placed = parts
         .into_iter()
         .scan(0_usize, |offset, (navigation, pages)| {
             let start = *offset;
             *offset = start + pages.len();
-            Some((navigation, iter::zip(pages.iter().copied(), start..*offset)))
+            Some((navigation, iter::zip(pages, start..*offset)))
         })
         .collect::<Vec<_>>();
     let numbering = placed.iter().flat_map(|(navigation, pages)| {
@@ -89,8 +93,9 @@ where I: IntoIterator<Item = (&'part Navigation, &'part [usize])> {
                 .flatten()
             })
             .collect(),
-        labels: if placed.iter().any(|(navigation, _)| !navigation.labels.is_empty()) {
-            numbering
+        labels: match placed.iter().find(|(navigation, _)| !navigation.labels.is_empty()) {
+            None => Vec::new(),
+            Some(_) => numbering
                 .map(|range| {
                     let last = range.start_value;
                     (range, last)
@@ -101,9 +106,7 @@ where I: IntoIterator<Item = (&'part Navigation, &'part [usize])> {
                     earlier => Err(((earlier, last), (later, end))),
                 })
                 .map(|(range, _)| range)
-                .collect()
-        } else {
-            Vec::new()
+                .collect(),
         },
     }
 }
@@ -122,10 +125,6 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
         Ok((count, [(FIRST, ends.map(|(&(first, _), _)| first.into())), (LAST, ends.map(|(_, &(last, _))| last.into())), (COUNT, ends.map(|_ends| count.into()))]))
     }
     let destination = |page: ObjectId| Object::Array(vec![page.into(), "XYZ".into(), Object::Null, Object::Null, Object::Null]);
-    let place = |dictionary: &mut Dictionary, key: &[u8], value: Option<Object>| match value {
-        Some(value) => dictionary.set(key, value),
-        None => drop(dictionary.remove(key)),
-    };
     let pages = structure.page_iter().collect::<Vec<_>>();
     navigation
         .labels
@@ -146,24 +145,16 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
         .collect::<BTreeMap<Vec<u8>, Vec<ObjectId>>>();
     let catalog = structure.catalog()?;
     let prior = catalog.get(OUTLINES).and_then(Object::as_reference).ok();
-    let mut directory = crate::nested(structure, catalog, &[NAMES])?.cloned().unwrap_or_default();
+    let mut directory = crate::objects::nested(structure, catalog, &[NAMES])?.cloned().unwrap_or_default();
     let held = pages.iter().copied().collect::<BTreeSet<_>>();
-    let opens = |value: &Object| {
-        crate::resolved(structure, value)
-            .and_then(|target| match target {
-                Object::Dictionary(action) => crate::entry(structure, action, D),
-                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) =>
-                    Ok(Some(target)),
-            })
-            .is_ok_and(|target| matches!(target, Some(Object::Array(explicit)) if matches!(explicit.first(), Some(Object::Reference(page)) if held.contains(page))))
-    };
-    let legacy = crate::nested(structure, catalog, &[DESTS])?
+    let opens = |value: &Object| crate::objects::explicit(structure, value).is_ok_and(|target| matches!(target.and_then(|items| items.first()), Some(Object::Reference(page)) if held.contains(page)));
+    let legacy = crate::objects::nested(structure, catalog, &[DESTS])?
         .into_iter()
         .flat_map(Dictionary::iter)
         .filter(|&(_, value)| opens(value))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect::<Dictionary>();
-    let named = crate::nested(structure, &directory, &[DESTS])?.map(|tree| crate::leaves(structure, tree, NAMES, &|name: &Object| name.as_str().map(<[u8]>::to_vec))).transpose()?;
+    let named = crate::objects::nested(structure, &directory, &[DESTS])?.map(|tree| crate::objects::leaves(structure, tree, NAMES, &|name: &Object| name.as_str().map(<[u8]>::to_vec))).transpose()?;
     let destinations = iter::chain(
         labeled.iter().filter_map(|(name, owners)| match owners {
             [page] => Some((name.clone(), destination(*page))),
@@ -254,5 +245,3 @@ where F: FnMut(&OutlineItem, Vec<T>) -> T {
 }
 
 fn numbered(range: &PageLabelRange, page: usize) -> Option<u32> { range.start_value.checked_add(u32::try_from(page.checked_sub(range.start_page)?).ok()?) }
-
-fn present<const N: usize>(fields: [(&[u8], Option<Object>); N]) -> impl Iterator<Item = (Vec<u8>, Object)> { fields.into_iter().filter_map(|(key, value)| value.map(|value| (key.to_vec(), value))) }

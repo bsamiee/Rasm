@@ -12,6 +12,7 @@ extern crate rustc_expand;
 extern crate rustc_feature;
 extern crate rustc_hir;
 extern crate rustc_hir_typeck;
+extern crate rustc_index;
 extern crate rustc_infer;
 extern crate rustc_lexer;
 extern crate rustc_lint;
@@ -23,107 +24,77 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 extern crate rustc_type_ir;
 
+use std::env::{self, VarError};
+use std::rc::Rc;
+
+use cargo_metadata::semver::Comparator;
+use clippy_utils::macros::FormatArgsStorage;
+use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::fx::FxHashMap;
 use rustc_lint::LintStore;
 use rustc_session::Session;
+use rustc_span::Symbol;
 
-use crate::bodies::{NESTING_LIMIT, constructed, deepest, fn_item_value, levels, literal_or_const, parameter, parameter_of, parameters_match, receiver_and_arguments, repeatable};
-use crate::definitions::{associated_trait, helper_arguments, impl_owner, item_path, path, paths, resolve};
-use crate::gate::Gate;
-use crate::origins::{derived_impl, entry, expanded_externally, exported, generated, in_test, workspace_def};
-use crate::places::{Access, Place, access, accessed_field, alternatives, pattern_fields, pattern_variant, place};
-use crate::renderings::{FormatArgsCollector, Recorded, Renderings, displayed};
-use crate::report::{emit, suggest};
-use crate::shared::Shared;
-use crate::types::{awaited_output, called_once, collects_vec, fn_once_outputs, is_error, is_text, pointee, result_parts, signature, uses_global_allocator};
+use crate::passes::Shared;
+use crate::renderings::{FormatArgsCollector, Renderings};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-macro_rules! lint {
-    (= $value:expr) => { $value };
-    (=) => { ::core::default::Default::default() };
-    (@ $context:lifetime [$($life:tt)*] |$tcx:pat_param, $shared:pat_param| { $($prelude:tt)* } { $($field:ident: $held:ty $(= $value:expr)?),+ $(,)? }) => {
-        pub(crate) struct Pass $($life)* { $($field: $held),+ }
-        impl $($life)* Pass $($life)* {
-            pub(crate) fn new($tcx: ::rustc_middle::ty::TyCtxt<$context>, $shared: &$crate::Shared) -> Self { $($prelude)* Self { $($field: lint!(= $($value)?)),+ } }
-        }
-    };
-    (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass<$life:lifetime> { $($state:tt)+ }; $($lints:tt)+) => {
-        lint!(Pass<'_>; $($lints)+);
-        lint!(@ $life [<$life>] |$tcx, $shared| { $($($prelude)+)? } { $($state)+ });
-    };
-    (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass { $($state:tt)+ }; $($lints:tt)+) => {
-        lint!(Pass; $($lints)+);
-        lint!(@ '_ [] |$tcx, $shared| { $($($prelude)+)? } { $($state)+ });
-    };
-    ($pass:ty; $($visibility:vis $lint:ident: $description:literal),+ $(,)?) => {
-        $(::rustc_lint::declare_lint! { $visibility $lint, Warn, $description })+
-        ::rustc_lint::impl_lint_pass!($pass => [$($lint),+]);
-    };
-    ($($lints:tt)+) => {
-        lint!(Pass; $($lints)+);
-        pub(crate) struct Pass;
-        impl Pass { pub(crate) const fn new(_: ::rustc_middle::ty::TyCtxt<'_>, _: &$crate::Shared) -> Self { Self } }
-    };
-}
-
-macro_rules! rules {
-    ($(mod $rule:ident;)+) => {
-        $(mod $rule;)+
-
-        pub(crate) fn register(store: &mut ::rustc_lint::LintStore, shared: &$crate::Shared) {
-            $(
-                store.register_lints(&$rule::Pass::lint_vec());
-                store.register_late_lint_pass(Box::new({
-                    let shared = shared.clone();
-                    move |tcx: ::rustc_middle::ty::TyCtxt<'_>| Box::new($rule::Pass::new(tcx, &shared))
-                }));
-            )+
-        }
-    };
-}
-
 dylint_linting::dylint_library!();
 
+#[macro_use]
+mod passes;
+
 mod bodies;
-mod concurrency;
 mod definitions;
+mod gate;
+mod origins;
+mod places;
+mod renderings;
+mod report;
+mod template;
+mod types;
+
+mod concurrency;
 mod duplication;
 mod errors;
 mod expressions;
-mod gate;
 mod interior_mutability;
 mod items;
 mod macros;
 mod manual;
-mod origins;
 mod patterns;
-mod places;
-mod renderings;
-mod report;
 mod representation;
-mod shared;
-mod template;
-mod types;
+
+driver! { concurrency, duplication<'tcx>, errors<'tcx>, expressions<'tcx>, interior_mutability<'tcx>, items, macros, manual<'tcx>, patterns, representation }
 
 #[expect(unsafe_code, reason = "dylint-driver loads register_lints by its unmangled symbol")]
 #[unsafe(no_mangle)]
 pub extern "Rust" fn register_lints(session: &Session, store: &mut LintStore) {
-    let shared = Shared::new(session);
-    let storage = shared.format_args.clone();
+    #[expect(clippy::disallowed_methods, reason = "rustc writes dep-info before a lint pass reads `TyCtxt::env_var_os`, so registration records it, as `dylint_linting` records `DYLINT_TOML`")]
+    let tracked = |variable: &str| {
+        let value = match env::var(variable) {
+            Ok(value) => Some(Symbol::intern(&value)),
+            Err(VarError::NotPresent) => None,
+            Err(VarError::NotUnicode(value)) => {
+                session.dcx().err(format!("`{variable}` holds `{}`, which is not UTF-8, so Cargo cannot track it", value.display()));
+                None
+            }
+        };
+        session.env_depinfo.lock().insert((Symbol::intern(variable), value));
+        value
+    };
+    tracked("CARGO_PKG_NAME").into_iter().for_each(|package| _ = tracked(&format!("{}_MODULE_FILES_{}", env!("CARGO_CRATE_NAME").to_uppercase(), package.as_str().replace('-', "_"))));
+    let msrv = tracked("CARGO_PKG_RUST_VERSION").filter(|stated| !stated.is_empty()).and_then(|stated| {
+        let comparator = stated.as_str().parse::<Comparator>().inspect_err(|error| _ = session.dcx().err(format!("could not read Cargo's declared Rust version `{stated}`: {error}"))).ok()?;
+        Some(RustcVersion { major: comparator.major.try_into().ok()?, minor: comparator.minor.unwrap_or_default().try_into().ok()?, patch: comparator.patch.unwrap_or_default().try_into().ok()? })
+    });
+    let format_args = FormatArgsStorage::default();
+    let storage = format_args.clone();
     store.register_early_lint_pass(Box::new(move || Box::new(FormatArgsCollector { format_args: FxHashMap::default(), storage: storage.clone() })));
-    [
-        concurrency::register,
-        duplication::register,
-        errors::register,
-        expressions::register,
-        interior_mutability::register,
-        items::register,
-        macros::register,
-        manual::register,
-        patterns::register,
-        representation::register,
-    ]
-    .into_iter()
-    .for_each(|register| register(store, &shared));
+    store.register_lints(&LINTS);
+    store.register_late_lint_pass(Box::new(move |tcx| {
+        let shared = Shared { msrv, format_args: format_args.clone(), renderings: Renderings::default(), bodies: Rc::default() };
+        Box::new(Passes::new(tcx, &shared))
+    }));
 }

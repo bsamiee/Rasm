@@ -1,0 +1,54 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-observability"
+edition.workspace = true
+description       = "Benchmark JSON log records, OTLP span export and request spans"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[bench]]
+name    = "timing"
+path    = "timing.rs"
+harness = false
+
+[[bench]]
+name    = "smoke"
+path    = "smoke.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+gungraun                           = { workspace = true }
+itertools                          = { workspace = true }
+opentelemetry                      = { workspace = true }
+opentelemetry-otlp                 = { workspace = true }
+opentelemetry-proto                = { workspace = true }
+opentelemetry-semantic-conventions = { workspace = true }
+opentelemetry_sdk                  = { workspace = true }
+prost                              = { workspace = true }
+rand                               = { workspace = true }
+rasm-bench                         = { workspace = true }
+rasm-telemetry                     = { workspace = true, features = ["export", "logs"] }
+serde                              = { workspace = true }
+serde_json                         = { workspace = true }
+strum                              = { workspace = true }
+thiserror                          = { workspace = true }
+tracing                            = { workspace = true }
+tracing-subscriber                 = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

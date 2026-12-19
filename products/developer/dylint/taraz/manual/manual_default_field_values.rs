@@ -17,16 +17,17 @@ use rustc_middle::ty::{self, TypingEnv};
 use rustc_span::Span;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
-use crate::{Gate, associated_trait, emit, expanded_externally, impl_owner, path};
+use crate::definitions::{associated_trait, impl_owner, path};
+use crate::gate::Gate;
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     fields: Gate = Gate::language(tcx, shared.msrv, sym::default_field_values),
     derive: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")),
 }; MANUAL_DEFAULT_FIELD_VALUES: "hand-written `Default` impls building each field of a local struct from a constant, directly or through a constructor");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, _: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, function: LocalDefId) {

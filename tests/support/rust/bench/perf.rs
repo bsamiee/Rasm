@@ -1,19 +1,8 @@
 use perf_event::events::Hardware;
 use perf_event::{Builder, Counter, Group};
-use serde::Serialize;
 
 use crate::error::{Fault, InvalidCase};
 use crate::{BenchError, Id};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, Serialize)]
-pub(crate) struct Counts {
-    instructions: u64,
-    cycles: u64,
-    cache_misses: u64,
-    branch_misses: u64,
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -31,7 +20,7 @@ impl Counters {
         Ok(Self { group, cycles, cache_misses, branch_misses })
     }
 
-    pub(crate) fn measure(&mut self, id: Id, operation: impl FnOnce()) -> Result<Counts, BenchError> {
+    pub(crate) fn measure(&mut self, id: Id, operation: impl FnOnce()) -> Result<[(&'static str, u64); 4], BenchError> {
         self.group.reset().map_err(Fault::host(id))?;
         self.group.enable().map_err(Fault::host(id))?;
         operation();
@@ -40,7 +29,7 @@ impl Counters {
         match (counts.time_enabled(), counts.time_running(), counts[self.group.as_counter()], counts[&self.cycles]) {
             (Some(enabled), Some(running), ..) if running < enabled => Err(Fault::Multiplexed { id, running_ns: running.as_nanos(), enabled_ns: enabled.as_nanos() }.into()),
             (.., 0, _) | (.., 0) => Err(Fault::Case { id, reason: InvalidCase::CounterUnavailable }.into()),
-            (.., instructions, cycles) => Ok(Counts { instructions, cycles, cache_misses: counts[&self.cache_misses], branch_misses: counts[&self.branch_misses] }),
+            (.., instructions, cycles) => Ok([("instructions", instructions), ("cycles", cycles), ("cache_misses", counts[&self.cache_misses]), ("branch_misses", counts[&self.branch_misses])]),
         }
     }
 }

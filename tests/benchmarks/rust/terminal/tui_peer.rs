@@ -8,7 +8,7 @@ use clap::Parser;
 use clap::builder::Styles;
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 use futures::stream;
-use rasm_tui::{Action, Binding, Effects, Input, Program, ScreenError};
+use rasm_cli::tui::{Action, Binding, Effects, Input, Program, ScreenError};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
@@ -52,6 +52,8 @@ impl From<Refusal> for sysexits::ExitCode {
 struct Session {
     keys: Vec<Binding<u16>>,
     dispatched: Xxh3Default,
+    report: Option<u64>,
+    failure: Option<io::Error>,
 }
 
 impl Program for Session {
@@ -62,11 +64,12 @@ impl Program for Session {
     fn keys(&self) -> &[Binding<Self::Action>] { &self.keys }
 
     fn update(&mut self, input: Input<Self::Action, Self::Item>, _effects: &Effects<Self::Item, Self::Error>) -> ControlFlow<Result<(), Self::Error>> {
+        self.failure.take().map_or(ControlFlow::Continue(()), |failure| ControlFlow::Break(Err(Refusal::Report(failure))))?;
         match input {
             Input::Action(REPORT) => {
-                let reported = writeln!(io::stderr(), "{:016x}", self.dispatched.digest());
+                _ = self.report.insert(self.dispatched.digest());
                 self.dispatched.reset();
-                reported.map_or_else(|source| ControlFlow::Break(Err(Refusal::Report(source))), ControlFlow::Continue)
+                ControlFlow::Continue(())
             }
             Input::Action(action) => {
                 self.dispatched.update(&action.to_le_bytes());
@@ -80,20 +83,25 @@ impl Program for Session {
         }
     }
 
-    fn view(&mut self, frame: &mut Frame<'_>, area: Rect, _styles: &Styles) { frame.render_widget(Paragraph::new("keys-ready"), area); }
+    fn view(&mut self, frame: &mut Frame<'_>, area: Rect, _styles: &Styles) {
+        frame.render_widget(Paragraph::new("keys-ready"), area);
+        self.report.take().and_then(|digest| writeln!(io::stderr(), "{digest:016x}").err()).into_iter().for_each(|failure| {
+            _ = self.failure.insert(failure);
+        });
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn session() -> ExitCode {
-    rasm_tui::run(
+    rasm_cli::tui::run(
         rasm_telemetry::process::Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
         async |invocation| {
             let bound = invocation.args.keys.chars().zip(0_u16..).map(|(glyph, action)| Binding { code: KeyCode::Char(glyph), modifiers: KeyModifiers::NONE, action: Action::Program(action) });
             let keys = bound.chain([Binding { code: KeyCode::Enter, modifiers: KeyModifiers::NONE, action: Action::Program(REPORT) }]).collect();
-            Ok((Session { keys, dispatched: Xxh3Default::new() }, stream::empty()))
+            Ok((Session { keys, dispatched: Xxh3Default::new(), report: None, failure: None }, stream::empty()))
         },
     )
 }

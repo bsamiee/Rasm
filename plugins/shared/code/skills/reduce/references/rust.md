@@ -136,7 +136,7 @@ Rust resolves types, values, and macros in separate namespaces and attaches memb
 - Associated items: `Fit::new`, `Fit::try_from`, `Fit::LIMIT`, and methods reach readers through one import, in place of `fit` and `FIT_LIMIT`
 - Orphan rule: inherent `impl` blocks attach to a local type alone, and behavior over foreign types takes a function or trait implementation
 - Visibility: private, `pub(super)`, `pub(crate)`, and `pub` reached from crate root, and rustc reports items wider than their reach
-- Exports: one `pub use` list under `[EXPORTS]` of the crate root names each public item once, its modules private
+- Visibility follows the module tree. Expose related operations with `pub mod` and use `pub use` for a common type or a private implementation
 
 [DERIVATION]:
 - Conversions: `From`, `TryFrom`, `FromStr`, `Display`, and `AsRef` state each conversion once, readers calling `.into()`, `?`, `parse`, and `{}`
@@ -181,7 +181,7 @@ Rust code repeats patterns below, each a candidate the map confirms before any r
 |  [08]   | Error restatement    | `map_err` to variant holding its source alone, `String` error   | `#[from]` and `?`, `#[error(transparent)]`  |
 |  [09]   | Unread derives       | Derive list copied across types, `Hash` no reader keys on       | Derives each reader reads                   |
 |  [10]   | Spelled names        | `const X: &str` per wire field or variant, `match` arm per name | `rename_all`, `serialize_all`               |
-|  [11]   | Split export forms   | `pub mod` beside root `pub use` lists, `pub use` of dependency  | One root `pub use` list                     |
+|  [11]   | Forwarded modules    | Module mirroring every declaration of another module            | Domain module or selected re-export         |
 |  [12]   | Nested matches       | `match` in `if let` in `match`, closures in `and_then` chains   | Tuple `match`, let chain, `try` block, `?`  |
 
 Rows hold under conditions below:
@@ -190,9 +190,10 @@ Rows hold under conditions below:
 - Row [03] -> rules no `typed_floats` class states (open interval, -0.0 accepted, bound of 1, cross-field relation) keep `nutype`
 - Row [04] -> rules differing at a boundary value (-0.0, subnormal) stay apart, each named for its own rule
 - Row [06] -> fields of distinct types (quantities of different dimensions) keep their names, one macro table generating every site
-- Row [08] -> source types more than one variant holds keep `map_err` naming its operation, as `#[from]` writes one `From` per type
+- Row [08] -> `#[from]` requires a source error. Map context and collections of failures explicitly
 - Row [09] -> public types keep `Debug` under `missing_debug_implementations`, and wire types keep the serde derives their codec reads
 - Row [10] -> spellings no case rule derives (`"3.0"`, `"central directory"`) stay one literal at their codec
+- Row [11] -> evaluate imports in real callers. A type useful in a specialist module and at the root can be reachable through both
 
 ## [06]-[TOOLS]
 

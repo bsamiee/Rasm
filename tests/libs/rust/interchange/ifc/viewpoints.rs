@@ -1,15 +1,16 @@
-use indexmap::IndexMap;
+use std::collections::BTreeSet;
+
 use itertools::EitherOrBoth;
-use rasm_bcf::{Component, Components, IfcGuid, Presentation, ViewSetupHint, Visibility};
-use rasm_ifc::schemas::Attribute as _;
+use rasm_bcf::IfcGuid;
+use rasm_bcf::visualization::{Component, Components, Presentation, ViewSetupHint, Visibility};
+use rasm_ifc::schemas::Attribute;
 use rasm_ifc::spatial::{Class, SpaceBoundary};
 use rasm_ifc::viewpoints::{hint, node_presentation, reference, referent};
-use rasm_ifc::{DataType, Node};
 use rstest::rstest;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Failure, composed, layer, path, schema};
+use crate::{Failure, composed, layer, node, object_schemas, path};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,27 +30,28 @@ fn reference_recognizes_guids_and_treats_non_guid_names_as_none(#[case] head_nam
 fn referent_hint_and_node_presentation_integrate_with_bcf_components() -> Result<(), Failure> {
     let uuid = Uuid::from_u128(0x9808_FD7F_DC48_478E_9217_628E_833D_5611);
     let guid = IfcGuid::from(uuid);
-    let definitions = IndexMap::from([(Class::ID.into(), schema(DataType::Object { restrictions: None })), (SpaceBoundary::ID.into(), schema(DataType::Object { restrictions: None }))]);
-    let mut space = Node::new(path(&uuid.hyphenated().to_string())?);
-    space.attributes.insert(Class::ID.into(), Some(json!({ "code": "IfcSpace", "uri": "https://example.com/ifc" })));
-    let mut opening = Node::new(path(&guid.to_string())?);
-    opening.attributes.insert(Class::ID.into(), Some(json!({ "code": "IfcOpeningElement", "uri": "https://example.com/ifc" })));
-    let mut plain = Node::new(path("MainEntranceDoorFrame1")?);
-    plain.attributes.insert(Class::ID.into(), Some(json!({ "code": "IfcDoor", "uri": "https://example.com/ifc" })));
-    let model = composed(layer("vp", definitions, vec![space, opening, plain]))?;
+    let definitions = object_schemas([<Class as Attribute>::ID, SpaceBoundary::ID]);
+    let space = path(&uuid.hyphenated().to_string())?;
+    let opening = path(&guid.to_string())?;
+    let plain = path("MainEntranceDoorFrame1")?;
+    let nodes = [(&space, "IfcSpace"), (&opening, "IfcOpeningElement"), (&plain, "IfcDoor")]
+        .into_iter()
+        .map(|(at, code)| node(at.clone(), [(Class::ID, json!({ "code": code, "uri": "https://example.com/ifc" }))]))
+        .collect();
+    let model = composed(layer("vp", definitions, nodes))?;
 
     let space_ref = EitherOrBoth::Left(guid);
-    assert_eq!(referent(&model, &space_ref).map(|node| &node.path), Some(&path(&uuid.hyphenated().to_string())?));
-    let space_node = model.get(&path(&uuid.hyphenated().to_string())?)?;
-    let opening_node = model.get(&path(&guid.to_string())?)?;
-    let plain_node = model.get(&path("MainEntranceDoorFrame1")?)?;
+    assert_eq!(referent(&model, &space_ref).map(|node| &node.path), Some(&space));
+    let space_node = model.get(&space)?;
+    let opening_node = model.get(&opening)?;
+    let plain_node = model.get(&plain)?;
     assert_eq!(hint(space_node)?, Some(ViewSetupHint::Spaces));
     assert_eq!(hint(opening_node)?, Some(ViewSetupHint::Openings));
     assert_eq!(hint(plain_node)?, None);
 
     let components = Components {
         selection: vec![Component { originating_system: None, reference: space_ref }],
-        visibility: Some(Visibility { default: true, view_setup_hints: std::collections::BTreeSet::from([ViewSetupHint::Spaces]), exceptions: Vec::new() }),
+        visibility: Some(Visibility { default: true, view_setup_hints: BTreeSet::from([ViewSetupHint::Spaces]), exceptions: Vec::new() }),
         coloring: Vec::new(),
     };
     let present = node_presentation(&components);

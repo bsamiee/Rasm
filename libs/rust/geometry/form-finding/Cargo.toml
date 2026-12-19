@@ -25,6 +25,7 @@ validated            = { workspace = true }
 typed_floats         = { workspace = true, public = true }
 derive_more          = { workspace = true }
 itertools            = { workspace = true }
+nlopt                = { workspace = true, optional = true }
 faer                 = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
 petgraph             = { workspace = true }
@@ -35,7 +36,7 @@ rasm-optimization    = { workspace = true, public = true, features = ["nonlinear
 
 [features]
 default = ["inverse"]
-inverse = ["dep:rasm-optimization"]
+inverse = ["dep:nlopt", "dep:rasm-optimization"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

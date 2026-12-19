@@ -54,13 +54,12 @@ pub(crate) struct Instrumentation {
 
 impl Instrumentation {
     pub(crate) fn start(method: Cow<'static, str>, target: Option<Target>, context: &RequestContext<RoleServer>) -> Self {
-        let (name, uri, attributes) = match target {
-            Some(Target::Tool(tool)) => (format!("{method} {tool}"), None, vec![KeyValue::new(GEN_AI_OPERATION_NAME, "execute_tool"), KeyValue::new(GEN_AI_TOOL_NAME, tool)]),
-            Some(Target::Prompt(prompt)) => (format!("{method} {prompt}"), None, vec![KeyValue::new(GEN_AI_PROMPT_NAME, prompt)]),
-            Some(Target::Resource(uri)) => (method.to_string(), Some(uri), Vec::new()),
-            None => (method.to_string(), None, Vec::new()),
+        let (name, uri, operation, subject) = match target {
+            Some(Target::Tool(tool)) => (format!("{method} {tool}"), None, Some(KeyValue::new(GEN_AI_OPERATION_NAME, "execute_tool")), Some(KeyValue::new(GEN_AI_TOOL_NAME, tool))),
+            Some(Target::Prompt(prompt)) => (format!("{method} {prompt}"), None, None, Some(KeyValue::new(GEN_AI_PROMPT_NAME, prompt))),
+            Some(Target::Resource(uri)) => (method.to_string(), Some(uri), None, None),
+            None => (method.to_string(), None, None, None),
         };
-        let attributes = Vec::from_iter(iter::chain([KeyValue::new(MCP_METHOD_NAME, method)], attributes));
         let span = tracing::info_span!(
             "request",
             otel.name = name,
@@ -75,9 +74,13 @@ impl Instrumentation {
             { ERROR_TYPE } = Empty,
             { RPC_RESPONSE_STATUS_CODE } = Empty,
         );
-        attributes.iter().for_each(|attribute| {
-            span.record(attribute.key.as_str(), attribute.value.as_str().as_ref());
-        });
+        let attributes = iter::once(KeyValue::new(MCP_METHOD_NAME, method))
+            .chain(operation)
+            .chain(subject)
+            .inspect(|attribute| {
+                span.record(attribute.key.as_str(), attribute.value.as_str().as_ref());
+            })
+            .collect::<Vec<_>>();
         let call = Call::start(span, Some(&Carrier(&context.meta)), attributes);
         call.span.follows_from(context.meta.get_traceparent().and_then(|_| Span::current().id()));
         Self { call, cancelled: context.ct.clone(), version: context.protocol_version(), failed: false }

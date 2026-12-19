@@ -5,14 +5,16 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
-use super::{UntypedKind, failing, failure_cause, singular, unread, untyped_kind};
-use crate::{constructed, emit, expanded_externally, impl_owner, is_error, receiver_and_arguments, result_parts};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(DISCARDED_ERROR_SOURCE: "`map_err` and `or_else` closures that replace a failure without reading it");
+use crate::bodies::{constructed, receiver_and_arguments};
+use crate::definitions::impl_owner;
+use crate::errors::{UntypedKind, failing, failure_cause, singular, unread, untyped_kind};
+use crate::origins::expanded_externally;
+use crate::report::emit;
+use crate::types::{is_error, result_parts};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(DISCARDED_ERROR_SOURCE: "`map_err` and `or_else` closures that replace a failure without reading it");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

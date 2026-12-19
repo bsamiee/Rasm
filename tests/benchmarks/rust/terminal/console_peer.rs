@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
-use rasm_console::OutputError;
+use rasm_cli::console::OutputError;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::runtime::Builder;
@@ -59,7 +59,7 @@ impl From<Refusal> for sysexits::ExitCode {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() -> ExitCode {
-    rasm_console::run(
+    rasm_cli::console::run(
         rasm_telemetry::process::Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),

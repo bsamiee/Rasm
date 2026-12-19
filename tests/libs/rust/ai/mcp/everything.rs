@@ -1,12 +1,16 @@
+use core::cell::Cell;
 use core::future::{pending, ready};
 use core::num::NonZero;
 use core::time::Duration;
 use std::error::Report;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use futures::future::OptionFuture;
 use futures::{StreamExt as _, stream};
-use rasm_mcp::{CompletionRouter, Elicitation, Hub, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings};
+use rasm_mcp::routing::resources::ResourceRouter;
+use rasm_mcp::routing::tools::Elicitation;
+use rasm_mcp::routing::{CompletionRouter, Router, Routers, Server, Settings};
+use rasm_mcp::{Hub, McpError, Progress};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 #[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
@@ -21,9 +25,10 @@ use rmcp::{ErrorData, RoleServer, prompt, prompt_router, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::watch;
 use tokio::time;
 use tokio_stream::wrappers::WatchStream;
+use tokio_util::sync::CancellationToken;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -93,19 +98,13 @@ rmcp::elicit_safe!(Confirmed);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Debug)]
-struct Left(Arc<Semaphore>);
-
-impl Drop for Left {
-    fn drop(&mut self) { self.0.add_permits(1); }
-}
-
 #[derive(Debug, Clone)]
 pub(super) struct Everything {
     pub(super) routers: Routers<Self>,
-    pub(super) entered: Arc<Semaphore>,
-    pub(super) cancelled: Arc<Semaphore>,
-    pub(super) kept: Arc<Semaphore>,
+    pub(super) entered: CancellationToken,
+    pub(super) cancelled: CancellationToken,
+    pub(super) left: CancellationToken,
+    pub(super) release: CancellationToken,
     pub(super) watched: watch::Sender<u64>,
 }
 
@@ -282,18 +281,18 @@ impl Everything {
 
     #[tool(description = "Holds its call open until the client cancels it", annotations(read_only_hint = true))]
     async fn test_held(&self) -> Result<String, ErrorData> {
-        self.entered.add_permits(1);
-        let _left = Left(self.cancelled.clone());
+        let _left = self.left.drop_guard_ref();
+        self.entered.cancel();
         pending().await
     }
 
     #[tool(description = "Keeps running after the client cancels it, until the suite releases it")]
     async fn test_kept(&self, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
-        self.entered.add_permits(1);
+        let _left = self.left.drop_guard_ref();
+        self.entered.cancel();
         context.ct.cancelled().await;
-        self.cancelled.add_permits(1);
-        let _left = Left(self.cancelled.clone());
-        let _released = self.kept.acquire().await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+        self.cancelled.cancel();
+        self.release.cancelled().await;
         Ok("kept".to_owned())
     }
 
@@ -320,7 +319,7 @@ impl Everything {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn asked(context: RequestContext<RoleServer>, message: &str, schema: Value) -> Result<String, ErrorData> {
-    let requested_schema = serde_path_to_error::deserialize(schema).map_err(rasm_mcp::fail)?;
+    let requested_schema = serde_path_to_error::deserialize(schema).map_err(rasm_mcp::errors::fail)?;
     let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.to_owned(), requested_schema };
     let answered = context.peer.create_elicitation(params).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
     Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))
@@ -335,11 +334,14 @@ pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everyt
         ..
     };
     let listed = |uri: &str, name: &str, mime: &str| Resource::new(uri, name).with_mime_type(mime);
-    let binary = || ready(vec![ResourceContents::BlobResourceContents { uri: "test://static-binary".to_owned(), mime_type: Some("image/png".to_owned()), blob: IMAGE.to_owned(), meta: None }]);
     let matching = |values: [&str; 3], argument: &ArgumentInfo| ready(Ok::<_, ErrorData>(Vec::from_iter(values.into_iter().filter(|value| value.starts_with(&argument.value)).map(str::to_owned))));
     let resources = ResourceRouter::default()
         .resource(listed("test://static-text", "Static Text Resource", TEXT), |_| ready("This is the content of the static text resource.".to_owned()), |_| stream::pending())
-        .resource(listed("test://static-binary", "Static Binary Resource", "image/png"), move |_| binary(), |_| stream::pending())
+        .resource(
+            listed("test://static-binary", "Static Binary Resource", "image/png"),
+            |_| ready(vec![ResourceContents::blob(IMAGE, "test://static-binary").with_mime_type("image/png")]),
+            |_| stream::pending(),
+        )
         .resource(listed(WATCHED, "Watched Resource", TEXT), |_| ready("Watched resource content".to_owned()), |app: Everything| WatchStream::from_changes(app.watched.subscribe()).map(drop))
         .template(
             ResourceTemplate::new("test://template/{id}/data", "Dynamic Resource").with_mime_type("application/json"),
@@ -352,15 +354,22 @@ pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everyt
         );
     let completions = CompletionRouter::default()
         .prompt("test_prompt_with_arguments".to_owned(), move |_: Everything, argument: ArgumentInfo, _: Option<CompletionContext>| matching(["testing", "tested", "other"], &argument));
-    let built = OnceLock::new();
+    let built = Cell::new(None);
     let hub = Hub::routed(Implementation::new("everything", "1.0.0"), settings, async |routers: Routers<Everything>| {
         routers.tools(Everything::tool_router())?;
         routers.prompts(Everything::prompt_router());
         routers.resources(resources)?;
         routers.completions(completions)?;
-        Ok(built
-            .get_or_init(|| Everything { routers, entered: Arc::new(Semaphore::new(0)), cancelled: Arc::new(Semaphore::new(0)), kept: Arc::new(Semaphore::new(0)), watched: watch::Sender::new(0) })
-            .clone())
+        let app = Everything {
+            routers,
+            entered: CancellationToken::new(),
+            cancelled: CancellationToken::new(),
+            left: CancellationToken::new(),
+            release: CancellationToken::new(),
+            watched: watch::Sender::new(0),
+        };
+        built.set(Some(app.clone()));
+        Ok(app)
     })
     .await?;
     built.into_inner().map(|app| (hub, app)).ok_or(McpError::Stopping)

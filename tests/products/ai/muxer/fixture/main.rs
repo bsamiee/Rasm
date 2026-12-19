@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use jiff::fmt::friendly::SpanParser;
 use nonempty_collections::NEVec;
-use rasm_cli::{CommandError, Invocation};
+use rasm_cli::command::{Invocation, InvocationError};
 use rasm_telemetry::process::Program;
 use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
@@ -33,7 +33,7 @@ struct Arguments {
 mod tools;
 
 fn main() -> ExitCode {
-    rasm_cli::run(
+    rasm_cli::command::run(
         Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         io::stderr,
         Identity::new(),
@@ -41,9 +41,9 @@ fn main() -> ExitCode {
         async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }, signals| match fail_start {
             Some(status) => {
                 tracing::error!(status, "fixture refuses to start");
-                Ok::<_, NEVec<CommandError>>(ExitCode::from(status))
+                Ok::<_, NEVec<InvocationError>>(ExitCode::from(status))
             }
-            None => Ok(Fixture::new(speaks).run(linger, signals).await),
+            None => Ok(Fixture::run(speaks, linger, signals).await),
         },
     )
 }

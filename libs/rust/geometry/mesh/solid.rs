@@ -1,0 +1,237 @@
+use core::borrow::Borrow;
+use core::cell::LazyCell;
+use core::iter;
+use core::num::NonZero;
+use std::sync::{LazyLock, OnceLock};
+
+use bounded_integer::{BoundedU16, BoundedU32};
+use itertools::{Either, Itertools as _};
+use manifold_rust::boolean3;
+use manifold_rust::cancel::{self, CancelToken};
+use manifold_rust::cross_section::CrossSection;
+use manifold_rust::linalg::{Mat3x4, Vec3};
+use manifold_rust::manifold::Manifold;
+use manifold_rust::progress::ProgressReporter;
+use manifold_rust::properties::Property;
+use manifold_rust::robust::exact::rational::R3;
+use manifold_rust::robust::ray_shoot::{self, WindingIndex};
+use manifold_rust::robust::{self, repair, soup};
+use manifold_rust::types::{Error, MeshGLP, Polygons, WindingRule};
+use nalgebra::{Affine3, Matrix4, Point2, Point3, Scale2};
+use parry3d_f64::bounding_volume::Aabb;
+use parry3d_f64::math::Vector;
+use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy};
+use parry3d_f64::shape::{TriMesh, TriMeshFlags};
+use rayon::iter::{IntoParallelIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _};
+use typed_floats::tf64::StrictlyPositiveFinite;
+use uom::ConstZero as _;
+use uom::si::angle::degree;
+use uom::si::f64::Angle;
+
+use crate::{Defect, MeshError, Operation, trimesh};
+
+#[nutype::nutype(validate(predicate = |scale| scale.vector.iter().all(|&factor| factor >= 0.0)), derive(Debug, Clone, Copy, PartialEq))]
+pub struct Taper(Scale2<f64>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Import<'faces> {
+    pub tolerance: Option<StrictlyPositiveFinite> = None,
+    pub repair: Option<WindingRule> = None,
+    pub face_id: Option<&'faces [BoundedU32<0, { i32::MAX.cast_unsigned() }>]> = None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Extrusion {
+    pub n_divisions: u16 = 0,
+    pub twist: Angle = Angle::ZERO,
+    pub scale_top: Option<Taper> = None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Source {
+    pub original: Option<NonZero<u32>>,
+    pub run: u32,
+    pub face: u32,
+}
+
+#[derive(Clone, derive_more::Debug)]
+pub struct Solid(#[debug(skip)] pub(crate) Manifold);
+
+impl Solid {
+    pub fn new(mesh: &TriMesh, import: Import<'_>, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Self>, MeshError> {
+        let Import { tolerance, repair, face_id } = import;
+        face_id.is_none_or(|ids| ids.len() == mesh.indices().len()).ok_or(MeshError::Kernel { operation: Operation::Import, status: Error::FaceIdWrongLength })?;
+        let mut buffers = MeshGLP::<f64, u32> {
+            num_prop: 3,
+            vert_properties: mesh.vertices().iter().flat_map(Vector::to_array).collect(),
+            tri_verts: mesh.indices().as_flattened().to_vec(),
+            face_id: face_id.unwrap_or_default().iter().map(|face| face.get()).collect(),
+            tolerance: crate::tolerance(tolerance),
+            ..MeshGLP::default()
+        };
+        buffers.merge();
+        let imported = match repair {
+            None => Manifold::from_mesh_glp(&buffers),
+            Some(_) => Manifold::from_mesh_glp_robust(&buffers),
+        };
+        let oriented = matches!(repair, Some(WindingRule::Nonzero)).then(|| imported.repair_orientation_with_token(token));
+        match (Self::classify(Operation::Import, oriented.as_ref().unwrap_or(&imported), token), repair) {
+            (Err(MeshError::Invalid { .. } | MeshError::Kernel { status: Error::NotManifold, .. }), Some(rule)) if imported.status() == Error::NoError =>
+                Self::checked(Operation::Import, Manifold::from_impl(robust::rebuild_with_rule(imported.as_impl(), rule, token, progress)), token),
+            (Ok(accepted), _) => Ok(accepted.then(|| Self(oriented.unwrap_or(imported)))),
+            (Err(error @ (MeshError::Invalid { .. } | MeshError::Kernel { .. } | MeshError::Mesh { .. })), _) => Err(error),
+        }
+    }
+
+    pub fn extrude(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>, height: f64, extrusion: Extrusion, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
+        let Extrusion { n_divisions, twist, scale_top } = extrusion;
+        let top = scale_top.map_or_else(Scale2::identity, Taper::into_inner);
+        Self::checked(
+            Operation::Extrude,
+            mirrored(Manifold::extrude(&polygons(profile), height.abs(), i32::from(n_divisions), twist.get::<degree>(), coordinates(top.vector)), height, Vec3::new(0.0, 0.0, 1.0)),
+            token,
+        )
+    }
+
+    pub fn revolve(
+        profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>,
+        circular_segments: BoundedU16<3, { u16::MAX }>,
+        angle: Angle,
+        token: Option<&CancelToken>,
+    ) -> Result<Option<Self>, MeshError> {
+        Self::checked(
+            Operation::Revolve,
+            mirrored(Manifold::revolve(&polygons(profile), i32::from(circular_segments.get()), angle.abs().get::<degree>()), angle.get::<degree>(), Vec3::new(0.0, 1.0, 0.0)),
+            token,
+        )
+    }
+
+    pub fn hull(points: impl IntoIterator<Item: Borrow<Point3<f64>>>) -> Result<Option<Self>, MeshError> {
+        Self::checked(Operation::Hull, Manifold::hull(&points.into_iter().map(|point| coordinates(*point.borrow())).collect::<Vec<Vec3>>()), None)
+    }
+
+    pub fn hull_solids<'solids>(solids: impl IntoIterator<Item = &'solids Self>) -> Result<Option<Self>, MeshError> {
+        let vertices = solids.into_iter().flat_map(|solid| &solid.0.as_impl().vert_pos).copied().collect::<Vec<_>>();
+        Self::checked(Operation::Hull, Manifold::hull(&vertices), None)
+    }
+
+    pub fn transform(&self, placement: &Affine3<f64>, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
+        Self::checked(Operation::Transform, self.0.transform(&columns(placement.matrix())), token)
+    }
+
+    pub fn warp<F>(&self, warp: F, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError>
+    where F: Fn(Point3<f64>) -> Point3<f64> + Sync {
+        Self::checked(Operation::Warp, self.0.warp_batch(|vertices| vertices.par_iter_mut().for_each(|vertex| *vertex = coordinates(warp(coordinates(*vertex))))), token)
+    }
+
+    #[must_use]
+    pub fn as_original(&self) -> Self { Self(self.0.as_original()) }
+
+    #[must_use]
+    pub fn original(&self) -> Option<NonZero<u32>> { original_id(self.0.original_id()) }
+
+    pub fn export(&self) -> Result<(TriMesh, Vec<Source>), MeshError> {
+        let buffers = self.0.get_mesh_glp::<f64, u32>(-1);
+        let sources = iter::zip(0_u32.., buffers.run_index.array_windows::<2>().zip(&buffers.run_original_id))
+            .flat_map(|(run, (&[start, end], &original))| iter::repeat_n((NonZero::new(original), run), ((end - start) / 3).strict_cast::<usize>()))
+            .zip(&buffers.face_id)
+            .map(|((original, run), &face)| Source { original, run, face })
+            .collect();
+        trimesh(buffers.vert_properties.into_chunks::<3>().into_iter().map(Vector::from_array).collect(), buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, sources))
+    }
+
+    #[must_use]
+    pub fn decompose(&self) -> Vec<Self> {
+        let bounds = |shell: &Manifold| {
+            let bounds = shell.bounding_box();
+            Aabb::new(coordinates(bounds.min), coordinates(bounds.max))
+        };
+        let (bodies, cavities): (Vec<_>, Vec<_>) =
+            self.0.decompose().into_iter().map(|shell| (shell.as_impl().get_property(Property::Volume), shell)).sorted_by(|(left, _), (right, _)| left.total_cmp(right)).partition_map(
+                |part| match part {
+                    (volume, shell) if volume > 0.0 => Either::Left((shell, OnceLock::new())),
+                    (_, shell) => Either::Right(shell),
+                },
+            );
+        let enclosed = {
+            let hierarchy = LazyLock::new(|| Bvh::from_iter(BvhBuildStrategy::default(), bodies.iter().map(|(shell, _)| bounds(shell)).enumerate()));
+            cavities
+                .into_par_iter()
+                .filter_map(|cavity| {
+                    let bounds = bounds(&cavity);
+                    let probe = LazyCell::new(|| R3::from_vec3(cavity.as_impl().vert_pos[0]));
+                    hierarchy
+                        .leaves(|node| node.contains_aabb(&bounds))
+                        .map(u32::strict_cast::<usize>)
+                        .sorted_unstable()
+                        .find(|&candidate| {
+                            let (body, surface) = &bodies[candidate];
+                            let (index, triangles) = surface.get_or_init(|| {
+                                let triangles = soup::impl_to_tris(body.as_impl());
+                                (WindingIndex::new(&triangles), triangles)
+                            });
+                            ray_shoot::winding_number_indexed(&probe, triangles, index) != 0
+                        })
+                        .map(|owner| (owner, cavity))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut groups = bodies.into_iter().map(|(shell, _)| vec![shell]).collect::<Vec<_>>();
+        enclosed.into_iter().for_each(|(owner, cavity)| groups[owner].push(cavity));
+        groups
+            .into_par_iter()
+            .map(|parts| match <[Manifold; 1]>::try_from(parts) {
+                Ok([shell]) => shell,
+                Err(parts) => Manifold::from_impl(boolean3::compose_meshes(&parts.into_iter().map(Manifold::into_impl).collect::<Vec<_>>())),
+            })
+            .map(Self)
+            .collect()
+    }
+
+    pub(crate) fn checked(operation: Operation, manifold: Manifold, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
+        Self::classify(operation, &manifold, token).map(|accepted| accepted.then_some(Self(manifold)))
+    }
+
+    fn classify(operation: Operation, manifold: &Manifold, token: Option<&CancelToken>) -> Result<bool, MeshError> {
+        let [nesting, check_intersections] = match operation {
+            Operation::Import | Operation::Warp => [true, true],
+            Operation::Hull | Operation::Export | Operation::Reduce => [false, false],
+            Operation::Extrude | Operation::Revolve | Operation::Transform | Operation::Boolean | Operation::Minkowski | Operation::Trim | Operation::Refine | Operation::Simplify => [false, true],
+        };
+        let surface = manifold.as_impl();
+        let intersecting = LazyCell::new(|| check_intersections && soup::has_self_intersections_with_token(surface, token));
+        match manifold.status() {
+            Error::NoError if surface.is_soup => Err(MeshError::Kernel { operation, status: Error::NotManifold }),
+            Error::NoError if !surface.is_finite() => Err(MeshError::Kernel { operation, status: Error::NonFiniteVertex }),
+            Error::NoError if manifold.volume() <= manifold.get_epsilon() * manifold.surface_area() => Ok(false),
+            Error::NoError if *intersecting && cancel::is_cancelled(token) => Err(MeshError::Kernel { operation, status: Error::Cancelled }),
+            Error::NoError if *intersecting => Err(MeshError::Invalid { operation, defect: Defect::SelfIntersecting }),
+            Error::NoError if nesting && !repair::shells_well_nested(&soup::impl_to_tris(surface)) => Err(MeshError::Invalid { operation, defect: Defect::Inverted }),
+            Error::NoError => Ok(true),
+            status => Err(MeshError::Kernel { operation, status }),
+        }
+    }
+}
+
+fn mirrored(manifold: Manifold, signed: f64, normal: Vec3) -> Manifold {
+    match manifold {
+        reflected if signed.is_sign_negative() => reflected.mirror(normal).as_original(),
+        kept => kept,
+    }
+}
+
+fn polygons(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>) -> Polygons {
+    CrossSection::new(profile.into_iter().map(|ring| ring.into_iter().map(|vertex| coordinates(*vertex.borrow())).collect()).collect()).to_polygons()
+}
+
+pub(crate) fn columns(placement: &Matrix4<f64>) -> Mat3x4 {
+    let [x, y, z, w] = <[[f64; 3]; 4]>::from(placement.fixed_view::<3, 4>(0, 0)).map(Vec3::from);
+    Mat3x4::from_cols(x, y, z, w)
+}
+
+pub(crate) fn coordinates<const N: usize, B>(value: impl Into<[f64; N]>) -> B
+where B: From<[f64; N]> {
+    B::from(value.into())
+}
+
+pub(crate) fn original_id(original_id: i32) -> Option<NonZero<u32>> { NonZero::new(original_id).filter(|id| id.is_positive()).map(NonZero::<i32>::cast_unsigned) }

@@ -15,7 +15,8 @@ use rustc_middle::ty::adjustment::{Adjust, Adjustment, DerefAdjustKind};
 use rustc_span::Span;
 use rustc_span::def_id::LocalDefId;
 
-use crate::{emit, expanded_externally};
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

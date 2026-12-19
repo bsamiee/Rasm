@@ -12,17 +12,20 @@ use rustc_hir::{Arm, Expr, ExprKind, HirId, MatchSource, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TypeckResults;
 
-use crate::{emit, expanded_externally, fn_item_value, path, pattern_variant, receiver_and_arguments, resolve, result_parts};
+use crate::bodies::{fn_item_value, receiver_and_arguments};
+use crate::definitions::{path, resolve};
+use crate::origins::expanded_externally;
+use crate::places::pattern_variant;
+use crate::report::emit;
+use crate::types::result_parts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     partition: Option<DefId> = path(tcx, PathNS::Value, "core::iter::Iterator::partition"),
     cases: FxHashMap<DefId, bool> = resolve(tcx, PathNS::Value, &[("core::result::Result::is_ok", true), ("core::result::Result::is_err", false)]),
     as_ref: Option<DefId> = path(tcx, PathNS::Value, "core::result::Result::as_ref"),
 }; PARTITION_BY_RESULT: "`partition` calls splitting `Result` items by `is_ok`, `is_err`, or an `Ok` or `Err` pattern");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

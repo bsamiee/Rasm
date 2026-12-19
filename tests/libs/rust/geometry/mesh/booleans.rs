@@ -1,12 +1,17 @@
+use core::panic::Location;
+
 use approx::assert_abs_diff_eq;
 use manifold_rust::types::OpType;
 use nalgebra::{Affine3, Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use parry3d_f64::math::Vector;
 use proptest::{prop_assert, property_test};
-use rasm_mesh::{Csg, Minkowski, boolean, measure, minkowski, transform};
+use rasm_mesh::Solid;
+use rasm_mesh::csg::{Csg, Minkowski, minkowski};
+use rasm_mesh::measures::measure;
 use rstest::rstest;
 
-use crate::fixtures::{Failure, Missing, make_box};
+use crate::errors::Failure;
+use crate::fixtures::cuboid;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,38 +21,28 @@ use crate::fixtures::{Failure, Missing, make_box};
 #[case::diff_vanishes_at_equal(2.0, 2.0, Minkowski::Difference, None)]
 #[case::diff_vanishes_when_larger(1.0, 2.0, Minkowski::Difference, None)]
 fn minkowski_box_sum_and_difference_match_closed_form(#[case] outer: f64, #[case] tool: f64, #[case] kind: Minkowski, #[case] expected_volume: Option<f64>) -> Result<(), Failure> {
-    let first = make_box(0.0, 0.0, 0.0, outer, outer, outer)?;
-    let second = make_box(0.0, 0.0, 0.0, tool, tool, tool)?;
+    let first = cuboid([0.0; 3], [outer; 3])?;
+    let second = cuboid([0.0; 3], [tool; 3])?;
     let outcome = minkowski(&first, &second, kind, None, None)?;
-    match (outcome, expected_volume) {
-        (Some(solid), Some(want)) => {
-            assert_abs_diff_eq!(measure(&solid).mass_properties.mass(), want, epsilon = 1.0e-9);
-        }
-        (None, None) => {}
-        (got, want) => assert_eq!(got.is_some(), want.is_some(), "minkowski presence mismatch"),
-    }
+    assert_abs_diff_eq!(outcome.as_ref().map(volume), expected_volume, epsilon = 1.0e-9);
     Ok(())
 }
 
 #[rstest]
-#[case::disjoint_union(3.0, OpType::Add, 9.0)]
-#[case::disjoint_intersection(3.0, OpType::Intersect, 0.0)]
-#[case::disjoint_difference(3.0, OpType::Subtract, 8.0)]
-#[case::touching_union(2.0, OpType::Add, 9.0)]
-#[case::touching_intersection(2.0, OpType::Intersect, 0.0)]
-#[case::touching_difference(2.0, OpType::Subtract, 8.0)]
-#[case::partial_union(1.5, OpType::Add, 8.5)]
-#[case::partial_intersection(1.5, OpType::Intersect, 0.5)]
-#[case::partial_difference(1.5, OpType::Subtract, 7.5)]
-#[case::contained_union(0.5, OpType::Add, 8.0)]
-#[case::contained_intersection(0.5, OpType::Intersect, 1.0)]
-#[case::contained_difference(0.5, OpType::Subtract, 7.0)]
-fn boolean_matches_box_partition_volumes(#[case] shift: f64, #[case] operation: OpType, #[case] expected: f64) -> Result<(), Failure> {
-    let first = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
-    let second = make_box(shift, 0.5, 0.5, 1.0, 1.0, 1.0)?;
-    let result = boolean(&Csg::op(operation, [Csg::leaf(first), Csg::leaf(second)]), None, None)?;
-    assert_eq!(result.is_some(), expected > 0.0, "boolean {operation:?} at shift {shift}");
-    assert_abs_diff_eq!(result.map_or(0.0, |solid| measure(&solid).mass_properties.mass()), expected, epsilon = 1.0e-9);
+#[case::disjoint(3.0, 0.0)]
+#[case::touching(2.0, 0.0)]
+#[case::partial(1.5, 0.5)]
+#[case::contained(0.5, 1.0)]
+fn boolean_matches_box_partition_volumes(#[case] shift: f64, #[case] overlap: f64, #[values(OpType::Add, OpType::Intersect, OpType::Subtract)] operation: OpType) -> Result<(), Failure> {
+    let first = cuboid([0.0; 3], [2.0; 3])?;
+    let second = cuboid([shift, 0.5, 0.5], [1.0; 3])?;
+    let expected = match operation {
+        OpType::Add => 9.0 - overlap,
+        OpType::Intersect => overlap,
+        OpType::Subtract => 8.0 - overlap,
+    };
+    let result = Csg::op(operation, [Csg::leaf(first), Csg::leaf(second)]).evaluate(None, None)?;
+    assert_abs_diff_eq!(result.as_ref().map(volume), (expected > 0.0).then_some(expected), epsilon = 1.0e-9);
     Ok(())
 }
 
@@ -59,24 +54,14 @@ fn boolean_satisfies_inclusion_exclusion_commutativity_and_rigid_equivariance(
     #[strategy = -2.0_f64..2.0] rot_x: f64,
     #[strategy = -2.0_f64..2.0] rot_y: f64,
 ) -> Result<(), TestCaseError> {
-    let first = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
-    let second = make_box(shift_x, shift_y, shift_z, 2.0, 2.0, 2.0)?;
-
-    let volume_of = |solid: Option<rasm_mesh::Solid>| solid.map_or(0.0, |item| measure(&item).mass_properties.mass());
-    let csg_union = Csg::op(OpType::Add, [Csg::leaf(first.clone()), Csg::leaf(second.clone())]);
-    let csg_union_rev = Csg::op(OpType::Add, [Csg::leaf(second.clone()), Csg::leaf(first.clone())]);
-    let csg_inter = Csg::op(OpType::Intersect, [Csg::leaf(first.clone()), Csg::leaf(second.clone())]);
-    let csg_diff = Csg::op(OpType::Subtract, [Csg::leaf(first), Csg::leaf(second)]);
-
-    let union_ab = boolean(&csg_union, None, None)?;
-    let union_ba = boolean(&csg_union_rev, None, None)?;
-    let inter_ab = boolean(&csg_inter, None, None)?;
-    let diff_ab = boolean(&csg_diff, None, None)?;
-
-    let vol_u = volume_of(union_ab.clone());
-    let vol_u_rev = volume_of(union_ba);
-    let vol_i = volume_of(inter_ab);
-    let vol_d = volume_of(diff_ab);
+    let first = Csg::leaf(cuboid([0.0; 3], [2.0; 3])?);
+    let second = Csg::leaf(cuboid([shift_x, shift_y, shift_z], [2.0; 3])?);
+    let operands = [first.clone(), second.clone()];
+    let csg_union = Csg::op(OpType::Add, operands.clone());
+    let union_ab = csg_union.evaluate(None, None)?.ok_or(Failure::Missing(Location::caller()))?;
+    let vol_u = volume(&union_ab);
+    let [vol_u_rev, vol_i, vol_d] = [Csg::op(OpType::Add, [second, first]), Csg::op(OpType::Intersect, operands.clone()), Csg::op(OpType::Subtract, operands)]
+        .try_map(|operation| operation.evaluate(None, None).map(|solid| solid.as_ref().map_or_default(volume)))?;
 
     let overlap = (2.0 - shift_x) * (2.0 - shift_y) * (2.0 - shift_z);
     prop_assert!((vol_i - overlap).abs() < 1.0e-8, "analytical box intersection: {vol_i} vs {overlap}");
@@ -87,8 +72,8 @@ fn boolean_satisfies_inclusion_exclusion_commutativity_and_rigid_equivariance(
 
     let pose = Isometry3::from_parts(Translation3::new(3.0, -2.0, 1.5), UnitQuaternion::from_scaled_axis(Vector3::new(rot_x, rot_y, 0.5)));
     let affine = Affine3::from_matrix_unchecked(pose.to_homogeneous());
-    let tree_moved = boolean(&csg_union.transform(&affine), None, None)?.ok_or(Failure::Missing(Missing::TransformedUnion))?;
-    let post_moved = transform(&union_ab.ok_or(Failure::Missing(Missing::Union))?, &affine, None)?.ok_or(Failure::Missing(Missing::PostTransformed))?;
+    let tree_moved = csg_union.transform(&affine).evaluate(None, None)?.ok_or(Failure::Missing(Location::caller()))?;
+    let post_moved = union_ab.transform(&affine, None)?.ok_or(Failure::Missing(Location::caller()))?;
 
     let m_tree = measure(&tree_moved);
     let m_post = measure(&post_moved);
@@ -99,3 +84,5 @@ fn boolean_satisfies_inclusion_exclusion_commutativity_and_rigid_equivariance(
     prop_assert!((m_tree.mass_properties.local_com - m_post.mass_properties.local_com).length() < 1.0e-8, "rigid equivariance com");
     Ok(())
 }
+
+fn volume(solid: &Solid) -> f64 { measure(solid).mass_properties.mass() }

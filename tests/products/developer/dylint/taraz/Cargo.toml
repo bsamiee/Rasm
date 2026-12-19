@@ -79,12 +79,12 @@ crate-type = ["lib"]
 
 [[test]]
 name = "expansions"
-path = "expansions/main.rs"
+path = "expansions/lints.rs"
 test = false
 
 [[test]]
 name = "ui"
-path = "ui/main.rs"
+path = "ui.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -93,6 +93,7 @@ cavalier_contours                  = { workspace = true }
 arc-swap                           = { workspace = true }
 strum                              = { workspace = true }
 itertools                          = { workspace = true }
+petgraph                           = { workspace = true }
 cargo_metadata                     = { workspace = true }
 futures                            = { workspace = true }
 tokio                              = { workspace = true }

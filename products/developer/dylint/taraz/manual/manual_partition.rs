@@ -6,7 +6,10 @@ use itertools::Itertools as _;
 use rustc_hir::{Block, BodyId, Expr, ExprKind, LetStmt, Pat, PatKind, Stmt, StmtKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 
-use crate::{collects_vec, emit, expanded_externally, parameters_match, receiver_and_arguments, repeatable};
+use crate::bodies::{parameters_match, receiver_and_arguments, repeatable};
+use crate::origins::expanded_externally;
+use crate::report::emit;
+use crate::types::collects_vec;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,11 +22,9 @@ struct Split<'tcx> {
     negated: bool,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(MANUAL_PARTITION: "adjacent `filter` collections splitting one unchanged slice on a pure predicate and its negation");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_block(&mut self, cx: &LateContext<'tcx>, block: &'tcx Block<'tcx>) {

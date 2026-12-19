@@ -11,17 +11,19 @@ use rustc_hir::def_id::{DefId, LocalDefId, LocalDefIdMap};
 use rustc_hir::{BinOpKind, Expr, ExprKind, HirId};
 use rustc_lint::{LateContext, LateLintPass};
 
-use super::fieldless_local_enum;
-use crate::{alternatives, associated_trait, emit, expanded_externally, exported, fn_item_value, generated, literal_or_const};
+use crate::bodies::{fn_item_value, literal_or_const};
+use crate::definitions::associated_trait;
+use crate::origins::{expanded_externally, exported, generated};
+use crate::places::alternatives;
+use crate::report::emit;
+use crate::representation::fieldless_local_enum;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, _| Pass {
     functions: FxIndexMap<DefId, Vec<LocalDefId>>,
     readers: LocalDefIdMap<Option<FxIndexSet<(HirId, HirId)>>>,
 }; VARIANT_CONSTANT_FUNCTIONS: "functions that match a fieldless local enum to constants whenever their callers read the results together from the same enum value");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

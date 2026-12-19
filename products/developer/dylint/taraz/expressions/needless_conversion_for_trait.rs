@@ -17,7 +17,9 @@ use rustc_middle::ty::{self, CallerBoundsIterator as _, Clause, ClauseKind, Earl
 use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt as _;
 use rustc_trait_selection::traits::{Obligation, ObligationCause};
 
-use crate::{emit, expanded_externally, item_path, path, paths, suggest};
+use crate::definitions::{item_path, path, paths};
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -3,7 +3,7 @@
 [package]
 name              = "rasm-bench-terminal"
 edition.workspace = true
-description       = "Benchmark console record streaming and TUI key dispatch through peers that run each library's entry point"
+description       = "Benchmark console records, interactive key dispatch, line decoding and child process ownership"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -34,6 +34,12 @@ test  = false
 bench = false
 
 [[bin]]
+name  = "echo-peer"
+path  = "echo_peer.rs"
+test  = false
+bench = false
+
+[[bin]]
 name  = "tui-peer"
 path  = "tui_peer.rs"
 test  = false
@@ -45,9 +51,8 @@ bench = false
 clap               = { workspace = true }
 crossterm          = { workspace = true }
 futures            = { workspace = true }
-rasm-console       = { workspace = true }
+rasm-cli           = { workspace = true, features = ["console", "process", "tui"] }
 rasm-telemetry     = { workspace = true, features = ["process"] }
-rasm-tui           = { workspace = true }
 ratatui            = { workspace = true }
 serde              = { workspace = true }
 sysexits           = { workspace = true }
@@ -60,13 +65,16 @@ xxhash-rust        = { workspace = true }
 nix = { workspace = true, features = ["fs", "poll", "process", "term"] } # Peer session detach, and the PTY, polling, and descriptor flags of the key session
 
 [dev-dependencies]
-csv         = { workspace = true }
-gungraun    = { workspace = true }
-itertools   = { workspace = true }
-rand        = { workspace = true }
-rasm-bench  = { workspace = true }
-serde_json  = { workspace = true }
-strum       = { workspace = true }
+csv          = { workspace = true }
+gungraun     = { workspace = true }
+itertools    = { workspace = true }
+rand         = { workspace = true }
+rasm-bench   = { workspace = true }
+rasm-testing = { workspace = true }
+serde_json   = { workspace = true }
+strum        = { workspace = true }
+tempfile     = { workspace = true }
+tokio        = { workspace = true, features = ["macros", "process", "time"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

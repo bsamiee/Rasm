@@ -1,25 +1,24 @@
-use core::iter;
+use core::fmt::NumBuffer;
 use core::net::Ipv4Addr;
 use core::time::Duration;
 use std::net::TcpListener;
 use std::process::Stdio;
+use std::sync::Arc;
 
 use backon::{ConstantBuilder, Retryable as _};
 use bytes::Bytes;
 use futures::future::join_all;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::iproduct;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size};
 use reqwest::{Client, Response};
-use rmcp::model::{CallToolRequestMethod, ConstString as _, object};
-use serde_json::json;
 use strum::{IntoStaticStr, VariantArray};
 use tempfile::TempDir;
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use url::Url;
 use validated::Validated;
 
-use super::{client, echoed, post, runtime, text, tool_call};
+use super::{Request, echo, fixture, post, runtime};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,30 +29,18 @@ enum Routing {
     Spread,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ECHO: &str = "echo";
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Relay {
     http: Client,
-    calls: Vec<(Url, Bytes, String)>,
+    calls: Vec<(Arc<Url>, Bytes, String)>,
     _daemon: Child,
     _folder: TempDir,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn call(id: usize, (tag, endpoint): (usize, &Url)) -> (Url, Bytes, String) {
-    let sent = text(id, 1 << 10);
-    let request = tool_call(id.strict_cast(), ECHO, object(json!({"text": sent})));
-    (endpoint.clone(), Bytes::from(request), format!("{tag}:{sent}"))
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited(
         runtime,
         iproduct!(Routing::VARIANTS, [10_usize, 1_000]),
@@ -61,21 +48,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         async |(&routing, count)| {
             let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).or_refuse("create muxer fixture directory")?;
             let address = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|listener| listener.local_addr()).or_refuse("reserve muxer loopback address")?;
-            let mut daemon = Command::new(env!("CARGO_BIN_FILE_MCP_MUXER"))
-                .arg("--listen")
-                .arg(address.to_string())
-                .arg("--output-dir")
-                .arg(folder.path())
-                .env("HOME", folder.path())
-                .env("TMPDIR", folder.path())
-                .current_dir(&folder)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .or_refuse("start muxer fixture")?;
-            let http = client(CallToolRequestMethod::VALUE, ECHO);
+            let mut daemon =
+                fixture(env!("CARGO_BIN_FILE_MCP_MUXER"), &folder).arg("--listen").arg(address.to_string()).stdin(Stdio::null()).stdout(Stdio::null()).spawn().or_refuse("start muxer fixture")?;
+            let http = Request::ToolCall.client();
             let origin = Url::parse(&format!("http://{address}/")).or_refuse("parse muxer origin")?;
             let accepting =
                 (async || http.get(origin.clone()).send().await.and_then(Response::error_for_status).map(drop)).retry(ConstantBuilder::new().with_delay(Duration::from_millis(20)).with_max_times(750));
@@ -84,36 +59,41 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 ready = accepting => ready.or_refuse("muxer readiness"),
             }?;
             let upstreams = match routing {
-                Routing::Concentrated => 1,
+                Routing::Concentrated => 1_usize,
                 Routing::Spread => 16,
             };
             let endpoints = (0..upstreams)
                 .map(|tag| {
                     let mut endpoint = origin.clone();
-                    endpoint.path_segments_mut().ok().or_refuse("muxer origin takes path segments")?.clear().push(env!("CARGO_BIN_EXE_upstream-peer")).push(&tag.to_string());
-                    Ok(endpoint)
+                    endpoint.path_segments_mut().ok().or_refuse("muxer origin takes path segments")?.clear().push(env!("CARGO_BIN_EXE_upstream-peer")).push(tag.format_into(&mut NumBuffer::new()));
+                    Ok(Arc::new(endpoint))
                 })
                 .collect::<Result<Vec<_>, Refused>>()?;
-            join_all(endpoints.iter().enumerate().map(async |(tag, endpoint)| {
-                let (_, body, expected) = call(tag, (tag, endpoint));
-                echoed(&post(&http, endpoint, &body).await.or_refuse("warm relay call")?, tag.strict_cast(), &expected)
-            }))
+            let mut calls = Vec::from_fn(count.max(upstreams), |id| {
+                let tag = id % upstreams;
+                let (body, sent) = echo(id, id);
+                (endpoints[tag].clone(), body, format!("{tag}:{sent}"))
+            });
+            join_all(
+                calls
+                    .iter()
+                    .take(upstreams)
+                    .enumerate()
+                    .map(async |(tag, (endpoint, body, expected))| Request::ToolCall.answered(&post(&http, endpoint, body).await.or_refuse("warm relay call")?, tag.strict_cast(), expected)),
+            )
             .await
             .into_iter()
             .collect::<Validated<(), _>>()
             .ok()
             .map_err(Refused::joining("warm relay calls"))?;
-            let calls = (0..count).zip(endpoints.iter().enumerate().cycle()).map(|(id, tagged)| call(id, tagged)).collect();
+            calls.truncate(count);
             Ok(Relay { http, calls, _daemon: daemon, _folder: folder })
         },
         async |relay| stream::iter(&relay.calls).map(|(endpoint, body, _)| post(&relay.http, endpoint, body)).buffered(64).try_collect::<Vec<_>>().await,
         |relay, relayed| {
             let answers = relayed.as_ref().or_refuse("relayed calls answered")?;
             Refused::equal(answers.len(), relay.calls.len(), "one answer per call")?;
-            iter::zip(&relay.calls, answers).zip(0..).try_for_each(|(((_, _, expected), answered), id)| echoed(answered, id, expected))?;
-            Ok(digest(relay.calls.iter().map(|(_, _, expected)| expected)))
+            Request::ToolCall.responses(&relay.calls, answers)
         },
     )
-    .map(Case::pooled)
-    .map(|case| case.measured_for(Duration::from_secs(20)))
 }

@@ -4,13 +4,14 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_span::Span;
 use rustc_span::def_id::LocalDefId;
 
-use crate::{NESTING_LIMIT, deepest, emit, expanded_externally, item_path};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(NESTED_LOGIC: "function bodies nesting closures, branch and arm bodies, and loops past 3 levels");
+use crate::bodies::{NESTING_LIMIT, deepest};
+use crate::definitions::item_path;
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(NESTED_LOGIC: "function bodies nesting closures, branch and arm bodies, and loops past 3 levels");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, kind: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, _: &'tcx Body<'tcx>, span: Span, function: LocalDefId) {

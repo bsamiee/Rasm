@@ -1,3 +1,4 @@
+use core::panic::Location;
 use core::{assert_matches, iter};
 use std::collections::BTreeMap;
 
@@ -12,12 +13,18 @@ use proptest::collection::vec;
 use proptest::prelude::Strategy as _;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
-use rasm_proximity::{Assembly, Interference, ProximityError, clashes, containing, project, separations};
+use rasm_proximity::contacts::{Interference, clashes, separations};
+use rasm_proximity::projections::{containing, project};
+use rasm_proximity::{Assembly, ProximityError};
 use rstest::rstest;
 use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
 
-use crate::{Failure, Missing};
+use crate::Failure;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TETRAHEDRON_FACES: [[u32; 3]; 4] = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,7 +54,7 @@ fn bvh_project_and_containing_match_each_unpruned_shape(
     #[strategy = 0.0_f64..5.0] radius: f64,
     #[strategy = proptest::sample::select(vec![BvhBuildStrategy::Binned, BvhBuildStrategy::Ploc])] strategy: BvhBuildStrategy,
 ) -> Result<(), TestCaseError> {
-    let assembly = Assembly::new(strategy, items.clone()).map_err(Failure::from)?;
+    let assembly = Assembly::new(strategy, items.iter().cloned()).map_err(Failure::from)?;
     let points: Vec<_> =
         raw_points.into_iter().map(|(x, y, z)| Point3::new(x, y, z)).chain(items.iter().map(|(pose, _)| Point3::from(pose.translation.vector) + Vector3::new(0.03, 0.04, 0.05))).collect();
     let tol = PositiveFinite::try_from(radius)?;
@@ -58,15 +65,15 @@ fn bvh_project_and_containing_match_each_unpruned_shape(
     prop_assert_eq!(projections.len(), points.len());
     prop_assert_eq!(bounded.len(), points.len());
     prop_assert_eq!(contents.len(), points.len());
+    let posed: Vec<_> = items.iter().map(|(pose, shape)| (Pose::from(*pose), shape)).collect();
     points.iter().enumerate().try_for_each(|(idx, &point)| {
         let target = Vector::from(point);
-        let all: Vec<_> = items
+        let all: Vec<_> = posed
             .iter()
             .enumerate()
             .map(|(element, (pose, shape))| {
-                let pose = Pose::from(*pose);
-                let projection = shape.project_point(&pose, target, false);
-                (element, projection, projection.point.distance(target), shape.contains_point(&pose, target))
+                let projection = shape.project_point(pose, target, false);
+                (element, projection, projection.point.distance(target), shape.contains_point(pose, target))
             })
             .collect();
         let min = all.iter().map(|entry| entry.2).fold(f64::INFINITY, f64::min);
@@ -114,22 +121,20 @@ fn bvh_pair_queries_match_unpruned_parry_contacts_and_nearest_distances(
     #[strategy = proptest::bool::ANY] bounded: bool,
     #[strategy = proptest::sample::select(vec![BvhBuildStrategy::Binned, BvhBuildStrategy::Ploc])] strategy: BvhBuildStrategy,
 ) -> Result<(), TestCaseError> {
-    let assembly = Assembly::new(strategy, left.clone()).map_err(Failure::from)?;
-    let partner = Assembly::new(strategy, right.clone()).map_err(Failure::from)?;
-    let (other, candidates) = across.then_some((&partner, &right)).map_or((None, &left), |(other, items)| (Some(other), items));
+    let assembly = Assembly::new(strategy, left.iter().cloned()).map_err(Failure::from)?;
+    let partner = Assembly::new(strategy, right.iter().cloned()).map_err(Failure::from)?;
+    let [left, right] = [&left, &right].map(|items| items.iter().map(|(pose, shape)| (Pose::from(*pose), shape.as_ref())).collect::<Vec<_>>());
+    let other = across.then_some(&partner);
+    let candidates = other.map_or(&left, |_| &right);
     let tol = PositiveFinite::try_from(clearance)?;
     let rule = |left_id, right_id| (left_id + right_id) % 3 != 1;
-    let pair_queries = left.iter().enumerate().flat_map(|(left_id, lhs)| {
-        candidates.iter().enumerate().filter_map(move |(right_id, rhs)| ((across || left_id != right_id) && rule(left_id, right_id)).then_some((left_id, right_id, lhs, rhs)))
-    });
-    let contacts = pair_queries
-        .clone()
-        .filter(|(left_id, right_id, ..)| across || left_id < right_id)
-        .map(|(left_id, right_id, (left_pose, left_shape), (right_pose, right_shape))| {
-            query::contact(&Pose::from(*left_pose), &**left_shape, &Pose::from(*right_pose), &**right_shape, clearance).map(|contact| ((left_id, right_id), contact))
+    let pairs = || left.iter().enumerate().cartesian_product(candidates.iter().enumerate());
+    let expected = pairs()
+        .filter(|((left_id, _), (right_id, _))| (across || left_id < right_id) && rule(*left_id, *right_id))
+        .filter_map(|((left_id, (left_pose, left_shape)), (right_id, (right_pose, right_shape)))| {
+            query::contact(left_pose, *left_shape, right_pose, *right_shape, clearance).transpose().map(|contact| contact.map(|contact| ((left_id, right_id), contact)))
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let expected: BTreeMap<_, _> = contacts.into_iter().filter_map(|(pair, contact)| contact.map(|contact| (pair, contact))).collect();
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     let found_clashes = clashes(&assembly, other, tol, rule).map_err(Failure::from)?;
     prop_assert_eq!(found_clashes.iter().map(|clash| (clash.left, clash.right)).sorted().collect::<Vec<_>>(), expected.keys().copied().collect::<Vec<_>>());
     found_clashes.into_iter().try_for_each(|clash| {
@@ -145,25 +150,18 @@ fn bvh_pair_queries_match_unpruned_parry_contacts_and_nearest_distances(
         prop_assert_eq!(subshapes, [subshape1, subshape2]);
         Ok(())
     })?;
-    let distances = pair_queries
-        .map(|(left_id, right_id, (left_pose, left_shape), (right_pose, right_shape))| {
-            query::distance(&Pose::from(*left_pose), &**left_shape, &Pose::from(*right_pose), &**right_shape).map(|distance| (left_id, (right_id, distance.distance)))
+    let distances = pairs()
+        .map(|((left_id, (left_pose, left_shape)), (right_id, (right_pose, right_shape)))| {
+            ((across || left_id != right_id) && rule(left_id, right_id)).then(|| query::distance(left_pose, *left_shape, right_pose, *right_shape).map(|distance| distance.distance)).transpose()
         })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .into_group_map();
-    let minima: BTreeMap<_, _> = distances
-        .iter()
-        .filter_map(|(&left_id, ds)| {
-            let min = ds.iter().map(|entry| entry.1).fold(f64::INFINITY, f64::min);
-            (!bounded || min <= clearance).then_some((left_id, min))
-        })
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows = distances.chunks_exact(candidates.len());
+    let minima: Vec<_> = rows.clone().map(|row| row.iter().flatten().copied().reduce(f64::min).filter(|&min| !bounded || min <= clearance)).collect();
     let found_separations = separations(&assembly, other, bounded.then_some(tol), rule).map_err(Failure::from)?;
-    prop_assert_eq!(found_separations.iter().map(|clash| clash.left).sorted().collect::<Vec<_>>(), minima.keys().copied().collect::<Vec<_>>());
+    prop_assert_eq!(found_separations.iter().map(|clash| clash.left).sorted().collect::<Vec<_>>(), minima.iter().enumerate().filter_map(|(left_id, min)| min.map(|_| left_id)).collect::<Vec<_>>());
     found_separations.into_iter().try_for_each(|clash| {
-        let actual = distances[&clash.left].iter().find(|distance| distance.0 == clash.right).ok_or_else(|| TestCaseError::fail(format!("rule rejected {clash:?}")))?.1;
-        let minimum = minima[&clash.left];
+        let actual = rows.clone().nth(clash.left).and_then(|row| row.get(clash.right)).copied().flatten().ok_or_else(|| TestCaseError::fail(format!("rule rejected {clash:?}")))?;
+        let minimum = minima[clash.left].ok_or_else(|| TestCaseError::fail(format!("no eligible separation for {clash:?}")))?;
         prop_assert!((actual - minimum).abs() < 1.0e-8, "nearest partner {:?}: {} vs {}", clash, actual, minimum);
         let (dist, points) = match clash.interference {
             Interference::Contact { dist, points, .. } => Ok((dist, points)),
@@ -192,7 +190,7 @@ fn project_refuses_only_interior_of_compound() -> Result<(), Failure> {
         (Pose::from(Isometry3::translation(0.5, 0.0, 0.0)), SharedShape::cuboid(1.0, 1.0, 1.0)),
     ]);
     let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), compound)])?;
-    let outside = project(&assembly, &[Point3::new(3.0, 0.0, 0.0)], None)?[0].ok_or(Failure::Missing(Missing::OutsideProjection))?;
+    let outside = project(&assembly, &[Point3::new(3.0, 0.0, 0.0)], None)?[0].ok_or(Location::caller())?;
     assert_eq!(outside.element, 0);
     assert_abs_diff_eq!(outside.distance, 1.5, epsilon = 1.0e-10);
     assert_abs_diff_eq!(outside.point.coords.as_slice(), [1.5, 0.0, 0.0].as_slice(), epsilon = 1.0e-10);
@@ -207,12 +205,12 @@ fn project_refuses_only_interior_of_compound() -> Result<(), Failure> {
 #[case::outside(3.0, 2.0)]
 fn signed_projection_uses_surface_distance(#[case] x: f64, #[case] expected: f64) -> Result<(), Failure> {
     let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::ball(1.0))])?;
-    let result = project(&assembly, &[Point3::new(x, 0.0, 0.0)], Some(PositiveFinite::try_from(expected.abs())?))?[0].ok_or(Failure::Missing(Missing::ProjectionAtBound))?;
+    let result = project(&assembly, &[Point3::new(x, 0.0, 0.0)], Some(PositiveFinite::try_from(expected.abs())?))?[0].ok_or(Location::caller())?;
     assert_eq!(result.element, 0);
     assert_abs_diff_eq!(result.distance, expected, epsilon = 1.0e-12);
     assert_abs_diff_eq!(result.point.coords.norm(), 1.0, epsilon = 1.0e-12);
     let contained = containing(&assembly, &[Point3::new(x, 0.0, 0.0)], PositiveFinite::try_from(expected.abs())?)?;
-    assert_matches!(&contained[0], [rasm_proximity::Projection {element: 0, distance, ..}] if (*distance - expected).abs() < 1.0e-12);
+    assert_matches!(&contained[0], [rasm_proximity::projections::Projection {element: 0, distance, ..}] if (*distance - expected).abs() < 1.0e-12);
     Ok(())
 }
 
@@ -226,7 +224,7 @@ fn clash_clearance_includes_exact_contact_and_clearance_boundary(#[case] separat
     let found = clashes(&assembly, None, PositiveFinite::try_from(threshold)?, |_, _| true)?;
     match expected {
         Some(expected) => {
-            assert_matches!(&found, [rasm_proximity::Clash {left:0,right:1,interference:Interference::Contact {points,dist,normal,..}}]
+            assert_matches!(&found, [rasm_proximity::contacts::Clash {left:0,right:1,interference:Interference::Contact {points,dist,normal,..}}]
                 if (*dist-expected).abs()<1.0e-12 && (points[0].x-0.5).abs()<1.0e-12 && (points[1].x-(separation-1.5)).abs()<1.0e-12 && (*normal-Vector3::x()).norm()<1.0e-12);
         }
         None => assert_eq!(found, vec![]),
@@ -236,15 +234,10 @@ fn clash_clearance_includes_exact_contact_and_clearance_boundary(#[case] separat
 
 #[test]
 fn nested_mesh_shell_returns_interior_witness_without_contact() -> Result<(), Failure> {
-    let mesh = SharedShape::trimesh_with_flags(
-        vec![Vector::new(0.0, 0.0, 0.0), Vector::new(10.0, 0.0, 0.0), Vector::new(0.0, 10.0, 0.0), Vector::new(0.0, 0.0, 10.0)],
-        vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
-        TriMeshFlags::ORIENTED,
-    )?;
     let center = Point3::new(2.0, 2.0, 2.0);
-    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), mesh), (Isometry3::translation(center.x, center.y, center.z), SharedShape::ball(0.5))])?;
+    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), tetrahedral_shell()?), (Isometry3::translation(center.x, center.y, center.z), SharedShape::ball(0.5))])?;
     let found = clashes(&assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true)?;
-    assert_matches!(&found, [rasm_proximity::Clash { left: 0, right: 1, interference: Interference::Nested { inner: 1, point } }]
+    assert_matches!(&found, [rasm_proximity::contacts::Clash { left: 0, right: 1, interference: Interference::Nested { inner: 1, point } }]
         if ((point - center).norm() - 0.5).abs() < 1e-12 && point.x > 0.0 && point.y > 0.0 && point.z > 0.0 && point.coords.sum() < 10.0);
     Ok(())
 }
@@ -253,13 +246,12 @@ fn nested_mesh_shell_returns_interior_witness_without_contact() -> Result<(), Fa
 #[case::inside_aabb(Point3::new(7.0, 7.0, 7.0))]
 #[case::outside_aabb(Point3::new(12.0, 13.0, 14.0))]
 fn disconnected_clash_reports_enclosed_component_even_when_other_component_is_outside(#[case] outside: Point3<f64>) -> Result<(), Failure> {
-    let shell = SharedShape::trimesh_with_flags(vec![Vector::ZERO, Vector::X * 10.0, Vector::Y * 10.0, Vector::Z * 10.0], vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], TriMeshFlags::ORIENTED)?;
     let center = Point3::new(2.0, 2.0, 2.0);
     let disconnected =
         SharedShape::compound(vec![(Pose::translation(center.x, center.y, center.z), SharedShape::ball(0.5)), (Pose::translation(outside.x, outside.y, outside.z), SharedShape::ball(0.5))]);
-    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), shell), (Isometry3::identity(), disconnected)])?;
+    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), tetrahedral_shell()?), (Isometry3::identity(), disconnected)])?;
     let found = clashes(&assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true)?;
-    assert_matches!(&found, [rasm_proximity::Clash {left: 0, right: 1, interference: Interference::Nested {inner: 1, point}}]
+    assert_matches!(&found, [rasm_proximity::contacts::Clash {left: 0, right: 1, interference: Interference::Nested {inner: 1, point}}]
         if ((point - center).norm() - 0.5).abs() < 1.0e-12 && point.x > 0.0 && point.y > 0.0 && point.z > 0.0 && point.coords.sum() < 10.0);
     Ok(())
 }
@@ -268,15 +260,13 @@ fn disconnected_clash_reports_enclosed_component_even_when_other_component_is_ou
 #[case::inside_aabb(Vector::new(7.0, 7.0, 7.0))]
 #[case::outside_aabb(Vector::new(12.0, 13.0, 14.0))]
 fn disconnected_mesh_clash_reports_enclosed_surface_component(#[case] outside: Vector) -> Result<(), Failure> {
-    let faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
-    let shell = SharedShape::trimesh_with_flags(vec![Vector::ZERO, Vector::X * 10.0, Vector::Y * 10.0, Vector::Z * 10.0], faces.to_vec(), TriMeshFlags::ORIENTED)?;
     let inside = Vector::splat(2.0);
     let vertices = [inside, outside].into_iter().flat_map(|origin| [Vector::ZERO, Vector::X, Vector::Y, Vector::Z].map(|offset| origin + offset)).collect();
-    let indices = [0, 4].into_iter().flat_map(|base| faces.map(|face| face.map(|index| index + base))).collect();
+    let indices = [0, 4].into_iter().flat_map(|base| TETRAHEDRON_FACES.map(|face| face.map(|index| index + base))).collect();
     let disconnected = SharedShape::trimesh_with_flags(vertices, indices, TriMeshFlags::ORIENTED)?;
-    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), shell), (Isometry3::identity(), disconnected)])?;
+    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), tetrahedral_shell()?), (Isometry3::identity(), disconnected)])?;
     let found = clashes(&assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true)?;
-    assert_matches!(&found, [rasm_proximity::Clash {left: 0, right: 1, interference: Interference::Nested {inner: 1, point}}]
+    assert_matches!(&found, [rasm_proximity::contacts::Clash {left: 0, right: 1, interference: Interference::Nested {inner: 1, point}}]
         if point.coords.iter().all(|&coord| coord >= 2.0 - 1.0e-12) && point.coords.sum() <= 7.0 + 1.0e-12
         && (point.coords.iter().any(|coord| (coord - 2.0).abs() < 1.0e-12) || (point.coords.sum() - 7.0).abs() < 1.0e-12));
     Ok(())
@@ -284,11 +274,14 @@ fn disconnected_mesh_clash_reports_enclosed_surface_component(#[case] outside: V
 
 #[test]
 fn disconnected_clash_does_not_confuse_aabb_containment_with_solid_containment() -> Result<(), Failure> {
-    let shell = SharedShape::trimesh_with_flags(vec![Vector::ZERO, Vector::X * 10.0, Vector::Y * 10.0, Vector::Z * 10.0], vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], TriMeshFlags::ORIENTED)?;
     let disconnected = SharedShape::compound(vec![(Pose::translation(7.0, 7.0, 7.0), SharedShape::ball(0.5)), (Pose::translation(8.0, 2.0, 8.0), SharedShape::ball(0.5))]);
-    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), shell), (Isometry3::identity(), disconnected)])?;
+    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), tetrahedral_shell()?), (Isometry3::identity(), disconnected)])?;
     assert_eq!(clashes(&assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true)?, vec![]);
     Ok(())
+}
+
+fn tetrahedral_shell() -> Result<SharedShape, parry3d_f64::shape::TriMeshBuilderError> {
+    SharedShape::trimesh_with_flags([Vector::ZERO, Vector::X, Vector::Y, Vector::Z].map(|vertex| vertex * 10.0).to_vec(), TETRAHEDRON_FACES.to_vec(), TriMeshFlags::ORIENTED)
 }
 
 #[test]
@@ -300,8 +293,8 @@ fn separation_keeps_nearest_ball_when_contact_rounds_above_distance() -> Result<
         (Isometry3::translation(0.0, 0.0, z), SharedShape::ball(0.3)),
     ])?;
     let seps = separations(&balls, None, None, |_, _| true)?;
-    let from_last = seps.iter().find(|pair| pair.left == 2).ok_or(Failure::Missing(Missing::NearestSeparationOfThirdBall))?;
-    assert_matches!(from_last, rasm_proximity::Clash { right: 0 | 1, interference: Interference::Contact { dist, .. }, .. } if (dist - (z - 0.6)).abs() < 1e-12);
+    let from_last = seps.iter().find(|pair| pair.left == 2).ok_or(Location::caller())?;
+    assert_matches!(from_last, rasm_proximity::contacts::Clash { right: 0 | 1, interference: Interference::Contact { dist, .. }, .. } if (dist - (z - 0.6)).abs() < 1e-12);
     assert_eq!(seps.iter().map(|pair| pair.left).sorted().collect::<Vec<_>>(), vec![0, 1, 2]);
     Ok(())
 }

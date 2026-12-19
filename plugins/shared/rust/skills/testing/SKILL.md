@@ -156,29 +156,26 @@ Tests read `input_<n>_fixtures_sizes_<name>`, the file's path under its base sta
 Bodies and helpers with a `?` step return `Result`, its error the one their steps meet or a test-local `Failure` where they meet more than one, and every other body returns `()`:
 
 ```rust
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 enum Failure {
-    #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error(transparent)]
-    Size(#[from] SizeError),
-    #[error("{file} holds no count")]
+    Io(io::Error),
+    Size(SizeError),
+    #[display("{} holds no count", file.display())]
     Count { file: PathBuf, source: ParseIntError },
-    #[error("{} sizes refused", .0.len())]
-    Refusals(NEVec<SizeError>),
-    #[error("{want} items wanted, found {found:?}")]
+    #[display("{} sizes refused", _0.len())]
+    Refusals(#[error(not(source))] NEVec<SizeError>),
+    #[display("{want} items wanted, found {found:?}")]
     Shape { want: usize, found: Vec<Item> },
-}
-
-impl From<NEVec<SizeError>> for Failure {
-    fn from(refusals: NEVec<SizeError>) -> Self { Self::Refusals(refusals) }
+    #[display("missing expected value at {_0}")]
+    Missing(#[error(not(source))] &'static core::panic::Location<'static>),
 }
 ```
 
 - Variants hold their refused subject beside a foreign error lacking it (`Count`'s `file`), as a failing body prints `Error: <Debug>` with no line
-- `thiserror::Error` reads each field, where a `Debug` derive alone leaves them unread under `dead_code`
-- Errors collected whole take one variant and a `From` impl, as `#[from]` needs a source implementing `Error`, and plain `?` lifts them
-- `Shape` holds the `Item` values found, as a count alone reports a wrong variant at the right length as no defect
+- `derive_more::From` lifts each distinct input through `?`. Construct a variant explicitly when several variants carry the same cause
+- `derive_more::Error` takes a single tuple field as the source. Mark a collection or location as data with `#[error(not(source))]`
+- `Shape` holds the values found. Counts alone can match when a variant differs
+- For absence alone, `value.ok_or(Location::caller())?` records the expression in a body returning `Result<_, Failure>`. Use `#[track_caller]` on shared assertions
 
 Values a later step reads bind through `?` on one `Result`, and patterns no later step reads take `assert_matches!`, imported through `use core::assert_matches;`:
 
@@ -261,7 +258,8 @@ fn insertion_point_takes_one_comparison_per_halving(#[case] len: u64) {
 `insertion` is a binary search taking its predicate, and `worst` covers every probe, as one probe can end a search early:
 - Passed closures count in a captured `Cell`, or an `AtomicUsize` across threads, and code bounded by `Ord` takes an element whose `cmp` counts
 - Exact promises take `assert_eq!` on the count: one load per distinct key, and zero calls after a refusal that runs first
-- Count allocations in a dedicated target with `#[global_allocator]` over `System`. Compilers can eliminate allocations across builds
+- Count in a dedicated `#[global_allocator]` target over `System`. Propagate the measured result before comparing the tally
+- Warm a shared worker pool before measuring steady state. Measure startup separately when it forms part of the contract
 - Thread-local counters observe one thread's allocator calls. For work spread across threads, isolate the process and count through worker completion
 
 ## [05]-[SMELLS]

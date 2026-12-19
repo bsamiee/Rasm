@@ -38,7 +38,8 @@ use uom::si::{temperature_interval, time};
 use validated::Validated;
 
 use crate::design::{self, Design};
-use crate::{Ceiling, Defect, Hour, Hours, Malformed, Record, Refusal, WeatherError, aligned, length, redated, refused, runs};
+use crate::series::{aligned, length, runs};
+use crate::{Ceiling, Hour, HourDefect, Hours, Malformed, Record, Refusal, WeatherError, redated, refused};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -483,28 +484,30 @@ where R: io::Read {
         .map4(calendar, comments, data.map2(decoded, |data, records| (data, records)), |stated, calendar, comments, series| (stated, calendar, comments, series))
         .ok()?;
     let zone = TimeZone::fixed(offset);
-    let (years, records) = if runs(&records).nth(1).is_none() {
-        (None, records)
-    } else {
-        let years = records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).collect::<Result<Vec<_>, _>>()?;
-        let start = |record: &Hour| zone.to_datetime(record.interval.start);
-        let within = |record: &Hour| {
-            let local = start(record);
-            (local.month(), local.day(), local.time())
-        };
-        let cycles = records
-            .chunk_by(|earlier, later| within(earlier) <= within(later))
-            .scan(None, |previous: &mut Option<i16>, cycle| {
-                let first = previous.map_or_else(|| start(&cycle[0]).year(), |year| year + 1);
-                let leap = cycle.iter().any(|record| matches!(within(record), (2, 29, _)));
-                let year = (first..=civil::Date::MAX.year()).find(|&year| !leap || civil::Date::new(year, 2, 29).is_ok()).unwrap_or(first);
-                *previous = Some(year);
-                Some((year, cycle.len()))
-            })
-            .collect_vec();
-        let normalized =
-            iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).collect::<Result<Vec<_>, _>>()?;
-        (Some(years), normalized)
+    let discontinuous = runs(&records).nth(1).is_some();
+    let (years, records) = match discontinuous.then_some(()) {
+        None => (None, records),
+        Some(()) => {
+            let years = records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).collect::<Result<Vec<_>, _>>()?;
+            let start = |record: &Hour| zone.to_datetime(record.interval.start);
+            let within = |record: &Hour| {
+                let local = start(record);
+                (local.month(), local.day(), local.time())
+            };
+            let cycles = records
+                .chunk_by(|earlier, later| within(earlier) <= within(later))
+                .scan(None, |previous: &mut Option<i16>, cycle| {
+                    let first = previous.map_or_else(|| start(&cycle[0]).year(), |year| year + 1);
+                    let leap = cycle.iter().any(|record| matches!(within(record), (2, 29, _)));
+                    let year = (first..=civil::Date::MAX.year()).find(|&year| !leap || civil::Date::new(year, 2, 29).is_ok()).unwrap_or(first);
+                    *previous = Some(year);
+                    Some((year, cycle.len()))
+                })
+                .collect_vec();
+            let normalized =
+                iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).collect::<Result<Vec<_>, _>>()?;
+            (Some(years), normalized)
+        }
     };
     Ok(Epw { station, design, periods, ground, daylight_saving, holidays, comments, weekday, years, hours: Hours::try_new(Place { position, elevation, zone }, records)? })
 }
@@ -518,12 +521,12 @@ where W: io::Write {
     let hour = SignedDuration::from_hours(1);
     let minute = SignedDuration::from_mins(1);
     let step = series.first().map_or(hour, |record| length(record.interval));
-    refused((!aligned(hour, step) || !aligned(step, minute)).then_some(Refusal::Hour { index: 0, defect: Defect::Step }))?;
+    refused((!aligned(hour, step) || !aligned(step, minute)).then_some(Refusal::Hour { index: 0, defect: HourDefect::Step }))?;
     refused(
         series
             .iter()
             .positions(|record| length(record.interval) != step || !aligned(offset.to_datetime(record.interval.end).time().duration_since(civil::Time::midnight()), step))
-            .map(|index| Refusal::Hour { index, defect: Defect::Step }),
+            .map(|index| Refusal::Hour { index, defect: HourDefect::Step }),
     )?;
     let saving = daylight_saving.map(|saving| [saving.start, saving.last]);
     iter::chain(
@@ -534,25 +537,13 @@ where W: io::Write {
     .collect::<Validated<Vec<_>, _>>()
     .ok()?;
     refused(years.as_ref().filter(|years| years.len() != series.len()).map(|years| Refusal::Years { stated: years.len(), hours: series.len() }))?;
-    let rows = iter::zip(series, years.iter().flatten().copied().map(Some).chain(iter::repeat(None)))
-        .map(|(record, year)| -> Result<_, jiff::Error> {
-            let before = offset.to_datetime(record.interval.end).checked_sub(minute)?;
-            Ok(transferred!(Row {
-                year: year.unwrap_or_else(|| before.year()),
-                month: before.month(),
-                day: before.day(),
-                hour: before.hour() + 1,
-                minute: before.minute() + 1,
-                flags: record.flags.clone(),
-                observation: Some(record.present_weather.map_or(9, |_| 0)),
-                present_weather: record.present_weather.unwrap_or([9; 9]).iter().join(""),
-            } from record))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let date: fn(&Row) -> String = match runs(series).exactly_one() {
-        Ok(([first, .., last], _)) if offset.to_datetime(first.interval.start).year() != offset.to_datetime(last.interval.start).year() =>
-            |Row { year, month, day, .. }| format!("{month}/{day}/{year}"),
-        _ => |Row { month, day, .. }| format!("{month:>2}/{day:>2}"),
+    let dated = series.iter().map(|record| offset.to_datetime(record.interval.end).checked_sub(minute)).collect::<Result<Vec<_>, _>>()?;
+    let year = |index, before: civil::DateTime| years.as_ref().and_then(|stated| stated.get(index).copied()).unwrap_or_else(|| before.year());
+    let spanning_years = matches!(runs(series).exactly_one(), Ok(([first, .., last], _))
+        if offset.to_datetime(first.interval.start).year() != offset.to_datetime(last.interval.start).year());
+    let date = |(index, &before): (usize, &civil::DateTime)| {
+        let (month, day) = (before.month(), before.day());
+        spanning_years.then(|| year(index, before)).map_or_else(|| format!("{month:>2}/{day:>2}"), |year| format!("{month}/{day}/{year}"))
     };
     let located = (place.position.latitude(), place.position.longitude(), Time::new::<time::second>(f64::from(offset.seconds())), *place.elevation);
     let mut output = WriterBuilder::new().has_headers(false).flexible(true).from_writer(writer);
@@ -560,13 +551,25 @@ where W: io::Write {
     output.serialize((Keyword::DesignConditions, design::encode(design.as_ref())))?;
     output.serialize((Keyword::Periods, periods.len(), periods.iter().map(|Period { name, kind, days }| (name, kind, days.start, days.last)).collect_vec()))?;
     output.serialize((Keyword::GroundTemperatures, ground.len(), ground))?;
-    let leap = if rows.iter().any(|stated| (stated.month, stated.day) == (2, 29)) { "Yes" } else { "No" };
+    let leap = ["No", "Yes"][usize::from(dated.iter().any(|stated| (stated.month(), stated.day()) == (2, 29)))];
     output.serialize((Keyword::Holidays, leap, saving.unwrap_or([Day::Ordinal(0); 2]), holidays.len(), holidays))?;
     output.serialize((Keyword::FirstComment, first_comment))?;
     output.serialize((Keyword::SecondComment, second_comment))?;
     let opening = civil::Date::ZERO.nth_weekday(1, *weekday)?.strftime("%A").to_string();
-    output.serialize((Keyword::DataPeriods, 1, hour.as_mins() / step.as_mins(), "Data", opening, rows.first().map(date), rows.last().map(date)))?;
-    rows.iter().try_for_each(|stated| output.serialize(stated))?;
+    let period = (dated.first().map(|start| date((0, start))), dated.last().map(|last| date((dated.len() - 1, last))));
+    output.serialize((Keyword::DataPeriods, 1, hour.as_mins() / step.as_mins(), "Data", opening, period))?;
+    iter::zip(series, dated).enumerate().try_for_each(|(index, (record, before))| {
+        output.serialize(transferred!(Row {
+            year: year(index, before),
+            month: before.month(),
+            day: before.day(),
+            hour: before.hour() + 1,
+            minute: before.minute() + 1,
+            flags: record.flags.clone(),
+            observation: Some(record.present_weather.map_or(9, |_| 0)),
+            present_weather: record.present_weather.unwrap_or([9; 9]).iter().join(""),
+        } from record))
+    })?;
     output.flush().map_err(|source| WeatherError::Csv(source.into()))
 }
 

@@ -1,24 +1,23 @@
-#![feature(explicit_tail_calls, float_conversions, mut_restriction, try_find)]
-#![expect(incomplete_features, reason = "explicit_tail_calls lowers `become` through the incomplete tail-call backend")]
+#![feature(float_conversions, mut_restriction, try_find)]
+#![cfg_attr(feature = "solar", feature(const_trait_impl, iter_array_chunks, nonzero_strict_ops))]
 
-use core::{fmt, iter};
+use core::fmt;
 use std::path::PathBuf;
 
 use geo::validation::InvalidMultiPolygon;
-use geo::{BoundingRect as _, GeodesicArea as _, LinesIter as _, Validation as _};
-use geo_types::{Line, MultiPolygon, Point, Rect};
-use geographiclib_rs::{Geodesic, InverseGeodesic as _};
-use itertools::{Either, Itertools as _};
+use geo_types::Point;
+#[cfg(feature = "solar")]
+use itertools::Itertools as _;
 use jiff::tz::{self, TimeZone};
 use nalgebra::Point3;
-use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator, nev};
+use nonempty_collections::{NEVec, nev};
 use proj::{ProjCreateError, ProjError};
 use serde::{Deserialize, Serialize};
 use uom::si::angle::degree;
-use uom::si::area::square_meter;
-use uom::si::f64::{Angle, Area, Length};
-use uom::si::length::meter;
-use validated::Validated;
+use uom::si::f64::{Angle, Length};
+
+use crate::crs::Crs;
+use crate::frame::Scale;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,8 +25,8 @@ use validated::Validated;
 pub enum Operation {
     #[display("{_0}")]
     Crs(Crs),
-    #[display("transformation from {from} to {to}")]
-    Transformation { from: Crs, to: Crs },
+    #[display("transformation from {} to {}", _0[0], _0[1])]
+    Transformation([Crs; 2]),
     #[display("grid directory {}", _0.display())]
     Search(PathBuf),
 }
@@ -82,58 +81,6 @@ impl AsRef<Self> for Place {
     fn as_ref(&self) -> &Self { self }
 }
 
-#[derive(Debug, Clone, PartialEq, derive_more::Deref, Deserialize)]
-#[serde(try_from = "MultiPolygon<f64>")]
-pub struct Boundary {
-    #[deref]
-    geometry: MultiPolygon<f64>,
-    extent: Rect<f64>,
-}
-
-impl TryFrom<MultiPolygon<f64>> for Boundary {
-    type Error = SiteError;
-
-    fn try_from(value: MultiPolygon<f64>) -> Result<Self, SiteError> {
-        let polygons = value.iter().enumerate().flat_map(|(polygon, member)| {
-            [
-                member.lines_iter().any(|line| (line.end.x - line.start.x).abs() > half_turn()).then_some(Defect::Antimeridian(polygon)),
-                (member.geodesic_area_signed() == 0.0).then_some(Defect::Degenerate(polygon)),
-            ]
-            .into_iter()
-            .flatten()
-        });
-        let valid = value
-            .lines_iter()
-            .map(|line| Point(line.start))
-            .filter(|&point| located(point).is_none())
-            .map(Defect::Geographic)
-            .chain(value.validation_errors().into_iter().map(Defect::Geometry))
-            .chain(polygons)
-            .try_into_nonempty_iter()
-            .map(NonEmptyIterator::collect::<NEVec<_>>)
-            .map_or(Validated::Good(()), Validated::Fail);
-        Validated::from(value.bounding_rect().ok_or(Defect::Empty)).map2(valid, |extent, ()| Self { geometry: value, extent }).ok().map_err(SiteError::from)
-    }
-}
-
-impl From<Boundary> for MultiPolygon<f64> {
-    fn from(Boundary { geometry, .. }: Boundary) -> Self { geometry }
-}
-
-impl Serialize for Boundary {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: serde_core::Serializer {
-        self.geometry.serialize(serializer)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Survey {
-    pub mut(self) courses: Vec<(Line<f64>, Angle, Length)>,
-    pub mut(self) perimeter: Length,
-    pub mut(self) area: Area,
-}
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display)]
@@ -162,14 +109,24 @@ pub enum SiteError {
     Create { operation: Operation, source: ProjCreateError },
     #[error("PROJ failed on {operation}")]
     Proj { operation: Operation, source: ProjError },
-    #[error("PROJJSON of {crs} does not convert")]
-    Projjson { crs: Crs, source: serde_path_to_error::Error<serde_json::Error> },
     #[error("{crs} is no projected coordinate reference system on linear axes, pass one")]
     Unprojected { crs: Crs },
     #[error("grid point {grid} lies outside the domain of {crs}")]
     Domain { crs: Crs, grid: Point3<f64> },
     #[error("anchor {anchor} turned {}° at {scale} scale is not finite, or the scale is not positive", rotation.get::<degree>())]
     Anchor { anchor: Point3<f64>, rotation: Angle, scale: Scale },
+    #[cfg(feature = "solar")]
+    #[error("solar-positioning refused the {operation}")]
+    Positioning { operation: solar::Operation, source: solar_positioning::Error },
+    #[cfg(feature = "solar")]
+    #[error("refused {}", inputs.iter().format(", "))]
+    SolarInputs { inputs: NEVec<solar::Input> },
+    #[cfg(feature = "solar")]
+    #[error(transparent)]
+    Time(#[from] jiff::Error),
+    #[cfg(feature = "solar-exposure")]
+    #[error(transparent)]
+    Proximity(#[from] rasm_proximity::ProximityError),
 }
 
 impl From<NEVec<Defect>> for SiteError {
@@ -183,58 +140,15 @@ pub fn zone<'name>(position: Position, find: impl FnOnce(f64, f64) -> &'name str
     tz::db().get(name).map_err(|source| SiteError::Zone { name: name.to_owned(), source })
 }
 
-#[must_use]
-pub fn measure(boundary: &Boundary) -> Survey {
-    let geodesic = Geodesic::wgs84();
-    let meridian = |line: &Line<f64>| line.start.x.total_cmp(&line.end.x).is_eq() && line.start.x.abs().total_cmp(&half_turn()).is_eq();
-    let seams = boundary.lines_iter().filter(meridian).collect::<Vec<_>>();
-    let courses = boundary
-        .lines_iter()
-        .flat_map(|line| {
-            if meridian(&line) {
-                let sign = if line.start.y < line.end.y { 1.0 } else { -1.0 };
-                let (first, last) = (sign * line.start.y, sign * line.end.y);
-                Either::Left(
-                    seams
-                        .iter()
-                        .filter(|other| other.start.x.total_cmp(&-line.start.x).is_eq())
-                        .filter_map(|other| {
-                            let (from, to) = (first.max((sign * other.start.y).min(sign * other.end.y)), last.min((sign * other.start.y).max(sign * other.end.y)));
-                            (from < to).then_some((from, to))
-                        })
-                        .sorted_by(|left, right| left.0.total_cmp(&right.0))
-                        .chain(iter::once((last, last)))
-                        .scan(first, |reach, (from, to)| {
-                            let gap = (*reach < from).then_some((*reach, from));
-                            *reach = reach.max(to);
-                            Some(gap)
-                        })
-                        .flatten()
-                        .map(move |(start, end)| Line::new((line.start.x, sign * start), (line.start.x, sign * end))),
-                )
-            } else {
-                Either::Right(iter::once(line))
-            }
-        })
-        .map(|line| {
-            let (distance, bearing, ..): (f64, f64, f64, f64) = geodesic.inverse(line.start.y, line.start.x, line.end.y, line.end.x);
-            (line, Angle::new::<degree>(bearing.rem_euclid(Angle::FULL_TURN.get::<degree>())), Length::new::<meter>(distance))
-        })
-        .collect::<Vec<_>>();
-    let perimeter = courses.iter().map(|&(_, _, length)| length).sum();
-    Survey { courses, perimeter, area: Area::new::<square_meter>(boundary.iter().map(|polygon| polygon.geodesic_area_signed().abs()).sum()) }
-}
-
 fn half_turn() -> f64 { Angle::HALF_TURN.get::<degree>() }
 
 fn located(point: Point<f64>) -> Option<Position> { (point.x().abs() <= half_turn() && point.y().abs() <= half_turn() / 2.0).then_some(Position(point)) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod crs;
-mod frame;
+pub mod boundary;
+pub mod crs;
+pub mod frame;
 
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-pub use crs::{Context, Crs, Encoding, Extent, Factors, Transformation};
-pub use frame::{Anchor, Frame, North, Scale, Toward};
+#[cfg(feature = "solar")]
+pub mod solar;

@@ -17,11 +17,12 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, GenericArg, GenericArgs, Ty, TypeVisitableExt as _, TypeckResults};
 use rustc_span::{DesugaringKind, Span, Symbol};
 
-use super::{UntypedKind, body_output, text_source, untyped_kind};
-use crate::{
-    associated_trait, awaited_output, constructed, emit, expanded_externally, exported, fn_once_outputs, impl_owner, is_error, is_text, literal_or_const, parameter_of, result_parts, signature,
-    workspace_def,
-};
+use crate::bodies::{constructed, literal_or_const, parameter_of};
+use crate::definitions::{associated_trait, impl_owner};
+use crate::errors::{UntypedKind, body_output, text_source, untyped_kind};
+use crate::origins::{expanded_externally, exported, workspace_def};
+use crate::report::emit;
+use crate::types::{awaited_output, fn_once_outputs, is_error, is_text, result_parts, signature};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

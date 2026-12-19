@@ -26,7 +26,6 @@ thiserror            = { workspace = true }
 validated            = { workspace = true }
 itertools            = { workspace = true, public = true }
 fixedbitset          = { workspace = true }
-imbl                 = { workspace = true }
 typed_floats         = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
 cavalier_contours    = { workspace = true, public = true }

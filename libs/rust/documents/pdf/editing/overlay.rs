@@ -66,7 +66,9 @@ enum Painted {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<Item = (usize, usize)>, colors: [OpaqueColor<Srgb>; 2]) -> Result<Document, PdfError> {
-    let sized = |document: &Document, index: usize| Validated::from(crate::page(document, index).and_then(|sheet| crate::extent(crate::frame(sheet).1)).map_err(|error| (Subject::Page(index), error)));
+    let sized = |document: &Document, index: usize| {
+        Validated::from(document.page(index).and_then(|sheet| crate::authoring::extent(crate::proofs::frame(sheet).1)).map_err(|error| (Subject::Page(index), error)))
+    };
     let sheets = pairs
         .into_iter()
         .map(|(before, after)| sized(earlier, before).map2(sized(later, after), |first, second| [(before, first), (after, second)]))
@@ -75,7 +77,7 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
         .map_err(PdfError::Refused)?;
     let [before, after] = array::from_fn(|part| try bikeshed Result<PdfDocument, PdfError> {
         let wanted = sheets.iter().map(|sides| sides[part].0).collect::<BTreeSet<_>>();
-        let mut structure = crate::structure([earlier, later][part])?;
+        let mut structure = [earlier, later][part].structure()?;
         let pages = structure.page_iter().collect::<Vec<_>>();
         wanted.range(pages.len()..).next().map_or(Ok(()), |&index| Err(PdfError::Page { index, count: pages.len() }))?;
         let held = wanted
@@ -86,7 +88,7 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
                 inherited.into_iter().rev().map(|id| structure.get_dictionary(id)).chain(own.map(Ok)).collect::<Result<Vec<_>, _>>().map(|resources| (sheet, resources))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let found = held.iter().flat_map(|(_, resources)| resources).try_fold(imbl::OrdSet::new(), |found, resources| super::forms(&structure, resources, found))?;
+        let found = super::forms(&structure, held.iter().flat_map(|(_, resources)| resources).copied().map(Ok))?;
         let painted = held
             .iter()
             .map(|(sheet, resources)| {
@@ -103,7 +105,7 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
                     colors[part],
                     &structure,
                     Painted::Form(form),
-                    crate::nested(&structure, &stream.dict, &[RESOURCES])?.as_slice(),
+                    crate::objects::nested(&structure, &stream.dict, &[RESOURCES])?.as_slice(),
                     Content::decode(&stream.decompressed_content()?)?.operations,
                 )
             }))
@@ -115,14 +117,14 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
                 Ok(())
             }
         })?;
-        crate::embedded(&crate::saved(structure)?)?
+        Document::from_structure(structure)?.embedded()?
     });
     let [before, after] = Validated::from(before)
         .map_err(Subject::Part(0).located())
         .map2(Validated::from(after).map_err(Subject::Part(1).located()), |before, after| [before, after])
         .ok()
         .map_err(PdfError::Refused)?;
-    let version = match earlier.version().max(later.version()) {
+    let version = match earlier.as_ref().version().max(later.as_ref().version()) {
         hayro_syntax::PdfVersion::Pdf20 => PdfVersion::Pdf20,
         _ => PdfVersion::default(),
     };
@@ -158,7 +160,7 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
             paint.components.map(Object::from).into(),
         )
     };
-    let spaces = itertools::Itertools::flatten_ok(resources.iter().map(|held| crate::nested(structure, held, &[COLORSPACE]).map(|found| found.into_iter().flat_map(Dictionary::iter))))
+    let spaces = itertools::Itertools::flatten_ok(resources.iter().map(|held| crate::objects::nested(structure, held, &[COLORSPACE]).map(|found| found.into_iter().flat_map(Dictionary::iter))))
         .map(|entry| {
             let (name, space) = entry?;
             let mixing = match structure.dereference(space)?.1 {

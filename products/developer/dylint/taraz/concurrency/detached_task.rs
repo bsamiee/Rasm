@@ -9,7 +9,11 @@ use rustc_hir::{Expr, ExprKind, HirId, LetStmt, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_span::{Span, sym};
 
-use crate::{Access, access, emit, expanded_externally, impl_owner, path, paths, resolve, signature};
+use crate::definitions::{impl_owner, path, paths, resolve};
+use crate::origins::expanded_externally;
+use crate::places::{Access, access};
+use crate::report::emit;
+use crate::types::signature;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

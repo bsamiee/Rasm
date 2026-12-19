@@ -8,12 +8,13 @@ use kiddo::QueryResultItem;
 use nalgebra::{Isometry3, Matrix3, Matrix6, Point3, Rotation3, SVD, Translation3, Unit, UnitQuaternion, Vector3, Vector6};
 use nonempty_collections::{NESlice, NEVec};
 use rasm_stats::OpenUnitInterval;
-use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use validated::Validated;
 
-use crate::distances::{self, Projection};
-use crate::points::{self, Cloud, Neighborhood};
+use crate::cloud::{Cloud, Neighborhood};
+use crate::projections::{Projection, nearest_surface};
 use crate::{Assembly, ProximityError, Shortfall};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -98,16 +99,17 @@ pub fn register(
     Icp { iterations, tolerance, max_correspondence_distance, overlap, kernel, metric }: Icp,
 ) -> impl Iterator<Item = Result<Registration, NEVec<ProximityError>>> {
     let kept = overlap.map(|overlap| (overlap.into_inner() * source.len().get() as f64).ceil().to_int_saturating::<usize>());
-    let estimate: Box<dyn Fn(usize, &Point3<f64>, Point3<f64>, f64) -> (Option<Unit<Vector3<f64>>>, f64) + Send + Sync + '_> = match (target, metric) {
-        (Target::Cloud(_) | Target::Assembly(_), Metric::Point) => Box::new(|_: usize, _: &Point3<f64>, _: Point3<f64>, distance: f64| (None, distance.abs())),
-        (Target::Cloud(cloud), Metric::Plane(neighborhood)) => {
-            let normals = iter::repeat_n(OnceLock::<Option<Unit<Vector3<f64>>>>::new(), cloud.as_ref().size()).collect::<Box<[_]>>();
-            Box::new(move |item: usize, moved: &Point3<f64>, corresponding: Point3<f64>, distance: f64| {
-                let normal = *normals[item].get_or_init(|| points::normal(&points::search(cloud, &[corresponding], neighborhood)[0], None));
-                (normal, normal.map_or(distance, |normal| (moved - corresponding).dot(&normal).abs()))
-            })
+    let normals = match (target, metric) {
+        (Target::Cloud(cloud), Metric::Plane(neighborhood)) => Some((neighborhood, iter::repeat_n(OnceLock::new(), cloud.point_count()).collect::<Box<[_]>>())),
+        (Target::Cloud(_), Metric::Point) | (Target::Assembly(_), Metric::Point | Metric::Plane(_)) => None,
+    };
+    let estimate = move |item: usize, moved: &Point3<f64>, corresponding: Point3<f64>, distance: f64| match (target, metric, &normals) {
+        (Target::Cloud(cloud), Metric::Plane(_), Some((neighborhood, normals))) => {
+            let normal = *normals[item].get_or_init(|| cloud.normal(&corresponding, *neighborhood, None));
+            (normal, normal.map_or(distance, |normal| (moved - corresponding).dot(&normal).abs()))
         }
-        (Target::Assembly(_), Metric::Plane(_)) => Box::new(|_: usize, moved: &Point3<f64>, corresponding: Point3<f64>, distance: f64| (Unit::try_new(moved - corresponding, 0.0), distance.abs())),
+        (Target::Assembly(_), Metric::Plane(_), _) => (Unit::try_new(moved - corresponding, 0.0), distance.abs()),
+        (Target::Cloud(_), Metric::Plane(_), None) | (Target::Cloud(_) | Target::Assembly(_), Metric::Point, _) => (None, distance.abs()),
     };
     let directions =
         |normal: Option<Unit<Vector3<f64>>>| normal.map_or_else(|| Either::Right([Vector3::x_axis(), Vector3::y_axis(), Vector3::z_axis()].into_iter()), |normal| Either::Left(iter::once(normal)));
@@ -131,43 +133,43 @@ pub fn register(
             Isometry3::from_parts(Translation3::from(rotation * pose.translation.vector + increment.fixed_rows::<3>(3)), rotation * pose.rotation)
         })
     };
-    let step = move |pose: Isometry3<f64>, iteration: NonZero<usize>| -> Result<Registration, NEVec<ProximityError>> {
-        let transformed = source.as_ref().par_iter().map(|point| pose.transform_point(point)).collect::<Vec<_>>();
-        let found: Vec<Option<(Point3<f64>, usize, f64)>> = match (target, max_correspondence_distance) {
-            (Target::Cloud(cloud), None) => points::nearest(cloud, &transformed)?.into_iter().map(|QueryResultItem { point, item, distance }| Some((point, item, distance))).collect(),
-            (Target::Cloud(cloud), Some(radius)) => points::neighbors(cloud, &transformed, Neighborhood::NearestWithin { max_qty: NonZero::<usize>::MIN, radius })?
-                .into_iter()
-                .map(|group| {
-                    let QueryResultItem { point, item, distance } = group.into_iter().next()?;
-                    Some((point, item, distance))
-                })
-                .collect(),
-            (Target::Assembly(assembly), radius) => distances::project(assembly, &transformed, radius)?
-                .into_iter()
-                .map(|projection| {
-                    let Projection { point, element, distance, .. } = projection?;
-                    Some((point, element, distance))
-                })
-                .collect(),
-        };
-        let candidates = (source.as_ref(), &transformed, found)
+    let projected = |surface: Option<Projection>| surface.map(|Projection { point, element, distance, .. }| (point, element, distance));
+    let nearest = move |index, moved: &Point3<f64>| match target {
+        Target::Cloud(cloud) => Ok(cloud.closest(moved, max_correspondence_distance).map(|QueryResultItem { point, item, distance }| (point, item, distance))),
+        Target::Assembly(assembly) => nearest_surface(assembly, index, *moved, max_correspondence_distance).map(projected),
+    };
+    let weighing = move |distance| {
+        let weight = robust(distance);
+        (weight > 0.0).then(|| StrictlyPositiveFinite::new(weight)).transpose()
+    };
+    let squared_residual = |normal: Option<Unit<Vector3<f64>>>, offset: Vector3<f64>| match normal {
+        Some(normal) => offset.dot(&normal).powi(2),
+        None => offset.norm_squared(),
+    };
+    let mut transformed = Vec::new();
+    let mut step = move |pose: Isometry3<f64>, iteration: NonZero<usize>| -> Result<Registration, NEVec<ProximityError>> {
+        source.as_ref().par_iter().map(|point| pose.transform_point(point)).collect_into_vec(&mut transformed);
+        crate::bounded(&transformed)?;
+        let candidates = (source.as_ref(), transformed.as_slice())
             .into_par_iter()
-            .filter_map(|(point, moved, found)| {
-                let (corresponding, item, distance) = found?;
-                let (normal, distance) = estimate(item, moved, corresponding, distance);
-                Some((point, moved, corresponding, normal, distance))
+            .enumerate()
+            .filter_map(|(index, (source_point, moved))| {
+                let evaluated = |(point, item, distance)| (source_point, moved, point, estimate(item, moved, point, distance));
+                nearest(index, moved).map(|outcome| outcome.map(evaluated)).transpose()
             })
-            .collect::<Vec<_>>();
+            .collect::<Validated<Vec<_>, _>>()
+            .ok()?;
+        let shortfall = |shortfall| ProximityError::Unfitted { iteration, shortfall };
         let pairs = match kept {
             None => candidates.into_iter(),
-            Some(count) => candidates.into_iter().k_smallest_by(count, |left, right| left.4.total_cmp(&right.4)),
+            Some(count) => candidates.into_iter().k_smallest_by(count, |(_, _, _, (_, left)), (_, _, _, (_, right))| left.total_cmp(right)),
         }
-        .filter_map(|(point, moved, corresponding, normal, distance)| match StrictlyPositiveFinite::new(robust(distance)) {
-            Ok(weight) => Some(Correspondence { point, moved, corresponding, normal, weight }),
-            Err(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite) => None,
+        .filter_map(|(point, moved, corresponding, (normal, distance))| {
+            let weighted = |weight| Correspondence { point, moved, corresponding, normal, weight };
+            weighing(distance).transpose().map(|weight| weight.map(weighted))
         })
-        .collect::<Vec<Correspondence<'_>>>();
-        let shortfall = |shortfall| ProximityError::Unfitted { iteration, shortfall };
+        .collect::<Result<Vec<Correspondence<'_>>, _>>()
+        .map_err(|(InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::NaN | InvalidNumber::Infinite)| shortfall(Shortfall::Degenerate))?;
         let matched = NonZero::new(pairs.len()).ok_or_else(|| shortfall(Shortfall::Unmatched))?;
         let fitted = match metric {
             Metric::Point => fit(pairs.iter().map(|&Correspondence { point: &point, corresponding, weight, .. }| (point, corresponding, weight))),
@@ -175,10 +177,8 @@ pub fn register(
         }
         .ok_or_else(|| shortfall(Shortfall::Degenerate))?;
         let [before_sq, squared, total, scale] = pairs.iter().fold([0.0_f64; 4], |[before_sq, squared, total, scale], &Correspondence { point, moved, corresponding, normal, weight }| {
-            let before_offset = moved - corresponding;
-            let offset = fitted.transform_point(point) - corresponding;
-            let before_err = directions(normal).map(|direction| before_offset.dot(&direction).powi(2)).sum::<f64>();
-            let after_err = directions(normal).map(|direction| offset.dot(&direction).powi(2)).sum::<f64>();
+            let before_err = squared_residual(normal, moved - corresponding);
+            let after_err = squared_residual(normal, fitted.transform_point(point) - corresponding);
             [before_err.mul_add(weight.get(), before_sq), after_err.mul_add(weight.get(), squared), total + weight.get(), scale.max(corresponding.coords.norm()).max(moved.coords.norm())]
         });
         let (before_rms, rms) = ((before_sq / total).sqrt(), (squared / total).sqrt());

@@ -15,7 +15,12 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, AdtDef};
 use rustc_span::Spanned;
 
-use crate::{Place, access, constructed, emit, exported, impl_owner, is_error, is_text, paths, pattern_fields, place};
+use crate::bodies::constructed;
+use crate::definitions::{impl_owner, paths};
+use crate::origins::exported;
+use crate::places::{Place, access, pattern_fields, place};
+use crate::report::emit;
+use crate::types::{is_error, is_text};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

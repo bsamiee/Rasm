@@ -1,0 +1,157 @@
+use core::cell::LazyCell;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use hayro_syntax::object::dict::keys::{ID, STD_CF};
+use hayro_syntax::page::Page;
+use hayro_syntax::{LoadPdfError, Pdf, PdfData};
+use krilla::pdf;
+use lopdf::encryption::crypt_filters::{Aes128CryptFilter, Aes256CryptFilter, CryptFilter};
+use lopdf::{EncryptionState, EncryptionVersion, IncrementalDocument, LoadOptions, Object, ObjectId, Permissions, StringFormat};
+use pdf_oxide::PdfDocument;
+use pdf_oxide::editor::{DocumentEditor, EncryptionAlgorithm, EncryptionConfig, SaveOptions};
+use pdf_oxide::encryption::generate_file_id;
+use rand::RngExt as _;
+use rand_core::CryptoRng;
+use secrecy::{ExposeSecret as _, SecretString};
+
+use crate::PdfError;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Clone, derive_more::Debug)]
+pub struct Document {
+    #[debug(skip)]
+    pdf: Arc<Pdf>,
+    #[debug(skip)]
+    password: Option<SecretString>,
+}
+
+impl Document {
+    pub fn new(bytes: impl Into<PdfData>, password: Option<&SecretString>) -> Result<Self, PdfError> {
+        match password {
+            Some(secret) => Pdf::new_with_password(bytes, secret.expose_secret()),
+            None => Pdf::new(bytes),
+        }
+        .map(|pdf| Self { pdf: Arc::new(pdf), password: password.cloned() })
+        .map_err(PdfError::from)
+    }
+
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] { self.pdf.data().as_ref() }
+
+    #[must_use]
+    pub fn page_count(&self) -> usize { self.pdf.pages().len() }
+
+    pub fn save<R>(&self, options: SaveOptions, generator: &mut R) -> Result<Vec<u8>, PdfError>
+    where R: CryptoRng + ?Sized {
+        match &options {
+            SaveOptions { incremental: true, compress: false, linearize: false, garbage_collect: false, encryption: None } => self.plain().map(Cow::into_owned),
+            SaveOptions { encryption: None, .. } => Ok(self.editor()?.save_to_bytes_with_options(options)?),
+            SaveOptions { encryption: Some(EncryptionConfig { user_password, owner_password, algorithm, permissions }), .. } => {
+                let key = LazyCell::new(|| generator.random::<[u8; 32]>());
+                let permissions = Permissions::from_bits_truncate(u64::from(permissions.to_bits().cast_unsigned()));
+                let filters = |filter: Arc<dyn CryptFilter>| BTreeMap::from([(STD_CF.to_vec(), filter)]);
+                encrypted(&self.editor()?.save_to_bytes_with_options(SaveOptions { encryption: None, ..options })?, None, |structure| {
+                    EncryptionState::try_from(match algorithm {
+                        EncryptionAlgorithm::Rc4_40 => EncryptionVersion::V1 { document: structure, owner_password, user_password, permissions },
+                        EncryptionAlgorithm::Rc4_128 => EncryptionVersion::V2 { document: structure, owner_password, user_password, key_length: 128, permissions },
+                        EncryptionAlgorithm::Aes128 => EncryptionVersion::V4 {
+                            document: structure,
+                            encrypt_metadata: true,
+                            crypt_filters: filters(Arc::new(Aes128CryptFilter)),
+                            stream_filter: STD_CF.to_vec(),
+                            string_filter: STD_CF.to_vec(),
+                            owner_password,
+                            user_password,
+                            permissions,
+                        },
+                        EncryptionAlgorithm::Aes256 => EncryptionVersion::V5 {
+                            encrypt_metadata: true,
+                            crypt_filters: filters(Arc::new(Aes256CryptFilter)),
+                            file_encryption_key: &*key,
+                            stream_filter: STD_CF.to_vec(),
+                            string_filter: STD_CF.to_vec(),
+                            owner_password,
+                            user_password,
+                            permissions,
+                        },
+                    })
+                })
+            }
+        }
+    }
+    pub(crate) fn structure(&self) -> Result<lopdf::Document, PdfError> {
+        lopdf::Document::load_mem_with_options(self.bytes(), LoadOptions { password: self.password.as_ref().map(|secret| secret.expose_secret().to_owned()), ..LoadOptions::default() })
+            .map_err(PdfError::from)
+    }
+
+    fn plain(&self) -> Result<Cow<'_, [u8]>, PdfError> {
+        match lopdf::Document::load_metadata_mem(self.bytes())? {
+            lopdf::PdfMetadata { encrypted: true, .. } => {
+                let mut bytes = Vec::new();
+                self.structure()?.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+                Ok(Cow::Owned(bytes))
+            }
+            lopdf::PdfMetadata { encrypted: false, .. } => Ok(Cow::Borrowed(self.bytes())),
+        }
+    }
+
+    pub(crate) fn engine(&self) -> Result<PdfDocument, PdfError> { PdfDocument::from_bytes(self.plain()?.into_owned()).map_err(PdfError::from) }
+
+    pub(crate) fn editor(&self) -> Result<DocumentEditor, PdfError> { DocumentEditor::from_bytes(self.plain()?.into_owned()).map_err(PdfError::from) }
+
+    pub(crate) fn from_structure(mut structure: lopdf::Document) -> Result<Self, PdfError> {
+        let mut bytes = Vec::new();
+        structure.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+        Self::new(bytes, None)
+    }
+
+    pub(crate) fn revised(&self, prior: lopdf::Document, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Self, PdfError> {
+        let changed = edits.into_iter().filter(|(id, object)| prior.objects.get(id) != Some(object)).collect();
+        let mut update = IncrementalDocument::create_from(self.bytes().to_vec(), prior);
+        update.new_document.objects = changed;
+        let mut bytes = Vec::new();
+        update.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+        Self::new(bytes, self.password.as_ref())
+    }
+
+    pub(crate) fn sealed(&self, bytes: Vec<u8>) -> Result<Self, PdfError> {
+        let source = self.structure()?;
+        match source.encryption_state {
+            None => Self::new(bytes, None),
+            Some(state) => Self::new(encrypted(&bytes, source.trailer.as_hashmap().get(ID), |_| Ok(state))?, self.password.as_ref()),
+        }
+    }
+
+    pub fn page(&self, index: usize) -> Result<&Page<'_>, PdfError> {
+        let pages = self.pdf.pages();
+        pages.get(index).ok_or(PdfError::Page { index, count: pages.len() })
+    }
+
+    pub(crate) fn embedded(&self) -> Result<pdf::PdfDocument, PdfError> {
+        match self.plain()? {
+            Cow::Borrowed(_) => pdf::Pdf::new(Arc::new(self.pdf.data().clone())),
+            Cow::Owned(bytes) => pdf::Pdf::new(bytes),
+        }
+        .map(|source| pdf::PdfDocument::new(Arc::new(source)))
+        .map_err(|_| PdfError::Load(LoadPdfError::Invalid))
+    }
+}
+
+impl AsRef<Pdf> for Document {
+    fn as_ref(&self) -> &Pdf { &self.pdf }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn encrypted(bytes: &[u8], identifier: Option<&Object>, state: impl FnOnce(&lopdf::Document) -> Result<EncryptionState, lopdf::Error>) -> Result<Vec<u8>, PdfError> {
+    let mut structure = lopdf::Document::load_mem(bytes)?;
+    structure.trailer.set(ID, identifier.cloned().unwrap_or_else(|| Object::Array(<[_; 2]>::from(generate_file_id()).map(|part| Object::String(part, StringFormat::Hexadecimal)).into())));
+    let state = state(&structure)?;
+    structure.encrypt(&state)?;
+    let mut encrypted = Vec::new();
+    structure.save_to(&mut encrypted).map_err(lopdf::Error::from)?;
+    Ok(encrypted)
+}

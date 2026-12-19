@@ -9,15 +9,17 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::Span;
 
-use crate::{Gate, emit, expanded_externally, exported, impl_owner, parameter};
+use crate::bodies::parameter;
+use crate::definitions::impl_owner;
+use crate::gate::Gate;
+use crate::origins::{expanded_externally, exported};
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     gate: Gate = Gate::item(tcx, shared.msrv, tcx.get_diagnostic_item(sym::DropGuard)),
 }; MANUAL_DROP_GUARD: "private one-field guards whose destructor only calls the closure they own");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, _: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, function: LocalDefId) {

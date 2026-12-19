@@ -7,7 +7,7 @@ use jiff::SignedDuration;
 use proptest::prelude::{BoxedStrategy, Just, Strategy as _};
 use proptest::prop_oneof;
 use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state_machine};
-use rasm_mcp::{Ending, HandleError, Handles};
+use rasm_mcp::handles::{Ending, HandleError, Handles};
 use tokio::runtime::Runtime;
 use tokio::time;
 use tokio_util::task::TaskTracker;
@@ -19,9 +19,9 @@ use crate::Failure;
 
 #[derive(Debug, Clone)]
 enum Step {
-    Hold(u8, u32),
-    Get(u8),
-    Close(u8),
+    Hold(Uuid, u32),
+    Get(Uuid),
+    Close(Uuid),
     Drain,
 }
 
@@ -34,24 +34,23 @@ enum Return {
 
 #[derive(Debug, Clone)]
 struct HandleModel {
-    live: BTreeMap<u8, u32>,
-    ended: BTreeSet<u8>,
+    live: BTreeMap<Uuid, u32>,
+    ended: BTreeSet<Uuid>,
     returned: Return,
 }
 
-struct HandleModelRef;
-
-impl ReferenceStateMachine for HandleModelRef {
-    type State = HandleModel;
+impl ReferenceStateMachine for HandleModel {
+    type State = Self;
     type Transition = Step;
 
-    fn init_state() -> BoxedStrategy<Self::State> { Just(HandleModel { live: BTreeMap::new(), ended: BTreeSet::new(), returned: Return::None }).boxed() }
+    fn init_state() -> BoxedStrategy<Self::State> { Just(Self { live: BTreeMap::new(), ended: BTreeSet::new(), returned: Return::None }).boxed() }
 
     fn transitions(_: &Self::State) -> BoxedStrategy<Self::Transition> {
+        let keys = (0_u8..8).prop_map(uuid_of);
         prop_oneof![
-            4 => (0_u8..8, 0_u32..1000).prop_map(|(key, value)| Step::Hold(key, value)),
-            4 => (0_u8..8).prop_map(Step::Get),
-            3 => (0_u8..8).prop_map(Step::Close),
+            4 => (keys.clone(), 0_u32..1000).prop_map(|(key, value)| Step::Hold(key, value)),
+            4 => keys.clone().prop_map(Step::Get),
+            3 => keys.prop_map(Step::Close),
             1 => Just(Step::Drain),
         ]
         .boxed()
@@ -69,7 +68,7 @@ impl ReferenceStateMachine for HandleModelRef {
                 state.ended.extend(closed.map(|_| key));
                 Return::Closed(closed)
             }
-            Step::Drain => Return::Drained(mem::take(&mut state.live).into_iter().map(|(key, value)| (uuid_of(key), value)).collect()),
+            Step::Drain => Return::Drained(mem::take(&mut state.live)),
         };
         state
     }
@@ -86,7 +85,7 @@ fn uuid_of(key: u8) -> Uuid { Uuid::from_u128(u128::from(key) + 1) }
 
 impl StateMachineTest for HandlesHarness {
     type SystemUnderTest = LiveHandles;
-    type Reference = HandleModelRef;
+    type Reference = HandleModel;
 
     #[expect(clippy::expect_used, reason = "StateMachineTest::init_test is infallible and constructs a paused test runtime")]
     fn init_test(_: &HandleModel) -> Self::SystemUnderTest {
@@ -99,11 +98,11 @@ impl StateMachineTest for HandlesHarness {
         let returned = state.runtime.block_on(async {
             match transition {
                 Step::Hold(key, value) => {
-                    state.handles.hold(uuid_of(key), value);
+                    state.handles.hold(key, value);
                     Return::None
                 }
                 Step::Get(key) => {
-                    let got = state.handles.get(uuid_of(key));
+                    let got = state.handles.get(key);
                     match (ref_state.live.get(&key), ref_state.ended.contains(&key)) {
                         (Some(&expected), _) => assert_matches!(got, Ok(val) if val == expected, "live handle returns stored value"),
                         (None, true) => assert_matches!(got, Err(HandleError::Ended { by: Ending::Closed, .. }), "recently closed handle reports Ended"),
@@ -111,7 +110,7 @@ impl StateMachineTest for HandlesHarness {
                     }
                     Return::None
                 }
-                Step::Close(key) => Return::Closed(state.handles.close(uuid_of(key))),
+                Step::Close(key) => Return::Closed(state.handles.close(key)),
                 Step::Drain => Return::Drained(state.handles.drain().collect()),
             }
         });
@@ -121,8 +120,7 @@ impl StateMachineTest for HandlesHarness {
 
     fn check_invariants(state: &Self::SystemUnderTest, ref_state: &HandleModel) {
         let live: BTreeMap<Uuid, u32> = state.handles.list().into_iter().collect();
-        let expected: BTreeMap<Uuid, u32> = ref_state.live.iter().map(|(&key, &val)| (uuid_of(key), val)).collect();
-        assert_eq!(live, expected, "live handle table matches reference model");
+        assert_eq!(live, ref_state.live, "live handle table matches reference model");
     }
 }
 

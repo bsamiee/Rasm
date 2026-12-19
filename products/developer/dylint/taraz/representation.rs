@@ -4,15 +4,16 @@ use rustc_hir::{Expr, ExprKind, UnOp};
 use rustc_lint::LateContext;
 use rustc_middle::ty::{AdtDef, Ty};
 
-use crate::{associated_trait, is_text};
+use crate::definitions::associated_trait;
+use crate::types::is_text;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn fieldless_local_enum(held: Ty<'_>) -> Option<AdtDef<'_>> {
+pub(crate) fn fieldless_local_enum(held: Ty<'_>) -> Option<AdtDef<'_>> {
     held.peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && adt.did().is_local() && adt.variants().len() > 1 && adt.all_fields().next().is_none())
 }
 
-fn text_view<'tcx>(cx: &LateContext<'tcx>, inner: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
+pub(crate) fn text_view<'tcx>(cx: &LateContext<'tcx>, inner: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
     let typeck = cx.typeck_results();
     match inner.kind {
         ExprKind::AddrOf(_, _, operand) => Some(operand),
@@ -33,19 +34,34 @@ fn text_view<'tcx>(cx: &LateContext<'tcx>, inner: &'tcx Expr<'tcx>) -> Option<&'
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rules! {
-    mod fallback;
-    mod formatted_tracing_value;
-    mod manual_reference_impl;
-    mod manual_variant_array;
-    mod needless_reference_field;
-    mod needless_struct;
-    mod option_field_pairs;
-    mod restated_constant;
-    mod single_impl_trait;
-    mod stringified_uuid;
-    mod stringly_typed_value;
-    mod type_alias;
-    mod untyped_json_access;
-    mod variant_constant_functions;
+mod fallback;
+mod formatted_tracing_value;
+mod manual_reference_impl;
+mod manual_variant_array;
+mod needless_reference_field;
+mod needless_struct;
+mod option_field_pairs;
+mod restated_constant;
+mod single_impl_trait;
+mod stringified_uuid;
+mod stringly_typed_value;
+mod type_alias;
+mod untyped_json_access;
+mod variant_constant_functions;
+
+rules! { Passes;
+    fallback,
+    formatted_tracing_value,
+    manual_reference_impl,
+    manual_variant_array,
+    needless_reference_field,
+    needless_struct,
+    option_field_pairs,
+    restated_constant,
+    single_impl_trait,
+    stringified_uuid,
+    stringly_typed_value,
+    type_alias,
+    untyped_json_access,
+    variant_constant_functions,
 }

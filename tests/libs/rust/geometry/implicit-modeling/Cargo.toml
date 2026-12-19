@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "implicit-modeling"
-path = "main.rs"
+path = "implicit_modeling.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ parry3d-f64            = { workspace = true }
 proptest               = { workspace = true }
 rasm-implicit-modeling = { workspace = true }
 rstest                 = { workspace = true }
-thiserror              = { workspace = true }
+derive_more            = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

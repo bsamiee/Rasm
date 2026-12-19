@@ -6,7 +6,7 @@ use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Report;
 use std::io;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{self, ExitCode};
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ use axum::routing::get;
 use clap::{Args, Parser};
 use futures::future::OptionFuture;
 use futures::{FutureExt as _, Stream, StreamExt as _, stream};
+use http::StatusCode;
 use http::uri::Authority;
 use jiff::Timestamp;
 use jiff::fmt::friendly::{SpanParser, SpanPrinter};
@@ -25,8 +26,8 @@ use moka::future::Cache;
 use nonempty_collections::NEVec;
 use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rasm_cli::{CommandError, CommandOperation, Invocation};
-use rasm_http::HttpError;
+use rasm_cli::command::{Invocation, InvocationError, Operation};
+use rasm_mcp::http::ServeError;
 use rasm_telemetry::metrics;
 use rasm_telemetry::process::Program;
 use serde::Serialize;
@@ -85,16 +86,18 @@ impl Timeouts {
 }
 
 #[derive(Debug, Serialize)]
-struct Snapshot {
+struct Snapshot<'command> {
     pid: u32,
     started: Timestamp,
     memory: Option<u64>,
-    servers: Vec<Server>,
+    servers: Vec<Server<'command>>,
 }
 
 #[derive(Debug, Serialize)]
-struct Server {
+struct Server<'command> {
     memory: Option<u64>,
+    #[serde(flatten)]
+    command: &'command Command,
     #[serde(flatten)]
     status: Status,
 }
@@ -104,9 +107,9 @@ struct Server {
 #[derive(Debug, thiserror::Error)]
 enum MuxerError {
     #[error(transparent)]
-    Entry(#[from] CommandError),
+    Entry(#[from] InvocationError),
     #[error(transparent)]
-    Http(#[from] HttpError),
+    Http(#[from] ServeError),
     #[error("platform names no home folder")]
     Home,
 }
@@ -125,7 +128,7 @@ impl From<MuxerError> for sysexits::ExitCode {
 
 struct Daemon {
     bound: SocketAddr,
-    home: PathBuf,
+    home: Arc<Path>,
     timeouts: Timeouts,
     build: Binary,
     started: Timestamp,
@@ -142,13 +145,13 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
     const GRACE: Duration = Duration::from_secs(10);
     const CHECK: Duration = Duration::from_secs(5);
     let Invocation { args: Cli { listen, timeouts }, executable, .. } = invocation;
-    let build = Binary::read(executable).await.map_err(|source| CommandError::Io { operation: CommandOperation::Executable, source })?;
-    let home = dirs::home_dir().ok_or(MuxerError::Home)?;
-    let listeners = rasm_http::bind(listen, PORT).await?;
+    let build = Binary::read(executable).await.map_err(|source| InvocationError::Io { operation: Operation::Executable, source })?;
+    let home = dirs::home_dir().ok_or(MuxerError::Home)?.into();
+    let listeners = rasm_mcp::http::bind(listen, PORT).await?;
     let proxies = Cache::<Command, Arc<Proxy>>::builder().build();
     let pids = {
         let proxies = proxies.clone();
-        move || Vec::from_iter(proxies.iter().filter_map(|(_, proxy)| proxy.status().launch.pid).chain([process::id()]))
+        move || Vec::from_iter(proxies.iter().filter_map(|(_, proxy)| proxy.pid()).chain([process::id()]))
     };
     let service = Arc::new(Daemon {
         bound: listeners.first().0,
@@ -176,28 +179,36 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
     let snapshot = |State(daemon): State<Arc<Daemon>>| {
         let readings = daemon.memory.as_ref().map_or_default(|read| read());
         let memory = |pid: Option<u32>| readings.get(&pid?).copied();
-        let servers = BTreeMap::from_iter(daemon.proxies.iter()).into_values().map(|proxy| proxy.status()).map(|status| Server { memory: memory(status.launch.pid), status });
+        let mut routes = Vec::from_iter(daemon.proxies.iter());
+        routes.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        let servers = routes.iter().map(|(command, proxy)| {
+            let status = proxy.status();
+            Server { memory: memory(status.launch.pid), command, status }
+        });
         let own = process::id();
         ready(Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response())
     };
     let forward = async |State(daemon): State<Arc<Daemon>>, command: Command, request: Request| {
-        let created = async {
-            let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
-            let proxy = Proxy::new(command.clone(), daemon.timeouts, daemon.bound, daemon.stopping.child_token()).await;
-            drop(daemon.tasks.spawn(proxy.clone().run().instrument(span)));
-            proxy
+        let served = async {
+            let created = async {
+                let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
+                let proxy = Proxy::new(command.clone(), daemon.timeouts, daemon.bound, daemon.stopping.child_token()).await;
+                drop(daemon.tasks.spawn(proxy.clone().run().instrument(span)));
+                proxy
+            };
+            let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
+            let proxy = entry.value();
+            daemon.requested.notify_one();
+            let response = proxy.http.handle(request).await.map(Body::new);
+            let refused = entry.is_fresh() && response.status().is_client_error() && proxy.retire_unstarted();
+            OptionFuture::from(refused.then_some(async {
+                daemon.proxies.invalidate(&command).await;
+                proxy.stopping.cancel();
+            }))
+            .await;
+            response
         };
-        let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
-        let proxy = entry.value();
-        daemon.requested.notify_one();
-        let response = proxy.http.handle(request).await.map(Body::new);
-        let refused = entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0;
-        OptionFuture::from(refused.then_some(async {
-            daemon.proxies.invalidate(&command).await;
-            proxy.stopping.cancel();
-        }))
-        .await;
-        response
+        if daemon.stopping.is_cancelled() { StatusCode::SERVICE_UNAVAILABLE.into_response() } else { served.await }
     };
     let router = Router::new().route("/", get(snapshot)).fallback(forward).with_state(service.clone());
     let round = async |()| {
@@ -209,7 +220,7 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
         replaced
     };
     let rounds = stream::once(ready(Duration::ZERO)).chain(stream::repeat(CHECK)).then(time::sleep);
-    Ok(rasm_http::serve(listeners, |_| router, rounds.then(round).any(ready).map(drop), drain, signals, GRACE).await?)
+    Ok(rasm_mcp::http::serve(listeners, |_| router, rounds.then(round).any(ready).map(drop), drain, signals, GRACE).await?)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -218,8 +229,8 @@ mod command;
 mod proxy;
 
 fn main() -> ExitCode {
-    rasm_cli::run(
-        Program { scopes: Vec::from([env!("CARGO_CRATE_NAME"), rasm_http::TARGET, rasm_mcp::TARGET, rasm_process::TARGET].map(|scope| (scope, None))), .. },
+    rasm_cli::command::run(
+        Program { scopes: Vec::from([env!("CARGO_CRATE_NAME"), rasm_mcp::TARGET, rasm_cli::process::TARGET].map(|scope| (scope, None))), .. },
         io::stderr,
         Identity::new(),
         |_: &Cli| Builder::new_current_thread(),

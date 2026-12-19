@@ -1,9 +1,0 @@
-<Project>
-    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
-
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
-    <PropertyGroup Label="Debuggee">
-        <Configuration>Debug</Configuration> <!-- Microsoft.NET.Sdk.props derives Optimize and DebugSymbols from it before the project body -->
-    </PropertyGroup>
-</Project>

@@ -1,6 +1,6 @@
-use core::iter;
 use core::num::NonZero;
 use core::ops::RangeFull;
+use core::{iter, mem};
 
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Isometry3, Point3, Rotation3, Unit, Vector3};
@@ -10,10 +10,13 @@ use parry3d_f64::shape::SharedShape;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_proximity::rays;
-use rasm_proximity::{Assembly, Cloud, Icp, Interference, Metric, Neighborhood, Projection, Target, clashes, containing, nearest, normals, project, register};
+use rasm_proximity::cloud::{Cloud, Neighborhood};
+use rasm_proximity::contacts::{Interference, clashes};
+use rasm_proximity::projections::{Projection, containing, project};
+use rasm_proximity::registration::{Icp, Metric, Target, register};
+use rasm_proximity::{Assembly, rays};
 use rasm_stats::OpenUnitInterval;
-use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
+use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 
@@ -35,13 +38,6 @@ enum Clustering {
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
-enum Query {
-    Knn,
-    Normals,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
 enum Fit {
     Point,
     Plane,
@@ -49,7 +45,6 @@ enum Fit {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIDES: [u32; 2] = [12, 128];
 const SCANS: [[u32; 2]; 2] = [[50, 100], [1_000, 1_000]];
 const RAYS: [u32; 2] = [1_000, 100_000];
 const PROBES: [u32; 2] = [1_000, 100_000];
@@ -80,7 +75,8 @@ struct Casting {
 
 struct Clusters {
     assembly: Assembly,
-    pairs: Vec<(usize, usize)>,
+    groups: u32,
+    members: u32,
 }
 
 struct Probes {
@@ -115,14 +111,12 @@ fn center(index: u32, side: u32) -> Point3<f64> { Point3::new(f64::from(index % 
 
 fn placement(point: Point3<f64>) -> Isometry3<f64> { Isometry3::translation(point.x, point.y, point.z) }
 
-fn boxes(placements: impl Iterator<Item = Isometry3<f64>>) -> Vec<(Isometry3<f64>, SharedShape)> {
+fn boxes(placements: impl Iterator<Item = Isometry3<f64>>) -> Assembly {
     let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
-    placements.map(|placed| (placed, shape.clone())).collect()
+    must(Assembly::new(BvhBuildStrategy::Binned, placements.map(|placed| (placed, shape.clone()))).map_err(Refused::joining("assembly refused")))
 }
 
-fn grid(side: u32) -> Vec<(Isometry3<f64>, SharedShape)> { boxes((0..side.pow(2)).map(|index| placement(center(index, side)))) }
-
-fn assembly(elements: &[(Isometry3<f64>, SharedShape)]) -> Assembly { must(Assembly::new(BvhBuildStrategy::Binned, elements.iter().cloned()).map_err(Refused::joining("assembly refused"))) }
+fn grid(side: u32) -> Assembly { boxes((0..side.pow(2)).map(|index| placement(center(index, side)))) }
 
 fn ray_batch(count: u32, stride: u32) -> Casting {
     let (rays, expected) = (0..count)
@@ -134,7 +128,7 @@ fn ray_batch(count: u32, stride: u32) -> Casting {
             ((origin, -Vector3::z_axis(), ..), (!miss).then_some(element))
         })
         .unzip();
-    Casting { assembly: assembly(&grid(SIDE)), rays, expected }
+    Casting { assembly: grid(SIDE), rays, expected }
 }
 
 fn probes(count: u32) -> Probes {
@@ -147,7 +141,7 @@ fn probes(count: u32) -> Probes {
             (surface + Vector3::z() * depth, (element.strict_cast::<usize>(), surface, depth))
         })
         .unzip();
-    Probes { assembly: assembly(&grid(SIDE)), points, expected }
+    Probes { assembly: grid(SIDE), points, expected }
 }
 
 fn scan([columns, rows]: [u32; 2]) -> (Vec<Point3<f64>>, Rotation3<f64>, ChaCha8Rng) {
@@ -171,7 +165,7 @@ fn checked_projection(found: &Projection, &(element, surface, depth): &(usize, P
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::mutating(
-        SIDES,
+        [12_u32, 128],
         |side| Id::new("bvh-refit", "moved-subset", Size::new(u64::from(side).pow(2), "boxes")),
         |side| {
             let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
@@ -179,14 +173,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .step_by(MOVED.strict_cast::<usize>())
                 .map(|index| (index.strict_cast::<usize>(), Some((placement(center(index, side) + Vector3::z() * LIFT), shape.clone()))))
                 .collect();
-            Refit { assembly: assembly(&grid(side)), moves, side }
+            Refit { assembly: grid(side), moves, side }
         },
         |input| input.assembly.place(input.moves.iter().cloned()),
         |input, output| {
             output.as_ref().map_err(Refused::joining("placement refused"))?;
             let elements = input.side.pow(2);
-            let probes = (0..elements).map(|index| (center(index, input.side) + Vector3::new(0.1, 0.1, 10.0), -Vector3::z_axis(), ..)).collect_vec();
-            let hits = rays::hits(&input.assembly, probes.par_iter().copied()).or_refuse("probe rays refused")?;
+            let probes = (0..elements).into_par_iter().map(|index| (center(index, input.side) + Vector3::new(0.1, 0.1, 10.0), -Vector3::z_axis(), ..));
+            let hits = rays::hits(&input.assembly, probes).or_refuse("probe rays refused")?;
             iter::zip(0..elements, &hits).try_for_each(|(index, hit)| {
                 let hit = hit.as_ref().or_refuse("probe ray missed its element")?;
                 Refused::equal(hit.element, index.strict_cast::<usize>(), "element a probe ray strikes")?;
@@ -195,229 +189,199 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest(hits.iter().flatten().map(|hit| hit.element.strict_cast::<u64>().to_le_bytes())))
         },
     )
-    .map(Case::pooled)
-    .chain(
-        Case::new(
-            iproduct!(Order::VARIANTS, RAYS),
-            |(&order, count)| Id::new("ray-hits", order.into(), Size::new(u64::from(count), "rays")),
-            |(&order, count)| {
-                ray_batch(count, match order {
-                    Order::Coherent => 1,
-                    Order::Shuffled => SHUFFLE,
-                })
-            },
-            |input| rays::hits(&input.assembly, input.rays.par_iter().copied()),
-            |input, output| {
-                let hits = output.as_ref().or_refuse("ray batch refused")?;
-                Refused::equal(hits.len(), input.expected.len(), "one answer per ray")?;
-                iter::zip(hits, &input.expected)
-                    .map(|(hit, &element)| {
-                        Refused::unless(hit.is_none() || element.is_some(), "ray between elements struck one")?;
-                        Refused::unless(hit.is_some() || element.is_none(), "ray above an element missed it")?;
-                        Ok::<_, Refused>(hit.as_ref().zip(element))
-                    })
-                    .flatten_ok()
-                    .try_for_each(|struck| {
-                        let (hit, element) = struck?;
-                        let contact = center(element, SIDE) + Vector3::new(0.1, 0.1, 1.0);
-                        Refused::equal(hit.element, element.strict_cast::<usize>(), "element a ray strikes")?;
-                        Refused::near(hit.time_of_impact, 9.0, 1.0e-12, "ray time to the element top")?;
-                        Refused::near((hit.normal - Vector3::z()).norm(), 0.0, 1.0e-12, "hit normal")?;
-                        Refused::near((hit.point - contact).norm(), 0.0, 1.0e-12, "hit point")
-                    })?;
-                Ok(digest(hits.iter().map(|hit| Some(hit.as_ref()?.element.strict_cast::<u64>())).map(|element| element.unwrap_or(u64::MAX).to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            RAYS,
-            |count| Id::new("ray-occluded", "shuffled", Size::new(u64::from(count), "rays")),
-            |count| ray_batch(count, SHUFFLE),
-            |input| rays::occluded(&input.assembly, input.rays.par_iter().copied()),
-            |input, output| {
-                let blocked = output.as_ref().or_refuse("ray batch refused")?;
-                Refused::equal(blocked.len(), input.expected.len(), "one answer per ray")?;
-                Refused::unless(iter::zip(blocked, &input.expected).all(|(&blocked, expected)| blocked == expected.is_some()), "occlusion differs from the grid's")?;
-                Ok(digest([blocked.iter().filter(|&&blocked| blocked).count().strict_cast::<u64>().to_le_bytes()]))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            iproduct!(Clustering::VARIANTS, [128_u32, 16_384]),
-            |(&clustering, count)| Id::new("clash", clustering.into(), Size::new(u64::from(count), "boxes")),
-            |(&clustering, count)| {
-                let members = match clustering {
-                    Clustering::Sparse => 2,
-                    Clustering::Dense => 32,
-                };
-                let groups = count / members;
-                let elements = boxes(iproduct!(0..groups, 0..members).map(|(group, member)| Isometry3::translation(f64::from(group) * 5.0, f64::from(member) * 0.01, 0.0)));
-                let pairs = iproduct!(0..groups, 0..members, 0..members)
-                    .filter(|&(_, left, right)| left < right)
-                    .map(|(group, left, right)| ((group * members + left).strict_cast::<usize>(), (group * members + right).strict_cast::<usize>()))
-                    .collect();
-                Clusters { assembly: assembly(&elements), pairs }
-            },
-            |input| clashes(&input.assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true),
-            |input, output| {
-                let found = output.as_ref().map_err(Refused::joining("clash query refused"))?;
-                found.iter().try_for_each(|clash| match clash.interference {
-                    Interference::Contact { dist, .. } => Refused::near(dist, ((clash.right - clash.left) as f64).mul_add(0.01, -2.0), 1.0e-10, "penetration depth of translated cuboids"),
-                    Interference::Nested { .. } => Err(Refused::from("translated equal cuboids reported as nested")),
-                })?;
-                let pairs = found.iter().map(|clash| (clash.left, clash.right)).sorted_unstable().collect_vec();
-                Refused::unless(pairs == input.pairs, "clash pairs differ from the within-cluster pairs")?;
-                Ok(digest(pairs.iter().flat_map(|&pair| <[usize; 2]>::from(pair)).map(|index| index.strict_cast::<u64>().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            PROBES,
-            |count| Id::new("point-project", "shuffled", Size::new(u64::from(count), "points")),
-            probes,
-            |input| project(&input.assembly, &input.points, None),
-            |input, output| {
-                let found = output.as_ref().map_err(Refused::joining("projection refused"))?;
-                Refused::equal(found.len(), input.expected.len(), "one projection per probe")?;
-                iter::zip(found, &input.expected).try_for_each(|(found, expected)| checked_projection(found.as_ref().or_refuse("probe projected onto no element")?, expected))?;
-                Ok(digest(found.iter().flatten().map(|found| found.element.strict_cast::<u64>().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            PROBES,
-            |count| Id::new("point-contain", "shuffled", Size::new(u64::from(count), "points")),
-            probes,
-            |input| containing(&input.assembly, &input.points, as_const!(PositiveFinite, 0.5)),
-            |input, output| {
-                let found = output.as_ref().or_refuse("containment refused")?;
-                Refused::equal(found.len(), input.expected.len(), "one element set per probe")?;
-                iter::zip(found, &input.expected).try_for_each(|(found, expected)| checked_projection(found.iter().exactly_one().ok().or_refuse("probe within reach of one element")?, expected))?;
-                Ok(digest(found.iter().flatten().map(|found| found.element.strict_cast::<u64>().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            [5_000_u32, 1_000_000],
-            |count| Id::new("kd-build", "uniform", Size::new(u64::from(count), "points")),
-            |count| {
-                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-                iter::repeat_with(|| rng.random::<f64>()).tuples().map(|(x, y, z)| Point3::new(x, y, z)).take(count.strict_cast::<usize>()).collect_vec()
-            },
-            |points| NESlice::try_from_slice(points).map(|points| Cloud::new(&points)),
-            |points, output| {
-                let tree = output.as_ref().or_refuse("empty point cloud")?.as_ref().or_refuse("cloud refused")?.as_ref();
-                Refused::equal(tree.size(), points.len(), "indexed point count")?;
-                let found = tree.iter().sorted_unstable_by_key(|(item, _)| item.index).collect_vec();
-                Refused::unless(
-                    found.iter().enumerate().all(|(position, &(item, coordinates))| item.index == position && item.point == points[position] && Point3::from(coordinates) == points[position]),
-                    "tree holds a source point twice, never, or moved",
-                )?;
-                Ok(digest([found.len().strict_cast::<u64>().to_le_bytes()]))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            SCANS,
-            |[columns, rows]| Id::new("point-cloud", Query::Knn.into(), Size::new(u64::from(columns) * u64::from(rows), "points")),
-            |scanned| {
-                let (points, tilt, mut rng) = scan(scanned);
-                let (queries, offsets) = iter::zip(&points, iter::repeat_with(|| rng.random_range(-0.05..0.05)).tuples())
-                    .map(|(point, (x, y, z))| {
-                        let nudge = Vector3::new(x, y, z);
-                        (point + tilt * nudge, nudge.norm())
-                    })
-                    .unzip();
-                Neighbors { cloud: cloud(&points), queries, offsets }
-            },
-            |input| nearest(&input.cloud, &input.queries),
-            |input, output| {
-                let found = output.as_ref().or_refuse("nearest query refused")?;
-                Refused::equal(found.len(), input.queries.len(), "one neighbor per query")?;
-                iter::zip(found, &input.offsets).enumerate().try_for_each(|(index, (neighbor, &offset))| {
-                    Refused::equal(neighbor.item, index, "nearest point is the query's own scan point")?;
-                    Refused::near(neighbor.distance, offset, 1.0e-9, "distance to the nearest point")
-                })?;
-                Ok(digest(found.iter().map(|neighbor| neighbor.item.strict_cast::<u64>().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            SCANS,
-            |[columns, rows]| Id::new("point-cloud", Query::Normals.into(), Size::new(u64::from(columns) * u64::from(rows), "points")),
-            |scanned| {
-                let (points, tilt, _) = scan(scanned);
-                Orientation { cloud: cloud(&points), points, viewpoint: tilt * Point3::new(0.0, 0.0, 10.0), normal: tilt * Vector3::z_axis() }
-            },
-            |input| normals(&input.cloud, &input.points, Neighborhood::Nearest { max_qty: NEIGHBORS }, Some(input.viewpoint)),
-            |input, output| {
-                let found = output.as_ref().or_refuse("normal query refused")?;
-                Refused::equal(found.len(), input.points.len(), "one normal per query")?;
-                found.iter().try_for_each(|normal| {
-                    Refused::near((normal.as_ref().or_refuse("planar neighborhood without a normal")?.into_inner() - input.normal.into_inner()).norm(), 0.0, 1.0e-6, "normal against the scan plane's")
-                })?;
-                Ok(digest([found.len().strict_cast::<u64>().to_le_bytes()]))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            iproduct!(Fit::VARIANTS, [5_000_u32, 500_000]),
-            |(&fit, count)| Id::new("icp", fit.into(), Size::new(u64::from(count), "points")),
-            |(&fit, count)| {
-                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-                let source = iter::zip(0..count, iter::repeat_with(|| rng.random_range(0.0..0.125)).tuples())
-                    .map(|(index, (dx, dy, dz))| {
-                        let (x, y) = (f64::from(index % 100), f64::from(index / 100 % 100));
-                        Point3::new(x, y, 0.2_f64.mul_add((x * y).sin(), f64::from(index / 10_000))) + Vector3::new(dx, dy, dz)
-                    })
-                    .collect_vec();
-                let truth = Isometry3::new(Vector3::new(0.17, -0.12, 0.08), Vector3::new(0.0007, -0.0011, 0.0013));
-                Alignment {
-                    cloud: cloud(&source.iter().map(|point| truth * point).collect_vec()),
-                    source,
-                    truth,
-                    icp: Icp {
-                        iterations: const { NonZero::new(50).unwrap() },
-                        tolerance: must(OpenUnitInterval::try_new(1.0e-10)),
-                        metric: match fit {
-                            Fit::Point => Metric::Point,
-                            Fit::Plane => Metric::Plane(Neighborhood::Nearest { max_qty: NEIGHBORS }),
-                        },
-                        ..
-                    },
+    .chain(Case::new(
+        iproduct!(Order::VARIANTS, RAYS),
+        |(&order, count)| Id::new("ray-hits", order.into(), Size::new(u64::from(count), "rays")),
+        |(&order, count)| {
+            ray_batch(count, match order {
+                Order::Coherent => 1,
+                Order::Shuffled => SHUFFLE,
+            })
+        },
+        |input| rays::hits(&input.assembly, input.rays.par_iter().copied()),
+        |input, output| {
+            let hits = output.as_ref().or_refuse("ray batch refused")?;
+            Refused::equal(hits.len(), input.expected.len(), "one answer per ray")?;
+            iter::zip(hits, &input.expected).try_for_each(|(hit, &element)| match (hit, element) {
+                (None, None) => Ok(()),
+                (Some(_), None) => Err(Refused::from("ray between elements struck one")),
+                (None, Some(_)) => Err(Refused::from("ray above an element missed it")),
+                (Some(hit), Some(element)) => {
+                    let contact = center(element, SIDE) + Vector3::new(0.1, 0.1, 1.0);
+                    Refused::equal(hit.element, element.strict_cast::<usize>(), "element a ray strikes")?;
+                    Refused::near(hit.time_of_impact, 9.0, 1.0e-12, "ray time to the element top")?;
+                    Refused::near((hit.normal - Vector3::z()).norm(), 0.0, 1.0e-12, "hit normal")?;
+                    Refused::near((hit.point - contact).norm(), 0.0, 1.0e-12, "hit point")
                 }
-            },
-            |input| {
-                let source = NESlice::try_from_slice(&input.source)?;
-                Some(register(Target::Cloud(&input.cloud), source, Isometry3::identity(), input.icp).try_fold(None, |_, step| step.map(Some)))
-            },
-            |input, output| {
-                let registration =
-                    output.as_ref().or_refuse("empty registration source")?.as_ref().map_err(Refused::joining("registration refused"))?.as_ref().or_refuse("registration ran no iteration")?;
-                Refused::equal(registration.matched.get(), input.source.len(), "matched source points")?;
-                Refused::unless(registration.converged, "registration stopped unconverged")?;
-                Refused::near(registration.rms, 0.0, 1.0e-8, "registration residual")?;
-                Refused::near((registration.pose.translation.vector - input.truth.translation.vector).norm(), 0.0, 1.0e-7, "recovered translation")?;
-                Refused::near(registration.pose.rotation.angle_to(&input.truth.rotation), 0.0, 1.0e-7, "recovered rotation")?;
-                Ok(digest([registration.matched.get(), registration.iterations.get()].map(|length| length.strict_cast::<u64>().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
+            })?;
+            Ok(digest(hits.iter().map(|hit| hit.as_ref().map_or(u64::MAX, |hit| hit.element.strict_cast::<u64>()).to_le_bytes())))
+        },
+    ))
+    .chain(Case::new(
+        RAYS,
+        |count| Id::new("ray-occluded", "shuffled", Size::new(u64::from(count), "rays")),
+        |count| ray_batch(count, SHUFFLE),
+        |input| rays::occluded(&input.assembly, input.rays.par_iter().copied()),
+        |input, output| {
+            let blocked = output.as_ref().or_refuse("ray batch refused")?;
+            Refused::equal(blocked.len(), input.expected.len(), "one answer per ray")?;
+            Refused::unless(iter::zip(blocked, &input.expected).all(|(&blocked, expected)| blocked == expected.is_some()), "occlusion differs from the grid's")?;
+            Ok(digest([blocked.iter().filter(|&&blocked| blocked).count().strict_cast::<u64>().to_le_bytes()]))
+        },
+    ))
+    .chain(Case::new(
+        iproduct!(Clustering::VARIANTS, [128_u32, 16_384]),
+        |(&clustering, count)| Id::new("clash", clustering.into(), Size::new(u64::from(count), "boxes")),
+        |(&clustering, count)| {
+            let members = match clustering {
+                Clustering::Sparse => 2,
+                Clustering::Dense => 32,
+            };
+            let groups = count / members;
+            let assembly = boxes(iproduct!(0..groups, 0..members).map(|(group, member)| Isometry3::translation(f64::from(group) * 5.0, f64::from(member) * 0.01, 0.0)));
+            Clusters { assembly, groups, members }
+        },
+        |input| clashes(&input.assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true),
+        |input, output| {
+            let found = output.as_ref().map_err(Refused::joining("clash query refused"))?;
+            found.iter().try_for_each(|clash| match clash.interference {
+                Interference::Contact { dist, .. } => Refused::near(dist, ((clash.right - clash.left) as f64).mul_add(0.01, -2.0), 1.0e-10, "penetration depth of translated cuboids"),
+                Interference::Nested { .. } => Err(Refused::from("translated equal cuboids reported as nested")),
+            })?;
+            let pairs = found.iter().map(|clash| (clash.left, clash.right)).sorted_unstable().collect_vec();
+            let expected = iproduct!(0..input.groups, 0..input.members).flat_map(|(group, left)| {
+                let base = group * input.members;
+                (left + 1..input.members).map(move |right| ((base + left).strict_cast::<usize>(), (base + right).strict_cast::<usize>()))
+            });
+            Refused::unless(pairs.iter().copied().eq(expected), "clash pairs differ from the within-cluster pairs")?;
+            Ok(digest(pairs.iter().flat_map(|&pair| <[usize; 2]>::from(pair)).map(|index| index.strict_cast::<u64>().to_le_bytes())))
+        },
+    ))
+    .chain(Case::new(
+        PROBES,
+        |count| Id::new("point-project", "shuffled", Size::new(u64::from(count), "points")),
+        probes,
+        |input| project(&input.assembly, &input.points, None),
+        |input, output| {
+            let found = output.as_ref().map_err(Refused::joining("projection refused"))?;
+            Refused::equal(found.len(), input.expected.len(), "one projection per probe")?;
+            iter::zip(found, &input.expected).try_for_each(|(found, expected)| checked_projection(found.as_ref().or_refuse("probe projected onto no element")?, expected))?;
+            Ok(digest(found.iter().flatten().map(|found| found.element.strict_cast::<u64>().to_le_bytes())))
+        },
+    ))
+    .chain(Case::new(
+        PROBES,
+        |count| Id::new("point-contain", "shuffled", Size::new(u64::from(count), "points")),
+        probes,
+        |input| containing(&input.assembly, &input.points, as_const!(PositiveFinite, 0.5)),
+        |input, output| {
+            let found = output.as_ref().or_refuse("containment refused")?;
+            Refused::equal(found.len(), input.expected.len(), "one element set per probe")?;
+            iter::zip(found, &input.expected).try_for_each(|(found, expected)| checked_projection(found.iter().exactly_one().ok().or_refuse("probe within reach of one element")?, expected))?;
+            Ok(digest(found.iter().flatten().map(|found| found.element.strict_cast::<u64>().to_le_bytes())))
+        },
+    ))
+    .chain(Case::new(
+        [5_000_u32, 1_000_000],
+        |count| Id::new("kd-build", "uniform", Size::new(u64::from(count), "points")),
+        |count| {
+            let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+            iter::repeat_with(|| Point3::from([(); 3].map(|()| rng.random::<f64>()))).take(count.strict_cast::<usize>()).collect_vec()
+        },
+        |points| NESlice::try_from_slice(points).map(|points| Cloud::new(&points)),
+        |points, output| {
+            let cloud = output.as_ref().or_refuse("empty point cloud")?.as_ref().or_refuse("cloud refused")?;
+            Refused::equal(cloud.point_count(), points.len(), "indexed point count")?;
+            let mut seen = vec![false; points.len()];
+            Refused::unless(
+                cloud.points().all(|(index, coordinates)| points.get(index) == Some(&coordinates) && !mem::replace(&mut seen[index], true)) && seen.into_iter().all(|indexed| indexed),
+                "tree holds a source point twice, never, or moved",
+            )?;
+            Ok(digest([points.len().strict_cast::<u64>().to_le_bytes()]))
+        },
+    ))
+    .chain(Case::new(
+        SCANS,
+        |[columns, rows]| Id::new("point-cloud", "knn", Size::new(u64::from(columns) * u64::from(rows), "points")),
+        |scanned| {
+            let (points, tilt, mut rng) = scan(scanned);
+            let (queries, offsets) = iter::zip(&points, iter::repeat_with(|| rng.random_range(-0.05..0.05)).tuples())
+                .map(|(point, (x, y, z))| {
+                    let nudge = Vector3::new(x, y, z);
+                    (point + tilt * nudge, nudge.norm())
+                })
+                .unzip();
+            Neighbors { cloud: cloud(&points), queries, offsets }
+        },
+        |input| input.cloud.nearest(&input.queries),
+        |input, output| {
+            let found = output.as_ref().or_refuse("nearest query refused")?;
+            Refused::equal(found.len(), input.queries.len(), "one neighbor per query")?;
+            iter::zip(found, &input.offsets).enumerate().try_for_each(|(index, (neighbor, &offset))| {
+                Refused::equal(neighbor.item, index, "nearest point is the query's own scan point")?;
+                Refused::near(neighbor.distance, offset, 1.0e-9, "distance to the nearest point")
+            })?;
+            Ok(digest(found.iter().map(|neighbor| neighbor.item.strict_cast::<u64>().to_le_bytes())))
+        },
+    ))
+    .chain(Case::new(
+        SCANS,
+        |[columns, rows]| Id::new("point-cloud", "normals", Size::new(u64::from(columns) * u64::from(rows), "points")),
+        |scanned| {
+            let (points, tilt, _) = scan(scanned);
+            Orientation { cloud: cloud(&points), points, viewpoint: tilt * Point3::new(0.0, 0.0, 10.0), normal: tilt * Vector3::z_axis() }
+        },
+        |input| input.cloud.normals(&input.points, Neighborhood::Nearest { max_qty: NEIGHBORS }, Some(input.viewpoint)),
+        |input, output| {
+            let found = output.as_ref().or_refuse("normal query refused")?;
+            Refused::equal(found.len(), input.points.len(), "one normal per query")?;
+            found.iter().try_for_each(|normal| {
+                Refused::near((normal.as_ref().or_refuse("planar neighborhood without a normal")?.into_inner() - input.normal.into_inner()).norm(), 0.0, 1.0e-6, "normal against the scan plane's")
+            })?;
+            Ok(digest([found.len().strict_cast::<u64>().to_le_bytes()]))
+        },
+    ))
+    .chain(Case::new(
+        iproduct!(Fit::VARIANTS, [5_000_u32, 500_000]),
+        |(&fit, count)| Id::new("icp", fit.into(), Size::new(u64::from(count), "points")),
+        |(&fit, count)| {
+            let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+            let source = iter::zip(0..count, iter::repeat_with(|| rng.random_range(0.0..0.125)).tuples())
+                .map(|(index, (dx, dy, dz))| {
+                    let (x, y) = (f64::from(index % 100), f64::from(index / 100 % 100));
+                    Point3::new(x, y, 0.2_f64.mul_add((x * y).sin(), f64::from(index / 10_000))) + Vector3::new(dx, dy, dz)
+                })
+                .collect_vec();
+            let truth = Isometry3::new(Vector3::new(0.17, -0.12, 0.08), Vector3::new(0.0007, -0.0011, 0.0013));
+            Alignment {
+                cloud: cloud(&source.iter().map(|point| truth * point).collect_vec()),
+                source,
+                truth,
+                icp: Icp {
+                    iterations: const { NonZero::new(50).unwrap() },
+                    tolerance: must(OpenUnitInterval::try_new(1.0e-10)),
+                    metric: match fit {
+                        Fit::Point => Metric::Point,
+                        Fit::Plane => Metric::Plane(Neighborhood::Nearest { max_qty: NEIGHBORS }),
+                    },
+                    ..
+                },
+            }
+        },
+        |input| {
+            let source = NESlice::try_from_slice(&input.source)?;
+            Some(register(Target::Cloud(&input.cloud), source, Isometry3::identity(), input.icp).try_fold(None, |_, step| step.map(Some)))
+        },
+        |input, output| {
+            let registration =
+                output.as_ref().or_refuse("empty registration source")?.as_ref().map_err(Refused::joining("registration refused"))?.as_ref().or_refuse("registration ran no iteration")?;
+            Refused::equal(registration.matched.get(), input.source.len(), "matched source points")?;
+            Refused::unless(registration.converged, "registration stopped unconverged")?;
+            Refused::near(registration.rms, 0.0, 1.0e-8, "registration residual")?;
+            Refused::near((registration.pose.translation.vector - input.truth.translation.vector).norm(), 0.0, 1.0e-7, "recovered translation")?;
+            Refused::near(registration.pose.rotation.angle_to(&input.truth.rotation), 0.0, 1.0e-7, "recovered rotation")?;
+            Ok(digest([registration.matched.get(), registration.iterations.get()].map(|length| length.strict_cast::<u64>().to_le_bytes())))
+        },
+    ))
+    .map(Case::pooled)
 }

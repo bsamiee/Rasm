@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use hayro_syntax::object::dict::keys::{INFO, METADATA};
 use itertools::Itertools as _;
+use krilla::icc::ICCProfile;
 use lopdf::{Stream, decode_text_string};
+use moxcms::{ColorProfile, DataColorSpace, ProfileClass};
 use nonempty_collections::NEVec;
 use pdf_oxide::compliance::{
     ConversionConfig, ConversionResult, PdfAConverter, PdfALevel, PdfUaLevel, PdfXLevel, UaValidationResult, ValidationResult, XValidationResult, validate_pdf_a, validate_pdf_ua, validate_pdf_x,
@@ -12,9 +14,38 @@ use pdf_oxide::compliance::{
 use validated::Validated;
 use xot::{Element, Xot};
 
-use crate::{Document, Family, GTS_PDFX_VERSION, PDFXID_NAMESPACE, PdfError, Standard, Subject, engine, entry, structure};
+use crate::objects::{entry, nested};
+use crate::{Document, PdfError, Subject};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+pub(crate) const PDFXID_NAMESPACE: &str = "http://www.npes.org/pdfx/ns/id/";
+pub(crate) const GTS_PDFX_VERSION: &str = "GTS_PDFXVersion";
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct OutputIntent {
+    pub mut(self) data: Arc<[u8]>,
+    pub mut(self) profile: Arc<ColorProfile>,
+    pub(crate) icc: ICCProfile<4>,
+}
+
+impl OutputIntent {
+    pub fn new(data: Arc<[u8]>) -> Result<Self, PdfError> {
+        let profile = ColorProfile::new_from_slice(&data)?;
+        (profile.profile_class == ProfileClass::OutputDevice && profile.color_space == DataColorSpace::Cmyk).ok_or(PdfError::Intent)?;
+        ICCProfile::new(&data).ok_or(PdfError::Intent).map(|icc| Self { data, profile: Arc::new(profile), icc })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display, strum::EnumDiscriminants)]
+#[strum_discriminants(name(Family), derive(Hash, derive_more::Display))]
+pub enum Standard {
+    Archival(PdfALevel),
+    Accessibility(PdfUaLevel),
+    Press(PdfXLevel),
+}
 
 #[derive(Debug, Clone)]
 pub enum Verdict {
@@ -26,7 +57,7 @@ pub enum Verdict {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn claims(document: &Document) -> Result<Vec<Standard>, PdfError> {
-    let (standards, unsupported) = declared(&structure(document)?)?;
+    let (standards, unsupported) = declared(&document.structure()?)?;
     NEVec::try_from_vec(unsupported).map_or(Ok(standards), Err).map_err(Subject::Metadata.located()).map_err(PdfError::Refused)
 }
 
@@ -50,7 +81,7 @@ pub(crate) fn declared(structure: &lopdf::Document) -> Result<(Vec<Standard>, Ve
     };
     let press = match property(PDFXID_NAMESPACE, GTS_PDFX_VERSION) {
         Some(version) => Some(version.to_owned()),
-        None => crate::nested(structure, &structure.trailer, &[INFO])?
+        None => nested(structure, &structure.trailer, &[INFO])?
             .and_then(|information| entry(structure, information, GTS_PDFX_VERSION).transpose())
             .map(|version| version.and_then(decode_text_string))
             .transpose()?,
@@ -73,7 +104,7 @@ pub(crate) fn declared(structure: &lopdf::Document) -> Result<(Vec<Standard>, Ve
 
 pub fn validate<S>(document: &Document, standards: S) -> Result<Vec<Verdict>, PdfError>
 where S: IntoIterator<Item: Borrow<Standard>> {
-    let mut engine = engine(document)?;
+    let mut engine = document.engine()?;
     standards
         .into_iter()
         .map(|standard| {
@@ -91,7 +122,7 @@ where S: IntoIterator<Item: Borrow<Standard>> {
 }
 
 pub fn convert(document: &Document, level: PdfALevel, config: ConversionConfig) -> Result<(Document, ConversionResult), PdfError> {
-    let mut engine = engine(document)?;
+    let mut engine = document.engine()?;
     let result = PdfAConverter::new(level).with_config(config).convert(&mut engine)?;
     Document::new(engine.source_bytes, None).map(|converted| (converted, result))
 }

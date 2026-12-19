@@ -4,11 +4,12 @@ use core::iter;
 use core::num::NonZero;
 
 use bounded_integer::BoundedU8;
-use itertools::{EitherOrBoth, Itertools as _, izip};
+use itertools::{Either, EitherOrBoth, Itertools as _};
 use jiff::civil;
 use nalgebra::{UnitQuaternion, UnitVector3};
 use ndarray::{Array2, Axis, ShapeBuilder as _};
-use rasm_solar_geometry::{Sun, direction, patches};
+use rasm_site::solar::dome::patches;
+use rasm_site::solar::{Sun, direction};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use uom::si::angle::{degree, radian};
 use uom::si::f64::{Angle, Ratio, Time};
@@ -23,14 +24,15 @@ use validated::Validated;
 #[cfg(feature = "proximity")]
 use {
     core::hash::BuildHasher,
-    itertools::Either,
     nalgebra::Vector3,
     ndarray::ArrayView1,
-    rasm_solar_geometry::{Occlusion, Sensor},
+    rasm_site::solar::exposure::{Occlusion, Sensor},
     uom::si::f64::{HeatFluxDensity, Illuminance},
 };
 
-use crate::{Defect, Hour, Hours, Refusal, WeatherError, cos_zenith, extraterrestrial, length, local};
+use crate::completion::{cos_zenith, extraterrestrial};
+use crate::series::length;
+use crate::{Hour, HourDefect, Hours, Refusal, WeatherError, local};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -171,17 +173,20 @@ where K: Ord + Hash {
         .collect_vec();
     let members =
         groups.iter().enumerate().flat_map(|(column, (_, total, run))| run.iter().map(move |&(index, hour)| (column, index, hour, length(hour.interval).as_secs_f64() / total))).collect_vec();
-    let positions = members.par_iter().map(|&(_, _, hour, _)| crate::position(&hours.site, hour.interval)).collect::<Result<Vec<_>, _>>()?;
-    let readings = iter::zip(&members, &positions)
-        .map(|(&(_, index, hour, _), (prepared, position))| {
+    let positions = members.par_iter().map(|&(_, _, hour, _)| crate::completion::position(&hours.site, hour.interval)).collect::<Result<Vec<_>, _>>()?;
+    let hourly = iter::zip(members, positions)
+        .map(|(member @ (_, index, hour, _), (prepared, position))| {
             let zenith = position.zenith_angle().clamp(3.0, 90.0).to_radians();
             let measured = hour.diffuse_irradiance.zip(hour.direct_irradiance).map(|(horizontal, normal)| {
-                let (horizontal, normal, arriving) = (horizontal.get::<watt_per_square_meter>(), normal.get::<watt_per_square_meter>(), extraterrestrial(prepared).get::<watt_per_square_meter>());
+                let (horizontal, normal, arriving) = (horizontal.get::<watt_per_square_meter>(), normal.get::<watt_per_square_meter>(), extraterrestrial(&prepared).get::<watt_per_square_meter>());
                 let cubed = 1.041 * zenith.powi(3);
                 let [_, held, _, _, _, released, _, _] = &PEREZ;
                 let clearness = ((((horizontal + normal) / horizontal).max(1.0) + cubed) / (1.0 + cubed)).clamp(1.0, 11.9);
                 let measured = (horizontal / 0.15_f64.mul_add((93.885 - zenith.to_degrees()).powf(-1.253), zenith.cos()) / arriving).max(0.01);
-                let brightness = if clearness > held.lower && clearness < released.lower { measured.max(0.2) } else { measured };
+                let brightness = match clearness {
+                    within if within > held.lower && within < released.lower => measured.max(0.2),
+                    _ => measured,
+                };
                 let bin = PEREZ.partition_point(|row| clearness >= row.lower) - 1;
                 (measured, brightness, bin, &PEREZ[bin])
             });
@@ -231,27 +236,28 @@ where K: Ord + Hash {
                 (Light::Direct, Model::Perez | Model::Cie(_), Some(beam)) => Some(EitherOrBoth::Right(beam)),
                 (Light::Global, Model::Perez | Model::Cie(_), Some(beam)) => skylight(beam).map(|scattered| EitherOrBoth::Both(scattered, beam)),
             }
-            .ok_or(Refusal::Hour { index, defect: Defect::Incomplete })
+            .map(|reading| (member, reading, position))
+            .ok_or(Refusal::Hour { index, defect: HourDefect::Incomplete })
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
-    let sun = izip!(&members, &readings, &positions)
-        .filter_map(|(&(column, _, _, share), reading, (_, position))| {
+    let sun = hourly
+        .iter()
+        .filter_map(|((column, _, _, share), reading, position)| {
             reading
                 .as_ref()
                 .right()
                 .copied()
                 .filter(|&beam| beam > 0.0 && position.elevation_angle() > 0.0)
-                .map(|beam| (column, direction(Angle::new::<degree>(position.azimuth()), Angle::new::<degree>(position.elevation_angle()), UnitQuaternion::identity()), beam * share))
+                .map(|beam| (*column, direction(Angle::new::<degree>(position.azimuth()), Angle::new::<degree>(position.elevation_angle()), UnitQuaternion::identity()), beam * share))
         })
         .collect();
-    let hourly = izip!(members, readings, positions).collect_vec();
     let mut radiance = Array2::<f64>::zeros((dome.len(), groups.len()).f());
     radiance.axis_iter_mut(Axis(1)).into_par_iter().zip(hourly.chunk_by(|((earlier, ..), ..), ((later, ..), ..)| earlier == later).collect_vec()).for_each_init(
         Vec::<f64>::new,
         |luminance, (mut column, run)| {
             run.iter()
-                .filter_map(|(member, reading, (_, position))| reading.as_ref().left().copied().filter(|&(diffuse, beam, _)| diffuse + beam > 0.0).map(|distribution| (member, distribution, position)))
+                .filter_map(|(member, reading, position)| reading.as_ref().left().copied().filter(|&(diffuse, beam, _)| diffuse + beam > 0.0).map(|distribution| (member, distribution, position)))
                 .for_each(|((_, _, hour, share), (diffuse, beam, ([horizon, gradient, circumsolar, width, backscatter], baseline, zenith)), position)| {
                     let toward = direction(Angle::new::<degree>(position.azimuth()), Angle::new::<radian>(FRAC_PI_2 - zenith), UnitQuaternion::identity());
                     luminance.clear();
@@ -263,8 +269,10 @@ where K: Ord + Hash {
                     let horizontal =
                         iter::zip(&*luminance, dome.iter().skip(1)).fold(0.0, |total, (&relative, patch)| (relative * patch.direction.z).mul_add(patch.solid_angle.get::<steradian>(), total));
                     let ground = beam.mul_add(cos_zenith(position), diffuse) * reflectance.or(hour.albedo).map_or(0.2, |albedo| albedo.get::<ratio>()) / PI;
-                    let (relatives, divisor) =
-                        if horizontal > 0.0 { (Either::Left(luminance.iter().copied()), horizontal) } else { (Either::Right(iter::repeat_n(1.0, luminance.len())), horizontal_uniform) };
+                    let (relatives, divisor) = match horizontal {
+                        lit if lit > 0.0 => (Either::Left(luminance.iter().copied()), lit),
+                        _ => (Either::Right(iter::repeat_n(1.0, luminance.len())), horizontal_uniform),
+                    };
                     iter::zip(column.iter_mut(), iter::once(ground).chain(relatives.map(|relative| relative * diffuse / divisor))).for_each(|(cell, value)| *cell = value.mul_add(*share, *cell));
                 });
         },
