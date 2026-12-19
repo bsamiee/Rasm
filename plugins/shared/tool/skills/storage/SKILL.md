@@ -34,7 +34,7 @@ sudo -n lsof -nP +c 0 +L1 -F pctDsi | jq -sRr '[split("\np")[] | split("\n") | {
 
 [STEPS]:
 1. Measure: the walk and every [03] dry run whose store a read names go out as parallel calls in one message, each walk alone in the background
-2. Clean: mode `clean` alone, each item found by [03], its row holding the `df` delta against the baseline or why it stayed
+2. Clean: mode `clean` alone, each item found by [03] run one at a time, its row holding the `df` delta against the baseline or why it stayed, as concurrent cleans and volumes of one container (the Nix store beside Data) draw on the same free space
 3. Report: the form below alone, no prose lead-in or process note, each row naming its path, bytes, and the call that frees them
 
 ```text
@@ -54,7 +54,7 @@ findings:
 
 ## [01]-[WALK]
 
-`scripts/usage.py` walks a local target once and writes nothing, its environment sitting in the uv cache, and its report, read whole in one Read, answers every local question, `/System/Volumes/Data` standing for the whole Mac:
+`scripts/usage.py` walks a local target once and writes nothing, and its report, read whole in one Read, answers every local question, `/System/Volumes/Data` standing for the whole Mac. Its environment sits in the uv cache, so a uv cache clean deletes it until `uv sync --locked --script scripts/usage.py` restores it, and a `sudo` walk runs the interpreter `uv python find --script scripts/usage.py` names:
 
 ```bash
 uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-<session>-<target>.txt
@@ -71,7 +71,7 @@ uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-
 - Folders rank by bytes past their largest subfolder. Files rank by `allocated`. Both show 40 rows
 - Rerun the walk on a listed folder to inspect items below the cut
 - Duplicates compare files by size, then hash, across clone streams, copies sharing a `stream` number being clones
-- Refused `EACCES` paths take the `rerun` call of their line, `EPERM` ones sit under SIP, or under TCC that Full Disk Access lifts
+- Refused `EACCES` paths take the `rerun` call of their line, `EPERM` ones sit under SIP, or under TCC, whose Full Disk Access lifts them only when granted to the responsible process, the harness launcher at the top of the shell's `ps -o ppid=,comm=` chain in place of its app bundle
 
 ## [02]-[LITTER]
 
@@ -81,6 +81,7 @@ Walk `litter` rows rank folders by empty files, empty folders, and broken links,
 - Stale files -> walk rows of installers, archives, and disk images with old modification dates
 - Stores -> `~/Library/{Caches,Logs,Developer}`, `~/.Trash`, `~/.cache`, `$TMPDIR`, `$(getconf DARWIN_USER_CACHE_DIR)`, and tool caches
 - Agent and history stores -> harness transcripts and logs (`~/.claude`, `~/.codex`, `~/.gemini`), shell history databases, `.fseventsd`
+- System stores -> `~/Library/Metadata/CoreSpotlight`, `/System/Library/Caches/com.apple.coresymbolicationd/data`, `~/Library/Logs/DiagnosticReports`
 - Repository strays -> `git worktree list`, root build folders (`.build`, `vcpkg_installed`), scattered `__pycache__`, folders with no tracked file
 - Home folders -> `xdg-ninja` names each dot-folder's producer (npm reading a lowercase variable alone, `sudo` keeping `HOME`)
 - Caches outside their owner -> `~/.nuget/packages` from a `dotnet` without `NUGET_PACKAGES`, caches under an inherited `XDG_*_HOME`
@@ -93,7 +94,7 @@ Walk `litter` rows rank folders by empty files, empty folders, and broken links,
 
 Mode `clean` frees what [01] and [02] found, each item in this order:
 1. Owner: a project's clean target, else the tool's prune, else deletion, previewed by its dry run or the item's walk rows
-2. Holders: `lsof -nP <path>` names holders of locks, logs, and temporary files, and `pgrep -afl <tool>` running tool processes, each a `held` row
+2. Holders: `lsof -nP <path>` names holders of locks, logs, and temporary files, and `pgrep -afl <tool>` running tool processes, each a `held` row, every compiler (`swift-frontend`, `clang`) holding shared per-user caches such as `$(getconf DARWIN_USER_CACHE_DIR)/clang/ModuleCache`
 3. Age: `fd -H -I . <dir> -X stat -f '%m %N' | sort -n | tail -3` prints the newest changes in a tree before its deletion
 
 Dry runs count once the tool is known to honor them, as a clean executor ignoring an unknown option or `--dry-run` emptied a workspace root. Retention is zero: older generations, profiles, backups, and `.previous` copies go.
@@ -105,7 +106,7 @@ Cases:
 - Nix generations -> `nh clean all --keep 1 --optimise` and `nix profile wipe-history` per profile, as `switch` retires the system one alone
 - Nix GC roots -> `nix-store --gc --print-roots` names scratch and `result` links keeping builds alive, `--print-dead` what a GC frees
 - Package and model caches -> `pnpm store prune` and `uvx --from huggingface_hub hf cache prune --dry-run`
-- Tool caches -> `swift package clean`, `xcodebuild clean`, `dotnet nuget locals all --clear`, `vitest --clearCache`
+- Tool caches -> `swift package clean`, `xcodebuild clean`, `dotnet nuget locals all --clear`, `dotnet clean file-based-apps --days <days>`, `vitest --clearCache`
 - Tool installs -> `pulumi plugin rm`, `uv python uninstall`, `dotnet dev-certs https --clean`
 - Cargo caches -> `cargo clean -n` and `cargo -Zgc clean gc -n --max-download-age=<age>`
 - Transferred originals -> deletion once the `references/transfer.md` comparison passes
@@ -113,8 +114,10 @@ Cases:
 - Unused Rust toolchains -> `rustup toolchain uninstall <toolchain>` with its `~/.dylint_drivers/<toolchain>` folder
 - Homebrew cache -> `brew cleanup -n -s --prune=all` previews cleanup, and a pruned nightly cask downloads again on its next update
 - Homebrew formulae -> `brew bundle --force-cleanup` removes each one no Brewfile names, and dropped App Store apps go to the Trash
+- Cask installer packages -> `.pkg` files under `$(brew --caskroom)/<cask>/<version>` deleted, as a `pkg` cask keeps its installer staged after install and uninstalls by receipt, except a cask whose `uninstall` stanza (`brew info --json=v2 --cask <cask>`) runs a staged `script`
 - Git history -> `git reflog expire --expire=now --all`, then `git gc --prune=now`
-- Git worktrees of finished sessions -> `git worktree remove <path>`
+- Git worktrees -> every tree of each repository's `git worktree list`, harness homes included, whose files outside `.git` and caches show no change in 24 hours (`fd -H -t f --changed-within 24h -E .cache -E .artifacts . <path>` printing nothing) goes by `git worktree remove --force <path>`, `git branch -D <branch>`, and its dev-shell profile, then `git worktree prune`
+- Agent transcripts -> files older than 24 hours in each harness's transcript folders (Claude `projects/<project>/`, Codex `sessions/`, Antigravity `conversations/` and `brain/`) go by `fd -t f --changed-before 24h -E memory . <folder> -X rm`, `memory/` folders staying, as shell history threads keep every transcript and Claude's `cleanupPeriodDays` of 1 sweeps its own
 - Git LFS -> Preview file clones with `git -C <repo> lfs dedup --test` before `git lfs dedup`
 - Git LFS objects -> Preview removals with `git lfs prune --dry-run --verify-remote` in the repository and each submodule
 - Tool state under `.git` (`.git/<tool>`) -> deletion where `command -v <tool>` fails and no `.git/hooks` file names it
@@ -125,6 +128,8 @@ Cases:
 - Simulators -> `xcrun simctl delete unavailable`
 - Simulator runtimes -> Preview `xcrun simctl runtime delete --dry-run` with `--unusable`, `--outdated`, or `--notUsedSinceDays <days>`
 - Snapshots -> `tmutil thinlocalsnapshots /System/Volumes/Data <bytes> 4` for Time Machine, OS update snapshots stay
+- Symbolication cache -> `sudo rm` of the single `coresymbolicationd/data` file, which the daemon rebuilds and each crash or spindump report grows
+- CoreSpotlight store -> its journals cap file count alone, so a donor resubmitting unchanged items (`log stream --predicate 'process == "fileproviderd"'` repeating one path) quits first, then `corespotlightd` and `spotlightknowledged` die and the store goes, the file index already skipping dot-folders
 - Copies a tool writes again on its next run (a package clone per project) -> a `findings` row naming the line that writes each copy
 - Duplicates with project references -> Use `usage.py <target> [floor] --clone` to keep both paths. Deletion requires a ruling
 - Other duplicates, empty files and folders, broken links -> deletion outside `.git`, app libraries and containers, and tool state
