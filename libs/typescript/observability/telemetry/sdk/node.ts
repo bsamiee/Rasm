@@ -8,11 +8,13 @@ import { diagLogLevelFromString, getBooleanFromEnv, getStringFromEnv, getStringL
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
 import type { ConfigurationModel } from '@opentelemetry/sdk-config';
 import type { StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
-import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { V8Collector } from '@rasm/metrics/v8.node';
-import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Exit, Formatter, Function, Iterable, Layer, Logger, LogLevel, Metric, MutableHashMap, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { ATTR_PROCESS_PID, METRIC_V8JS_GC_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { Operation } from '@rasm/metrics/operation';
+import { RuntimeMetrics } from '@rasm/metrics/runtime.node';
+import { Series } from '@rasm/metrics/series';
+import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Exit, Formatter, Function, Iterable, Layer, Logger, LogLevel, Metric, MutableHashMap, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schedule, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpTraceContext } from 'effect/http';
-import { type OtlpExporter, OtlpMetrics, type OtlpSerialization } from 'effect/observability';
+import { OtlpMetrics } from 'effect/observability';
 import { UserDirectories } from 'effect/persistence';
 import { LogRecord } from '#/logs/record';
 import { RotatingFile } from '#/logs/rotating-file.node';
@@ -25,7 +27,7 @@ import { OtelRuntime } from '#/sdk/otel-runtime';
 interface NodeOptions extends Partial<Parameters<typeof LogRecord.layer>[1]> {
     readonly resource: Parameters<typeof Resource.configToAttributes>[0];
     readonly file?: { readonly path: string; readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined } | undefined;
-    readonly metrics?: false | { readonly collect?: Layer.Layer<never> | undefined; readonly export?: false | Layer.Layer<OtlpExporter.Flusher, never, HttpClient.HttpClient | OtlpSerialization.OtlpSerialization> | undefined } | undefined;
+    readonly metrics?: false | { readonly collect?: Layer.Layer<never> | undefined; readonly export?: false | ReturnType<typeof OtlpMetrics.layer> | undefined } | undefined;
     readonly sdk?: Omit<StartSdkFromEnvOptions, 'metricReaders' | 'views'> | undefined;
     readonly shutdownTimeout?: Duration.Input | undefined;
 }
@@ -128,12 +130,18 @@ const signalEnabled = (key: string) => {
     return names.length > 0 && !names.includes('none') && !getBooleanFromEnv('OTEL_SDK_DISABLED');
 };
 
+const runtimeMetrics = Layer.mergeAll(
+    Metric.enableRuntimeMetricsLayer,
+    Series.layer(Schedule.spaced('10 seconds'), RuntimeMetrics.eventLoop(), RuntimeMetrics.heap, RuntimeMetrics.resources(64)),
+    RuntimeMetrics.garbageCollection(Operation.duration(METRIC_V8JS_GC_DURATION, { min: '1 milli', max: '10 seconds', precision: 0.35 })),
+);
+
 const nodeMetricsLayer = ({ resource, metrics }: NodeOptions): Layer.Layer<never> =>
     metrics === false
         ? Layer.empty
         : Layer.unwrap(
               Effect.gen(function* () {
-                  const collect = metrics?.collect ?? (metrics !== undefined || signalEnabled('OTEL_METRICS_EXPORTER') ? Layer.merge(Metric.enableRuntimeMetricsLayer, V8Collector.layer()) : Layer.empty);
+                  const collect = metrics?.collect ?? (metrics !== undefined || signalEnabled('OTEL_METRICS_EXPORTER') ? runtimeMetrics : Layer.empty);
                   const http = Option.match(yield* Effect.serviceOption(HttpClient.HttpClient), { onNone: () => FetchHttpClient.layer, onSome: (client) => Layer.succeed(HttpClient.HttpClient, client) });
                   const exporter = metrics?.export ?? OtlpMetrics.layerFromConfig({ resource });
                   return exporter === false ? collect : exporter.pipe(Layer.provide([http, OtlpTelemetry.serialization]), Layer.provideMerge(collect));

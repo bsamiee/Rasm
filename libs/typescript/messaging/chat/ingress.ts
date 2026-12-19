@@ -7,16 +7,15 @@ import { ChatEvent, ChatHandler } from 'effect/chat';
 
 interface IngressOptions {
     readonly maxPlatforms?: number | undefined;
-    readonly boundaries?: readonly number[] | undefined;
+    readonly boundaries?: Parameters<typeof Operation.duration>[1] | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const labels = (event: ChatEvent.ChatEvent) => ({ 'chat.platform': event.thread.platform, 'chat.event': event._tag });
-const makeMetrics = ({ maxPlatforms = 32, boundaries = Operation.relativeBoundaries({ min: 0.005, max: 10, precision: 0.35 }) }: IngressOptions = {}) =>
+const makeMetrics = ({ maxPlatforms = 32, boundaries = { min: '5 millis', max: '10 seconds', precision: 0.35 } }: IngressOptions = {}) =>
     Operation.make(
         { duration: Operation.duration(METRIC_MESSAGING_PROCESS_DURATION, boundaries), count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
-        { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS }, labels, limits: { 'chat.platform': maxPlatforms } },
+        { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS }, limits: { 'chat.platform': maxPlatforms } },
     );
 
 const metrics = makeMetrics();
@@ -25,11 +24,13 @@ const refuse = (subject: string, cause: unknown): Effect.Effect<never, ChatHandl
 
 const make = <E, R>(handle: (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>, options?: IngressOptions) => {
     const operation = options === undefined ? metrics : makeMetrics(options);
-    return (event: ChatEvent.ChatEvent): Effect.Effect<void, ChatHandler.NotAccepted, R> =>
-        Effect.annotateCurrentSpan({ ...operation.attributes, ...labels(event) }).pipe(
-            Effect.andThen(operation.measure(Effect.asVoid(handle(event)), event)),
+    return (event: ChatEvent.ChatEvent): Effect.Effect<void, ChatHandler.NotAccepted, R> => {
+        const labels = { 'chat.platform': event.thread.platform, 'chat.event': event._tag };
+        return Effect.annotateCurrentSpan({ ...operation.attributes, ...labels }).pipe(
+            Effect.andThen(operation.measure(Effect.asVoid(handle(event)), labels)),
             Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.failCause(Cause.fromReasons(cause.reasons.filter(Cause.isInterruptReason))) : refuse(ChatEvent.dedupeKey(event), cause))),
         );
+    };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

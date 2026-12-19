@@ -1,9 +1,10 @@
-import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, ERROR_TYPE_VALUE_OTHER, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, ERROR_TYPE_VALUE_OTHER, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
+import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/schema/column';
 import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
+import { Operation } from '@rasm/metrics/operation';
 import { Query } from '@rasm/search/query';
-import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
@@ -210,7 +211,7 @@ class Server extends Context.Service<
         const served = McpServer.McpServer.of({
             ...state.server,
             addTool: (options) =>
-                visibilityServices(state, { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }, options).pipe(
+                visibilityServices(state, { [ATTR_RPC_METHOD]: McpSchema.CallTool._tag, target: options.tool.name }, options).pipe(
                     Effect.flatMap((services) =>
                         state.server.addTool({
                             ...options,
@@ -228,9 +229,10 @@ class Server extends Context.Service<
                     list: Effect.flatMap(options.list, (tools) => Effect.map(Effect.filter(tools, admitTool(state)), Array.map(exposeTool(state)))),
                     call: (name, payload) => runToolCall(state, { tool: name, payload, invoke: (args) => Effect.catchTag(options.call(name, args), 'InvalidParams', invalidParamsResult) }),
                 }),
-            addResource: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.resource.uri }, options), (services) => state.server.addResource({ ...options, services })),
-            addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
-            addPrompt: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_GEN_AI_PROMPT_NAME]: options.prompt.name }, options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+            addResource: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_RPC_METHOD]: McpSchema.ReadResource._tag, target: options.resource.uri }, options), (services) => state.server.addResource({ ...options, services })),
+            addResourceTemplate: (options) =>
+                Effect.flatMap(visibilityServices(state, { [ATTR_RPC_METHOD]: McpSchema.ReadResource._tag, target: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+            addPrompt: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_RPC_METHOD]: McpSchema.GetPrompt._tag, target: options.prompt.name }, options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
         });
         return Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service), Context.add(Server.Implementation, state.implementation));
     }, Layer.effectContext);
@@ -264,21 +266,17 @@ class Server extends Context.Service<
 
 // --- [MIDDLEWARE]
 
-const operationMetrics = OperationMetrics.make({
-    duration: { name: METRIC_MCP_SERVER_OPERATION_DURATION, description: 'MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.' },
-    exitAttributes: Exit.match({
+const operationMetrics = Operation.make(
+    { duration: Operation.duration(METRIC_RPC_SERVER_CALL_DURATION, { min: '10 millis', max: '5 minutes', precision: 0.35 }) },
+    {
+        attributes: { [ATTR_RPC_SYSTEM_NAME]: RPC_SYSTEM_NAME_VALUE_JSONRPC },
+        limits: { target: 256 },
         onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
-        onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: cause.pipe(Cause.findErrorOption, Option.filter(isCodedError), Option.match({ onNone: () => OperationMetrics.errorType(cause), onSome: ({ code }) => `${code}` })) }),
-    }),
-});
-const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>>> = {
-    'tools/call': (target) => ({ [ATTR_GEN_AI_TOOL_NAME]: target, [ATTR_GEN_AI_OPERATION_NAME]: GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
-    'resources/read': (target) => ({ [ATTR_MCP_RESOURCE_URI]: target }),
-    'prompts/get': (target) => ({ [ATTR_GEN_AI_PROMPT_NAME]: target }),
-    'completion/complete': () => ({}),
-};
+        onFailure: (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined),
+    },
+);
 const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, handleState));
-const metricsMiddleware = McpServer.middleware((effect, { method, target }) => UndefinedOr.match(operations[method], { onUndefined: () => effect, onDefined: (attributing) => operationMetrics.measure(effect, { [ATTR_MCP_METHOD_NAME]: method, ...attributing(target) }) }), { global: true });
+const metricsMiddleware = McpServer.middleware((effect, { method, target, payload }) => (payload === undefined ? effect : operationMetrics.measure(effect, { [ATTR_RPC_METHOD]: method, target })), { global: true });
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
     (input: string, context: C) =>
@@ -449,7 +447,7 @@ const exposeTool = (state: ServerState) => (tool: McpSchema.Tool) =>
     });
 const admitTool = (state: ServerState) => (tool: McpSchema.Tool) => {
     const reserved = [...Array.intersection(Record.keys(state.handleProperties), Record.keys(tool.inputSchema.properties ?? {})), ...Array.intersection(Record.keys(LEADING_PROPERTIES), isToolJson(tool.outputSchema) ? Record.keys(tool.outputSchema.properties ?? {}) : [])];
-    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs({ [ATTR_GEN_AI_TOOL_NAME]: tool.name }), Effect.as(false)) : Effect.succeed(true);
+    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs({ [ATTR_RPC_METHOD]: McpSchema.CallTool._tag, target: tool.name }), Effect.as(false)) : Effect.succeed(true);
 };
 const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementError>(
     state: ServerState,

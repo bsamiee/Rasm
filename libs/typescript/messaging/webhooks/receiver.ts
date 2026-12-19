@@ -64,7 +64,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     // --- [METRICS]
 
     static readonly metrics = Operation.make(
-        { duration: Operation.duration(METRIC_MESSAGING_PROCESS_DURATION, Operation.relativeBoundaries({ min: 0.005, max: 10, precision: 0.35 })), count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
+        { duration: Operation.duration(METRIC_MESSAGING_PROCESS_DURATION, { min: '5 millis', max: '10 seconds', precision: 0.35 }), count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
         { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_RECEIVE } },
     );
 

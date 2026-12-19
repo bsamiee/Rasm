@@ -107,7 +107,7 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
                 readonly enabled?: boolean | undefined;
                 readonly logs?: false | (SignalExport & Pick<LogsConfig, 'batchProcessorConfig' | 'logRecordLimits' | 'processors'>) | undefined;
                 readonly traces?: false | (SignalExport & Pick<TracesConfig, 'batchProcessorConfig' | 'spanLimits' | 'processors' | 'sampler' | 'propagators' | 'contextManager'>) | undefined;
-                readonly metrics?: false | (SignalExport & Pick<Parameters<typeof OtlpMetrics.layer>[0], 'exportInterval' | 'temporality' | 'compression'> & { readonly timeout?: Duration.Input | undefined; readonly fiberMetrics?: boolean | undefined }) | undefined;
+                readonly metrics?: false | (SignalExport & Omit<Parameters<typeof OtlpMetrics.layer>[0], 'resource' | 'url' | 'headers' | 'shutdownTimeout'> & { readonly timeout?: Duration.Input | undefined; readonly fiberMetrics?: boolean | undefined }) | undefined;
                 readonly session?: false | { readonly maxDuration?: Duration.Input | undefined; readonly inactivityTimeout?: Duration.Input | undefined; readonly store?: SessionStore | undefined; readonly idGenerator?: SessionIdGenerator | undefined } | undefined;
                 readonly document?: false | LocationDocumentProviderConfig | undefined;
                 readonly instrumentations?: false | InstrumentationConfigs | undefined;
@@ -287,11 +287,11 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
             );
             const http = Option.match(yield* Effect.serviceOption(HttpClient.HttpClient), { onNone: () => FetchHttpClient.layer, onSome: (client) => Layer.succeed(HttpClient.HttpClient, client) });
             const metricsContext = yield* Option.all({ url: endpoints.metrics, config: metrics }).pipe(
-                Option.map(({ url, config }) =>
+                Option.map(({ url, config: { headers, timeout, fiberMetrics, ...settings } }) =>
                     Layer.build(
-                        OtlpMetrics.layer({ url, headers: { ...options.headers, ...config.headers }, resource, shutdownTimeout, exportInterval: config.exportInterval, temporality: config.temporality, compression: config.compression }).pipe(
-                            Layer.provide([config.timeout === undefined ? http : HttpClient.HttpClient.pipe(Effect.map(HttpClient.timeout(config.timeout)), Layer.effect(HttpClient.HttpClient), Layer.provide(http)), OtlpSerialization.layerProtobuf]),
-                            Layer.merge(config.fiberMetrics === false ? Metric.disableRuntimeMetricsLayer : Metric.enableRuntimeMetricsLayer),
+                        OtlpMetrics.layer({ ...settings, url, headers: { ...options.headers, ...headers }, resource, shutdownTimeout }).pipe(
+                            Layer.provide([timeout === undefined ? http : HttpClient.HttpClient.pipe(Effect.map(HttpClient.timeout(timeout)), Layer.effect(HttpClient.HttpClient), Layer.provide(http)), OtlpSerialization.layerProtobuf]),
+                            Layer.merge(fiberMetrics === false ? Metric.disableRuntimeMetricsLayer : Metric.enableRuntimeMetricsLayer),
                         ),
                     ),
                 ),

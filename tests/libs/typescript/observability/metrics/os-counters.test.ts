@@ -8,7 +8,7 @@ const unreadable = (reason: 'NotFound' | 'PermissionDenied' | 'Unknown') => Effe
 
 const read = (counter: 'interfaces' | 'memory' | 'process', files: Parameters<typeof FileSystem.layerNoop>[0]) =>
     Effect.gen(function* () {
-        const counters = yield* OsCounters.make;
+        const counters = yield* OsCounters.make();
         return yield* counters[counter];
     }).pipe(Effect.provide(FileSystem.layerNoop(files)));
 

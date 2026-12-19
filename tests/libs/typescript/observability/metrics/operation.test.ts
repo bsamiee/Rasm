@@ -9,10 +9,7 @@ const QueryAttributes = Schema.Struct({ pool: Schema.optionalKey(Schema.Literals
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const query = Operation.make(
-    { duration: Operation.duration('query.duration', Operation.relativeBoundaries({ min: 0.1, max: 1, precision: 0.35 })), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) },
-    { labels: (values: typeof QueryAttributes.Type = {}) => Schema.encodeSync(QueryAttributes)(values), limits: { table: 16 }, attributes: { system: 'postgresql', pool: 'default' } },
-);
+const query = Operation.make({ duration: Operation.duration('query.duration', { min: '100 millis', max: '1 second', precision: 0.35 }), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) }, { limits: { table: 16 }, attributes: { system: 'postgresql', pool: 'default' } });
 
 const recorded = (attributes: Metric.Metric.AttributeSet) => Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), query.count.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
@@ -36,7 +33,7 @@ it.effect(
     'records the seconds of an operation under its attributes, those of the call first',
     Effect.fnUntraced(
         function* () {
-            const operation = yield* query.measure(Effect.sleep('250 millis').pipe(Effect.as('rows')), { pool: 'replica', table: 'orders' }).pipe(Effect.forkChild);
+            const operation = yield* query.measure(Effect.sleep('250 millis').pipe(Effect.as('rows')), QueryAttributes.make({ pool: 'replica', table: 'orders' })).pipe(Effect.forkChild);
             yield* TestClock.adjust('250 millis');
             assert.strictEqual(yield* Fiber.join(operation), 'rows');
             assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'replica', table: 'orders' }), [{ count: 1, sum: 0.25 }, 1]);

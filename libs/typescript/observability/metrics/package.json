@@ -1,7 +1,7 @@
 {
     "name": "@rasm/metrics",
     "version": "0.1.0",
-    "description": "Outcome-aware Effect metrics, OS counters, and Node event loop and V8 observations",
+    "description": "Effect operation timing, scoped metric series, kernel counters and Node runtime observations",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -14,7 +14,8 @@
     "exports": {
         "./operation": "./operation.ts",
         "./os-counters": "./os-counters.ts",
-        "./v8.node": "./v8.node.ts",
+        "./runtime.node": "./runtime.node.ts",
+        "./series": "./series.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

@@ -3,7 +3,8 @@ import { getHeapSpaceStatistics } from 'node:v8';
 import { assert, it } from '@effect/vitest';
 import { METRIC_V8JS_GC_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
-import { V8Collector } from '@rasm/metrics/v8.node';
+import { RuntimeMetrics } from '@rasm/metrics/runtime.node';
+import { Series } from '@rasm/metrics/series';
 import { Array, Effect, Layer, Metric, Number, Predicate, Record, Result, Schedule, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
@@ -28,7 +29,7 @@ const collected = Effect.map(Metric.snapshot, (entries) =>
 it.effect(
     'reports an empty delay histogram and event loop utilization at the start of each scope',
     Effect.fnUntraced(function* () {
-        const initial = yield* Layer.build(V8Collector.eventLoop(Schedule.recurs(0))).pipe(Effect.andThen(collected), Effect.scoped, Effect.provideService(Metric.MetricRegistry, new Map()));
+        const initial = yield* Layer.build(Series.layer(Schedule.recurs(0), RuntimeMetrics.eventLoop())).pipe(Effect.andThen(collected), Effect.scoped, Effect.provideService(Metric.MetricRegistry, new Map()));
         const delayNames = ['min', 'max', 'mean', 'stddev', 'p50', 'p90', 'p99'] as const;
         assert.deepStrictEqual(
             delayNames.map((stat) => initial[`nodejs.eventloop.delay.${stat}`]?.[0]?.value),
@@ -47,7 +48,7 @@ it.effect(
         function* () {
             const activeResources = vi.spyOn(process, 'getActiveResourcesInfo').mockReturnValueOnce(['Timeout', 'TCPWrap', 'Timeout', 'PipeWrap', 'TTYWrap', '_OTHER']).mockReturnValueOnce(['Timeout', 'TTYWrap']).mockReturnValueOnce(['Timeout']);
             const duration = Operation.duration(METRIC_V8JS_GC_DURATION, Metric.linearBoundaries({ start: 0, width: 0.01, count: 10 }));
-            yield* V8Collector.heap(Schedule.spaced('1 second'), 2).pipe(Layer.merge(V8Collector.garbageCollection(duration)), Layer.build);
+            yield* Series.layer(Schedule.spaced('1 second'), RuntimeMetrics.heap, RuntimeMetrics.resources(2)).pipe(Layer.merge(RuntimeMetrics.garbageCollection(duration)), Layer.build);
             yield* duration.pipe(Metric.withAttributes({ 'v8js.gc.type': 'minor' }), Metric.update('12 millis'));
             const first = yield* collected;
             assert.deepStrictEqual(
