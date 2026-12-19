@@ -71,7 +71,7 @@ macro_rules! unit {
 unit!(Length in length, Area in area);
 ```
 
-Members whose bodies differ in substance stay apart, and a generic wins wherever it states the family.
+Keep module declarations visible to source readers. Generate the repeated implementations or dispatch from their common declaration.
 
 Keep a function for a distinct algorithm, resource lifetime or recovery decision even with one caller.
 
@@ -441,18 +441,18 @@ Traits state a capability a consumer needs, and dispatch follows what varies and
 |  [01]   | Closed set of cases the crate knows   | `enum` with a `match`                  |
 |  [02]   | Implementation chosen at compile time | Generic parameter with a `where` bound |
 |  [03]   | One unnamed return type               | `impl Trait` return                    |
-|  [04]   | Implementation chosen at run time     | `Box<dyn Trait>`, `Arc<dyn Trait>`     |
+|  [04]   | Open set chosen at run time           | `&dyn Trait` or an owning pointer      |
 |  [05]   | Async capability chosen at run time   | `dynosaur` dynamic type over the trait |
 
-- Associated types hold an output the implementor decides, and generic parameters a choice the caller makes
+- Callers choose generic arguments. Implementations choose associated types. A generic associated type can name a view per borrow
 - Statically dispatched traits declare `async fn`, and a spawner bounds the future there (`G: Gateway<apply(..): Send>`, `return_type_notation`)
 - Exported traits whose implementations read crate internals are `pub impl(crate) trait` (`impl_restriction`), and traits consumers fill stay open
 - Bounds name the traits whose members a generic body calls, and bounds more than one function reads are stated once on their `impl` block
-- Free functions restating one bound over `&Type<P>` are methods of `impl<P> Type<P>`, and a parameter run functions share is one struct
+- Keep the type-dependent part generic. Move substantial common work into a concrete function shared by all instantiations
 - Type definitions carry a bound only where a field projects through it, a derive needs it to type-check, or a `Drop` impl mirrors it
 - Members restated across traits are one supertrait, and a trait with one implementor no caller fills is an inherent `impl` on a crate type
 - Operations on a foreign type are functions generic over the bound they read, and traits enter for many implementations or a contract a caller fills
-- Extension traits are a public `<Trait>Ext: <Trait>` with one blanket impl over `T: <Trait> + ?Sized` and provided methods continuing call chains
+- Use a blanket implementation for behavior shared by every eligible type. It commits that part of the implementation space
 
 ### [05.1]-[DERIVES]
 

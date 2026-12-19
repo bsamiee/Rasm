@@ -50,14 +50,14 @@ pub fn missing(step: Step, readings: &[Reading]) -> impl Iterator<Item = Timesta
 
 Forms restating a step rebuild to its member:
 
-| [INDEX] | [FOUND]                                                      | [REBUILD]                                                   |
-| :-----: | :----------------------------------------------------------- | :---------------------------------------------------------- |
-|  [01]   | `try_collect::<C>()`, ambiguous beside an `Itertools` import | `collect::<Result<C, _>>()`, `collect::<Option<C>>()`       |
-|  [02]   | `Iterator::try_collect::<C>(&mut items)` and its gate        | `collect::<Result<C, _>>()`, with no gate or `&mut` binding |
-|  [03]   | `try_collect` over `par_iter` or `NonEmptyIterator` items    | `collect::<Result<Vec<_>, _>>()`, `Result<NEVec<_>, _>`     |
-|  [04]   | `process_results(\|items\| items.collect())`                 | `collect::<Result<C, _>>()`                                 |
-|  [05]   | `tuple_windows`, `circular_tuple_windows` binding `(a, b)`   | `array_windows`, `circular_array_windows` binding `[a, b]`  |
-|  [06]   | `items.clone()` of a pipeline walked twice                   | `let items = \|\| <pipeline>;`, each walk calling `items()` |
+| [INDEX] | [FOUND]                                                      | [REBUILD]                                                  |
+| :-----: | :----------------------------------------------------------- | :--------------------------------------------------------- |
+|  [01]   | `try_collect::<C>()`, ambiguous beside an `Itertools` import | `collect::<Result<C, _>>()`, `collect::<Option<C>>()`      |
+|  [02]   | First failure consumes the iterator needed for recovery      | `items.by_ref().collect::<Result<C, _>>()`                 |
+|  [03]   | `try_collect` over `par_iter` or `NonEmptyIterator` items    | `collect::<Result<Vec<_>, _>>()`, `Result<NEVec<_>, _>`    |
+|  [04]   | `process_results(\|items\| items.collect())`                 | `collect::<Result<C, _>>()`                                |
+|  [05]   | `tuple_windows`, `circular_tuple_windows` binding `(a, b)`   | `array_windows`, `circular_array_windows` binding `[a, b]` |
+|  [06]   | Consumers repeating an expensive transformation              | One traversal collecting a pair or reducing both results   |
 
 ## [02]-[TRAVERSALS]
 
@@ -79,6 +79,7 @@ Iterators built by hand take the std constructor over the state they carry:
 - Structs implementing `Iterator` built at one site are `iter::from_fn` or `iter::successors` over the state the struct held
 - `map` preserves its source's length bounds. `filter` lowers the minimum to zero. `from_fn` promises neither a length nor reverse traversal
 - `size_hint` describes remaining items. The collecting type decides how much storage to reserve
+- `Iterator::try_collect` (`iterator_try_collect`) can stop on `ControlFlow::Break` and leave the remaining source available
 
 ## [03]-[ACCUMULATION]
 
@@ -86,9 +87,7 @@ Results built across items come from the collect family or a by-value fold, the 
 - Records grown across items fold by value (`fold(init, |state, item| State { count: state.count + 1, ..state })`)
 - Collect into the final sequence once. Use a persistent vector when readers retain earlier versions while building later ones
 - Fields read from one collected set derive one by one after it (`reduce(f64::min)`, `sum`)
-- Owned buffers the size of the output fold in place (`fold(limits, |mut limits, row| { Zip::from(&mut limits).and(row).for_each(..); limits })`)
-- Scatters to computed indices fold into one buffer allocated before the fold
-- Foreign handles with no iterator constructor and `&mut` writes alone (path builders, union-find, writers) take their calls in a `for_each` or fold
+- Send indexed writes to one destination. Use `for_each` for a mutable sink and `try_for_each` for one that can refuse a write
 - Graphs build from their element iterator (`StableDiGraph::from_elements`), in place of a `for_each` adding each node and edge
 - Cheap per-item outputs `flat_map` into one `collect`, and `concat` of per-item vectors serves items whose work (a solver step) dwarfs an allocation
 
@@ -169,7 +168,7 @@ pub fn fingerprints(blobs: &[Blob]) -> Validated<Vec<Fingerprint>, StoreError> {
 }
 ```
 
-Every blob runs to its outcome under the `rayon` feature of `validated`, successes in source order and failures in completion order:
+With the `rayon` feature, `Validated` gathers each failure as it acquires the shared lock. Failure order can vary across runs.
 - Ordered failures, split outputs, keyed maps, and partial summaries (a t-digest) collect one `Vec` in parallel, then build on one thread
 - Functions reading order bound `IntoParallelIterator<Iter: IndexedParallelIterator>`
 - Independent computations run through `rayon::join` or a parallel iterator, where each `rayon::scope` spawn heap-allocates its job
@@ -181,4 +180,4 @@ Every blob runs to its outcome under the `rayon` feature of `validated`, success
 - Floating sums reproducible across runs fold fixed chunks through `fold_chunks`, collect the partials, and add them in order
 - Parallel tree walks take `walk_tree_prefix` or `walk_tree_postfix` over a function returning each node's children
 - Grid kernels take `ArrayView<'_, T, D>` with `D: Dimension`, and one `Zip::from(view).par_map_collect(..)` serves a row, a plane, and a volume
-- `ndarray` collects a new array from a `Zip` and has no in-place collect, and a buffer reused across rounds stays a `&mut` target
+- Reuse output storage with `Zip::map_assign_into`, `par_map_assign_into` or `collect_into_vec` on an indexed Rayon iterator

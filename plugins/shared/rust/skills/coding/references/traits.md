@@ -47,7 +47,26 @@ where C: Codec<Value = Reading, Error: Into<StoreError>> {
 }
 ```
 
-`dyn` types refuse an associated type bound, and a `dyn` holder names the type with `=`.
+Fix exposed associated types with `=` on a trait object. Coerce a borrowed object directly to a required supertrait.
+
+Put extra bounds on the view a generic associated type supplies. This search needs reverse traversal only for the borrow it receives.
+
+```rust
+use kurbo::{PathEl, Point, Shape};
+
+pub fn last_start<'path, S>(shape: &'path S, tolerance: f64) -> Option<Point>
+where
+    S: Shape,
+    S::PathElementsIter<'path>: DoubleEndedIterator,
+{
+    shape.path_elements(tolerance).rev().find_map(|element| match element {
+        PathEl::MoveTo(point) => Some(point),
+        _ => None,
+    })
+}
+```
+
+`Shape` fixes the iterator item to `PathEl`. Each shape chooses the iterator. Use `for<'a>` when the operation must work for every borrow, including one created inside the function.
 
 ## [04]-[ASYNC_CAPABILITIES]
 
@@ -131,7 +150,8 @@ where T: Field
 }
 ```
 
-Coherence reasons negatively over local traits, as no downstream crate implements `Scalar` for `Option<T>`, so `Option<T>` implements `Field` beside the bridge:
+Only the defining crate can implement `Scalar` for `Option<T>`. Downstream crates can implement it for `Box<Local>` because `Box` is fundamental and `Local` belongs to them.
+
 - `encode` stays required, as a `Display` supertrait shuts out foreign types (a quantity) and a `Self: Display` default fails `T: Scalar` callers
 
 ## [08]-[DIAGNOSTICS]

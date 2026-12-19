@@ -18,7 +18,8 @@ Choose a shape by the values it admits and the operations callers perform.
 Express ownership in the signature. Read through a borrow, consume an input to reuse its storage and return a view when the owner already outlives it.
 
 - Use `FnOnce` for a continuation called at most once, `FnMut` for a stateful visitor and `Fn` for shared access to a callable
-- Pass behavior as a function or closure. Use a trait when callers supply a family of related operations with shared invariants
+- Take a closure for one decision. Use a trait for related operations that must agree on a representation
+- Let a prepared value own the shared work. A query can borrow it and supply its own output buffer, visitor or stopping rule
 - Accept `IntoIterator` for one pass and a slice when the calculation needs indexed access or repeated traversal
 - Select an algorithm once before the traversal. Bind shared work once or use `LazyCell` when a branch may skip an expensive calculation
 - Return `impl Iterator` for lazy sequences and `impl Display` for rendering. Capture only the required borrows with `use<..>`
@@ -47,8 +48,7 @@ Capture the allocation's identity before awaiting. Compare and remove under one 
 - Use the predicate itself for a truth value, `then` for a deferred optional value and `bool::ok_or` for a failed requirement
 - Tuples evaluate every component before matching. Put a destructive read or dependent calculation in the arm that needs it
 - `then_some`, `and`, `or` and `unwrap_or` evaluate arguments eagerly. Their closure forms defer work until selected
-- Compose independent optional steps in order. An array of already executed calls starts every effect before iteration
-- Match the state that produced a flag when a branch needs its data. Keep the predicate itself for a yes or no answer
+- Keep effects in the chosen branch. An array of calls performs every effect before iteration begins
 
 ## [04]-[ITERATION]
 
@@ -119,7 +119,8 @@ Compute the next state and requested work from the current state, input and supp
 
 Measure costs at the caller's input sizes, including construction and retained storage.
 
-- Index each layout once. Resolve keys to dense slots or ordered positions to skip counts. State which duplicate wins
+- Index each layout once. Map sparse identifiers to dense slots and keep the original identity for results. State which duplicate wins
+- Reuse a plan while its inputs hold. A new right-hand side can reuse a factor, new coefficients can reuse the sparsity pattern
 - Borrowed slices and drained buffers can retain large allocations. Copy a small survivor that will outlive the rest
 - Borrow unescaped strings from stable input. Use an owned fallback for escape processing or streamed input
 - `size_hint` describes remaining items. The collector decides how much to reserve. Reuse bounded scratch across repeated transforms
