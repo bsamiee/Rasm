@@ -1,26 +1,18 @@
 import { assert, it } from '@effect/vitest';
-import { Boundaries } from '@rasm/metrics/measurement/boundaries';
-import { Instrument } from '@rasm/metrics/measurement/instrument';
-import { Operation } from '@rasm/metrics/measurement/operation';
-import { Unit } from '@rasm/metrics/measurement/unit';
+import { Operation } from '@rasm/metrics/operation';
 import { Array, Cause, Effect, Exit, Fiber, Metric, Schema, Stream, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const QueryAttributes = Schema.Struct({
-    pool: Schema.optionalKey(Schema.Literals(['default', 'replica'])),
-    table: Schema.optionalKey(Instrument.capped(Schema.NonEmptyString, { max: 16 })),
-});
+const QueryAttributes = Schema.Struct({ pool: Schema.optionalKey(Schema.Literals(['default', 'replica'])), table: Schema.optionalKey(Schema.NonEmptyString) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const query = Operation.make({
-    duration: { name: 'query.duration', boundaries: Boundaries.logarithmic({ min: 0.1, max: 1, precision: 0.35 }) },
-    count: { name: 'query.count', unit: Unit.count('query') },
-    attributes: QueryAttributes,
-    fixedAttributes: { system: 'postgresql', pool: 'default' },
-});
+const query = Operation.make(
+    { duration: Operation.duration('query.duration', Operation.relativeBoundaries({ min: 0.1, max: 1, precision: 0.35 })), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) },
+    { labels: (values: typeof QueryAttributes.Type = {}) => Schema.encodeSync(QueryAttributes)(values), limits: { table: 16 }, attributes: { system: 'postgresql', pool: 'default' } },
+);
 
 const recorded = (attributes: Metric.Metric.AttributeSet) => Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), query.count.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
@@ -103,19 +95,10 @@ it.effect(
             (table) => query.measure(Effect.void, { table }),
             { discard: true },
         ).pipe(
-            Effect.andThen(
-                Effect.all({
-                    admitted: recorded({ system: 'postgresql', pool: 'default', table: 'table-0' }),
-                    rejected: recorded({ system: 'postgresql', pool: 'default', table: 'table-16' }),
-                    overflow: recorded({ system: 'postgresql', pool: 'default', table: '_OTHER' }),
-                }),
-            ),
+            Effect.andThen(Effect.all({ admitted: recorded({ system: 'postgresql', pool: 'default', table: 'table-0' }), rejected: recorded({ system: 'postgresql', pool: 'default', table: 'table-16' }), overflow: recorded({ system: 'postgresql', pool: 'default', table: '_OTHER' }) })),
             Effect.provideService(Metric.MetricRegistry, new Map()),
         );
-        const secondRegistry = yield* query.measure(Effect.void, { table: 'table-16' }).pipe(
-            Effect.andThen(recorded({ system: 'postgresql', pool: 'default', table: 'table-16' })),
-            Effect.provideService(Metric.MetricRegistry, new Map()),
-        );
+        const secondRegistry = yield* query.measure(Effect.void, { table: 'table-16' }).pipe(Effect.andThen(recorded({ system: 'postgresql', pool: 'default', table: 'table-16' })), Effect.provideService(Metric.MetricRegistry, new Map()));
         assert.deepStrictEqual(firstRegistry, { admitted: [{ count: 1, sum: 0 }, 1], rejected: [{ count: 0, sum: 0 }, 0], overflow: [{ count: 1, sum: 0 }, 1] });
         assert.deepStrictEqual(secondRegistry, [{ count: 1, sum: 0 }, 1]);
     }),

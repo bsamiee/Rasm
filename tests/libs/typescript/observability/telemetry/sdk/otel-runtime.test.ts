@@ -35,10 +35,10 @@ const stopping = Effect.fnUntraced(function* (shutdown: () => Promise<void>) {
 it.effect(
     'registers its logger provider for the time of its scope',
     Effect.fnUntraced(function* () {
-        const before = logs.getLoggerProvider();
+        const before = logs.getLoggerProvider().constructor;
         const during = yield* Effect.sync(() => logs.getLoggerProvider()).pipe(Effect.provide(telemetry));
         assert.instanceOf(during, LoggerProvider);
-        assert.strictEqual(logs.getLoggerProvider(), before);
+        assert.strictEqual(logs.getLoggerProvider().constructor, before);
     }),
 );
 

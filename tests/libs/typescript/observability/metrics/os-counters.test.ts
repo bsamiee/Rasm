@@ -1,7 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { assertNone, assertSome } from '@effect/vitest/utils';
-import { OsCounters } from '@rasm/metrics/collectors/os-counters';
-import { ByteSize, Effect, FileSystem, Option, PlatformError, Result } from 'effect';
+import { OsCounters } from '@rasm/metrics/os-counters';
+import { ByteSize, Effect, FileSystem, PlatformError, Result } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -10,7 +9,7 @@ const unreadable = (reason: 'NotFound' | 'PermissionDenied' | 'Unknown') => Effe
 const read = (counter: 'interfaces' | 'memory' | 'process', files: Parameters<typeof FileSystem.layerNoop>[0]) =>
     Effect.gen(function* () {
         const counters = yield* OsCounters.make;
-        return yield* counters[counter] ?? Effect.die(counter);
+        return yield* counters[counter];
     }).pipe(Effect.provide(FileSystem.layerNoop(files)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -57,22 +56,5 @@ it.effect.each([
     'answers $answer when a read fails with $reason',
     Effect.fnUntraced(function* ({ reason, expected }) {
         assert.deepStrictEqual<unknown>(yield* Effect.result(read('interfaces', { readFileString: () => unreadable(reason) })), expected);
-    }),
-);
-
-it.effect(
-    'resolves an explicit OsCounters service before falling back to Linux procfs',
-    Effect.fnUntraced(function* () {
-        const explicit: OsCounters['Service'] = { memory: Effect.succeed({ used: ByteSize.bytes(512) }) };
-        const [fromExplicit, fromLinux, fromOtherHost, withoutFs] = yield* Effect.all([
-            OsCounters.resolve(false).pipe(Effect.provideService(OsCounters, explicit)),
-            OsCounters.resolve(true).pipe(Effect.provide(FileSystem.layerNoop({}))),
-            OsCounters.resolve(false).pipe(Effect.provide(FileSystem.layerNoop({}))),
-            OsCounters.resolve(true),
-        ]);
-        assertSome(fromExplicit, explicit);
-        assert.isTrue(Option.exists(fromLinux, ({ memory }) => memory !== undefined));
-        assertNone(fromOtherHost);
-        assertNone(withoutFs);
     }),
 );

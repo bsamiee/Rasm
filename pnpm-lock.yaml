@@ -2538,9 +2538,6 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
-      '@rasm/errors':
-        specifier: workspace:*
-        version: link:../../data/errors
     devDependencies:
       '@types/node':
         specifier: 26.6.12
@@ -3771,9 +3768,6 @@ importers:
 
   products/developer/nx/workspace:
     dependencies:
-      '@opentelemetry/semantic-conventions':
-        specifier: 'catalog:'
-        version: 1.45.0
       '@rasm/metrics':
         specifier: workspace:*
         version: link:../../../../libs/typescript/observability/metrics
@@ -5784,9 +5778,6 @@ importers:
 
   tests/libs/typescript/observability/metrics:
     devDependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(vitest@5.2.0-beta.2)

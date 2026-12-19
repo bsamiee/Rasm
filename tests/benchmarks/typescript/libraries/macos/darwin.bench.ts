@@ -7,7 +7,7 @@ import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
-import { OsCounters } from '@rasm/metrics/collectors/os-counters';
+import { OsCounters } from '@rasm/metrics/os-counters';
 import { SystemLog } from '@rasm/telemetry/logs/system';
 import { Array, Effect, Layer, Option, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -62,7 +62,7 @@ describe('@rasm/darwin', () => {
     it('kernel statistics through sysctl ifmib and host_statistics64', ({ bench }) =>
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Layer.build(KernelStatistics.pipe(Layer.provide(processes), Layer.provide(ffi))));
-            const sample = OsCounters.use(({ interfaces, memory }) => Effect.all({ interfaces: Option.fromUndefinedOr(interfaces).pipe(Effect.fromOption, Effect.flatten), memory: Option.fromUndefinedOr(memory).pipe(Effect.fromOption, Effect.flatten) }));
+            const sample = OsCounters.use(({ interfaces, memory }) => Effect.all({ interfaces, memory }));
             yield* Effect.promise(() =>
                 Workload.measure(bench, [[1, sample]], (workload) => [
                     workload('kernelStatistics.sample every interface', {
@@ -84,8 +84,6 @@ describe('@rasm/darwin', () => {
                 { width: 480, height: 270 },
                 { width: 1920, height: 1080 },
             ].map(({ width, height }) => [width * height, { width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) }] as const);
-            yield* Effect.promise(() =>
-                Workload.measure(bench, frames, (workload) => [workload('vision.recognizeText rgba pixels', { work: (image) => run(Vision.use((vision) => vision.recognizeText(image, { languages: LANGUAGES, words: [], level: 'Fast' }))), verify: (lines) => assert.deepStrictEqual(lines, []) })]),
-            );
+            yield* Effect.promise(() => Workload.measure(bench, frames, (workload) => [workload('vision.recognizeText rgba pixels', { work: (image) => run(Vision.use((vision) => vision.recognizeText(image, { languages: LANGUAGES, words: [], level: 'Fast' }))), verify: (lines) => assert.deepStrictEqual(lines, []) })]));
         }).pipe(Effect.scoped, Effect.runPromise));
 });

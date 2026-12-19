@@ -2,7 +2,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Plugin } from '@rasm/nx/plugin';
 import { Array, Config, Effect, Predicate, Record, Schema } from 'effect';
-import { TaskTelemetry } from '#/task-telemetry';
+import { recordTasks } from '#/record-tasks';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -104,7 +104,7 @@ const plugin = Plugin({
                       Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset', '--only-cache', '--only-workspace-data', '--only-daemon'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
                       Effect.when(live),
                   );
-            yield* TaskTelemetry.record(context);
+            yield* recordTasks(context);
         }),
     },
 });

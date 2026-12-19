@@ -1,0 +1,75 @@
+import process from 'node:process';
+import { getHeapSpaceStatistics } from 'node:v8';
+import { assert, it } from '@effect/vitest';
+import { METRIC_V8JS_GC_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { Operation } from '@rasm/metrics/operation';
+import { V8Collector } from '@rasm/metrics/v8.node';
+import { Array, Effect, Layer, Metric, Number, Predicate, Record, Result, Schedule, Struct } from 'effect';
+import { TestClock } from 'effect/testing';
+import { vi } from 'vitest';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const collected = Effect.map(Metric.snapshot, (entries) =>
+    Record.map(
+        Array.groupBy(
+            Array.filterMap(entries, (entry) => {
+                const value = (entry.type === 'Counter' ? entry.state.count : undefined) ?? (entry.type === 'Gauge' ? entry.state.value : undefined);
+                return value === undefined ? Result.failVoid : Result.succeed({ id: entry.id, attributes: Record.remove(entry.attributes ?? {}, 'unit'), value });
+            }),
+            Struct.get('id'),
+        ),
+        Array.map(Struct.omit(['id'])),
+    ),
+);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.effect(
+    'reports an empty delay histogram and event loop utilization at the start of each scope',
+    Effect.fnUntraced(function* () {
+        const initial = yield* Layer.build(V8Collector.eventLoop(Schedule.recurs(0))).pipe(Effect.andThen(collected), Effect.scoped, Effect.provideService(Metric.MetricRegistry, new Map()));
+        const delayNames = ['min', 'max', 'mean', 'stddev', 'p50', 'p90', 'p99'] as const;
+        assert.deepStrictEqual(
+            delayNames.map((stat) => initial[`nodejs.eventloop.delay.${stat}`]?.[0]?.value),
+            [0, 0, 0, 0, 0, 0, 0],
+        );
+        const utilization = initial['nodejs.eventloop.utilization']?.[0]?.value;
+        assert.isTrue(Predicate.isNumber(utilization) && Number.Number.isFinite(utilization) && utilization >= 0 && utilization <= 1);
+        const active = initial['nodejs.eventloop.time']?.find(({ attributes }) => attributes['nodejs.eventloop.state'] === 'active')?.value;
+        assert.isTrue(Predicate.isNumber(active) && active >= 0);
+    }),
+);
+
+it.effect(
+    'reports V8 heap spaces, GC duration, and bounded active resources without overwriting or prematurely deleting _OTHER',
+    Effect.fnUntraced(
+        function* () {
+            const activeResources = vi.spyOn(process, 'getActiveResourcesInfo').mockReturnValueOnce(['Timeout', 'TCPWrap', 'Timeout', 'PipeWrap', 'TTYWrap', '_OTHER']).mockReturnValueOnce(['Timeout', 'TTYWrap']).mockReturnValueOnce(['Timeout']);
+            const duration = Operation.duration(METRIC_V8JS_GC_DURATION, Metric.linearBoundaries({ start: 0, width: 0.01, count: 10 }));
+            yield* V8Collector.heap(Schedule.spaced('1 second'), 2).pipe(Layer.merge(V8Collector.garbageCollection(duration)), Layer.build);
+            yield* duration.pipe(Metric.withAttributes({ 'v8js.gc.type': 'minor' }), Metric.update('12 millis'));
+            const first = yield* collected;
+            assert.deepStrictEqual(
+                ['v8js.memory.heap.space.size', 'v8js.memory.heap.used', 'v8js.memory.heap.space.available_size', 'v8js.memory.heap.space.physical_size'].map((id) => first[id]?.length),
+                Array.replicate(getHeapSpaceStatistics().length, 4),
+            );
+            assert.sameDeepMembers(first['v8js.resource.active'] ?? [], [
+                { attributes: { 'v8js.resource.type': 'Timeout' }, value: 2n },
+                { attributes: { 'v8js.resource.type': 'TCPWrap' }, value: 1n },
+                { attributes: { 'v8js.resource.type': '_OTHER' }, value: 3n },
+            ]);
+            const gc = (yield* Metric.snapshot).find((entry) => entry.id === 'v8js.gc.duration');
+            assert.isTrue(gc?.type === 'Histogram' && gc.state.count === 1 && gc.state.sum === 0.012 && gc.attributes?.['v8js.gc.type'] === 'minor');
+            yield* TestClock.adjust('1 second');
+            assert.sameDeepMembers((yield* collected)['v8js.resource.active'] ?? [], [
+                { attributes: { 'v8js.resource.type': 'Timeout' }, value: 1n },
+                { attributes: { 'v8js.resource.type': '_OTHER' }, value: 1n },
+            ]);
+            yield* TestClock.adjust('1 second');
+            assert.sameDeepMembers((yield* collected)['v8js.resource.active'] ?? [], [{ attributes: { 'v8js.resource.type': 'Timeout' }, value: 1n }]);
+            assert.strictEqual(activeResources.mock.calls.length, 3);
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
+);

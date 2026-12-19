@@ -4,19 +4,15 @@ import process, { type ProcessEventMap } from 'node:process';
 import { OtelLogger, OtelTracer, Resource } from '@effect/opentelemetry';
 import { layer } from '@effect/platform-node/NodeServices';
 import { type DiagLogger, DiagLogLevel, diag, ROOT_CONTEXT, trace } from '@opentelemetry/api';
-import { diagLogLevelFromString, getStringFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
+import { diagLogLevelFromString, getBooleanFromEnv, getStringFromEnv, getStringListFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
 import type { ConfigurationModel } from '@opentelemetry/sdk-config';
 import type { StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { HostCollector } from '@rasm/metrics/collectors/host.node';
-import { V8Collector } from '@rasm/metrics/collectors/v8.node';
-import { hostResource } from '@rasm/metrics/host-resource.node';
-import { Meter } from '@rasm/metrics/meter';
-import { OtlpExport } from '@rasm/metrics/otlp';
+import { V8Collector } from '@rasm/metrics/v8.node';
 import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Exit, Formatter, Function, Iterable, Layer, Logger, LogLevel, Metric, MutableHashMap, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpTraceContext } from 'effect/http';
-import type { OtlpMetrics } from 'effect/observability';
+import { type OtlpExporter, OtlpMetrics, type OtlpSerialization } from 'effect/observability';
 import { UserDirectories } from 'effect/persistence';
 import { LogRecord } from '#/logs/record';
 import { RotatingFile } from '#/logs/rotating-file.node';
@@ -29,24 +25,13 @@ import { OtelRuntime } from '#/sdk/otel-runtime';
 interface NodeOptions extends Partial<Parameters<typeof LogRecord.layer>[1]> {
     readonly resource: Parameters<typeof Resource.configToAttributes>[0];
     readonly file?: { readonly path: string; readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined } | undefined;
-    readonly metrics?:
-        | false
-        | {
-              readonly collect?: readonly (typeof COLLECTOR_SCOPES)[number][] | undefined;
-              readonly export?: boolean | undefined;
-              readonly lifetime?: (typeof OtlpExport.Lifetime)['Type'] | undefined;
-              readonly temporality?: OtlpMetrics.AggregationTemporality | undefined;
-              readonly monitoringPrecision?: number | undefined;
-              readonly pollInterval?: Duration.Input | undefined;
-          }
-        | undefined;
+    readonly metrics?: false | { readonly collect?: Layer.Layer<never> | undefined; readonly export?: false | Layer.Layer<OtlpExporter.Flusher, never, HttpClient.HttpClient | OtlpSerialization.OtlpSerialization> | undefined } | undefined;
     readonly sdk?: Omit<StartSdkFromEnvOptions, 'metricReaders' | 'views'> | undefined;
     readonly shutdownTimeout?: Duration.Input | undefined;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const COLLECTOR_SCOPES = ['fibers', 'eventLoop', 'v8', 'process', 'system'] as const;
 const DIAG_LEVELS: Record<keyof DiagLogger, LogLevel.Severity> = { error: 'Error', warn: 'Warn', info: 'Info', debug: 'Debug', verbose: 'Trace' };
 const CONFIG_DIAG_LEVELS: Record.ReadonlyRecord<string, DiagLogLevel> = { trace: DiagLogLevel.ALL, trace2: DiagLogLevel.VERBOSE, trace3: DiagLogLevel.VERBOSE, trace4: DiagLogLevel.VERBOSE, fatal: DiagLogLevel.NONE, fatal2: DiagLogLevel.NONE, fatal3: DiagLogLevel.NONE, fatal4: DiagLogLevel.NONE };
 
@@ -113,13 +98,9 @@ const startSdk = (launch: { readonly start: () => { readonly shutdown: () => Pro
     ).pipe(Effect.asVoid);
 
 const activeSignalsLayer = Effect.fnUntraced(function* (instrumentations: StartSdkFromEnvOptions['instrumentations']) {
-    const [traceSdk, logsSdk] = yield* Effect.all(
-        [
-            importModule(() => import('@opentelemetry/sdk-trace'), '@opentelemetry/sdk-trace').pipe(Effect.tapError(warnFailure), Effect.option),
-            importModule(() => import('@opentelemetry/sdk-logs'), '@opentelemetry/sdk-logs').pipe(Effect.tapError(warnFailure), Effect.option),
-        ],
-        { concurrency: 'unbounded' },
-    );
+    const [traceSdk, logsSdk] = yield* Effect.all([importModule(() => import('@opentelemetry/sdk-trace'), '@opentelemetry/sdk-trace').pipe(Effect.tapError(warnFailure), Effect.option), importModule(() => import('@opentelemetry/sdk-logs'), '@opentelemetry/sdk-logs').pipe(Effect.tapError(warnFailure), Effect.option)], {
+        concurrency: 'unbounded',
+    });
     yield* Option.liftPredicate(instrumentations?.flat() ?? [], Array.isReadonlyArrayNonEmpty).pipe(
         Option.map(
             Effect.fnUntraced(function* (flat) {
@@ -142,63 +123,20 @@ const activeSignalsLayer = Effect.fnUntraced(function* (instrumentations: StartS
     );
 });
 
-const nodeMetricsLayer = (options: NodeOptions): Layer.Layer<never> =>
-    options.metrics === false
+const signalEnabled = (key: string) => {
+    const names = getStringListFromEnv(key) ?? [];
+    return names.length > 0 && !names.includes('none') && !getBooleanFromEnv('OTEL_SDK_DISABLED');
+};
+
+const nodeMetricsLayer = ({ resource, metrics }: NodeOptions): Layer.Layer<never> =>
+    metrics === false
         ? Layer.empty
         : Layer.unwrap(
               Effect.gen(function* () {
-                  const config = options.metrics;
-                  const selectedScopes = config?.collect ?? COLLECTOR_SCOPES;
-                  const fibersEnabled = Array.contains(selectedScopes, 'fibers');
-                  const detected = { attributes: hostResource() };
+                  const collect = metrics?.collect ?? (metrics !== undefined || signalEnabled('OTEL_METRICS_EXPORTER') ? Layer.merge(Metric.enableRuntimeMetricsLayer, V8Collector.layer()) : Layer.empty);
                   const http = Option.match(yield* Effect.serviceOption(HttpClient.HttpClient), { onNone: () => FetchHttpClient.layer, onSome: (client) => Layer.succeed(HttpClient.HttpClient, client) });
-                  const fiberLayer = fibersEnabled ? Metric.enableRuntimeMetricsLayer : Metric.disableRuntimeMetricsLayer;
-                  const meterLayer =
-                      config?.export === false
-                          ? Layer.mergeAll(
-                                Layer.effect(
-                                    Meter,
-                                    Meter.make({
-                                        ...(config.lifetime !== undefined && { lifetime: config.lifetime }),
-                                        ...(config.temporality !== undefined && { temporality: config.temporality }),
-                                        resource: { ...options.resource, attributes: { ...detected.attributes, ...options.resource.attributes } },
-                                    }),
-                                ),
-                                fiberLayer,
-                            )
-                          : OtlpExport.layer({
-                                defaults: detected,
-                                resource: options.resource,
-                                ...(config?.lifetime !== undefined && { lifetime: config.lifetime }),
-                                ...(config?.temporality !== undefined && { temporality: config.temporality }),
-                                ...(options.shutdownTimeout !== undefined && { shutdownTimeout: options.shutdownTimeout }),
-                                ...(config !== undefined && { fiberMetrics: fibersEnabled }),
-                            }).pipe(Layer.provide(http));
-                  const built = yield* Layer.build(meterLayer);
-                  const meter = Context.get(built, Meter);
-                  const attachCollectors = meter.active || config !== undefined;
-                  const v8Scopes = attachCollectors ? Array.filter(['eventLoop', 'v8'] as const, (scope) => Array.contains(selectedScopes, scope)) : [];
-                  const hostScopes = attachCollectors ? Array.filter(['process', 'system'] as const, (scope) => Array.contains(selectedScopes, scope)) : [];
-                  const collectorLayers = [
-                      ...Option.liftPredicate(v8Scopes, Array.isReadonlyArrayNonEmpty).pipe(
-                          Option.map((scopes) =>
-                              V8Collector.layer({
-                                  scopes,
-                                  ...(config?.monitoringPrecision !== undefined && { resolution: config.monitoringPrecision }),
-                                  ...(config?.pollInterval !== undefined && { pollInterval: config.pollInterval }),
-                                  temporality: meter.temporality,
-                              }),
-                          ),
-                          Option.toArray,
-                      ),
-                      ...Option.liftPredicate(hostScopes, Array.isReadonlyArrayNonEmpty).pipe(
-                          Option.map((scopes) => HostCollector.layer({ scopes, ...(config?.pollInterval !== undefined && { pollInterval: config.pollInterval }), temporality: meter.temporality })),
-                          Option.toArray,
-                      ),
-                  ];
-                  const provided = Layer.succeedContext(built).pipe(Layer.merge(Layer.succeed(Metric.MetricRegistry, meter.registry)));
-                  const collectors = Layer.mergeAll(Layer.empty, ...collectorLayers).pipe(Layer.provideMerge(provided));
-                  return meter.active && collectorLayers.length > 0 ? Layer.effectDiscard(Effect.addFinalizer(() => meter.flush)).pipe(Layer.provideMerge(collectors)) : collectors;
+                  const exporter = metrics?.export ?? OtlpMetrics.layerFromConfig({ resource });
+                  return exporter === false ? collect : exporter.pipe(Layer.provide([http, OtlpTelemetry.serialization]), Layer.provideMerge(collect));
               }),
           );
 
@@ -294,8 +232,7 @@ const NodeTelemetry = {
                     UndefinedOr.match(getStringFromEnv('OTEL_CONFIG_FILE'), {
                         onUndefined: Effect.fnUntraced(function* () {
                             const { instrumentations, ...overrides } = options.sdk ?? {};
-                            const exporters = yield* Effect.mapError(OtlpTelemetry.exporters, (error) => new Cause.UnknownError(error, error.message));
-                            const active = { spanProcessors: (overrides.spanProcessors ?? exporters.TRACES).length > 0, logRecordProcessors: (overrides.logRecordProcessors ?? exporters.LOGS).length > 0 };
+                            const active = { spanProcessors: Boolean(overrides.spanProcessors?.length ?? signalEnabled('OTEL_TRACES_EXPORTER')), logRecordProcessors: Boolean(overrides.logRecordProcessors?.length ?? signalEnabled('OTEL_LOGS_EXPORTER')) };
                             const launch = Effect.gen(function* () {
                                 const { startNodeSdk } = yield* importModule(() => import('@opentelemetry/sdk-node'), 'OpenTelemetry Node SDK');
                                 const diagLevel = diagLevelFromEnv(overrides.logLevel);
@@ -349,9 +286,8 @@ const NodeTelemetry = {
                                 }),
                             );
                             const model = yield* Effect.fromOption(MutableRef.get(inspected), () => new Cause.UnknownError(configFile, 'OpenTelemetry config file failed to load, SDK disabled'));
-                            return yield* model.disabled === true
-                                ? Effect.succeed(Layer.empty)
-                                : Exit.match(started, { onFailure: () => Effect.succeed(Layer.empty), onSuccess: () => activeSignalsLayer(options.sdk?.instrumentations) }).pipe(Effect.map((traceLogLayer) => Layer.merge(traceLogLayer, nodeMetricsLayer(options))));
+                            const traceLogLayer = yield* model.disabled !== true && Exit.isSuccess(started) ? activeSignalsLayer(options.sdk?.instrumentations) : Effect.succeed(Layer.empty);
+                            return model.disabled === true ? Layer.empty : Layer.merge(traceLogLayer, nodeMetricsLayer(options));
                         }),
                     }).pipe(
                         Effect.catch((error) => warnFailure(error).pipe(Effect.as(Layer.empty))),

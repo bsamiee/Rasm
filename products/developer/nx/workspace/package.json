@@ -16,7 +16,6 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/metrics": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",

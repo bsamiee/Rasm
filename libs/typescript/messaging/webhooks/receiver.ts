@@ -1,13 +1,11 @@
-import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_RECEIVE, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Problem } from '@rasm/http/message/problem';
 import { Egress } from '@rasm/http/policy/egress';
-import { Boundaries } from '@rasm/metrics/measurement/boundaries';
-import { Operation } from '@rasm/metrics/measurement/operation';
-import { Unit } from '@rasm/metrics/measurement/unit';
-import { Array, type Duration, Effect, Filter, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types, UndefinedOr } from 'effect';
+import { Operation } from '@rasm/metrics/operation';
+import { Array, type Duration, Effect, Filter, Function, type Layer, Metric, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types, UndefinedOr } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, type HttpStatus, Url } from 'effect/http';
 import type { Endpoint } from '#/endpoint';
@@ -65,11 +63,10 @@ const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
 class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     // --- [METRICS]
 
-    static readonly metrics = Operation.make({
-        duration: { name: METRIC_MESSAGING_PROCESS_DURATION, boundaries: Boundaries.logarithmic({ min: 0.005, max: 10, precision: 0.35 }) },
-        count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, unit: Unit.count('message') },
-        fixedAttributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'receive' },
-    });
+    static readonly metrics = Operation.make(
+        { duration: Operation.duration(METRIC_MESSAGING_PROCESS_DURATION, Operation.relativeBoundaries({ min: 0.005, max: 10, precision: 0.35 })), count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
+        { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_RECEIVE } },
+    );
 
     // --- [CONSTRUCTORS]
 

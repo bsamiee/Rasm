@@ -125,15 +125,12 @@ it.effect(
 );
 
 it.effect(
-    'populates process.cpu.time without registering an OpenTelemetry meter provider when export is disabled',
+    'populates v8js.memory.heap.used without registering an OpenTelemetry meter provider when export is disabled',
     Effect.fnUntraced(function* () {
         yield* environment({});
         const before = metrics.getMeterProvider();
-        const [snapshot, during] = yield* Effect.all([Metric.snapshot, Effect.sync(() => metrics.getMeterProvider())]).pipe(
-            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: { collect: ['process'], export: false } })),
-            Effect.provideService(Metric.MetricRegistry, new Map()),
-        );
-        assert.isTrue(snapshot.some(({ id }) => id === 'process.cpu.time'));
+        const [snapshot, during] = yield* Effect.all([Metric.snapshot, Effect.sync(() => metrics.getMeterProvider())]).pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: { export: false } })), Effect.provideService(Metric.MetricRegistry, new Map()));
+        assert.isTrue(snapshot.some(({ id }) => id === 'v8js.memory.heap.used'));
         assert.strictEqual(during, before);
     }),
 );
@@ -152,21 +149,22 @@ it.effect(
 );
 
 it.effect(
-    'wires HostCollector onto an isolated ephemeral registry and exports process.cpu.time on scope close',
+    'exports the scoped collector’s v8js.memory.heap.used on scope close',
     Effect.fnUntraced(function* () {
-        yield* environment({ OTEL_METRICS_EXPORTER: undefined, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
+        yield* environment({ OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
         const { requests, client } = yield* captureRequests;
-        const ambient: Metric.MetricRegistry = new Map();
+        const registry: Metric.MetricRegistry = new Map();
         yield* Effect.void.pipe(
-            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: { collect: ['process'], lifetime: 'ephemeral' } })),
+            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: {} })),
             Effect.provideService(HttpClient.HttpClient, client),
-            Effect.provideService(Metric.MetricRegistry, ambient),
+            Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
+            Effect.provideService(Metric.MetricRegistry, registry),
         );
         const sent = yield* Queue.take(requests);
         const payload = new TextDecoder('latin1').decode(yield* Effect.promise(() => sent.bytes()));
         assert.deepStrictEqual([sent.method, sent.url, sent.headers.get('content-type')], ['POST', 'https://collector.test/v1/metrics', 'application/x-protobuf']);
-        assert.isTrue(payload.includes('process.cpu.time'));
-        assert.strictEqual(ambient.size, 0);
+        assert.isTrue(payload.includes('v8js.memory.heap.used'));
+        assert.isFalse(Array.fromIterable(registry.values()).some(({ id }) => id === 'v8js.memory.heap.used'));
         assert.deepStrictEqual(yield* Queue.clear(requests), []);
     }),
 );
@@ -175,10 +173,11 @@ it.effect(
     'exports OTLP protobuf when OTEL_EXPORTER_OTLP_METRICS_ENDPOINT is set and skips collectors when OTEL_METRICS_EXPORTER is none',
     Effect.fnUntraced(function* () {
         const { requests, client } = yield* captureRequests;
-        yield* environment({ OTEL_METRICS_EXPORTER: undefined, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
+        yield* environment({ OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
         yield* Metric.update(Metric.counter('jobs.completed'), 1).pipe(
             Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [] })),
             Effect.provideService(HttpClient.HttpClient, client),
+            Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
             Effect.provideService(Metric.MetricRegistry, new Map()),
         );
         const sent = yield* Queue.take(requests);
@@ -188,6 +187,7 @@ it.effect(
         const inactiveSnapshot = yield* Metric.snapshot.pipe(
             Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [] })),
             Effect.provideService(HttpClient.HttpClient, client),
+            Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
             Effect.provideService(Metric.MetricRegistry, new Map()),
         );
         assert.deepStrictEqual(inactiveSnapshot, []);

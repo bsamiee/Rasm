@@ -1,10 +1,9 @@
 {
     "name": "@rasm/test-metrics",
     "private": true,
-    "description": "@rasm/metrics suites covering units, boundaries, instruments, operations, collectors, and OTLP export",
+    "description": "Operation timing, OS counters and Node observations",
     "type": "module",
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/metrics": "workspace:*",

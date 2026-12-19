@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import type { TaskResult } from '@nx/devkit';
-import { isCI, nxVersion } from '@nx/devkit/internal';
+import { nxVersion } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Bytes, MutableList, Option, Record, Result, Schema } from 'effect';
@@ -48,27 +48,11 @@ const MetricsData = Schema.Struct({
                         Schema.Struct({
                             name: Schema.String,
                             unit: Schema.String,
-                            sum: Schema.optionalKey(
-                                Schema.Struct({
-                                    aggregationTemporality: Schema.Int,
-                                    isMonotonic: Schema.Boolean,
-                                    dataPoints: Schema.Array(Schema.Struct({ asDouble: Schema.Finite, asInt: Schema.BigInt, attributes: Schema.Array(KeyValue) })),
-                                }),
-                            ),
+                            sum: Schema.optionalKey(Schema.Struct({ aggregationTemporality: Schema.Int, isMonotonic: Schema.Boolean, dataPoints: Schema.Array(Schema.Struct({ asDouble: Schema.Finite, asInt: Schema.BigInt, attributes: Schema.Array(KeyValue) })) })),
                             histogram: Schema.optionalKey(
                                 Schema.Struct({
                                     aggregationTemporality: Schema.Int,
-                                    dataPoints: Schema.Array(
-                                        Schema.Struct({
-                                            count: Schema.BigInt,
-                                            sum: Schema.Finite,
-                                            min: Schema.Finite,
-                                            max: Schema.Finite,
-                                            bucketCounts: Schema.Array(Schema.BigInt),
-                                            explicitBounds: Schema.Array(Schema.Finite),
-                                            attributes: Schema.Array(KeyValue),
-                                        }),
-                                    ),
+                                    dataPoints: Schema.Array(Schema.Struct({ count: Schema.BigInt, sum: Schema.Finite, min: Schema.Finite, max: Schema.Finite, bucketCounts: Schema.Array(Schema.BigInt), explicitBounds: Schema.Array(Schema.Finite), attributes: Schema.Array(KeyValue) })),
                                 }),
                             ),
                         }),
@@ -168,16 +152,20 @@ const metricsRegistry = ProtobufDescriptor.make([
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stubOtelEnv = (overrides: Record.ReadonlyRecord<string, string | undefined>) => {
-    OTEL_ENV_KEYS.forEach((key) => vi.stubEnv(key, undefined));
-    Record.toEntries(overrides).forEach(([key, value]) => vi.stubEnv(key, value));
+    OTEL_ENV_KEYS.forEach((key) => {
+        vi.stubEnv(key, undefined);
+    });
+    Record.toEntries({ OTEL_METRICS_EXPORTER: 'otlp', ...overrides }).forEach(([key, value]) => {
+        vi.stubEnv(key, value);
+    });
 };
 
 const decodeMetrics = (body: Uint8Array) => {
     const message = Option.getOrThrow(Option.fromUndefinedOr(Result.getOrThrow(metricsRegistry).getMessage('opentelemetry.proto.metrics.v1.MetricsData')));
-    return Schema.decodeUnknownSync(MetricsData)(Result.getOrThrow(ProtobufMessage.decode(message)(body)));
+    return ProtobufMessage.decode(message)(body).pipe(Result.getOrThrow, Schema.decodeUnknownSync(MetricsData));
 };
 
-const attributesOf = (items: readonly typeof KeyValue.Type[]): Record.ReadonlyRecord<string, string> => Record.fromEntries(items.map(({ key, value }) => [key, value?.stringValue ?? ''] as const));
+const attributesOf = (items: readonly (typeof KeyValue.Type)[]): Record.ReadonlyRecord<string, string> => Record.fromEntries(items.map(({ key, value }) => [key, value?.stringValue ?? ''] as const));
 
 const makeTask = ({
     project,
@@ -288,21 +276,19 @@ describe('postTasksExecution', () => {
             makeTask({ project: 'j', target: 'typecheck', status: 'success', cache: true }),
         ];
         const taskResults = Record.fromEntries(tasks.map((entry) => [entry.task.id, entry] as const));
-        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url });
+        stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=ci' });
 
         await plugin.postTasksExecution?.({}, { id: 'run-metrics', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults });
 
         const firstRequests = MutableList.toArray(collector.requests);
+
         expect(firstRequests).toHaveLength(1);
         expect({ method: firstRequests[0]?.method, contentType: firstRequests[0]?.contentType }).toStrictEqual({ method: 'POST', contentType: 'application/x-protobuf' });
 
         const firstPayload = decodeMetrics(firstRequests[0]?.body ?? new Uint8Array());
         const firstResource = attributesOf(firstPayload.resourceMetrics[0]?.resource?.attributes ?? []);
-        expect({ serviceName: firstResource['service.name'], serviceVersion: firstResource['service.version'], environment: firstResource['deployment.environment.name'] }).toStrictEqual({
-            serviceName: 'nx',
-            serviceVersion: expectedVersion,
-            environment: isCI() === false ? 'development' : 'ci',
-        });
+
+        expect({ serviceName: firstResource['service.name'], serviceVersion: firstResource['service.version'], environment: firstResource['deployment.environment.name'] }).toStrictEqual({ serviceName: 'nx', serviceVersion: expectedVersion, environment: 'ci' });
 
         const firstMetrics = Record.fromEntries((firstPayload.resourceMetrics[0]?.scopeMetrics[0]?.metrics ?? []).map((metric) => [metric.name, metric] as const));
         const taskPoints = firstMetrics['nx.tasks']?.sum?.dataPoints ?? [];
@@ -312,25 +298,23 @@ describe('postTasksExecution', () => {
 
         expect(firstMetrics['nx.tasks']?.sum?.aggregationTemporality).toBe(1);
         expect(new Set(taskPoints.map((point) => attributesOf(point.attributes)['nx.task.outcome']))).toStrictEqual(new Set(['local_hit', 'remote_hit', 'miss', 'uncacheable', 'failure', 'skipped', 'stopped']));
-        expect(taskPoints.some((point) => 'unit' in attributesOf(point.attributes))).toBe(false);
+        expect(firstMetrics['nx.tasks']?.unit).toBe('{task}');
         expect(firstMetrics['nx.task.duration']?.histogram?.aggregationTemporality).toBe(1);
         expect(new Set(durationPoints.map((point) => attributesOf(point.attributes)['nx.task.project']))).toStrictEqual(new Set(['a', 'b', 'c', 'd', 'e', 'f', 'i']));
-        expect(durationPoints.some((point) => 'unit' in attributesOf(point.attributes))).toBe(false);
+        expect(firstMetrics['nx.task.duration']?.unit).toBe('s');
         expect({ count: reversedPoint?.count, sum: reversedPoint?.sum, min: reversedPoint?.min, max: reversedPoint?.max }).toStrictEqual({ count: 1n, sum: 0, min: 0, max: 0 });
         expect(runPoints).toHaveLength(1);
-        expect({ temporality: firstMetrics['nx.run.duration']?.histogram?.aggregationTemporality, outcome: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.outcome'], count: runPoints[0]?.count, sum: runPoints[0]?.sum }).toStrictEqual({
-            temporality: 1,
-            outcome: 'failure',
-            count: 1n,
-            sum: 60,
-        });
+        expect({ temporality: firstMetrics['nx.run.duration']?.histogram?.aggregationTemporality, outcome: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.outcome'], count: runPoints[0]?.count, sum: runPoints[0]?.sum }).toStrictEqual({ temporality: 1, outcome: 'failure', count: 1n, sum: 60 });
 
         stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=production,host.name=derby' });
         await plugin.postTasksExecution?.({}, { id: 'run-override', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 2000, taskResults });
 
         const afterOverride = MutableList.toArray(collector.requests);
+
         expect(afterOverride).toHaveLength(2);
+
         const secondResource = attributesOf(decodeMetrics(afterOverride[1]?.body ?? new Uint8Array()).resourceMetrics[0]?.resource?.attributes ?? []);
+
         expect({ serviceName: secondResource['service.name'], serviceVersion: secondResource['service.version'], environment: secondResource['deployment.environment.name'], hostName: secondResource['host.name'] }).toStrictEqual({
             serviceName: 'nx',
             serviceVersion: expectedVersion,
@@ -390,16 +374,21 @@ describe('postTasksExecution', () => {
         await plugin.postTasksExecution?.({}, { id: 'run-collapsed', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 0, endTime: 1000, taskResults: Record.fromEntries(passingMany.map((entry) => [entry.task.id, entry] as const)) });
 
         const collapsedSummary = readFileSync(collapsedPath, 'utf-8');
+
         expect(collapsedSummary).toContain('### Nx · 11 tasks · 1s · 100% cache hit');
         expect(collapsedSummary).toContain('\n<details>\n');
         expect(collapsedSummary).not.toContain('<details open>');
 
         const failedLargePath = join(workspace.root, 'failed-large-summary.md');
         stubOtelEnv({ OTEL_SDK_DISABLED: 'true', GITHUB_STEP_SUMMARY: failedLargePath });
-        const failingMany = [...Array.makeBy(10, (index) => makeTask({ project: `pkg-${String(index + 1).padStart(2, '0')}`, target: 'build', status: 'local-cache', cache: true, startTime: 1000, endTime: 2000 })), makeTask({ project: 'pkg-11', target: 'build', status: 'failure', cache: true, startTime: 1000, endTime: 2000 })];
+        const failingMany = [
+            ...Array.makeBy(10, (index) => makeTask({ project: `pkg-${String(index + 1).padStart(2, '0')}`, target: 'build', status: 'local-cache', cache: true, startTime: 1000, endTime: 2000 })),
+            makeTask({ project: 'pkg-11', target: 'build', status: 'failure', cache: true, startTime: 1000, endTime: 2000 }),
+        ];
         await plugin.postTasksExecution?.({}, { id: 'run-failed-large', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 0, endTime: 1000, taskResults: Record.fromEntries(failingMany.map((entry) => [entry.task.id, entry] as const)) });
 
         const failedLargeSummary = readFileSync(failedLargePath, 'utf-8');
+
         expect(failedLargeSummary).toContain('\n<details open>\n');
         expect(failedLargeSummary.indexOf('| `pkg-11` | `build` | Failure | 1s |')).toBeLessThan(failedLargeSummary.indexOf('| `pkg-01` | `build` | Local hit | 1s |'));
     });

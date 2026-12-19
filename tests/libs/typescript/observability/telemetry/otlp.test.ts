@@ -81,46 +81,20 @@ it.effect.each([
 );
 
 it.effect.each([
-    { when: 'OTLP metrics have an endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, option: undefined, enabled: true },
-    { when: 'OTLP metrics have an endpoint of their own', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, option: undefined, enabled: true },
-    { when: 'OTLP metrics have no endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp' }, option: undefined, enabled: false },
-    { when: 'the option enables them without an exporter', env: {}, option: true, enabled: true },
-    { when: 'the option disables them', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, option: false, enabled: false },
-    { when: 'a metrics endpoint is set without OTEL_METRICS_EXPORTER', env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, option: undefined, enabled: true },
-    { when: 'only the shared OTLP endpoint is set without OTEL_METRICS_EXPORTER', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, option: undefined, enabled: false },
-    { when: 'OTEL_METRICS_EXPORTER is none', env: { OTEL_METRICS_EXPORTER: 'none', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, option: undefined, enabled: false },
+    { when: 'OTLP metrics have an endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, enabled: true },
+    { when: 'OTLP metrics have an endpoint of their own', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, enabled: true },
+    { when: 'OTLP metrics have no endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp' }, enabled: false },
+    { when: 'the SDK is disabled', env: { OTEL_SDK_DISABLED: 'true', OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, enabled: false },
+    { when: 'only a metrics endpoint is set', env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, enabled: false },
+    { when: 'only the shared OTLP endpoint is set', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, enabled: false },
+    { when: 'OTEL_METRICS_EXPORTER is none', env: { OTEL_METRICS_EXPORTER: 'none', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, enabled: false },
 ])(
-    'answers $enabled to fiber metrics when $when',
-    Effect.fnUntraced(function* ({ env, option, enabled }) {
-        const collector = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response())));
-        const fiberMetrics = yield* Metric.FiberRuntimeMetrics.pipe(Effect.provide(OtlpTelemetry.layerFromConfig({ sinks: [], fiberMetrics: option, resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), environment(env)]))));
-        assert.strictEqual(fiberMetrics !== undefined, enabled);
-    }),
-);
-
-it.effect.each([
-    { setting: 'a list with spaces and repeats', env: { OTEL_TRACES_EXPORTER: ' otlp , console,otlp' }, expected: ['otlp', 'console'] },
-    { setting: 'a list holding none', env: { OTEL_TRACES_EXPORTER: 'otlp,none' }, expected: [] },
-    { setting: 'a disabled SDK', env: { OTEL_TRACES_EXPORTER: 'otlp', OTEL_SDK_DISABLED: 'true' }, expected: [] },
-    { setting: 'no list', env: {}, expected: [] },
-])(
-    'reads the trace exporters from $setting',
-    Effect.fnUntraced(function* ({ env, expected }) {
-        const { TRACES } = yield* OtlpTelemetry.exporters.pipe(Effect.provide(environment(env)));
-        assert.deepStrictEqual(TRACES, expected);
-    }),
-);
-
-it.effect.each([
-    { setting: 'an unset exporter with a valid metrics endpoint', env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, expected: ['otlp'] },
-    { setting: 'an unset exporter with only the shared OTLP endpoint', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: [] },
-    { setting: 'OTEL_METRICS_EXPORTER set to none', env: { OTEL_METRICS_EXPORTER: 'none', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, expected: [] },
-    { setting: 'a disabled SDK', env: { OTEL_SDK_DISABLED: 'true', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, expected: [] },
-])(
-    'reads the metrics exporters from $setting',
-    Effect.fnUntraced(function* ({ env, expected }) {
-        const { METRICS } = yield* OtlpTelemetry.exporters.pipe(Effect.provide(environment(env)));
-        assert.deepStrictEqual(METRICS, expected);
+    'sets metric export to  when ',
+    Effect.fnUntraced(function* ({ env, enabled }) {
+        const requests = yield* Queue.unbounded<string>();
+        const collector = HttpClient.make((request) => Queue.offer(requests, request.url).pipe(Effect.as(HttpClientResponse.fromWeb(request, new Response()))));
+        yield* Metric.update(Metric.counter('jobs.completed'), 1).pipe(Effect.provide(OtlpTelemetry.layerFromConfig({ sinks: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), environment(env)]))), Effect.provideService(Metric.MetricRegistry, new Map()));
+        assert.deepStrictEqual(yield* Queue.clear(requests), enabled ? ['https://collector.test/v1/metrics'] : []);
     }),
 );
 
@@ -141,10 +115,10 @@ it.effect(
                 Effect.andThen(OtlpExporter.Flusher.use(({ flush }) => flush)),
                 Effect.andThen(Queue.clear(requests)),
                 Effect.provide(
-                    OtlpTelemetry.layerFromConfig({ sinks: [], fiberMetrics: false, resource: { serviceName: 'sender' } }).pipe(
+                    OtlpTelemetry.layerFromConfig({ sinks: [], resource: { serviceName: 'sender' } }).pipe(
                         Layer.provide([
                             Layer.succeed(HttpClient.HttpClient, collector),
-                            environment({ OTEL_LOGS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'https://collector.test/v1/logs', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics', OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf' }),
+                            environment({ OTEL_LOGS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'https://collector.test/v1/logs', OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics', OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf' }),
                         ]),
                     ),
                 ),
