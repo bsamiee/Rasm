@@ -4,7 +4,6 @@ from collections.abc import Sequence
 import hashlib
 from typing import Literal
 
-from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 
@@ -27,9 +26,10 @@ def digest_array(array: "numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generi
         case _, True:
             hasher.update(numpy.asarray(array).reshape(-1).view(numpy.uint8).data)
         case _:
-            elements = numpy.asarray(array).view(numpy.dtype((numpy.void, array.itemsize)))
+            elements = numpy.asarray(array).view((numpy.void, array.itemsize))
             with numpy.nditer(elements, flags=("external_loop", "buffered"), order="C", buffersize=max(1, 256 * 1024 // array.itemsize)) as chunks:
-                seq.iter(hasher.update)(numpy.ascontiguousarray(chunk).view(numpy.uint8).data for chunk in chunks)
+                for chunk in chunks:
+                    hasher.update(numpy.ascontiguousarray(chunk).view(numpy.uint8).data)
     return hasher.hexdigest()
 
 
@@ -38,8 +38,8 @@ def synthetic_hdr_grid(
 ) -> NDArray[numpy.float32]:
     """Generates a scene-linear plate with identical radiance across layouts and exact subnormal shadow bits."""
     rgba = channels == 4
-    storage = numpy.empty((height, 2 * width if strided else width, 4 if rgba else 3), dtype=numpy.float32)
-    plate = storage[:, ::2] if strided else storage
+    column_step = 2 if strided else 1
+    plate = numpy.empty((height, width * column_step, channels), dtype=numpy.float32)[:, ::column_step]
     y = numpy.linspace(0.0, 1.0, height, dtype=numpy.float32)[:, None]
     x = numpy.linspace(0.0, 1.0, width, dtype=numpy.float32)[None, :]
     workspace = numpy.empty(plate.shape[:2], dtype=numpy.float32)
@@ -91,8 +91,3 @@ def swatch_row(colors: Sequence[tuple[float, ...]], /, *, rows: int = 4) -> NDAr
     swatches = numpy.asarray(colors, dtype=numpy.float32)
     row = swatches.reshape(len(colors), swatches.shape[-1])
     return numpy.broadcast_to(row, (rows, *row.shape)).copy()
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["digest_array", "swatch_row", "synthetic_hdr_grid", "uniform_rgba"]

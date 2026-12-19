@@ -21,6 +21,7 @@ import pytest
 from rasm.records.faults import Outcome, Reason
 from rasm.records.stores import RecordFile
 from rasm.rendering.batch import supervision
+from rasm.rendering.batch.control import Request
 from rasm.rendering.batch.host import HostCommands, RunFile
 from rasm.rendering.batch.queue import Ending, Frames, FrameTime, Job, Liveness, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
 from rasm.rendering.batch.supervision import LocalMachine, Run
@@ -35,7 +36,7 @@ type _LocalQueue = tuple[Run, RenderQueue, HostCommands, Event, RecordFile[Progr
 
 
 @contextmanager
-def _supervising(records: RecordFile[Progress], action: Callable[[], Outcome[Progress]], cancel: Callable[[Progress], Outcome[None]]) -> Generator[Queue[Outcome[Progress]]]:
+def _supervising(records: RecordFile[Progress], action: Callable[[], Outcome[Progress]], cancel: Request) -> Generator[Queue[Outcome[Progress]]]:
     outcomes = Queue[Outcome[Progress]]()
     thread = Thread(target=lambda: outcomes.put(action()))
     thread.start()
@@ -45,7 +46,7 @@ def _supervising(records: RecordFile[Progress], action: Callable[[], Outcome[Pro
             joined.callback(thread.join, timeout=5)
             match thread.is_alive():
                 case True:
-                    settled(records.read().bind(cancel))
+                    settled(records.read().bind(lambda progress: progress.requested(cancel)))
                 case False:
                     pass
         assert not thread.is_alive(), "supervisor failed to release its worker"
@@ -98,7 +99,7 @@ def test_saved_pid_is_not_a_live_control() -> None:
     assert progress.phase(now - stale, now, stale, owned=False) is Liveness.STOPPED
 
 
-def test_legacy_job_file_keeps_progress_identity(tmp_path: Path, make_host: partial[HostCommands]) -> None:
+def test_legacy_job_file_keeps_progress_identity(tmp_path: Path, host: HostCommands) -> None:
     """An exported queue without raw fields still finds its previous progress."""
     queue = RENDER_QUEUE_DECODER.decode(
         b"""{
@@ -110,7 +111,6 @@ def test_legacy_job_file_keeps_progress_identity(tmp_path: Path, make_host: part
             }]
         }"""
     )
-    host = make_host()
     run = Run(queue=str(tmp_path / "export" / "queue.json"), target=LocalMachine())
     assert run.key_for(queue, host).hex() == "65af9ce167354c67c8ab61f2593e1766"
 
@@ -132,13 +132,13 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(loca
     unrelated.mkdir()
 
     interval = timedelta(minutes=1)
-    with _supervising(records, lambda: supervision.supervise(run, queue, host, interval), supervision.stop) as outcomes:
+    with _supervising(records, lambda: supervision.supervise(run, queue, host, interval), Request.STOP) as outcomes:
         assert ready.wait(10), host.folder
         active = settled(records.read())
         assert host.active(queue.stem)
         assert len(refused(supervision.supervise(run, queue, host, interval), RenderReason.LOCKED)) == 1
         assert len(refused(run.started(queue, host), RenderReason.LOCKED)) == 1
-        assert len(refused(supervision.shutdown_cancelled(active), RenderReason.UNREACHABLE)) == 1
+        assert len(refused(active.requested(Request.CANCEL_SHUTDOWN), RenderReason.UNREACHABLE)) == 1
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt
         assert _exchange(port, msgspec.json.encode((uuid4(), "stop")) + b"\n") == b"0"
@@ -150,7 +150,7 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(loca
 
     assert cancelled.ending is Ending.CANCELLED
     assert tuple(mark.frame for mark in cancelled.marks) == (7,)
-    refused(supervision.stop(active), RenderReason.UNREACHABLE)
+    refused(active.requested(Request.STOP), RenderReason.UNREACHABLE)
     assert receipt.read_bytes() == b"private receipt"
     hold.unlink()
     resumed = settled(supervision.supervise(run, queue, host, interval))
@@ -241,12 +241,12 @@ sys.stdin.buffer.read(1)
     queue = RenderQueue(jobs=(job,), blender="test", extension="test")
     run = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
     records = RecordFile(path=host.path(queue.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
-    with _supervising(records, lambda: supervision.supervise(run, queue, host, timedelta(minutes=1)), supervision.stop) as outcomes:
+    with _supervising(records, lambda: supervision.supervise(run, queue, host, timedelta(minutes=1)), Request.STOP) as outcomes:
         assert ready.wait(5), lines
         assert outcomes.empty(), lines
         active = settled(records.read())
         descendant_pid = int((tmp_path / "descendant.pid").read_text(encoding="utf-8"))
-        assert supervision.stop(active) == Ok(None)
+        assert active.requested(Request.STOP) == Ok(None)
         cancelled = settled(outcomes.get(timeout=5))
 
     assert cancelled.ending is Ending.CANCELLED
@@ -343,7 +343,7 @@ def test_stop_and_abort_during_started_marks_cancelled_without_power_off(local_q
     action = _power_off(calls)
 
     def stop_and_raise(progress: Progress) -> None:
-        assert supervision.stop(progress) == Ok(None)
+        assert progress.requested(Request.STOP) == Ok(None)
         raise InterruptedError
 
     with pytest.raises(InterruptedError):
@@ -370,7 +370,7 @@ def test_exception_in_finished_releases_lease_without_power_off(local_queue: _Lo
 
 
 @pytest.mark.enable_socket
-@pytest.mark.parametrize("cancel, accepted", [(supervision.shutdown_cancelled, Ok(None)), (_cancel_raw, b"1")])
+@pytest.mark.parametrize("cancel, accepted", [(partial(Progress.requested, request=Request.CANCEL_SHUTDOWN), Ok(None)), (_cancel_raw, b"1")])
 def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(local_queue: _LocalQueue, cancel: Callable[[Progress], Outcome[None] | bytes], accepted: Outcome[None] | bytes) -> None:
     """Only the owning power-phase cancellation is accepted; the delay ends without performing shutdown."""
     run, queue, host, _, records = local_queue
@@ -379,12 +379,12 @@ def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(local_qu
     action = _power_off(calls, delay=timedelta(seconds=30))
     settled(records.written(_complete_progress(queue)))
 
-    with _supervising(records, lambda: supervision.supervise(run, queue, host, timedelta(seconds=1), finished=entered.put, power_off=action), supervision.shutdown_cancelled) as outcomes:
+    with _supervising(records, lambda: supervision.supervise(run, queue, host, timedelta(seconds=1), finished=entered.put, power_off=action), Request.CANCEL_SHUTDOWN) as outcomes:
         active = entered.get(timeout=5)
         assert active.ending is Ending.SUCCEEDED
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt
-        refused(supervision.stop(active), RenderReason.UNREACHABLE)
+        refused(active.requested(Request.STOP), RenderReason.UNREACHABLE)
         assert _exchange(port, msgspec.json.encode((attempt, "probe")) + b"\n") == b"0"
         assert _exchange(port, msgspec.json.encode((attempt, "stop")) + b"\n") == b"0"
         assert _exchange(port, msgspec.json.encode((uuid4(), "cancel_shutdown")) + b"\n") == b"0"
@@ -392,7 +392,7 @@ def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(local_qu
         progress = settled(outcomes.get(timeout=5))
 
     assert progress.ending is Ending.SUCCEEDED
-    refused(supervision.shutdown_cancelled(progress), RenderReason.UNREACHABLE)
+    refused(progress.requested(Request.CANCEL_SHUTDOWN), RenderReason.UNREACHABLE)
     assert not calls
 
 

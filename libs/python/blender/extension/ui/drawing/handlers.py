@@ -11,16 +11,16 @@ import msgspec
 
 from rasm.records.faults import accumulated, Outcome
 
-from ...data.lifecycle.acquisitions import scoped, Tier
+from ...data.lifecycle.acquisitions import Handlers, scoped, Tier
 from ...data.lifecycle.events import Change, updated
 from ...data.lifecycle.identity import Identity
-from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Handlers, Subscription, UnitHandler
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Subscription, UnitHandler
 from ...data.rna.conditions import AllOf, Setting
 from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import root_in, Struct
 from ...settings.attachments import Attachment
 from ..resources.theme import Metrics
-from ..screens.areas import AreaQuery, tag_regions
+from ..screens.areas import AreaQuery, Located, tag_regions
 from .canvas import Canvas, DrawType, PROGRAMS
 
 if TYPE_CHECKING:
@@ -80,16 +80,14 @@ class Drawing[S](msgspec.Struct, frozen=True, kw_only=True):
         reported = identity.telemetry.reported(self.part.read)
 
         def refreshed() -> Outcome[None]:
-            """Tags only regions matching `self.area` (and `region` when given) via `Region.tag_redraw()`."""
-            windows = (window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows)
-            tag_regions(self.area.located(windows), region_type=region)
+            invalidate(Some(self.area), region)
             return Ok(None)
 
         def callback(phase: DrawType, pointer: Option[tuple[int, int]]) -> None:
             """Reads and draws the part in the host's current region."""
             context = bpy.context
             match context.area, context.region:
-                case bpy.types.Area() as area, bpy.types.Region() as current_region if self.area.matches(area):
+                case bpy.types.Area() as area, bpy.types.Region() as current_region if region.default_value(current_region.type) == current_region.type and self.area.matches(area):
                     canvas = Canvas.of(area, current_region, phase, pointer)
                     match reported(canvas.metrics).bind(lambda state: state):
                         case Some(state):
@@ -104,11 +102,12 @@ class Drawing[S](msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
-    """Drawing in one region of the space its area query names, in the draw phase its part states."""
+    """Native region or cursor drawing over the same region-local canvas and refresh contract."""
 
     drawing: Drawing[S]
     respect_overlays: bool = True
     region: "rna_enums.RegionTypeItems" = "WINDOW"
+    cursor: "Option[rna_enums.SpaceTypeItems]" = NOTHING
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Owns region draw handle, hiding the drawing while the editor's overlays are off."""
@@ -123,26 +122,17 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
         )
         shown = AllOf(conditions=(*self.drawing.area.shows.to_list(), *switch.map(lambda descriptor: Setting(descriptor=descriptor)).to_list()))
         held, callback = msgspec.structs.replace(self.drawing, area=msgspec.structs.replace(self.drawing.area, shows=Some(shown))).acquired(identity, region=Some(self.region))
-        return (*held, (Tier.DRAW_HANDLERS, draw_handler(space, partial(callback, draw_type, NOTHING), self.region, draw_type)))
-
-
-class CursorOverlay[S](msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 paint cursor overlay in window pixels registered via `WindowManager.draw_cursor_add` / `draw_cursor_remove`."""
-
-    drawing: Drawing[S]
-    space: "rna_enums.SpaceTypeItems"
-    region: "rna_enums.RegionTypeItems" = "WINDOW"
-
-    def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Owns the paint cursor draw callback receiving window-pixel pointer coordinates."""
-        held, callback = self.drawing.acquired(identity, region=Some(self.region))
-        cursor = scoped(
-            f"WindowManager.draw_cursor_add, {self.space}, {self.region}",
-            partial(bpy.types.WindowManager.draw_cursor_add, lambda xy: callback("POST_PIXEL", Some(xy)), (), self.space, self.region),
-            bpy.types.WindowManager.draw_cursor_remove,
-            exception=TypeError,
-        )
-        return (*held, (Tier.DRAW_HANDLERS, cursor))
+        match self.cursor:
+            case Some(space_type):
+                native = scoped(
+                    f"WindowManager.draw_cursor_add, {self.region}",
+                    partial(bpy.types.WindowManager.draw_cursor_add, lambda xy: callback("POST_PIXEL", Some(xy)), (), space_type, self.region),
+                    bpy.types.WindowManager.draw_cursor_remove,
+                    exception=TypeError,
+                )
+            case _:
+                native = draw_handler(space, partial(callback, draw_type, NOTHING), self.region, draw_type)
+        return (*held, (Tier.DRAW_HANDLERS, native))
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -169,18 +159,20 @@ class Signal:
 
     def fired(self, *, changed: bool = True, refresh_popup: bool = False) -> Outcome[None]:
         """Tags only matching regions via `Region.tag_redraw()` (and active `region_popup.tag_refresh_ui()` when requested)."""
-        match changed, self.area:
-            case False, _:
+        match changed:
+            case False:
                 return Ok(None)
-            case True, Some(query):
-                windows = (window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows)
-                tag_regions(query.located(windows), region_type=self.region, refresh_popup=refresh_popup)
             case _:
-                tag_regions((), refresh_popup=refresh_popup)
-        return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None)
+                invalidate(self.area, self.region, refresh_popup=refresh_popup)
+                return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def invalidate(area: Option[AreaQuery], region: "Option[rna_enums.RegionTypeItems]", *, refresh_popup: bool = False) -> None:
+    windows = (window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows)
+    tag_regions(area.map(lambda query: query.located(windows)).default_value(()), region_type=region, refresh_popup=refresh_popup)
 
 
 def draw_handler(space: type[bpy.types.Space], callback: Callable[[], None], region: "rna_enums.RegionTypeItems", draw_type: DrawType) -> AbstractContextManager[Outcome[None]]:
@@ -188,6 +180,11 @@ def draw_handler(space: type[bpy.types.Space], callback: Callable[[], None], reg
     return scoped(
         f"{space.__name__}, {region}, {draw_type}", partial(space.draw_handler_add, callback, (), region, draw_type), lambda handle: space.draw_handler_remove(handle, region), exception=TypeError
     )
+
+
+def scrub_playhead(at: Located, /, *, snap: bool = False) -> Outcome[None]:
+    """Starts Blender's modal playhead scrub in the invoking animation region."""
+    return at.run(bpy.ops.anim.change_frame, {"snap": snap}, context="INVOKE_DEFAULT")
 
 
 def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Callable[[], Outcome[None]]) -> Acquisitions:
@@ -225,4 +222,4 @@ def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Ca
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CursorOverlay", "DrawCallback", "Drawing", "DrawingPart", "HandlerRefresh", "Overlay", "Part", "Refresh", "Signal", "draw_handler", "refreshing"]
+__all__ = ["DrawCallback", "Drawing", "DrawingPart", "HandlerRefresh", "Overlay", "Part", "Refresh", "Signal", "draw_handler", "refreshing", "scrub_playhead"]

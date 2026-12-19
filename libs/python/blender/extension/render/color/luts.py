@@ -56,17 +56,31 @@ class LatticeFields(bpy.types.PropertyGroup):
     size: Annotated[int, bpy.props.IntProperty(name="Size", description="Nodes along each axis", min=LATTICE_SIZES.start, max=LATTICE_SIZES[-1], default=Lattice().size)]
     spacing: Annotated[str, bpy.props.EnumProperty(name="Shaper", description="Encoding before table", items=case_choices(Shaper), default=type(Lattice().shaper).__name__)]
 
+    def lattice(self) -> Lattice:
+        """The lattice described by these fields in its native OCIO shaper."""
+        return Lattice(size=self.size, shaper=msgspec.convert({"kind": self.spacing}, Shaper.__value__))
+
 
 class Baking(LatticeFields):
     """Native bake format and its sampled lattice."""
 
     format: Annotated[str, bpy.props.EnumProperty(name="Format", items=choices((row.name, f"{row.name} (.{row.extension})", "") for row in LutFormat.bakeable()))]
 
+    def writer(self, lattice: Lattice | None = None) -> LutOutput:
+        """Returns a writer sampling at the supplied or selected lattice where the native format needs one."""
+        form = FORMATS[self.format]
+        return LutOutput(format=form, lattice=NOTHING if form in LutFormat.writable() else Some(LatticeFields.lattice(self) if lattice is None else lattice))
+
 
 class Writing(bpy.types.PropertyGroup):
     """Exact transform output in a native matrix-capable format."""
 
     format: Annotated[str, bpy.props.EnumProperty(name="Format", items=choices((row.name, f"{row.name} (.{row.extension})", "") for row in LutFormat.writable()))]
+
+    @property
+    def writer(self) -> LutOutput:
+        """The selected exact transform writer."""
+        return LutOutput(format=FORMATS[self.format])
 
 
 class ToneView(LatticeFields):
@@ -103,7 +117,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Done]:
         """Samples strip modifiers in one sequencer render over their native space."""
-        lattice = lattice_of(call.properties)
+        lattice = Baking.lattice(call.properties)
 
         def arranged(scene: bpy.types.Scene, nodes: Path, look: Path) -> Outcome[None]:
             match scene.sequence_editor_create().strips.new_image(name="Lattice", filepath=str(nodes), channel=1, frame_start=1), scene.sequencer_colorspace_settings:
@@ -148,7 +162,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 built
                 .bind(lambda scene: rendered(scene, config, Path(folder)))
                 .bind(lambda look: tabled(config, look))
-                .bind(lambda transform: output(call.properties).written({call.paths[0]: transform}))
+                .bind(lambda transform: Baking.writer(call.properties, lattice).written({call.paths[0]: transform}))
                 .map(Done.wrote)
             )
 
@@ -191,17 +205,6 @@ STAMPS: Final = Resource[LutSession](made=lut_session)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def lattice_of(fields: LatticeFields) -> Lattice:
-    """Returns the tetrahedral lattice `fields` chooses, delegating to `rasm.imaging.color.luts.Lattice`."""
-    return Lattice(size=fields.size, shaper=msgspec.convert({"kind": fields.spacing}, Shaper.__value__))
-
-
-def output(properties: Baking) -> LutOutput:
-    """Returns the exact writer of a format `GroupTransform` writes, else a bake at the form's lattice."""
-    row = FORMATS[properties.format]
-    return LutOutput(format=row, lattice=NOTHING if row in LutFormat.writable() else Some(lattice_of(properties)))
-
-
 def extension(properties: Baking | Writing) -> tuple[str]:
     """Returns the chosen format's file extension."""
     return (f".{FORMATS[properties.format].extension}",)
@@ -227,7 +230,7 @@ def closing(rows: OfferedEffects, identity: Identity, scene: bpy.types.Scene, en
 
 def bake_chain_lut(rows: OfferedEffects, call: Call[Baking], *, formation_kind: Key | None = None, kinds: Option[frozenset[Key]] = NOTHING, preview: PreviewScene | None = None) -> Outcome[Done]:
     """Samples render-enabled pointwise compositor entries onto a tetrahedral lattice and writes the requested LUT file."""
-    lattice = lattice_of(call.properties)
+    lattice = Baking.lattice(call.properties)
     sampler = preview if preview is not None else PreviewScene()
 
     def baked(scene: bpy.types.Scene) -> Outcome[Done]:
@@ -242,7 +245,7 @@ def bake_chain_lut(rows: OfferedEffects, call: Call[Baking], *, formation_kind: 
             .samples()
             .bind(lambda plane: sampler.sampled(call.identity, scene, entries, plane))
             .bind(form_values)
-            .bind(lambda values: output(call.properties).written({call.paths[0]: lattice.transform(values)}))
+            .bind(lambda values: Baking.writer(call.properties, lattice).written({call.paths[0]: lattice.transform(values)}))
             .map(lambda paths: Done(notes=Done.wrote(paths).notes, skipped=left))
         )
 
@@ -293,4 +296,4 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FORMATS", "Baking", "LatticeFields", "LutExport", "ToneView", "Writing", "bake_chain_lut", "closing", "extension", "lattice_of", "output", "reloaded", "selected"]
+__all__ = ["Baking", "LutExport", "ToneView", "Writing", "bake_chain_lut", "closing", "extension", "reloaded", "selected"]

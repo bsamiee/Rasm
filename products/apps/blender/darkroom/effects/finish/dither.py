@@ -19,7 +19,7 @@ from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.enums import choices
 from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.content import Generated
+from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.terms import Expr, mixed, switched, vector
@@ -27,7 +27,7 @@ from rasm.blender.render.compositor.color_ops import space_item
 from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, uv_mapped
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
 from rasm.blender.render.compositor.holds import Holds
-from rasm.blender.render.compositor.inputs import captured, chosen, DerivedInputs, GraphInputs, valued
+from rasm.blender.render.compositor.inputs import captured, chosen, CompositorOwner, DerivedInputs, GraphInputs, valued
 from rasm.blender.render.outputs.formats import code_step, rounds_straight
 from rasm.blender.render.outputs.receipts import Written
 from rasm.blender.render.outputs.results import Finish
@@ -119,7 +119,7 @@ class DiffusedCopy(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def coded(_identity: Identity, scene: bpy.types.Scene, _entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:
+def coded(_identity: Identity, scene: bpy.types.Scene, _entry: CompositorOwner) -> Outcome[Mapping[Key, Value]]:
     """Reads the output code step and whether the writer rounds straight color from the scene's output format."""
     settings = scene.render.image_settings
     return Ok({STEP.key: code_step(settings), STRAIGHT.key: rounds_straight(settings)})
@@ -184,4 +184,4 @@ diffuse: Final = Finish(run=copied, outputs=frozenset({Output.PREVIEW}), formats
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dither", "diffuse", "dither"]
+__all__ = ["diffuse", "dither"]

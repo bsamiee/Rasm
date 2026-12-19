@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Mapping
 from functools import lru_cache
 from hashlib import blake2s
 from io import BytesIO, StringIO
-from itertools import chain
+from itertools import chain, groupby
 import re
 from unicodedata import normalize
 
@@ -103,16 +103,16 @@ def _form(tag: str, pairs: tuple[tuple[str, str], ...], /) -> FeatureBlock:
 
 
 def _layout(builder: FontBuilder, names: Collection[str], features: str, /) -> None:
-    mappings = tuple((base, tag, glyph) for glyph in names for base, _, tag in (glyph.rpartition("."),) if tag in _POSITIONS and base in names)
-    forms = tuple(_form(tag, pairs) for tag in _POSITIONS if (pairs := tuple((base, glyph) for base, position, glyph in mappings if position == tag)))
+    positions = sorted(((tag, base, glyph) for glyph in names for base, _, tag in (glyph.rpartition("."),) if tag in _POSITIONS and base in names), key=lambda row: row[0])
+    forms = {tag: _form(tag, tuple((base, glyph) for _, base, glyph in glyphs)) for tag, glyphs in groupby(positions, key=lambda row: row[0])}
     match features, forms:
-        case "", ():
+        case "", empty if not empty:
             return
         case _:
             with StringIO(features) as source:
                 document = Parser(source, glyphNames=names).parse()
             index = max((offset + 1 for offset, statement in enumerate(document.statements) if isinstance(statement, LanguageSystemStatement)), default=0)
-            document.statements[index:index] = forms
+            document.statements[index:index] = (forms[tag] for tag in _POSITIONS if tag in forms)
             addOpenTypeFeatures(builder.font, document)
 
 
@@ -267,8 +267,3 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
     )
     features = f"languagesystem arab dflt;\n{ligature}" if with_features else ""
     return draw_ttf(glyphs, features=features, family="BenchProbe"), joinings, tuple(code for code, _ in chosen)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["draw_ttf", "probe_font"]

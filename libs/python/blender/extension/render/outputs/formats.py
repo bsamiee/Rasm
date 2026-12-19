@@ -1,38 +1,30 @@
 """Image and Blender 5.4 FFmpeg video format settings, HDR video validation, File Output node items, and written file storage."""
 
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
 from functools import partial
 from types import MappingProxyType
-from typing import ClassVar, Final, override, Self, TYPE_CHECKING
+from typing import Final, Self
 
 import bpy
-from expression import Error, Ok, Option, option, try_downcast
-from expression.collections import seq
+from expression import Error, Ok, Option, option
 import msgspec
 
 from rasm.imaging.files.buffers import Depth
-from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.records.trees import transfer
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import answered
-from ...data.lifecycle.identity import Identity, Key
-from ...data.rna.descriptors import converted_value, Descriptor, differing, Value
-from ...data.rna.paths import rna_definition, RnaPath, rooted, Struct
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import rooted
 from ...data.rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
-from ...errors import HostReason
-from ...nodes.content import ItemContent
 from ...nodes.graph import member_paths
-from ...nodes.items import matched_items, ordered_items
 from ...nodes.trees import nested
 from ...settings.presets import Preset
 from ...ui.layout.presets import Listing
 from ..color.spaces import DisplaySettings, Settings, ViewSettings
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -172,132 +164,6 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
         return Snapshot.capture(settings, inactive=True).bind(apply_with_rollback)
 
 
-class FileItem(Settings, frozen=True, kw_only=True):
-    """`NodeCompositorFileOutputItem` members, `format` overriding the node's when `override_node_format` is set."""
-
-    name: str
-    socket_type: "rna_enums.NodeSocketDataTypeItems"
-    vector_socket_dimensions: int | msgspec.UnsetType = msgspec.UNSET
-    override_node_format: bool | msgspec.UnsetType = msgspec.UNSET
-    save_as_render: bool | msgspec.UnsetType = msgspec.UNSET
-    format: OutputFormat | msgspec.UnsetType = msgspec.UNSET
-
-
-class FileItems(ItemContent, frozen=True, kw_only=True):
-    """Semantic keys bound to native File Output items under their original requests."""
-
-    # --- [STATE]
-
-    items: Mapping[Key, FileItem]
-    ITEM_KEY: ClassVar[Key] = "file_items"
-
-    # --- [READS]
-
-    @staticmethod
-    def bound_items(live: bpy.types.CompositorNodeOutputFile, identity: Identity) -> tuple[Mapping[str, tuple[Key, str, str]], dict[str, bpy.types.NodeCompositorFileOutputItem], bpy.types.NodeInputs]:
-        """Returns the key, request, and stored name bound to each socket identifier, native items by socket identifier, and node inputs."""
-        match live, converted_value(live.get(identity.identifier(FileItems.ITEM_KEY), {}), Mapping[str, Mapping[str, str]], live):
-            case bpy.types.CompositorNodeOutputFile(inputs=bpy.types.bpy_prop_collection() as inputs), Ok(bindings):
-                return (
-                    {row["identifier"]: (key, row["request"], row["name"]) for key, row in bindings.items()},
-                    {socket.identifier: item for item, socket in zip(live.file_output_items, inputs)},
-                    inputs,
-                )
-            case other:
-                raise TypeError(other)
-
-    @staticmethod
-    def item_members(item: FileItem) -> Mapping[RnaPath, Value]:
-        """Returns RNA member values for `item`, excluding its name."""
-        return member_paths({path: value for path, value in item.members().items() if path != ("name",)})
-
-    def matched_identifiers(self, bindings: Mapping[str, tuple[Key, str, str]], inventory: Iterable[str], /) -> tuple[str | None, ...]:
-        """Matches surviving socket identifiers to requested semantic item keys."""
-        return matched_items(((row[:2], identifier) for identifier in inventory if (row := bindings.get(identifier)) is not None), ((key, wanted.name) for key, wanted in self.items.items()))
-
-    @staticmethod
-    def held(live: bpy.types.CompositorNodeOutputFile, identity: Identity) -> Mapping[Key, bpy.types.NodeCompositorFileOutputItem]:
-        """Returns bound native items, omitting items removed from the native collection."""
-        bindings, inventory, _ = FileItems.bound_items(live, identity)
-        return {key: inventory[identifier] for identifier, (key, _, _) in bindings.items() if identifier in inventory}
-
-    @override
-    def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
-        """Whether the File Output node holds these items in order with these members."""
-
-        def matched(output: bpy.types.CompositorNodeOutputFile) -> bool:
-            bindings, inventory, _ = self.bound_items(output, identity)
-            return len(inventory) == len(self.items) and all(
-                bindings.get(identifier) == (key, wanted.name, item.name) and not differing(item, self.item_members(wanted))
-                for (identifier, item), (key, wanted) in zip(inventory.items(), self.items.items())
-            )
-
-        return output_node(live).map(matched)
-
-    @override
-    def sockets(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[str, str]:
-        """Returns semantic keys bound to current native socket identifiers."""
-        match live:
-            case bpy.types.CompositorNodeOutputFile() as output:
-                bindings, inventory, _ = self.bound_items(output, identity)
-                return {key: identifier for identifier, (key, _, _) in bindings.items() if identifier in inventory}
-            case _:
-                return dict[str, str]()
-
-    @override
-    def positions(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[bool, Mapping[int, str]]:
-        """Returns surviving native identifiers at their desired enabled positions."""
-        match live:
-            case bpy.types.CompositorNodeOutputFile() as output:
-                bindings, inventory, inputs = self.bound_items(output, identity)
-                matched = self.matched_identifiers(bindings, inventory)
-                outputs: bpy.types.NodeOutputs = output.outputs
-                positions = (*matched, *(socket.identifier for socket in inputs if socket.identifier not in inventory and socket.enabled))
-                return {
-                    False: {index: identifier for index, identifier in enumerate(positions) if identifier is not None},
-                    True: {index: socket.identifier for index, socket in enumerate(socket for socket in outputs if socket.enabled)},
-                }
-            case _:
-                return {False: dict[int, str](), True: dict[int, str]()}
-
-    # --- [WRITES]
-
-    @override
-    def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
-        """Keeps native identifiers for unchanged requests and creates changed requests once."""
-
-        def written(output: bpy.types.CompositorNodeOutputFile) -> Outcome[None]:
-            bindings, inventory, inputs = self.bound_items(output, identity)
-            matched = self.matched_identifiers(bindings, inventory)
-            names = {identifier: inventory[identifier].name for identifier in matched if identifier is not None}
-            items = output.file_output_items
-
-            def reconciled(key: Key, wanted: FileItem, retained: str | None) -> tuple[Key, dict[str, str], Outcome[None]]:
-                match retained:
-                    case None:
-                        item = items.new(wanted.socket_type, wanted.name)
-                        identifier = inputs[len(items) - 1].identifier
-                    case identifier:
-                        item = items[names[identifier]]
-                        if bindings[identifier] != (key, wanted.name, item.name):
-                            item.name = wanted.name
-                return key, {"request": wanted.name, "identifier": identifier, "name": item.name}, assigned(item, self.item_members(wanted))
-
-            try:
-                removed = tuple(index for index, identifier in enumerate(inventory) if identifier not in names)
-                seq.iter(lambda index: items.remove(items[index]))(reversed(removed))
-                rows = tuple(reconciled(key, wanted, retained) for (key, wanted), retained in zip(self.items.items(), matched))
-                kept = {key: bound for key, bound, _ in rows}
-                desired = tuple(bound["identifier"] for bound in kept.values())
-                ordered_items(dict.fromkeys((*(identifier for identifier in inventory if identifier in names), *desired)), desired, items.move)
-                output[identity.identifier(self.ITEM_KEY)] = kept
-            except (KeyError, RuntimeError, TypeError, ValueError) as error:
-                return Error(Fault.of(HostReason.REFUSED, output, error))
-            return accumulated(outcome for _, _, outcome in rows).map(lambda _: None)
-
-        return output_node(live).bind(written)
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -318,13 +184,6 @@ def validate_hdr_video(scene: bpy.types.Scene) -> Outcome[None]:
             return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_VIDEO_DEPTHS))}"))
         case _:
             return Ok(None)
-
-
-def format_member(struct: type[Struct]) -> Option[str]:
-    """Returns the member holding the struct's image format, Nothing for a struct holding none."""
-    return option.of_optional(
-        next((prop.identifier for prop in struct.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty) and prop.fixed_type == rna_definition(bpy.types.ImageFormatSettings)), None)
-    )
 
 
 def storage_depth(settings: bpy.types.ImageFormatSettings) -> Option[Depth]:
@@ -364,11 +223,6 @@ def captured_format(context: bpy.types.Context) -> Outcome[Snapshot]:
     return rooted(bpy.types.Scene, context).bind(lambda scene: Snapshot.capture(scene.render.image_settings))
 
 
-def output_node(live: bpy.types.Node) -> Outcome[bpy.types.CompositorNodeOutputFile]:
-    """Node as File Output, else `absent` fault naming its items."""
-    return option.of_optional(try_downcast(bpy.types.CompositorNodeOutputFile, live)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member="file_output_items"))
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 format_listing: Final = Listing(
@@ -380,22 +234,4 @@ format_listing: Final = Listing(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "EXR",
-    "HDR_VIDEO_CODECS",
-    "HDR_VIDEO_DEPTHS",
-    "Colorspace",
-    "FileItem",
-    "FileItems",
-    "OutputFormat",
-    "Stereo3dFormat",
-    "VideoFormat",
-    "code_step",
-    "extension",
-    "format_listing",
-    "format_member",
-    "image_formats",
-    "rounds_straight",
-    "storage_depth",
-    "validate_hdr_video",
-]
+__all__ = ["EXR", "Colorspace", "OutputFormat", "Stereo3dFormat", "VideoFormat", "code_step", "extension", "format_listing", "image_formats", "rounds_straight", "storage_depth", "validate_hdr_video"]

@@ -12,11 +12,9 @@ import PyOpenColorIO
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.render.compositor.effects import EffectScale
 from rasm.blender.render.outputs.frames import CompletedRender
 from rasm.blender.render.previews.fingerprints import fingerprinted, Revisions
 from rasm.blender.render.previews.queue import Backlog, Job, Rank
-from rasm.blender.render.previews.tiles import EffectPreview, TileCache, TileKey
 from rasm.blender.render.review.calibration import Aim, ChartCalibration
 from rasm.blender.render.review.charts import Charting, PlacedChart
 from rasm.blender.render.review.editing import ChartEditing
@@ -28,7 +26,6 @@ from rasm.imaging.color.calibration import PublishedChart
 from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.images import emitted, Subimage
 from rasm.imaging.files.multilayer import Multilayer
-from rasm.imaging.geometry.frames import Raster, Region
 from rasm.records.faults import Outcome, Reason
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
@@ -172,28 +169,14 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     assert fault.message == "Requires target on source chart COLORCHECKER_CLASSIC, got SPYDERCHECKR_24"
 
 
-def test_hot_fingerprint_tile_cache_lru_backlog_cancellation_and_tone_window_fallback(scene: bpy.types.Scene) -> None:
-    """Preview revisions advance, the tile cache evicts the least recently used entry, backlog generations expire, and the tone window falls back."""
+def test_hot_fingerprint_backlog_cancellation_and_tone_window_fallback(scene: bpy.types.Scene) -> None:
+    """Preview revisions advance, backlog generations expire, and the tone window falls back."""
     revisions = Revisions()
     first = revisions.fingerprint(scene)
     revisions.advance(scene)
     second = revisions.fingerprint(scene)
     assert second.revision > first.revision
     assert first != second
-
-    cache = TileCache(capacity=2)
-    raster = Raster(bounds=Region(), shape=(4, 4))
-    dummy = EffectPreview(key="tile", pixels=uniform_rgba((0.2, 0.3, 0.4)), data=raster, camera=raster)
-    k1 = TileKey(l1_revision=1, effect_digest=b"a", side=64, working_space="Linear", scale=EffectScale.BROAD)
-    k2 = TileKey(l1_revision=1, effect_digest=b"b", side=64, working_space="Linear", scale=EffectScale.FINE)
-    k3 = TileKey(l1_revision=2, effect_digest=b"c", side=64, working_space="Linear", scale=EffectScale.BROAD)
-    cache.put(k1, dummy)
-    cache.put(k2, dummy)
-    assert cache.get(k1) == Some(dummy)
-    cache.put(k3, dummy)
-    assert cache.get(k2) == NOTHING
-    assert cache.get(k1) == Some(dummy)
-    assert cache.get(k3) == Some(dummy)
 
     backlog = Backlog()
 

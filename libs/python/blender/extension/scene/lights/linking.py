@@ -18,8 +18,10 @@ from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.descriptors import Descriptor
 from ...data.rna.enums import choices
-from ...data.rna.paths import root_in, rooted, Struct, struct_at
-from ...ui.layout.rows import operator_button, OperatorButton, realized, RowDraw
+from ...data.rna.paths import root_in, rooted, struct_at
+from ...ui.layout.members import Member
+from ...ui.layout.rows import OperatorButton, realized, RowDraw
+from ...ui.layout.widgets import LightLinking
 from ..collections import created, relinked
 from ..objects import active_object
 
@@ -61,25 +63,20 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
         def reach(context: bpy.types.Context) -> Option[bpy.types.ObjectLightLinking]:
             return root_in(bpy.types.ViewLayer, context).bind(lambda layer: option.of_optional(layer.objects.active)).map(lambda item: item.light_linking)
 
-        def linking(link: Descriptor) -> RowDraw:
-            link_btn = Placement(LINKERS[link], {LINK_STATE.prop.identifier: "INCLUDE"})
-            unlink_btn = Placement(bpy.ops.object.light_linking_unlink_from_collection)
-
-            def draw_set(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-                match reach(context):
-                    case Some(light_linking):
-                        row = layout.row()
-                        row.column().template_light_linking_collection(row, light_linking, link.prop.identifier)
-                        controls = row.column(align=True)
-                        identity.telemetry.faulted(operator_button(controls, identity, link_btn, {"icon": "ADD", "text": ""}))
-                        identity.telemetry.faulted(operator_button(controls, identity, unlink_btn, {"icon": "REMOVE", "text": ""}))
-                    case _:
-                        return
-
-            return draw_set
-
-        unlinks = tuple(OperatorButton(target=Placement(light_linking_unlink, {"collection": link.prop.identifier})) for link in self.sets)
-        return realized((*(linking(link) for link in self.sets), *unlinks), identity)
+        return realized(
+            tuple(
+                LightLinking(
+                    target=Member(root=bpy.types.ObjectLightLinking, path=link.path, reach=Some(reach)),
+                    controls=(
+                        OperatorButton(target=Placement(LINKERS[link], {LINK_STATE.prop.identifier: LINK_STATE.prop.default}), keywords={"icon": "ADD", "text": ""}),
+                        OperatorButton(target=Placement(bpy.ops.object.light_linking_unlink_from_collection), keywords={"icon": "REMOVE", "text": ""}),
+                        OperatorButton(target=Placement(light_linking_unlink, {"collection": link.prop.identifier})),
+                    ),
+                )
+                for link in self.sets
+            ),
+            identity,
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

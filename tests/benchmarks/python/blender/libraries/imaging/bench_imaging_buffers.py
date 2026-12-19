@@ -1,14 +1,14 @@
 """Benchmarks of `rasm.imaging.files.buffers`: straight display plates coded to integer depths by rounding and by Floyd-Steinberg diffusion, and plates crossing into OpenImageIO buffers and back."""
 
 from collections.abc import Callable
-from functools import partial
 from typing import Literal
 
 import numpy
 from numpy.typing import NDArray
+import OpenImageIO
 import pytest
 
-from rasm.imaging.files.buffers import associated, Coding, Depth, IntegerDepth, unassociated
+from rasm.imaging.files.buffers import associated, Coding, Depth, IntegerDepth, pixels, unassociated
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
@@ -18,13 +18,6 @@ from rasm.testing.outcomes import settled
 _CODINGS = (pytest.param(Coding.ROUNDED, id="coding=rounded"), pytest.param(Coding.DIFFUSED, id="coding=diffused"))
 _DEPTHS = (pytest.param(Depth.UINT8, id="depth=uint8"), pytest.param(Depth.UINT16, id="depth=uint16"))
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _coded(depth: IntegerDepth, coding: Coding, plane: NDArray[numpy.float32], /) -> NDArray[numpy.uint8 | numpy.uint16]:
-    return settled(coding.coded(plane, depth))
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
@@ -33,7 +26,7 @@ def _coded(depth: IntegerDepth, coding: Coding, plane: NDArray[numpy.float32], /
 def test_depth_coded(benchmark: BenchmarkFixture, shape: tuple[int, int], coding: Coding, depth: IntegerDepth) -> None:
     """Measures a straight display RGBA plate coded at an integer depth, alpha rounded and each color channel's mean light kept within half a code."""
     plane = synthetic_hdr_grid(*shape, channels=4, gain=1.0, edge_alpha=0.0, seed=42)
-    run: Callable[[], NDArray[numpy.uint8 | numpy.uint16]] = partial(_coded, depth, coding, plane)
+    run: Callable[[], NDArray[numpy.uint8 | numpy.uint16]] = lambda: settled(coding.coded(plane, depth))
     codes = benchmark(run)
     levels = float(numpy.iinfo(codes.dtype).max)
     assert codes.dtype == numpy.dtype(numpy.uint8 if depth is Depth.UINT8 else numpy.uint16)
@@ -47,7 +40,7 @@ def test_depth_coded(benchmark: BenchmarkFixture, shape: tuple[int, int], coding
 def test_buffer_numpy_roundtrip(benchmark: BenchmarkFixture, channels: Literal[3, 4], height: int, width: int) -> None:
     """Measures a plate crossing into OpenImageIO buffers and back through `get_pixels` twice, unassociated and associated again, arriving unchanged."""
     plate = synthetic_hdr_grid(height, width, channels=channels, edge_alpha=0.0, seed=42)
-    run: Callable[[], NDArray[numpy.float32]] = lambda: associated(unassociated(plate))
+    run: Callable[[], NDArray[numpy.float32]] = lambda: settled(pixels(OpenImageIO.ImageBuf(plate)).map(unassociated).bind(lambda straight: pixels(OpenImageIO.ImageBuf(straight))).map(associated))
     returned = benchmark(run)
     numpy.testing.assert_array_equal(returned, plate)
     benchmark.extra_info |= {"digest": digest_array(returned), **counted(run, calls=4)}

@@ -1,96 +1,90 @@
-"""Evaluated camera projection for viewport capture and framing."""
+"""Projection between 3D View world coordinates and region pixels."""
 
-from math import isfinite
-from typing import Literal
+from collections.abc import Sequence
+from typing import Protocol, Self
 
 import bpy
-from expression import Error, Ok
-from expression.extra.result import catch
-from mathutils import Matrix, Vector
-import msgspec
+from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_location_3d
+from expression import NOTHING, Option, option, Some
+from mathutils import Vector
 
-from rasm.records.faults import Fault, Outcome, Reason
+from ...scene.cameras import viewport_camera
 
-from ...errors import HostReason
-
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
-class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
-    """Evaluated lens and pose retained independently of the scene and its dependency graph."""
-
-    world_from_camera: tuple[tuple[float, ...], ...]
-    clip_from_camera: tuple[tuple[float, ...], ...]
-    kind: Literal["PERSP", "ORTHO"]
-
-    @staticmethod
-    def of(camera: bpy.types.Object, depsgraph: bpy.types.Depsgraph, /, *, size: tuple[int, int], pixel_aspect: tuple[float, float] = (1.0, 1.0)) -> Outcome["CameraProjection"]:
-        """Resolves constraints, animation, sensor fit, shifts, and clipping against the given graph."""
-        width, height = size
-        scale_x, scale_y = pixel_aspect
-        original = camera.original
-        source = original if isinstance(original, bpy.types.Object) else camera
-        match source.evaluated_get(depsgraph), min(size) > 0 and all(isfinite(value) and value > 0.0 for value in pixel_aspect):
-            case bpy.types.Object(data=bpy.types.Camera(type=("PERSP" | "ORTHO") as kind)) as evaluated, True:
-
-                def held(matrix: Matrix) -> CameraProjection:
-                    return CameraProjection(world_from_camera=matrix_rows(evaluated.matrix_world.normalized()), clip_from_camera=matrix_rows(matrix), kind=kind)
-
-                return (
-                    catch(source.calc_matrix_camera, exception=RuntimeError)(depsgraph, x=width, y=height, scale_x=scale_x, scale_y=scale_y)
-                    .map_error(lambda error: Fault.of(HostReason.REFUSED, camera, error, member="calc_matrix_camera"))
-                    .map(held)
-                )
-            case bpy.types.Object(data=bpy.types.Camera(type="PERSP" | "ORTHO")), False:
-                return Error(Fault.of(Reason.OUTSIDE, "Camera projection", (size, pixel_aspect), member="positive raster size and pixel aspect"))
-            case _:
-                return Error(Fault.of(Reason.OUTSIDE, camera, member="perspective or orthographic camera"))
-
-    @staticmethod
-    def for_scene(camera: bpy.types.Object, scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Outcome["CameraProjection"]:
-        """Resolves a projection at the scene's full render aspect, including non-square pixels."""
-        render = scene.render
-        return CameraProjection.of(camera, depsgraph, size=(render.resolution_x, render.resolution_y), pixel_aspect=(render.pixel_aspect_x, render.pixel_aspect_y))
+class RegionBounds(Protocol):
+    """Rectangle in region pixels with an operation preserving its concrete type."""
 
     @property
-    def pose(self) -> Matrix:
-        """Camera-to-world transform."""
-        return Matrix(self.world_from_camera)
+    def x(self) -> float:
+        """Left coordinate."""
 
     @property
-    def matrix(self) -> Matrix:
-        """Camera-to-clip transform."""
-        return Matrix(self.clip_from_camera)
+    def y(self) -> float:
+        """Bottom coordinate."""
 
     @property
-    def view(self) -> Outcome[Matrix]:
-        """World-to-camera transform, or an invalid pose fault."""
-        return catch(self.pose.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera pose", error))
+    def width(self) -> float:
+        """Horizontal extent."""
 
-    def footprint(self, depth: float, /) -> Outcome[tuple[Vector, ...]]:
-        """World-space rectangle at positive axial distance, from lower-left counterclockwise."""
+    @property
+    def height(self) -> float:
+        """Vertical extent."""
 
-        def projected(inverse: Matrix) -> tuple[Vector, ...]:
-            near = (inverse @ Vector((x, y, -1.0, 1.0)) for x, y in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)))
-            pose = self.pose
-            return tuple(pose @ Vector((corner.x * factor, corner.y * factor, -depth)) for corner in near for factor in (-depth / corner.z if self.kind == "PERSP" else 1.0 / corner.w,))
-
-        return (
-            Ok(depth)
-            .filter(lambda value: isfinite(value) and value > 0.0, Fault.of(Reason.OUTSIDE, "Camera footprint", depth, member="positive camera depth"))
-            .bind(lambda _: catch(self.matrix.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera projection", error)))
-            .map(projected)
-        )
+    def located(self, x: float, y: float, width: float, height: float, /) -> Self:
+        """Constructs a rectangle of the concrete type from an origin and extent."""
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def matrix_rows(matrix: Matrix) -> tuple[tuple[float, ...], ...]:
-    """Converts a 4x4 matrix into nested float tuples."""
-    return tuple(row.to_tuple() for row in matrix[:])
+def project(context: bpy.types.Context, point: Vector, /) -> Option[Vector]:
+    """Projects a world point to region pixels, returning Nothing behind a perspective view."""
+    match context.region, context.region_data:
+        case bpy.types.Region() as region, bpy.types.RegionView3D() as view:
+            hit = location_3d_to_region_2d(region, view, point)
+            return option.of_optional(hit if isinstance(hit, Vector) else None)
+        case _:
+            return NOTHING
+
+
+def unproject(context: bpy.types.Context, point: Sequence[float], depth: Vector, /) -> Option[Vector]:
+    """Maps a region point to the view plane through a world-space depth reference."""
+    match context.region, context.region_data:
+        case bpy.types.Region() as region, bpy.types.RegionView3D() as view:
+            return Some(region_2d_to_location_3d(region, view, point, depth))
+        case _:
+            return NOTHING
+
+
+def camera_frame[R: RegionBounds](
+    scene: bpy.types.Scene, region: bpy.types.Region, view: bpy.types.RegionView3D, bounds: R, /, *, space: bpy.types.SpaceView3D | None = None, depsgraph: bpy.types.Depsgraph | None = None
+) -> Option[R]:
+    """Returns the camera's frame clipped to the supplied region bounds."""
+    camera = viewport_camera(scene, space) if space is not None else option.of_optional(scene.camera)
+
+    def projected(item: bpy.types.Object) -> Option[R]:
+        evaluated = item.evaluated_get(depsgraph) if depsgraph is not None else item
+        match evaluated.data:
+            case bpy.types.Camera() as lens:
+                pose = evaluated.matrix_world.normalized()
+                frame = lens.view_frame(scene=scene)
+                corners = tuple(point for corner in frame if isinstance(point := location_3d_to_region_2d(region, view, pose @ corner), Vector))
+                match corners:
+                    case (_, *_) if len(corners) == len(frame):
+                        x, y = zip(*(point[:2] for point in corners), strict=True)
+                        left, bottom = max(bounds.x, min(x)), max(bounds.y, min(y))
+                        width, height = min(bounds.x + bounds.width, max(x)) - left, min(bounds.y + bounds.height, max(y)) - bottom
+                        return Some((left, bottom, width, height)).filter(lambda rect: min(rect[2:]) > 0.0).map(lambda rect: bounds.located(*rect))
+                    case _:
+                        return NOTHING
+            case _:
+                return NOTHING
+
+    return camera.bind(projected)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CameraProjection", "matrix_rows"]
+__all__ = ["RegionBounds", "camera_frame", "project", "unproject"]

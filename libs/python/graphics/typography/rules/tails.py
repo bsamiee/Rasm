@@ -72,8 +72,3 @@ class Tails(measures.Rule, frozen=True, kw_only=True):
                     return own
 
         return Ok(source.replaced(*(shortened(own) for own in source.by_role(Letter) if not own.name.form.left and joinings.get(own.name.codes[0], (None, ""))[1] in self.groups)))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Tails"]

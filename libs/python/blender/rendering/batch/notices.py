@@ -121,16 +121,6 @@ class Test(Posted, frozen=True, kw_only=True):
     template = "Render queue notifications configured"
 
 
-class Publication(msgspec.Struct, frozen=True, kw_only=True):
-    """Notice in ntfy JSON publish form."""
-
-    topic: str
-    title: str
-    message: str
-    priority: int
-    tags: tuple[str, ...]
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -164,8 +154,7 @@ def published(listener: Listener, notice: Notice, *, client: httpx2.Client | Non
         case None:
             return Ok(None)
         case topic:
-            publication = Publication(topic=topic, title=f"Render {type(notice).__name__}", message=notice.message, priority=notice.priority, tags=notice.tags)
-    payload = msgspec.structs.asdict(publication)
+            payload = {"topic": topic, "title": f"Render {type(notice).__name__}", "message": notice.message, "priority": notice.priority, "tags": notice.tags}
     server = listener.server
     attempted = Retrying(
         stop=stop_after_attempt(6) | stop_before_delay(server.deadline.total_seconds()),

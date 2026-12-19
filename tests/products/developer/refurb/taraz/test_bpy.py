@@ -36,11 +36,11 @@ CASES = frozendict(
     items=dedent("""\
         import bpy
 
-        def items(prop: bpy.types.EnumProperty) -> tuple[tuple[object, ...], ...]:
-            return (
+        def items(prop: bpy.types.EnumProperty) -> bpy.props._PropertyDeferred:
+            return bpy.props.EnumProperty(items=(
                 *((item.identifier, item.name, item.description) for item in prop.enum_items),  # expect: TRZ130 `item.value`
                 *((item.identifier, item.name, item.description, item.icon, item.value) for item in prop.enum_items),
-            )
+            ))
     """),
     listeners=dedent("""\
         from functools import partial
@@ -51,14 +51,14 @@ CASES = frozendict(
 
         def drawn() -> None: ...
 
-        def registered() -> None:
+        def register() -> None:
             bpy.app.handlers.load_post.append(lambda _: None)  # expect: TRZ131 "cannot release"
             bpy.app.handlers.save_post.append(reset)  # expect: TRZ131 "cannot release"
             bpy.app.handlers.load_pre.append(reset)
             bpy.types.SpaceView3D.draw_handler_add(drawn, (), "WINDOW", "POST_PIXEL")  # expect: TRZ131 "draw handle"
             bpy.msgbus.subscribe_rna(key=bpy.types.Object, owner=object(), args=(), notify=drawn)  # expect: TRZ131 "owner"
 
-        def unregistered() -> None:
+        def unregister() -> None:
             bpy.app.handlers.load_pre.remove(reset)
             bpy.app.handlers.load_pre.remove(partial(reset))  # expect: TRZ131 "built at the call"
     """),

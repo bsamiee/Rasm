@@ -1,6 +1,6 @@
 """Multipart OpenEXR files holding passes under "<layer>.<channel>" names, header metadata, OpenEXR ID manifests, and Cryptomatte mattes."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from copy import replace
 from enum import IntEnum
 from functools import partial
@@ -169,7 +169,14 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             `(height, width, len(channels))` plane, `ABSENT` fault per channel the layer lacks, or `UNREADABLE` fault.
         """
-        return self._indices(layer, channels).bind(lambda indices: opened(self.path, lambda image: read_pixels(self.path, image, self.parts[layer.part], subimage=layer.part, channels=Some(indices))))
+        return opened(self.path, lambda image: self._plane(image, layer, channels))
+
+    def planes(self, selections: Iterable[tuple[Layer, tuple[str, ...]]], /) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
+        """Reads multiple named planes in request order through one native file reader."""
+        return opened(self.path, lambda image: accumulated(self._plane(image, layer, channels) for layer, channels in selections))
+
+    def _plane(self, image: OpenImageIO.ImageInput, layer: Layer, channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
+        return self._indices(layer, channels).bind(lambda indices: read_pixels(self.path, image, self.parts[layer.part], subimage=layer.part, channels=Some(indices)))
 
     def image(self, layer: Layer, channels: tuple[str, ...], config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:
         """Reads selected channels with the part's native metadata and source colorspace, or channel, read, and color faults."""
@@ -343,8 +350,16 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             `(height, width)` coverage, or `UNREADABLE` fault.
         """
-        targets = numpy.fromiter(map(self.ids.__getitem__, names & self.ids.keys()), dtype=numpy.uint32)
-        return self._planes().map(lambda planes: planes[1].sum(axis=-1, dtype=numpy.float32, where=numpy.isin(planes[0], targets)))
+        return self.sampler().map(lambda sample: sample(names))
+
+    def sampler(self) -> Outcome[Callable[[frozenset[str]], NDArray[numpy.float32]]]:
+        """Decodes float32 Cryptomatte ranks once and returns a reusable coverage function."""
+
+        def sample(codes: NDArray[numpy.uint32], weights: NDArray[numpy.float32], names: frozenset[str], /) -> NDArray[numpy.float32]:
+            targets = numpy.fromiter(map(self.ids.__getitem__, names & self.ids.keys()), dtype=numpy.uint32)
+            return numpy.asarray(weights.sum(axis=-1, where=numpy.isin(codes, targets)), dtype=numpy.float32)
+
+        return self._planes().map(lambda held: partial(sample, *held))
 
     def areas(self) -> Outcome[dict[str, float]]:
         """Measures frame share each manifest name covers.
@@ -372,7 +387,8 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
     def _planes(self) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.float32]]]:
         """ID codes and coverage weights of every rank pair, stacked along the last axis, `(height, width, 2 * ranks)`."""
         return (
-            accumulated(self.file.plane(rank, rank.channels) for rank in self.ranks)
+            self.file
+            .planes((rank, rank.channels) for rank in self.ranks)
             .map(lambda ranked: numpy.concatenate(ranked, axis=-1))
             .map(lambda stacked: (stacked.view(numpy.uint32)[..., 0::2], stacked[..., 1::2]))
         )

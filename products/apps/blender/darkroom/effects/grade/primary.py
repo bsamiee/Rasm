@@ -16,7 +16,7 @@ from rasm.blender.nodes.stock import StockInput
 from rasm.blender.nodes.terms import Expr, math, switched, vector, xyz
 from rasm.blender.render.compositor import color_ops, grading
 from rasm.blender.render.compositor.color_ops import AXES, color_balance
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
 from rasm.blender.render.compositor.grading import Zone
 from rasm.blender.render.compositor.inputs import entry_input, GraphInputs
 from rasm.blender.ui.layout.rows import RowDraw
@@ -246,7 +246,6 @@ primary: Final = CompositorEffect(
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(BALANCE_TYPE,), panels=(GAIN, OFFSET, CONTRAST, ASC_CDL, WHITE_POINT)),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("primary", "grade", "gain", "offset", "contrast", "pivot", "color balance", "asc cdl", "white point", "wheels", "lift"),
     main=SLOPE.key,
     usual=(0.5, 1.5),
@@ -256,7 +255,6 @@ saturation: Final = CompositorEffect(
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(SCALE, VIBRANCE)),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("saturation", "vibrance", "chroma", "desaturate", "monochrome", "black and white", "vivid", "muted"),
     main=SCALE.key,
     usual=(0.0, 2.0),
@@ -266,7 +264,6 @@ zones: Final = CompositorEffect(
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(S_CONTRAST,), panels=ZONE_PANELS),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("zones", "blacks", "shadows", "midtones", "highlights", "whites", "s-contrast", "tonal", "grading tone"),
     main=S_CONTRAST.key,
     usual=(0.5, 1.5),
@@ -280,4 +277,4 @@ tone_deck: Final = ToneDeck(
 )
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GAIN", "OFFSET", "SCALE", "SLOPE", "S_CONTRAST", "VIBRANCE", "Primary", "Saturation", "ToneControl", "ToneDeck", "Zones", "primary", "saturation", "tone_deck", "zones"]
+__all__ = ["GAIN", "OFFSET", "SCALE", "SLOPE", "S_CONTRAST", "VIBRANCE", "primary", "saturation", "tone_deck", "zones"]

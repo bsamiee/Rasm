@@ -104,8 +104,3 @@ class Digits(measures.Rule, frozen=True, kw_only=True):
                     return (lookup,)
 
         return Ok(msgspec.structs.replace(source.replaced(*glyphs), lookups=(*(*retained(lookup) for lookup in source.lookups), *lookups)))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Digits"]

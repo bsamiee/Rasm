@@ -31,7 +31,7 @@ from rasm.records.stores import ContentHash, RecordFile, removed
 from rasm.telemetry.entries import relayed
 
 from .control import ControlAddress, leased, locked
-from .processes import spawned, terminate_child
+from .processes import signal_group, spawned, terminate_child
 from .queue import Ending, observed, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue, saved_key
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -78,6 +78,8 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
     folder: str
     commands: Mapping[RunCommand, str]
     logs: Callable[[Path], logging.Handler]
+    directory: Path | None = None
+    environment: Mapping[str, str] | None = None
 
     @staticmethod
     def encoded(record: msgspec.Struct, /) -> str:
@@ -86,7 +88,11 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
     def argv(self, command: RunCommand, record: msgspec.Struct, file: Option[str] = NOTHING, /) -> tuple[str, ...]:
         """Returns background command line opening `file` and passing `record` as its command argument."""
-        return (self.binary, "--background", *file.to_list(), "--command", self.commands[command], self.encoded(record))
+        return (self.binary, *file.to_list(), "--command", self.commands[command], self.encoded(record))
+
+    def launch(self, argv: tuple[str, ...], /, *, detached: bool = False, owned: bool = False) -> Outcome[subprocess.Popen[bytes]]:
+        """Starts an invocation with this host's directory and environment overrides."""
+        return spawned(argv, detached=detached, owned=owned, directory=self.directory, environment=self.environment)
 
     def path(self, key: str, file: RunFile) -> Path:
         """Returns path of the run file of a plan or queue key."""
@@ -174,7 +180,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
             if job.raw_frames
             for file in (Path(job.file),)
             for plan in (file.parent,)
-            for root in (Path(job.output_root),)
+            for root in (Path(job.snapshot_root or job.output_root),)
             if file.suffix == ".blend" and file.name.startswith(f"{part}_") and plan.parent == root / "snapshots" and saved_key(plan.name).is_some()
         )
         folder = Path(self.folder)
@@ -223,12 +229,15 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         tail = deque[str](maxlen=20)
 
         def attended(log: logging.Handler, child: subprocess.Popen[bytes]) -> Outcome[None]:
-            relay = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relayed(child.stdout or (), log, Path(argv[0]).stem)))
+            relay = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relayed(child.stdout or (), log, Path(argv[0]).stem)), daemon=True)
 
             def released() -> None:
                 terminate_child(child, owned=owned)
                 if relay.ident is not None:
                     relay.join(timeout=5.0)
+                    if relay.is_alive() and owned:
+                        signal_group(child.pid, force=True)
+                        relay.join(timeout=1.0)
 
             with child, ExitStack() as scope:
                 scope.callback(released)
@@ -242,7 +251,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
         def logged(log: logging.Handler) -> Outcome[None]:
             with closing(log):
-                return spawned(argv, owned=owned).bind(partial(attended, log))
+                return self.launch(argv, owned=owned).bind(partial(attended, log))
 
         with TRACER.start_as_current_span(type(self).run.__qualname__) as span:
             answer = catch(self.logs, exception=OSError)(self.path(key, RunFile.LOG)).map_error(partial(Fault.of, Reason.UNWRITABLE, key)).bind(logged)

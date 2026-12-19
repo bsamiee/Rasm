@@ -1,12 +1,9 @@
 """Darkroom effect catalog: optics, grade, formation, and finish phases, the scene-linear stage border, and immutable `EffectChain`."""
 
-from collections.abc import Callable, Mapping
-from functools import cached_property
 from typing import Final
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
-import bpy
-from expression import Option, Some
+from expression import Some
 import msgspec
 
 from rasm.blender.data.lifecycle.identity import Identity
@@ -14,10 +11,8 @@ from rasm.blender.data.lifecycle.registration import Declaration
 from rasm.blender.render.compositor.catalog import OfferedEffects, Phase, StageBorder
 from rasm.blender.render.compositor.effects import CompositorEffect
 from rasm.blender.render.compositor.entries import Enabled, Pinned, StackEnd
-from rasm.blender.render.compositor.layers import LayerStack, PINNED
-from rasm.blender.render.compositor.recipes import Valued
+from rasm.blender.render.compositor.layers import PINNED
 from rasm.blender.render.compositor.stack_editor import LayerStackExtension
-from rasm.blender.render.compositor.stack_graph import TermFiltering
 from rasm.blender.render.compositor.stacks import LayerStackService
 from rasm.blender.render.compositor.strips import Strips
 from rasm.blender.render.compositor.workspace import EntryEditor
@@ -28,7 +23,6 @@ from rasm.blender.render.previews.tiles import EffectTiles, EntryTile
 from rasm.blender.render.sessions.locks import ENTRY_LOCKS, EntryLocks, WHOLE
 from rasm.blender.render.sessions.staging import StagedRender
 from rasm.blender.ui.elements.panels import Beside, Panel, Sidebar
-from rasm.imaging.color.processors import DisplayView
 from rasm.records.faults import Outcome
 
 from .color.stock import looks
@@ -59,58 +53,46 @@ from .effects.optics.warps import projection, transform
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Effect catalog and its staged renderer, tiles, layer stacks, and editor."""
+class EffectChain(msgspec.Struct, frozen=True, kw_only=True):
+    """Effect catalog and its registered services."""
 
     rows: OfferedEffects
-    closing: CompositorEffect
-    looks: Mapping[str, Valued[LayerStack]]
-    filtering: TermFiltering
-    view: Callable[[Identity, bpy.types.Scene], Outcome[Option[DisplayView]]]
+    render: StagedRender
+    tiles: EffectTiles
+    stacks: LayerStackExtension
+    editor: EntryEditor
+    declarations: tuple[Declaration, ...]
 
-    @cached_property
-    def render(self) -> StagedRender:
-        """Staged render through each entry's CPU step and its layer stacks."""
-        return StagedRender(rows=self.rows, stacks=Some(self.bound))
 
-    @cached_property
-    def tiles(self) -> EffectTiles:
-        """Effect preview tiles over the render proxy, formation closing each tile."""
-        return EffectTiles(rows=self.rows, closing=Some(self.closing), preview=PreviewScene(render=self.render), stacks=Some(self.bound))
+def composed(rows: OfferedEffects, closing: CompositorEffect, /) -> EffectChain:
+    """Binds one catalog across native placement, layer stacks, staged rendering, and review tiles."""
 
-    @cached_property
-    def stacks(self) -> LayerStackExtension:
-        """Layer stacks of the effects ahead of formation, the stock looks their presets, each look tiled."""
-        return LayerStackExtension(rows=self.rows, before=Some(self.closing), looks=self.looks, filtering=Some(self.filtering), view=self.view, tile=Some(self.tiled))
+    def bound(identity: Identity) -> Outcome[LayerStackService]:
+        return stacks.bound(identity)
 
-    @cached_property
-    def editor(self) -> EntryEditor:
-        """Editor of the active entry under its whole-entry lock, its tile leading and its locks trailing."""
-        return EntryEditor(rows=self.rows, header=(ENTRY_LOCKS.row(WHOLE),), leading=(EntryTile(tiles=self.tiles),), trailing=(EntryLocks(),))
-
-    def bound(self, identity: Identity, /) -> Outcome[LayerStackService]:
-        """Binds the layer stack service the render and tiles read."""
-        return self.stacks.bound(identity)
-
-    def tiled(self, identity: Identity, scene: bpy.types.Scene, slot: str, record: Valued[LayerStack], /) -> Option[int]:
-        """Icon of a look or entry tile."""
-        return self.tiles.icon(identity, scene, slot, record)
-
-    @property
-    def declarations(self) -> tuple[Declaration, ...]:
-        """Registration rows of the chain, its services, strip placement, and panels."""
-        nodes = NodePreview()
-        return (
-            self.rows,
-            self.stacks,
-            self.render,
-            self.tiles,
-            Strips(rows=self.rows),
+    render = StagedRender(rows=rows, stacks=Some(bound))
+    tiles = EffectTiles(rows=rows, closing=Some(closing), preview=PreviewScene(render=render), stacks=Some(bound))
+    stacks = LayerStackExtension(rows=rows, before=Some(closing), looks=looks, filtering=Some(filtering), view=formed_view, tile=Some(tiles.icon))
+    editor = EntryEditor(rows=rows, header=(ENTRY_LOCKS.row(WHOLE),), leading=(EntryTile(tiles=tiles),), trailing=(EntryLocks(),))
+    nodes = NodePreview()
+    return EffectChain(
+        rows=rows,
+        render=render,
+        tiles=tiles,
+        stacks=stacks,
+        editor=editor,
+        declarations=(
+            rows,
+            stacks,
+            render,
+            tiles,
+            Strips(rows=rows),
             nodes,
-            self.editor,
-            Panel(section=self.stacks.section(), at=Beside(SCENE_PT_compositor_effects)),
-            Panel(section=nodes.section(), at=Sidebar(space="NODE_EDITOR", category="Darkroom", icon=Some("IMAGE_DATA")), condition=Some(nodes.condition)),
-        )
+            editor,
+            Panel(section=stacks.section(), at=Beside(SCENE_PT_compositor_effects)),
+            Panel(section=nodes.section(), at=Sidebar(space="NODE_EDITOR", category="Darkroom", icon="IMAGE_DATA"), condition=Some(nodes.condition)),
+        ),
+    )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -150,8 +132,8 @@ display_referred: Final = (
     Phase(key="formation", members=(tones, (formation,), (peak_mapping,))),
     Phase(key="finish", members=(pixelation, palette, pattern, edges, geometry_outline, damage, emulation, (dither,), (contours, isolation, difference))),
 )
-effect_chain: Final = EffectChain(
-    rows=OfferedEffects(
+effect_chain: Final = composed(
+    OfferedEffects(
         phases=(*scene_linear, *display_referred),
         pinned=(PINNED, Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
         borders=(
@@ -162,10 +144,7 @@ effect_chain: Final = EffectChain(
             ),
         ),
     ),
-    closing=formation,
-    looks=looks,
-    filtering=filtering,
-    view=formed_view,
+    formation,
 )
 # --- [EXPORTS] --------------------------------------------------------------------------
 

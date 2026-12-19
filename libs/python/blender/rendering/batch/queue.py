@@ -15,7 +15,7 @@ from pathlib import Path
 from statistics import fmean, StatisticsError
 from typing import Annotated, Final, Self
 
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
@@ -23,8 +23,9 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Case, Count
 from rasm.records.stores import content_hash, ContentHash, RecordFile
 
+from ..errors import RenderReason
 from ..outputs import Output
-from .control import ControlAddress
+from .control import ControlAddress, Request
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -119,6 +120,7 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     prerequisites: tuple[Annotated[int, msgspec.Meta(ge=0)], ...] = ()
     raw_frames: tuple[int, ...] = ()
     raw_source: int | None = None
+    snapshot_root: str | None = None
 
     @property
     def raw_path(self) -> Path:
@@ -160,7 +162,7 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def key(self) -> ContentHash:
         """Content hash preserving the saved keys of queues without temporal fields."""
-        jobs = [{name: value for name, value in msgspec.structs.asdict(job).items() if name not in {"raw_frames", "raw_source"} or value not in {(), None}} for job in self.jobs]
+        jobs = [{name: value for name, value in msgspec.structs.asdict(job).items() if name not in {"raw_frames", "raw_source", "snapshot_root"} or value not in {(), None}} for job in self.jobs]
         return content_hash(RenderQueue, {**msgspec.structs.asdict(self), "jobs": jobs})
 
     @property
@@ -172,6 +174,11 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
     def steps(self) -> tuple[tuple[int, int], ...]:
         """Job index and frame of every render, in job order."""
         return tuple((index, frame) for index, job in enumerate(self.jobs) for frame in job.frames.numbers)
+
+    @property
+    def frame_count(self) -> int:
+        """Number of render steps over all jobs."""
+        return sum(len(job.frames.numbers) for job in self.jobs)
 
 
 # --- [PROGRESS]
@@ -223,11 +230,25 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
     def remaining(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
         """Returns renders no mark covers."""
         marked = self.marked
-        return tuple(step for step in queue.steps if step not in marked)
+        return tuple((part, frame) for part, job in enumerate(queue.jobs) for frame in job.frames.numbers if (part, frame) not in marked)
+
+    def awaiting(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
+        """Returns the assigned frames a worker still owes, excluding stale frames from resumed progress."""
+        marked = self.marked
+        return tuple(step for step in self.pending if 0 <= step[0] < len(queue.jobs) and step[1] in queue.jobs[step[0]].frames.numbers and step not in marked)
+
+    def unfinished(self, job: Job, part: int) -> bool:
+        """Reports whether any frame of the given job still needs a receipt."""
+        numbers = job.frames.numbers
+        return len({mark.frame for mark in self.marks if mark.job == part and mark.frame in numbers}) < len(numbers)
+
+    def requested(self, request: Request) -> Outcome[None]:
+        """Sends a live command to the attempt holding this progress."""
+        return self.control.send(request) if self.control is not None else Error(Fault.of(RenderReason.UNREACHABLE, request, member="live queue supervisor"))
 
     def done(self, queue: RenderQueue) -> Fraction:
         """Returns share of queue renders marks cover."""
-        return Fraction(self._finished(queue).total(), sum(len(job.frames.numbers) for job in queue.jobs))
+        return Fraction(self._finished(queue).total(), queue.frame_count)
 
     def phase(self, beat: datetime.datetime, now: datetime.datetime, stale: datetime.timedelta, /, *, owned: bool) -> Liveness | Ending:
         """Returns the ending, live ownership, or recent heartbeat of a legacy run."""

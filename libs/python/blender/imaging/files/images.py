@@ -17,10 +17,11 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.records.faults import combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import Fault, joined, Outcome, paired, Reason
 from rasm.records.stores import committed
 
-from .buffers import checked, Coded, Depth, pixels
+from ..color.identifiers import interop_space
+from .buffers import applied, checked, Coded, Depth, pixels, premultiplied, rgba
 from .formats import Format, Storage
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -28,30 +29,12 @@ from .formats import Format, Storage
 type CicpCode = tuple[int, int, int, int]
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-UNTAGGED: Final = ("default_byte", "default_float")
-
 # --- [TABLES] ---------------------------------------------------------------------------
 
 INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
-    "srgb_rec709_display": (1, 13, 0, 1),
-    "srgb_rec709_scene": (1, 13, 0, 1),
-    "srgb_p3d65_display": (12, 13, 0, 1),
-    "srgbe_p3d65_display": (12, 13, 0, 1),
-    "srgb_p3d65_scene": (12, 13, 0, 1),
-    "pq_rec2020_display": (9, 16, 0, 1),
-    "pq_p3d65_display": (12, 16, 0, 1),
-    "hlg_rec2020_display": (9, 18, 0, 1),
     "g22_rec709_display": (1, 4, 0, 1),
-    "g22_rec709_scene": (1, 4, 0, 1),
-    "g24_rec709_display": (1, 1, 0, 1),
     "g1961_rec709_display": (1, 1, 0, 1),
     "g24_rec2020_display": (9, 14, 0, 1),
-    "g26_p3d65_display": (12, 17, 0, 1),
-    "lin_rec709_scene": (1, 8, 0, 1),
-    "lin_rec2020_scene": (9, 8, 0, 1),
-    "lin_p3d65_scene": (12, 8, 0, 1),
     "lin_rec709_display": (1, 8, 0, 1),
     "lin_rec2020_display": (9, 8, 0, 1),
     "lin_p3d65_display": (12, 8, 0, 1),
@@ -92,13 +75,31 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Displayed pixel width over height under the written pixel aspect."""
         return aspect(self.pixels.shape[-2], self.pixels.shape[-3], self.header)
 
+    @property
+    def alpha_channel(self) -> int | None:
+        """Native alpha index, inferred from array layout for images without a source schema."""
+        return self.header.alpha_channel if self.header.nchannels == self.pixels.shape[-1] else None
+
+    def rgba(self) -> NDArray[numpy.float32]:
+        """Presents the file as associated RGBA using the selected channel layout."""
+        return rgba(self.pixels, alpha_channel=self.alpha_channel)
+
+    def transformed(self, cpu: PyOpenColorIO.CPUProcessor, colorspace: str, /, *, straight: bool = False, associate: bool = False) -> Self:
+        """Converts selected color channels, retaining alpha and the native source schema."""
+        alpha = self.alpha_channel
+        values = numpy.ascontiguousarray(self.pixels) if cpu.isNoOp() else applied(cpu, self.pixels, straight=straight, alpha_channel=alpha)
+        return msgspec.structs.replace(self, pixels=premultiplied(values, alpha_channel=alpha) if associate else values, colorspace=colorspace)
+
     def fitted(self, size: tuple[int, int], /) -> Outcome[Self]:
         """Shrinks the pixel canvas within width and height, recording native fit windows and retaining source metadata."""
         match self.pixels.shape[:2], size:
             case (height, width), (limit_x, limit_y) if width <= limit_x and height <= limit_y:
                 return Ok(self)
         source = OpenImageIO.ImageBuf(self.pixels)
-        source.specmod().extra_attribs.merge(self.header.extra_attribs)
+        spec = source.specmod()
+        spec.extra_attribs.merge(self.header.extra_attribs)
+        if self.header.nchannels == spec.nchannels:
+            spec.channelnames, spec.alpha_channel, spec.z_channel = self.header.channelnames, self.header.alpha_channel, self.header.z_channel
         return checked(OpenImageIO.ImageBufAlgo.fit(source, roi=OpenImageIO.ROI(0, size[0], 0, size[1]))).bind(
             lambda image: pixels(image).map(lambda values: msgspec.structs.replace(self, pixels=values, header=image.spec()))
         )
@@ -124,12 +125,15 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 ("tiff:half", OpenImageIO.TypeInt, 1),
                 *(("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(data)}]"), numpy.frombuffer(data, numpy.uint8)) for data in icc.to_list() if channels >= 3),
                 *(
-                    ("CICP", OpenImageIO.TypeDesc("int[4]"), (code[0], code[1], 0, 1))
-                    for code in identifier.bind(lambda name: cicp_code(name, color_config)).filter(lambda code: tagged and code[1] != bt709_transfer).to_list()
+                    ("CICP", OpenImageIO.TypeDesc("int[4]"), code)
+                    for code in identifier.filter(lambda _: tagged).bind(lambda name: cicp_code(name, color_config)).filter(lambda code: code[1] != bt709_transfer).to_list()
                 ),
                 *(("colorInteropID", OpenImageIO.TypeString, name) for name in identifier.filter(lambda _: not tagged).to_list()),
             )
-            return (Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.TypeDesc(storage.depth.basetype)), attributes=attributes, pixels=lambda: storage.stored(self.pixels)),)
+            spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.TypeDesc(storage.depth.basetype))
+            if self.header.nchannels == channels:
+                spec.channelnames, spec.alpha_channel, spec.z_channel = self.header.channelnames, self.header.alpha_channel, self.header.z_channel
+            return (Subimage(spec=spec, attributes=attributes, pixels=lambda: storage.stored(self.pixels, alpha_channel=self.alpha_channel)),)
 
         return joined(
             lambda _format, icc_profile: emitted(path, functools.partial(subimages, icc_profile)), Format.of(path).bind(lambda row: row.stored(storage.depth)), profile(config, self.colorspace)
@@ -163,7 +167,7 @@ def read_file(
 ) -> Outcome[ImageFile]:
     """Reads selected channels of a subimage as float32 with its colorspace.
 
-    An untagged file only the default file rule matches reads in the `UNTAGGED` role of its stored type, where the config holds it.
+    An untagged file only the default file rule matches reads in the default byte or float role for its stored type, where the config holds it.
 
     Args:
         path: File to read.
@@ -180,33 +184,67 @@ def read_file(
 
     def decoded(image: OpenImageIO.ImageInput) -> Outcome[ImageFile]:
         spec = image.spec(subimage, 0)
-        byte, real = UNTAGGED
-        role = real if spec.format.basetype in {OpenImageIO.HALF, OpenImageIO.FLOAT, OpenImageIO.DOUBLE} else byte
-        fallback = Some(role).filter(lambda held: config.hasRole(held) and config.filepathOnlyMatchesDefaultRule(name))
-        requested = colorspace.or_else(fallback).default_with(lambda: config.getColorSpaceFromFilepath(name)[0])
-        tagged = NOTHING if colorspace.is_some() else option.of_optional(config.getColorSpace(spec.get_string_attribute("oiio:ColorSpace")))
-        resolved = (
-            tagged
-            .or_else_with(lambda: option.of_optional(config.getColorSpace(requested)))
-            .map(PyOpenColorIO.ColorSpace.getName)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=requested))
+
+        def resolved() -> Outcome[str]:
+            def by_name(requested: str) -> Outcome[str]:
+                return (
+                    option
+                    .of_optional(config.getColorSpace(requested))
+                    .or_else_with(lambda: interop_space(config, requested))
+                    .map(PyOpenColorIO.ColorSpace.getName)
+                    .to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=requested))
+                )
+
+            def tagged() -> Outcome[str]:
+                def by_rule() -> Outcome[str]:
+                    role = "default_float" if spec.format.basetype in {OpenImageIO.HALF, OpenImageIO.FLOAT, OpenImageIO.DOUBLE} else "default_byte"
+                    return by_name(role if config.hasRole(role) and config.filepathOnlyMatchesDefaultRule(name) else config.getColorSpaceFromFilepath(name)[0])
+
+                return (
+                    interop_space(config, spec.get_string_attribute("colorInteropID"))
+                    .or_else_with(lambda: option.of_optional(config.getColorSpace(spec.get_string_attribute("oiio:ColorSpace"))))
+                    .map(lambda space: Ok(space.getName()))
+                    .default_with(by_rule)
+                )
+
+            return colorspace.map(by_name).default_with(tagged)
+
+        return read_pixels(path, image, spec, subimage=subimage, channels=channels).bind(
+            lambda values: resolved().map(lambda space: ImageFile(pixels=values, colorspace=space, header=channels.map(lambda indices: projected(spec, indices)).default_value(spec)))
         )
-        return combined(lambda resolved, pixels: ImageFile(pixels=pixels, colorspace=resolved, header=spec), resolved, read_pixels(path, image, spec, subimage=subimage, channels=channels))
 
     return opened(path, decoded, options=options)
+
+
+def projected(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...], /) -> OpenImageIO.ImageSpec:
+    selected = OpenImageIO.ImageSpec(spec)
+    formats = tuple(spec.channelformat(index) for index in channels)
+    positions = {index: channels.index(index) for index in {spec.alpha_channel, spec.z_channel} if index in channels}
+    selected.nchannels = len(channels)
+    selected.channelnames = tuple(spec.channelnames[index] for index in channels)
+    selected.alpha_channel, selected.z_channel = positions.get(spec.alpha_channel, -1), positions.get(spec.z_channel, -1)
+    if formats and OpenImageIO.TypeDesc.all_types_equal(list(formats)):
+        selected.set_format(formats[0])
+    else:
+        selected.channelformats = formats
+    return selected
 
 
 def read_pixels(path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, *, subimage: int = 0, channels: Option[tuple[int, ...]] = NOTHING) -> Outcome[NDArray[numpy.float32]]:
     """Returns selected float32 channels through one span read, every channel when absent, or an `UNREADABLE` fault."""
     match channels:
+        case _ if spec.width <= 0 or spec.height <= 0:
+            return Error(Fault.of(Reason.ABSENT, path, member=f"subimage {subimage}"))
         case Some(()):
             return Ok(numpy.empty((*((spec.depth,) if spec.depth > 1 else ()), spec.height, spec.width, 0), dtype=numpy.float32))
         case _:
             first, last = channels.map(lambda selected: (min(selected), max(selected) + 1)).default_value((0, spec.nchannels))
+            if first < 0 or last > spec.nchannels:
+                return Error(Fault.of(Reason.OUTSIDE, path, (first, last), member=f"{spec.nchannels} channels in subimage {subimage}"))
             return (
                 option
                 .of_optional(image.read_image(subimage, 0, first, last, OpenImageIO.FLOAT))
-                .map(lambda span: channels.map(lambda selected: numpy.take(span, numpy.subtract(selected, first), axis=-1)).default_value(span))
+                .map(lambda span: channels.map(lambda selected: span if selected == tuple(range(first, last)) else numpy.take(span, numpy.subtract(selected, first), axis=-1)).default_value(span))
                 .to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror()))
             )
 
@@ -291,10 +329,13 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
                 .bind(lambda array: answered(done=output.write_image(array)))
             )
 
-        with contextlib.closing(output):
-            parts = subimages(output)
-            specs = tuple(specified(part) for part in parts)
-            return functools.reduce(step, enumerate(zip(specs, parts)), answered(done=output.open(stage, list(specs)))).bind(lambda _: answered(done=output.close()))
+        parts = subimages(output)
+        specs = tuple(map(specified, parts))
+        try:
+            encoded = functools.reduce(step, enumerate(zip(specs, parts, strict=True)), answered(done=output.open(stage, list(specs))))
+        finally:
+            closed = answered(done=output.close())
+        return paired(encoded, closed).map(lambda _: path)
 
     return committed(
         path, lambda stage: option.of_optional(OpenImageIO.ImageOutput.create(str(path))).map(functools.partial(into, str(stage))).default_with(lambda: Error(refused(OpenImageIO.geterror())))
@@ -304,16 +345,18 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
 # --- [COLOR_TAGS]
 
 
+@functools.cache
+def default_color_config() -> OpenImageIO.ColorConfig:
+    """Uses OpenImageIO's built-in color metadata when the caller supplies no color config."""
+    return OpenImageIO.ColorConfig()
+
+
 def cicp_code(interop_id: str, color_config: OpenImageIO.ColorConfig | None) -> Option[CicpCode]:
-    """Resolves a Color Interop Forum identifier (stripping any namespace prefix) to its ISO/IEC 23091-2 CICP quadruple using the caller's color config or canonical table."""
+    """Resolves CICP primaries and transfer through OpenImageIO, describing full-range RGB output."""
+    held = default_color_config() if color_config is None else color_config
     bare = interop_id.rpartition(":")[2]
-    candidates = tuple(dict.fromkeys((interop_id, bare)))
-
-    def from_config(held: OpenImageIO.ColorConfig) -> Option[CicpCode]:
-        return next((Some((int(code[0]), int(code[1]), 0, 1)) for candidate in candidates if (code := held.get_cicp(candidate)) is not None and len(code) >= 2), NOTHING)
-
-    mapped = option.of_optional(INTEROP_TO_CICP.get(interop_id) or INTEROP_TO_CICP.get(bare))
-    return from_config(color_config).or_else(mapped) if color_config is not None else mapped
+    native = next((code for name in dict.fromkeys((interop_id, bare)) if (code := held.get_cicp(name)) is not None), None)
+    return Some((int(native[0]), int(native[1]), 0, 1)) if native is not None else option.of_optional(INTEROP_TO_CICP.get(bare))
 
 
 def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[bytes]]:
@@ -338,4 +381,4 @@ def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[byt
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["UNTAGGED", "CicpCode", "ImageFile", "Subimage", "aspect", "emitted", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]
+__all__ = ["ImageFile", "Subimage", "aspect", "emitted", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]

@@ -18,7 +18,7 @@ from rasm.testing.bench import BenchmarkFixture, counted, traced
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_JOBS = (pytest.param(100, 8, id="jobs=100-frames=8"), pytest.param(2000, 24, id="jobs=2000-frames=24"))
+_JOBS = (pytest.param(100, 8, id="jobs=100-frames=8"), pytest.param(100, 24, id="jobs=100-frames=24"), pytest.param(2000, 8, id="jobs=2000-frames=8"))
 _NOW = datetime.datetime(2026, 12, 1, 12, tzinfo=datetime.UTC)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -80,13 +80,15 @@ def test_render_queue_steps(benchmark: BenchmarkFixture, jobs: int, frames: int)
 
 @pytest.mark.parametrize("jobs,frames", _JOBS)
 def test_progress_forecast(benchmark: BenchmarkFixture, jobs: int, frames: int) -> None:
-    """Measures one poll of a run a third done: its saved record decoded, the renders no mark covers, and the forecast at measured seconds per weight."""
+    """Measures one poll for a partially rendered queue whose first frame in each job pays setup time."""
     queue = _queue(jobs, frames)
     done = queue.steps[: len(queue.steps) // 3]
-    progress = Progress(queue=queue.key, marks=tuple(FrameTime(job=job, frame=frame, elapsed=datetime.timedelta(seconds=20 + job % 7)) for job, frame in done))
+    first_frames = frozenset((index, job.frames.start) for index, job in enumerate(queue.jobs))
+    progress = Progress(queue=queue.key, marks=tuple(FrameTime(job=job, frame=frame, elapsed=datetime.timedelta(seconds=20 + job % 7 + 15 * ((job, frame) in first_frames))) for job, frame in done))
     run: Callable[[], tuple[tuple[tuple[int, int], ...], Forecast]] = partial(_polled, msgspec.json.encode(progress), queue)
     remaining, forecast = benchmark(run)
-    rates = {job: (20 + job % 7) / queue.jobs[job].weight for job, _ in done}
+    measured = Counter(job for job, _ in done)
+    rates = {job: (20 + job % 7 + 15 * (count == 1)) / queue.jobs[job].weight for job, count in measured.items()}
     unmeasured, left = fmean(rates.values()), Counter(job for job, _ in remaining)
     seconds = math.fsum(left[part] * job.weight * rates.get(part, unmeasured) for part, job in enumerate(queue.jobs))
     assert remaining == queue.steps[len(done) :]

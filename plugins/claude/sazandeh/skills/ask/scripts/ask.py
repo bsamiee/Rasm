@@ -410,7 +410,7 @@ def _yaml(node: str | yaml.Node | None, /) -> object:
                         raise yaml.YAMLError(f"unhashable key {invalid!r}")
 
             names = tuple(key(key_node) for key_node, _ in pairs)
-            match next((name for index, name in enumerate(names) if name in names[:index]), None):
+            match _repeated(names):
                 case str(duplicate):
                     raise yaml.YAMLError(f"duplicate key {duplicate!r}")
                 case None:
@@ -1143,7 +1143,7 @@ def ask(spec: StdioPath, /, *, plain: bool = False) -> int:
     except _RefusedError as error:
         sys.stderr.writelines(("ask: refused\n", *(f"  {'.'.join(map(str, loc)) or 'spec'}: {detail}\n" for loc, detail in error.faults)))
         return 1
-    except (OSError, yaml.YAMLError, msgspec.ValidationError) as error:
+    except (OSError, yaml.YAMLError, msgspec.ValidationError, RecursionError) as error:
         sys.stderr.write(f"ask: refused\n  spec: {type(error).__name__}, {' '.join(str(error).split())}\n")
         return 1
     sys.stdout.buffer.writelines(msgspec.json.encode(call) + b"\n" for call in calls)

@@ -1,16 +1,17 @@
-"""Editor areas, non-pointer area references, region redraws, Render Viewer queries, and arrangements."""
+"""Editor areas, area references, region redraws, Render Viewer queries, and arrangements."""
 
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from itertools import chain
-from typing import Literal, Self, TYPE_CHECKING
+from typing import ClassVar, final, Literal, Self, TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import msgspec
 
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
 
 from ...commands.native import called, Operation, Setting
 from ...data.rna.conditions import Condition, satisfied
@@ -29,32 +30,35 @@ type Step = SplitStep | RetypeStep | EditorState | Arrangement
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class AreaRef(msgspec.Struct, frozen=True, kw_only=True):
-    """Non-pointer reference to a live screen or global area keyed by `(screen.session_uid, area_index)`."""
+@final
+class AreaRef(msgspec.Struct, frozen=True, kw_only=True, weakref=True):
+    """Session-local identity of an area and a space retained by its editor history."""
 
     screen_uid: int
-    index: int
-    is_global: bool = False
+    window_address: int
+    address: int
+    space_address: int
+    _live: ClassVar[WeakValueDictionary[tuple[int, int, int], "AreaRef"]] = WeakValueDictionary()
 
     @classmethod
     def of(cls, window: bpy.types.Window, area: bpy.types.Area, /) -> Option[Self]:
-        """Captures `(screen.session_uid, area_index)` for a live window and area, Nothing when absent or invalidated."""
-        try:
-            screen = window.screen
-            uid = screen.session_uid
-            return option.of_optional(
-                next(
-                    (
-                        cls(screen_uid=uid, index=index, is_global=global_area)
-                        for global_area, collection in ((False, screen.areas), (True, window.global_areas))
-                        for index, candidate in enumerate(collection)
-                        if candidate == area
-                    ),
-                    None,
-                )
-            )
-        except ReferenceError:
-            return NOTHING
+        """Captures identity from the owning window's live area collection."""
+        screen = window.screen
+
+        def identified(candidate: bpy.types.Area) -> Option[Self]:
+            key = (screen.session_uid, window.as_pointer(), candidate.as_pointer())
+            spaces = tuple(space.as_pointer() for space in candidate.spaces)
+            match cls._live.get(key), spaces:
+                case cls(space_address=held) as prior, _ if held in spaces:
+                    return Some(prior)
+                case _, (active, *_):
+                    discovered = cls(screen_uid=key[0], window_address=key[1], address=key[2], space_address=active)
+                    cls._live[key] = discovered
+                    return Some(discovered)
+                case _:
+                    return NOTHING
+
+        return option.of_optional(next((candidate for candidate in chain(screen.areas, window.global_areas) if candidate == area), None)).bind(identified)
 
 
 class Located(msgspec.Struct, frozen=True, kw_only=True):
@@ -71,7 +75,7 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def resolve(cls, ref: AreaRef, *, ui_type: Option[str] = NOTHING) -> Option[Self]:
-        """Resolves a live `(window, area)` from `(screen.session_uid, area_index)` with live area validation."""
+        """Resolves identity against live areas and their retained spaces."""
         expected = ui_type.to_optional()
         return option.of_optional(
             next(
@@ -79,10 +83,9 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
                     cls(window=window, area=area)
                     for manager in bpy.data.window_managers
                     for window in manager.windows
-                    if window.screen.session_uid == ref.screen_uid
-                    for collection in (window.global_areas if ref.is_global else window.screen.areas,)
-                    if 0 <= ref.index < len(collection)
-                    for area in (collection[ref.index],)
+                    if window.as_pointer() == ref.window_address and window.screen.session_uid == ref.screen_uid
+                    for area in chain(window.screen.areas, window.global_areas)
+                    if area.as_pointer() == ref.address and any(space.as_pointer() == ref.space_address for space in area.spaces)
                     if expected is None or area.ui_type == expected
                 ),
                 None,
@@ -91,7 +94,7 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def ref(self) -> Option[AreaRef]:
-        """Stable `(screen.session_uid, area_index)` reference for this live area."""
+        """Session-local reference for this live area."""
         return AreaRef.of(self.window, self.area)
 
     def within(self, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[Self]:
@@ -241,7 +244,7 @@ class RetypeStep(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
-    """Steps applied to one area one host pass apart, then an optional maximization, tracked by `(screen.session_uid, area_index)`."""
+    """Editor changes applied one host pass apart with reversals in acquisition order."""
 
     at: Located
     target: Option[AreaRef] = NOTHING
@@ -250,60 +253,32 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
     undo: tuple[Callable[[], Outcome[None]], ...] = ()
 
     def advanced(self) -> Outcome[Option[Self]]:
-        """Applies the next step on the live area resolved via `(screen.session_uid, area_index)`, Nothing once complete."""
-        match self.steps, self.use_hide_panels:
-            case (), Nothing():
-                return Ok(NOTHING)
-            case _:
-                ref = self.target.or_else_with(lambda: self.at.ref)
-                return (
-                    ref
-                    .bind(Located.resolve)
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, "WindowManager.windows", member=ref.default_value("area")))
-                    .bind(lambda live: msgspec.structs.replace(self, at=live, target=ref).stepped(live))
-                )
+        """Applies the next step, reversing previous changes when a step fails."""
+        return _advance(self).or_else_with(lambda faults: paired(Error(faults), self.reverted()).map(lambda _: NOTHING))
 
     def stepped(self, at: Located) -> Outcome[Option[Self]]:
         """Applies the head step, a retype or split leaving its state as the next step and a nested arrangement merging its reverts once done."""
-        window = at.window
         current_ref = self.target.or_else_with(lambda: at.ref)
 
-        def kept(undo: Callable[[], Outcome[None]], *following: Step) -> Option[Self]:
-            return Some(msgspec.structs.replace(self, target=current_ref, steps=(*following, *self.steps[1:]), undo=(*self.undo, undo)))
+        def kept(*following: Step, undo: tuple[Callable[[], Outcome[None]], ...] = ()) -> Option[Self]:
+            return Some(msgspec.structs.replace(self, steps=(*following, *self.steps[1:]), undo=(*self.undo, *undo)))
 
         match self.steps:
             case (EditorState() as state, *_):
-                return state.applied(at).map(lambda prior: prior.map(lambda held: kept(partial(reached, current_ref, lambda live: held.applied(live).map(lambda _: None)))).default_value(Some(self)))
+                return state.applied(at).map(lambda prior: kept(undo=tuple(partial(reached, current_ref, lambda live: held.applied(live).map(lambda _: None)) for held in prior.to_list())))
             case (RetypeStep(ui_type=ui_type, state=state), *_):
                 prior = at.area.ui_type
                 return written(at.area, ("ui_type",), ui_type).map(
-                    lambda _: kept(partial(reached, current_ref, lambda live: written(live.area, ("ui_type",), prior).map(lambda _: None)), *((state,) if state.values else ()))
+                    lambda _: kept(*((state,) if state.values else ()), undo=(partial(reached, current_ref, lambda live: written(live.area, ("ui_type",), prior).map(lambda _: None)),))
                 )
             case (SplitStep(side=side, share=share, ui_type=ui_type, state=state), *_):
-                before = tuple(window.screen.areas)
-                return (
-                    at
-                    .run(bpy.ops.screen.area_split, {"direction": "HORIZONTAL" if side in {"TOP", "BOTTOM"} else "VERTICAL", "factor": 1.0 - share if side in {"TOP", "RIGHT"} else share})
-                    .bind(
-                        lambda _: option.of_optional(next((area for area in window.screen.areas if area not in before), None)).to_result_with(
-                            partial(Fault.of, Reason.ABSENT, window.screen, member="screen.area_split")
-                        )
-                    )
-                    .bind(
-                        lambda area: written(area, ("ui_type",), ui_type).map(
-                            lambda _: kept(
-                                partial(reached, AreaRef.of(window, area), lambda live: live.run(bpy.ops.screen.area_close, {})),
-                                *((Arrangement(at=Located(window=window, area=area), target=AreaRef.of(window, area), steps=(state,)),) if state.values else ()),
-                            )
-                        )
+                return split(at, side, share).map(
+                    lambda added: kept(
+                        Arrangement(at=added, target=added.ref, steps=(RetypeStep(ui_type=ui_type, state=state),)), undo=(partial(reached, current_ref, partial(join_split, added.ref)),)
                     )
                 )
-            case (Arrangement() as nested, *rest):
-                return nested.advanced().bind(
-                    lambda moved: moved.map(lambda held: Ok(Some(msgspec.structs.replace(self, steps=(held, *rest))))).default_with(
-                        lambda: msgspec.structs.replace(self, steps=tuple(rest), undo=(*self.undo, *nested.undo)).stepped(at)
-                    )
-                )
+            case (Arrangement() as nested, *_):
+                return _advance(nested).map(lambda moved: moved.map(kept).default_with(lambda: kept(undo=nested.undo)))
             case _:
                 return self.use_hide_panels.map(lambda hidden: self._maximized(at, hidden=hidden)).default_value(Ok(NOTHING))
 
@@ -327,12 +302,27 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
 
     def reverted(self) -> Outcome[None]:
         """Reverts applied steps in reverse order, accumulating refusals."""
-        return accumulated(undo() for undo in reversed(self.undo)).map(lambda _: None)
+        nested = tuple(step for step in self.steps[:1] if isinstance(step, Arrangement))
+        return accumulated((*map(Arrangement.reverted, nested), *(undo() for undo in reversed(self.undo)))).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [AREAS]
+
+
+def _advance[A: Arrangement](arrangement: A) -> Outcome[Option[A]]:
+    match arrangement.steps, arrangement.use_hide_panels:
+        case (), Nothing():
+            return Ok(NOTHING)
+        case _:
+            ref = arrangement.target.or_else_with(lambda: arrangement.at.ref)
+            return (
+                ref
+                .bind(Located.resolve)
+                .to_result_with(lambda: Fault.of(Reason.ABSENT, "WindowManager.windows", member=ref.default_value("area")))
+                .bind(lambda live: msgspec.structs.replace(arrangement, at=live, target=ref).stepped(live))
+            )
 
 
 def areas(windows: Iterable[bpy.types.Window]) -> tuple[Located, ...]:
@@ -369,8 +359,52 @@ def region_in(area: bpy.types.Area, kind: "rna_enums.RegionTypeItems" = "WINDOW"
 
 
 def reached(ref: Option[AreaRef], revert: Callable[[Located], Outcome[None]]) -> Outcome[None]:
-    """Reverts the area resolved via `(screen.session_uid, area_index)` while live, Ok once removed."""
+    """Reverts an area while it is live."""
     return ref.bind(Located.resolve).map(revert).default_value(Ok(None))
+
+
+def split(at: Located, side: Edge, share: float) -> Outcome[Located]:
+    """Splits a smaller editor off the requested edge and resolves the new area."""
+    screen = at.window.screen
+    before = frozenset(area.as_pointer() for area in screen.areas)
+    return (
+        Ok(share)
+        .filter(lambda value: 0.0 < value < 0.5 and at.area.as_pointer() in before, Fault.of(Reason.OUTSIDE, at.area, share, member="tiled area split share"))
+        .bind(
+            lambda fraction: at.run(
+                bpy.ops.screen.area_split, {"direction": "HORIZONTAL" if side in {"TOP", "BOTTOM"} else "VERTICAL", "factor": 1.0 - fraction if side in {"TOP", "RIGHT"} else fraction}
+            )
+        )
+        .bind(
+            lambda _: option.of_optional(next((area for area in screen.areas if area.as_pointer() not in before), None)).to_result_with(
+                partial(Fault.of, Reason.ABSENT, screen, member="screen.area_split")
+            )
+        )
+        .map(lambda area: Located(window=at.window, area=area))
+    )
+
+
+def join_split(added: Option[AreaRef], source: Located) -> Outcome[None]:
+    """Joins back only a split that still shares a complete edge with its source."""
+
+    def join(other: Located) -> Outcome[None]:
+        a, b = source.area, other.area
+        metrics = Metrics.read()
+        gap = 2 * int(max(metrics.preferences.view.border_width, 1) * metrics.scale) - 1
+        adjacent = any(
+            at == other_at and size == other_size and max(across, other_across) - min(across + span, other_across + other_span) == gap
+            for at, other_at, size, other_size, across, other_across, span, other_span in (
+                (a.x, b.x, a.width, b.width, a.y, b.y, a.height, b.height),
+                (a.y, b.y, a.height, b.height, a.x, b.x, a.width, b.width),
+            )
+        )
+        return (
+            Ok(adjacent)
+            .filter(bool, Fault.of(Reason.UNMET, a, b, member="shared split edge"))
+            .bind(lambda _: source.run(bpy.ops.screen.area_join, {"source_xy": (a.x + a.width // 2, a.y + a.height // 2), "target_xy": (b.x + b.width // 2, b.y + b.height // 2)}))
+        )
+
+    return reached(added, join)
 
 
 # --- [RENDER_VIEWER]
@@ -386,25 +420,13 @@ def render_viewer(space: bpy.types.Space | None, /) -> Option[RenderViewerState]
 
 
 def render_viewer_image(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor, /) -> Option[bpy.types.Image]:
-    """Resolves the image displayed by a Blender 5.4 Render Viewer via `Scene.viewer_image`, `Scene.render_image`, or `SpaceImageEditor.image`."""
-    match space:
-        case bpy.types.SpaceImageEditor(is_render_viewer=True, render_stage="COMPOSITOR", render_display_compositor="ACTIVE_VIEWER"):
-            image = scene.viewer_image
-        case bpy.types.SpaceImageEditor(is_render_viewer=True):
-            image = scene.render_image
-        case _:
-            image = None
-    return option.of_optional(image).or_else_with(lambda: option.of_optional(space.image))
+    """Returns the native editor image when its render viewer belongs to the requested scene."""
+    return option.of_optional(space.image) if not space.is_render_viewer or space.render_scene == scene else NOTHING
 
 
 def editor_image(context: bpy.types.Context, /) -> Option[bpy.types.Image]:
-    """Returns the current image editor's displayed image, including its active render pass."""
-    scene = root_in(bpy.types.Scene, context).to_optional()
-
-    def shown(space: bpy.types.SpaceImageEditor) -> Option[bpy.types.Image]:
-        return option.of_optional(space.image) if scene is None else render_viewer_image(scene, space)
-
-    return root_in(bpy.types.SpaceImageEditor, context).bind(shown)
+    """Returns the image Blender displays for this editor and its selected render stage."""
+    return root_in(bpy.types.SpaceImageEditor, context).bind(lambda space: option.of_optional(space.image))
 
 
 # --- [REGIONS]

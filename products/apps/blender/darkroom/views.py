@@ -18,7 +18,7 @@ from rasm.blender.data.rna.enums import enum_choices
 from rasm.blender.data.rna.paths import RnaPath, Struct
 from rasm.blender.scene.cameras import viewport_camera
 from rasm.blender.ui.layout.rows import FUNCTIONS, Layout, OperatorButton
-from rasm.blender.ui.screens.areas import EditorState, Located
+from rasm.blender.ui.screens.areas import AreaRef, EditorState, Located
 from rasm.records.faults import Fault, Outcome, Reason
 
 
@@ -67,21 +67,20 @@ class Styled(bpy.types.PropertyGroup):
     style: Annotated[str, bpy.props.EnumProperty(name="Viewport Style", description="Change only the active viewport's display", items=enum_choices(Style))]
 
 
-_STYLES: Final = Resource[dict[tuple[int, int], EditorState]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _: {}))
+_STYLES: Final = Resource[dict[AreaRef, EditorState]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _: {}))
 
 
 @Operator.of(Styled, icon=Some("SHADING_SOLID"), options=frozenset())
 def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
     """Change the active viewport's style and retain its prior settings for restoration."""
     match call.context.space_data:
-        case bpy.types.SpaceView3D() as space:
+        case bpy.types.SpaceView3D():
             choice = Style[call.properties.style]
         case _:
             return Error(Fault.of(Reason.UNMET, "Viewport Style", member="3D View"))
 
-    def applied(at: Located, settings: EditorState) -> Outcome[Answer]:
+    def applied(at: Located, key: AreaRef, settings: EditorState) -> Outcome[Answer]:
         history = _STYLES[call.identity]
-        key = (at.window.screen.session_uid, space.as_pointer())
         original = dict(history.get(key, EditorState()).values)
         target = EditorState(values=tuple((original | dict(settings.values)).items()))
 
@@ -96,19 +95,23 @@ def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
 
         return target.applied(at).map(lambda held: held.map(remembered).default_value(Unchanged(reason="3D View no longer available")))
 
-    return Located.current(call.context).bind(lambda at: EditorState.of(bpy.types.SpaceView3D, choice.settings).bind(lambda settings: applied(at, settings)))
+    return Located.current(call.context).bind(
+        lambda at: at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="viewport")).bind(
+            lambda key: EditorState.of(bpy.types.SpaceView3D, choice.settings).bind(partial(applied, at, key))
+        )
+    )
 
 
 @Operator.of(Empty, icon=Some("CAMERA_DATA"))
 def render_from_viewport_camera(call: Call[Empty]) -> Outcome[Answer]:
-    """Use the active viewport camera for the scene's next render."""
+    """Set the active viewport camera as the scene's default camera."""
     match call.context.scene, call.context.space_data:
         case bpy.types.Scene() as scene, bpy.types.SpaceView3D() as space:
             return (
                 viewport_camera(scene, space)
                 .to_result_with(lambda: Fault.of(Reason.UNMET, scene.name, member="camera in this viewport"))
                 .bind(lambda camera: written(scene, ("camera",), camera))
-                .map(lambda prior: Done() if prior.is_some() else Unchanged(reason="The viewport already uses the render camera"))
+                .map(lambda prior: Done() if prior.is_some() else Unchanged(reason="The viewport already uses the scene camera"))
             )
         case _:
             return Error(Fault.of(Reason.UNMET, "Render Camera", member="3D View and scene"))
@@ -119,14 +122,14 @@ def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: St
         case bpy.types.Scene() as scene, bpy.types.SpaceView3D() as space:
             layout.prop(space, "use_local_camera", text="Local Camera")
             owner = space if space.use_local_camera else scene
-            layout.prop(owner, "camera", text="Viewport Camera" if space.use_local_camera else "Render Camera")
+            layout.prop(owner, "camera", text="Viewport Camera" if space.use_local_camera else "Scene Camera")
             layout.operator_context = "EXEC_REGION_WIN"
             actions = layout.row(align=True)
             actions.operator("view3d.view_camera", text="Camera View", icon="CAMERA_DATA")
             actions.operator("view3d.camera_to_view", text="", icon="CON_CAMERASOLVER")
             match space.use_local_camera, viewport_camera(scene, space):
                 case True, Some(camera_object) if camera_object != scene.camera:
-                    layout.operator(identity.name(bpy.types.Operator, render_from_viewport_camera.key), text="Use for Render", icon="RENDER_STILL")
+                    layout.operator(identity.name(bpy.types.Operator, render_from_viewport_camera.key), text="Use as Scene Camera", icon="RENDER_STILL")
                 case _:
                     pass
             match owner.camera:
@@ -137,6 +140,8 @@ def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: St
                             layout.prop(camera, "lens")
                         case "ORTHO":
                             layout.prop(camera, "ortho_scale")
+                        case "PANO":
+                            layout.prop(camera, "panorama_type")
                         case _:
                             pass
                 case _:

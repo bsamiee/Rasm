@@ -5,19 +5,18 @@ from enum import StrEnum
 from typing import Annotated, ClassVar, Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from cachetools import LRUCache
+from expression import NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.calibration import ChartPlacement, Colors, converted_colors, PublishedChart
-from rasm.imaging.color.processors import converted_image, DisplayView
-from rasm.imaging.files.buffers import rgba
-from rasm.imaging.files.images import ImageFile
+from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import PanoramaView
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import Fault, joined, Outcome
 
 from ...data.ids.ownership import Ownership, Saved
 from ...data.lifecycle.identity import Identity
@@ -33,10 +32,9 @@ from ...ui.drawing.handlers import HandlerRefresh
 from ...ui.images.views import framed, image_type, overlaid, RESULT
 from ...ui.resources.theme import Metrics
 from ...ui.screens.areas import editor_image
-from ..color.buffers import editor_view, normalized
+from ..color.buffers import editor_view
 from ..previews.fingerprints import REVISIONS
 from ..previews.queue import PreviewQueue
-from ._cache import Retained
 from .history import RenderHistory
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -81,8 +79,8 @@ class ChartImage(bpy.types.PropertyGroup):
 
 # --- [STATE] ----------------------------------------------------------------------------
 
-PATCHES: Final = Resource[Retained[tuple[int, int, int, float, str, DisplayView, PublishedChart, Quad], tuple[Layer, Layer]]](
-    made=lambda _identity: nullcontext(Retained(64)), renewed=Some(lambda held: Retained(held.capacity))
+PATCHES: Final = Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, PublishedChart, Quad], tuple[Layer, Layer]]](
+    made=lambda _identity: nullcontext(LRUCache(64)), renewed=Some(lambda held: LRUCache(held.maxsize))
 )
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -136,26 +134,6 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         columns, rows = chart.shape
         return ChartPlacement(chart=chart, panorama=panorama).realigned(Quad.of((Quad().samples[:, :2] - 0.5) * (0.5, 0.5 * ratio * rows / columns) + 0.5))
 
-    @staticmethod
-    def read(identity: Identity, image: bpy.types.Image, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:
-        """Returns normalized associated RGBA from an ordinary image (via zero-temp-scene `render.color.buffers.normalized`) or an explicit completed frame's raw source."""
-        return (
-            RenderHistory
-            .opened(identity, image, config)
-            .bind(
-                lambda held: held.map(
-                    lambda frame: joined(lambda source, encoding: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, source, source=encoding), frame.source(), frame.source_encoding)
-                ).default_with(
-                    lambda: (
-                        Error(Fault.of(Reason.UNMET, image, member="explicit captured file and pass source"))
-                        if image.type in {"RENDER_RESULT", "COMPOSITING", "MULTILAYER"}
-                        else normalized(image, config)
-                    )
-                )
-            )
-            .map(lambda found: msgspec.structs.replace(found, pixels=rgba(found.pixels)))
-        )
-
     # --- [REGISTRATION]
 
     @property
@@ -173,15 +151,6 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
                 (RenderHistory.signal[identity], HandlerRefresh(handlers=bpy.app.handlers.depsgraph_update_post, ids=(bpy.types.Scene, bpy.types.Image))),
             ),
         )
-
-
-def reviewed(identity: Identity, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:
-    """Reads an owned completed render's output or a regular image in working space."""
-    return RenderHistory.opened(identity, image, config).bind(
-        lambda held: held.map(lambda frame: joined(lambda file, encoding: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, file, source=encoding), frame.read(), frame.encoding)).default_with(
-            lambda: normalized(image, config)
-        )
-    )
 
 
 def patch_layers(placement: ChartPlacement, opacity: float, reference: NDArray[numpy.float32], homography: Homography, samples: Colors, /) -> tuple[Layer, Layer]:
@@ -222,14 +191,14 @@ class Patches(msgspec.Struct, frozen=True, kw_only=True):
 
                 def build() -> Outcome[Option[tuple[Layer, Layer]]]:
                     target = placement.chart.values(config).bind(lambda colors: view.form(config, numpy.asarray(colors, dtype=numpy.float32)))
-                    plate = reviewed(identity, shown, config).bind(lambda file: view.form(config, rgba(file.pixels), file.colorspace))
+                    plate = RenderHistory.image(identity, shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
                     return joined(
-                        lambda reference, pixels: placement.means(pixels).map(lambda samples: samples.map(lambda pair: cache.put(key, patch_layers(placement, opacity, reference, *pair)))),
+                        lambda reference, pixels: placement.means(pixels).map(lambda samples: samples.map(lambda pair: cache.setdefault(key, patch_layers(placement, opacity, reference, *pair)))),
                         target,
                         plate,
                     )
 
-                return cache.get(key).map(lambda layers: Ok(Some(layers))).default_with(build)
+                return option.of_optional(cache.get(key)).map(lambda layers: Ok(Some(layers))).default_with(build)
 
             return record.placement.viewed.map(lambda quad: editor_view(context, shown, config).bind(lambda view: computed(quad, view))).default_value(Ok(NOTHING))
 

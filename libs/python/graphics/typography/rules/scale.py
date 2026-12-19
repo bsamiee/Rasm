@@ -59,8 +59,3 @@ class Scale(measures.Rule, frozen=True, kw_only=True):
                 ),
             )
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Scale"]

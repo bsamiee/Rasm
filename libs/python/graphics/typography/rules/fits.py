@@ -151,8 +151,3 @@ def _fit(rule: Outlines, joins: tuple[float, float] | None, canonical: tuple[tup
             return copy.replace(glyph, contours=(*body, *lifted))
         case _:
             return copy.replace(glyph, contours=(*body, *(*dot for dot in redrawn)))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Outlines"]

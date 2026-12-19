@@ -2,18 +2,16 @@
 
 from functools import cache, cached_property, partial
 from math import prod
-import os
 from pathlib import Path
-from typing import Annotated, ClassVar, override
+from typing import Annotated, ClassVar
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
-from rasm.records.stores import existing
-from rasm.rendering.batch.processes import spawned
+from rasm.rendering.batch.processes import reaped, spawned
 from rasm.rendering.batch.queue import Frames
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import NumberKey, Output, TextKey
@@ -22,12 +20,12 @@ from ...commands.invocations import Popup
 from ...commands.operators import Answer, Call, Done, Empty, Operator
 from ...commands.placements import Placement
 from ...data.ids.evaluation import evaluated_depsgraph
-from ...data.ids.ids import embedded_tree
+from ...data.ids.references import embedded_tree
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna import conditions
 from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import rna_definition, rooted, Struct
+from ...data.rna.paths import rna_definition, rooted
 from ...errors import HostReason
 from ...nodes.trees import nested
 from ...ui.layout.rows import OperatorButton
@@ -38,19 +36,6 @@ from ..outputs.framing import capacity, Framing
 from ..outputs.paths import OutputPath, Pathed
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Folder(conditions.Condition, frozen=True, kw_only=True):
-    """Writable output folder of the scene frame path."""
-
-    @override
-    def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
-        return option.of_optional(context.scene).map(lambda scene: existing(Path(scene.render.frame_path()))).filter(lambda folder: os.access(folder, os.W_OK)).is_some()
-
-    @property
-    @override
-    def message(self) -> str:
-        return f"writable {rna_definition(bpy.types.RenderSettings).properties['filepath'].name} folder"
 
 
 class Shader(bpy.types.PropertyGroup):
@@ -73,7 +58,6 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             collection=Descriptor(root=bpy.types.Scene, prop=bpy.types.Scene.bl_rna.properties["view_layers"]),
             where=Some(conditions.Setting(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"]))),
         )
-        & Folder()
         & conditions.Job(kind="RENDER")
     )
 
@@ -85,7 +69,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return (
             Operator.of(Empty, icon=Some("CHECKMARK"), options=frozenset())(self.audit_file),
             Operator.of(Empty, options=frozenset())(self.list_users),
-            Operator.of(Shader, invoke=Some(Popup[Shader](partial(bpy.types.WindowManager.invoke_search_popup))), options=frozenset(), primary=Some("kind"))(self.list_shader_users),
+            Operator.of(Shader, invoke=Some(Popup[Shader].search()), options=frozenset(), primary=Some("kind"))(self.list_shader_users),
             Operator.of(Empty, options=frozenset())(self.measure_view_layer),
             Operator.of(Empty, icon=Some("FILE_BLEND"), options=frozenset())(self.open_library),
         )
@@ -146,7 +130,8 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def opened(block: bpy.types.ID) -> Outcome[Answer]:
             match block if isinstance(block, bpy.types.Library) else block.library:
                 case bpy.types.Library() as library:
-                    return spawned((bpy.app.binary_path, bpy.path.abspath(library.filepath)), detached=True).map(lambda _: Done())
+                    path = bpy.path.abspath(library.filepath, library=library.parent)
+                    return spawned((bpy.app.binary_path, path), detached=True).map(partial(reaped, Done()))
                 case None:
                     return Error(Fault.of(Reason.ABSENT, block, member="library"))
 
@@ -221,10 +206,11 @@ def file_audit() -> Outcome[None]:
     lost: list[Outcome[None]] = []
 
     def visited(owner: bpy.types.ID, path: str, _: bpy.types.BlendDataPathMeta) -> None:
-        absolute = Path(bpy.path.abspath(path, library=owner.library)).absolute()
+        library = owner.parent if isinstance(owner, bpy.types.Library) else owner.library
+        absolute = Path(bpy.path.abspath(path, library=library)).absolute()
         lost.extend(absent(owner, str(missing)) for missing in (absolute,) if not missing.exists())
 
-    bpy.data.file_path_foreach(visited, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES"})
+    bpy.data.file_path_foreach(visited, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES", "EXPAND_CACHES"})
     nodes = tuple(node for tree in (*(tree for block in bpy.data.all_ids for tree in embedded_tree(block).to_list()), *bpy.data.node_groups) for node in tree.nodes)
     return accumulated((
         *lost,

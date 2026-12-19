@@ -14,9 +14,10 @@ _LINE_END = r"[ \t]*\r?$"
 _PROGRESS_STATUS = r"Fra:[ \t]*-?[0-9]+[ \t]*(?:Mem:[^|\r\n]*)?(?:\|[^|\r\n]*)*\|[ \t]*"
 _SECONDS_SUFFIX = r"(?:[ \t]+seconds)?"
 _AVERAGE_LABEL = "Average time per sample"
+_RENDER_TIME_LABEL = "Render time (without synchronization):"
 _RENDER_BOUNDARY = re.compile(
     rf"{_LOG_PREFIX}(?:Rendering frame -?[0-9]+{_LINE_END}|Start rendering:[ \t]+[^\r\n]+{_LINE_END}"
-    rf"|Render time \(without synchronization\):(?:[ \t]*(?P<seconds>{_NUMBER}){_SECONDS_SUFFIX}{_LINE_END}"
+    rf"|{re.escape(_RENDER_TIME_LABEL)}(?:[ \t]*(?P<seconds>{_NUMBER}){_SECONDS_SUFFIX}{_LINE_END}"
     rf"(?:(?:\n[ \t]*+(?:\|[ \t]*+(?:(?:[^\r\n]*[/\\])?session\.cpp:[0-9]+[ \t]+render[ \t]*)?)?\r?$)*\n{_LOG_PREFIX}(?:{_AVERAGE_LABEL}|Total(?: render)? time|Synchronization time):[ \t]*{_NUMBER}{_SECONDS_SUFFIX}{_LINE_END})*|[^\r\n]*\r?$))",
     re.MULTILINE,
 )
@@ -74,6 +75,8 @@ def _sample_time_ns(log_text: str, start: int, end: int, /) -> int | None:
 
 def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
     """Extracts completed Cycles render callbacks from one ordered log stream."""
+    if _RENDER_TIME_LABEL not in log_text:
+        return ()
     boundaries = pairwise(chain((None,), _RENDER_BOUNDARY.finditer(log_text)))
     return tuple(
         CyclesMetrics(

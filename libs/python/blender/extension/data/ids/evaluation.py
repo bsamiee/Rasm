@@ -15,7 +15,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 
 from ...errors import HostReason
 from ..lifecycle.events import Change
-from .ids import Handle
+from .references import Handle
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ class Instancing(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Instance(msgspec.Struct, frozen=True, kw_only=True):
-    """Copied depsgraph instance with its world matrix as row tuples."""
+    """Copied instance values with an original object live in the current database."""
 
     source: bpy.types.Object
     matrix: tuple[tuple[float, ...], ...]
@@ -65,7 +65,7 @@ class Hit(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def instances(depsgraph: bpy.types.Depsgraph) -> tuple[Instance, ...]:
-    """Copies object instances in iterator order, sources and instancers as their originals."""
+    """Copies instance values within the native iterator's lifetime."""
 
     def copied(item: bpy.types.DepsgraphObjectInstance) -> Option[Instance]:
         def instancing(instancer: bpy.types.Object) -> Instancing:
@@ -80,7 +80,7 @@ def instances(depsgraph: bpy.types.Depsgraph) -> tuple[Instance, ...]:
 
         return (
             option
-            .of_optional(item.object)
+            .of_optional(item.instance_object if item.is_instance else item.object)
             .bind(lambda evaluated: option.of_optional(evaluated.original))
             .map(
                 lambda source: Instance(

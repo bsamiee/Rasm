@@ -1,10 +1,7 @@
 """Soft points in depth layers covering the frame or emitting light, integrated over pixels, the iris, and the scene shutter with ordered occlusion and content-hashed scatter plane caching."""
 
-from collections import OrderedDict
 from collections.abc import Callable
-from contextlib import nullcontext
 from functools import cache, partial
-from itertools import accumulate, islice, takewhile
 from math import cos, exp2, floor, pi, sin, tau
 from typing import Annotated, Final, override
 
@@ -20,7 +17,6 @@ import scipy
 from scipy.spatial import cKDTree
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Resource
 from rasm.blender.nodes.interface import decoded, fielded, Interface, InterfacePanel, item_key
 from rasm.blender.nodes.sampling import POSITION, sampled, W
 from rasm.blender.nodes.textures import Noise
@@ -37,11 +33,9 @@ from rasm.imaging.sampling.integration import Estimate, Population, Precision, t
 from rasm.imaging.sampling.tiles import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.stores import content_hash
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-SCATTER_CACHE: Final = Resource[OrderedDict[ContentHash, NDArray[numpy.float64]]](made=lambda _: nullcontext(OrderedDict()), renewed=Some(lambda _: OrderedDict()))
+from .._cache import PLANES
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -152,7 +146,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         rate: float,
         shutter: tuple[float, float],
         precision: Precision,
-        linear_rgb: Callable[[Spectrum, NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
+        linear_rgb: PyOpenColorIO.Config | Callable[[Spectrum, NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
     ) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
         """Integrates particle supports along their shutter paths into the associated plane, nearer particles occluding farther ones.
 
@@ -164,7 +158,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             rate: Scene frames per second the clocks count in.
             shutter: Shutter opening and closing in frames from the held frame.
             precision: Sobol resolution and independent error replicates.
-            linear_rgb: Scene-linear RGB of a spectrum at tones.
+            linear_rgb: OCIO config for native spectrum evaluation or a callable evaluating scene-linear RGB at particle tones.
 
         Returns:
             Estimated plane with replicate error, or image, color, and node evaluation faults. The image aliases the unchanged input when the population cannot contribute.
@@ -173,7 +167,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         opening, closing = shutter if self.motion_blur else (0.0, 0.0)
         scintillation_time = self.scintillation.clock(frame, rate) if self.emission is not None and self.twinkle > 0.0 else 0.0
         channel = numpy.array(fringed(numpy.asarray(self.fringe), numpy))
-        config_id = spectrum_config(linear_rgb)
+        config_id, evaluate = (linear_rgb.getCacheID(), partial(spectrum, identity, config=linear_rgb)) if isinstance(linear_rgb, PyOpenColorIO.Config) else (None, linear_rgb)
 
         def scatter_planes(shape: tuple[int, int]) -> Outcome[NDArray[numpy.float64]]:
             height, width = shape
@@ -305,9 +299,9 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                 count = len(keys)
                 zeros, ones = numpy.zeros((count, 3), dtype=numpy.float64), numpy.ones((count, 3), dtype=numpy.float64)
                 colors = accumulated((
-                    linear_rgb(self.coverage, tones) if count and self.coverage is not None else Ok(zeros),
-                    linear_rgb(self.emission.spectrum, tones) if count and self.emission is not None else Ok(zeros),
-                    linear_rgb(self.temperature, tones) if count and self.emission is not None and self.incandescence > 0.0 else Ok(ones),
+                    evaluate(self.coverage, tones) if count and self.coverage is not None else Ok(zeros),
+                    evaluate(self.emission.spectrum, tones) if count and self.emission is not None else Ok(zeros),
+                    evaluate(self.temperature, tones) if count and self.emission is not None and self.incandescence > 0.0 else Ok(ones),
                 ))
 
                 def resolved(parts: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
@@ -319,14 +313,14 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                             key = content_hash(
                                 Particles, self, bounds, shape, held, rate, (opening, closing), scintillation_time, precision, arrays=(coating, light, thermal), providers=(numpy, scipy)
                             )
-                            return cached_scatter(identity, key, lambda: baked(reach, keys, scales, rest_centers, radii, gains, coating, light, thermal))
+                            return PLANES.resolved(identity, key, lambda: baked(reach, keys, scales, rest_centers, radii, gains, coating, light, thermal))
 
                 return colors.bind(resolved)
 
             match config_id:
                 case str(cached_config):
                     key = content_hash(Particles, self, bounds, shape, held, rate, (opening, closing), scintillation_time, precision, cached_config, providers=(numpy, scipy, PyOpenColorIO))
-                    return cached_scatter(identity, key, lambda: self.reach.bind(evaluated))
+                    return PLANES.resolved(identity, key, lambda: self.reach.bind(evaluated))
                 case None:
                     return self.reach.bind(evaluated)
 
@@ -381,7 +375,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                         rate=rate(stage.scene),
                         shutter=(timing.opening * timing.length, (timing.opening + 1.0) * timing.length),
                         precision=stage.precision,
-                        linear_rgb=partial(spectrum, stage.identity, config=stage.config),
+                        linear_rgb=stage.config,
                     )
                 )
                 .map(Some)
@@ -396,46 +390,6 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
 def swing(values: ArrayLike) -> float:
     """Largest distance of cut values from the cut's middle, as a share of half the cut's range."""
     return float(numpy.abs(2.0 * numpy.asarray(values, dtype=numpy.float64) - 1.0).max())
-
-
-def spectrum_config(linear_rgb: Callable[[Spectrum, NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]]) -> str | None:
-    """Returns the OCIO cache id when `linear_rgb` evaluates `spectrum` under a concrete config."""
-    match linear_rgb:
-        case partial(func=func, keywords={"config": PyOpenColorIO.Config() as config}) if func is spectrum:
-            return config.getCacheID()
-        case _:
-            return None
-
-
-def store_scatter(cache_map: OrderedDict[ContentHash, NDArray[numpy.float64]], key: ContentHash, plane: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-    """Stores a read-only baked scatter plane in the bounded content-hash cache."""
-    plane.setflags(write=False)
-    capacity = 256 * 1024**2
-    match plane.nbytes <= capacity:
-        case False:
-            return plane
-        case True:
-            totals = accumulate(entry.nbytes for entry in reversed(cache_map.values()))
-            recent = zip(reversed(cache_map.items()), totals, strict=True)
-            kept = tuple(item for item, _ in islice(takewhile(lambda entry: entry[1] <= capacity - plane.nbytes, recent), 15))
-            cache_map.clear()
-            cache_map.update(reversed(kept))
-            cache_map[key] = plane
-            return plane
-
-
-def cached_scatter(identity: Identity, key: ContentHash, build: Callable[[], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:
-    """Returns the cached baked scatter plane for `key`, building and storing it on a miss."""
-    match SCATTER_CACHE.get(identity):
-        case Some(cache_map):
-            match cache_map.get(key):
-                case None:
-                    return build().map(partial(store_scatter, cache_map, key))
-                case hit:
-                    cache_map.move_to_end(key)
-                    return Ok(hit)
-        case _:
-            return build()
 
 
 # --- [INTERFACES] -----------------------------------------------------------------------
@@ -468,9 +422,9 @@ particles: Final = CompositorEffect(
     synonyms=("particles", "rain", "snow", "sparks", "dust", "stars", "bokeh", "embers", "scatter", "confetti"),
     main=path_key(POPULATION.socket(Population.density)),
     usual=(0.1, 0.9),
-    registers=(SCATTER_CACHE,),
+    registers=(PLANES,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Particles", "particles"]
+__all__ = ["particles"]

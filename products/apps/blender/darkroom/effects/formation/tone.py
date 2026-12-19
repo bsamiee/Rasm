@@ -26,7 +26,7 @@ from rasm.blender.nodes.stock import StockInput
 from rasm.blender.nodes.terms import Expr, math, mixed, vector, where, xyz
 from rasm.blender.render.color.spaces import ColorSpace, EXPOSURE
 from rasm.blender.render.compositor.color_ops import AXES, nonnegative, preserved, spanned
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, Prepared, Stage
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, Prepared, Stage
 from rasm.blender.render.compositor.inputs import captured, entered, GraphInputs, path_key, value, valued
 from rasm.blender.render.compositor.luts import tabled, TILES
 from rasm.blender.render.compositor.viewers import READ
@@ -87,41 +87,34 @@ ADAPTATION: Final = tuple(
     Socket(key=item_key(*name.lower().split()), kind=StockInput(node=bpy.types.CompositorNodeTonemap, input=name)) for name in ("Intensity", "Contrast", "Light Adaptation", "Chromatic Adaptation")
 )
 BASE_FILM: Final = Film()
-FILM_STOCKS: Final[tuple[tuple[Key, MenuItem, Film], ...]] = (
-    ("film", MenuItem(name="Film", description="Negative and print film at flim's default stocks"), BASE_FILM),
-    (
-        "nostalgia",
-        MenuItem(name="Film Nostalgia", description="Warm faded film at flim's nostalgia stocks"),
-        msgspec.structs.replace(
-            BASE_FILM,
-            pre_exposure=5.563035,
-            gains=(1.1, BASE_FILM.gains[1], 1.2),
-            span=23.0 - BASE_FILM.low,
-            negative=msgspec.structs.replace(BASE_FILM.negative, exposure=5.8),
-            backlight=(0.99, 1.1, 1.035989),
-            positive=msgspec.structs.replace(BASE_FILM.positive, density=40.0),
-            black_point=-0.005,
-            saturation=1.1,
-        ),
+NOSTALGIA_STOCK: Final = MenuItem(name="Film Nostalgia", description="Warm faded film at flim's nostalgia stocks")
+FILM_STOCKS: Final = MappingProxyType({
+    MenuItem(name="Film", description="Negative and print film at flim's default stocks"): BASE_FILM,
+    NOSTALGIA_STOCK: msgspec.structs.replace(
+        BASE_FILM,
+        pre_exposure=5.563035,
+        gains=(1.1, BASE_FILM.gains[1], 1.2),
+        span=23.0 - BASE_FILM.low,
+        negative=msgspec.structs.replace(BASE_FILM.negative, exposure=5.8),
+        backlight=(0.99, 1.1, 1.035989),
+        positive=msgspec.structs.replace(BASE_FILM.positive, density=40.0),
+        black_point=-0.005,
+        saturation=1.1,
     ),
-    (
-        "silver",
-        MenuItem(name="Film Silver", description="Cool dense film at flim's silver stocks"),
-        msgspec.structs.replace(
-            BASE_FILM,
-            pre_exposure=3.9,
-            pre_filter=(0.95, 0.975, 1.0),
-            gains=(BASE_FILM.gains[0], BASE_FILM.gains[1], 1.06),
-            negative=msgspec.structs.replace(BASE_FILM.negative, exposure=4.7, density=7.0),
-            backlight=(0.9992, 0.99, 1.0),
-            positive=msgspec.structs.replace(BASE_FILM.positive, exposure=4.7, density=30.0),
-            black_point=0.0005,
-            post_filter=(1.0, 1.0, 0.96),
-            saturation=1.0,
-        ),
+    MenuItem(name="Film Silver", description="Cool dense film at flim's silver stocks"): msgspec.structs.replace(
+        BASE_FILM,
+        pre_exposure=3.9,
+        pre_filter=(0.95, 0.975, 1.0),
+        gains=(BASE_FILM.gains[0], BASE_FILM.gains[1], 1.06),
+        negative=msgspec.structs.replace(BASE_FILM.negative, exposure=4.7, density=7.0),
+        backlight=(0.9992, 0.99, 1.0),
+        positive=msgspec.structs.replace(BASE_FILM.positive, exposure=4.7, density=30.0),
+        black_point=0.0005,
+        post_filter=(1.0, 1.0, 0.96),
+        saturation=1.0,
     ),
-)
-STOCK: Final = Socket(key="stock", kind=bpy.types.NodeSocketMenu, description="Negative and print film stock", default_value=FILM_STOCKS[0][1].name, items=tuple(item for _, item, _ in FILM_STOCKS))
+})
+STOCK: Final = Socket(key="stock", kind=bpy.types.NodeSocketMenu, description="Negative and print film stock", default_value=next(iter(FILM_STOCKS)).name, items=tuple(FILM_STOCKS))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -292,10 +285,12 @@ class FilmTone(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Switches across the cached runtime-baked film stock LUTs in Linear Rec.709 without an OCIO config install."""
 
-        def stock_case(stock_key: Key, item: MenuItem, stock: Film) -> Outcome[tuple[MenuItem, Expr]]:
-            return baked_film(stock).bind(lambda plane: tabled(item_key("film", stock_key), item.name, stock.lattice, plane, shell.color, shell.config)).map(lambda expr: (item, expr))
+        def stock_case(item: MenuItem, stock: Film) -> Outcome[tuple[MenuItem, Expr]]:
+            family, _, edition = item.name.lower().partition(" ")
+            key = item_key(family, edition or family)
+            return baked_film(stock).bind(lambda plane: tabled(key, item.name, stock.lattice, plane, shell.color, shell.config)).map(lambda expr: (item, expr))
 
-        return accumulated(starmap(stock_case, FILM_STOCKS)).map(lambda pairs: shell.menu(STOCK, cases=dict(pairs)))
+        return accumulated(starmap(stock_case, FILM_STOCKS.items())).map(lambda pairs: shell.menu(STOCK, cases=dict(pairs)))
 
     @property
     @override
@@ -494,7 +489,6 @@ tone_curve: Final = CompositorEffect(
     interface=Interface(inputs=(CURVE,), panels=(*(panel for _, panel in CASES), APPLICATION)),
     mix=Mix.STRAIGHT,
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("tone curve", "tonemap", "filmic", "sigmoid", "drago", "reinhard", "piecewise", "rolloff", "highlights"),
     main=CASES[0][1].socket("contrast").key,
     usual=(0.5, 3.0),
@@ -505,33 +499,25 @@ hable: Final = CompositorEffect(
     interface=Interface(inputs=(A, B, C, D, E, F), panels=(HABLE_WHITE,)),
     mix=Mix.STRAIGHT,
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("hable", "tonemap", "uncharted", "filmic", "shoulder", "toe"),
     main=HABLE_WHITE.inputs[0].key,
     usual=(1.0, 6.0),
     registers=(METER,),
 )
-neutral: Final = CompositorEffect(Neutral, mix=Mix.STRAIGHT, pointwise=True, scale=EffectScale.BROAD, synonyms=("neutral", "khronos", "pbr neutral", "tonemap", "gltf", "commerce"), registers=(TILES,))
+neutral: Final = CompositorEffect(Neutral, mix=Mix.STRAIGHT, pointwise=True, synonyms=("neutral", "khronos", "pbr neutral", "tonemap", "gltf", "commerce"), registers=(TILES,))
 photoreceptor: Final = CompositorEffect(
-    Photoreceptor,
-    interface=Interface(inputs=ADAPTATION),
-    mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
-    synonyms=("photoreceptor", "reinhard", "devlin", "tonemap", "adaptation", "hdr"),
-    main=ADAPTATION[0].key,
-    usual=(-2.0, 2.0),
+    Photoreceptor, interface=Interface(inputs=ADAPTATION), mix=Mix.RESULT, synonyms=("photoreceptor", "reinhard", "devlin", "tonemap", "adaptation", "hdr"), main=ADAPTATION[0].key, usual=(-2.0, 2.0)
 )
-tony: Final = CompositorEffect(Tony, mix=Mix.STRAIGHT, pointwise=True, scale=EffectScale.BROAD, synonyms=("tony", "mcmapface", "tonemap", "sdr", "lut", "filmic"), registers=(TILES,))
+tony: Final = CompositorEffect(Tony, mix=Mix.STRAIGHT, pointwise=True, synonyms=("tony", "mcmapface", "tonemap", "sdr", "lut", "filmic"), registers=(TILES,))
 film: Final = CompositorEffect(
     FilmTone,
     interface=Interface(inputs=(STOCK,)),
     mix=Mix.STRAIGHT,
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("film", "flim", "print", "negative", "nostalgia", "silver", "analog", "stock", "tonemap"),
     registers=(TILES,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FILM_STOCKS", "STOCK", "FilmTone", "Hable", "Neutral", "Photoreceptor", "ToneCurve", "Tony", "film", "hable", "neutral", "photoreceptor", "tone_curve", "tony"]
+__all__ = ["FILM_STOCKS", "STOCK", "FilmTone", "film", "hable", "neutral", "photoreceptor", "tone_curve", "tony"]

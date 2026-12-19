@@ -1,13 +1,13 @@
 """Compositor clocks, noise streams, shutter poses, and motion trails."""
 
 from collections.abc import Callable, Mapping
+from math import floor
 from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 import bpy
 from expression import Ok
 import msgspec
-import numpy
 
 from rasm.imaging.sampling.tiles import SEED_BOUND
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
@@ -22,7 +22,7 @@ from ...nodes.interface import InterfacePanel, item_key, Socket
 from ...nodes.terms import Expr, math, Scalar, vector, xyz
 from .color_ops import with_alpha
 from .coordinates import dimensions
-from .inputs import addressed, DerivedInputs, entry_values, keyed
+from .inputs import addressed, CompositorOwner, DerivedInputs, entry_values, keyed
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
     def held(self, frame: float) -> float:
         """Returns scene `frame` held to the first frame of its hold."""
-        return self.hold * float(numpy.floor(frame / self.hold))
+        return float(self.hold * floor(frame / self.hold))
 
     def clock(self, frame: float, rate_fps: float) -> float:
         """Returns clock units at held scene `frame` under `rate_fps` scene frames per second."""
@@ -90,7 +90,7 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         """Pose input key of a socket at one shutter endpoint."""
         return item_key("pose", side, key)
 
-    def posed(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[dict[Key, Value]]:
+    def posed(self, identity: Identity, scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[dict[Key, Value]]:
         """Returns the scene shutter with both endpoint poses held at the entry's input values."""
         return entry_values(identity, entry, (socket.key for socket in self.sockets), lambda _key, val: Ok(val)).map(
             lambda values: {**Shutter.of(scene).values, **{self.key(side, key): val for side in range(2) for key, val in values.items()}}
@@ -135,16 +135,20 @@ def rate(scene: bpy.types.Scene) -> float:
 
 
 def clocked(read: Callable[[Socket], Scalar], panel: InterfacePanel) -> Expr:
-    """Clock units of a clock panel's speed at the scene frame held `hold` frames at a time, timed through the derived `RATE` input."""
+    """Uses the compositor's own frame and elapsed seconds to hold a clock panel's time."""
     speed, hold = (read(panel.socket(field)) for field in (Clock.speed, Clock.hold))
-    return clock(speed, hold, read(RATE))
+    frame = Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
+    return frame.at("Seconds") * (held_frame(frame, hold) / frame) * speed
 
 
 def clock(speed: Scalar, hold: Scalar, rate_fps: Scalar) -> Expr:
     """Clock units of a speed at the scene frame held `hold` frames at a time."""
     frame = Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
-    held = math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
-    return math("MULTIPLY", math("DIVIDE", held, rate_fps), speed)
+    return held_frame(frame, hold) / rate_fps * speed
+
+
+def held_frame(frame: Scalar, hold: Scalar, /) -> Expr:
+    return math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
 
 
 def hashed(seed: Scalar, noise: Scalar, pattern: Scalar = 0, instance: Scalar = 0) -> Expr:
@@ -201,4 +205,4 @@ shutter: Final = DerivedInputs(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLOCK", "LENGTH", "OPENING", "RATE", "SEED", "SHUTTER", "Clock", "Shutter", "ShutterPoses", "clock", "clocked", "hashed", "origin", "rate", "shutter", "timing", "trailed"]
+__all__ = ["CLOCK", "LENGTH", "OPENING", "RATE", "SEED", "Clock", "Shutter", "ShutterPoses", "clock", "clocked", "hashed", "origin", "rate", "shutter", "timing", "trailed"]

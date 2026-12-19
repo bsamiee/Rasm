@@ -10,17 +10,24 @@ from rasm.testing.arrays import synthetic_hdr_grid
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-@pytest.fixture(params=(pytest.param((256, 256), id="size=256x256"), pytest.param((1080, 1920), id="size=1920x1080"), pytest.param((2160, 3840), id="size=3840x2160")))
+@pytest.fixture(params=tuple(pytest.param((rows, columns), id=f"size={columns}x{rows}") for rows, columns in ((256, 256), (1080, 1920), (2160, 3840))))
 def shape(request: pytest.FixtureRequest) -> tuple[int, int]:
     """Plate rows and columns whose float32 RGBA working set sits inside L2, around the shared cache, and in DRAM."""
-    height, width = request.param
-    return height, width
+    dimensions: tuple[int, int] = request.param
+    return dimensions
 
 
 @pytest.fixture
 def plate(shape: tuple[int, int]) -> NDArray[numpy.float32]:
     """Scene-linear RGBA plate of `shape`, covered inside a centered disc and transparent past it."""
     return synthetic_hdr_grid(*shape, channels=4, edge_alpha=0.0, seed=42)
+
+
+@pytest.fixture
+def frame_raster(shape: tuple[int, int]) -> Raster:
+    """Samples square pixels across a frame whose longer side is one unit."""
+    height, width = shape
+    return Raster(bounds=Region(right=width / max(shape), top=height / max(shape)), shape=shape)
 
 
 @pytest.fixture

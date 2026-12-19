@@ -2,6 +2,8 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
+from itertools import groupby
+from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
@@ -12,15 +14,15 @@ import PyOpenColorIO
 from typing_extensions import TypeForm
 
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 from rasm.records.trees import Owner, Tree
 
 from ...data.lifecycle.identity import Identity, Key
 from ...data.rna.descriptors import converted_value, Descriptor, Value, written
-from ...data.rna.paths import Native, rna, RnaPath, Struct, struct_at
+from ...data.rna.paths import Native, rna, rna_definition, RnaPath, Struct
 from ...data.rna.properties import length_scale
 from ...data.rna.snapshots import Snapshot
-from ...nodes.addressing import interface_sockets, InterfaceKeys
+from ...nodes.addressing import interface_sockets, InterfaceKeys, runtime_properties, runtime_socket
 from ...nodes.interface import InterfacePanel, item_key, Socket
 from ...nodes.items import Choice, MenuItem
 from ...nodes.terms import Expr, group_input, math, menu, Term, vector, xyz
@@ -31,6 +33,7 @@ from .coordinates import FrameSpace, PixelGrid
 
 
 type Step = Key | int | Socket | InterfacePanel
+type CompositorOwner = bpy.types.SceneCompositorEffect | bpy.types.CompositorStrip | bpy.types.SequencerCompositorModifierData
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -52,7 +55,7 @@ FRAME: Final = (FRAME_ASPECT, FRAME_SCALE, FRAME_METERS)
 class DerivedInputs(msgspec.Struct, frozen=True, kw_only=True):
     """Hidden sockets written from scene values by key, rewritten when one of `reads` changes."""
 
-    of: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect], Outcome[Mapping[Key, Value]]]
+    of: Callable[[Identity, bpy.types.Scene, CompositorOwner], Outcome[Mapping[Key, Value]]]
     sockets: tuple[Socket, ...] = ()
     reads: tuple[tuple[type[Struct], bpy.types.Property], ...] = ()
 
@@ -124,6 +127,7 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
     render: Expr
     sockets: Mapping[Key, Socket]
     camera: Callable[[], Outcome[Raster]]
+    passes: Mapping[str, str] = MappingProxyType({})
     rasters: Option[tuple[Raster, Raster]] = NOTHING
     preview: Option[PreviewFrame] = NOTHING
 
@@ -157,7 +161,7 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
 
     def layer(self, socket: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
         """Reads one Render Layers output of the effect's pass request layer, in the shape of a color unless stated."""
-        return self.render.at(socket, socket_type)
+        return self.render.at(self.passes.get(socket, socket), socket_type)
 
     def menu(self, *path: Step, cases: Mapping[MenuItem, Term], socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
         """Switches between terms in the declared menu order."""
@@ -169,25 +173,24 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def grouped(entry: bpy.types.SceneCompositorEffect) -> Outcome[bpy.types.NodeTree]:
+def grouped(entry: CompositorOwner) -> Outcome[bpy.types.NodeTree]:
     """Returns the entry's group, absent before one is set."""
     return option.of_optional(entry.node_group).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="node_group"))
 
 
-def keyed(identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[bpy.types.NodeTree, Mapping[Key, str]]]:
+def keyed(identity: Identity, entry: CompositorOwner) -> Outcome[tuple[bpy.types.NodeTree, Mapping[Key, str]]]:
     """Returns the entry's group with its live input socket identifiers by interface item key, panel keys at their toggles."""
     return grouped(entry).map(lambda group: (group, InterfaceKeys.of(group, identity).sockets))
 
 
-def inputs_of(entry: bpy.types.SceneCompositorEffect) -> Outcome[Native]:
+def inputs_of(entry: CompositorOwner) -> Outcome[Struct]:
     """Resolves the entry's generated `properties.inputs`, absent without a group."""
-    return struct_at(entry, ("properties", "inputs")).to_result_with(lambda: Fault.of(Reason.ABSENT, entry, member=rna(("properties", "inputs"))))
+    return runtime_properties(entry, "inputs")
 
 
-def interface_input(entry: bpy.types.SceneCompositorEffect, identifier: str) -> Outcome[Struct]:
+def interface_input(entry: CompositorOwner, identifier: str) -> Outcome[Struct]:
     """Resolves live entry input by interface socket identifier."""
-    found: Option[Struct] = struct_at(entry, ("properties", "inputs", identifier), bpy.types.bpy_struct)
-    return found.to_result_with(partial(Fault.of, Reason.ABSENT, entry, member=identifier))
+    return runtime_socket(entry, identifier)
 
 
 def path_key(*path: Step) -> Key:
@@ -195,12 +198,12 @@ def path_key(*path: Step) -> Key:
     return item_key(*(part.key if isinstance(part, Socket | InterfacePanel) else part for part in path))
 
 
-def entry_input(identity: Identity, entry: bpy.types.SceneCompositorEffect, *path: Step) -> Outcome[Struct]:
+def entry_input(identity: Identity, entry: CompositorOwner, *path: Step) -> Outcome[Struct]:
     """Resolves the live entry input a declaration path ends at after interface rebuilds."""
     return keyed(identity, entry).bind(lambda held: addressed(entry, held[1], path_key(*path)))
 
 
-def entry_value(identity: Identity, entry: bpy.types.SceneCompositorEffect, *path: Step) -> Outcome[Value]:
+def entry_value(identity: Identity, entry: CompositorOwner, *path: Step) -> Outcome[Value]:
     """Reads the entry input value a declaration path ends at."""
     return entry_input(identity, entry, *path).bind(read_value)
 
@@ -209,7 +212,7 @@ def read_value(owner: Struct, /) -> Outcome[Value]:
     return Descriptor.resolve(owner, ("value",), bpy.types.Property).map(lambda descriptor: descriptor.read(owner))
 
 
-def entry_values[T](identity: Identity, entry: bpy.types.SceneCompositorEffect, keys: Iterable[Key], read: Callable[[Key, Value], Outcome[T]]) -> Outcome[Mapping[Key, T]]:
+def entry_values[T](identity: Identity, entry: CompositorOwner, keys: Iterable[Key], read: Callable[[Key, Value], Outcome[T]]) -> Outcome[Mapping[Key, T]]:
     """Reads and decodes requested keys in one interface pass, accumulating each key's faults in request order."""
     requested = tuple(keys)
     return (
@@ -245,7 +248,7 @@ def valued(snapshot_value: Snapshot) -> Mapping[Key, Value]:
     return {rna(key): held for key, owner in snapshot_value.tree.rows if key for name, held in owner.rows if name == ("value",)}
 
 
-def addressed(entry: bpy.types.SceneCompositorEffect, sockets: Mapping[Key, str], key: Key) -> Outcome[Struct]:
+def addressed(entry: CompositorOwner, sockets: Mapping[Key, str], key: Key) -> Outcome[Struct]:
     """Resolves the live entry input at an interface item key among the group's addressed socket identifiers."""
     return option.of_optional(sockets.get(key)).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member=key)).bind(partial(interface_input, entry))
 
@@ -257,7 +260,8 @@ def under(prefix: Key, key: Key) -> bool:
 
 def regrouped(snapshot_value: Snapshot, owners: Mapping[RnaPath, Owner[Value, RnaPath, RnaPath]]) -> Snapshot:
     """Returns snapshot holding owners in order as the children of its root owner."""
-    return msgspec.structs.replace(snapshot_value, tree=Tree(roots=((),), rows=(((), Owner[Value, RnaPath, RnaPath](children=tuple(owners))), *owners.items())))
+    nested = frozenset(child for owner in owners.values() for child in owner.children)
+    return msgspec.structs.replace(snapshot_value, tree=Tree(roots=((),), rows=(((), Owner[Value, RnaPath, RnaPath](children=tuple(key for key in owners if key not in nested))), *owners.items())))
 
 
 def snapshot(values: Mapping[Key, Value], /) -> Snapshot:
@@ -267,56 +271,75 @@ def snapshot(values: Mapping[Key, Value], /) -> Snapshot:
     )
 
 
-def captured(identity: Identity, entry: bpy.types.SceneCompositorEffect, prefix: Key = "") -> Outcome[Snapshot]:
+def projected(values: Snapshot, routes: Iterable[tuple[Key, Key]], /) -> Snapshot:
+    targets = {key: tuple(target for _, target in related) for key, related in groupby(sorted(routes), lambda route: route[0])}
+    return regrouped(
+        values,
+        {
+            (target, *path[1:]): msgspec.structs.replace(owner, children=tuple((target, *child[1:]) for child in owner.children))
+            for path, owner in values.tree.rows
+            if path and isinstance(path[0], str)
+            for target in targets.get(path[0], ())
+        },
+    )
+
+
+def captured(identity: Identity, entry: CompositorOwner, prefix: Key = "") -> Outcome[Snapshot]:
     """Captures the entry's input values at the item keys under a prefix, every key while empty."""
 
     def renamed(snapshot_value: Snapshot, keys: Mapping[Key, str]) -> Snapshot:
-        named: Mapping[RnaPath, RnaPath] = {(identifier,): (key,) for key, identifier in keys.items() if under(prefix, key)}
-        return regrouped(snapshot_value, {named[at]: owner for at, owner in snapshot_value.tree.rows if at in named})
+        return projected(snapshot_value, ((identifier, key) for key, identifier in keys.items() if under(prefix, key)))
 
-    return combined(lambda snapshot_value, keys: renamed(snapshot_value, keys[1]), inputs_of(entry).bind(Snapshot.capture), keyed(identity, entry))
-
-
-def rebased(values: Snapshot, source: Key, target: Key) -> Snapshot:
-    """Returns captured input values with the item keys under `source` moved under `target`."""
-
-    def moved(key: Key) -> Key:
-        return item_key(*(part for part in (target, key.removeprefix(source).removeprefix("_")) if part)) if under(source, key) else key
-
-    return regrouped(values, {(moved(rna(key)),): owner for key, owner in values.tree.rows if key})
+    return keyed(identity, entry).bind(lambda held: inputs_of(entry).bind(Snapshot.capture).map(lambda values: renamed(values, held[1])))
 
 
-def restored(identity: Identity, entry: bpy.types.SceneCompositorEffect, values: Snapshot) -> Outcome[bool]:
+def rebased(values: Snapshot, *routes: tuple[Key, Key]) -> Snapshot:
+    """Projects selected input branches at their new prefixes, including multiple copies of one source branch."""
+    return projected(
+        values,
+        (
+            (key, item_key(target, key.removeprefix(source).removeprefix("_")))
+            for key in dict.fromkeys(rna(path[:1]) for path, _ in values.tree.rows if path)
+            for source, target in routes
+            if under(source, key)
+        ),
+    )
+
+
+def restored(identity: Identity, entry: CompositorOwner, values: Snapshot) -> Outcome[bool]:
     """Writes captured input values at the entry's item keys they name, answering whether any changed."""
 
     def placed(inputs: Native, keys: Mapping[Key, str]) -> Outcome[bool]:
-        applied = regrouped(values, {(keys[rna(key)],): owner for key, owner in values.tree.rows if key and rna(key) in keys}).apply(inputs)
+        native = projected(values, keys.items())
+        applied = msgspec.structs.replace(native, struct=rna_definition(inputs).identifier).apply(inputs)
         return applied.outcome.map(lambda _: bool(applied.written))
 
-    return joined(lambda inputs, keys: placed(inputs, keys[1]), inputs_of(entry), keyed(identity, entry))
+    return keyed(identity, entry).bind(lambda held: inputs_of(entry).bind(lambda inputs: placed(inputs, held[1])))
 
 
-def defaulted(identity: Identity, entry: bpy.types.SceneCompositorEffect, prefix: Key = "", *, values: Mapping[Key, Value] | None = None, keep: frozenset[Key] = frozenset()) -> Outcome[bool]:
+def defaulted(identity: Identity, entry: CompositorOwner, prefix: Key = "", *, values: Mapping[Key, Value] | None = None, keep: frozenset[Key] = frozenset()) -> Outcome[bool]:
     """Writes supplied values and native defaults to input keys under a prefix, keeping excluded keys."""
 
     def reset(group: bpy.types.NodeTree, keys: Mapping[Key, str]) -> Outcome[bool]:
         sockets = {socket.identifier: socket for socket in interface_sockets(group)}
         defaults = {
-            identifier: values[key] if values is not None and key in values else descriptor.read(sockets[identifier])
+            key: values[key] if values is not None and key in values else descriptor.read(sockets[identifier])
             for key, identifier in keys.items()
             if key not in keep and under(prefix, key) and identifier in sockets
             for descriptor in Descriptor.resolve(sockets[identifier], ("default_value",), bpy.types.Property).to_option().to_list()
         }
-        return accumulated(interface_input(entry, identifier).bind(lambda held: written(held, ("value",), val)).map(lambda wrote: wrote.is_some()) for identifier, val in defaults.items()).map(any)
+        return assigned(entry, keys, defaults)
 
     return keyed(identity, entry).bind(lambda held: reset(*held))
 
 
-def entered(identity: Identity, entry: bpy.types.SceneCompositorEffect, values: Mapping[Key, Value]) -> Outcome[bool]:
+def assigned(entry: CompositorOwner, keys: Mapping[Key, str], values: Mapping[Key, Value], /) -> Outcome[bool]:
+    return accumulated(addressed(entry, keys, key).bind(lambda owner: written(owner, ("value",), val)).map(lambda wrote: wrote.is_some()) for key, val in values.items()).map(any)
+
+
+def entered(identity: Identity, entry: CompositorOwner, values: Mapping[Key, Value]) -> Outcome[bool]:
     """Writes entry input values by interface key over one addressing pass, answering whether any changed."""
-    return keyed(identity, entry).bind(
-        lambda held: accumulated(addressed(entry, held[1], key).bind(lambda owner: written(owner, ("value",), val)).map(lambda wrote: wrote.is_some()) for key, val in values.items()).map(any)
-    )
+    return keyed(identity, entry).bind(lambda held: assigned(entry, held[1], values))
 
 
 def socket_input(socket: Socket, key: Key = "") -> Expr:
@@ -345,6 +368,7 @@ __all__ = [
     "FRAME_SCALE",
     "FRAMING",
     "CameraFrame",
+    "CompositorOwner",
     "DerivedInputs",
     "GraphInputs",
     "PreviewFrame",
@@ -366,7 +390,6 @@ __all__ = [
     "regrouped",
     "restored",
     "snapshot",
-    "socket_input",
     "toggled",
     "value",
     "valued",

@@ -36,8 +36,8 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
         selections: defaultdict[Native, list[Descriptor]] = defaultdict(list)
         seq.iter(lambda row: selections[row[0]].extend(row[1].selection(row[0])))(writes)
 
-        def prior() -> Outcome[Option[tuple[NativeTree, NativeTree]]]:
-            return self.stored.read(holder).bind(lambda found: found.map(lambda kept: self.before_after_of(kept).decoded(holder, self.stored.name).map(Some)).default_value(Ok(NOTHING)))
+        def decode_prior(kept: Option[T]) -> Outcome[Option[tuple[NativeTree, NativeTree]]]:
+            return kept.map(lambda entry: self.before_after_of(entry).decoded(holder, self.stored.name).map(Some)).default_value(Ok(NOTHING))
 
         def captured() -> Outcome[NativeTree]:
             return accumulated(native(owner, Some(tuple(selection))) for owner, selection in selections.items()).map(Tree[NativeValue, RnaPath, RnaPath].joined)
@@ -45,17 +45,23 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
         def written_ends(current: NativeTree, prior_ends: Option[tuple[NativeTree, NativeTree]]) -> Outcome[tuple[Applied, ...]]:
             before = prior_ends.map(lambda ends: current.merged(ends[0])).default_value(current)
 
-            def finished(after: NativeTree) -> Outcome[None]:
-                latest = prior_ends.map(lambda ends: ends[1].merged(merge(merge(current, transfer(current, ends[1])), transfer(current, after)))).default_value(after)
-                return joined(lambda stored_before, stored_after: self.stored.write(holder, held(BeforeAfter(before=stored_before, after=stored_after))), persisted(before), persisted(latest))
+            def stored(span: BeforeAfter) -> Outcome[None]:
+                return self.stored.write(holder, held(span))
 
-            def changed(_: None) -> Outcome[tuple[Applied, ...]]:
-                applied = tuple(snapshot.apply(owner) for owner, snapshot in writes)
-                return paired(accumulated(outcome.outcome for outcome in applied), captured().bind(finished)).map(lambda _: applied)
+            def changed(provisional: BeforeAfter) -> Outcome[tuple[Applied, ...]]:
+                def apply(_: None) -> Outcome[tuple[Applied, ...]]:
+                    applied = tuple(snapshot.apply(owner) for owner, snapshot in writes)
+                    after = captured().map(
+                        lambda latest: prior_ends.map(lambda ends: ends[1].merged(merge(merge(current, transfer(current, ends[1])), transfer(current, latest)))).default_value(latest)
+                    )
+                    complete = after.bind(persisted).bind(lambda values: stored(msgspec.structs.replace(provisional, after=values)))
+                    return paired(accumulated(outcome.outcome for outcome in applied), complete).map(lambda _: applied)
 
-            return persisted(before).bind(lambda kept: self.stored.write(holder, held(BeforeAfter(before=kept)))).bind(changed)
+                return stored(provisional).bind(apply)
 
-        return joined(written_ends, captured(), prior())
+            return persisted(before).map(lambda tree: BeforeAfter(before=tree)).bind(changed)
+
+        return Ok(()) if not writes else joined(written_ends, captured(), self.stored.read(holder).bind(decode_prior))
 
     def reverted(self, holder: Host) -> Outcome[bool]:
         """Restores members still at their after values, every before value of a record never completed, then removes the record."""

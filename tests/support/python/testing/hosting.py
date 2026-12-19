@@ -7,13 +7,11 @@ import functools
 from http import HTTPStatus
 from io import BytesIO
 import socket
-from typing import override, TypeIs
+from typing import override
 
 import anyio
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from anyio.itertools import repeat
-from expression import option, Some
-from expression.collections import seq
 from hypercorn.asyncio import serve
 from hypercorn.config import Config, Sockets
 from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, Scope
@@ -75,55 +73,52 @@ class _LoopbackConfig(Config):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _is_mapping(headers: _Headers, /) -> TypeIs[Mapping[str, str]]:
-    return isinstance(headers, Mapping)
-
-
 async def _read_body(receive: ASGIReceiveCallable, /) -> bytes | None:
     with BytesIO() as body:
         async for event in (await receive() async for _ in repeat(None)):
             match event:
                 case {"type": "http.disconnect"}:
                     return None
-                case {"type": "http.request", "body": bytes(chunk), "more_body": True}:
+                case {"type": "http.request", "body": bytes(chunk), "more_body": bool(more_body)}:
                     body.write(chunk)
-                case {"type": "http.request", "body": bytes(chunk), "more_body": False}:
-                    body.write(chunk)
-                    return body.getvalue()
+                    match more_body:
+                        case False:
+                            return body.getvalue()
+                        case True:
+                            pass
                 case _:
                     raise RuntimeError(f"Unexpected HTTP request event {event['type']}")
     return None
 
 
 async def _respond(receive: ASGIReceiveCallable, send: ASGISendCallable, answer: Answer, /) -> None:
-    gate = answer.gate
-    delay = answer.delay.total_seconds()
+    async def send_answer() -> None:
+        fields = answer.headers
+        headers = fields.items() if isinstance(fields, Mapping) else fields
+        await send({"type": "http.response.start", "status": answer.status, "headers": [(name.lower().encode("ascii"), value.encode("latin-1")) for name, value in headers]})
+        await send({"type": "http.response.body", "body": answer.body, "more_body": False})
 
-    match gate, delay:
-        case None, seconds if seconds <= 0:
-            pass
-        case _:
-            with anyio.CancelScope() as disconnected:
+    match answer.gate, answer.delay.total_seconds():
+        case None, delay if delay <= 0:
+            await send_answer()
+        case gate, delay:
+            async with anyio.create_task_group() as waiting:
 
                 async def disconnect() -> None:
                     await receive()
-                    disconnected.cancel()
-
-                async with anyio.create_task_group() as waiting:
-                    waiting.start_soon(disconnect)
-                    await option.of_optional(gate).amap(lambda event: event.wait())
-                    await Some(delay).filter(lambda seconds: seconds > 0).amap(anyio.sleep)
                     waiting.cancel_scope.cancel()
-            match disconnected.cancel_called:
-                case True:
-                    return
-                case False:
-                    pass
 
-    fields = answer.headers
-    headers = fields.items() if _is_mapping(fields) else fields
-    await send({"type": "http.response.start", "status": answer.status, "headers": [(name.lower().encode("ascii"), value.encode("latin-1")) for name, value in headers]})
-    await send({"type": "http.response.body", "body": answer.body, "more_body": False})
+                waiting.start_soon(disconnect)
+                match gate:
+                    case anyio.Event():
+                        await gate.wait()
+                    case None:
+                        pass
+                match delay:
+                    case seconds if seconds > 0:
+                        await anyio.sleep(seconds)
+                await send_answer()
+                waiting.cancel_scope.cancel()
 
 
 def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Received], Answer], /) -> tuple[str, Sequence[Received]]:
@@ -133,7 +128,8 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
 
     def stop() -> None:
         stopped.set()
-        seq.iter(lambda request: request.cancel())(active)
+        for request in active:
+            request.cancel()
 
     async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
         match scope:
@@ -142,22 +138,20 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
                 await send({"type": "lifespan.startup.complete"})
                 await receive()
                 await send({"type": "lifespan.shutdown.complete"})
-            case request_scope if request_scope["type"] == "http" and not stopped.is_set():
+            case {"type": "http"} if scope["type"] == "http" and not stopped.is_set():
                 with anyio.CancelScope() as lifetime:
                     active.add(lifetime)
                     try:
                         match await _read_body(receive):
                             case bytes(body):
-                                at = timedelta(seconds=anyio.current_time())
-                                headers = tuple((name.decode("ascii").lower(), value.decode("latin-1")) for name, value in request_scope["headers"])
                                 request = Received(
-                                    method=request_scope["method"],
-                                    path=request_scope["path"],
-                                    raw_path=request_scope["raw_path"],
-                                    query_string=request_scope["query_string"],
-                                    header_items=headers,
+                                    method=scope["method"],
+                                    path=scope["path"],
+                                    raw_path=scope["raw_path"],
+                                    query_string=scope["query_string"],
+                                    header_items=tuple((name.decode("ascii").lower(), value.decode("latin-1")) for name, value in scope["headers"]),
                                     body=body,
-                                    at=at,
+                                    at=timedelta(seconds=anyio.current_time()),
                                 )
                                 received.append(request)
                                 await _respond(receive, send, answering(request))
@@ -209,9 +203,3 @@ def pytest_itemcollected(item: pytest.Item) -> None:
             item.add_marker(pytest.mark.enable_socket)
         case _:
             pass
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-
-__all__ = ["Answer", "Hosted", "Received"]

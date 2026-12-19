@@ -2,7 +2,7 @@
 
 from io import BytesIO
 
-from fontTools.ttLib import TTFont
+lazy from fontTools.ttLib import TTFont
 
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
 from rasm.testing.outcomes import settled

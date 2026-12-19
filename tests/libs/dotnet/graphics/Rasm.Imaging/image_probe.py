@@ -1,12 +1,12 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["expression", "msgspec", "numpy", "openexr", "openexr-stubs", "openimageio", "pillow"]
+# dependencies = ["msgspec", "numpy", "openexr", "openexr-stubs", "openimageio", "pillow"]
 #
 # [tool.uv]
 # prerelease = "allow"
 #
 # [tool.uv.sources]
-# openexr-stubs = { path = "../../../../../libs/python/graphics/openexr-stubs" }
+# openexr-stubs = { path = "../../../../../libs/python/stubs/openexr-stubs" }
 # ///
 """Independent codec oracle answering one JSON request per stdin line through OpenEXR, OpenImageIO, and LittleCMS."""
 
@@ -20,7 +20,6 @@ from pathlib import Path
 import sys
 from typing import Final, Literal
 
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -269,16 +268,11 @@ def _coded(pixels: NDArray[numpy.uint8 | numpy.float32], levels: int, /) -> tupl
 _REQUESTS: Final = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
 
 
-@catch(exception=KeyError)
-@catch(exception=OSError)
-@catch(exception=ValueError)
-@catch(exception=RuntimeError)
-def _answered(line: str, /) -> object:
-    return _REQUESTS.decode(line).answered()
-
-
 def _replied(line: str, /) -> str:
-    reply = _answered(line).map(lambda result: {"ok": True, "result": result}).map_error(lambda error: {"ok": False, "error": f"{type(error).__name__}: {error}"}).merge()
+    try:
+        reply = {"ok": True, "result": _REQUESTS.decode(line).answered()}
+    except (KeyError, OSError, ValueError, RuntimeError) as error:
+        reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
     return f"{msgspec.json.encode(reply).decode()}\n"
 
 

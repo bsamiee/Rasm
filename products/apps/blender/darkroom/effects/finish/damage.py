@@ -1,26 +1,23 @@
 """Projected film damage: speckles, scratches, and hairs integrated over each pixel's footprint, gate weave, and a stationary rough projector aperture."""
 
-from collections import OrderedDict
 from collections.abc import Callable
-from contextlib import nullcontext
 from functools import partial, reduce
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Option, Some
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Resource
 from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel
 from rasm.blender.nodes.sampling import column, POSITION, sampled, W
 from rasm.blender.nodes.textures import Noise, Voronoi
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.inputs import path_key, toggled, value
-from rasm.blender.render.compositor.motion import CLOCK, Clock, SEED
+from rasm.blender.render.compositor.motion import CLOCK, Clock, rate, SEED
 from rasm.imaging.files.buffers import checked, located, pixels
 from rasm.imaging.geometry.arithmetic import smoothstep
 from rasm.imaging.geometry.frames import Raster
@@ -28,17 +25,13 @@ from rasm.imaging.sampling.integration import Estimate, footprints, Population, 
 from rasm.imaging.sampling.tiles import Seed, stream, uniforms
 from rasm.records.faults import accumulated, joined, Outcome, paired
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.stores import content_hash
+
+from .._cache import PLANES
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Parts = tuple[Option[Speckles], Option[Scratches], Option[Hairs], Option[Weave], Option[Gate]]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-MARKS: Final = Resource[OrderedDict[ContentHash, NDArray[numpy.float64]]](
-    made=lambda _identity: nullcontext(OrderedDict[ContentHash, NDArray[numpy.float64]]()), renewed=Some(lambda _cache: OrderedDict[ContentHash, NDArray[numpy.float64]]())
-)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -228,102 +221,68 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
                 Damaged film estimate, or the faults of the entry values, mark integrals, and warp.
             """
             values, identity, source, precision = stage.values, stage.identity, stage.image, stage.precision
-            spec = source.spec()
             raster, camera = stage.rasters
             extent = (camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
-            empty = numpy.broadcast_to(0.0, (precision.replicates, spec.height, spec.width, 2))
 
             def part[T: msgspec.Struct](panel: InterfacePanel, record: T) -> Outcome[Option[T]]:
                 return toggled(values, partial(decoded, record, values, panel.key), panel)
 
-            def marks(seed: int, clock: float, found: Parts) -> Outcome[NDArray[numpy.float64]]:
-                speckles, scratches, hairs, _, gate = found
-                return accumulated((
-                    speckles.map(lambda held: held.covered(raster, precision, clock, seed=seed)).default_value(Ok(empty)),
-                    Ok(scratches.map(lambda held: numpy.broadcast_to(held.covered(raster, extent, clock, seed=seed), empty.shape)).default_value(empty)),
-                    hairs.map(
-                        lambda held: accumulated(footprints(lambda points: held.sampled(identity, points, extent, clock, seed=seed), raster, precision)).map(
-                            lambda planes: numpy.stack(planes, dtype=numpy.float64)
-                        )
-                    ).default_value(Ok(empty)),
-                    gate.map(
-                        lambda held: accumulated(footprints(lambda points: held.sampled(identity, points, extent, seed=seed), raster, precision)).map(
-                            lambda planes: numpy.stack(planes, dtype=numpy.float64)
-                        )
-                    ).default_value(Ok(numpy.broadcast_to(1.0, (*empty.shape[:-1], 1)))),
-                )).map(lambda planes: numpy.concatenate(planes, axis=-1))
+            def damaged(plane: NDArray[numpy.float32], seed: int, clock: float, parts: Parts) -> Outcome[Option[Prepared]]:
+                speckles, scratches, hairs, weave, gate = parts
 
-            def damaged(plane: NDArray[numpy.float32], seed: int, clock: float, found: Parts) -> Outcome[Option[Prepared]]:
-                speckles, scratches, hairs, weave, gate = found
-                mark_parts = (speckles.to_optional(), scratches.to_optional(), hairs.to_optional(), gate.to_optional())
-                digest = content_hash(Damage, mark_parts, raster, extent, precision, seed, clock)
+                def sampled_field(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:
+                    return accumulated(footprints(field, raster, precision)).map(lambda planes: numpy.stack(planes, dtype=numpy.float64))
 
-                def composited(fields: NDArray[numpy.float64]) -> Outcome[Option[Prepared]]:
-                    alpha = numpy.broadcast_to(plane[..., 3:], (*fields.shape[:-1], 1))
-                    transmittance, light, opening = fields[..., :6:2], fields[..., 1:6:2], fields[..., 6:7]
+                def baked[T: msgspec.Struct](part: Option[T], sampled: Callable[[T], Outcome[NDArray[numpy.float64]]], *state: object) -> Outcome[Option[NDArray[numpy.float64]]]:
+                    return part.map(lambda held: PLANES.resolved(identity, content_hash(type(held), held, raster, extent, seed, *state), lambda: sampled(held)).map(Some)).default_value(Ok(NOTHING))
+
+                def composited(*fields: Option[NDArray[numpy.float64]]) -> Outcome[Option[Prepared]]:
+                    *marks, aperture = fields
+                    shape = (precision.replicates, *plane.shape)
+                    alpha = plane[..., 3:]
                     color = reduce(
-                        lambda color, layer: color * (1.0 - layer[0]) + alpha * layer[1],
-                        zip(numpy.moveaxis(transmittance[..., None], -2, 0), numpy.moveaxis(light[..., None], -2, 0)),
-                        plane[..., :3].astype(numpy.float64),
+                        lambda shown, layer: shown * (1.0 - layer[..., :1]) + alpha * layer[..., 1:2], (layer for held in marks for layer in held.to_list()), plane[..., :3].astype(numpy.float64)
                     )
-                    replicates = tuple(numpy.concatenate((color, alpha), axis=-1, dtype=numpy.float32))
+                    film = numpy.concatenate((numpy.broadcast_to(color, (*shape[:-1], 3)), numpy.broadcast_to(alpha, (*shape[:-1], 1))), axis=-1, dtype=numpy.float32)
 
-                    def warped(shift: NDArray[numpy.float64]) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
+                    def warped(shift: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float32]]:
                         transform = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, float(shift[0] / raster.step[0]), float(-shift[1] / raster.step[1]), 1.0)
                         return accumulated(
-                            located(replicate, source).bind(lambda image: checked(OpenImageIO.ImageBufAlgo.warp(image, transform, "triangle", 2.0, wrap="clamp"))).bind(pixels)
-                            for replicate in replicates
-                        )
+                            located(replicate, source).bind(lambda image: checked(OpenImageIO.ImageBufAlgo.warp(image, transform, "triangle", 2.0, wrap="clamp"))).bind(pixels) for replicate in film
+                        ).map(lambda replicates: numpy.stack(replicates, dtype=numpy.float32))
 
-                    def gated(shown: tuple[NDArray[numpy.float32], ...]) -> Outcome[Option[Prepared]]:
-                        result = numpy.stack(shown, dtype=numpy.float64)
-                        rgb, opacity = result[..., :3], result[..., 3:4]
-                        outside = gate.map(lambda aperture: numpy.asarray(aperture.color[:3])).default_with(lambda: numpy.zeros(3))
-                        estimate = Estimate.of(numpy.concatenate((rgb * opening + outside * opacity * (1.0 - opening), opacity), axis=-1), precision)
+                    def gated(shown: NDArray[numpy.float32]) -> Outcome[Option[Prepared]]:
+                        result = shown.astype(numpy.float64)
+
+                        def projected(opening: NDArray[numpy.float64], bezel: Gate) -> NDArray[numpy.float64]:
+                            rgb, opacity = result[..., :3], result[..., 3:4]
+                            outside = numpy.asarray(bezel.color[:3])
+                            return numpy.concatenate((rgb * opening + outside * opacity * (1.0 - opening), opacity), axis=-1)
+
+                        estimate = Estimate.of(aperture.map2(projected, gate).default_value(result), precision)
                         return located(estimate.value.astype(numpy.float32), source).map(lambda image: Some(estimate.holding(image)))
 
-                    return weave.map(lambda held: held.shifted(identity, clock, seed=seed).bind(warped)).default_value(Ok(replicates)).bind(gated)
+                    return weave.map(lambda held: held.shifted(identity, clock, seed=seed).bind(warped)).default_value(Ok(film)).bind(gated)
 
-                return cached_marks(identity, digest, lambda: marks(seed, clock, found)).bind(composited)
+                return joined(
+                    composited,
+                    baked(speckles, lambda held: held.covered(raster, precision, clock, seed=seed), precision, int(numpy.floor(clock))),
+                    baked(scratches, lambda held: Ok(held.covered(raster, extent, clock, seed=seed)), clock),
+                    baked(hairs, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, clock, seed=seed)), precision, clock),
+                    baked(gate, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, seed=seed)), precision),
+                )
 
             return joined(
                 damaged,
                 pixels(source),
                 value(values, Seed, SEED),
-                decoded(Clock(), values, FILM_CLOCK.key).map(lambda held: held.timed(stage.scene)),
+                decoded(Clock(), values, FILM_CLOCK.key).map(lambda held: held.clock(stage.scene.frame_current, rate(stage.scene))),
                 paired(part(SPECKLES, Speckles()), part(SCRATCHES, Scratches()), part(HAIRS, Hairs()), part(WEAVE, Weave()), part(GATE, Gate())),
             )
 
         return prepared
 
     requested = staticmethod(precise)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def cached_marks(identity: Identity, digest: ContentHash, build: Callable[[], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:
-    """Returns cached baked mark planes for `digest`, building and caching on miss with bounded LRU eviction."""
-
-    def stored(cache: OrderedDict[ContentHash, NDArray[numpy.float64]], fields: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        fields.setflags(write=False)
-        cache[digest] = fields
-        match len(cache) > 8:
-            case True:
-                cache.popitem(last=False)
-            case False:
-                pass
-        return fields
-
-    def resolved(cache: OrderedDict[ContentHash, NDArray[numpy.float64]]) -> Outcome[NDArray[numpy.float64]]:
-        match cache.get(digest):
-            case None:
-                return build().map(partial(stored, cache))
-            case hit:
-                cache.move_to_end(digest)
-                return Ok(hit)
-
-    return MARKS.get(identity).map(resolved).default_with(build)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -342,9 +301,9 @@ damage: Final = CompositorEffect(
     synonyms=("damage", "film damage", "dust", "speckles", "scratches", "hairs", "weave", "gate", "projector", "aged", "grunge", "vintage"),
     main=path_key(SPECKLES.socket(Speckles.population, Population.density)),
     usual=(0.005, 0.15),
-    registers=(MARKS,),
+    registers=(PLANES,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Damage", "Gate", "Hairs", "Scratches", "Speckles", "Weave", "damage"]
+__all__ = ["Gate", "Hairs", "Scratches", "Speckles", "Weave", "damage"]

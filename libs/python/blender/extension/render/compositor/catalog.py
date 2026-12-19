@@ -1,8 +1,7 @@
 """Scene compositor effect catalog: `Scene.compositor_effects` placement, rank and stage-border enforcement, moves, removal, holds, refresh, pointwise reads, entry commands, add menu, and refresh handlers."""
 
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager, ExitStack
-from enum import Enum
 from functools import cached_property, partial, reduce
 from itertools import chain
 from operator import or_
@@ -12,7 +11,7 @@ from typing import Annotated, Final, final, Self, TYPE_CHECKING
 from bl_ui.properties_compositor import SCENE_MT_add_compositor_effect
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import Block, seq
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 from typing_extensions import TypeForm
@@ -23,8 +22,8 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Rea
 from ...commands.invocations import Open
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
 from ...commands.placements import Placement, PopupKind, PopupTarget
-from ...data.ids.ids import Handle
 from ...data.ids.ownership import Mark, Ownership, retained
+from ...data.ids.references import Handle
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Declaration, DepsgraphHandler, Subscription, UnitHandler
@@ -32,41 +31,23 @@ from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.enums import choices
 from ...data.rna.paths import rna_definition, rooted
 from ...data.rna.properties import Callbacks, rebound
-from ...data.rna.snapshots import Snapshot
 from ...errors import HostReason
 from ...files.interchange import dropped_in, Interchange
 from ...nodes.interface import item_key
 from ...scene import cameras
-from ...settings.storage import Stored
 from ...ui.elements.menus import Append, Menu, Submenus
 from ...ui.layout.rows import Opens, OperatorButton
 from ..outputs.framing import FrameSize
 from ..outputs.results import RENDER_ORIGINS
+from . import holds
 from .effects import CompositorEffect, CompositorRecord, Entry, FromFile, Mix
 from .entries import added_entry, EXECUTING, keeping_active, marked, Named, Pinned, relocated, StackEnd, Toward
-from .holds import hold, holding
 from .inputs import captured, defaulted, FRAMING, PreviewFrame, valued
 from .masks import BLEND, MODE, OPACITY
 from .working_space import WORKING_SPACE
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Move(Enum):
-    """Move of a named entry: one step toward an end of the stack, or into processing order."""
-
-    UP = (Toward.UP, "Move effect one place up the stack")
-    DOWN = (Toward.DOWN, "Move effect one place down the stack")
-    PROCESSING_ORDER = (None, "Move effect into processing order")
-
-    def __init__(self, toward: Toward | None, description: str) -> None:
-        """Holds the step, Nothing into processing order, and the item description."""
-        self.toward: Option[Toward] = option.of_optional(toward)
-        self.description = description
-
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -85,7 +66,15 @@ class Shift(Named):
     """Named entry and requested move."""
 
     toward: Annotated[
-        str, bpy.props.EnumProperty(name="Toward", items=choices((move.name, bpy.path.display_name(move.name.lower()), move.description) for move in Move), default=Move.PROCESSING_ORDER.name)
+        str,
+        bpy.props.EnumProperty(
+            name="Toward",
+            items=choices((
+                *((move.name, move.name.title(), f"Move effect one place {move.name.lower()} the stack") for move in Toward),
+                ("PROCESSING_ORDER", "Processing Order", "Move effect into processing order"),
+            )),
+            default="PROCESSING_ORDER",
+        ),
     ]
 
 
@@ -255,28 +244,57 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [PLACEMENT]
 
-    def check_borders(self, identity: Identity, entries: tuple[bpy.types.SceneCompositorEffect, ...], subject: object) -> Outcome[None]:
-        """Checks the declared stage boundaries against the proposed entry order."""
+    @cached_property
+    def pinned_tail(self) -> frozenset[Key]:
+        """Ownership keys reserved at the stack end."""
+        return frozenset(row.ownership.key for row in self.pinned if row.edge is StackEnd.TAIL)
+
+    def check_position(self, order: Sequence[bpy.types.SceneCompositorEffect], marks: Mapping[bpy.types.SceneCompositorEffect, Mark], at: int, row: CompositorEffect, subject: object) -> Outcome[None]:
+        """Checks stage borders over the prospective insertion without editing the scene."""
         match self.borders:
             case ():
                 return Ok(None)
             case borders:
-                kinds = tuple(row.kind for entry in entries for row in self.row(identity, entry).to_list())
-                return accumulated(border.check(kinds, subject) for border in borders).map(lambda _: None)
+
+                def kinds(entries: Sequence[bpy.types.SceneCompositorEffect]) -> Iterator[Key]:
+                    return (effect.kind for entry in entries if entry in marks for effect in (self.keyed.get(marks[entry].key),) if effect is not None)
+
+                proposed = (*kinds(order[:at]), row.kind, *kinds(order[at:]))
+                return accumulated(border.check(proposed, subject) for border in borders).map(lambda _: None)
+
+    def position(self, order: Sequence[bpy.types.SceneCompositorEffect], marks: Mapping[bpy.types.SceneCompositorEffect, Mark], row: CompositorEffect) -> int:
+        """Index immediately before the first later rank or trailing pinned entry."""
+        rank = self.rank(row)
+        return next(
+            (
+                index
+                for index, entry in enumerate(order)
+                for mark in (marks.get(entry),)
+                if mark is not None and (mark.key in self.pinned_tail or ((other := self.keyed.get(mark.key)) is not None and self.rank(other) > rank))
+            ),
+            len(order),
+        )
 
     def placed(
         self, identity: Identity, scene: bpy.types.Scene, row: CompositorEffect, record: Entry, *, preview: Option[PreviewFrame] = NOTHING, rasters: Option[tuple[Raster, Raster]] = NOTHING
     ) -> Outcome[bpy.types.SceneCompositorEffect]:
-        """Places entry at rank under the preview frame, keeping any rival's existing entry, applying holds and restoring the active entry."""
-        existing = Block.of_seq(self.owned(identity, scene)).filter(lambda held: self.rivals(row, held.row)).try_head().map(lambda held: held.entry)
-
-        def added() -> Outcome[bpy.types.SceneCompositorEffect]:
-            with keeping_active(scene):
-                return row.appended(identity, scene, record, preview=preview, rasters=rasters).bind(
-                    lambda entry: hold(identity, scene, row.kind, row.holds).bind(lambda _: self.moved(identity, scene, entry.name, NOTHING)).map(lambda _: entry)
-                )
-
-        return existing.map(Ok).default_with(added)
+        """Places entry at its rank, keeping an occupied exclusive slot and rolling back a failed installation."""
+        marks = dict(marked(identity, scene))
+        existing = next((entry for entry, mark in marks.items() if (other := self.keyed.get(mark.key)) is not None and self.rivals(row, other)), None)
+        match existing:
+            case bpy.types.SceneCompositorEffect():
+                return Ok(existing)
+            case None:
+                order = tuple(scene.compositor_effects)
+                at = self.position(order, marks, row)
+                with keeping_active(scene), ExitStack() as rollback:
+                    return retained(
+                        self
+                        .check_position(order, marks, at, row, row.title)
+                        .bind(lambda _: row.appended(identity, scene, record, preview=preview, rasters=rasters, at=Some(at), scope=Some(rollback)))
+                        .bind(lambda entry: holds.hold(identity, scene, row.kind, row.holds, scope=Some(rollback)).map(lambda _: entry)),
+                        rollback,
+                    )
 
     def assigned(self, identity: Identity, scene: bpy.types.Scene, record: CompositorRecord) -> Outcome[bpy.types.SceneCompositorEffect]:
         """Writes the earliest entry of the record's type or places a new one."""
@@ -296,14 +314,10 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def moved_entry(held: Owned) -> Outcome[bool]:
             order = tuple(scene.compositor_effects)
-            tail = frozenset(pinned.ownership.key for pinned in self.pinned if pinned.edge is StackEnd.TAIL)
-            rank = self.rank(held.row)
-            above = frozenset(entry for entry, mark in marked(identity, scene) for row in (self.keyed.get(mark.key),) if mark.key in tail or (row is not None and self.rank(row) > rank))
+            marks = dict(marked(identity, scene))
             others = tuple(entry for entry in order if entry != held.entry)
-            ranked = next((index for index, entry in enumerate(others) if entry in above), len(others))
-            target_index = toward.map(lambda step: step.stepped(order.index(held.entry), len(order))).default_value(ranked)
-            proposed = (*others[:target_index], held.entry, *others[target_index:])
-            return self.check_borders(identity, proposed, held.entry.name).bind(lambda _: relocated(scene, held.entry, target_index))
+            at = toward.map(lambda step: step.stepped(order.index(held.entry), len(order))).default_with(lambda: self.position(others, marks, held.row))
+            return self.check_position(others, marks, at, held.row, held.entry.name).bind(lambda _: relocated(scene, held.entry, at))
 
         return self.found(identity, scene, name).bind(moved_entry)
 
@@ -312,33 +326,34 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def removed_entry(held: Owned) -> Outcome[None]:
             row = held.row
-            return (
-                catch(scene.compositor_effects.remove, exception=RuntimeError)(held.entry)
-                .map_error(partial(Fault.of, HostReason.REFUSED, scene))
-                .bind(lambda _: self.release(identity, scene, row) if next(row.entries(identity, scene), None) is None else Ok(None))
-                .bind(lambda _: accumulated(owner.removed(identity) for owner in row.ownerships))
-                .map(lambda _: None)
-            )
+            with keeping_active(scene), ExitStack() as rollback:
+                released = Ok(None) if any(entry != held.entry for entry in row.entries(identity, scene)) else self.release(identity, scene, row, scope=Some(rollback))
+                removed = retained(
+                    released.bind(lambda _: catch(scene.compositor_effects.remove, exception=RuntimeError)(held.entry).map_error(partial(Fault.of, HostReason.REFUSED, scene))), rollback
+                )
+                return removed.bind(lambda _: accumulated(owner.removed(identity) for owner in row.ownerships)).map(lambda _: None)
 
         return self.found(identity, scene, name).bind(removed_entry)
 
     # --- [SCENE_SETTINGS]
 
-    def release(self, identity: Identity, scene: bpy.types.Scene, row: CompositorEffect) -> Outcome[None]:
+    def release(self, identity: Identity, scene: bpy.types.Scene, row: CompositorEffect, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         """Restores held scene settings and prior camera values left unchanged, reapplying camera holds of remaining effects."""
-
-        def released(store: Stored[dict[Key, Snapshot]], values: dict[Key, Snapshot]) -> Outcome[None]:
-            return (
-                option
-                .of_optional(values.get(row.kind))
-                .map(lambda snapshot: snapshot.apply(scene).outcome)
-                .default_value(Ok(None))
-                .bind(lambda _: store.write(scene, {key: val for key, val in values.items() if key != row.kind}))
-                .bind(lambda _: cameras.released(identity))
-                .bind(lambda _: accumulated(cameras.required(offered.holds.cameras, target, identity) for target in bpy.data.scenes for offered in self.held(identity, target)).map(lambda _: None))
+        with ExitStack() as rollback:
+            released = holds.release(identity, scene, row.kind, scope=Some(rollback))
+            camera_values = (
+                released.bind(lambda _: cameras.released(identity, scope=Some(rollback))).bind(
+                    lambda _: accumulated(
+                        cameras.required(offered.holds.cameras, target, identity, scope=Some(rollback))
+                        for target in bpy.data.scenes
+                        for offered in self.held(identity, target)
+                        if (target, offered.kind) != (scene, row.kind)
+                    ).map(lambda _: None)
+                )
+                if row.holds.cameras.tree.rows
+                else released
             )
-
-        return holding(identity, scene).bind(lambda pair: released(*pair))
+            return retained(camera_values, rollback, scope)
 
     # --- [REFRESHING]
 
@@ -356,7 +371,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
 
         def placed_pinned(pinned: Pinned, group: bpy.types.CompositorNodeTree) -> Outcome[bool]:
-            with ExitStack() as rollback:
+            with keeping_active(scene), ExitStack() as rollback:
                 at = Some(0) if pinned.edge is StackEnd.HEAD else NOTHING
                 return retained(added_entry(rollback, scene, group, name=Some(pinned.named), at=at, enables=pinned.enables).map(lambda _: True), rollback)
 
@@ -372,8 +387,9 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         steps = chain((partial(separated, entry, owner, group) for entry, owner, group in personal if keeper[group.session_uid] != entry), (partial(placed_pinned, *row) for row in absent))
         return reduce(lambda state, step: state.bind(lambda changed: step().map(lambda wrote: changed | wrote)), steps, Ok(False)).bind(
             lambda changed: (
-                holding(identity, scene)
-                .bind(lambda pair: accumulated(self.release(identity, scene, row) for row in self.rows if row.kind in pair[1] if next(row.entries(identity, scene), None) is None))
+                holds
+                .holding(identity, scene)
+                .bind(lambda pair: accumulated(self.release(identity, scene, row) for row in self.rows if row.kind in pair[1].default_value({}) if next(row.entries(identity, scene), None) is None))
                 .map(lambda _: changed)
             )
         )
@@ -461,7 +477,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Move effect up, down, or to processing order."""
         return (
             rooted(bpy.types.Scene, call.context)
-            .bind(lambda scene: self.moved(call.identity, scene, call.properties.name, Move[call.properties.toward].toward))
+            .bind(lambda scene: self.moved(call.identity, scene, call.properties.name, option.of_optional(Toward.__members__.get(call.properties.toward))))
             .map(lambda changed: Done() if changed else Unchanged(reason=f"{call.properties.name} holds requested position"))
         )
 
@@ -502,7 +518,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def loaded() -> Outcome[None]:
                 return accumulated(
-                    self.refreshed(identity, scene).bind(lambda _: kept(scene)).bind(lambda _: accumulated(hold(identity, scene, row.kind, row.holds) for row in self.held(identity, scene)))
+                    self.refreshed(identity, scene).bind(lambda _: kept(scene)).bind(lambda _: accumulated(holds.hold(identity, scene, row.kind, row.holds) for row in self.held(identity, scene)))
                     for scene in bpy.data.scenes
                 ).map(lambda _: None)
 
@@ -553,4 +569,4 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Choice", "Move", "OfferedEffects", "Owned", "Phase", "Rank", "Shift", "StageBorder"]
+__all__ = ["Choice", "OfferedEffects", "Owned", "Phase", "StageBorder"]

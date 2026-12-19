@@ -22,7 +22,7 @@ from rasm.blender.nodes.content import CurveAxes, CurvePoints, Points
 from rasm.blender.nodes.interface import item_key
 from rasm.blender.nodes.terms import Expr, math, rgba, Scalar
 from rasm.blender.render.compositor.color_ops import hsy, logarithmic
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
 from rasm.blender.render.compositor.entries import Named
 from rasm.blender.render.compositor.inputs import GraphInputs, grouped
 from rasm.blender.render.compositor.luts import curved
@@ -375,22 +375,12 @@ def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
 
 COMMANDS: Final = (READ.measuring(curve_knot, icon=Some("EYEDROPPER")), Operator(form=Named, run=take_curve_edits, icon=Some("CHECKMARK")))
 curves: Final = CompositorEffect(
-    Curves,
-    mix=Mix.STRAIGHT,
-    pointwise=True,
-    scale=EffectScale.BROAD,
-    synonyms=("curves", "rgb curves", "tone curve", "s-curve", "contrast curve", "master curve", "spline", "color curves"),
-    registers=COMMANDS,
+    Curves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("curves", "rgb curves", "tone curve", "s-curve", "contrast curve", "master curve", "spline", "color curves"), registers=COMMANDS
 )
 hue_curves: Final = CompositorEffect(
-    HueCurves,
-    mix=Mix.STRAIGHT,
-    pointwise=True,
-    scale=EffectScale.BROAD,
-    synonyms=("hue curves", "hue vs hue", "hue vs sat", "hue vs lum", "hsy", "hsl", "selective color", "secondary", "hue correct"),
-    registers=COMMANDS,
+    HueCurves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("hue curves", "hue vs hue", "hue vs sat", "hue vs lum", "hsy", "hsl", "selective color", "secondary", "hue correct"), registers=COMMANDS
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Curve", "Curves", "HueCurves", "Knot", "curves", "hue_curves"]
+__all__ = ["Curve", "Knot", "curves", "hue_curves"]

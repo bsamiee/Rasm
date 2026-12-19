@@ -1,6 +1,6 @@
 """Owned surface setups, texture classification, shader AOVs, and color matrices."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from enum import IntEnum, StrEnum
 from functools import partial
@@ -8,7 +8,7 @@ from itertools import starmap
 from pathlib import Path
 import re
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, get_args, Literal
+from typing import Annotated, ClassVar, Final, get_args, Literal, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -29,15 +29,15 @@ from ..data.rna.conditions import Present, Scenes
 from ..data.rna.descriptors import Descriptor
 from ..data.rna.snapshots import Applied, Snapshot
 from ..errors import HostReason
-from ..nodes.content import Loaded
 from ..nodes.expressions import lowered
 from ..nodes.graph import Members
 from ..nodes.groups import grouped
+from ..nodes.images import Loaded
 from ..nodes.reconcile import reconciled
 from ..nodes.terms import Expr, Term, vector, xyz
 from ..nodes.trees import emptied, tree_of
 from ..settings.storage import Stored
-from .objects import ObjectState, reconciler, targets
+from .objects import ObjectState, targets
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -117,6 +117,19 @@ class Textured(Case, frozen=True, kw_only=True):
     projection_blend: Unit = 0.0
     repeat: tuple[Finite, Finite] = (1.0, 1.0)
     displacement: DisplacementMap | None = None
+
+    @classmethod
+    def from_paths(cls, paths: Iterable[Path], /) -> Outcome[tuple[Self, tuple[Path, ...]]]:
+        """Classifies a texture set by filename and returns every unclassified or ambiguous path."""
+        classified = tuple((path, map_kind(path)) for path in paths)
+        recognized = tuple((kind, path) for path, result in classified for kind in result.to_list())
+        first = dict(reversed(recognized))
+        conflicts = tuple(fault for kind, path in recognized if path != first[kind] for fault in Fault.of(HostReason.TAKEN, path, member=first[kind]))
+        match conflicts:
+            case (head, *rest):
+                return Error((head, *rest))
+            case _:
+                return Ok((cls(maps={kind: str(path) for kind, path in first.items()}), tuple(path for path, kind in classified if kind.is_none())))
 
 
 class Clay(Case, frozen=True, kw_only=True):
@@ -270,7 +283,7 @@ def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tu
     """Enables rest position attribute on every scene object."""
     return joined(
         lambda reconcile, pairs: accumulated(starmap(reconcile, pairs)),
-        reconciler(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True})))),
+        ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True}))).prepared(),
         targets(Scenes(names=(scene.name,)), context),
     )
 
@@ -298,32 +311,42 @@ def map_kind(path: Path, /) -> Option[MapKind]:
 @Operator.of(Empty, condition=Some(Present(descriptor=ACTIVE)), invoke=Some(Open[Empty](extensions=lambda _: IMAGE_EXTENSIONS)))
 def texture_setup(call: Call[Empty]) -> Outcome[Answer]:
     """Builds texture set material from chosen files into active object's active slot, noting unmatched files."""
-    classified = tuple((kind, str(path)) for path in call.paths for kind in map_kind(path).to_list())
-    first = dict(reversed(classified))
-    conflicts = tuple(fault for kind, path in classified if path != first[kind] for fault in Fault.of(HostReason.TAKEN, path, member=first[kind]))
-    match conflicts, classified:
-        case (head, *rest), _:
-            return Error((head, *rest))
-        case _, ():
-            return Ok(Unchanged(reason="No chosen file matches a map kind"))
-        case _:
-            used = frozenset(first.values())
-            notes: tuple[ReportEntry, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in call.paths if str(path) not in used)
-            return textured_setup(call, dict(classified), notes)
 
+    def assigned(setup: Textured, unmatched: tuple[Path, ...]) -> Outcome[Answer]:
+        match setup.maps:
+            case {} if not setup.maps:
+                return Ok(Unchanged(reason="No chosen file matches a map kind"))
+            case _:
+                notes: tuple[ReportEntry, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
+                with ExitStack() as rollback:
+                    return retained(
+                        option
+                        .of_optional(call.context.active_object)
+                        .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
+                        .bind(lambda item: material(setup, call.identity, Some(rollback)).bind(partial(ACTIVE_MATERIAL.write, item)))
+                        .map(lambda _: Done(notes=notes)),
+                        rollback,
+                    )
 
-def textured_setup(call: Call[Empty], maps: Mapping[MapKind, str], notes: tuple[ReportEntry, ...], /) -> Outcome[Answer]:
-    with ExitStack() as rollback:
-        return retained(
-            option
-            .of_optional(call.context.active_object)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
-            .bind(lambda item: material(Textured(maps=maps), call.identity, Some(rollback)).bind(partial(ACTIVE_MATERIAL.write, item)))
-            .map(lambda _: Done(notes=notes)),
-            rollback,
-        )
+    return Textured.from_paths(call.paths).bind(lambda found: assigned(*found))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["IMAGE_EXTENSIONS", "Clay", "DataPass", "Emissive", "Materials", "Textured", "Utility", "color_matrix", "material", "referenced", "shaded", "stored", "texture_setup"]
+__all__ = [
+    "Clay",
+    "DataPass",
+    "DisplacementMap",
+    "Emissive",
+    "MapKind",
+    "Materials",
+    "TextureProjection",
+    "Textured",
+    "Utility",
+    "color_matrix",
+    "material",
+    "referenced",
+    "shaded",
+    "stored",
+    "texture_setup",
+]

@@ -7,7 +7,7 @@ import bpy
 from expression import NOTHING, Ok, Option
 from expression.collections import seq
 
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import Outcome
 
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Declaration
@@ -61,8 +61,7 @@ class TextBox(ConditionalRow, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Locates and binds the string target and optional `TextboxState` member."""
-        located = accumulated(member.located(identity) for member in (self.target, *self.state.to_list()))
-        return located.bind(lambda members: bound(identity, members, self.shown))
+        return bound(identity, (self.target, *self.state.to_list()), self.shown)
 
     def shown(self, held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
         """Draws `textbox_with_state` when a state member is bound, otherwise `textbox`."""

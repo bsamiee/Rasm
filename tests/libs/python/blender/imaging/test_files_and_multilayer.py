@@ -1,5 +1,6 @@
 """Image IO, storage/DWA headroom, layered TIFF documents, Linear Raw DNGs, multilayer EXRs, and Cryptomatte."""
 
+from contextlib import closing
 import itertools
 import pathlib
 import struct
@@ -204,25 +205,35 @@ def test_linear_raw_writes_dng_tags_and_refuses_singular_basis(ocio_config: PyOp
 # --- [MULTILAYER_AND_CRYPTOMATTE]
 
 
-@pytest.mark.parametrize("passes", [1, 2], ids=["multipart", "interleaved"])
-def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_and_rewritten(tmp_path: pathlib.Path, passes: int) -> None:
-    """Lossy DWA storage upgrades any part holding PassRole.DATA to lossless Deflate FLOAT while preserving beauty."""
+@pytest.fixture(scope="module", params=(pytest.param(False, id="multipart"), pytest.param(True, id="interleaved")))
+def beauty_depth_parts(request: pytest.FixtureRequest) -> tuple[tuple[Pass, ...], ...]:
+    """Supplies the same immutable pass layout in separate and interleaved parts."""
     beauty = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
     depth = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)
+    return ((beauty, depth),) if request.param else ((beauty,), (depth,))
+
+
+def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_and_rewritten(tmp_path: pathlib.Path, beauty_depth_parts: tuple[tuple[Pass, ...], ...]) -> None:
+    """Lossy DWA storage upgrades any part holding PassRole.DATA to lossless Deflate FLOAT while preserving beauty."""
+    beauty, depth = itertools.chain.from_iterable(beauty_depth_parts)
     beauty_pixels = numpy.full((6, 8, 3), (0.5, 0.25, 0.125), dtype=numpy.float32)
     depth_pixels = numpy.linspace(1.0, 48.0, 48, dtype=numpy.float32).reshape(6, 8, 1)
     planes = {beauty: beauty_pixels, depth: depth_pixels}
 
     path = tmp_path / "multi.exr"
     storage = Storage(depth=Depth.HALF, compression=Some(formats.Dwa()))
-    settled(Multilayer.written(path, tuple(itertools.batched((beauty, depth), passes)), storage, (8, 6), {"volatile": "v1", "stable": "keep"}, lambda p: Ok(planes[p])))
+    settled(Multilayer.written(path, beauty_depth_parts, storage, (8, 6), {"volatile": "v1", "stable": "keep"}, lambda p: Ok(planes[p])))
 
     multi = settled(Multilayer.read(path))
     assert set(settled(ImageFile.layers(path))) == {"Beauty", "Depth"}
     assert multi.metadata(0).get("stable") == "keep"
     assert settled(multi.id_manifest(0)) is NOTHING
-    expected = ("dwaa", "zip") if passes == 1 else ("zip",)
-    assert tuple(part.get_string_attribute("compression")[: len(codec)] for part, codec in zip(multi.parts.values(), expected, strict=True)) == expected
+    expected = ("dwaa", "zip") if len(beauty_depth_parts) == 2 else ("zip",)
+    with closing(OpenImageIO.ImageInput.open(str(path))) as native:
+        for index, codec in enumerate(expected):
+            assert native.seek_subimage(index, 0), native.geterror()
+            assert native.spec().get_string_attribute("compression").startswith(codec)
+        assert not native.seek_subimage(len(expected), 0)
 
     recovered_z = settled(multi.picked(("Missing", "Depth"), ("Z",)))
     numpy.testing.assert_array_equal(recovered_z, depth_pixels)
@@ -239,11 +250,9 @@ def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_a
     assert (rewritten.parts[0].full_width, rewritten.parts[0].full_height) == (6, 4)
 
 
-@pytest.mark.parametrize("passes", [1, 2], ids=["multipart", "interleaved"])
-def test_multilayer_fingerprint_filters_metadata_without_excluding_pixels(tmp_path: pathlib.Path, passes: int) -> None:
+def test_multilayer_fingerprint_filters_metadata_without_excluding_pixels(tmp_path: pathlib.Path, beauty_depth_parts: tuple[tuple[Pass, ...], ...]) -> None:
     """Excluded metadata is ignored, but included metadata and pixels affect the fingerprint."""
-    beauty = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
-    depth = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)
+    beauty, depth = itertools.chain.from_iterable(beauty_depth_parts)
     storage = Storage(depth=Depth.FLOAT, compression=Some(Deflate()))
     plane = numpy.full((2, 3, 3), 0.5, dtype=numpy.float32)
     distances = numpy.ones((2, 3, 1), dtype=numpy.float32)
@@ -251,7 +260,7 @@ def test_multilayer_fingerprint_filters_metadata_without_excluding_pixels(tmp_pa
     def written(name: str, volatile: str, stable: str, pixels: NDArray[numpy.float32]) -> Multilayer:
         path = tmp_path / f"{name}.exr"
         planes = {beauty: pixels, depth: distances}
-        settled(Multilayer.written(path, tuple(itertools.batched((beauty, depth), passes)), storage, (3, 2), {"volatile": volatile, "stable": stable}, lambda item: Ok(planes[item])))
+        settled(Multilayer.written(path, beauty_depth_parts, storage, (3, 2), {"volatile": volatile, "stable": stable}, lambda item: Ok(planes[item])))
         return settled(Multilayer.read(path))
 
     original = written("original", "v1", "s1", plane)

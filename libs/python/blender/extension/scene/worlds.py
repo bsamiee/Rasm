@@ -1,6 +1,6 @@
 """World environments, Blender 5.4 Multiple Scattering sky graphs, swaps, sun-following nodes, and studio worlds."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from enum import Enum
 from functools import partial, reduce
@@ -9,7 +9,6 @@ from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Color
 import msgspec
@@ -20,8 +19,8 @@ from rasm.records.fields import label, Retention
 from rasm.rendering.lighting.solar import SunPosition
 
 from ..commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from ..data.ids.ids import Handle
-from ..data.ids.ownership import kept_block, Ownership, Saved
+from ..data.ids.ownership import kept_block, Ownership, retained, Saved
+from ..data.ids.references import Handle
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
 from ..data.rna.definitions import redeclared
@@ -32,9 +31,9 @@ from ..data.rna.properties import reconciling
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
 from ..nodes.addressing import owned
-from ..nodes.content import Loaded
 from ..nodes.expressions import lowered
 from ..nodes.graph import Graph, Members
+from ..nodes.images import Loaded
 from ..nodes.interface import item_key
 from ..nodes.reconcile import reconciled
 from ..nodes.terms import Expr, mixed, Term
@@ -161,12 +160,12 @@ def active_slots(environment: Environment) -> tuple[tuple[RaySlot, Backdrop], ..
     return tuple((slot, backdrop) for slot, shown, backdrop in slots if shown)
 
 
-def shaders(lighting: Term, overrides: tuple[tuple[RaySlot, Term], ...] = ()) -> Outcome[Graph]:
+def shaders(lighting: Term, overrides: Iterable[tuple[Term, Term]] = ()) -> Outcome[Graph]:
     """Builds an active world output from a lighting shader and ordered ray-specific shader overrides."""
 
-    def joined_ray(shader: Term, slot: tuple[RaySlot, Term]) -> Expr:
-        ray = Expr(kind=bpy.types.ShaderNodeLightPath, socket=slot[0].value)
-        return Expr(kind=bpy.types.ShaderNodeMixShader, inputs=(("Fac", ray), ("Shader", shader), ("Shader_001", slot[1])), socket="Shader")
+    def joined_ray(shader: Term, override: tuple[Term, Term]) -> Expr:
+        mask, alternate = override
+        return Expr(kind=bpy.types.ShaderNodeMixShader, inputs=(("Fac", mask), ("Shader", shader), ("Shader_001", alternate)), socket="Shader")
 
     surface = reduce(joined_ray, overrides, lighting)
     return lowered(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", surface),), members={"is_active_output": True}))
@@ -175,11 +174,12 @@ def shaders(lighting: Term, overrides: tuple[tuple[RaySlot, Term], ...] = ()) ->
 def world_graph(environment: Environment) -> Outcome[Graph]:
     """Builds world graph from switched-on ray slots, each source node under its slot key."""
 
-    def image(kind: type[bpy.types.Node], key: Key, path: str, inputs: tuple[tuple[str, Term], ...], members: Members) -> Expr:
+    def image(kind: type[bpy.types.Node], key: Key, path: str, inputs: tuple[tuple[str, Term], ...], members: Mapping[str | RnaPath, Value]) -> Expr:
+        values: dict[str | RnaPath, Value] = {**members, **({} if path else {"image": None})}
         return Expr(
             kind=kind,
             inputs=inputs,
-            members={**members, **({} if path else {"image": None})},
+            members=values,
             content=option.of_optional(path or None).map(lambda chosen: Loaded(path=Path(chosen))),
             socket="Color",
             socket_type=bpy.types.NodeSocketColor,
@@ -213,7 +213,7 @@ def world_graph(environment: Environment) -> Outcome[Graph]:
         return Expr(kind=bpy.types.ShaderNodeBackground, inputs=(("Color", tinted), ("Strength", backdrop.strength)), socket="Background")
 
     (first, lighting), *overrides = active_slots(environment)
-    return shaders(background(first.source, lighting), tuple((slot, background(slot.source, backdrop)) for slot, backdrop in overrides))
+    return shaders(background(first.source, lighting), ((Expr(kind=bpy.types.ShaderNodeLightPath, socket=slot.value), background(slot.source, backdrop)) for slot, backdrop in overrides))
 
 
 # --- [HOLDERS]
@@ -228,29 +228,32 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
         Shown world, or the faults of binding, writing, and reconciling it.
     """
     predecessor = option.of_optional(scene.world)
-    seq.iter(lambda outer: outer.callback(written, scene, ("world",), predecessor.to_optional()))(scope.to_list())
 
     def displayed(attached: Attached[Environment], world: bpy.types.World) -> Outcome[bpy.types.World]:
-        return (
-            tree_of(world)
-            .bind(lambda tree: assigned(attached.struct(tree), values).bind(lambda _: world_graph(attached.struct(tree))).bind(lambda graph: reconciled(graph, tree, identity)))
-            .bind(lambda _: written(scene, ("world",), world))
-            .map(lambda _: world)
-        )
+        def configured(tree: bpy.types.NodeTree) -> Outcome[None]:
+            environment = attached.struct(tree)
+            return assigned(environment, values).bind(lambda _: world_graph(environment)).bind(lambda graph: reconciled(graph, tree, identity)).map(lambda _: None)
 
-    return WorldEnvironment.attachment.bound(identity).bind(
-        lambda attached: (
-            predecessor
-            .filter(lambda world: row.marked(identity, world).is_some())
-            .or_else_with(lambda: row.found(identity, of=predecessor) if row.single else NOTHING)
-            .map(lambda world: displayed(attached, world))
-            .default_with(
-                lambda: kept_block(catch(bpy.data.worlds.new, exception=RuntimeError)(f"{scene.name} {label(row.key)}").map_error(partial(Fault.of, HostReason.REFUSED, row.key)), emptied).bind(
-                    lambda world: row.owned(identity, world, of=predecessor, filled=lambda world: displayed(attached, world), scope=scope)
+        return tree_of(world).bind(configured).bind(lambda _: written(scene, ("world",), world)).map(lambda _: world)
+
+    def built() -> Outcome[bpy.types.World]:
+        name = f"{scene.name} {label(row.key)}"
+        return kept_block(catch(bpy.data.worlds.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)), emptied)
+
+    with ExitStack() as rollback:
+        rollback.callback(written, scene, ("world",), predecessor.to_optional())
+        return retained(
+            WorldEnvironment.attachment.bound(identity).bind(
+                lambda attached: (
+                    predecessor
+                    .filter(lambda world: row.marked(identity, world).is_some())
+                    .map(partial(displayed, attached))
+                    .default_with(lambda: row.made(identity, built, of=predecessor, filled=partial(displayed, attached), scope=Some(rollback)))
                 )
-            )
+            ),
+            rollback,
+            scope,
         )
-    )
 
 
 def reverted(row: Ownership[bpy.types.World], scene: bpy.types.Scene, identity: Identity) -> Outcome[Option[int]]:

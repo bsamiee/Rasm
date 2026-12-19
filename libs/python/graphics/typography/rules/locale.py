@@ -215,8 +215,3 @@ def _arranged(arrangement: Arrangement, gap: float, drawing: tuple[tuple[Point, 
             return paths.union(drawing, paths.transformed(part, Offset(xmax + gap - xmin, 0.0)))
         case _:
             return drawing
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Locale"]

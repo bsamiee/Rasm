@@ -21,8 +21,8 @@ from rasm.blender.nodes.rotations import euler_to_rotation, rotate_vector
 from rasm.blender.nodes.terms import Expr, math, switched, Term, vector, xyz
 from rasm.blender.nodes.textures import evolving, Noise
 from rasm.blender.render.compositor.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
-from rasm.blender.render.compositor.inputs import captured, DerivedInputs, FRAME_SCALE, GraphInputs, path_key, Step, value, valued
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
+from rasm.blender.render.compositor.inputs import captured, CompositorOwner, DerivedInputs, FRAME_SCALE, GraphInputs, path_key, Step, value, valued
 from rasm.blender.render.compositor.motion import CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, SEED, shutter, ShutterPoses, timing, trailed
 from rasm.blender.render.compositor.optics import camera_info, reaimed, seen, to_camera_space
 from rasm.blender.render.compositor.stack_graph import AFFINE
@@ -213,7 +213,7 @@ def pin_quad(values: Mapping[Key, Value]) -> Outcome[Option[Quad]]:
     return combined(lambda corner_pin, corners: Some(Quad(corners=corners)) if corner_pin else NOTHING, value(values, bool, CORNER_PIN), corners)
 
 
-def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:
+def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[Mapping[Key, Value]]:
     """Derives the corner pin homography rows, the identity while the pin is off or its corners form no strictly convex map."""
     return captured(identity, entry).map(valued).bind(pin_quad).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
@@ -244,7 +244,6 @@ transform: Final = CompositorEffect(
     Transform,
     interface=Interface(inputs=(TRAVEL, TURN, ZOOM, EXTENSION, MOTION_BLUR), panels=(CORNER_PIN, PERSPECTIVE, PLACEMENT, SHAKE)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("transform", "move", "rotate", "scale", "zoom", "shear", "skew", "corner pin", "keystone", "perspective", "tilt", "camera shake", "handheld", "jitter", "motion blur"),
     main=path_key(PLACEMENT, AFFINE.inputs[1]),
     usual=(-radians(10.0), radians(10.0)),
@@ -256,7 +255,6 @@ projection: Final = CompositorEffect(
     Projection,
     interface=Interface(inputs=(MODE,), panels=MODES.panels),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("kaleidoscope", "mirror", "symmetry", "tile", "tiling", "repeat", "polar", "polar coordinates", "little planet", "panorama", "equirectangular", "fisheye", "projection"),
     main=path_key(KALEIDOSCOPE, MAGNIFICATION),
     usual=(0.5, 4.0),
@@ -264,4 +262,4 @@ projection: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Projection", "Transform", "projection", "transform"]
+__all__ = ["projection", "transform"]

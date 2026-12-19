@@ -14,14 +14,17 @@ import os
 from pathlib import Path
 import site
 import sys
-from tempfile import NamedTemporaryFile
-import time
+import sysconfig
+from tempfile import gettempdir, NamedTemporaryFile
+from time import perf_counter_ns
 import tomllib
 from traceback import format_exception
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import pytest
+
+    from rasm.blender_host.archive import InstalledOrigins
 
 
 def _inject_site_paths(paths: tuple[str, ...], /) -> None:
@@ -30,8 +33,8 @@ def _inject_site_paths(paths: tuple[str, ...], /) -> None:
             site.addsitedir(directory)
 
 
-def _require(checks: tuple[tuple[bool, str], ...], /) -> None:
-    match tuple(message for refused, message in checks if refused):
+def _require(conditions: tuple[tuple[bool, str], ...], /) -> None:
+    match tuple(message for refused, message in conditions if refused):
         case ():
             pass
         case failures:
@@ -111,51 +114,59 @@ def ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, i
         logging = session.config.pluginmanager.get_plugin("logging-plugin")
         return contextmanager(logging.pytest_runtestloop)(session) if isinstance(logging, LoggingPlugin) else nullcontext()
 
-    def close_call(item: pytest.Function, timer: TimerCall, steps: Generator[float | None], /) -> None:
-        manager = item.config.pluginmanager
-        capture = manager.get_plugin("capturemanager")
-        logging = manager.get_plugin("logging-plugin")
-        with (
-            logging_for(item.session),
-            warnings_for(item),
-            capture.item_capture("call", item) if isinstance(capture, CaptureManager) else nullcontext(),
-            logging._runtest_for(item, "call") if isinstance(logging, LoggingPlugin) else nullcontext(),
-            timer.capture_logs(item),
-        ):
-            steps.close()
-
     def stepped(item: pytest.Function, /) -> Generator[float]:
         hooks = item.ihook
         reraise = get_reraise_exceptions(item.config)
         timer = TimerCall()
 
-        def call_tick() -> object:
+        def called() -> object:
             timer.delay = None
             with logging_for(item.session), warnings_for(item):
                 return hooks.pytest_runtest_call(item=item)
 
         instant = Instant()
-        call: pytest.CallInfo[object] | None = None
         item.stash[resume] = timer
+
+        def tick() -> pytest.CallInfo[object]:
+            return pytest.CallInfo.from_call(called, when="call", reraise=reraise)
+
+        def close_call(failure: BaseException | None, /) -> pytest.ExceptionInfo[BaseException] | None:
+            if (steps := timer.steps) is None or inspect.getgeneratorstate(steps) != inspect.GEN_SUSPENDED:
+                return None
+            manager = item.config.pluginmanager
+            capture = manager.get_plugin("capturemanager")
+            logging = manager.get_plugin("logging-plugin")
+            try:
+                with (
+                    logging_for(item.session),
+                    warnings_for(item),
+                    capture.item_capture("call", item) if isinstance(capture, CaptureManager) else nullcontext(),
+                    logging._runtest_for(item, "call") if isinstance(logging, LoggingPlugin) else nullcontext(),
+                    timer.capture_logs(item),
+                ):
+                    steps.close()
+            except BaseException as cleanup_failure:
+                if failure is not None:
+                    failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
+                elif isinstance(cleanup_failure, reraise):
+                    raise
+                else:
+                    return pytest.ExceptionInfo.from_current()
+            return None
+
         try:
-            while True:
-                call = pytest.CallInfo.from_call(call_tick, when="call", reraise=reraise)
-                if call.excinfo is not None or timer.delay is None:
-                    break
-                yield timer.delay
-        finally:
-            del item.stash[resume]
-            if (steps := timer.steps) is not None and inspect.getgeneratorstate(steps) == inspect.GEN_SUSPENDED:
-                failure = sys.exception() or (call.excinfo.value if call.excinfo is not None else None)
-                try:
-                    close_call(item, timer, steps)
-                except BaseException as cleanup_failure:
-                    if failure is not None:
-                        failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
-                    elif isinstance(cleanup_failure, reraise):
-                        raise
-                    else:
-                        call.excinfo = pytest.ExceptionInfo.from_current()
+            try:
+                call = tick()
+                while call.excinfo is None and (delay := timer.delay) is not None:
+                    yield delay
+                    call = tick()
+            finally:
+                del item.stash[resume]
+        except BaseException as failure:
+            close_call(failure)
+            raise
+        else:
+            call.excinfo = close_call(None if call.excinfo is None else call.excinfo.value) or call.excinfo
 
         elapsed = instant.elapsed()
         call.start, call.stop, call.duration = elapsed.start.time, elapsed.stop.time, elapsed.seconds
@@ -201,6 +212,7 @@ def ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, i
             return
 
         following_items = chain(islice(session.items, 1, None), (None,))
+
         for item, following in zip(session.items, following_items, strict=False):
             yield from run_item(item, following)
             match session.shouldfail, session.shouldstop:
@@ -294,35 +306,38 @@ def ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, i
 
 def main() -> None:
     """Bootstraps pytest inside Blender using the arguments passed by `runner.py`."""
+    started = perf_counter_ns()
     import bpy
 
     if sys.platform == "darwin":
         runtime = ctypes.CDLL(None)
         runtime.fesetenv(ctypes.byref(ctypes.c_char.in_dll(runtime, "_FE_DFL_ENV")))
 
-    started = time.perf_counter()
     after_blender = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     split = after_blender.index("--") if "--" in after_blender else len(after_blender)
     own_args, pytest_args = after_blender[:split], tuple(after_blender[split + 1 :])
     parser = argparse.ArgumentParser(prog=Path(__file__).stem, allow_abbrev=False)
     parser.add_argument("--site-path", action="append", default=[])
     parser.add_argument("--expected-build", default=None)
-    parser.add_argument("--archive", type=Path, default=None)
+    parser.add_argument("--archive", nargs=3, metavar=("PATH", "REPOSITORY", "ID"))
     parser.add_argument("--test-dependencies", action="store_true")
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--verdict", type=Path, required=True)
     parser.add_argument("--mode", required=True)
-    parser.add_argument("--measured", action="store_true")
     parser.add_argument("--gpu-backend", default=None)
+    parser.add_argument("--launch-ns", type=int, required=True)
+    parser.add_argument("--install-ns", type=int)
     parsed = parser.parse_args(own_args)
     site_paths = tuple(str(entry) for entry in parsed.site_path)
     expected_build: str | None = parsed.expected_build
-    archive: Path | None = parsed.archive
     artifacts: Path = parsed.artifacts
     verdict_path: Path = parsed.verdict
     mode: str = parsed.mode
-    measured: bool = parsed.measured
     gpu_backend: str | None = parsed.gpu_backend
+    launched: int = parsed.launch_ns
+    install_ns: int | None = parsed.install_ns
+    scratch = Path(gettempdir())
+    python_abi: str | None = sysconfig.get_config_var("SOABI") or sys.implementation.cache_tag
 
     build = bpy.app.build_hash.decode("ascii")
     preferences = bpy.context.preferences
@@ -332,47 +347,29 @@ def main() -> None:
         (bpy.app.online_access, "Blender launched with online access enabled"),
         (preferences is None, "Blender context holds no preferences"),
         (not raw_resource, "BLENDER_USER_RESOURCES is not set"),
-        (measured and bool(sys.flags.hash_randomization), "Measured session hashes with a random seed, launch it with --python-use-system-env and PYTHONHASHSEED=0"),
-        (measured and not sys.flags.no_user_site, "Measured session reads the user site-packages, launch it with PYTHONNOUSERSITE=1"),
     )
     _require(pre_checks)
     assert preferences is not None
     resource_root = Path(raw_resource).resolve()
     config_root = Path(bpy.utils.user_resource("CONFIG")).resolve()
-    repositories = tuple(repo for repo in preferences.extensions.repos if repo.module == "user_default")
-    if len(repositories) != 1:
-        raise RuntimeError(f"Expected one user_default extension repository in the isolated profile, found {len(repositories)}")
-    (repository,) = repositories
-    repo_dir = Path(repository.directory).resolve()
-    expected_dir = resource_root / "extensions" / "user_default"
-    path_checks = (
-        (config_root != resource_root / "config", f"Blender config resource {config_root} does not match isolated profile {resource_root / 'config'}"),
-        (repo_dir != expected_dir, f"user_default repo {repo_dir} does not match isolated profile {expected_dir}"),
-    )
-    _require(path_checks)
+    _require(((config_root != resource_root / "config", f"Blender config resource {config_root} does not match isolated profile {resource_root / 'config'}"),))
 
-    def load_archive(archive: Path, /) -> tuple[str, dict[str, object]]:
-        manifests = tuple(path for path in repo_dir.glob("*/blender_manifest.toml") if not path.parent.name.startswith("."))
-        if len(manifests) != 1:
-            raise RuntimeError(f"Expected one installed extension manifest in {repo_dir}, found {len(manifests)}")
-        (manifest,) = manifests
-        installed = manifest.parent.resolve()
-        with manifest.open("rb") as stream:
-            extension_id = tomllib.load(stream).get("id")
-        if installed.parent != repo_dir or extension_id != installed.name:
-            raise RuntimeError(f"Installed extension id {extension_id!r} does not match its repository directory {installed}")
+    def load_archive(archive: Path, repository: str, extension_id: str, /) -> tuple[str, "InstalledOrigins"]:
+        match next((repo.directory for repo in preferences.extensions.repos if repo.module == repository), None):
+            case None:
+                raise RuntimeError(f"Blender has no extension repository {repository!r}")
+            case directory:
+                repo_dir = Path(directory).resolve()
+        expected_dir = resource_root / "extensions" / repository
+        _require(((repo_dir != expected_dir, f"{repository} repo {repo_dir} does not match isolated profile {expected_dir}"),))
+        installed = repo_dir / extension_id
         vendored_file = installed / "vendored-imports.toml"
         vendored = tomllib.loads(vendored_file.read_text(encoding="utf-8")) if vendored_file.is_file() else {}
-        package = f"bl_ext.{repository.module}.{extension_id}"
+        package = f"bl_ext.{repository}.{extension_id}"
         _inject_site_paths(site_paths if parsed.test_dependencies else ())
-        match bpy.context.preferences:
-            case None:
-                raise RuntimeError("Blender context holds no preferences")
-            case current if any(entry.module == package for entry in current.addons):
-                pass
-            case _:
-                result = bpy.ops.preferences.addon_enable(module=package)
-                _require((("FINISHED" not in result, f"Failed to enable extension {package}: {result}"),))
+        if preferences.addons.get(package) is None:
+            result = bpy.ops.preferences.addon_enable(module=package)
+            _require((("FINISHED" not in result, f"Failed to enable extension {package}: {result}"),))
         library_origins = {name: Path(import_module(f"{package}.{name}").__file__ or "").resolve() for name in vendored}
         mismatches = ((name, found, expected) for name, found in library_origins.items() if not (expected := installed / vendored[name]).is_relative_to(installed) or found != expected)
         match next(mismatches, None):
@@ -382,30 +379,43 @@ def main() -> None:
                 pass
         _inject_site_paths(() if parsed.test_dependencies else site_paths)
 
-        import msgspec
-
         from rasm.blender_host.archive import verify_installed_archive
         from rasm.testing.outcomes import settled
 
         origins = settled(
             verify_installed_archive(archive, installed, package, library_origins=library_origins, blender_version=bpy.app.version_string, blender_build_hash=build, blender_binary=bpy.app.binary_path)
         )
-        return package, msgspec.to_builtins(origins)
+        return package, origins
 
-    match archive:
-        case None:
+    try:
+        archive, package, origins = None, None, None
+        if parsed.archive is None:
             _inject_site_paths(site_paths)
-            package, origins_dict = None, None
-        case path:
-            package, origins_dict = load_archive(path)
+        else:
+            source, repository, extension_id = parsed.archive
+            archive = Path(source)
+            package, origins = load_archive(archive, repository, extension_id)
 
-    import msgspec
-    import psutil
-    import pytest
+        import msgspec
+        import psutil
+        import pytest
+    except (ImportError, OSError, RuntimeError, ValueError) as failure:
+        failure.add_note(f"Blender {build} runs {sys.version.split()[0]} ({python_abi}). Harness site paths: {site_paths!r}")
+        raise
+
+    from rasm.blender_host.runner import RunMode, SessionVerdict
+    from rasm.blender_host.telemetry import peak_rss_bytes, record_pre_teardown_peak
+
+    execution = RunMode(mode)
+    measured = execution.measured
+    _require((
+        (measured and bool(sys.flags.hash_randomization), "Measured sessions require PYTHONHASHSEED=0"),
+        (measured and not sys.flags.no_user_site, "Measured sessions require PYTHONNOUSERSITE=1"),
+    ))
 
     full_args = [
         "-p",
-        "rasm_blender_host",
+        "rasm.blender_host.plugin",
         *(
             ("-p", "benchmark", f"--benchmark-storage={artifacts}", "-p", "rasm.testing.bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "no:memray") if sys.platform != "win32" else ()))
             if measured
@@ -415,35 +425,40 @@ def main() -> None:
         *((f"--blender-extension={package}",) if package is not None else ()),
         f"--blender-artifacts={artifacts}",
         f"--blender-mode={mode}",
+        f"--basetemp={scratch / 'pytest'}",
+        "-o",
+        f"cache_dir={scratch / 'pytest-cache'}",
         *((f"--blender-gpu-backend={gpu_backend}",) if gpu_backend is not None else ()),
         *pytest_args,
     ]
 
-    def _record_verdict(exit_code: int) -> None:
-        from rasm.blender_host.telemetry import peak_rss_bytes, record_pre_teardown_peak
+    pytest_started = perf_counter_ns()
 
+    def record_verdict(exit_code: int) -> None:
+        finished = perf_counter_ns()
         peak = record_pre_teardown_peak()
-        match import_module("rasm.testing.bench").darwin_counters() if measured else None:
-            case None:
-                counters: dict[str, object] = {}
-            case read:
-                counters = {
-                    "phys_footprint_bytes": read.lifetime_max_phys_footprint,
-                    "instructions": read.instructions,
-                    "pcore_ratio": read.pcycles / read.cycles if read.cycles else None,
-                    "energy_nj": read.energy_nj,
-                }
-        verdict = {
-            "exit_code": exit_code,
-            "duration_seconds": time.perf_counter() - started,
-            "ru_maxrss_bytes": peak_rss_bytes(),
-            "undo_memory_bytes": peak.undo_memory_bytes,
-            "datablock_counts": dict(peak.datablock_counts),
-            **counters,
-            "blender_version": bpy.app.version_string,
-            "blender_build_hash": build,
-            "origins": origins_dict,
-        }
+        counters = import_module("rasm.testing.bench").darwin_counters() if measured else None
+        verdict = SessionVerdict(
+            exit_code=exit_code,
+            duration_seconds=(finished - started) / 1e9,
+            ru_maxrss_bytes=peak_rss_bytes(),
+            blender_version=bpy.app.version_string,
+            blender_build_hash=build,
+            origins=origins,
+            undo_memory_bytes=peak.undo_memory_bytes,
+            datablock_counts=dict(peak.datablock_counts),
+            phys_footprint_bytes=None if counters is None else counters.lifetime_max_phys_footprint,
+            instructions=None if counters is None else counters.instructions,
+            pcore_ratio=counters.pcycles / counters.cycles if counters is not None and counters.cycles else None,
+            energy_nj=None if counters is None else counters.energy_nj,
+            python_version=sys.version.split()[0],
+            python_abi=python_abi,
+            blender_cache_directory=bpy.app.cachedir,
+            install_seconds=None if install_ns is None else install_ns / 1e9,
+            startup_seconds=(started - launched) / 1e9,
+            setup_seconds=(pytest_started - started) / 1e9,
+            pytest_seconds=(finished - pytest_started) / 1e9,
+        )
         with NamedTemporaryFile(dir=verdict_path.parent, delete_on_close=False) as stream:
             stream.write(msgspec.json.format(msgspec.json.encode(verdict), indent=2) + b"\n")
             stream.close()
@@ -480,7 +495,7 @@ def main() -> None:
                     sys.stderr.writelines(format_exception(failure))
 
             try:
-                _record_verdict(code)
+                record_verdict(code)
             except (ImportError, KeyboardInterrupt, OSError, ReferenceError, RuntimeError, TypeError, ValueError, psutil.Error) as failure:
                 code = pytest.ExitCode.INTERNAL_ERROR
                 sys.stderr.writelines(format_exception(failure))
@@ -498,7 +513,7 @@ def main() -> None:
     match bpy.app.background:
         case True:
             code = int(pytest.main(full_args))
-            _record_verdict(code)
+            record_verdict(code)
             match code:
                 case 0:
                     return

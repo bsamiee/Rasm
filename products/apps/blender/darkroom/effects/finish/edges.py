@@ -17,10 +17,10 @@ from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.matrices import cell
 from rasm.blender.nodes.stock import StockInput
 from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, Scalar, switched, vector, xyz
-from rasm.blender.render.compositor.coordinates import dimensions, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
 from rasm.blender.render.compositor.filters import blurred, filtered
 from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key
+from rasm.blender.render.compositor.masks import centered_stroke, stroke_field
 from rasm.blender.render.compositor.optics import camera_info
 from rasm.blender.render.layers.passes import CryptomatteKind, PassRequest
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -136,21 +136,6 @@ def world_scale(nearest: Expr, orthographic: Expr, frame_scale: Expr) -> Expr:
     return switched(orthographic, focal * nearest, focal)
 
 
-def sdf_field(core: Expr, extent: Expr) -> tuple[Expr, Expr]:
-    """Computes the pixel SDF of `core` and propagates `extent` from each nearest boundary pixel."""
-    signed = Expr(kind=bpy.types.CompositorNodeMaskToSDF, inputs=(("Mask", core),), socket="SDF")
-    seeded = core * extent
-    step = vector("DIVIDE", (1.0, 1.0, 0.0), dimensions(seeded))
-    uv = vector("MULTIPLY_ADD", signed.at("Nearest Pixel", bpy.types.NodeSocketVector), step, vector("MULTIPLY_ADD", step, (0.5, 0.5, 0.0), (0.0, 0.0, 1.0)))
-    return signed, uv_mapped(seeded, uv, interpolation="Nearest")["Red"]
-
-
-def centered_stroke(core: Expr, extent: Expr) -> Expr:
-    """Expands a binary contour core to a centered antialiased SDF stroke of pixel width `extent`."""
-    signed, width = sdf_field(core, extent)
-    return math("MULTIPLY_ADD", signed, -1.0, width * 0.5, clamp=True)
-
-
 def perceptual_contrast(image: Expr, threshold: Expr) -> Expr:
     """Detects perceptual contours via cube-root lightness compression and three-channel Sobel magnitude."""
     perceptual = Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", vector("MAXIMUM", image, (0.0, 0.0, 0.0))), ("Gamma", 1.0 / 3.0)), socket="Color", socket_type=bpy.types.NodeSocketColor)
@@ -252,7 +237,7 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
             inner_core = math("SUBTRACT", inner_terms, outer_core, clamp=True)
             near_core = outer_core * nearer
             outer_reach = reach(OUTER)
-            (near_sdf, near_size), (far_sdf, far_size) = sdf_field(near_core, outer_reach), sdf_field(outer_core - near_core, outer_reach)
+            (near_sdf, near_size), (far_sdf, far_size) = stroke_field(near_core, outer_reach), stroke_field(outer_core - near_core, outer_reach)
             claimed = (near_size > 0.0) * math("MULTIPLY_ADD", far_sdf - near_sdf, 0.5, 0.5, clamp=True)
             placements = {
                 CENTER: centered_stroke(outer_core, outer_reach),
@@ -308,7 +293,6 @@ edges: Final = CompositorEffect(
     Edges,
     interface=Interface(panels=(PAINT, OUTER, INNER, TAPER, PAPER)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("lines", "ink", "contour", "toon", "cel", "sketch", "cyanotype", "kuwahara", "illustration"),
     main=path_key(OUTER, FRAME_SHARE),
     usual=(0.0005, 0.005),
@@ -317,7 +301,6 @@ geometry_outline: Final = CompositorEffect(
     GeometryOutline,
     interface=Interface(inputs=(COLOR, OUTLINE_UNITS, PIXEL_SIZE, WORLD_LENGTH, PIXEL_LIMIT), panels=(DEPTH_GAP, CREASE_ANGLE, PAPER)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("outline", "silhouette", "contour", "wireframe", "technical", "depth", "normal", "blueprint", "line art"),
     main=path_key(PIXEL_SIZE),
     usual=(0.5, 4.0),
@@ -325,4 +308,4 @@ geometry_outline: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Edges", "GeometryOutline", "IdSource", "edges", "geometry_outline"]
+__all__ = ["IdSource", "edges", "geometry_outline"]

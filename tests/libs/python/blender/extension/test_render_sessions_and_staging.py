@@ -89,7 +89,7 @@ def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered:
 @pytest.mark.usefixtures("render_output_dir")
 def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states(registered: Registered, scene: bpy.types.Scene) -> None:
     """`FollowUp.planned` computes neighbor frames respecting `MarkedCamera` cuts and refuses motion blur, active VSE strips, panoramic cameras, and unversioned templates."""
-    followup = FollowUp(key="temporal_probe", form=FollowUpSettings, blended=lambda _settings, center, _previous, _following: Ok(center[0]))
+    followup = FollowUp(key="temporal_probe", form=FollowUpSettings, blended=lambda _settings, center, _previous, _following: Ok(center.color))
     paths_ext = ScenePaths()
     active = registered((paths_ext, followup))
 

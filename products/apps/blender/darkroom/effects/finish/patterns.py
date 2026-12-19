@@ -24,7 +24,7 @@ from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, sh
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
 from rasm.blender.render.compositor.filters import block_mean, blurred
 from rasm.blender.render.compositor.inputs import GraphInputs, path_key
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.imaging.sampling.tiles import stream
 from rasm.records.faults import joined, Outcome
 
@@ -358,7 +358,6 @@ pixelation: Final = CompositorEffect(
     synonyms=("pixelate", "pixelation", "mosaic", "blocks", "8-bit", "retro", "censor", "crystallize", "voronoi", "cells", "stained glass"),
     main=path_key(MOSAIC, BLOCK),
     usual=(0.002, 0.03),
-    derives=(timing,),
 )
 palette: Final = CompositorEffect(
     Palette,
@@ -377,9 +376,8 @@ pattern: Final = CompositorEffect(
     synonyms=("halftone", "dots", "screen", "newsprint", "comic", "cmyk", "print", "ascii", "glyphs", "text art", "pixel sort", "sorting", "glitch", "streaks"),
     main=path_key(HALFTONE, PITCH),
     usual=(0.005, 0.08),
-    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Palette", "Pattern", "Pixelation", "palette", "pattern", "pixelation"]
+__all__ = ["palette", "pattern", "pixelation"]

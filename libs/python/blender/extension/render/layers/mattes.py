@@ -100,13 +100,15 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
             .map(str)
             .filter_with(lambda target: target != file.path, lambda target: Fault.of(HostReason.TAKEN, target, member=file.path))
             .bind(
-                lambda target: Multilayer.written(
-                    Path(target),
-                    tuple((Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR),) for name in known),
-                    Storage(depth=Depth.HALF, compression=Some(Deflate())),
-                    (spec.width, spec.height),
-                    identity.manifest.stamp,
-                    lambda held: matte.filled(frozenset({held.layer}), numpy.asarray(known[held.layer])),
+                lambda target: matte.sampler().bind(
+                    lambda coverage: Multilayer.written(
+                        Path(target),
+                        tuple((Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR),) for name in known),
+                        Storage(depth=Depth.HALF, compression=Some(Deflate())),
+                        (spec.width, spec.height),
+                        identity.manifest.stamp,
+                        lambda held: Ok(coverage(frozenset({held.layer}))[..., None] * numpy.asarray((*known[held.layer], 1.0), dtype=numpy.float32)),
+                    )
                 )
             )
             .map(str)
@@ -131,12 +133,14 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
         spec = matte.file.parts[matte.ranks[0].part]
         part_size = (spec.height, spec.width)
 
-        def cover(name: str, color: tuple[float, float, float]) -> Outcome[tuple[str, tuple[float, float, float], NDArray[numpy.float32]]]:
-            shown = mathutils.Color(color).from_scene_linear_to_srgb()
-            return matte.coverage(frozenset({name})).map(lambda plane: (name, (shown.r, shown.g, shown.b), plane))
-
         def covered(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> Outcome[tuple[tuple[str, tuple[float, float, float], NDArray[numpy.float32]], ...]]:
-            return accumulated(cover(name, color) for name, _, color in named_entities(layer, entity))
+            return matte.sampler().map(
+                lambda coverage: tuple(
+                    (name, (shown.r, shown.g, shown.b), coverage(frozenset({name})))
+                    for name, _, color in named_entities(layer, entity)
+                    for shown in (mathutils.Color(color).from_scene_linear_to_srgb(),)
+                )
+            )
 
         def layered(name: str, color: tuple[float, float, float], plane: NDArray[numpy.float32]) -> Outcome[PixelLayer]:
             return combined(
@@ -170,4 +174,4 @@ ids_export: Final = Finish(run=exported, formats=frozenset({"OPEN_EXR_MULTILAYER
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Recolor", "Recoloring", "document", "exported", "ids_export", "named_entities"]
+__all__ = ["Recolor", "Recoloring", "document", "ids_export", "named_entities"]

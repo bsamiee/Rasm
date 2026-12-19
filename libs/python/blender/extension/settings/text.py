@@ -1,13 +1,10 @@
 """Session form snapshots persisted in Blender text blocks."""
 
-from functools import partial
-
 import bpy
 from expression import NOTHING, Ok, Option
-from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import Fault, Outcome, paired
+from rasm.records.faults import Outcome, paired
 from rasm.records.fields import label
 
 from ..data.ids.ownership import Ownership, Saved
@@ -15,7 +12,6 @@ from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions, Timer, UnitHandler
 from ..data.rna.paths import rooted
 from ..data.rna.snapshots import Snapshot
-from ..errors import HostReason
 from .attachments import Attached, Attachment
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -49,12 +45,7 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
         """Saves the window manager group snapshot into the owned text block, created on first save."""
         title = f"{identity.manifest.name} {label(self.key)}"
 
-        def stored_text(snapshot: Snapshot) -> Outcome[None]:
-            return self.ownership.made(identity, lambda: catch(bpy.data.texts.new, exception=RuntimeError)(title).map_error(partial(Fault.of, HostReason.REFUSED, title))).map(
-                lambda text: text.from_string(snapshot.text)
-            )
-
-        return Snapshot.capture(attached.struct(manager)).bind(stored_text)
+        return Snapshot.capture(attached.struct(manager)).bind(lambda snapshot: self.ownership.created(identity, bpy.data.texts.new, title).map(lambda text: text.from_string(snapshot.text)))
 
     # --- [REGISTRATION]
 

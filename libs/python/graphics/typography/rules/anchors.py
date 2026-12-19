@@ -336,8 +336,3 @@ def _classes(rows: Iterable[tuple[str, Hashable]], variants: Mapping[str, tuple[
     signatures = {name: frozenset(rest for _, rest in group) for name, group in groupby(sorted(rows, key=lambda row: row[0]), key=lambda row: row[0])}
     shared = {signature: tuple(*variants.get(name, (name,)) for name, rests in signatures.items() if rests == signature) for signature in set(signatures.values())}
     return {name: shared[signature] for name, signature in signatures.items()}
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Anchors"]

@@ -169,7 +169,7 @@ def constructed(original: Binary, face: Faces, corpus: Corpus, /, *, joinings: J
         executed: Outcome[Source] = reduce(
             lambda held, rule: held.bind(lambda source: rule.applied(source, original=original, corpus=corpus, joinings=joinings).map_error(partial(_named, type(rule).__name__.lower()))),
             (rule for rule in plan if not isinstance(rule, Metrics)),
-            imported(original.data, face, joinings),
+            imported(original, face, joinings),
         )
         return executed.map(partial(_built, next(rule for rule in plan if isinstance(rule, Metrics)), corpus))
     except (PathOpsError, FeatureLibError) as error:
@@ -181,8 +181,3 @@ def compressed(data: bytes, /) -> bytes:
     buffer = BytesIO()
     compress(BytesIO(data), buffer)
     return buffer.getvalue()
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Construction", "compressed", "constructed", "metered"]

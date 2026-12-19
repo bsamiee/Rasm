@@ -69,8 +69,3 @@ class Joins(measures.Rule, frozen=True, kw_only=True):
                 return Ok(placed.replaced(*moved, *drawn))
             case _:
                 return Error(Fault.of(Reason.ABSENT, source.face.postscript, member="medial forms for a join band"))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Joins"]

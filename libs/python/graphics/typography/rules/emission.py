@@ -58,7 +58,7 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _value(adjustment: Adjustment, /) -> ast.ValueRecord:
-    return ast.ValueRecord(xPlacement=adjustment.dx, yPlacement=adjustment.dy, xAdvance=adjustment.advance)
+    return ast.ValueRecord(xPlacement=adjustment.dx, yPlacement=adjustment.dy, xAdvance=adjustment.advance, yAdvance=adjustment.vertical_advance or None)
 
 
 def _blocks(name: str, lookup: Lookups, /) -> tuple[ast.LookupBlock, ...]:
@@ -170,8 +170,3 @@ def _statements(source: Source, kinds: tuple[type[Lookups], ...], systems: Colle
 
     yield from (*held for _, held in blocks)
     yield from map(declared, dict.fromkeys(*features for features, _ in blocks))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["FeatureWriter"]

@@ -10,8 +10,8 @@ import os
 import pathlib
 
 import msgspec
-from opentelemetry.sdk.trace import TracerProvider
 import pytest
+lazy from opentelemetry.sdk.trace import TracerProvider
 
 from rasm.telemetry.entries import logger, relayed
 from rasm.telemetry.settings import LogSettings
@@ -109,14 +109,18 @@ def test_handler_formatted(
     log.setLevel(logging.INFO)
     isolated_telemetry()[:] = [timed]
     entered = partial(log.info, "Frame rendered", **fields)
-    with TracerProvider(shutdown_on_exit=False).get_tracer("bench").start_as_current_span("bench-entry") as span:
+    with ExitStack() as scope:
+        provider = TracerProvider(shutdown_on_exit=False)
+        scope.callback(provider.shutdown)
+        span = scope.enter_context(provider.get_tracer("bench").start_as_current_span("bench-entry"))
         benchmark(entered)
         costs = {**counted(entered, calls=1024), **traced(entered)}
         isolated_telemetry()[:] = [checked]
         log.info("Frame rendered", **fields)
     line = msgspec.json.decode(stream.getvalue(), type=_Line)
     assert (line.body, line.severity_text, line.scope) == ("Frame rendered", "INFO", log.name)
-    assert (line.trace_id, line.span_id) == (f"{span.get_span_context().trace_id:032x}", f"{span.get_span_context().span_id:016x}")
+    context = span.get_span_context()
+    assert (line.trace_id, line.span_id) == (f"{context.trace_id:032x}", f"{context.span_id:016x}")
     assert line.attributes["code.function.name"] == test_handler_formatted.__name__
     assert {name: line.attributes[name] for name in fields} == masked
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode((line.body, masked), order="deterministic")), **costs}

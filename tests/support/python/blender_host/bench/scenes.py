@@ -18,19 +18,9 @@ from numpy.typing import NDArray
 
 from rasm.blender.data.ids.ownership import copied_block
 from rasm.blender.data.rna.snapshots import Snapshot
+from rasm.blender.nodes.sockets import new_group
 from rasm.testing.arrays import synthetic_hdr_grid
 from rasm.testing.outcomes import settled
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class StudioScene(msgspec.Struct, frozen=True, kw_only=True):
-    """Summary metadata of a procedurally generated architectural studio scene."""
-
-    object_count: int
-    triangle_count: int
-    camera_name: str
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -50,8 +40,8 @@ def _pbr_material(name: str, base_color: tuple[float, float, float, float], *, r
     tree = material.node_tree
     assert tree is not None
     tree.nodes.clear()
-    output = tree.nodes.new("ShaderNodeOutputMaterial")
-    bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    output = tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__)
+    bsdf = tree.nodes.new(bpy.types.ShaderNodeBsdfPrincipled.__name__)
     _set_socket(bsdf.inputs["Base Color"], base_color)
     _set_socket(bsdf.inputs["Roughness"], roughness)
     _set_socket(bsdf.inputs["Metallic"], metallic)
@@ -92,7 +82,25 @@ def _link_object(
     return obj
 
 
-def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal["easy", "hard"]) -> StudioScene:
+def emission_plane(scene: bpy.types.Scene, /, *, size: float, name: str) -> tuple[bpy.types.Object, bpy.types.NodeSocketColor]:
+    """Links a square emitter and returns its animatable color socket."""
+    half = size / 2.0
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(((-half, -half, 0.0), (half, -half, 0.0), (half, half, 0.0), (-half, half, 0.0)), (), ((0, 1, 2, 3),))
+    material = bpy.data.materials.new(name)
+    tree = material.node_tree
+    assert tree is not None
+    tree.nodes.clear()
+    output = tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__)
+    emitter = tree.nodes.new(bpy.types.ShaderNodeEmission.__name__)
+    tree.links.new(emitter.outputs[0], output.inputs["Surface"])
+    color = emitter.inputs["Color"]
+    assert isinstance(color, bpy.types.NodeSocketColor)
+    mesh.materials.append(material)
+    return _link_object(scene, name, mesh), color
+
+
+def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal["easy", "hard"]) -> None:
     """Generates a deterministic architectural studio (~150k tris + volumetric scatter in `hard`) with PBR materials, glass fins, and area lights."""
     rib_count, cuts, fin_cuts, volumetric = (6, 1, 1, False) if complexity == "easy" else (78, 12, 10, True)
 
@@ -107,16 +115,15 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     fin_mesh = _subdivided_box_mesh("BenchGlassFin", (0.08, 1.1, 3.2), cuts=fin_cuts, material=glass)
     plinth_mesh = _subdivided_box_mesh("BenchPlinth", (1.6, 1.6, 1.2), cuts=cuts, material=brass)
 
-    base = (
-        _link_object(scene, "BenchFloor", floor_mesh, location=(0.0, 0.0, -0.1)),
-        _link_object(scene, "BenchBackWall", wall_mesh, location=(0.0, 4.5, 3.0)),
-        _link_object(scene, "BenchPlinth", plinth_mesh, location=(0.0, 0.4, 0.6)),
-    )
-    ribs = tuple(
+    _link_object(scene, "BenchFloor", floor_mesh, location=(0.0, 0.0, -0.1))
+    _link_object(scene, "BenchBackWall", wall_mesh, location=(0.0, 4.5, 3.0))
+    _link_object(scene, "BenchPlinth", plinth_mesh, location=(0.0, 0.4, 0.6))
+
+    def rib(index: int, /) -> None:
+        angle = index * math.pi / rib_count - math.pi / 2.0
         _link_object(scene, f"BenchRib_{index:03d}", fin_mesh if index % 3 == 0 else rib_mesh, location=(math.sin(angle) * 3.6, math.cos(angle) * 2.88 + 0.5, 1.9), rotation=(0.0, 0.0, -angle))
-        for index in range(rib_count)
-        for angle in ((index / rib_count) * math.pi - math.pi / 2.0,)
-    )
+
+    seq.iter(rib)(range(rib_count))
     key_data = bpy.data.lights.new("BenchKeyLight", type="AREA")
     assert isinstance(key_data, bpy.types.AreaLight)
     key_data.energy, key_data.size = 650.0, 3.2
@@ -142,23 +149,20 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     world_tree = world.node_tree
     assert world_tree is not None
     world_tree.nodes.clear()
-    bg = world_tree.nodes.new("ShaderNodeBackground")
-    output = world_tree.nodes.new("ShaderNodeOutputWorld")
+    bg = world_tree.nodes.new(bpy.types.ShaderNodeBackground.__name__)
+    output = world_tree.nodes.new(bpy.types.ShaderNodeOutputWorld.__name__)
     _set_socket(bg.inputs["Color"], (0.06, 0.07, 0.09, 1.0))
     _set_socket(bg.inputs["Strength"], 0.8)
     world_tree.links.new(bg.outputs["Background"], output.inputs["Surface"])
     match volumetric:
         case True:
-            scatter = world_tree.nodes.new("ShaderNodeVolumeScatter")
+            scatter = world_tree.nodes.new(bpy.types.ShaderNodeVolumeScatter.__name__)
             _set_socket(scatter.inputs["Color"], (0.88, 0.92, 0.98, 1.0))
             _set_socket(scatter.inputs["Density"], 0.012)
             _set_socket(scatter.inputs["Anisotropy"], 0.45)
             world_tree.links.new(scatter.outputs["Volume"], output.inputs["Volume"])
         case False:
             pass
-
-    triangles = sum(len(mesh.polygons) for obj in chain(base, ribs) if isinstance(mesh := obj.data, bpy.types.Mesh))
-    return StudioScene(object_count=len(base) + len(ribs) + 3, triangle_count=triangles, camera_name=camera.name)
 
 
 def build_instanced_field(scene: bpy.types.Scene, /, *, object_count: int, mesh_cuts: int, idprop_count: int = 0) -> tuple[bpy.types.Object, ...]:
@@ -334,8 +338,7 @@ def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
 
 def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | None = None, file_name: str = "result_####", exposure: float = 0.0) -> bpy.types.CompositorNodeOutputFile:
     """Adds a compositor effect with a scene-linear RGBA EXR output."""
-    tree = bpy.data.node_groups.new("EXR capture", "CompositorNodeTree")
-    assert tree is not None
+    tree = settled(new_group(bpy.types.CompositorNodeTree, "EXR capture"))
     sockets = (tree.interface.new_socket(name="Image", in_out=direction) for direction in ("INPUT", "OUTPUT"))
 
     def color(socket: bpy.types.NodeTreeInterfaceSocket, /) -> None:
@@ -383,7 +386,6 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
-    "StudioScene",
     "attach_exr_compositor_sink",
     "build_architectural_studio",
     "build_hdr_plate_image",
@@ -391,4 +393,5 @@ __all__ = [
     "build_turntable_scene",
     "digest_node_tree",
     "digest_scene_geometry",
+    "emission_plane",
 ]

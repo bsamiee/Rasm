@@ -1,4 +1,4 @@
-"""Lens optics of the frame: variable-radius bokeh through the iris, GPU FFT aperture PSF convolution, circular radial distortion with ST map export, lateral spectral aberration with axial iris defocus, and highlight-protected edge falloff."""
+"""Lens optics of the frame: variable-radius bokeh through the iris, native FFT aperture PSF convolution, circular radial distortion with ST map export, lateral spectral aberration with axial iris defocus, and highlight-protected edge falloff."""
 
 from collections.abc import Mapping
 from enum import auto, Enum
@@ -22,14 +22,14 @@ from rasm.blender.data.lifecycle.identity import Key
 from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.paths import rooted
 from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.content import Generated
 from rasm.blender.nodes.expressions import EXPRESSIONS
+from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, switched, vector, where
 from rasm.blender.render.compositor.color_ops import with_alpha
 from rasm.blender.render.compositor.coordinates import Border, BORDERS, extended, shorter
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, EffectScale, Mix
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, Mix
 from rasm.blender.render.compositor.entries import Named
 from rasm.blender.render.compositor.filters import convolve_psf
 from rasm.blender.render.compositor.holds import Holds
@@ -141,7 +141,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
 
 
 class AperturePsf(CompositorRecord, frozen=True, kw_only=True):
-    """Spatially invariant aperture point-spread blur through Blender 5.4 GPU FFT `CompositorNodeConvolve`."""
+    """Spatially invariant aperture point-spread blur through Blender 5.4 native FFT `CompositorNodeConvolve`."""
 
     aperture: Annotated[Aperture, msgspec.Meta(description="Bladed iris aperture")] = Aperture()
     radius: Annotated[NonNegative, msgspec.Meta(description="PSF circumradius over greater frame side")] = 0.006
@@ -314,7 +314,6 @@ defocus: Final = CompositorEffect(
     Defocus,
     interface=Interface(inputs=(FOCUS, MAX_BLUR, FRINGE), panels=(*FOCI.panels, IRIS)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("blur", "depth of field", "dof", "bokeh", "tilt shift", "lens blur"),
     main=path_key(MAX_BLUR),
     usual=(0.005, 0.05),
@@ -325,7 +324,6 @@ aperture_psf: Final = CompositorEffect(
     AperturePsf,
     interface=Interface(inputs=(PSF_MIX,)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("psf", "aperture", "bokeh", "point spread", "convolve", "lens blur"),
     main=path_key(PSF_MIX),
     usual=(0.0, 1.0),
@@ -335,7 +333,6 @@ distortion: Final = CompositorEffect(
     Distortion,
     interface=Interface(inputs=(DISTORTION, FIT, DIRECTION, EXTENSION)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("barrel", "pincushion", "lens distortion", "undistort", "st map"),
     main=path_key(DISTORTION),
     usual=(-0.15, 0.15),
@@ -345,7 +342,6 @@ aberration: Final = CompositorEffect(
     Aberration,
     interface=Interface(inputs=(DISPERSION, AXIAL, SPECTRAL_EXTENSION), panels=(IRIS,)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("chromatic aberration", "color fringe", "purple fringe", "dispersion", "ca"),
     main=path_key(DISPERSION),
     usual=(0.0, 0.15),
@@ -353,7 +349,6 @@ aberration: Final = CompositorEffect(
 vignette: Final = CompositorEffect(
     Vignette,
     interface=Interface(inputs=(FALLOFF, VIGNETTE_AMOUNT, VIGNETTE_HIGHLIGHTS), panels=(SHAPED,)),
-    scale=EffectScale.BROAD,
     synonyms=("dark corners", "edge falloff", "frame", "vignetting"),
     main=path_key(VIGNETTE_AMOUNT),
     usual=(0.0, 1.0),
@@ -361,22 +356,4 @@ vignette: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "FALLOFF",
-    "SHAPED",
-    "SHAPE_FEATHER",
-    "SHAPE_OUTLINE",
-    "SHAPE_SIZE",
-    "VIGNETTE_AMOUNT",
-    "VIGNETTE_HIGHLIGHTS",
-    "Aberration",
-    "AperturePsf",
-    "Defocus",
-    "Distortion",
-    "Vignette",
-    "aberration",
-    "aperture_psf",
-    "defocus",
-    "distortion",
-    "vignette",
-]
+__all__ = ["FALLOFF", "SHAPED", "SHAPE_FEATHER", "SHAPE_OUTLINE", "SHAPE_SIZE", "VIGNETTE_AMOUNT", "VIGNETTE_HIGHLIGHTS", "aberration", "aperture_psf", "defocus", "distortion", "vignette"]

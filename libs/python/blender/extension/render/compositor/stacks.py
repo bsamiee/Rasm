@@ -287,7 +287,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
     def graph(self, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree, /, *, files: bool = True) -> Outcome[NodeGroup]:
         """Plans a scene's stack graph over the live source outputs and current color configuration."""
-        return sources(self.identity, self.flags, scene, record, tree).bind(
+        return sources(self.identity, scene, record, tree).bind(
             lambda offered: processors.called(PyOpenColorIO.GetCurrentConfig, tree.name).bind(
                 lambda config: planned(self.identity, self.rows, self.filtering, self.flags, config, scene, record, offered, tree.session_uid, files=files)
             )
@@ -350,6 +350,12 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return Ok(layer)
 
+        def framed(state: tuple[bool, CameraFrame], /) -> Outcome[bool]:
+            changed, camera = state
+            return (arrange_tree(tree, self.identity) if changed else Ok(False)).bind(
+                lambda _: accumulated(entered(self.identity, entry, camera.values) for entry in scene.compositor_effects if entry.node_group == tree).map(lambda writes: changed or any(writes))
+            )
+
         def built(desired: LayerStack, stacked: LayerStack) -> Outcome[bool]:
             return (
                 (Ok(None) if stacked == desired else self.written(tree, stacked))
@@ -357,13 +363,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda wanted: required(scene, context, tuple(itertools.chain.from_iterable(wanted))))
                 .bind(lambda _: self.graph(scene, stacked, tree))
                 .bind(lambda group: paired(reconciled(group, tree, self.identity), CameraFrame.of(self.identity, scene)))
-                .bind(
-                    lambda parts: (arrange_tree(tree, self.identity) if any(parts[0]) else Ok(False)).bind(
-                        lambda _: accumulated(entered(self.identity, entry, parts[1].values) for entry in scene.compositor_effects if entry.node_group == tree).map(
-                            lambda wrote: any(wrote) or any(parts[0])
-                        )
-                    )
-                )
+                .bind(framed)
             )
 
         desired = record.map(Ok).default_with(lambda: self.read(tree))

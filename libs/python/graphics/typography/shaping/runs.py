@@ -1,18 +1,17 @@
 """Shaped runs of a compiled font through HarfBuzz, their `hb-shape` text, and the outlines they place."""
 
 from dataclasses import dataclass
-from functools import cache, cached_property, partial
+from functools import cache, cached_property, partial, reduce
 from typing import Literal, override
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from graphlib import TopologicalSorter
 lazy from io import BytesIO
-lazy from itertools import accumulate, groupby
+lazy from itertools import accumulate, groupby, islice
 lazy from math import fsum
 lazy from time import perf_counter
 
 import msgspec
 lazy from expression import Ok
-lazy from expression.collections import seq
 lazy from fontTools.misc.transform import Offset
 lazy from fontTools.ttLib import getTableClass, TTFont
 lazy from fontTools.ttLib.ttFont import GlyphOrder
@@ -77,16 +76,17 @@ class Binary[T: bytes | TTFont = bytes]:
     # --- [IDENTITY]
 
     data: T
+    font_number: int = 0
 
     @override
     def __eq__(self, other: object, /) -> bool:
         """Compares byte inputs by value and native table snapshots by reader identity."""
-        return self is other or (isinstance(self.data, bytes) and isinstance(other, Binary) and self.data == other.data)
+        return self is other or (isinstance(self.data, bytes) and isinstance(other, Binary) and (self.data, self.font_number) == (other.data, other.font_number))
 
     @override
     def __hash__(self) -> int:
         """Hashes the same byte value or native reader identity used by equality."""
-        return hash(self.data) if isinstance(self.data, bytes) else object.__hash__(self)
+        return hash((self.data, self.font_number)) if isinstance(self.data, bytes) else object.__hash__(self)
 
     # --- [READS]
 
@@ -112,7 +112,7 @@ class Binary[T: bytes | TTFont = bytes]:
                 face.set_get_table_tags_func(lambda _face, _data: list(tables))
                 return face
             case data:
-                return Face(data)
+                return Face(data, self.font_number)
 
     @cached_property
     def _font(self) -> Font:  # type: ignore[no-any-unimported]
@@ -120,16 +120,17 @@ class Binary[T: bytes | TTFont = bytes]:
         return Font(self.face)
 
     @staticmethod
-    def of(data: bytes, /) -> Outcome[Binary[bytes]]:
+    def of(data: bytes, /, *, font_number: int = 0) -> Outcome[Binary[bytes]]:
         """Opens font bytes through HarfBuzz.
 
         Args:
-            data: TrueType or OpenType font file contents.
+            data: TrueType, OpenType, or font collection file contents.
+            font_number: Index of the face within a collection.
 
         Returns:
             Ok(binary), `UNREADABLE` fault for bytes HarfBuzz reads no glyph from.
         """
-        return Ok(Binary(data=data)).filter_with(lambda binary: binary.face.glyph_count > 0, lambda _: Fault.of(Reason.UNREADABLE, "font binary", "HarfBuzz reads no glyph"))
+        return Ok(Binary(data=data, font_number=font_number)).filter_with(lambda binary: binary.face.glyph_count > 0, lambda _: Fault.of(Reason.UNREADABLE, "font binary", "HarfBuzz reads no glyph"))
 
     @cached_property
     def order(self) -> tuple[str, ...]:
@@ -139,7 +140,7 @@ class Binary[T: bytes | TTFont = bytes]:
     @cached_property
     def tables(self) -> TTFont:
         """Native table reader sharing the binary's lifetime."""
-        return data if isinstance(data := self.data, TTFont) else TTFont(BytesIO(data), lazy=True)
+        return data if isinstance(data := self.data, TTFont) else TTFont(BytesIO(data), fontNumber=self.font_number, lazy=True)
 
     @cached_property
     def header(self) -> Header:
@@ -167,8 +168,9 @@ class Binary[T: bytes | TTFont = bytes]:
         features: Mapping[str, int | bool | Sequence[tuple[int, int, int | bool]]] = frozendict(),
         shapers: tuple[str, ...] = ("ot",),
         direction: Literal["ltr", "rtl", "ttb", "btt"] | None = None,
+        script: str | None = None,
     ) -> Shaped:
-        """Shapes text with script and direction guessed from its characters.
+        """Shapes text with explicit segment properties or HarfBuzz defaults.
 
         Args:
             text: Characters of the run.
@@ -176,6 +178,7 @@ class Binary[T: bytes | TTFont = bytes]:
             features: Native feature selectors over the whole run or cluster ranges.
             shapers: Native shapers in fallback order, empty for the native default.
             direction: Run direction in place of the guessed one.
+            script: ISO 15924 script in place of the guessed one.
 
         Returns:
             The run with each glyph at its accumulated pen position.
@@ -183,27 +186,20 @@ class Binary[T: bytes | TTFont = bytes]:
         Notes:
             Unavailable requested shapers raise the native RuntimeError.
         """
-        match text:
-            case "":
-                return Shaped(text=text, language=language, placed=(), serialized="")
-            case _:
-                pass
+        if not text:
+            return Shaped(text=text, language=language, placed=(), serialized="")
         font, buffer = self._font, Buffer()
         buffer.add_utf8(text.encode())
-        match direction:
-            case str():
-                buffer.direction = direction
-            case None:
-                pass
+        if direction is not None:
+            buffer.direction = direction
+        if script is not None:
+            buffer.script = script
+        if language is not None:
+            buffer.language = language
         buffer.guess_segment_properties()
-        match language:
-            case str():
-                buffer.language = language
-            case None:
-                pass
-        shape(font, buffer, dict(features), shapers=list(shapers))
+        shape(font, buffer, dict(features), shapers=list(shapers) or None)
         positions = buffer.glyph_positions
-        pens = zip(accumulate((position.x_advance for position in positions), initial=0), accumulate((position.y_advance for position in positions), initial=0), strict=False)
+        pens = islice(accumulate(positions, lambda pen, position: (pen[0] + position.x_advance, pen[1] + position.y_advance), initial=(0, 0)), len(positions))
         return Shaped(
             text=text,
             language=language,
@@ -218,19 +214,16 @@ class Binary[T: bytes | TTFont = bytes]:
                     dx=position.x_offset,
                     dy=position.y_offset,
                 )
-                for info, position, (x, y) in zip(buffer.glyph_infos, positions, pens, strict=False)
+                for info, position, (x, y) in zip(buffer.glyph_infos, positions, pens, strict=True)
             ),
             serialized=buffer.serialize(font).removeprefix("[").removesuffix("]"),
         )
 
     def timed(self, texts: Iterable[str], /) -> float:
         """Measures seconds one pass of real shaping over the texts takes."""
-
-        def shape_sample(text: str, /) -> None:
-            self.shaped(text)
-
         start = perf_counter()
-        seq.iter(shape_sample)(texts)
+        for text in texts:
+            self.shaped(text)
         return perf_counter() - start
 
     # --- [GEOMETRY]
@@ -269,20 +262,23 @@ class Binary[T: bytes | TTFont = bytes]:
         return split
 
     @cached_property
-    def placed_extents(self) -> Callable[[str, str | None], tuple[tuple[Placed, paths.Box], ...]]:
-        """Shaped glyphs with their curve extents at their positions, memoized for this binary."""
-
+    def _placements(self) -> Callable[[str, str | None], tuple[Shaped, tuple[tuple[Placed, paths.Box], ...]]]:
         @cache
-        def placed(text: str, language: str | None, /) -> tuple[tuple[Placed, paths.Box], ...]:
-            return tuple((glyph, box.shifted(glyph.x, glyph.y)) for glyph in self.shaped(text, language=language).placed if (box := self.extent(glyph.glyph)))
+        def placed(text: str, language: str | None, /) -> tuple[Shaped, tuple[tuple[Placed, paths.Box], ...]]:
+            run = self.shaped(text, language=language)
+            return run, tuple((glyph, box.shifted(glyph.x, glyph.y)) for glyph in run.placed if (box := self.extent(glyph.glyph)))
 
         return placed
+
+    def placed_extents(self, text: str, language: str | None, /) -> tuple[tuple[Placed, paths.Box], ...]:
+        """Shaped glyphs with their curve extents at their positions."""
+        return self._placements(text, language)[1]
+
+    def run_extent(self, text: str, language: str | None, /) -> paths.Box | None:
+        """Curve extent of a fully supported run, or `None` for missing glyphs or empty ink."""
+        run, extents = self._placements(text, language)
+        return reduce(paths.Box.__or__, (box for _, box in extents)) if extents and self.order[0] not in run.names else None
 
     def drawn(self, run: Shaped, /) -> tuple[tuple[tuple[Point, ...], ...], ...]:
         """Moves each glyph outline of a run to its placed position, in visual order."""
         return tuple(paths.transformed(self.outline(placed.glyph), Offset(placed.x, placed.y)) for placed in run.placed)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Binary", "Placed", "Shaped"]

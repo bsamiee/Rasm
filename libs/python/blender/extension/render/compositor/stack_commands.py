@@ -271,20 +271,18 @@ def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[An
         done = held.record.edited(edit, target, lambda record: stacking.rows.offering(type(record)).bind(lambda row: row.seeded(scene)))
         return done.bind(lambda parts: stacking.replaced(context, held, parts[0], parts[1]).map(lambda changed: (changed, parts[2])))
 
-    def reindexed(scene: bpy.types.Scene, held: Selection, target: StackTarget, base: Key, count: int) -> Outcome[bool]:
-        def placed(captures: tuple[Snapshot, ...], new: int, old: Option[int]) -> Outcome[bool]:
-            at = item_key(base, new + 1)
-            return old.map(lambda prior: restored(identity, held.entry, rebased(captures[prior], item_key(base, prior + 1), at))).default_with(lambda: defaulted(identity, held.entry, at))
+    def reindexed(scene: bpy.types.Scene, held: Selection, target: StackTarget, base: Key) -> Outcome[bool]:
+        def moved(values: Snapshot, done: tuple[bool, Order]) -> Outcome[bool]:
+            changed, order = done
+            routes = tuple((item_key(base, prior + 1), item_key(base, new + 1)) for new, old in enumerate(order) if old != Some(new) for prior in old.to_list())
+            defaults = (defaulted(identity, held.entry, item_key(base, new + 1)) for new, old in enumerate(order) if old.is_none())
+            return accumulated((*((restored(identity, held.entry, rebased(values, *routes)),) if routes else ()), *defaults)).map(lambda wrote: changed or any(wrote))
 
-        def moved(captures: tuple[Snapshot, ...], done: tuple[bool, Order]) -> Outcome[bool]:
-            return accumulated(placed(captures, new, old) for new, old in enumerate(done[1]) if old != Some(new)).map(lambda wrote: done[0] or any(wrote))
-
-        captures = accumulated(captured(identity, held.entry, item_key(base, position + 1)) for position in range(count))
-        return captures.bind(lambda found: structural(scene, held, target).bind(lambda done: moved(found, done)))
+        return captured(identity, held.entry, base).bind(lambda values: structural(scene, held, target).bind(lambda done: moved(values, done)))
 
     def duplicated(held: Selection, layer: StackLayer) -> Outcome[bool]:
         def copied(values: Snapshot, after: Selection) -> Outcome[bool]:
-            return after.layer.bind(lambda made: restored(identity, after.entry, rebased(values, layer.key, made.key)))
+            return after.layer.bind(lambda made: restored(identity, after.entry, rebased(values, (layer.key, made.key))))
 
         return captured(identity, held.entry, layer.key).bind(
             lambda values: insert_layers(stacking, context, (partial(copied_layer, stacking, held.tree, layer),)).bind(
@@ -302,12 +300,11 @@ def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[An
             case LayerAt():
                 return structural(scene, held, target).map(lambda done: done[0])
             case EffectAt(layer=index):
-                return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, EFFECTS), len(layer.effects)))
+                return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, EFFECTS)))
             case LayerMaskAt(layer=index):
-                return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, StackLayer.blend, Blend.masks), layer.blend.masks))
+                return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, StackLayer.blend, Blend.masks)))
             case EffectMaskAt(layer=index, entry=entry):
-                blend = held.record.blended(target).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=entry))
-                return joined(lambda slot, blend_val: reindexed(scene, held, target, item_key(slot.key, EFFECTS, entry + 1, Entry.blend, Blend.masks), blend_val.masks), within(index), blend)
+                return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, EFFECTS, entry + 1, Entry.blend, Blend.masks)))
 
     return joined(applied, rooted(bpy.types.Scene, context), stacking.selected(context), targeted_edit(call.properties)).map(
         lambda changed: Done() if changed else Unchanged(reason=f"{bpy.path.display_name(edit.name.lower())} changes nothing")
@@ -399,17 +396,15 @@ def operators(identity: Identity, stacking: Callable[[Identity], Outcome[LayerSt
 
     switched, copied = rebound(Switched, stack=Callbacks(items=stacks)), rebound(Copied, stack=Callbacks(items=stacks), layer=Callbacks[Copied](items=layers))
     chosen = rebound(Choice, kind=Callbacks(items=choices((row.kind, row.title, row.description) for row in accepted)))
-    search = partial(bpy.types.WindowManager.invoke_search_popup)
-    dialog = partial(bpy.types.WindowManager.invoke_props_dialog)
     extensions = tuple(sorted(set(bpy.path.__dict__.get("extensions_image", ())) | set(bpy.path.__dict__.get("extensions_movie", ()))))
     return MappingProxyType(
         dict((
             *(command(body, Empty) for body in (new_stack, duplicate_stack, edit_nested_stack, clear_layers, remove_stack, add_adjustment_layer)),
-            *(command(body, switched, Some(Popup(search))) for body in (switch_stack, copy_all_layers, add_nested_stack)),
-            command(copy_layer, copied, Some(Popup(dialog))),
-            command(add_render_pass_layer, PassSourced, Some(Popup(dialog))),
-            command(add_recombined_layer, RecombinedSourced, Some(Popup(dialog))),
-            command(add_node_layer, NodeKind, Some(Popup(search))),
+            *(command(body, switched, Some(Popup.search())) for body in (switch_stack, copy_all_layers, add_nested_stack)),
+            command(copy_layer, copied, Some(Popup.dialog())),
+            command(add_render_pass_layer, PassSourced, Some(Popup.dialog())),
+            command(add_recombined_layer, RecombinedSourced, Some(Popup.dialog())),
+            command(add_node_layer, NodeKind, Some(Popup.search())),
             command(add_media, Empty, Some(Open[Empty](extensions=lambda _: extensions))),
             command(select_output, OutputChoice),
             *(command(body, LayerEdit) for body in (add_mask, edit_layer)),

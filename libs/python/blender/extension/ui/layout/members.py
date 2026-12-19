@@ -1,12 +1,13 @@
 """Member bindings rooted at an owner type or an attachment, resolved on the root type or a live root and located at the drawing holder or context."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from typing import Generic, overload, TypeVar
 
 import bpy
 from expression import NOTHING, Nothing, Ok, Option, Some
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, Outcome
@@ -90,18 +91,14 @@ class Member(msgspec.Struct, Generic[R_co], frozen=True, kw_only=True):  # ruff:
         return self.located(identity).bind(lambda found: found.resolved(kind))
 
     def bound[M: Member[type[Struct]]](self: M) -> Outcome[ResolvedMember | M]:  # ruff: ignore[custom-type-var-for-self]
-        """Resolves a member with no reach once, a reached member staying to resolve on its live root each draw."""
-        match self.reach:
-            case Some():
-                return Ok(self)
-            case _:
-                return self.resolved()
+        """Prepares fixed metadata now and defers metadata with an explicit reach until drawing."""
+        return Ok(self) if self.reach.is_some() else self.resolved()
 
     def labelled(self, setting: Descriptor, context: bpy.types.Context) -> Outcome[Mapping[str, str | bool]]:
         """Mixed label keywords of the setting across the scope's owners, none without a scope or while the owners agree."""
         return (
             self.scope
-            .map(lambda scope: scope.owners(context).bind(partial(marked, setting)))
+            .map(lambda scope: scope.owners(context).map(partial(marked, setting)))
             .default_value(Ok(NOTHING))
             .map(lambda mixed: mixed.map(lambda text: dict[str, str | bool](text=text, translate=False)).default_value(dict[str, str | bool]()))
         )
@@ -122,10 +119,7 @@ def owner_key(struct: Native) -> str:
         case bpy.types.bpy_struct():
             owner = struct.id_data
             prefix = str(owner.session_uid) if isinstance(owner, bpy.types.ID) else rna_definition(struct).identifier
-            try:
-                path = struct.path_from_id()
-            except ValueError:
-                path = rna_definition(struct).identifier
+            path = catch(struct.path_from_id, exception=ValueError)().to_option().default_with(lambda: rna_definition(struct).identifier)
             return f"{prefix}:{path}" if path else prefix
         case _:
             raise TypeError(struct)
@@ -134,10 +128,8 @@ def owner_key(struct: Native) -> str:
 # --- [LABELS]
 
 
-def marked(setting: Descriptor, owners: tuple[Struct, ...], /) -> Outcome[Option[str]]:
-    """Translated name of a setting marked as mixed while owner values differ, comparing `Descriptor.read` and `Descriptor.equal` directly."""
-    if len(owners) < 2:
-        return Ok(NOTHING)
+def marked(setting: Descriptor, owners: tuple[Struct, ...], /) -> Option[str]:
+    """Returns the translated setting name marked as mixed while owner values differ."""
 
     def read_at(root: Struct) -> Option[Value]:
         return setting.owner_of(root).map(setting.read)
@@ -151,10 +143,10 @@ def marked(setting: Descriptor, owners: tuple[Struct, ...], /) -> Outcome[Option
             case _:
                 return False
 
-    first = read_at(owners[0])
-    mixed = any(not same(first, read_at(other)) for other in owners[1:])
+    values = map(read_at, owners)
+    first = next(values, NOTHING)
     prop = setting.prop
-    return Ok(Some(f"{bpy.app.translations.pgettext_iface(prop.name, prop.translation_context)} —") if mixed else NOTHING)
+    return Some(f"{bpy.app.translations.pgettext_iface(prop.name, prop.translation_context)} —") if any(not same(first, value) for value in values) else NOTHING
 
 
 # --- [BINDING]
@@ -177,7 +169,7 @@ def resolved_at(member: Member[type[Struct]] | ResolvedMember, holder: Struct, c
 
 
 def bound(
-    identity: Identity, members: tuple[Member[type[Struct]], ...], place: Callable[[LocatedMembers, bpy.types.UILayout, Struct, bpy.types.Context], None], /
+    identity: Identity, members: Iterable[Member], place: Callable[[LocatedMembers, bpy.types.UILayout, Struct, bpy.types.Context], None], /
 ) -> Outcome[Callable[[bpy.types.UILayout, Struct, bpy.types.Context], None]]:
     """Resolves fixed members once and reached members each draw, drawing over the located owners while every one is found."""
 
@@ -187,9 +179,9 @@ def bound(
         located = current.map(lambda found: tuple(member for each in found for member in each.to_list()))
         seq.iter(lambda found: place(found, layout, holder, context))(located.filter(lambda found: len(found) == len(held)).to_list())
 
-    return accumulated(member.bound() for member in members).map(lambda held: partial(drawn, held))
+    return accumulated(member.located(identity).bind(lambda found: found.bound()) for member in members).map(lambda held: partial(drawn, held))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["At", "LocatedMembers", "Member", "Reach", "ResolvedMember", "bound", "marked", "owner_key", "resolved_at"]
+__all__ = ["At", "LocatedMembers", "Member", "ResolvedMember", "bound", "marked", "owner_key", "resolved_at"]

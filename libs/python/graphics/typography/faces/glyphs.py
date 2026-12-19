@@ -5,12 +5,11 @@ from enum import StrEnum
 from functools import cache, cached_property
 from typing import Annotated, ClassVar, Self
 lazy from collections.abc import Callable, Mapping
-lazy from itertools import chain, groupby
+lazy from itertools import groupby, pairwise
 lazy import unicodedata
 
 import msgspec
 lazy from expression import Option, option
-lazy from expression.collections import seq
 lazy from fontTools.pens.basePen import AbstractPen
 lazy from fontTools.pens.boundsPen import BoundsPen
 lazy from fontTools.pens.cu2quPen import Cu2QuPen
@@ -139,7 +138,8 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True):
     def draw(self, pen: AbstractPen, /) -> None:
         """Draws contours and component references through the native segment-pen protocol."""
         draw_points(PointToSegmentPen(pen), self.contours, closed=True)
-        seq.iter(lambda component: pen.addComponent(component.name, component.transform))(self.components)
+        for component in self.components:
+            pen.addComponent(component.name, component.transform)
 
     def decomposed(self, glyphs: Mapping[str, Glyph], /) -> Self:
         """Resolves component geometry against a glyph set while retaining the glyph's other facts."""
@@ -229,17 +229,10 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         @cache
         def measured(name: str, /) -> tuple[float, float, float, float] | None:
-            match named.get(name):
-                case None:
-                    return None
-                case glyph:
-                    pen = BoundsPen(named)
-                    glyph.draw(pen)
-                    match pen.bounds:
-                        case (x_min, y_min, x_max, y_max):
-                            return (float(x_min), float(y_min), float(x_max), float(y_max))
-                        case _:
-                            return None
+            pen = BoundsPen(named)
+            if (glyph := named.get(name)) is not None:
+                glyph.draw(pen)
+            return pen.bounds
 
         return measured
 
@@ -270,16 +263,12 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 def draw_points(points: AbstractPointPen, outline: tuple[tuple[Point, ...], ...], /, *, closed: bool) -> None:
     """Draws contour points, each on-curve point typed by its predecessor, an open contour starting with a move."""
-
-    def draw(contour: tuple[Point, ...], /) -> None:
+    for contour in outline:
         points.beginPath()
-        seq.iter(lambda point: points.addPoint(point[0], point[1]))(
-            ((point.x, point.y), None if not point.on else "move" if not closed and not index else "line" if before.on else "qcurve")
-            for index, (before, point) in enumerate(zip(chain(contour[-1:], contour), contour, strict=False))
-        )
+        for index, (before, point) in enumerate(pairwise((*contour[-1:], *contour))):
+            segment = None if not point.on else "move" if not closed and not index else "line" if before.on else "qcurve"
+            points.addPoint((point.x, point.y), segment)
         points.endPath()
-
-    seq.iter(draw)(outline)
 
 
 def recorded(recording: RecordingPointPen, /) -> tuple[tuple[Point, ...], ...]:
@@ -321,29 +310,3 @@ def role(joinings: Joinings, name: GlyphName, /, *, components: tuple[str, ...] 
             return Letter(joining=joining)
         case _:
             return Sign()
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "Anchor",
-    "Component",
-    "Control",
-    "Digit",
-    "Glyph",
-    "Info",
-    "Letter",
-    "Ligature",
-    "Mark",
-    "Ornament",
-    "Point",
-    "Side",
-    "Sign",
-    "Source",
-    "Space",
-    "VerticalMetrics",
-    "draw_points",
-    "recorded",
-    "role",
-    "traced",
-]

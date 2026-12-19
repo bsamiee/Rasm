@@ -17,6 +17,7 @@ import msgspec
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
 from rasm.records.fields import Retention
 from rasm.records.stores import content_hash
+from rasm.rendering.batch.queue import Frames
 
 from ...commands.invocations import Popup
 from ...commands.native import called, Setting
@@ -43,8 +44,9 @@ from ...ui.layout.presets import Captured, menu_key
 from ...ui.layout.rows import Layout, Opens, OperatorButton
 from ...ui.layout.sections import Section
 from ...ui.layout.stores import Store
-from ..layers.passes import assign_use, layer_of, solo_uses, used
+from ..layers.passes import layer_of, solo_uses, used
 from ..layers.routing import PassRouting, RoutingRow
+from ..outputs.frames import SceneSample
 from ..outputs.framing import Framed, FrameSize
 from ..outputs.paths import OutputPath, today
 from ..outputs.receipts import animation_files, still_files
@@ -86,7 +88,7 @@ ENGINE_SAMPLES: Final = MappingProxyType({
 
 
 class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
-    """Native render options, an explicit layer rendered alone and absent frame bounds keeping the scene range."""
+    """Native render options and an optional raw producer indexed by whole scene frame."""
 
     animation: bool = False
     write_still: bool = False
@@ -107,7 +109,11 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
                 return Ok(range(scene.frame_current, scene.frame_current + 1))
             case True:
                 start, end = self.frame_start.default_value(scene.frame_start), self.frame_end.default_value(scene.frame_end)
-                return Ok(range(start, end + 1, scene.frame_step)) if start <= end else Error(Fault.of(Reason.OUTSIDE, scene, (start, end), member="animation frame range"))
+                return Ok(Frames(start=start, end=end, step=scene.frame_step).numbers) if start <= end else Error(Fault.of(Reason.OUTSIDE, scene, (start, end), member="animation frame range"))
+
+    def selected_layer(self, scene: bpy.types.Scene, /) -> Outcome[Option[bpy.types.ViewLayer]]:
+        """Resolves the requested layer against the render scene, absent for a multilayer render."""
+        return self.layer.map(lambda name: layer_of(scene, name).map(Some)).default_value(Ok(NOTHING))
 
 
 class Launch(bpy.types.PropertyGroup):
@@ -154,46 +160,40 @@ class RenderBinding(msgspec.Struct, frozen=True):
 # --- [RENDERING]
 
 
+def temporary(scope: ExitStack, owner: object, /, **members: object) -> None:
+    """Applies native properties and restores their prior values in reverse order."""
+
+    def write(member: tuple[str, object]) -> None:
+        name, value = member
+        scope.callback(setattr, owner, name, getattr(owner, name))
+        setattr(owner, name, value)
+
+    seq.iter(write)(members.items())
+
+
 @contextmanager
 def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> Generator[None]:
     """Holds the producing scene, native interface lock (`use_lock_interface = True`), and layer policy."""
     settings = scene.render
-    locked, single = settings.use_lock_interface, settings.use_single_layer
-    solo = layer.map(solo_uses).default_value(())
-    uses = tuple((held, held.use) for held, _ in solo)
-
-    def restored() -> None:
-        seq.iter(assign_use)(uses)
-        settings.use_single_layer = single
-        settings.use_lock_interface = locked
-
-    with ExitStack() as rollback:
-        rollback.callback(restored)
-        settings.use_lock_interface = True
-        settings.use_single_layer = layer.is_some() or single
-        seq.iter(assign_use)(solo)
-        with bpy.context.temp_override(scene=scene):
-            active = bpy.context.view_layer
-            chosen = layer.default_with(lambda: active if active is not None and active.use else next(iter(used(scene)), scene.view_layers[0]))
-            with bpy.context.temp_override(view_layer=chosen):
-                yield
+    with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+        temporary(scope, settings, use_lock_interface=True, use_single_layer=layer.is_some() or settings.use_single_layer)
+        seq.iter(lambda entry: temporary(scope, entry[0], use=entry[1]))(entry for chosen in layer.to_list() for entry in solo_uses(chosen) if entry[0].use != entry[1])
+        active = bpy.context.view_layer
+        chosen = layer.default_with(lambda: active if active is not None and active.use else next(iter(used(scene)), scene.view_layers[0]))
+        with bpy.context.temp_override(view_layer=chosen):
+            yield
 
 
 def native(identity: Identity, scene: bpy.types.Scene, call: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Renders under the native lock with the paths of the native write mode as receipts."""
-    receipts = Some(animation_files) if call.animation else Some(still_files) if call.write_still else NOTHING
+    receipts = Some(animation_files) if call.animation and scene.render.save_output else Some(still_files) if not call.animation and call.write_still else NOTHING
 
     def rendered_layer(layer: Option[bpy.types.ViewLayer]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        with render_scope(scene, layer), RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review):
+        with render_scope(scene, layer), ExitStack() as scope, RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review):
+            seq.iter(lambda owner: SceneSample.preserve(scope, owner))(Some(scene).filter(lambda _: call.animation).to_list())
             return called(bpy.ops.render.render, call.native_parameters())
 
-    return call.layer.map(lambda name: layer_of(scene, name).map(Some)).default_value(Ok(NOTHING)).bind(rendered_layer)
-
-
-def restore_frame(scene: bpy.types.Scene, frame: int, subframe: float, camera: bpy.types.Object | None) -> None:
-    """Restores the scene's evaluated frame and its previously active camera."""
-    scene.frame_set(frame, subframe=subframe)
-    scene.camera = camera
+    return call.selected_layer(scene).bind(rendered_layer)
 
 
 # --- [SLOTS]
@@ -216,16 +216,14 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def rendering(self) -> Operator[Launch]:
         """Slot render command binding overrides on call."""
-        return Operator.of(Launch, invoke=Some(Popup[Launch](partial(bpy.types.WindowManager.invoke_props_dialog))), options=frozenset())(
-            BoundBody[RenderBinding, Launch](self.bound, self.render_slot)
-        )
+        return Operator.of(Launch, invoke=Some(Popup[Launch].dialog()), options=frozenset())(BoundBody[RenderBinding, Launch](self.bound, self.render_slot))
 
     @cached_property
     def viewporting(self) -> Operator[Launch]:
         """Viewport render command binding overrides on call."""
         return Operator.of(
             Launch,
-            invoke=Some(Popup[Launch](partial(bpy.types.WindowManager.invoke_props_dialog))),
+            invoke=Some(Popup[Launch].dialog()),
             options=frozenset(),
             condition=Some(conditions.Setting(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))),
         )(BoundBody[RenderBinding, Launch](self.bound, self.render_viewport))
@@ -447,20 +445,4 @@ def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "ENGINE_SAMPLES",
-    "RENDER_HISTORY",
-    "Isolation",
-    "Launch",
-    "Render",
-    "RenderBinding",
-    "RenderCall",
-    "RenderOverride",
-    "RenderSlots",
-    "TargetSlot",
-    "native",
-    "reads_render",
-    "render_scope",
-    "restore_frame",
-    "samples",
-]
+__all__ = ["ENGINE_SAMPLES", "RENDER_HISTORY", "Render", "RenderCall", "RenderSlots", "native", "reads_render", "render_scope", "samples", "temporary"]

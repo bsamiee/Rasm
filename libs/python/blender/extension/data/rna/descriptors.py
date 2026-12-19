@@ -10,7 +10,7 @@ import operator
 import os
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Final, Generic, TypeIs, TypeVar
+from typing import Annotated, Final, Generic, overload, TypeIs, TypeVar
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Result, Some, try_downcast
@@ -24,7 +24,7 @@ from typing_extensions import TypeForm
 from rasm.records.faults import Fault, Outcome, Reason, typed
 
 from ...errors import HostReason
-from ..ids.ids import IdName
+from ..ids.references import IdName
 from .paths import defined, definition_at, is_collection, Native, rna, rna_definition, RnaPath, root_in, Struct, struct_at, subclass
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -36,9 +36,9 @@ P_co = TypeVar("P_co", bound=bpy.types.Property, covariant=True, default=bpy.typ
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-LEADING: Final[tuple[bpy.types.Property, ...]] = tuple(
-    struct.bl_rna.properties[name]
-    for struct, name in (
+LEADING: Final[Mapping[bpy.types.Property, int]] = MappingProxyType({
+    struct.bl_rna.properties[name]: rank
+    for rank, (struct, name) in enumerate((
         (bpy.types.RenderSettings, "engine"),
         (bpy.types.ImageFormatSettings, "media_type"),
         (bpy.types.ImageFormatSettings, "file_format"),
@@ -49,8 +49,8 @@ LEADING: Final[tuple[bpy.types.Property, ...]] = tuple(
         (bpy.types.ColorManagedViewSettings, "view_transform"),
         (bpy.types.UnitSettings, "system"),
         (bpy.types.DriverTarget, "id_type"),
-    )
-)
+    ))
+})
 GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, object], ...]] = tuple(
     (kind, properties[member], properties[governor], value)
     for kind, governor, value, members in (
@@ -122,21 +122,14 @@ class Descriptor(msgspec.Struct, Generic[P_co], frozen=True, kw_only=True):  # r
         Returns:
             Descriptor, absent fault for a path naming no member or element.
         """
-        stated = root if is_definition(root) else type(root)
-
-        def owned(owner: RnaPath) -> Option[bpy.types.Struct]:
-            return definition_at(rna_definition(root), owner) if is_definition(root) else struct_at(root, owner).bind(defined)
-
-        def within(prop: bpy.types.Property, coordinates: tuple[int, ...]) -> bool:
-            return not coordinates or (len(coordinates) == len(dimensions := Descriptor.dimensions(prop)) and all(0 <= coordinate < size for coordinate, size in zip(coordinates, dimensions)))
-
+        if not is_definition(root):
+            return Descriptor.located(root, path, kind).map(lambda found: found[1])
         return (
             Descriptor
             .split(path)
-            .bind(lambda split: owned(split[0]).bind(lambda owner: option.of_optional(try_downcast(bpy.types.Property, owner.properties.get(split[1])))).map(lambda prop: (split, prop)))
-            .filter(lambda found: within(found[1], found[0][2]))
+            .bind(lambda parts: definition_at(rna_definition(root), parts[0]).map(lambda held: (held, parts)))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=rna(path)))
-            .bind(lambda found: typed(kind, rna(path), found[1]).map(lambda prop: Descriptor(root=stated, owner=found[0][0], prop=prop, coordinates=found[0][2])))
+            .bind(lambda found: Descriptor._member(root, *found, kind))
         )
 
     @staticmethod
@@ -149,18 +142,53 @@ class Descriptor(msgspec.Struct, Generic[P_co], frozen=True, kw_only=True):  # r
                 raise LookupError("\n".join(fault.message for fault in faults))
 
     @staticmethod
-    def located(root: Native, path: RnaPath) -> "Outcome[tuple[Native, Descriptor]]":
+    @overload
+    def located(root: Native, path: RnaPath) -> "Outcome[tuple[Native, Descriptor]]": ...
+    @staticmethod
+    @overload
+    def located[K: bpy.types.Property](root: Native, path: RnaPath, kind: type[K]) -> "Outcome[tuple[Native, Descriptor[K]]]": ...
+    @staticmethod
+    def located(root: Native, path: RnaPath, kind: type[bpy.types.Property] = bpy.types.Property) -> "Outcome[tuple[Native, Descriptor]]":
         """Resolves path under a live root to the member's descriptor and holder, a collection holding members it declares (`RenderSlots.active`).
 
         Args:
             root: Live struct or collection the path starts from.
             path: RNA path from root to the member, element coordinates trailing.
+            kind: Property class the member must hold.
 
         Returns:
             Holder and descriptor, absent fault for a path naming no member or a holder the host no longer reaches.
         """
-        return Descriptor.resolve(root, path, bpy.types.Property).bind(
-            lambda descriptor: struct_at(root, descriptor.owner).map(lambda holder: (holder, descriptor)).to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=rna(descriptor.path)))
+
+        def resolved(parts: tuple[RnaPath, str, tuple[int, ...]], holder: Native) -> Outcome[tuple[Native, Descriptor]]:
+            return (
+                defined(holder)
+                .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=rna(path)))
+                .bind(lambda held: Descriptor._member(type(root), held, parts, kind).map(lambda descriptor: (holder, descriptor)))
+            )
+
+        return (
+            Descriptor
+            .split(path)
+            .bind(lambda parts: struct_at(root, parts[0]).map(lambda holder: (parts, holder)))
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=rna(path)))
+            .bind(lambda found: resolved(*found))
+        )
+
+    @staticmethod
+    def _member[K: bpy.types.Property](root: type[Native], definition: bpy.types.Struct, parts: tuple[RnaPath, str, tuple[int, ...]], kind: type[K], /) -> "Outcome[Descriptor[K]]":
+        owner, name, coordinates = parts
+
+        def within(prop: bpy.types.Property) -> bool:
+            return not coordinates or (len(coordinates) == len(dimensions := Descriptor.dimensions(prop)) and all(0 <= coordinate < size for coordinate, size in zip(coordinates, dimensions)))
+
+        path = rna((*owner, name, *coordinates))
+        return (
+            option
+            .of_optional(try_downcast(bpy.types.Property, definition.properties.get(name)))
+            .filter(within)
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=path))
+            .bind(lambda prop: typed(kind, path, prop).map(lambda member: Descriptor(root=root, owner=owner, prop=member, coordinates=coordinates)))
         )
 
     @staticmethod
@@ -217,17 +245,21 @@ class Descriptor(msgspec.Struct, Generic[P_co], frozen=True, kw_only=True):  # r
     def leaves(self, compound: tuple[type[Struct], ...] = (), entered: frozenset[str] = frozenset()) -> "tuple[Descriptor, ...]":
         """Expands a setting into the leaf members a snapshot captures, keeping `compound` pointers whole."""
         match self.prop:
-            case bpy.types.PointerProperty(is_readonly=True, fixed_type=bpy.types.bpy_struct() as pointed) if not isinstance(pointed, (bpy.types.ID, *compound)):
-                inside = entered | {pointed.identifier}
-                return (
-                    ()
-                    if pointed.identifier in entered
-                    else tuple(leaf for found in Descriptor.saved(type(pointed)) for leaf in Descriptor(root=self.root, owner=self.path, prop=found.prop).leaves(compound, inside))
-                )
-            case bpy.types.PointerProperty(fixed_type=fixed) if isinstance(fixed, compound):
-                return (self,)
+            case bpy.types.PointerProperty(fixed_type=bpy.types.Struct() as schema) as pointer:
+                match subclass(bpy.types.bpy_struct, schema.identifier).to_option():
+                    case Some(kind) if issubclass(kind, compound):
+                        return (self,)
+                    case Some(kind) if pointer.is_readonly and not issubclass(kind, bpy.types.ID):
+                        return (
+                            tuple(leaf for found in Descriptor.saved(kind) for leaf in Descriptor(root=self.root, owner=self.path, prop=found.prop).leaves(compound, entered | {kind.__name__}))
+                            if kind.__name__ not in entered
+                            else ()
+                        )
+                    case _:
+                        pass
             case _:
-                return (self,) if self.valued() or not entered else ()
+                pass
+        return (self,) if self.valued() or not entered else ()
 
     # --- [KINDS]
 
@@ -496,8 +528,7 @@ def differing[K: RnaPath | Descriptor](root: Native, members: Mapping[K, Value])
         for key, value in members.items()
         if not any(
             descriptor.equal(descriptor.read(owner), value)
-            for descriptor in ((key,) if isinstance(key, Descriptor) else Descriptor.resolve(root, key, bpy.types.Property).to_option().to_list())
-            for owner in struct_at(root, descriptor.owner).to_list()
+            for owner, descriptor in (((holder, key) for holder in struct_at(root, key.owner).to_list()) if isinstance(key, Descriptor) else Descriptor.located(root, key).to_option().to_list())
         )
     }
 
@@ -560,17 +591,7 @@ def sequenced[W](writes: Iterable[tuple[RnaPath, Native, Descriptor, W]]) -> tup
     Returns:
         Sorted writes.
     """
-    return tuple(
-        sorted(
-            writes,
-            key=lambda write: (
-                LEADING.index(write[2].prop) if write[2].prop in LEADING else len(LEADING),
-                write[0],
-                rna_definition(write[1]).properties.find(write[2].prop.identifier),
-                write[2].coordinates,
-            ),
-        )
-    )
+    return tuple(sorted(writes, key=lambda write: (LEADING.get(write[2].prop, len(LEADING)), write[0], rna_definition(write[1]).properties.find(write[2].prop.identifier), write[2].coordinates)))
 
 
 # --- [CONVERSIONS]

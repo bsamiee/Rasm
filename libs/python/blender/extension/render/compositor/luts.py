@@ -18,8 +18,9 @@ from rasm.records.stores import content_hash
 from ...data.ids.images import Tag
 from ...data.ids.ownership import Ownership, Saved
 from ...data.lifecycle.identity import Key
-from ...nodes.content import Generated, Points
+from ...nodes.content import Points
 from ...nodes.groups import grouped
+from ...nodes.images import Generated
 from ...nodes.matrices import matrix, transformed
 from ...nodes.terms import Expr, math, vector, xyz
 from .color_ops import AXES, space_item
@@ -119,4 +120,4 @@ def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TILES", "curved", "latticed", "suffixed", "tabled", "tetrahedral"]
+__all__ = ["TILES", "curved", "latticed", "tabled"]

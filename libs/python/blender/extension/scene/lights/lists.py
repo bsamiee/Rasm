@@ -24,7 +24,7 @@ from ...ui.layout.lists import ItemList
 from ...ui.layout.members import Member
 from ...ui.layout.rows import OperatorButton, Property
 from ...ui.layout.sections import Section
-from ..objects import active_object, ObjectState, reconciled
+from ..objects import active_object, ObjectState
 from .emitters import emitters, emitting, strengths
 from .photometry import TEMPERATURE
 
@@ -114,7 +114,7 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
 
 def picked(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.ViewLayer) -> Outcome[None]:
     """Selects chosen objects of view layer alone."""
-    return accumulated(reconciled(ObjectState(selected=Some(item in chosen_items)), item, (view_layer,)) for item in view_layer.objects).map(lambda _: None)
+    return accumulated(ObjectState(selected=Some(item in chosen_items)).apply(item, (view_layer,)) for item in view_layer.objects).map(lambda _: None)
 
 
 def shown_state(*, render: bool, viewport: bool) -> Snapshot:

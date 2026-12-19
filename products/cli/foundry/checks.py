@@ -1,12 +1,12 @@
 """Fontspector runs over built files under its universal profile, and the program runner every check of another program goes through."""
 
-from enum import auto, StrEnum
 from pathlib import Path
 import subprocess
-from typing import Final, override
+from typing import Literal
 lazy from functools import partial
 lazy import shlex
 
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 lazy import ots
@@ -14,31 +14,11 @@ lazy import ots
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.typography.requirements import Finding
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Severity(StrEnum):
-    """Fontspector status of one subresult, in its own spelling."""
-
-    @override
-    @staticmethod
-    def _generate_next_value_(name: str, start: int, count: int, last_values: list[str]) -> str:
-        return name
-
-    SKIP = auto()
-    INFO = auto()
-    PASS = auto()
-    WARN = auto()
-    FAIL = auto()
-    ERROR = auto()
-    FATAL = auto()
-
-
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class _Result(msgspec.Struct, frozen=True, kw_only=True):
-    severity: Severity
+    severity: Literal["SKIP", "INFO", "PASS", "WARN", "FAIL", "ERROR", "FATAL"]
     code: str | None = None
 
 
@@ -53,25 +33,17 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
     results: frozendict[str, frozendict[str, tuple[Check, ...]]]
 
 
-_DECODER: Final = msgspec.json.Decoder(_Report)
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@catch(exception=OSError)
-def _completed(command: tuple[str, ...], /) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(command, capture_output=True)
 
 
 def ran(*command: str, check: bool = True) -> Outcome[bytes]:
     """Runs a program to its exit and returns its stdout, `FAILED` for a failed launch or, under `check`, a nonzero exit with its stderr as cause."""
-    failed = partial(Fault.of, Reason.FAILED, shlex.join(command))
-    return (
-        _completed(command)
-        .map_error(failed)
-        .filter_with(lambda done: not check or done.returncode == 0, lambda done: failed(done.stderr.decode(errors="replace").strip()))
-        .map(lambda done: done.stdout)
-    )
+    try:
+        return Ok(subprocess.run(command, capture_output=True, check=check).stdout)
+    except subprocess.CalledProcessError as error:
+        return Error(Fault.of(Reason.FAILED, shlex.join(command), error.stderr.decode(errors="replace").strip() or error))
+    except OSError as error:
+        return Error(Fault.of(Reason.FAILED, shlex.join(command), error))
 
 
 def inspected(paths: tuple[Path, ...], /) -> Outcome[frozendict[Path, tuple[Check, ...]]]:
@@ -91,7 +63,7 @@ def inspected(paths: tuple[Path, ...], /) -> Outcome[frozendict[Path, tuple[Chec
 
     return (
         ran("fontspector", "--quiet", "--skip-network", "--json", "-", *(str(path) for path in absolute.values()), check=False)
-        .bind(lambda raw: catch(_DECODER.decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, "fontspector")))
+        .bind(lambda raw: catch(msgspec.json.Decoder(_Report).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, "fontspector")))
         .map(routed)
     )
 
@@ -100,11 +72,11 @@ def findings(path: Path, checks: Outcome[tuple[Check, ...]], /, *, exempt: froze
     """Returns sanitizer refusals and Fontspector failures outside the named exemptions."""
     profile = checks.map(
         lambda held: tuple(
-            Finding(requirement="profile", subject=f"{check.check_id} {result.code}" if result.code is not None else check.check_id, measured=result.severity, bound=Severity.WARN)
+            Finding(requirement="profile", subject=f"{check.check_id} {result.code}" if result.code is not None else check.check_id, measured=result.severity, bound="WARN")
             for check in held
             if check.check_id not in exempt
             for result in check.subresults
-            if result.severity in {Severity.FAIL, Severity.ERROR, Severity.FATAL}
+            if result.severity in {"FAIL", "ERROR", "FATAL"}
         )
     ).default_with(lambda faults: tuple(Finding(requirement="profile", subject=fault.subject, measured=fault.message, bound="measured") for fault in faults))
     sanitized = ots.sanitize(str(path), capture_output=True)
@@ -114,8 +86,3 @@ def findings(path: Path, checks: Outcome[tuple[Check, ...]], /, *, exempt: froze
         case code:
             refused = Finding(requirement="sanitized", subject=path.name, measured=sanitized.stderr.decode(errors="replace").strip() or f"exit {code}", bound="accepted")
             return (refused, *profile)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Check", "findings", "inspected", "ran"]

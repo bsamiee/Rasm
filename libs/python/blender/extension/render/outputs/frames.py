@@ -1,6 +1,7 @@
 """Saved multilayer render pixels, source selection, and capture metadata."""
 
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from functools import partial
 from itertools import groupby
 from pathlib import Path
@@ -21,8 +22,7 @@ from rasm.imaging.geometry.lenses import Optics
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import ContentHash
 
-from ...data.ids.ids import Handle
-from ...data.rna.snapshots import Snapshot
+from ...data.ids.references import Handle
 from ...errors import HostReason
 
 type Consume = Callable[[CompletedRender], Outcome[Option[str]]]
@@ -32,6 +32,28 @@ COMBINED: Final = "Combined"
 
 
 COMPOSITE: Final = "Composite"
+
+
+class SceneSample(msgspec.Struct, frozen=True):
+    """Scene position before time remapping."""
+
+    frame: int
+    subframe: float = 0.0
+
+    @classmethod
+    def of(cls, scene: bpy.types.Scene, /) -> Self:
+        """Reads Blender's exact scene position."""
+        return cls(scene.frame_current, scene.frame_subframe)
+
+    def apply(self, scene: bpy.types.Scene, /) -> None:
+        """Evaluates the scene and its camera at this position."""
+        scene.frame_set(self.frame, subframe=self.subframe)
+
+    @classmethod
+    def preserve(cls, scope: ExitStack, scene: bpy.types.Scene, /) -> None:
+        """Restores scene evaluation before restoring its active camera."""
+        scope.callback(setattr, scene, "camera", scene.camera)
+        scope.callback(cls.of(scene).apply, scene)
 
 
 def stable_metadata_key(name: str) -> bool:
@@ -85,6 +107,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     file: Multilayer
     config: PyOpenColorIO.Config
     number: int | None
+    sample: SceneSample | None = None
     encoding: Outcome[Option[PyOpenColorIO.Processor]]
     source_encoding: Outcome[Option[PyOpenColorIO.Processor]]
     scene: Option[Handle[bpy.types.Scene]] = NOTHING
@@ -97,7 +120,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]] = Ok(NOTHING)
 
     @classmethod
-    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, number: int | None = None) -> Self:
+    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, number: int | None = None, sample: SceneSample | None = None) -> Self:
         """Reads an explicitly selected ordinary file under current color definitions without copying the OCIO config."""
         encodings = {name: captured_scene_source(config, name) for name in dict.fromkeys((*space.to_list(), *(source.space for source in raw.to_list())))}
         return cls(
@@ -105,7 +128,8 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             config=config,
             space=space,
             raw=raw,
-            number=number,
+            number=number if sample is None else sample.frame,
+            sample=sample,
             encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: encodings[name]),
             source_encoding=raw.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="raw render source")).bind(lambda source: encodings[source.space]),
         )
@@ -124,7 +148,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
-    """Production facts and prepared consumers of the last successful frame."""
+    """Production facts and prepared consumers of one native frame."""
 
     scene: Handle[bpy.types.Scene]
     config: PyOpenColorIO.Config
@@ -135,15 +159,15 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     requested_layer: Option[str]
     view: DisplayView
     camera: tuple[float, float] | None
-    number: int
+    sample: SceneSample
     consumers: tuple[Outcome[Consume], ...]
-    coding: Outcome[Option[tuple[Snapshot, str]]] | None
 
     def completed(self, file: Multilayer, codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]], slot: int | None, slot_name: str | None, capture: Option[CanonicalCapture]) -> CompletedRender:
         """Resolves actual final and raw source ownership from native saved parts."""
         owners = owners_of(file)
         raw = tuple(name for name in owners if name and name != COMPOSITE)
-        layer = Some(self.compositor_layer) if COMPOSITE in owners else self.requested_layer.or_else(Some(raw[0]) if len(raw) == 1 else NOTHING)
+        preferred = self.requested_layer.or_else(Some(self.compositor_layer) if COMPOSITE in owners else NOTHING)
+        layer = preferred.filter(raw.__contains__).or_else(Some(raw[0]) if len(raw) == 1 else NOTHING)
         output = self.output if COMPOSITE in owners else Some((self.source_space, Some(self.view)))
         space, formation = output.map(lambda held: held[0]), output.bind(lambda held: held[1])
         return CompletedRender(
@@ -153,7 +177,8 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             space=space,
             raw=Some(RenderSource(space=self.source_space, layer=layer.to_optional(), view=self.view, camera=self.camera)) if raw else NOTHING,
             view=formation,
-            number=self.number,
+            number=self.sample.frame,
+            sample=self.sample,
             encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: self.encodings[name]),
             source_encoding=self.encodings[self.source_space],
             slot=slot,
@@ -197,7 +222,7 @@ def combined(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHI
 
 def selected_output(owners: Mapping[str, tuple[Layer, ...]], *, preferred: Option[str] = NOTHING) -> Option[str]:
     """Selects Composite, unnamed output, captured raw selection, then first raw output."""
-    return next((Some(name) for name in (COMPOSITE, "") if name in owners), preferred).or_else_with(lambda: next((Some(name) for name in owners), NOTHING))
+    return next((Some(name) for name in (COMPOSITE, "") if name in owners), preferred.filter(owners.__contains__)).or_else_with(lambda: next((Some(name) for name in owners), NOTHING))
 
 
 def combined_part(file: Multilayer, config: PyOpenColorIO.Config, selection: Callable[[Mapping[str, tuple[Layer, ...]]], Option[str]], view: Option[str]) -> Outcome[ImageFile]:
@@ -219,4 +244,4 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, selection: Cal
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COMBINED", "CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined", "header_metadata", "source_image", "stable_metadata_key"]
+__all__ = ["COMBINED", "CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "SceneSample", "combined", "header_metadata", "source_image", "stable_metadata_key"]

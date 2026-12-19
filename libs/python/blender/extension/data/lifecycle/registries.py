@@ -55,11 +55,16 @@ class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
-    """Command-line command with base64 JSON first argument, exiting with the code its run returns, 1 after faults."""
+    """Native Blender command with a JSON record or a decoder over the complete argument list."""
 
     key: Key
-    decoder: msgspec.json.Decoder[A]
+    decoder: msgspec.json.Decoder[A] | Callable[[tuple[str, ...]], Outcome[tuple[A, tuple[str, ...]]]]
     run: Callable[[A, tuple[str, ...]], Outcome[int]]
+
+    @classmethod
+    def native(cls, key: Key, run: Callable[[tuple[str, ...]], Outcome[int]], /) -> "CliCommand[tuple[str, ...]]":
+        """Passes the exact native arguments to a command without a record decoder."""
+        return CliCommand(key=key, decoder=lambda args: Ok((args, ())), run=lambda args, _trailing: run(args))
 
     def acquisitions(self, identity: Identity, /) -> tuple[Scope, ...]:
         """Builds the prefixed command acquisition, stderr holding command faults."""
@@ -67,19 +72,21 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
         return ((Tier.REGISTRIES, scoped(command, partial(bpy.utils.register_cli_command, command, partial(self.traced, identity, command)), bpy.utils.unregister_cli_command)),)
 
     def executed(self, command: str, arguments: list[str], /) -> Outcome[int]:
-        """Runs over the decoded first argument and the rest unchanged, unreadable fault for corrupt payload, absent fault for none."""
-        match arguments:
-            case [document, *trailing]:
-                return decoded_arg(self.decoder, command, document).bind(lambda value: self.run(value, tuple(trailing)))
-            case _:
+        """Decodes at the native boundary and returns the command's status or error."""
+        match self.decoder, arguments:
+            case msgspec.json.Decoder() as decoder, [document, *trailing]:
+                return _decoded_arg(decoder, command, document).bind(lambda value: self.run(value, tuple(trailing)))
+            case msgspec.json.Decoder(), _:
                 return Error(Fault.of(Reason.ABSENT, command, member="arguments"))
+            case decode, _:
+                return decode(tuple(arguments)).bind(lambda request: self.run(*request))
 
     def traced(self, identity: Identity, command: str, arguments: list[str], /) -> int:
         """Runs the command instrumented as its own program, logging faults and returning its exit status."""
         with identity.telemetry.commanded(command):
             answer = identity.telemetry.spanned(command, partial(self.executed, command, arguments))
             identity.telemetry.faulted(answer)
-            status = answer.default_with(refused)
+            status = answer.default_with(_refused)
             identity.telemetry.logger.info("Command ended", status=status)
             return status
 
@@ -87,7 +94,7 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:
+def _decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:
     """Decodes a base64-encoded JSON command argument, returning an `UNREADABLE` fault on malformed input."""
     try:
         payload = b64decode(text, validate=True)
@@ -96,7 +103,7 @@ def decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /)
         return Error(Fault.of(Reason.UNREADABLE, subject, error))
 
 
-def refused(faults: tuple[Fault, ...], /) -> int:
+def _refused(faults: tuple[Fault, ...], /) -> int:
     """Writes command faults to stderr, returning the failing exit code."""
     sys.stderr.write("".join(f"{fault.message}\n" for fault in faults))
     return 1
@@ -114,9 +121,9 @@ def mapped(identity: Identity, website: str, /) -> tuple[str, list[tuple[str, st
     nested = tuple(target for _, target in walked((*attached, *owned), grouped) if grouped(target))
     return website, [
         *((f"bpy.ops.{category}.{key}", f"#{key}") for key in dir(getattr(bpy.ops, category))),
+        *((f"bpy.types.{identifier.lower()}.*", "") for identifier in dict.fromkeys(struct.identifier for struct in (*owned, *attached, *nested))),
         (f"bpy.types.{prefix}*", ""),
         (f"bpy.types.*.{prefix}*", ""),
-        *((f"bpy.types.{identifier.lower()}.*", "") for identifier in dict.fromkeys(struct.identifier for struct in (*owned, *attached, *nested))),
     ]
 
 
@@ -145,9 +152,3 @@ def walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.S
             ),
         )
     )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-
-__all__ = ["CliCommand", "ManualMap", "PresetPath", "Translations", "decoded_arg", "mapped"]

@@ -1,7 +1,7 @@
 """`rasm.typography.outlines.measure`: signed gaps between glyphs shaping places, a mark against its base and a letter against its neighbour, and recipe marks restroked to a mark pen, over a declared Text Naskh original."""
 
 from collections.abc import Callable
-from itertools import pairwise, permutations, starmap
+from itertools import groupby, pairwise, starmap
 import math
 
 import msgspec
@@ -15,15 +15,24 @@ from rasm.typography.outlines.paths import bounds, Box
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+type _Outline = tuple[tuple[Point, ...], ...]
+type _PlacedOutline = tuple[str, int, _Outline]
+type _OutlinePair = tuple[_Outline, _Outline]
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _attached(rows: tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], marks: frozenset[str], /) -> tuple[tuple[tuple[tuple[Point, ...], ...], tuple[tuple[Point, ...], ...]], ...]:
+def _attached(rows: tuple[_PlacedOutline, ...], marks: frozenset[str], /) -> tuple[_OutlinePair, ...]:
     """Pairs each drawn mark with the drawn base HarfBuzz merged into its cluster, the pairs anchors and mark clearance measure."""
-    return tuple((base, mark) for (glyph, cluster, base), (other, held, mark) in permutations(rows, 2) if base and mark and other in marks and glyph not in marks and cluster == held)
+    drawn_marks = sorted(((cluster, outline) for glyph, cluster, outline in rows if outline and glyph in marks), key=lambda row: row[0])
+    by_cluster = {cluster: tuple(outline for _, outline in group) for cluster, group in groupby(drawn_marks, key=lambda row: row[0])}
+    return tuple((base, mark) for glyph, cluster, base in rows if base and glyph not in marks for mark in by_cluster.get(cluster, ()))
 
 
-def _adjacent(rows: tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], marks: frozenset[str], /) -> tuple[tuple[tuple[tuple[Point, ...], ...], tuple[tuple[Point, ...], ...]], ...]:
+def _adjacent(rows: tuple[_PlacedOutline, ...], marks: frozenset[str], /) -> tuple[_OutlinePair, ...]:
     """Pairs each two neighbouring drawn letters in visual order, joined ones overlapping, the pairs spacing and part clearance measure."""
     return tuple(pairwise(outline for glyph, _, outline in rows if outline and glyph not in marks))
 
@@ -32,11 +41,7 @@ def _adjacent(rows: tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], 
 
 
 @pytest.mark.parametrize("select", [pytest.param(_attached, id="pair=mark"), pytest.param(_adjacent, id="pair=letter")])
-def test_outline_gap(
-    benchmark: BenchmarkFixture,
-    naskh: tuple[bytes, Corpus],
-    select: Callable[[tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], frozenset[str]], tuple[tuple[tuple[tuple[Point, ...], ...], tuple[tuple[Point, ...], ...]], ...]],
-) -> None:
+def test_outline_gap(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], select: Callable[[tuple[_PlacedOutline, ...], frozenset[str]], tuple[_OutlinePair, ...]]) -> None:
     """Disjoint glyphs respect their boxes' separation. An overlap's inscribed circle must fit inside the intersection of their boxes."""
     data, corpus = naskh
     binary = Binary(data=data)
@@ -50,7 +55,7 @@ def test_outline_gap(
     def run() -> tuple[float, ...]:
         return tuple(starmap(gap, pairs))
 
-    def lower_bound(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /) -> float:
+    def lower_bound(a: _Outline, b: _Outline, /) -> float:
         match bounds(a), bounds(b):
             case (Box() as one, Box() as two) if (shared := one & two) is not None:
                 return -min(shared.width, shared.height) / 2

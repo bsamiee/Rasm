@@ -1,6 +1,6 @@
 """Attached form histories, clipboard operations, and preset application."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Mapping
 import datetime
 from functools import cached_property, partial
 from types import MappingProxyType
@@ -17,8 +17,7 @@ from ...commands.placements import Placement
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Declaration
 from ...data.rna.conditions import Scoped
-from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import rna_definition, RnaPath, rooted, Struct
+from ...data.rna.paths import rna_definition, rooted, Struct
 from ...data.rna.properties import annotated
 from ...data.rna.snapshots import Snapshot
 from ...settings.attachments import Attached, Attachment
@@ -69,8 +68,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         def match_presets(attached: Attached[bpy.types.PropertyGroup], context: bpy.types.Context, values: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
             def checked(host: Host) -> Outcome[tuple[bool, ...]]:
                 group = attached.struct(host)
-                skipped = preset_skipped_paths(group)
-                return attached.locks(host).map(lambda locks: skipped | frozenset((key,) for key in locks)).bind(lambda kept: accumulated(snapshot_matches(group, value, kept) for value in values))
+                return attached.excluded(host).bind(lambda kept: accumulated(snapshot_matches(group, value, kept) for value in values))
 
             return hosted(attached, context).bind(checked)
 
@@ -187,22 +185,15 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
             realized(buttons, identity)
             for buttons in (tuple(OperatorButton(target=commands[command]) for command in (StoreCommand.COPY, StoreCommand.PASTE)), steps(commands[StoreCommand.RESTORE], 1))
         )
-        listing = self.listing(identity).bind(lambda found: found.map(lambda held: realized((held,), identity).map(Some)).default_value(Ok(NOTHING)))
+        listing = self.listing(identity).bind(lambda found: realized(found.to_list(), identity))
         return combined(partial(partial, self.shown, identity), self.attachment.bound(identity), listing, lines)
 
     def shown(
-        self,
-        identity: Identity,
-        attached: Attached[bpy.types.PropertyGroup],
-        listing: Option[RowDraw],
-        lines: tuple[RowDraw, ...],
-        layout: bpy.types.UILayout,
-        holder: Struct,
-        context: bpy.types.Context,
+        self, identity: Identity, attached: Attached[bpy.types.PropertyGroup], listing: RowDraw, lines: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context
     ) -> None:
         """Draws cached preset catalog, cached locks, clipboard/history buttons, and cached history entries without per-redraw MsgPack decode."""
         commands, found = self.commands, hosted(attached, context)
-        seq.iter(lambda draw: draw(layout, holder, context))(listing.to_list())
+        listing(layout, holder, context)
 
         def drawn_locks(host: Host, lock: Command) -> None:
             kept, group, declared = attached.locks(host), attached.struct(host), annotated(attached.form)
@@ -246,24 +237,6 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def preset_skipped_paths(struct: Struct) -> frozenset[RnaPath]:
-    """Returns paths skipped in presets (`is_skip_preset`) across nested property groups."""
-
-    def paths(owner: Struct, prefix: RnaPath) -> Generator[RnaPath]:
-        members = tuple((descriptor.prop, (*prefix, descriptor.prop.identifier)) for descriptor in Descriptor.saved(owner))
-        yield from (slot for prop, slot in members if prop.is_skip_preset)
-        yield from (
-            nested
-            for prop, slot in members
-            if isinstance(prop, bpy.types.PointerProperty)
-            for group in (getattr(owner, prop.identifier),)
-            if isinstance(group, bpy.types.PropertyGroup)
-            for nested in paths(group, slot)
-        )
-
-    return frozenset(paths(struct, ()))
 
 
 def hosted(attached: Attached[bpy.types.PropertyGroup], context: bpy.types.Context) -> Outcome[Host]:

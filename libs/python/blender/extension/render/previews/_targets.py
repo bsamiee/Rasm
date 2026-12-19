@@ -12,7 +12,7 @@ import networkx
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
-from ...data.ids.ids import Handle
+from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity
 from ...data.rna.paths import struct_at
 from ...nodes.trees import endpoints, group_tree

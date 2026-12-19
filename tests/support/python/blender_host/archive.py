@@ -238,4 +238,4 @@ def verify_installed_archive(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ArchiveManifest", "InstalledOrigins", "file_sha256", "read_manifest", "verify_archive_members", "verify_installed_archive"]
+__all__ = ["ArchiveManifest", "InstalledOrigins", "read_manifest", "verify_archive_members", "verify_installed_archive"]

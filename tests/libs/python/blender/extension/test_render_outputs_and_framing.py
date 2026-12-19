@@ -7,6 +7,7 @@ from typing import Literal
 
 import bpy
 from expression import Error, NOTHING, Ok, Some
+import gpu
 import msgspec
 import PyOpenColorIO
 import pytest
@@ -14,9 +15,11 @@ import pytest
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.errors import HostReason
 from rasm.blender.render.outputs.formats import code_step, OutputFormat, rounds_straight, validate_hdr_video, VideoFormat
-from rasm.blender.render.outputs.framing import capacity, FrameSize, Framing, gpu_texture_limit, RenderRegion, Whole
+from rasm.blender.render.outputs.framing import capacity, FrameSize, Framing, RenderRegion, Whole
 from rasm.blender.render.outputs.paths import frame_file, OutputPath, ScenePaths
 from rasm.blender.render.outputs.proxies import LongestSide, proxied, restored, Scaled
+from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
+from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import Registered
 from rasm.imaging.files.buffers import Depth
 from rasm.imaging.files.formats import Storage
@@ -104,12 +107,39 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
 
 
 @pytest.mark.parametrize("device", ["GPU", "CPU"])
-def test_compositor_capacity_enforces_device_limit(scene: bpy.types.Scene, device: Literal["GPU", "CPU"]) -> None:
-    """CPU and GPU capacity reject the first pixel beyond their runtime-derived device limit."""
-    limit = gpu_texture_limit() if device == "GPU" else 32768
-    scene.render.compositor_device = device
-    settled(capacity(scene, (limit, limit)))
-    refused(capacity(scene, (limit + 1, 100)), Reason.OUTSIDE)
+def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene, device: Literal["GPU", "CPU"], tmp_path: Path) -> None:
+    """Headless GPU output can crop a full canvas that interactive invocation refuses."""
+    camera_scene.render.compositor_device = device
+    native_gpu_final_limit = 8192
+    match device:
+        case "GPU":
+            gpu.init()
+            device_limit = gpu.capabilities.max_texture_size_get()
+            final_limit = min(device_limit, native_gpu_final_limit)
+        case "CPU":
+            device_limit, final_limit = 32768, 32768
+
+    settled(capacity(camera_scene, (device_limit, 32)))
+    refused(capacity(camera_scene, (device_limit + 1, 32)), Reason.OUTSIDE)
+    settled(capacity(camera_scene, (final_limit, 32), interactive=True))
+
+    region = Region(right=0.5)
+    cropped = Framing(resolution_x=final_limit + 1, resolution_y=32, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=RenderRegion(region=region, crop=True))
+    settled(capacity(camera_scene, cropped.pixels()))
+    refused(capacity(camera_scene, cropped.bounds[0], interactive=True), Reason.OUTSIDE)
+
+    match device:
+        case "GPU":
+            attach_exr_compositor_sink(camera_scene, directory=tmp_path)
+            camera_scene.render.resolution_x, camera_scene.render.resolution_y = native_gpu_final_limit + 1, 32
+            camera_scene.render.resolution_percentage = 100
+            camera_scene.render.use_border = camera_scene.render.use_crop_to_border = True
+            camera_scene.render.border_max_x = region.right
+            assert bpy.ops.render.render() == {"FINISHED"}
+            (image,) = tmp_path.glob("*.exr")
+            assert read_exr(image).shape == (32, native_gpu_final_limit // 2, 4)
+        case "CPU":
+            pass
 
 
 def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, tmp_path: Path) -> None:

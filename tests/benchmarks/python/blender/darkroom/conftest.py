@@ -1,59 +1,76 @@
-"""Installed Darkroom catalog with its placed look, and the catalog's own preview scene as the compositor sampler."""
+"""Installed Darkroom services and shared studio inputs for host benchmarks."""
 
-from collections.abc import Callable, Iterator, Mapping
-from types import ModuleType, SimpleNamespace
+from collections.abc import Callable, Iterator
+from functools import partial
+from types import ModuleType
 
 import bpy
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.render.compositor.effects import CompositorEffect
-from rasm.blender_host.sampling import preview_sampler, PreviewSampler
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.render.compositor.catalog import OfferedEffects
+from rasm.blender.render.compositor.stack_editor import LayerStackExtension
+from rasm.blender.render.compositor.stacks import LayerStackService
+from rasm.blender.render.previews.tiles import EffectTiles
+from rasm.blender.render.sessions.execution import RenderCall
+from rasm.blender.render.sessions.staging import StagedRender
+from rasm.blender_host.sampling import effect_placement, EffectPlacement, preview_sampler, PreviewSampler
 from rasm.testing.outcomes import settled
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Installed = Callable[[str], ModuleType]
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
-def darkroom(installed: Callable[[str], ModuleType], identity: Identity) -> SimpleNamespace:
-    """Uses the installed extension's registration and vendored module identities."""
-    chain = installed("catalog").effect_chain
-    effects = installed("rasm.blender.render.compositor.effects")
-    inputs = installed("rasm.blender.render.compositor.inputs")
-
-    def place(scene: bpy.types.Scene, effect: CompositorEffect, /, *, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
-        entry = settled(chain.rows.placed(identity, scene, effect, effects.Entry(settled(effect.seeded(scene)))))
-        assert isinstance(entry, bpy.types.SceneCompositorEffect)
-        match values:
-            case None:
-                pass
-            case supplied:
-                settled(inputs.entered(identity, entry, supplied))
-        return entry
-
-    def graded(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
-        exposure = installed("effects.grade.exposure")
-        return (place(scene, exposure.exposure, values={exposure.STOPS.key: 0.5}), place(scene, installed("effects.optics.glare").glare), place(scene, installed("effects.grade.primary").primary))
-
-    return SimpleNamespace(
-        identity=identity,
-        effects=effects,
-        execution=installed("rasm.blender.render.sessions.execution"),
-        dispatch=installed("rasm.blender.render.sessions.dispatch"),
-        recipes=installed("rasm.blender.render.compositor.recipes"),
-        layers=installed("rasm.blender.render.compositor.layers"),
-        chain=chain,
-        renders=installed("render.workflow"),
-        temporal=installed("render.temporal"),
-        module=installed,
-        place=place,
-        graded=graded,
-    )
+def offered(installed: Installed) -> OfferedEffects:
+    """Returns the installed catalog's effect definitions and placement service."""
+    rows: OfferedEffects = installed("catalog").effect_chain.rows
+    return rows
 
 
 @pytest.fixture
-def sampler(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> Iterator[PreviewSampler]:
-    """Samples through the preview scene the catalog's tiles render in, whose renders stage every entry, its runtime scenes released after the case."""
-    with preview_sampler(darkroom.identity, camera_scene, preview=darkroom.chain.tiles.preview) as active:
+def place(installed: Installed, offered: OfferedEffects, identity: Identity) -> EffectPlacement:
+    """Binds effect placement to the installed registration."""
+    return effect_placement(installed, identity, offered)
+
+
+@pytest.fixture
+def studio_grade(installed: Installed, place: EffectPlacement, camera_scene: bpy.types.Scene) -> Callable[[], tuple[bpy.types.SceneCompositorEffect, ...]]:
+    """Returns the exposure, glare and primary grade shared by the two studio renders."""
+    exposure = installed("effects.grade.exposure")
+    effects = (installed("effects.optics.glare").glare, installed("effects.grade.primary").primary)
+    placed = partial(place, camera_scene)
+    return lambda: (placed(exposure.exposure, values={exposure.STOPS.key: 0.5}), *map(placed, effects))
+
+
+@pytest.fixture
+def render_studio(installed: Installed, identity: Identity, camera_scene: bpy.types.Scene) -> Callable[[], frozenset[str]]:
+    """Binds a still render using the installed catalog's staged renderer."""
+    render: StagedRender = installed("catalog").effect_chain.render
+    call: RenderCall = installed("rasm.blender.render.sessions.execution").RenderCall(review=False)
+    return lambda: settled(render.rendered(identity, camera_scene, call))
+
+
+@pytest.fixture
+def tiles(installed: Installed) -> EffectTiles:
+    """Returns the catalog's tile renderer and its preview scene."""
+    service: EffectTiles = installed("catalog").effect_chain.tiles
+    return service
+
+
+@pytest.fixture
+def stacks(installed: Installed, identity: Identity) -> LayerStackService:
+    """Binds the catalog's layer stacks for the installed extension."""
+    extension: LayerStackExtension = installed("catalog").effect_chain.stacks
+    return settled(extension.bound(identity))
+
+
+@pytest.fixture
+def sampler(identity: Identity, camera_scene: bpy.types.Scene, tiles: EffectTiles) -> Iterator[PreviewSampler]:
+    """Samples through the same preview scene the catalog's tiles render in."""
+    with preview_sampler(identity, camera_scene, preview=tiles.preview) as active:
         yield active

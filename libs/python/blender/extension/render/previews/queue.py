@@ -1,6 +1,6 @@
 """Preview requests, generation cancellation, and event-driven render scheduling."""
 
-from collections.abc import Callable, Generator, Hashable, Iterable
+from collections.abc import Callable, Generator, Hashable, Iterable, Iterator
 from contextlib import contextmanager, ExitStack
 from enum import auto, Enum, IntEnum
 from functools import partial
@@ -8,7 +8,6 @@ from itertools import count
 from operator import eq
 import time
 from typing import Annotated, ClassVar, Final, Self
-import uuid
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -16,7 +15,6 @@ from expression.collections import seq
 import msgspec
 
 from rasm.records.faults import accumulated, Outcome
-from rasm.records.stores import ContentHash
 
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity
@@ -160,19 +158,13 @@ class Backlog:
         """Failed request keys by feed and place."""
         return {place: request.job.key for place, request in self.requests.items() if isinstance(request.state, Error)}
 
-    def pending(self, *, playing: bool) -> Option[Request]:
-        """Earliest pending current request of the lowest rank, playback requests alone while playing."""
-        return option.of_optional(
-            min(
-                (request for request in self.requests.values() if request.state is Phase.PENDING and self.is_current(request.token) and (request.job.playback or not playing)),
-                key=lambda queued: queued.job.rank,
-                default=None,
-            )
-        )
+    def runnable(self, *, playing: bool) -> Iterator[Request]:
+        """Yields current pending requests in arrival order with playback filtering."""
+        return (request for request in self.requests.values() if request.state is Phase.PENDING and self.is_current(request.token) and (request.job.playback or not playing))
 
-    def has_pending(self, *, playing: bool) -> bool:
-        """Whether any pending runnable job remains in the backlog."""
-        return self.pending(playing=playing).is_some()
+    def pending(self, *, playing: bool) -> Option[Request]:
+        """Earliest pending current request of the lowest rank."""
+        return option.of_optional(min(self.runnable(playing=playing), key=lambda queued: queued.job.rank, default=None))
 
     def merged(self, reads: tuple[tuple[Feed, tuple[Job, ...]], ...]) -> None:
         """Replaces each read feed's requests by its jobs under fresh `(feed_id, generation)` tokens."""
@@ -219,30 +211,6 @@ def held_backlog(feeds: Iterable[Feed] = ()) -> Generator[Backlog]:
 
 
 BACKLOG: Final = Resource[Backlog](made=lambda _identity: held_backlog(), renewed=Some(Backlog.reset))
-
-
-class Demands[K: Hashable]:
-    """Current content hash or opaque uncacheable request key per slot."""
-
-    __slots__ = ("held",)
-
-    def __init__(self) -> None:
-        """Holds no demand."""
-        self.held: dict[K, Hashable] = {}
-
-    def demanded(self, slot: K, content: Option[ContentHash]) -> Hashable:
-        """Holds current content's hash or a fresh opaque request key."""
-        self.held[slot] = key = content.default_with(uuid.uuid4)
-        return key
-
-    def holds(self, slot: K, key: Hashable) -> bool:
-        """Whether the slot still requests this content or opaque generation."""
-        return (slot, key) in self.held.items()
-
-    def forgotten(self) -> dict[K, Hashable]:
-        """Releases the held demand map and starts with no demand."""
-        dropped, self.held = self.held, {}
-        return dropped
 
 
 class Latest[K: Hashable, R, V]:
@@ -432,7 +400,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
                     if index == 0 or time.perf_counter() - start < limits.span
                     for request in backlog.pending(playing=playing).to_list()
                 ),
-            )).map(lambda _: backlog.dirty or backlog.has_pending(playing=playing))
+            )).map(lambda _: backlog.dirty or next(backlog.runnable(playing=playing), None) is not None)
 
         match context.window_manager, context.scene:
             case bpy.types.WindowManager(is_interface_locked=False) as manager, bpy.types.Scene() as scene if (
@@ -505,4 +473,4 @@ class PreviewFeed(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BACKLOG", "Backlog", "Budget", "CancellationToken", "Demands", "Feed", "Job", "Latest", "Phase", "PreviewFeed", "PreviewQueue", "Rank", "Request"]
+__all__ = ["BACKLOG", "Backlog", "Budget", "Feed", "Job", "Latest", "PreviewFeed", "PreviewQueue", "Rank", "Request"]

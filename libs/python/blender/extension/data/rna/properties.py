@@ -5,8 +5,9 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import cache, partial, reduce
 import graphlib
-from types import MappingProxyType, prepare_class
-from typing import Final, get_args, get_type_hints, Literal, Never, ReadOnly, TypedDict
+from inspect import get_annotations
+from types import FunctionType, MappingProxyType, prepare_class
+from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard
 from uuid import NAMESPACE_URL, uuid5
 
 import bpy
@@ -18,7 +19,7 @@ from rasm.records.faults import Fault, Outcome
 from rasm.records.trees import reached
 
 from ...errors import HostReason
-from ..ids.ids import Handle, holder
+from ..ids.references import Handle, holder
 from ..lifecycle.identity import Identity
 from .enums import EnumRow
 from .paths import rna_definition, Struct
@@ -60,8 +61,9 @@ def length_scale(units: bpy.types.UnitSettings, /) -> float:
 
 
 def annotated(form: type) -> dict[str, bpy.props._PropertyDeferred]:
-    """Property definitions a form class and its bases declare, bases first, read from `Annotated` hints or bare definitions."""
-    return {name: definition for name, hint in get_type_hints(form, include_extras=True).items() for definition in (hint, *get_args(hint)) if isinstance(definition, bpy.props._PropertyDeferred)}
+    """Reads deferred property definitions from annotations without resolving nested typing references."""
+    hints: dict[str, object] = {name: hint for base in reversed(form.__mro__) for name, hint in get_annotations(base, eval_str=True).items()}
+    return {name: definition for name, hint in hints.items() for definition in (hint, *get_args(hint)) if isinstance(definition, bpy.props._PropertyDeferred)}
 
 
 def replaced_keywords(definition: bpy.props._PropertyDeferred, keywords: Mapping[str, object], /) -> bpy.props._PropertyDeferred:
@@ -109,8 +111,19 @@ def hosted(definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDef
             case _, 4:
                 return lambda a, b, c, d, /: callback(a, b, c, d)
 
-    wrapped = {name: adapted(name, callback) for name, callback in definition.keywords.items() if name in CALLBACK_ARITIES and callable(callback)}
+    wrapped = {name: adapted(name, callback) for name, callback in definition.keywords.items() if _callback_needs_hosting(callback, name)}
     return replaced_keywords(definition, wrapped) if wrapped else definition
+
+
+def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callable[[*tuple[object, ...]], object]]:
+    """Whether Blender needs function adaptation or retained enum strings for this callback."""
+    match CALLBACK_ARITIES.get(name), callback:
+        case None, _:
+            return False
+        case arity, FunctionType() as function:
+            return name == "items" or function.__code__.co_argcount != arity
+        case _:
+            return callable(callback)
 
 
 def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({})) -> dict[str, bpy.props._PropertyDeferred]:
@@ -119,8 +132,11 @@ def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyG
 
 
 def needs_hosting(form: type, /) -> bool:
-    """Whether any property on `form` declares a callable host callback needing static positional-only adaptation."""
-    return any(name in CALLBACK_ARITIES and callable(callback) for definition in annotated(form).values() for name, callback in definition.keywords.items())
+    """Whether a class already exposes the property definitions and callbacks Blender can register directly."""
+    declared = vars(form).get("__annotations__", {})
+    return any(
+        declared.get(name) is not definition or any(_callback_needs_hosting(callback, keyword) for keyword, callback in definition.keywords.items()) for name, definition in annotated(form).items()
+    )
 
 
 def subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:

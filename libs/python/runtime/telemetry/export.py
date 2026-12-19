@@ -3,19 +3,16 @@
 from collections import deque
 from collections.abc import Callable
 from functools import cache
+from importlib.metadata import entry_points
 import os
-from typing import Final, override
+from threading import Lock
+from typing import override
 
 from expression.collections import seq
 from opentelemetry.sdk.environment_variables import OTEL_BSP_MAX_QUEUE_SIZE
 from opentelemetry.sdk.resources import get_aggregated_resources, Resource, SERVICE_NAME, SERVICE_VERSION
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
-from opentelemetry.util._importlib_metadata import entry_points
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_DETECTORS: Final = frozenset({"host", "os", "process"})
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -26,7 +23,7 @@ class ManualSpanProcessor(SpanProcessor):
     A tracer provider flushes it through `TracerProvider.force_flush`, and a meter provider collects the same way through `PeriodicExportingMetricReader(<exporter>, export_interval_millis=math.inf)`.
     """
 
-    __slots__ = ("_allowed", "_ended", "_exporter")
+    __slots__ = ("_allowed", "_ended", "_export", "_exporter", "_queue")
 
     def __init__(self, exporter: SpanExporter, /, *, held: int | None = None, allowed: Callable[[], bool] = lambda: True) -> None:
         """Initializes the processor over an exporter.
@@ -36,26 +33,48 @@ class ManualSpanProcessor(SpanProcessor):
             held: Ended spans kept between flushes, the oldest dropped past it, else the queue size `OTEL_BSP_MAX_QUEUE_SIZE` states for every batch span processor, else the specification's 2048.
             allowed: Whether a host permits a send, read at each flush, a refused flush keeping its spans and a refused shutdown dropping them.
         """
-        self._exporter, self._ended, self._allowed = exporter, deque[ReadableSpan](maxlen=int(os.environ.get(OTEL_BSP_MAX_QUEUE_SIZE, "2048")) if held is None else held), allowed
+        self._exporter, self._allowed = exporter, allowed
+        self._ended: deque[ReadableSpan] | None = deque(maxlen=int(os.environ.get(OTEL_BSP_MAX_QUEUE_SIZE, "2048")) if held is None else held)
+        self._queue, self._export = Lock(), Lock()
 
     @override
     def on_end(self, span: ReadableSpan) -> None:
         """Holds an ended span its sampler recorded for export, dropping it after shutdown."""
-        if (context := span.get_span_context()) is not None and context.trace_flags.sampled:
-            self._ended.append(span)
+        with self._queue:
+            if (ended := self._ended) is not None and (context := span.context) is not None and context.trace_flags.sampled:
+                ended.append(span)
 
     @override
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         """Exports every held span in one batch where a send is allowed, returning whether no span stays held and the exporter accepted the batch."""
-        batch = [self._ended.popleft() for _ in range(len(self._ended) if self._allowed() else 0)]
-        return not self._ended and (not batch or self._exporter.export(batch) is SpanExportResult.SUCCESS)
+        with self._export:
+            allowed = self._allowed()
+            with self._queue:
+                match self._ended:
+                    case None:
+                        return True
+                    case ended if not allowed:
+                        return not ended
+                    case ended:
+                        batch = tuple(ended)
+                        ended.clear()
+            return not batch or self._exporter.export(batch) is SpanExportResult.SUCCESS
 
     @override
     def shutdown(self) -> None:
         """Exports held spans where a send is allowed, drops the rest and every span ended later, and shuts the exporter down."""
-        self.force_flush()
-        self._ended = deque(maxlen=0)
-        self._exporter.shutdown()
+        with self._export:
+            with self._queue:
+                ended, self._ended = self._ended, None
+            match ended:
+                case None:
+                    return
+                case ended:
+                    try:
+                        if ended and self._allowed():
+                            self._exporter.export(tuple(ended))
+                    finally:
+                        self._exporter.shutdown()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -79,10 +98,5 @@ def detected(service: str, version: str, /) -> Resource:
     Its name and version are the ones given, over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` as `Resource.create` orders them.
     Every other attribute of those variables and of the detectors `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` names sits over the process, runtime, operating system, and host attributes the SDK's own detectors read.
     """
-    detectors = tuple(point.load()() for point in entry_points(group="opentelemetry_resource_detector") if point.name in _DETECTORS)
+    detectors = tuple(point.load()() for point in entry_points(group="opentelemetry_resource_detector") if point.name in {"host", "os", "process"})
     return get_aggregated_resources(detectors, Resource.get_empty()).merge(Resource.create({SERVICE_NAME: service, SERVICE_VERSION: version}))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["ManualSpanProcessor", "detected", "provider"]

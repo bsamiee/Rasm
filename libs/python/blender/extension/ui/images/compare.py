@@ -26,9 +26,9 @@ from ...data.rna.snapshots import assigned
 from ...settings.attachments import Attached, Attachment
 from ..drawing.canvas import Align, Canvas, ColorTransfer, configured, DECODED, draw_batch, DrawType, FontStyle, programs, QUAD, Rect, Shadow, UNCLIPPED
 from ..drawing.handlers import Refresh
-from ..elements.gizmos import Gizmo, GizmoGroup, TargetHandler
+from ..elements.gizmos import GizmoGroup, point_handle, TargetHandler
 from ..layout.members import Member
-from ..layout.rows import Layout, Property, Separator
+from ..layout.rows import Layout, native_row, Property
 from ..resources.icons import Icon
 from ..resources.previews import Texture
 from ..resources.theme import Color, display_color, HdrDisplay, Metrics
@@ -121,11 +121,11 @@ class CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
     def drawn(self, state: Texture[tuple[str, str]], canvas: Canvas) -> None:
         """Draws the plate preserving wide-gamut and HDR values when HDR display output is active, then rule and captions."""
         (texture, names), metrics = state, canvas.metrics
-        style, tint = metrics.preferences.ui_styles[0].widget, display_color(metrics.preferences.themes[0].image_editor.metadatatext)
+        style = metrics.styles.widget
+        tint = display_color(metrics.preferences.themes[0].image_editor.metadatatext)
         strokes = (*((shadow.color, shadow.offset) for shadow in Shadow.of(metrics).to_list()), (tint, (0.0, 0.0)))
-        preserve_hdr = HdrDisplay.read(bpy.context.window, bpy.context.scene).active
 
-        def pictured(plate: Rect, channels: str) -> None:
+        def pictured(plate: Rect, channels: str, *, preserve_hdr: bool) -> None:
             match channels:
                 case "COLOR":
                     Canvas.picture(texture, plate, blend="NONE", transfer=ColorTransfer.RAW)
@@ -157,19 +157,20 @@ class CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
 
             seq.iter(stroked)(strokes)
 
-        def composed(laid: CompareLayout, channels: str) -> None:
-            canvas.clipped(laid.clip, partial(pictured, laid.plate, channels))
+        def composed(laid: CompareLayout, channels: str, *, preserve_hdr: bool) -> None:
+            canvas.clipped(laid.clip, partial(pictured, laid.plate, channels, preserve_hdr=preserve_hdr))
             seq.iter(ruled)(laid.rule.to_list())
             seq.iter(lambda row: canvas.label(row[0], (row[1], row[2]), tint, FontStyle(size=style, align=row[3])))(laid.captions)
 
         match canvas.space:
-            case bpy.types.SpaceImageEditor(display_channels=channels, zoom=zoom):
+            case bpy.types.SpaceImageEditor(display_channels=channels, zoom=zoom, render_scene=render_scene):
                 across, up = float(zoom[0]), float(zoom[1])
                 match self.compare(bpy.context):
                     case Some(compare):
                         laid = CompareLayout.of(compare, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
                         texture.filter_mode(min(across, up) < 1.0)
-                        canvas.clipped(canvas.extent, partial(composed, laid, channels))
+                        hdr = HdrDisplay.read(bpy.context.window, render_scene or bpy.context.scene)
+                        canvas.clipped(canvas.extent, partial(composed, laid, channels, preserve_hdr=hdr.active))
                     case _:
                         return
             case _:
@@ -293,7 +294,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Layout(
                 rows=(
                     Property(target=Member(root=self.state, path=("mode",)), icon=Some(self.icon)),
-                    Separator(keywords={"type": "SPACE"}),
+                    native_row(lambda layout: layout.separator(type="SPACE")),
                     Property(target=Member(root=self.state, path=("swapped",)), keywords={"icon_only": True}, icon=Some("ARROW_LEFTRIGHT")),
                 ),
                 visible=Some(self.shown),
@@ -306,8 +307,8 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the compare, its commands, the split handle, the before frame overlay, and its shader release."""
 
         def rows(attached: Attached[Compare], refreshes: tuple[Refresh, ...]) -> Acquisitions:
-            bind = TargetHandler[tuple[float, ...], Wipe](get=self.offset, set=partial(self.moved, attached))
-            handle = Gizmo(kind="GIZMO_GT_move_3d", place=self.handle, bind=bind, properties={"scale_basis": HANDLE, "draw_style": "RING_2D"})
+            bind = TargetHandler[Wipe].vector(read=self.offset, write=partial(self.moved, attached))
+            handle = point_handle(bind, size=HANDLE, space=Some(self.handle))
             return (
                 self.showing,
                 self.mirroring,

@@ -1,7 +1,7 @@
 """Darkroom sidebar, editor transitions, and workflow extension rows."""
 
-from collections.abc import Iterable, Mapping
-from enum import auto, Enum, StrEnum
+from collections.abc import Hashable, Iterable, Mapping
+from enum import auto, Enum
 from functools import partial
 from types import MappingProxyType
 from typing import Annotated, Final, override
@@ -11,29 +11,30 @@ from bl_ui.space_node import NODE_HT_header
 from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
-from expression.collections import seq
 
 from rasm.blender.commands.keymaps import Chord, Keymap
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
-from rasm.blender.commands.placements import Placement, PopupKind, PopupTarget
+from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
+from rasm.blender.commands.placements import Placement
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Declaration
+from rasm.blender.data.lifecycle.registration import acquired_rows, Declaration
 from rasm.blender.data.rna.conditions import Condition, Setting
 from rasm.blender.data.rna.descriptors import Descriptor, written
 from rasm.blender.data.rna.enums import enum_choices
 from rasm.blender.data.rna.paths import rooted, Struct
+from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender.render.compositor.effects import Entry
 from rasm.blender.render.outputs.framing import camera_border, FrameSize, selection_border
 from rasm.blender.render.outputs.paths import ScenePaths
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.elements.menus import Append
 from rasm.blender.ui.elements.panels import Panel, PanelCopy, Sidebar
+from rasm.blender.ui.images.slices import SliceView
 from rasm.blender.ui.images.views import RESULT
 from rasm.blender.ui.layout.members import Member
-from rasm.blender.ui.layout.rows import aligned, Collapsible, Keywords, Layout, Opens, OperatorButton, Property, RowContent, Separator
+from rasm.blender.ui.layout.rows import aligned, Collapsible, Keywords, Layout, native_row, OperatorButton, Property, RowContent
 from rasm.blender.ui.layout.sections import Section
 from rasm.blender.ui.layout.text import Label
-from rasm.blender.ui.layout.widgets import SceneCompositorEffects
+from rasm.blender.ui.resources.icons import Icon
 from rasm.blender.ui.screens.areas import Arrangement, EditorState, Located
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -44,8 +45,9 @@ from .effects.grade.primary import tone_deck
 from .render.workflow import delivery, production, render_picture
 from .review.metering import meter
 from .review.proof import finer_strip, proof, proof_revision, STRIP, strip_proof, wider_strip
-from .review.results import clipping, cycle_loupe, FrameCharts, history, hold_original, scopes, toggle_chrome
-from .tiff import inspection, TIFF_INSPECTION
+from .review.results import clipping, cycle_loupe, FrameCharts, history, scopes
+from .review.viewer import hold_original, IMAGE_SPACE, toggle_chrome
+from .tiff import inspection
 from .views import camera_controls, styles
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -60,7 +62,7 @@ class StripMode(Enum):
     VIEWS = auto()
 
 
-class WorkflowSlot(StrEnum):
+class WorkflowSlot(Enum):
     """Extension hook slots inside the Darkroom sidebar for sibling view, camera, lighting, and wall workflows."""
 
     STYLE_SLICES = auto()
@@ -75,14 +77,12 @@ class WorkflowSlot(StrEnum):
 
 CATEGORY: Final = "Darkroom"
 VIEW_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))
-IMAGE_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
 COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=("CompositorNodeTree",))
 BORDER_ENABLED: Final = Setting(descriptor=Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["use_border"]))
-EFFECT_MENU: Final = PopupTarget(effect_chain.rows.menu.key, PopupKind.MENU)
+EFFECT_MENU: Final = effect_chain.rows.menu
 SHOW_CHORD: Final[Chord] = {"type": "D", "alt": 1, "shift": 1}
 FIND_CHORD: Final[Chord] = {"type": "K", "alt": 1, "shift": 1}
 REVIEW_CHORD: Final[Chord] = {"type": "R", "alt": 1, "shift": 1}
-WORKFLOW_HOOKS: Final[dict[WorkflowSlot, list[RowContent]]] = {slot: [] for slot in WorkflowSlot}
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -127,21 +127,6 @@ MODEL_AVAILABLE: Final = IMAGE_SPACE & ModelAvailable()
 WORKFLOW_STRIP: Final = Attachment(key="workflow_strip", form=WorkflowStrip, owner=bpy.types.Screen)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [HOOKS]
-
-
-def register_workflow_rows(slot: WorkflowSlot, *entries: RowContent) -> None:
-    """Appends declarative rows into one `WorkflowSlot` for sibling workflows without creating circular imports."""
-    bucket = WORKFLOW_HOOKS[slot]
-    seq.iter(bucket.append)(entry for entry in entries if entry not in bucket)
-
-
-def slot_layout(slot: WorkflowSlot, *, visible: Option[Condition] = NOTHING, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] = MappingProxyType({})) -> Layout:
-    """Declarative slot layout realizing both static `extensions` and registered `WORKFLOW_HOOKS` rows."""
-    extra = extensions.get(slot, ())
-    return Layout(builder=Some(lambda _identity: Ok((*extra, *WORKFLOW_HOOKS[slot]))), visible=visible)
-
 
 # --- [READOUTS]
 
@@ -251,13 +236,17 @@ def toggle_difference_proof(call: Call[Empty]) -> Outcome[Answer]:
         match tuple(difference.entries(call.identity, scene)):
             case (*_, existing):
                 enabled = not existing.enable_for_preview
-                return (
-                    written(existing, ("enable_for_preview",), enabled)
-                    .bind(lambda _: written(existing, ("enable_for_render",), enabled))
-                    .map(lambda _: Done(notes=(("INFO", "Difference proof shown" if enabled else "Difference proof hidden"),)))
+                return assigned(existing, {("enable_for_preview",): enabled, ("enable_for_render",): enabled}).map(
+                    lambda _: Done(notes=(("INFO", "Difference proof shown" if enabled else "Difference proof hidden"),))
                 )
             case _:
-                return effect_chain.rows.placed(call.identity, scene, difference, Entry(Difference())).map(lambda _: Done(notes=(("INFO", "Placed signed-difference proof"),)))
+                return effect_chain.rows.placed(call.identity, scene, difference, Entry(Difference())).map(
+                    lambda entry: (
+                        Done(notes=(("INFO", "Placed signed-difference proof"),))
+                        if effect_chain.rows.row(call.identity, entry) == Some(difference)
+                        else Unchanged(reason=f"{entry.name} occupies the diagnostics slot")
+                    )
+                )
 
     return rooted(bpy.types.Scene, call.context).bind(toggled)
 
@@ -265,29 +254,28 @@ def toggle_difference_proof(call: Call[Empty]) -> Outcome[Answer]:
 # --- [LAYOUTS] --------------------------------------------------------------------------
 
 
-def strip_content(identity: Identity, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]]) -> Outcome[tuple[RowContent, ...]]:
-    """Builds the four Unified Strip modalities conditioned on the active screen's `StripMode`."""
-    ready = ProofReady(identity=identity)
-    pages: Mapping[StripMode, tuple[RowContent, ...]] = {
-        StripMode.LOOKS: (
-            Layout(rows=(OperatorButton(target=proof.opening, condition=Some(ready), keywords={"text": "Compare Looks"}, icon=Some("ARROW_LEFTRIGHT")),), visible=Some(RESULT), prerequisites=(proof,)),
-            effect_chain.stacks.look,
-            film_controls,
-        ),
-        StripMode.STYLES: (Layout(rows=(styles,), visible=Some(VIEW_SPACE)), slot_layout(WorkflowSlot.STYLE_SLICES, visible=Some(VIEW_SPACE), extensions=extensions)),
+def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) -> Mapping[StripMode, tuple[RowContent, ...]]:
+    """Declares the strip pages and the resources their controls need."""
+
+    def comparison[K: Hashable](view: SliceView[K], title: str, icon: Icon) -> Layout:
+        return Layout(
+            builder=Some(lambda identity: Ok((OperatorButton(target=view.opening, condition=Some(ProofReady(identity=identity)), keywords={"text": title}, icon=Some(icon)),))),
+            visible=Some(RESULT),
+            prerequisites=(view,),
+        )
+
+    return {
+        StripMode.LOOKS: (comparison(proof, "Compare Looks", "ARROW_LEFTRIGHT"), effect_chain.stacks.look, film_controls),
+        StripMode.STYLES: (Layout(rows=(styles,), visible=Some(VIEW_SPACE)), Layout(rows=extensions.get(WorkflowSlot.STYLE_SLICES, ()), visible=Some(VIEW_SPACE))),
         StripMode.TEST_STRIP: (
-            Layout(
-                rows=(OperatorButton(target=strip_proof.opening, condition=Some(ready), keywords={"text": "Parameter Test Strip"}, icon=Some("SEQ_STRIP_DUPLICATE")),),
-                visible=Some(RESULT),
-                prerequisites=(strip_proof,),
-            ),
+            comparison(strip_proof, "Parameter Test Strip", "SEQ_STRIP_DUPLICATE"),
             Property(target=Member(root=STRIP, path=("count",)), keywords={"slider": True}),
             Layout(rows=(OperatorButton(target=finer_strip, keywords={"text": "Finer"}), OperatorButton(target=wider_strip, keywords={"text": "Wider"})), container=Some(aligned)),
         ),
         StripMode.VIEWS: (
             Layout(rows=(camera_controls,), visible=Some(VIEW_SPACE)),
-            slot_layout(WorkflowSlot.CAMERA_PLAN, visible=Some(VIEW_SPACE), extensions=extensions),
-            Label(text=partial(framing_pixels, identity)),
+            Layout(rows=extensions.get(WorkflowSlot.CAMERA_PLAN, ()), visible=Some(VIEW_SPACE)),
+            Layout(builder=Some(lambda identity: Ok((Label(text=partial(framing_pixels, identity)),)))),
             Property(target=Member(root=bpy.types.Scene, path=("render", "resolution_percentage")), keywords={"text": "Scale", "slider": True}),
             Layout(
                 rows=(
@@ -303,20 +291,24 @@ def strip_content(identity: Identity, extensions: Mapping[WorkflowSlot, tuple[Ro
                 key=Some("production_queue"),
                 title=Some("Production & Queue"),
                 default_closed=True,
-                rows=(*production, slot_layout(WorkflowSlot.NIGHT_QUEUE, extensions=extensions), slot_layout(WorkflowSlot.MORNING_WALL, extensions=extensions)),
+                rows=(*production, *extensions.get(WorkflowSlot.NIGHT_QUEUE, ()), *extensions.get(WorkflowSlot.MORNING_WALL, ())),
             ),
         ),
     }
-    return (
-        WORKFLOW_STRIP
-        .bound(identity)
-        .bind(lambda held: Descriptor.resolve(held.owner, (held.name, "mode"), bpy.types.EnumProperty))
-        .map(lambda descriptor: tuple(Layout(rows=rows, visible=Some(Setting(descriptor=descriptor, accepted=(mode.name,)))) for mode, rows in pages.items()))
-    )
 
 
 def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] = MappingProxyType({})) -> Panel:
     """Builds Darkroom's declarative sidebar panel with Primary Tone Deck, Unified Strip, Layers & Effects, and Files Sentence."""
+    pages = strip_pages(extensions)
+
+    def strip_content(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
+        return (
+            WORKFLOW_STRIP
+            .bound(identity)
+            .bind(lambda held: Descriptor.resolve(held.owner, (held.name, "mode"), bpy.types.EnumProperty))
+            .map(lambda descriptor: tuple(Layout(rows=rows, visible=Some(Setting(descriptor=descriptor, accepted=(mode.name,)))) for mode, rows in pages.items()))
+        )
+
     return Panel(
         section=Section(
             key="editor_workflow",
@@ -366,7 +358,7 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                     opened=True,
                     rows=(
                         Layout(rows=(Property(target=Member(root=WORKFLOW_STRIP, path=("mode",)), keywords={"expand": True}),), container=Some(aligned)),
-                        Layout(builder=Some(lambda identity: strip_content(identity, extensions)), prerequisites=(proof, strip_proof, styles, camera_controls, film_controls)),
+                        Layout(builder=Some(strip_content), prerequisites=acquired_rows(row for rows in pages.values() for row in rows)),
                     ),
                 ),
                 Collapsible(
@@ -376,16 +368,16 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                         Layout(
                             rows=(
                                 Property(target=Member(root=bpy.types.Scene, path=("render", "use_compositing")), keywords={"text": "Composite", "toggle": True}),
-                                Opens(target=EFFECT_MENU, keywords={"text": "Add Effect"}, icon=Some("ADD")),
+                                EFFECT_MENU.opener(text="Add Effect", icon=Some("ADD")),
                                 OperatorButton(target=toggle_difference_proof, keywords={"text": "Difference"}, icon=Some("OVERLAY")),
                             ),
                             container=Some(aligned),
                         ),
-                        SceneCompositorEffects(),
+                        native_row(lambda layout: layout.template_scene_compositor_effects()),
                         effect_chain.editor.section,
                         effect_chain.stacks.section(),
                         meter,
-                        slot_layout(WorkflowSlot.LIGHT_EYEDROPPER, extensions=extensions),
+                        *extensions.get(WorkflowSlot.LIGHT_EYEDROPPER, ()),
                     ),
                 ),
                 Collapsible(
@@ -404,18 +396,16 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                         Property(target=Member(root=ScenePaths.attachment, path=("template",)), keywords={"text": "Template"}),
                         delivery,
                         Layout(rows=(history.section(),), visible=Some(IMAGE_SPACE)),
-                        Separator(keywords={"type": "LINE"}),
+                        native_row(lambda layout: layout.separator(type="LINE")),
                         inspection,
-                        slot_layout(WorkflowSlot.FILES_EXTRAS, extensions=extensions),
+                        *extensions.get(WorkflowSlot.FILES_EXTRAS, ()),
                     ),
                 ),
             ),
         ),
-        at=Sidebar(space="VIEW_3D", category=CATEGORY, icon=Some("IMAGE_DATA")),
-        copies=(
-            PanelCopy(at=Sidebar(space="IMAGE_EDITOR", category=CATEGORY, icon=Some("IMAGE_DATA"))),
-            PanelCopy(at=Sidebar(space="NODE_EDITOR", category=CATEGORY, icon=Some("IMAGE_DATA")), condition=Some(COMPOSITOR_SPACE)),
-        ),
+        at=Sidebar(space="VIEW_3D", category=CATEGORY),
+        copies=(PanelCopy(at=Sidebar(space="IMAGE_EDITOR", category=CATEGORY)), PanelCopy(at=Sidebar(space="NODE_EDITOR", category=CATEGORY), condition=Some(COMPOSITOR_SPACE))),
+        icon="IMAGE_DATA",
         options=frozenset({"HIDE_HEADER"}),
     )
 
@@ -425,17 +415,16 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
 OPEN_BUTTON: Final = OperatorButton(target=show_darkroom, keywords={"text": CATEGORY})
 rows: Final[tuple[Declaration, ...]] = (
     WORKFLOW_STRIP,
-    TIFF_INSPECTION,
     workflow_panel(),
     Append(target=VIEW3D_HT_header, rows=(OPEN_BUTTON,)),
     Append(target=IMAGE_HT_header, rows=(OPEN_BUTTON,)),
     Append(target=NODE_HT_header, rows=(OPEN_BUTTON,), condition=Some(COMPOSITOR_SPACE)),
-    Keymap(keymap="3D View", bindings=((SHOW_CHORD, Placement(show_darkroom)), (FIND_CHORD, Placement(EFFECT_MENU)), (REVIEW_CHORD, Placement(review_render)))),
+    Keymap(keymap="3D View", bindings=((SHOW_CHORD, Placement(show_darkroom)), (FIND_CHORD, EFFECT_MENU.popup), (REVIEW_CHORD, Placement(review_render)))),
     Keymap(
         keymap="Image",
         bindings=(
             (SHOW_CHORD, Placement(show_darkroom)),
-            (FIND_CHORD, Placement(EFFECT_MENU)),
+            (FIND_CHORD, EFFECT_MENU.popup),
             (REVIEW_CHORD, Placement(return_to_model)),
             ({"type": "L", "alt": 1, "shift": 1}, Placement(proof.opening)),
             ({"type": "T", "alt": 1, "shift": 1}, Placement(strip_proof.opening)),
@@ -446,4 +435,4 @@ rows: Final[tuple[Declaration, ...]] = (
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["WorkflowSlot", "register_workflow_rows", "rows", "workflow_panel"]
+__all__ = ["WorkflowSlot", "rows", "workflow_panel"]

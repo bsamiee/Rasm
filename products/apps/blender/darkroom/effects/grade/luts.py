@@ -21,15 +21,15 @@ from rasm.blender.data.rna.paths import rooted
 from rasm.blender.data.rna.properties import Callbacks
 from rasm.blender.nodes.interface import Interface, Socket
 from rasm.blender.nodes.terms import Expr
-from rasm.blender.render.color.luts import FORMATS, reloaded
+from rasm.blender.render.color.luts import extension, reloaded, Writing
 from rasm.blender.render.color.spaces import ColorSpace
 from rasm.blender.render.compositor import color_ops
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, FromFile, Mix, Prepared, Stage
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, FromFile, Mix, Prepared, Stage
 from rasm.blender.render.compositor.entries import Named
 from rasm.blender.render.compositor.inputs import captured, entered, GraphInputs, path_key, value, valued
 from rasm.blender.render.compositor.luts import latticed, tabled, TILES
 from rasm.blender.render.compositor.workspace import FilePath
-from rasm.imaging.color.luts import corrections, cube_split, Lattice, LutFormat, LutOutput, Rational
+from rasm.imaging.color.luts import corrections, cube_split, Lattice, LutFormat, Rational
 from rasm.imaging.color.processors import bracketed, converted, processor
 from rasm.imaging.files.buffers import located, pixels
 from rasm.records.faults import combined, Fault, joined, Outcome, Reason, typed
@@ -74,10 +74,10 @@ class Imported(Named):
     correction: Annotated[str, bpy.props.EnumProperty(name="Correction", items=())]
 
 
-class Exported(Named):
+class Exported(Writing):
     """Correction written in an exact transform format, alone or resolved between scene-linear conversions."""
 
-    format: Annotated[str, bpy.props.EnumProperty(name="Format", items=choices((row.name, f"{row.name} (.{row.extension})", "") for row in LutFormat.writable()))]
+    name: Annotated[str, bpy.props.StringProperty(name="Entry", description="Compositor entry name")]
     source: Annotated[str, bpy.props.EnumProperty(name="Source", items=enum_choices(Source))]
 
 
@@ -191,7 +191,7 @@ def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
         .map(valued)
         .bind(cdl_transform)
         .bind(operations)
-        .bind(lambda built: LutOutput(format=FORMATS[properties.format]).written({call.paths[0]: built}))
+        .bind(lambda built: properties.writer.written({call.paths[0]: built}))
         .map(Done.wrote)
     )
 
@@ -220,7 +220,6 @@ cdl: Final = CompositorEffect(
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(SLOPE, OFFSET, POWER, SATURATION)),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("cdl", "asc cdl", "slope offset power", "color decision list", "ccc", "cc", "color timing", "saturation", "sop"),
     main=path_key(SATURATION),
     usual=(0.0, 2.0),
@@ -231,14 +230,13 @@ cdl: Final = CompositorEffect(
             invoke=Some(Open[Imported](extensions=lambda _properties: LutFormat.readable_suffixes())),
             callbacks=Some(lambda identity: {"correction": Callbacks[Imported](items=partial(named_corrections, identity))}),
         ),
-        Operator(form=Exported, run=export_cdl, invoke=Some(Save[Exported](extensions=lambda properties: (f".{FORMATS[properties.format].extension}",))), options=frozenset()),
+        Operator(form=Exported, run=export_cdl, invoke=Some(Save[Exported](extensions=extension)), options=frozenset()),
     ),
 )
 lookup: Final = CompositorEffect(
     Lookup,
     mix=Mix.STRAIGHT,
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("lut", "lookup", "3d lut", "cube", "clf", "ctf", "color lookup", "film lut", "show lut", "transform"),
     source=FromFile(extensions=LutFormat.readable_suffixes, of=lambda path: Lookup(source=path)),
     registers=(TILES, Operator(form=Named, run=lookup_reload)),

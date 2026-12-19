@@ -46,7 +46,7 @@ def _routed(routing: PassRouting, scene: bpy.types.Scene, passes: Passes, /) -> 
     seq.iter(apply)(scene.view_layers)
 
 
-def _placed(registered: Registered, scene: bpy.types.Scene, root: Path, layers: int, passes: Passes, /) -> tuple[PassRouting, OutputPath, bpy.types.NodeTree]:
+def _placed(registered: Registered, scene: bpy.types.Scene, root: Path, layers: int, /) -> tuple[PassRouting, OutputPath, bpy.types.NodeTree]:
     """Binds routing, adds view layers up to `layers`, routes them, and places the scene's render path, which builds the routing group."""
     routing = settled(RoutingRow.bound(registered((ScenePaths(), RoutingRow()))))
     settled(written(scene.render, ("engine",), "CYCLES"))
@@ -58,7 +58,7 @@ def _placed(registered: Registered, scene: bpy.types.Scene, root: Path, layers: 
         scene.view_layers.new(f"Layer {index:02d}")
 
     seq.iter(add_layer)(range(1, layers))
-    _routed(routing, scene, passes)
+    _routed(routing, scene, _DIFFUSE)
     settled(routing.placed(scene, path))
     return routing, path, routing.held(scene).value
 
@@ -69,7 +69,9 @@ def _placed(registered: Registered, scene: bpy.types.Scene, root: Path, layers: 
 @pytest.mark.parametrize("passes", [pytest.param(_DIFFUSE, id="passes=diffuse"), pytest.param(_EVERY, id="passes=every")])
 def test_view_layer_routed(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, layers: int, passes: Passes) -> None:
     """Measures the reconciliation of a built routing group finding every view layer's passes and File Output nodes in place."""
-    routing, path, tree = _placed(registered, scene, render_output_dir, layers, passes)
+    routing, path, tree = _placed(registered, scene, render_output_dir, layers)
+    _routed(routing, scene, passes)
+    settled(routing.reconciled(scene, bpy.context, Ok(path)))
     built, before = digest_node_tree(tree), datablock_counts()
 
     def reconcile() -> object:
@@ -85,19 +87,19 @@ def test_view_layer_routed(benchmark: BenchmarkFixture, registered: Registered, 
 
 def test_view_layer_rerouted(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, layers: int) -> None:
     """Measures the reconciliation widening every view layer's routing from diffuse to every pass, the diffuse routing reconciled again in setup."""
-    routing, path, tree = _placed(registered, scene, render_output_dir, layers, _DIFFUSE)
+    routing, path, tree = _placed(registered, scene, render_output_dir, layers)
     narrow, before = digest_node_tree(tree), datablock_counts()
 
     def narrowed() -> None:
         _routed(routing, scene, _DIFFUSE)
         settled(routing.reconciled(scene, bpy.context, Ok(path)))
-        assert digest_node_tree(tree) == narrow
         _routed(routing, scene, _EVERY)
 
     benchmark.pedantic(lambda: settled(routing.reconciled(scene, bpy.context, Ok(path))), setup=narrowed, rounds=30, warmup_rounds=1)
     wide = digest_node_tree(tree)
     assert wide != narrow
     assert all(layer.use_pass_z and layer.use_pass_diffuse_direct and layer.use_pass_glossy_direct for layer in scene.view_layers)
-    narrowed()
-    assert datablock_counts() == before
+    _routed(routing, scene, _DIFFUSE)
+    settled(routing.reconciled(scene, bpy.context, Ok(path)))
+    assert (digest_node_tree(tree), datablock_counts()) == (narrow, before)
     benchmark.extra_info["digest"] = wide

@@ -24,12 +24,13 @@ from ...commands.placements import Placement
 from ...data.lifecycle.acquisitions import Tier
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Resource
+from ...data.lifecycle.registries import PresetPath
 from ...data.rna.conditions import Scoped
 from ...data.rna.descriptors import Descriptor, Value
 from ...data.rna.paths import is_collection, Native, rna, rna_definition, RnaPath, rooted, Struct, struct_at
 from ...data.rna.snapshots import Applied, Snapshot
 from ...errors import HostReason
-from ...settings.presets import Preset, PRESET_PATH
+from ...settings.presets import Preset
 from .rows import ConditionalRow, Keywords, operator_button, OperatorButton, realized, RowDraw
 
 if TYPE_CHECKING:
@@ -172,19 +173,14 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         return MappingProxyType({
             StoreCommand.APPLY: StoreCommand.APPLY.command(stem, Named, self.apply_preset),
             StoreCommand.STEP: StoreCommand.STEP.command(stem, Offset, self.step_preset),
-            StoreCommand.SAVE: StoreCommand.SAVE.command(stem, Saved, self.save_preset, Some(Popup(partial(bpy.types.WindowManager.invoke_props_dialog)))),
-            StoreCommand.DELETE: StoreCommand.DELETE.command(
-                stem, Named, self.delete_preset, Some(Popup[Named](partial(bpy.types.WindowManager.invoke_confirm, confirm_text="Remove", icon="WARNING"), message=Some(partial(asked, "Remove {}"))))
-            ),
+            StoreCommand.SAVE: StoreCommand.SAVE.command(stem, Saved, self.save_preset, Some(Popup.dialog())),
+            StoreCommand.DELETE: StoreCommand.DELETE.command(stem, Named, self.delete_preset, Some(Popup[Named].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}")))),
             StoreCommand.IMPORT: StoreCommand.IMPORT.command(stem, Empty, self.import_presets, Some(Open[Empty](extensions=json))),
             StoreCommand.EXPORT: StoreCommand.EXPORT.command(stem, Named, self.export_preset, Some(Save[Named](extensions=json))),
             StoreCommand.REPLACE: StoreCommand.REPLACE.command(
-                stem,
-                Named,
-                self.replace_preset,
-                Some(Popup[Named](partial(bpy.types.WindowManager.invoke_confirm, confirm_text="Replace"), message=Some(partial(asked, "Replace preset {} with current values?")))),
+                stem, Named, self.replace_preset, Some(Popup[Named].confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?")))
             ),
-            StoreCommand.RENAME: StoreCommand.RENAME.command(stem, Renamed, self.rename_preset, Some(Popup(partial(bpy.types.WindowManager.invoke_props_dialog))), Some(renaming)),
+            StoreCommand.RENAME: StoreCommand.RENAME.command(stem, Renamed, self.rename_preset, Some(Popup.dialog()), Some(renaming)),
         })
 
     def apply_preset(self, call: Call[Named]) -> Outcome[Answer]:
@@ -292,7 +288,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
             finally:
                 self._catalog_cache.pop(identity.package, None)
 
-        return (PRESET_PATH, CATALOGS, (Tier.RESOURCES, cache_scope()), *self.commands.values())
+        return (PresetPath(), CATALOGS, (Tier.RESOURCES, cache_scope()), *self.commands.values())
 
 
 class Captured(msgspec.Struct, frozen=True, kw_only=True):

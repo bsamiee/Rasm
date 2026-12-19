@@ -23,7 +23,7 @@ import PyOpenColorIO
 from rasm.blender.commands.keymaps import Button, Chord
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
 from rasm.blender.commands.placements import Placement
-from rasm.blender.data.ids.ids import Handle
+from rasm.blender.data.ids.references import Handle
 from rasm.blender.data.lifecycle.events import updated
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.lifecycle.registration import Acquisitions, Declaration, DepsgraphHandler, FileHandlerHook, Resource, SceneHandler, Subscription
@@ -34,7 +34,7 @@ from rasm.blender.data.rna.paths import root_in, rooted
 from rasm.blender.data.rna.properties import annotated
 from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender.errors import HostReason
-from rasm.blender.render.color.spaces import file_colorspace, viewed
+from rasm.blender.render.color.spaces import viewed, working_space
 from rasm.blender.render.compositor.effects import CompositorEffect
 from rasm.blender.render.compositor.entries import Enabled
 from rasm.blender.render.compositor.inputs import captured, entered, path_key, value, valued
@@ -44,27 +44,26 @@ from rasm.blender.render.previews import queue
 from rasm.blender.render.previews.fingerprints import HotFingerprint, REVISIONS
 from rasm.blender.render.previews.queue import Latest, PreviewFeed, PreviewQueue, Rank
 from rasm.blender.render.previews.runtime import PreviewScene, Sampling
-from rasm.blender.scene.cameras import viewport_camera
+from rasm.blender.scene.cameras import CameraProjection, matrix_rows, viewport_camera
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.drawing.canvas import Align, Canvas, configured, draw_batch, FontStyle, programs, Rect
 from rasm.blender.ui.drawing.handlers import Drawing, DrawingPart, Overlay, Signal
 from rasm.blender.ui.drawing.offscreen import DEFAULT_FALLBACK_SIDE, LUMINANCE_REDUCERS, LuminanceHistogram, OFFSCREEN_PROGRAMS, OFFSCREENS
 from rasm.blender.ui.elements.panels import Child, Panel
 from rasm.blender.ui.elements.tools import Tool, Tools
-from rasm.blender.ui.images.views import FrameBox, FrameQuad, FrameRegion, Picked, picking
+from rasm.blender.ui.images.regions import FrameRegion, Picked, picking
 from rasm.blender.ui.layout.rows import OperatorButton
 from rasm.blender.ui.layout.sections import Section
 from rasm.blender.ui.layout.stores import Store
 from rasm.blender.ui.resources.theme import Metrics
 from rasm.blender.ui.screens.areas import AreaQuery, AreaRef, Located
-from rasm.blender.ui.screens.projection import CameraProjection, matrix_rows
 from rasm.imaging.analysis.metering import Meter, Samples
 from rasm.imaging.color.colorimetry import bradford_matrix
 from rasm.imaging.color.luts import Lattice, Logarithmic
 from rasm.imaging.color.processors import basis, curve_transform, DisplayView, GRAY, luma, processor, WorkingSpace
 from rasm.imaging.files.buffers import applied
 from rasm.imaging.files.images import ImageFile
-from rasm.imaging.geometry.frames import Region
+from rasm.imaging.geometry.frames import Quad, Region
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
 
 from ..catalog import effect_chain
@@ -109,15 +108,14 @@ class Metering(bpy.types.PropertyGroup):
     follow: Annotated[Follow, bpy.props.PointerProperty(type=Follow, name="Viewport Response")]
 
     @property
-    def bounds(self) -> Option[FrameBox]:
+    def bounds(self) -> Option[Region]:
         """Normalizes the stored corners when the region is enabled."""
-        return Some(FrameBox.bounding(numpy.asarray(self.region, dtype=numpy.float64).reshape(2, 2))) if self.use_region else NOTHING
+        return Some(Region.bounding(numpy.asarray(self.region, dtype=numpy.float64).reshape(2, 2))) if self.use_region else NOTHING
 
     @property
     def meter(self) -> Meter:
         """Luminance meter covering the whole frame while the region is off."""
-        region = self.bounds.map(lambda box: Region(left=box.left, bottom=box.bottom, right=box.right, top=box.top)).default_value(Region())
-        return Meter(low=self.low, high=self.high, center_weight=self.center, region=region)
+        return Meter(low=self.low, high=self.high, center_weight=self.center, region=self.bounds.default_value(Region()))
 
 
 class ViewportDigest(msgspec.Struct, frozen=True, kw_only=True):
@@ -130,7 +128,7 @@ class ViewportDigest(msgspec.Struct, frozen=True, kw_only=True):
     view_matrix: tuple[tuple[float, ...], ...]
     window_matrix: tuple[tuple[float, ...], ...]
     size: tuple[int, int]
-    meter_state: tuple[float, float, float, bool, tuple[float, ...], float, bool]
+    meter_state: tuple[Meter, float]
 
 
 class CachedMeter(msgspec.Struct, frozen=True, kw_only=True):
@@ -139,13 +137,6 @@ class CachedMeter(msgspec.Struct, frozen=True, kw_only=True):
     stops: float
     used_compute: bool
     working_space: str
-
-
-class MeterHud(msgspec.Struct, frozen=True, kw_only=True):
-    """Cached reticle region and EV readout for `POST_PIXEL` drawing."""
-
-    reading: Option[CachedMeter]
-    region: Option[FrameBox]
 
 
 # --- [STATE] ----------------------------------------------------------------------------
@@ -163,7 +154,7 @@ PENDING_DIGESTS: Final = Resource[dict[tuple[int, AreaRef], ViewportDigest]](mad
 
 def active_working_space(config: PyOpenColorIO.Config) -> WorkingSpace | str:
     """Resolves Blender 5.4 `bpy.data.colorspace.working_space` in `config`, falling back to `ROLE_SCENE_LINEAR`."""
-    current = file_colorspace().working
+    current = working_space()
     return current if current.resolved(config).is_ok() else PyOpenColorIO.ROLE_SCENE_LINEAR
 
 
@@ -177,7 +168,7 @@ def viewport_digest(identity: Identity, scene: bpy.types.Scene, space: bpy.types
         view_matrix=matrix_rows(view.view_matrix),
         window_matrix=matrix_rows(view.window_matrix),
         size=(region.width, region.height),
-        meter_state=(metering.low, metering.high, metering.center, metering.use_region, tuple(map(float, numpy.asarray(metering.region, dtype=numpy.float64))), metering.bias, metering.use_follow),
+        meter_state=(metering.meter, metering.bias),
     )
 
 
@@ -202,7 +193,7 @@ def viewport_projection(scene: bpy.types.Scene, space: bpy.types.SpaceView3D, vi
             return (
                 catch(view.view_matrix.inverted, exception=ValueError)()
                 .map_error(partial(Fault.of, HostReason.REFUSED, "RegionView3D.view_matrix"))
-                .map(lambda pose: CameraProjection(world_from_camera=matrix_rows(pose), clip_from_camera=matrix_rows(view.window_matrix), kind="ORTHO" if perspective == "ORTHO" else "PERSP"))
+                .map(lambda pose: CameraProjection.from_matrices(pose, view.window_matrix, perspective=view.is_perspective))
             )
 
 
@@ -417,6 +408,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             sources = dict.fromkeys(at.window.scene for at in filter(composited, viewports))
             active = tuple((scene, entries) for scene in sources for entries in (AutoExposure.viewport_entries(identity, scene),) if entries)
             following = frozenset(Handle.of(at.window.scene) for at in located)
+            ids = frozenset(handle.uid for handle in following)
+            seq.iter(partial(delitem, DIGESTS[identity]))(tuple(key for key in DIGESTS[identity] if key[0] not in ids))
             readings, huds = READINGS[identity], HUD_READINGS[identity]
             seq.iter(partial(delitem, readings))(readings.keys() - following)
             seq.iter(partial(delitem, huds))(huds.keys() - following)
@@ -472,10 +465,16 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                     .map(lambda proj: crop_projection(proj, metering.meter.region))
                     .bind(
                         lambda proj: OFFSCREENS[identity].draw_view3d(
-                            width, height, located, scene, located.window.view_layer, proj, pixel_format="RGBA16F", do_color_management=use_color_management, draw_overlays=False
+                            width,
+                            height,
+                            located,
+                            scene,
+                            located.window.view_layer,
+                            proj,
+                            lambda texture: LUMINANCE_REDUCERS[identity].reduce(texture, luma_weights=weights),
+                            do_color_management=use_color_management,
                         )
                     )
-                    .bind(lambda texture: LUMINANCE_REDUCERS[identity].reduce(texture, luma_weights=weights))
                     .bind(scored)
                 )
             )
@@ -572,7 +571,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     # --- [HUD_OVERLAY]
 
     @staticmethod
-    def hud_read(identity: Identity, schedule_viewport: Callable[[Handle[bpy.types.Scene], AreaRef, int], None], _metrics: Metrics) -> Outcome[Option[MeterHud]]:
+    def hud_read(identity: Identity, schedule_viewport: Callable[[Handle[bpy.types.Scene], AreaRef, int], None], _metrics: Metrics) -> Outcome[Option[tuple[Option[CachedMeter], Option[Region]]]]:
         """Reads cached EV/reticle state for `POST_PIXEL` drawing and queues a debounced reduction only when the viewport matrix digest changes."""
         match bpy.context.scene, bpy.context.window, bpy.context.area, bpy.context.region, bpy.context.space_data, bpy.context.region_data:
             case (
@@ -585,7 +584,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             ):
                 handle = Handle.of(scene)
 
-                def read_hud(metering: Metering) -> MeterHud:
+                def read_hud(metering: Metering) -> tuple[Option[CachedMeter], Option[Region]]:
                     def scheduled(area_ref: AreaRef) -> None:
                         key = (scene.session_uid, area_ref)
                         digest = viewport_digest(identity, scene, space, view_3d, region, metering)
@@ -598,24 +597,23 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                                 return
 
                     seq.iter(scheduled)(AreaRef.of(window, area).to_list())
-                    return MeterHud(reading=option.of_optional(HUD_READINGS[identity].get(handle)), region=metering.bounds)
+                    return (option.of_optional(HUD_READINGS[identity].get(handle)), metering.bounds)
 
                 return AutoExposure.attachment.read(identity, scene).map(lambda metering: Some(read_hud(metering)) if metering.use_follow else NOTHING)
             case _:
                 return Ok(NOTHING)
 
     @staticmethod
-    def hud_drawn(state: MeterHud, canvas: Canvas) -> None:
+    def hud_drawn(state: tuple[Option[CachedMeter], Option[Region]], canvas: Canvas) -> None:
         """Draws only the cached center/region reticle and cached EV readout in `POST_PIXEL` with zero readback."""
         extent, metrics = canvas.extent, canvas.metrics
-        center_x, center_y = state.region.map(lambda box: (extent.x + 0.5 * (box.left + box.right) * extent.width, extent.y + 0.5 * (box.bottom + box.top) * extent.height)).default_value(
-            extent.center
-        )
+        sampled, region = state
+        center_x, center_y = region.map(lambda box: (extent.x + 0.5 * (box.left + box.right) * extent.width, extent.y + 0.5 * (box.bottom + box.top) * extent.height)).default_value(extent.center)
         arm = float(metrics.scaled(10.0))
         lines = canvas.lines(1.25)
         with Canvas.mapped(Rect(x=center_x, y=center_y, width=arm, height=arm)):
             draw_batch(reticle_batch(), configured(lines, partial(lines[0].uniform_float, "color", (1.0, 1.0, 1.0, 0.65))))
-        match state.reading:
+        match sampled:
             case Some(reading):
                 text = f"EV {reading.stops:+.2f}"
                 font_size = float(metrics.scaled(10.0))
@@ -635,11 +633,11 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Holds event-driven debounced GPU viewport metering (0% idle), cached `POST_PIXEL` HUD, lattice sampling, and meter region handles."""
 
-        def read_region(context: bpy.types.Context) -> Outcome[Option[FrameQuad]]:
-            return root_in(bpy.types.Scene, context).map(lambda scene: self.attachment.read(identity, scene).map(lambda metering: metering.bounds.map(FrameQuad.of_box))).default_value(Ok(NOTHING))
+        def read_region(context: bpy.types.Context) -> Outcome[Option[Quad]]:
+            return root_in(bpy.types.Scene, context).map(lambda scene: self.attachment.read(identity, scene).map(lambda metering: metering.bounds.map(Quad.of_region))).default_value(Ok(NOTHING))
 
-        def write_region(context: bpy.types.Context, quad: FrameQuad) -> Outcome[None]:
-            return rooted(bpy.types.Scene, context).bind(lambda scene: write_meter_region(identity, scene, FrameBox.bounding(numpy.asarray(quad.corners, dtype=numpy.float64))))
+        def write_region(context: bpy.types.Context, quad: Quad) -> Outcome[None]:
+            return rooted(bpy.types.Scene, context).bind(lambda scene: write_meter_region(identity, scene, Region.bounding(numpy.asarray(quad.corners, dtype=numpy.float64))))
 
         def cleared() -> Outcome[None]:
             READINGS[identity].clear()
@@ -696,8 +694,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                     ),
                     Subscription(owner=bpy.types.ColorManagedDisplaySettings, setting=bpy.types.ColorManagedDisplaySettings.bl_rna.properties["display_device"], body=on_settings_change),
                     *(Subscription(owner=bpy.types.View3DShading, setting=bpy.types.View3DShading.bl_rna.properties[name], body=on_settings_change) for name in ("type", "use_compositor")),
-                    Overlay[MeterHud](drawing=Drawing(area=VIEWPORTS, part=DrawingPart(read=partial(self.hud_read, identity, schedule_viewport), drawn=self.hud_drawn), refreshes=(SIGNAL[identity],))),
-                    FrameRegion(key="meter_region", read=read_region, write=write_region, bounds=Some(FrameBox())),
+                    Overlay(drawing=Drawing(area=VIEWPORTS, part=DrawingPart(read=partial(self.hud_read, identity, schedule_viewport), drawn=self.hud_drawn), refreshes=(SIGNAL[identity],))),
+                    FrameRegion(key="meter_region", read=read_region, write=write_region, bounds=Some(Region())),
                 )
             )
 
@@ -722,12 +720,12 @@ def meter_exposure(call: Call[Empty]) -> Outcome[Answer]:
     )
 
 
-def pick_meter_region(call: Call[Picked], box: FrameBox) -> Outcome[Answer]:
+def pick_meter_region(call: Call[Picked], box: Region) -> Outcome[Answer]:
     """Meter the next frame over the picked square."""
     return rooted(bpy.types.Scene, call.context).bind(lambda scene: write_meter_region(call.identity, scene, box)).map(lambda _: Done(notes=(("INFO", "Metering picked region"),)))
 
 
-def write_meter_region(identity: Identity, scene: bpy.types.Scene, box: FrameBox) -> Outcome[None]:
+def write_meter_region(identity: Identity, scene: bpy.types.Scene, box: Region) -> Outcome[None]:
     """Writes a normalized box into the scene meter with the region enabled."""
     return AutoExposure.attachment.read(identity, scene).bind(lambda metering: assigned(metering, {("use_region",): True, ("region",): (box.left, box.bottom, box.right, box.top)}))
 
@@ -754,4 +752,4 @@ rows: Final = (
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AutoExposure", "CachedMeter", "Follow", "MeterHud", "Metering", "ViewportDigest", "histogram_stops", "meter", "meter_exposure", "rows"]
+__all__ = ["AutoExposure", "CachedMeter", "histogram_stops", "meter", "meter_exposure", "rows"]

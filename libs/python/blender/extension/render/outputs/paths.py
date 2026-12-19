@@ -5,12 +5,12 @@ from contextlib import contextmanager
 import datetime
 from functools import partial
 from itertools import chain, count
+import math
 import ntpath
 import os
 from pathlib import Path
 import posixpath
 import re
-import string
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, Self
 
@@ -26,7 +26,7 @@ from rasm.rendering.outputs import Field, Fields, NumberField, NumberKey, Output
 from ...commands.invocations import Suppressible
 from ...commands.native import called
 from ...commands.operators import Answer, Call, Done, Empty, Operator, tallied, Unchanged
-from ...data.ids.ids import Handle
+from ...data.ids.references import Handle
 from ...data.lifecycle.events import located, runtime
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, FileHandlerHook, Registrable, Subscription
@@ -339,8 +339,8 @@ def sanitize_filename(value: str) -> str:
     return f"_{safe[1:]}" if reserved else safe
 
 
-def project_variable_value(variable: bpy.types.ProjectVariable) -> Option[str]:
-    """Formats any Blender 5.4 `ProjectVariable` subtype into its expanded template string."""
+def project_variable_value(variable: bpy.types.ProjectVariable) -> Option[str | int | float]:
+    """Reads project template values with their native numeric types and pathname policy."""
     match variable:
         case bpy.types.ProjectVariableFilepath(value=value):
             return Some(path_bytes(value))
@@ -348,15 +348,47 @@ def project_variable_value(variable: bpy.types.ProjectVariable) -> Option[str]:
             return Some(path_bytes(value))
         case bpy.types.ProjectVariableString(value=value):
             return Some(sanitize_filename(value))
-        case bpy.types.ProjectVariableInteger(value=value):
-            return Some(str(value))
-        case bpy.types.ProjectVariableFloat(value=value):
-            return Some(str(value))
+        case bpy.types.ProjectVariableInteger(value=number):
+            return Some(number)
+        case bpy.types.ProjectVariableFloat(value=decimal):
+            return Some(decimal)
         case _:
             return NOTHING
 
 
-def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[bpy.types.SceneRenderView], *, use_extension: bool, framed: Callable[[str], str] = identity) -> Outcome[str]:
+def template_value(held: str | float, specifier: str | None, /) -> str:
+    """Renders native hash padding and decimal precision with Python's numeric formatting."""
+    match held, specifier, re.fullmatch(r"(#+)?(?:\.(#+))?", specifier or ""):
+        case _, None, _:
+            return str(held)
+        case int() | float(), text, re.Match() as spec if text:
+            whole, fraction = map(len, spec.groups(""))
+            match held, fraction:
+                case int(), 0:
+                    return f"{held:0{whole}d}"
+                case int(), digits:
+                    return f"{held:0{whole}d}.{'0' * digits}"
+                case float(), 0:
+                    decimal, integer = math.modf(held)
+                    rounded = int(integer) + ((-1 if held < 0 else 1) if abs(decimal) >= 0.5 else 0)
+                    return f"{rounded:0{whole}d}"
+                case _, digits:
+                    width = whole + digits + 1 if whole else 0
+                    return f"{held:0{width}.{digits}f}"
+        case _:
+            raise ValueError(f"Invalid format specifier {specifier!r} for {held!r}")
+
+
+def image_path(
+    scene: bpy.types.Scene,
+    base: str,
+    extension: str,
+    view: Option[bpy.types.SceneRenderView],
+    *,
+    use_extension: bool,
+    framed: Callable[[str], str] = identity,
+    node: bpy.types.CompositorNodeOutputFile | None = None,
+) -> Outcome[str]:
     """Resolves Blender 5.4 project variables, native templates, frame padding, suffixes, and extensions.
 
     Args:
@@ -366,21 +398,45 @@ def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[b
         view: Optional camera view for multiview suffixing.
         use_extension: Whether to enforce `extension`.
         framed: Frame-number expansion phase.
+        node: Native File Output node, which owns the node and library template values.
 
     Returns:
         Native path text, or faults for unknown variables or invalid template syntax.
     """
     project = option.of_optional(bpy.data.project)
-    variables = {
+    render = scene.render
+    owner = (node.id_data or scene) if node is not None else scene
+    global_file = bpy.data.filepath
+    library = owner.library
+    library_file = bpy.path.abspath(library.filepath, library=library.parent) if library is not None else global_file
+    variables: dict[str, str | int | float] = {
         NATIVE[TextKey.SCENE]: sanitize_filename(scene.name),
         **dict(option.of_optional(scene.camera).map(lambda camera: (NATIVE[TextKey.CAMERA], sanitize_filename(camera.name))).to_list()),
-        NATIVE[TextKey.FILE]: path_bytes(ntpath.splitext(ntpath.basename(bpy.data.filepath))[0] if bpy.data.filepath else bpy.app.translations.pgettext_data("Unsaved")),
-        **{variable.name: resolved_value for current in project.to_list() for variable in current.variables for resolved_value in project_variable_value(variable).to_list()},
+        **{
+            key: path_bytes(ntpath.splitext(ntpath.basename(file))[0] if file else bpy.app.translations.pgettext_data("Unsaved"))
+            for key, file in ((NATIVE[TextKey.FILE], global_file), ("blend_name_lib", library_file))
+        },
+        "blend_dir": path_bytes(f"{Path(global_file).parent}{os.sep}" if global_file else "./"),
+        "blend_dir_lib": path_bytes(f"{Path(library_file).parent}{os.sep}" if library_file else "./"),
+        "resolution_x": render.resolution_x * render.resolution_percentage // 100,
+        "resolution_y": render.resolution_y * render.resolution_percentage // 100,
+        "fps": render.fps / render.fps_base,
+        **({"node_name": sanitize_filename(node.name)} if node is not None else {}),
+        **{variable.name: resolved_value for current in project.to_list() for variable in reversed(tuple(current.variables)) for resolved_value in project_variable_value(variable).to_list()},
         **project.map(lambda current: {PROJECT_ROOT: path_bytes(current.root_path), "project_name": sanitize_filename(current.name)}).default_value({}),
     }
 
-    def resolved(parts: tuple[tuple[str, str | None, str | None, str | None], ...]) -> str:
-        expanded = path_bytes("".join(literal + (variables[key] if key is not None else "") for literal, key, _, _ in parts))
+    def replaced(token: re.Match[str]) -> str:
+        match token[0]:
+            case "{{" | "}}":
+                return token[0][0]
+            case "{" | "}":
+                raise ValueError(f"Unbalanced template brace at position {token.start()}")
+            case _:
+                return template_value(variables[token[1]], token[2])
+
+    def resolved() -> str:
+        expanded = path_bytes(re.sub(r"\{\{|\}\}|\{([^{}:]*)(?::([^{}]*))?\}|[{}]", replaced, path_bytes(base, 10)))
         mounted = f"/{expanded[0].lower()}{expanded[2:]}" if os.name != "nt" and re.match(r"[A-Za-z]:[/\\]", expanded) else expanded
         prefix = 4 if mounted.startswith("\\\\?\\") else 2 if mounted.startswith("\\\\") else 0
         slashed = mounted[:prefix] + mounted[prefix:].replace("\\", "/")
@@ -393,21 +449,20 @@ def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[b
         numbered = framed(f"{joined}." if dot else joined)
         named = path_suffix(numbered, bpy.app.translations.pgettext_data("Untitled")) if numbered.endswith(separator) else numbered
         written = view_path(scene, named, view)
-        prior = ntpath.splitext(named)[1].lower()
+        prior = ntpath.splitext(written)[1].lower()
         accepted = {".jpg": {".jpg", ".jpeg"}, ".tif": {".tif", ".tiff"}}.get(extension, {extension})
         match use_extension and prior not in accepted:
             case False:
                 return written
             case True:
                 stem, suffix = ntpath.splitext(written)
-                replaced = suffix.lower() in IMAGE_EXTENSIONS
-                target = stem if replaced else written.rstrip(".")
-                return f"{target}{extension}" if len(target.encode(errors="surrogateescape")) + len(extension.encode()) < CAPACITY else written if replaced else target
+                known = suffix.lower() in IMAGE_EXTENSIONS
+                target = stem if known else written.rstrip(".")
+                return f"{target}{extension}" if len(target.encode(errors="surrogateescape")) + len(extension.encode()) < CAPACITY else written if known else target
 
     try:
-        parts = tuple(string.Formatter().parse(path_bytes(base, 10)))
-        return Error(Fault.of(Reason.INVALID, base, ValueError(base))) if any(spec or conversion is not None for _, key, spec, conversion in parts if key is not None) else Ok(resolved(parts))
-    except (KeyError, ValueError) as error:
+        return Ok(resolved())
+    except (KeyError, OverflowError, ValueError) as error:
         return Error(Fault.of(Reason.INVALID, base, error))
 
 
@@ -443,6 +498,7 @@ def file_output_path(
                     view,
                     use_extension=node.use_file_extension,
                     framed=partial(path_frame, frame=frame, digits=4) if animated else identity,
+                    node=node,
                 ).map(Path)
                 for animated in animation.map(lambda mode: (mode,)).default_with(lambda: (False, True))
             )
@@ -633,22 +689,4 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "Bump",
-    "NodePaths",
-    "OutputPath",
-    "Outputs",
-    "Pathed",
-    "Replace",
-    "ScenePaths",
-    "file_output_path",
-    "frame_file",
-    "frame_views",
-    "image_path",
-    "output_folder",
-    "output_replace",
-    "output_take",
-    "output_version",
-    "today",
-    "view_path",
-]
+__all__ = ["NodePaths", "OutputPath", "Pathed", "ScenePaths", "file_output_path", "frame_file", "frame_views", "image_path", "output_replace", "output_version", "today", "view_path"]

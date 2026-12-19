@@ -918,9 +918,9 @@ def prose(*paths: ExistingPath, fix: bool = False) -> int:
                 names = git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", *(t.resolve() for t in group_paths), ":(exclude,attr:linguist-generated=true)")
                 return ((p if absolute else p.relative_to(cwd, walk_up=True), top) for name in names.split("\0") if name for p in (top / name,))
 
-    fs = dict(entry for (root, absolute), selected in groupby(sorted(roots, key=group), key=group) for entry in sourced(root, selected, absolute=absolute))
+    fs = {os.path.abspath(path): (path, top) for (root, absolute), selected in groupby(sorted(roots, key=group), key=group) for path, top in sourced(root, selected, absolute=absolute)}
     order = cache(_section_order)
-    work = tuple((p, order(t) if t and p.suffix != ".md" else frozendict()) for p, t in sorted(fs.items()) if (p.suffix == ".md" or p.suffix in gs) and p.is_file() and not p.is_symlink())
+    work = tuple((p, order(t) if t and p.suffix != ".md" else frozendict()) for p, t in sorted(fs.values()) if (p.suffix == ".md" or p.suffix in gs) and p.is_file() and not p.is_symlink())
     match min(os.process_cpu_count() or 1, len(work) // 64):
         case pool if pool < 2:
             reports = tuple(_lint_one(p, o, fix=fix) for p, o in work)

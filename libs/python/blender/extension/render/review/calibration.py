@@ -35,7 +35,7 @@ from ...ui.layout.rows import grouped, Layout, OperatorButton, Property, RowCont
 from ...ui.layout.sections import Section
 from ...ui.layout.stores import Store
 from ...ui.screens.areas import NodeEditing
-from ..color.luts import Baking, extension, FORMATS, output, Writing
+from ..color.luts import Baking, extension, Writing
 from ..compositor.splice import inserted
 from .charts import Need, PlacedChart
 from .editing import ChartEditing
@@ -206,11 +206,11 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def bake_calibration_lut(self, call: Call[Baking]) -> Outcome[Answer]:
         """Bake forward and inverse calibration LUTs."""
-        return self.filed(output(call.properties), call)
+        return self.filed(call.properties.writer(), call)
 
     def write_calibration(self, call: Call[Writing]) -> Outcome[Answer]:
         """Write forward and inverse calibration transform files."""
-        return self.filed(LutOutput(format=FORMATS[call.properties.format]), call)
+        return self.filed(call.properties.writer, call)
 
     @staticmethod
     def sided(path: Path, _properties: Baking | Writing) -> tuple[Path, ...]:

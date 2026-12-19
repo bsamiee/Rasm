@@ -12,7 +12,7 @@ from rasm.records.fields import Case
 from rasm.records.stores import committed, RecordFile
 
 from .host import HostCommands, Program, RunCommand, RunFile
-from .processes import reaped, spawned
+from .processes import reaped
 from .queue import RENDER_QUEUE_DECODER, RenderQueue
 from .supervision import LocalMachine
 
@@ -76,7 +76,7 @@ class Renderon(Case, frozen=True, kw_only=True):
                 lambda written: (
                     option
                     .of_optional(self.executable)
-                    .map(lambda program: spawned(host.argv(RunCommand.SUPERVISE, Program(key=stem, argv=(program, "-sq", str(written)))), detached=True).map(partial(reaped, str(written))))
+                    .map(lambda program: host.launch(host.argv(RunCommand.SUPERVISE, Program(key=stem, argv=(program, "-sq", str(written)))), detached=True).map(partial(reaped, str(written))))
                     .default_value(Ok(str(written)))
                 )
             )

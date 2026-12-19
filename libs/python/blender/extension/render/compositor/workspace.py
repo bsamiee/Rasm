@@ -97,7 +97,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def choosing(self) -> Operator[FieldEdit]:
         """Command picking a field value through a search popup."""
-        return Operator(form=self.form, run=self.choose_field_value, invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_search_popup))), primary=Some("choice"))
+        return Operator(form=self.form, run=self.choose_field_value, invoke=Some(Popup.search()), primary=Some("choice"))
 
     @cached_property
     def toggling(self) -> Operator[FieldEdit]:
@@ -106,12 +106,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def dialog_operator(self, run: Callable[[Call[FieldEdit]], Outcome[Answer]], member: str, /) -> Operator[FieldEdit]:
         """Command entering one form member in a dialog."""
-        return Operator(
-            form=self.form,
-            run=run,
-            invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_props_dialog))),
-            draw=Some(lambda layout, _context, properties, _identity: layout.prop(properties, member)),
-        )
+        return Operator(form=self.form, run=run, invoke=Some(Popup.dialog()), draw=Some(lambda layout, _context, properties, _identity: layout.prop(properties, member)))
 
     @cached_property
     def numbering(self) -> Operator[FieldEdit]:
@@ -223,7 +218,11 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                                 rows=(
                                     Layout(
                                         container=Some(partial(gridded, "")),
-                                        rows=(Property(target=color, function=FUNCTIONS["template_color_picker"], keywords={"value_slider": True, "lock_luminosity": True, "cubic": True}),),
+                                        rows=(
+                                            Property(
+                                                target=color, control=lambda layout, owner, member: layout.template_color_picker(owner, member, value_slider=True, lock_luminosity=True, cubic=True)
+                                            ),
+                                        ),
                                     ),
                                     Property(target=color),
                                     Property(target=slider, keywords={"slider": True}),
@@ -376,10 +375,27 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns the field commands and the panel beside the stock effect list."""
-        return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section, at=Beside(SCENE_PT_compositor_effects))
+        at = Beside(SCENE_PT_compositor_effects)
+        preview = Section(key="compositor_preview", rows=(Layout(builder=Some(lambda _: Ok((preview_controls,)))),), holder=Some(Member(root=bpy.types.Scene, path=("render",))))
+        return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section, at=at), Panel(section=preview, at=at)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def preview_controls(layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context, /) -> None:
+    """Draws native cache and proxy controls for the interactive scene compositor."""
+    match holder:
+        case bpy.types.RenderSettings():
+            layout.prop(holder, "use_compositor_frames_cache")
+            layout.prop(holder, "compositor_proxy_adapt_to_render_scale")
+            row = layout.row(align=True)
+            row.prop(holder, "compositor_proxy_use_preview_scale")
+            scale = row.row()
+            scale.active = holder.compositor_proxy_use_preview_scale
+            scale.prop(holder, "compositor_proxy_preview_scale", text="")
+        case _:
+            pass
 
 
 def declared_fields(record: msgspec.Struct, /) -> Mapping[Key, tuple[FieldInfo, object]]:
@@ -485,4 +501,4 @@ def scened_draw(struct: Callable[[bpy.types.Scene], Struct], draw: RowDraw, layo
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 
-__all__ = ["EntryEditor", "FieldEdit", "FilePath", "node_editors"]
+__all__ = ["EntryEditor", "FilePath", "node_editors"]

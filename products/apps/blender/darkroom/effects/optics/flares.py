@@ -19,11 +19,11 @@ from rasm.blender.nodes.stock import StockInput
 from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
 from rasm.blender.nodes.textures import Noise
 from rasm.blender.render.compositor.coordinates import dimensions
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, EffectScale
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise
 from rasm.blender.render.compositor.emission import Emission, emission, emitted, Gradient, Tint
 from rasm.blender.render.compositor.filters import glare, highlight, HIGHLIGHTS
 from rasm.blender.render.compositor.inputs import captured, chosen, entry_input, GraphInputs, path_key, valued
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED, timing
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED
 from rasm.blender.render.compositor.optics import Sighted
 from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
 from rasm.blender.render.compositor.shapes import coverage, rotated
@@ -291,7 +291,6 @@ def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy
 light_rays: Final = CompositorEffect(
     LightRays,
     interface=Interface(inputs=(THRESHOLD, SMOOTHNESS, LENGTH, JITTER, COLOR), panels=(SOURCE,)),
-    scale=EffectScale.BROAD,
     synonyms=("light rays", "god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"),
     main=path_key(LENGTH),
     usual=(0.2, 0.8),
@@ -300,14 +299,12 @@ light_rays: Final = CompositorEffect(
 lens_flare: Final = CompositorEffect(
     LensFlare,
     interface=Interface(inputs=(RADIUS, SEED), panels=(SOURCE, HOTSPOT, STARBURST, ANAMORPHIC, HALO, GHOSTS)),
-    scale=EffectScale.BROAD,
     synonyms=("lens flare", "flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare"),
     main=path_key(RADIUS),
     usual=(0.005, 0.03),
     check=Some(source_checked),
-    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Grading", "LensFlare", "LightRays", "lens_flare", "light_rays"]
+__all__ = ["Grading", "lens_flare", "light_rays"]

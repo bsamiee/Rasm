@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from functools import partial
 from types import MappingProxyType
-from typing import Final, Literal, override, Protocol, runtime_checkable, TYPE_CHECKING
+from typing import Concatenate, Final, Literal, override, Protocol, runtime_checkable, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -12,7 +12,7 @@ from expression.collections import seq
 import msgspec
 from typing_extensions import TypedDict
 
-from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.fields import label
 
 from ...commands.operators import Command, Operator
@@ -21,7 +21,7 @@ from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ...data.rna.conditions import Condition, satisfied
 from ...data.rna.descriptors import Scalar
-from ...data.rna.paths import rna_definition, Struct
+from ...data.rna.paths import Native, rna_definition, Struct
 from ..resources.icons import Icon, Icons, IconValue, Widget
 from .members import bound, LocatedMembers, Member
 
@@ -62,7 +62,7 @@ class Row(Protocol):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 FUNCTIONS: Final = rna_definition(bpy.types.UILayout).functions
-INVOKED_CONTEXTS: Final[Mapping[str, "rna_enums.OperatorContextItems"]] = MappingProxyType({
+INVOKED_CONTEXTS: Final[Mapping["rna_enums.OperatorContextItems", "rna_enums.OperatorContextItems"]] = MappingProxyType({
     "EXEC_DEFAULT": "INVOKE_DEFAULT",
     "EXEC_REGION_WIN": "INVOKE_REGION_WIN",
     "EXEC_REGION_CHANNELS": "INVOKE_REGION_CHANNELS",
@@ -86,7 +86,7 @@ class ConditionalRow(msgspec.Struct, frozen=True, kw_only=True):
     def dimmed(self, draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws in a column inactive while the condition fails over the holder."""
         column = layout.column()
-        column.active = satisfied(self.condition, context, Some(holder))
+        column.active = column.active and satisfied(self.condition, context, Some(holder))
         draw(column, holder, context)
 
 
@@ -143,12 +143,12 @@ class Iconed(ConditionalRow, frozen=True, kw_only=True):
 
 
 class Property(Iconed, frozen=True, kw_only=True):
-    """Bound member drawn through a layout function, `prop` unless stated, `prop_search` over `search` while no other function is stated."""
+    """Bound RNA property, native search field, or a caller-drawn member control."""
 
     target: Member
-    function: bpy.types.Function = FUNCTIONS["prop"]
     search: Option[Member] = NOTHING
     text_align: Option[TextAlign] = NOTHING
+    control: Callable[[bpy.types.UILayout, Native, str], None] | None = None
 
     @property
     @override
@@ -158,39 +158,45 @@ class Property(Iconed, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Locates and binds the target and search items, the icon resolved once for every redraw."""
-        located = accumulated(member.located(identity) for member in (self.target, *self.search.to_list()))
-        return joined(lambda value, located: bound(identity, located, partial(self.shown, identity, value)), Icons.value(identity, self.icon), located)
+        match self.control:
+            case None:
+                return Icons.value(identity, self.icon).bind(lambda value: bound(identity, (self.target, *self.search.to_list()), partial(self.shown, identity, value)))
+            case control:
+                return bound(identity, (self.target,), lambda held, layout, _holder, _context: control(layout, *held[0][1]))
 
-    def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-        """Draws the function at the located owner and search items under scope labels, `text_align`, stated keywords, and tinted icons."""
-        function = FUNCTIONS["prop_search"] if self.search.is_some() and self.function == FUNCTIONS["prop"] else self.function
-        (member, at), names = held[0], function.parameters
-        index = member.index.map(lambda element: {"index": element}).default_value({})
-        alignment = self.text_align.filter(lambda _: "text_align" in names).map(lambda align: {"text_align": align}).default_value({})
-        iconed = icon_keywords(function, self.icon, icon, layout, context, lambda: self.widget(function, member.prop, getattr(*at)))
-        options = self.target.labelled(member, context).map(lambda title: {**{key: value for key, value in title.items() if key in names}, **alignment, **self.keywords, **index, **iconed})
-        arguments = tuple(part for _, located in held for part in located) if "property" in names else (getattr(*at),)
-        seq.iter(lambda chosen: getattr(layout, function.identifier)(*arguments, **chosen))(identity.telemetry.settled(options).to_list())
+    def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context, /) -> None:
+        """Draws the native edit control and qualified mixed-value label."""
+        member, at = held[0]
+        title = identity.telemetry.settled(self.target.labelled(member, context))
+        match held[1:]:
+            case ((_, search),):
+                method = FUNCTIONS["prop_search"]
+                iconed = icon_keywords(method, self.icon, icon, layout, context, lambda: (Some(lambda ui: ui.wcol_text), False))
+                place = getattr(layout, method.identifier)
+                seq.iter(lambda label: place(*at, *search, **{**label, **self.keywords, **iconed}))(title.to_list())
+            case _:
+                method = FUNCTIONS["prop"]
+                index = member.index.map(lambda element: {"index": element}).default_value({})
+                alignment = self.text_align.map(lambda align: {"text_align": align}).default_value({})
+                iconed = icon_keywords(method, self.icon, icon, layout, context, lambda: self.widget(member.prop, getattr(*at)))
+                place = getattr(layout, method.identifier)
+                seq.iter(lambda label: place(*at, **{**label, **alignment, **self.keywords, **index, **iconed}))(title.to_list())
 
-    def widget(self, function: bpy.types.Function, prop: bpy.types.Property, value: object) -> tuple[Option[Widget], bool]:
+    def widget(self, prop: bpy.types.Property, value: object) -> tuple[Option[Widget], bool]:
         """Returns the widget Blender draws the button as and whether it draws selected, Nothing for a button drawing as a label."""
         keywords = self.keywords
-        match function.identifier, prop:
-            case "prop_search", _:
-                return Some(lambda ui: ui.wcol_text), False
-            case "prop_enum", _:
-                return Some(lambda ui: ui.wcol_radio), value == keywords.get("value")
-            case "prop", bpy.types.BoolProperty(array_length=0):
+        match prop:
+            case bpy.types.BoolProperty(array_length=0):
                 return Some(lambda ui: ui.wcol_toggle), bool(value) != (keywords.get("invert_checkbox") is True)
-            case "prop", bpy.types.BoolProperty():
+            case bpy.types.BoolProperty():
                 return Some(lambda ui: ui.wcol_toggle), False
-            case "prop", bpy.types.EnumProperty() if keywords.get("expand") is True:
+            case bpy.types.EnumProperty() if keywords.get("expand") is True:
                 return Some(lambda ui: ui.wcol_radio), False
-            case _, bpy.types.EnumProperty():
+            case bpy.types.EnumProperty():
                 return Some(lambda ui: ui.wcol_menu), False
-            case _, bpy.types.IntProperty() | bpy.types.FloatProperty():
+            case bpy.types.IntProperty() | bpy.types.FloatProperty():
                 return Some((lambda ui: ui.wcol_numslider) if keywords.get("slider") is True else (lambda ui: ui.wcol_num)), False
-            case _, bpy.types.StringProperty() | bpy.types.PointerProperty():
+            case bpy.types.StringProperty() | bpy.types.PointerProperty():
                 return Some(lambda ui: ui.wcol_text), False
             case _:
                 return NOTHING, False
@@ -203,6 +209,7 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
     function: bpy.types.Function = FUNCTIONS["operator"]
     published: Mapping[str, ContextMember] = MappingProxyType({})
     depress: Option[bool] = NOTHING
+    invoke: Option[bool] = NOTHING
 
     @property
     def placement(self) -> Placement:
@@ -230,7 +237,7 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
         depressed = self.depress.default_with(lambda: self.keywords.get("depress") is True)
         depress_kw = self.depress.map(lambda value: {"depress": value}).default_value({})
         iconed = icon_keywords(self.function, source, icon, line, context, lambda: (Some(widget), depressed))
-        identity.telemetry.faulted(draw_button(line, self.function, operator, {**self.keywords, **depress_kw, **iconed}, invoked=is_invoked(self.placement.operator)))
+        identity.telemetry.faulted(draw_button(line, self.function, operator, {**self.keywords, **depress_kw, **iconed}, invoked=self.invoke.default_with(lambda: is_invoked(self.placement.operator))))
 
 
 class Opens(Iconed, frozen=True, kw_only=True):
@@ -247,21 +254,6 @@ class Opens(Iconed, frozen=True, kw_only=True):
     def shown(self, function: bpy.types.Function, name: str, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws the opener button, its icon tinted for the dropdown widget."""
         getattr(layout, function.identifier)(name, **{**self.keywords, **icon_keywords(function, self.icon, icon, layout, context, lambda: (Some(lambda ui: ui.wcol_menu), False))})
-
-
-class Separator(ConditionalRow, frozen=True, kw_only=True):
-    """Separator between rows."""
-
-    keywords: Keywords = MappingProxyType({})
-
-    def drawn(self, _identity: Identity, /) -> Outcome[RowDraw]:
-        """Returns the separator draw over its keywords."""
-        return Ok(partial(Separator.shown, self.keywords))
-
-    @staticmethod
-    def shown(keywords: Keywords, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
-        """Draws the separator."""
-        getattr(layout, FUNCTIONS["separator"].identifier)(**keywords)
 
 
 class Collapsible(ConditionalRow, frozen=True, kw_only=True):
@@ -288,7 +280,7 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
         draws = paired(realized(self.header, identity), realized(self.rows, identity))
         match self.prop, self.key:
             case Some(member), _:
-                return joined(lambda drawn, located: bound(identity, (located,), partial(self.shown_prop, drawn)), draws, member.located(identity))
+                return draws.bind(lambda drawn: bound(identity, (member,), partial(self.shown_prop, drawn)))
             case _, Some(panel_key):
                 return draws.map(lambda drawn: partial(self.shown_region, identity.identifier(panel_key), self.title.default_with(lambda: label(panel_key)), drawn))
             case _:
@@ -347,11 +339,11 @@ def split(layout: bpy.types.UILayout) -> tuple[bpy.types.UILayout, bpy.types.UIL
     return names, values
 
 
-def gridded(text: str, layout: bpy.types.UILayout) -> bpy.types.UILayout:
+def gridded(text: str, layout: bpy.types.UILayout, *, text_ctxt: str = "") -> bpy.types.UILayout:
     """Places text in the label cell, returning the value cell, the container of a layout function that draws no label of its own."""
     names, values = split(layout)
     names.alignment = "RIGHT"
-    names.label(text=text)
+    names.label(text=text, text_ctxt=text_ctxt)
     return values
 
 
@@ -381,7 +373,7 @@ def icon_keywords(
     match source.to_optional(), icon.to_optional():
         case _, value if value is not None and "icon_value" in parameters:
             widget, selected = button()
-            return {"icon_value": value(*Icons.tint(layout.emboss, context.area, context.region, widget, selected=selected))}
+            return {"icon_value": value(Icons.tint(context, layout.emboss, widget, selected=selected))}
         case str(name), _ if "icon" in parameters:
             return {"icon": name}
         case _:
@@ -394,12 +386,12 @@ def is_invoked(operator: object) -> bool:
 
 
 def draw_button(layout: bpy.types.UILayout, function: bpy.types.Function, operator: tuple[str, Pairs], keywords: Keywords, *, invoked: bool) -> Outcome[None]:
-    """Draws the button under the invoking counterpart of an `EXEC_*` operator context, then fills the properties the function answers."""
+    """Draws the button in its invoke or execute context while preserving the editor scope."""
     prior = layout.operator_context
-    target = INVOKED_CONTEXTS.get(prior, prior) if invoked else prior
+    target = INVOKED_CONTEXTS.get(prior, prior) if invoked else next((execute for execute, invoke in INVOKED_CONTEXTS.items() if invoke == prior), prior)
     with operator_context(layout, target):
         properties = getattr(layout, function.identifier)(operator[0], **keywords)
-    return filled(operator, properties) if properties is not None or operator[1] else Ok(None)
+    return filled(operator, properties)
 
 
 def publish_context(members: Mapping[str, ContextMember], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
@@ -417,6 +409,15 @@ def publish_context(members: Mapping[str, ContextMember], layout: bpy.types.UILa
 
 
 # --- [REALIZATION]
+
+
+def native_row[**P](widget: Callable[Concatenate[bpy.types.UILayout, P], object], /, *args: P.args, **kwargs: P.kwargs) -> RowDraw:
+    """Binds a draw function that calls native RNA methods on the live layout instance."""
+
+    def drawn(layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
+        widget(layout, *args, **kwargs)
+
+    return drawn
 
 
 def realized(rows: Iterable[RowContent], identity: Identity) -> Outcome[RowDraw]:
@@ -453,20 +454,16 @@ __all__ = [
     "FUNCTIONS",
     "Collapsible",
     "ConditionalRow",
-    "ContextMember",
     "Iconed",
     "Keywords",
     "Layout",
     "LayoutOwner",
-    "LayoutStyle",
     "Opens",
     "OperatorButton",
     "Property",
     "Row",
     "RowContent",
     "RowDraw",
-    "Separator",
-    "TextAlign",
     "aligned",
     "draw_button",
     "even",
@@ -474,6 +471,7 @@ __all__ = [
     "grouped",
     "icon_keywords",
     "layout_method",
+    "native_row",
     "operator_button",
     "operator_context",
     "realized",

@@ -65,8 +65,8 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
             Tree with this tree's roots, then other's roots it lacks.
         """
         held = self.owners
-        entering = {key: msgspec.structs.replace(owner, rows=tuple(dict(chain(held[key].rows, owner.rows)).items())) if key in held else owner for key, owner in other.rows}
-        return type(self)(roots=tuple(dict.fromkeys((*self.roots, *other.roots))), rows=tuple({**held, **entering}.items()))
+        entering = {key: msgspec.structs.replace(owner, rows=tuple(({**held[key].values, **owner.values}).items())) if key in held else owner for key, owner in other.owners.items()}
+        return msgspec.structs.replace(self, roots=tuple(dict.fromkeys((*self.roots, *other.roots))), rows=tuple({**held, **entering}.items()))
 
     def places(self) -> dict[K, Place[K]]:
         """Returns place per owner."""
@@ -131,8 +131,8 @@ def diff[V, K: Hashable, N: Hashable](before: Tree[V, K, N], after: Tree[V, K, N
     old, new = before.owners, after.owners
     kept = frozenset(
         key
-        for _, siblings in groupby((key for key, place in now.items() if key in was and was[key].parent == place.parent), key=lambda key: now[key].parent)
-        for target in (tuple(siblings),)
+        for parent, siblings in _siblings(after)
+        for target in (tuple(key for key in siblings if key in was and was[key].parent == parent),)
         for _, start, size in SequenceMatcher(None, sorted(target, key=lambda key: was[key].index), target, autojunk=False).get_matching_blocks()
         for key in target[start : start + size]
     )
@@ -175,16 +175,17 @@ def transfer[V, K: Hashable, N: Hashable](target: Tree[V, K, N], source: Tree[V,
 
 
 def revert[V, K: Hashable, N: Hashable](current: Tree[V, K, N], applied: Iterable[Reparametrized[V, K, N]], *, equal: Callable[[V, V], bool] = eq) -> tuple[Reparametrized[V, K, N], ...]:
-    """Returns prior values where current matches applied."""
+    """Reverses each field edit whose applied value or absence still matches the current tree."""
     owners = current.owners
-    return tuple(
-        undone
-        for edit in applied
-        if edit.key in owners
-        for values in (owners[edit.key].values,)
-        for kept in ({name: value for name, value in edit.after.items() if name in edit.before and name in values and equal(values[name], value)},)
-        for undone in Reparametrized[V, K, N].of(edit.key, kept, {name: value for name, value in edit.before.items() if name in kept}, equal=equal).to_list()
-    )
+
+    def reversed_fields(edit: Reparametrized[V, K, N], values: Mapping[N, V], /) -> Option[Reparametrized[V, K, N]]:
+        present = {name for name, value in edit.after.items() if name in values and equal(values[name], value)}
+        unchanged = present | (edit.before.keys() - edit.after.keys() - values.keys())
+        return Reparametrized[V, K, N].of(
+            edit.key, {name: value for name, value in edit.after.items() if name in unchanged}, {name: value for name, value in edit.before.items() if name in unchanged}, equal=equal
+        )
+
+    return tuple(undone for edit in applied if edit.key in owners for undone in reversed_fields(edit, owners[edit.key].values).to_list())
 
 
 # --- [WALKS]
@@ -204,8 +205,3 @@ def reached[T: Hashable | type](seeds: Iterable[T], children: Callable[[T], Iter
                 return None
 
     return Block(node for (node,) in iter(descend, None))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Deleted", "Edit", "Inserted", "Moved", "Owner", "Place", "Reparametrized", "Tree", "diff", "merge", "reached", "revert", "transfer"]

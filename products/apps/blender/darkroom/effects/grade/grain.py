@@ -12,8 +12,8 @@ import PyOpenColorIO
 
 from rasm.blender.data.ids.images import Tag
 from rasm.blender.data.ids.ownership import Ownership, Saved
-from rasm.blender.nodes.content import Generated
 from rasm.blender.nodes.expressions import EXPRESSIONS
+from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.terms import equal, Expr, math, mixed, vector, where, xyz
@@ -25,7 +25,7 @@ from rasm.blender.render.compositor.effects import CompositorEffect, CompositorR
 from rasm.blender.render.compositor.filters import tiled
 from rasm.blender.render.compositor.inputs import GraphInputs, path_key
 from rasm.blender.render.compositor.masks import luminance
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.blender.render.compositor.workspace import FilePath
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.files.images import read_file
@@ -174,10 +174,9 @@ grain: Final = CompositorEffect(
     synonyms=("grain", "film grain", "noise", "sensor noise", "iso", "texture", "analog", "35mm", "16mm", "halide"),
     main=path_key(FILM, GRANULARITY),
     usual=(0.0, 0.12),
-    derives=(timing,),
     registers=(TILES,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FILM", "GRANULARITY", "Grain", "grain"]
+__all__ = ["FILM", "GRANULARITY", "grain"]

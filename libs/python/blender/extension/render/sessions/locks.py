@@ -52,7 +52,7 @@ class Locks[K](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     def toggled(self, holder: str, key: K) -> Self:
         """Locks with the key's lock on holder toggled."""
-        return msgspec.structs.replace(self, held={**self.held, holder: self.of(holder) ^ {key}})
+        return msgspec.structs.replace(self, held={name: keys for name, keys in {**self.held, holder: self.of(holder) ^ {key}}.items() if keys})
 
     def whole(self, key: K) -> frozenset[str]:
         """Holders locking `key`."""

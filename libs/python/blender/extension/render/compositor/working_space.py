@@ -102,4 +102,4 @@ WORKING_SPACE: Final = WorkingSpace()
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["WORKING_SPACE", "WorkingSpace"]
+__all__ = ["WORKING_SPACE"]

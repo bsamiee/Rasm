@@ -15,7 +15,7 @@ import msgspec
 import pytest
 
 from rasm.cli.invocations import Invocation, invoked
-from rasm.cli.results import EXITS
+from rasm.cli.results import reason_status
 from rasm.cli.settings import Settings
 from rasm.records.faults import Fault, Reason
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced, waited
@@ -122,7 +122,7 @@ def refuse(label: str, /) -> Outcome[Payload]:
 @pytest.mark.parametrize("tokens, lines, faults", _INVOKED)
 def test_invoked(quiet_telemetry: Callable[[], list[logging.Handler]], benchmark: BenchmarkFixture, tool: Path, tokens: tuple[str, ...], lines: int, faults: tuple[Fault, ...]) -> None:
     """Parse, folder supply, dispatch, result lines, entries, and exit status of one command line inside a held telemetry scope, the cost an invocation pays past its process start."""
-    commands, status = importlib.import_module("bench_commands"), EXITS[faults[0].reason] if faults else 0
+    commands, status = importlib.import_module("bench_commands"), reason_status(faults[0].reason) if faults else 0
     written, refused, logged = io.BytesIO(), io.StringIO(), io.StringIO()
     captured = io.TextIOWrapper(written, encoding="utf-8")
     with ExitStack() as stack:

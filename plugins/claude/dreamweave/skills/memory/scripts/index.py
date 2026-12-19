@@ -61,13 +61,15 @@ class _Frontmatter(msgspec.Struct, frozen=True, gc=False):
     metadata: _Metadata | None = None
 
     def __post_init__(self) -> None:
-        match self.type, self.metadata and self.metadata.type:
-            case None, None:
+        match self.type, self.metadata:
+            case None, None | _Metadata(type=None):
                 raise ValueError("missing type or metadata.type")
-            case None, meta:
-                msgspec.structs.force_setattr(self, "type", meta)
-            case top, str(meta) if top != meta:
+            case str(top), _Metadata(type=str(meta)) if top != meta:
                 raise ValueError(f"conflicting type ({top}) and metadata.type ({meta})")
+
+    @property
+    def kind(self) -> _Kind | None:
+        return self.type or (self.metadata.type if self.metadata is not None else None)
 
     @property
     def hook(self) -> str:
@@ -173,7 +175,7 @@ def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> t
                         (len(front.hook) > _DESCRIPTION_LIMIT, f"description: {len(front.hook)} characters, limit {_DESCRIPTION_LIMIT}"),
                     )
                     issues = (_Issue("error", path.name, 1, message) for refused, message in checks if refused)
-                    return f"- [{path.stem}]({path.name}) — {front.hook}", (*issues, *links, *oversize), front.type
+                    return f"- [{path.stem}]({path.name}) — {front.hook}", (*issues, *links, *oversize), front.kind
                 case Error(refused):
                     return kept, (_Issue("error", path.name, *refused), *links, *oversize), None
 
@@ -203,8 +205,8 @@ def _indexed(memory: Path, /) -> tuple[str, tuple[_Issue, ...]]:
 
 
 def _written(target: Path, text: str, /) -> None:
-    match catch(Path.read_text, exception=FileNotFoundError)(target, encoding="utf-8").default_value(""):
-        case unchanged if unchanged == text:
+    match catch(target.read_text, exception=FileNotFoundError)(encoding="utf-8"):
+        case Ok(ok=unchanged) if unchanged == text:
             return
         case _:
             with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{target.name}.") as staging:

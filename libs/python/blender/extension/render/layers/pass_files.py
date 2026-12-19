@@ -16,7 +16,7 @@ from rasm.records.fields import label
 from rasm.records.stores import content_hash
 from rasm.rendering.outputs import Output
 
-from ...data.ids.ids import IdName
+from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Key
 from ...data.rna.descriptors import Descriptor, Value
 from ...data.rna.enums import choices, enum_choices, flagged
@@ -27,12 +27,13 @@ from ...nodes.terms import Expr, rgba, xyz
 from ...scene.materials import DataPass
 from ...settings.attachments import Attachment
 from ..compositor.color_ops import with_alpha
-from ..outputs.formats import FileItem, FileItems, OutputFormat
+from ..outputs.file_nodes import FileItem, FileItems, FileLabels
+from ..outputs.formats import OutputFormat
 from ..outputs.paths import NodePaths, OutputPath, Pathed
-from .layers import Role
 from .mattes import named_entities
 from .passes import CryptomatteKind, Derived, Family, LightSlot, PassFlags
 from .recombination import lobed
+from .view_layers import Role
 
 type Axis = Literal[-3, -2, -1, 1, 2, 3]
 
@@ -255,6 +256,7 @@ def file_node(pathed: Pathed, path: OutputPath, layer: str, file_output: FileOut
         overridden = data.filter(lambda _: source.socket_type is not bpy.types.NodeSocketColor)
         return FileItem(
             name=requested,
+            label=source.name,
             socket_type=DATA_TYPES[source.socket_type],
             vector_socket_dimensions=source.dimensions.default_value(msgspec.UNSET),
             override_node_format=overridden.map(lambda _: True).default_value(msgspec.UNSET),
@@ -263,7 +265,10 @@ def file_node(pathed: Pathed, path: OutputPath, layer: str, file_output: FileOut
         )
 
     def node(paths: NodePaths) -> Expr:
-        content = FileItems(items={source.key: item(source, requested) for source, requested in zip(file_output.sources, paths.items)})
+        content = FileItems(
+            items={source.key: item(source, requested) for source, requested in zip(file_output.sources, paths.items, strict=True)},
+            labels=FileLabels(layer=layer, output=file_output.output, channels=dict(NUKE_CHANNELS) if nuke else {}),
+        )
         members = dict[str | RnaPath, Value](itertools.chain(((member.path, held) for member, held in paths.members.items()), file_output.format.members(("format",)).items()))
         return Expr(kind=bpy.types.CompositorNodeOutputFile, inputs=tuple((source.key, source.term) for source in file_output.sources), members=members, content=Some(content), key=Some(key))
 
@@ -274,4 +279,4 @@ def file_node(pathed: Pathed, path: OutputPath, layer: str, file_output: FileOut
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["NUKE_CHANNELS", "ROUTING", "FileOutput", "FileSocket", "FileSplit", "PassFile", "Routing", "VectorSpace", "file_node", "file_outputs", "sources"]
+__all__ = ["NUKE_CHANNELS", "ROUTING", "FileOutput", "FileSocket", "FileSplit", "Routing", "file_node", "file_outputs", "sources"]

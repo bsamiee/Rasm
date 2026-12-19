@@ -147,4 +147,4 @@ inspection: Final = Collapsible(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TIFF_INSPECTION", "inspection"]
+__all__ = ["inspection"]

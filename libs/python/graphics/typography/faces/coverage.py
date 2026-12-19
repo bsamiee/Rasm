@@ -74,8 +74,3 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
     def unrecorded(self, encoded: collections.abc.Set[int], /) -> tuple[int, ...]:
         """Returns the mapped code points neither required, excluded, nor inside a kept block, ascending."""
         return tuple(sorted(code for code in encoded - self.required if self.exclusion(code).is_none() and block(chr(code)) not in self.blocks))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Coverage", "Excluded"]

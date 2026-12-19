@@ -1,16 +1,17 @@
 """Expression namespaces and dependency-ordered graph lowering."""
 
 from functools import cache, partial
-from graphlib import TopologicalSorter
+from graphlib import CycleError, TopologicalSorter
 from math import e
 from pathlib import Path
 from typing import Final
 
 import bpy
+from expression.extra.result import catch
 import msgspec
 import numpy
 
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.stores import content_hash
 from rasm.records.trees import reached
 
@@ -98,8 +99,6 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
             case _:
                 raise TypeError(f"Unsupported expression value for structural hashing: {type(obj).__name__}")
 
-    order = tuple(TopologicalSorter({expr: child_exprs(expr) for expr in reached(roots, child_exprs)}).static_order())
-
     def term_form(term: Term) -> tuple[object, ...]:
         match term:
             case Expr():
@@ -123,27 +122,30 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 
         return expr.key.default_with(structural_key)
 
-    keys = {expr: keyed(expr) for expr in order}
-    first = {keys[expr]: expr for expr in reversed(order)}
-    emitted = tuple(expr for expr in order if expr.key.is_some() or first[keys[expr]] is expr)
+    def collected(order: tuple[Expr, ...]) -> Outcome[Graph]:
+        keys = {expr: keyed(expr) for expr in order}
+        first = {keys[expr]: expr for expr in reversed(order)}
+        emitted = tuple(expr for expr in order if expr.key.is_some() or first[keys[expr]] is expr)
+        resolve_kind = cache(partial(native, tree))
 
-    resolve_kind = cache(partial(native, tree))
+        def claimed(expr: Expr) -> Outcome[tuple[Key, Node]]:
+            literals = {address: term for address, term in expr.inputs if not isinstance(term, Expr | End)}
+            return resolve_kind(expr.kind).map(lambda kind: (keys[expr], Node(kind=kind, members=expr.members, inputs=literals, content=expr.content)))
 
-    def claimed(expr: Expr) -> Outcome[Graph]:
-        key = keys[expr]
-        literals = {address: term for address, term in expr.inputs if not isinstance(term, Expr | End)}
-        zones = tuple(ZonePair(input_key=keys[partner], output_key=key) for partner in expr.paired.to_list())
-        return resolve_kind(expr.kind).map(lambda kind: Graph(kind=tree, nodes={key: Node(kind=kind, members=expr.members, inputs=literals, content=expr.content)}, zones=zones))
-
-    links = tuple(
-        dict.fromkeys(
+        links = (
             Link(source=End(node=keys[term], socket=term.socket) if isinstance(term, Expr) else term, target=End(node=keys[expr], socket=address))
             for expr in emitted
             for address, term in expr.inputs
             if isinstance(term, Expr | End)
         )
-    )
-    return accumulated(map(claimed, emitted)).bind(lambda claims: Graph.merged(tree, (*claims, Graph(kind=tree, links=links))))
+        zones = (ZonePair(input_key=keys[partner], output_key=keys[expr]) for expr in emitted for partner in expr.paired.to_list())
+        return accumulated(map(claimed, emitted)).bind(lambda nodes: Graph.merged(tree, nodes=nodes, links=links, zones=zones))
+
+    @catch(exception=CycleError)
+    def ordered() -> tuple[Expr, ...]:
+        return tuple(TopologicalSorter({expr: child_exprs(expr) for expr in reached(roots, child_exprs)}).static_order())
+
+    return ordered().map_error(partial(Fault.of, Reason.INVALID, tree, member="acyclic expression graph")).bind(collected)
 
 
 # --- [COMPOSITION] --------------------------------------------------------------------------
@@ -154,4 +156,4 @@ EXPRESSIONS: Final = ExpressionNamespace()
 
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
-__all__ = ["EXPRESSIONS", "ExpressionNamespace", "lowered"]
+__all__ = ["EXPRESSIONS", "lowered"]

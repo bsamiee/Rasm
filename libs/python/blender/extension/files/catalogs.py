@@ -61,8 +61,8 @@ def parse_catalogs(text: str, /, *, subject: object = CATALOG_FILENAME) -> Outco
 
 def format_catalogs(entries: Iterable[CatalogEntry], /) -> str:
     """Formats catalog entries as a Blender `VERSION 1` `blender_assets.cats.txt` document."""
-    rows = "\n".join(f"{entry.uuid}:{entry.path}:{entry.simple_name}" for entry in entries)
-    return f"# Blender Asset Catalog Definition File\n\n{CATALOG_VERSION}\n\n{rows}\n" if rows else f"# Blender Asset Catalog Definition File\n\n{CATALOG_VERSION}\n"
+    rows = tuple(f"{entry.uuid}:{entry.path}:{entry.simple_name}" for entry in entries)
+    return "\n".join(("# Blender Asset Catalog Definition File", "", CATALOG_VERSION, *(("", *rows) if rows else ()), ""))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -23,19 +23,11 @@ from .entries import formatter
 
 def _variable[T](name: str, form: type[T], /, *, default: T) -> Callable[[], T]:
     """Returns the default factory of a field: the variable `LOG_<NAME>` converted from its text to its form, else the default."""
-
-    def read() -> T:
-        match os.environ.get(f"LOG_{name.upper()}"):
-            case None:
-                return default
-            case text:
-                return msgspec.convert(text, form, strict=False)
-
-    return read
+    key = f"LOG_{name.upper()}"
+    return lambda: msgspec.convert(text, form, strict=False) if (text := os.environ.get(key)) is not None else default
 
 
 def _named(name: str, /) -> str:
-    """Returns a level name as structlog spells it, in lower case with surrounding space removed."""
     return name.strip().lower()
 
 
@@ -116,8 +108,3 @@ class LogSettings:
                 handler = logging.StreamHandler(sink)
         handler.setFormatter(formatter(*added, service=service, version=version, export=export))
         return handler
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["LogSettings"]

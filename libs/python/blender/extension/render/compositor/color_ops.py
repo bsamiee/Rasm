@@ -8,7 +8,6 @@ from typing import Final, Literal
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-import msgspec
 import numpy
 import PyOpenColorIO
 
@@ -24,7 +23,7 @@ from ...nodes.interface import Interface, Socket
 from ...nodes.matrices import composed, inverted, matrix, transform, transformed
 from ...nodes.reconcile import NodeGroup
 from ...nodes.terms import Component, equal, Expr, group_input, math, mixed, rgba, Scalar, Term, vector, where, xyz
-from ..color.spaces import ColorManagement, EmulationMode, file_colorspace
+from ..color.spaces import EmulationMode, view_members
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,7 +53,7 @@ def space_item(config: PyOpenColorIO.Config, name: str) -> Outcome[str]:
 def interop_item(config: PyOpenColorIO.Config, name: str) -> Option[str]:
     """Resolves the ASWF Color Interop Forum identifier for `name` from `config` or Blender 5.4 `bpy.data.colorspace`, absent when untagged."""
     resolved = color_space(config, name).to_option().map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
-    return resolved.or_else_with(lambda: Some(file_colorspace().working_space_interop_id).filter(bool) if name == PyOpenColorIO.ROLE_SCENE_LINEAR else NOTHING)
+    return resolved.or_else_with(lambda: Some(bpy.data.colorspace.working_space_interop_id).filter(bool) if name == PyOpenColorIO.ROLE_SCENE_LINEAR else NOTHING)
 
 
 def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target: str, entering: Term) -> Outcome[Expr]:
@@ -70,8 +69,7 @@ def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target:
 
 def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Key] = NOTHING) -> Expr:
     """Builds Blender 5.4 `CompositorNodeConvertToDisplay` with exposure and `ShaderNodeGamma` in forward (`invert=False`) or exact inverse (`invert=True`) order."""
-    management = ColorManagement.of(view, emulation=emulation)
-    node_members = msgspec.structs.replace(management, view_settings=msgspec.structs.replace(management.view_settings, exposure=msgspec.UNSET, gamma=msgspec.UNSET)).members()
+    node_members = view_members(view, emulation=emulation, tone=False)
 
     def scaled(source: Term, exposure: float) -> Expr:
         return vector("SCALE", source, 2.0**exposure)
@@ -383,18 +381,15 @@ __all__ = [
     "AXES",
     "COLOR_INPUT",
     "COLOR_RESULT",
-    "MATRIX",
     "ColorBalanceType",
     "cdl",
     "color_balance",
     "convert_to_display",
     "converted_color",
     "eetf",
-    "extreme",
     "from_ycc",
     "gamut_compression",
     "hsy",
-    "interop_item",
     "logarithmic",
     "matrix_values",
     "matrixed",

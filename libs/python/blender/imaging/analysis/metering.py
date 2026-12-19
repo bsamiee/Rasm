@@ -14,7 +14,7 @@ from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.fields import Unit
 
 from ..color.colorimetry import coordinates, rgb_to_ycbcr, st2084_eotf, ycbcr_to_rgb_matrix
-from ..color.processors import chromaticities, converted, DisplayView, GRAY, luma, WorkingSpace, xyz
+from ..color.processors import basis, chromaticities, converted, DisplayView, GRAY, WorkingSpace, xyz
 from ..errors import ImagingReason
 from ..files.buffers import Frozen, unassociated
 from ..geometry.frames import Region
@@ -68,12 +68,18 @@ class Samples(Frozen, frozen=True, kw_only=True, eq=False):
     color: NDArray[numpy.float32]
     luminance: NDArray[numpy.float64]
     covered: NDArray[numpy.bool]
+    basis: NDArray[numpy.float64]
 
     @classmethod
     def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Self]:
         """Reads associated RGB or RGBA as straight samples with luminance derived from explicit `working` space."""
-        straight, covered = unassociated(plane)[..., :3], numpy.asarray((plane[..., 3:] > 0.0).all(axis=-1), dtype=numpy.bool)
-        return luma(config, working).map(lambda coefficients: cls(color=straight, luminance=numpy.where(covered, numpy.matmul(straight, coefficients, dtype=numpy.float64), 0.0), covered=covered))
+
+        def sampled(matrix: NDArray[numpy.float64], build: type[Self] = cls) -> Self:
+            covered = numpy.asarray(plane[..., 3] > 0.0) if plane.shape[-1] >= 4 else numpy.ones(plane.shape[:-1], dtype=numpy.bool_)
+            color = unassociated(plane)[..., :3]
+            return build(color=color, luminance=numpy.where(covered, numpy.matmul(color, matrix[1], dtype=numpy.float64), 0.0), covered=covered, basis=matrix)
+
+        return basis(config, working).map(sampled)
 
     @classmethod
     def stops(cls, values: NDArray[numpy.float64], weights: NDArray[numpy.float64] | None = None) -> float:
@@ -242,14 +248,14 @@ class Vectorscope(Frozen, frozen=True, kw_only=True, eq=False):
     ) -> Outcome["Vectorscope"]:
         """Returns covered Cb/Cr counts with full-range YCbCr-to-RGB matrix derived from explicit `working` luminance weights."""
 
-        def traced(samples: Samples, coefficients: NDArray[numpy.float64]) -> Vectorscope:
-            weights = (float(coefficients[0]), float(coefficients[2]))
-            values = rgb_to_ycbcr(samples.color[samples.covered].astype(numpy.float64), weights=weights)
+        def traced(samples: Samples) -> Vectorscope:
+            weights = (float(samples.basis[1, 0]), float(samples.basis[1, 2]))
+            values = rgb_to_ycbcr(samples.color[samples.covered], weights=weights)
             reach = 0.5 / zoom
             held = ((values[:, 1:] >= -reach) & (values[:, 1:] < reach)).all(axis=-1)
             return cls(trace=numpy.histogram2d(values[held, 2], values[held, 1], bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0], inverse=ycbcr_to_rgb_matrix(weights=weights))
 
-        return combined(traced, Samples.of(config, plane, working=working), luma(config, working))
+        return Samples.of(config, plane, working=working).map(traced)
 
 
 class Reach(msgspec.Struct, frozen=True, kw_only=True):
@@ -336,17 +342,18 @@ class ChromaticProfile(Frozen, frozen=True, kw_only=True, eq=False):
         """Measures hue histogram, chroma spread, and CIE xy centroid of covered pixels in explicit `working` space."""
         hue_edges = numpy.linspace(-math.pi, math.pi, bins + 1, dtype=numpy.float64)
 
-        def profiled(samples: Samples, coefficients: NDArray[numpy.float64], tristimulus: NDArray[numpy.float32]) -> ChromaticProfile:
+        def profiled(samples: Samples) -> ChromaticProfile:
             covered = samples.finite
             if not covered.any():
                 return cls(hue_edges=hue_edges, hue_counts=numpy.zeros(bins, dtype=numpy.intp), mean_chroma=0.0, peak_chroma=0.0, centroid_xy=numpy.full(2, numpy.nan, dtype=numpy.float64))
-            weights = (float(coefficients[0]), float(coefficients[2]))
-            ycbcr = rgb_to_ycbcr(samples.color[covered].astype(numpy.float64), weights=weights)
+            colors = samples.color[covered]
+            weights = (float(samples.basis[1, 0]), float(samples.basis[1, 2]))
+            ycbcr = rgb_to_ycbcr(colors, weights=weights)
             cb, cr = ycbcr[:, 1], ycbcr[:, 2]
             chroma = numpy.hypot(cb, cr)
             angles = numpy.arctan2(cr, cb)
             counts = numpy.histogram(angles, bins=hue_edges)[0]
-            xy = coordinates(tristimulus[..., :3][covered])
+            xy = coordinates(colors @ samples.basis.T)
             valid_xy = xy[numpy.isfinite(xy).all(axis=-1)]
             centroid = valid_xy.mean(axis=0, dtype=numpy.float64) if valid_xy.size else numpy.full(2, numpy.nan, dtype=numpy.float64)
             return cls(
@@ -357,7 +364,7 @@ class ChromaticProfile(Frozen, frozen=True, kw_only=True, eq=False):
                 centroid_xy=numpy.asarray(centroid, dtype=numpy.float64),
             )
 
-        return combined(profiled, Samples.of(config, plane, working=working), luma(config, working), xyz(config, working).bind(lambda tx: converted(config, tx, plane)))
+        return Samples.of(config, plane, working=working).map(profiled)
 
 
 class Clipping(Frozen, frozen=True, kw_only=True, eq=False):

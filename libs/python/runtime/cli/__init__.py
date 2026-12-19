@@ -1,1 +1,1 @@
-"""Process entry of a command-line tool: settings, output, and per-user folders from flags and the tool's variables, each command line run inside the process telemetry scope, results as JSON lines, and fault exit statuses."""
+"""Process settings, command dispatch, telemetry, and result output for Cyclopts applications."""

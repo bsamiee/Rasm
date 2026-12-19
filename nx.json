@@ -18,7 +18,7 @@
                 "testSupport": "tests/support/python/blender_host",
                 "suites": {
                     "tests/benchmarks/python/blender/darkroom": { "manifest": "products/apps/blender/darkroom/blender_manifest.toml", "ui": true },
-                    "tests/benchmarks/python/blender/extension": { "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml" },
+                    "tests/benchmarks/python/blender/extension": { "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml", "ui": true },
                     "tests/libs/python/blender/extension": { "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml", "ui": true }
                 }
             }
@@ -63,9 +63,7 @@
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
     "targetDefaults": {
-        "@rasm/nx-blender:pack": {
-            "options": { "hostDistributions": ["attrs", "autopep8", "cattrs", "certifi", "charset-normalizer", "cython", "docutils", "idna", "numpy", "opencolorio", "openimageio", "packaging", "pip", "pycodestyle", "pyproject-metadata", "requests", "setuptools", "tomli-w", "typing-extensions", "urllib3", "zstandard"] }
-        },
+        "@rasm/nx-blender:pack": { "options": { "hostDistributions": "constraints" } },
         "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
         "test": [{ "filter": { "plugin": "@rasm/nx-python", "projects": ["rasm-blender-host"] }, "cache": false, "parallelism": false }],
         "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]

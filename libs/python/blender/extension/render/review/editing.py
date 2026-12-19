@@ -31,15 +31,17 @@ from ...data.rna.descriptors import written
 from ...data.rna.enums import enum_choices
 from ...data.rna.paths import rooted
 from ...data.rna.properties import annotated
-from ...nodes.content import Generated
+from ...nodes.images import Generated
 from ...settings.attachments import Attached
 from ...ui.drawing.handlers import HandlerRefresh
 from ...ui.elements.gizmos import Gizmo, GizmoGroup
-from ...ui.images.views import displayed_aspect, framed, FrameQuad, FrameRegion, HANDLE
+from ...ui.images.regions import FrameRegion
+from ...ui.images.views import displayed_aspect, framed, HANDLE
 from ...ui.layout.members import Member
 from ...ui.layout.rows import grouped, Layout, OperatorButton, Property, RowContent
 from ...ui.resources.icons import Icon
 from .charts import ChartImage, Charting, Need, PlacedChart
+from .history import RenderHistory
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -161,7 +163,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 displayed_aspect(call.context).bind(record.placement.findings),
             )
 
-        return self.located(call.identity, call.context).bind(lambda found: self.charting.read(call.identity, found[0], config).bind(lambda file: kept(*found, file)))
+        return self.located(call.identity, call.context).bind(lambda found: RenderHistory.image(call.identity, found[0], config, raw=True).bind(lambda file: kept(*found, file)))
 
     @staticmethod
     def clear_samples(_call: Call[Empty], _image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
@@ -238,7 +240,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             lambda found: (
                 (Some(found[1].placement) if found[1].placement.panorama is not None else found[1].placement.framed(call.properties.share))
                 .to_result_with(lambda: Fault.of(Need.PLACED, found[0].name))
-                .bind(lambda placement: self.charting.read(call.identity, found[0], config).bind(lambda file: baked(*found, placement, file)))
+                .bind(lambda placement: RenderHistory.image(call.identity, found[0], config, raw=True).bind(lambda file: baked(*found, placement, file)))
             )
         )
 
@@ -261,7 +263,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def clearing(self) -> Operator[Empty]:
         """Command clearing the shown chart's samples after a confirmation."""
-        return self.bound_operator(Empty, self.edited, self.clear_samples, invoke=Some(Popup[Empty](partial(bpy.types.WindowManager.invoke_confirm, confirm_text="Clear", icon="WARNING"))))
+        return self.bound_operator(Empty, self.edited, self.clear_samples, invoke=Some(Popup[Empty].confirm(confirm_text="Clear", icon="WARNING")))
 
     @cached_property
     def flipping(self) -> Operator[Flipping]:
@@ -286,9 +288,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def viewing(self) -> Operator[ChartFraming]:
         """Command showing the shown panorama chart in a rectilinear view."""
-        return Operator.of(ChartFraming, icon=Some("ZOOM_SELECTED"), condition=Some(self.charting.imaged), invoke=Some(Popup[ChartFraming](partial(bpy.types.WindowManager.invoke_props_dialog))))(
-            self.view_chart
-        )
+        return Operator.of(ChartFraming, icon=Some("ZOOM_SELECTED"), condition=Some(self.charting.imaged), invoke=Some(Popup[ChartFraming].dialog()))(self.view_chart)
 
     @cached_property
     def leaving(self) -> Operator[Empty]:
@@ -308,14 +308,6 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return self.charting.placed.write(chart.struct(image), record.positioned(record.placement.realigned(quad)))
 
         return self.located(identity, context).bind(lambda found: realigned(*found))
-
-    def frame_quad(self, identity: Identity, context: bpy.types.Context) -> Outcome[Option[FrameQuad]]:
-        """Adapts `quad` to `ui.images.views.FrameQuad` for `FrameRegion`."""
-        return self.quad(identity, context).map(lambda found: found.map(lambda held: FrameQuad(corners=held.corners)))
-
-    def reframe_quad(self, identity: Identity, context: bpy.types.Context, quad: FrameQuad) -> Outcome[None]:
-        """Adapts `ui.images.views.FrameQuad` back to `Quad` for `requad`."""
-        return self.requad(identity, context, Quad(corners=quad.corners))
 
     def edge(self, identity: Identity, corners: tuple[int, int], context: bpy.types.Context) -> Outcome[Option[Matrix]]:
         """Places a flip button at the middle of the shown chart's edge between two corners."""
@@ -389,8 +381,8 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.leaving,
             FrameRegion(
                 key="chart_corners",
-                read=partial(self.frame_quad, identity),
-                write=partial(self.reframe_quad, identity),
+                read=partial(self.quad, identity),
+                write=partial(self.requad, identity),
                 transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}),
                 corners=True,
                 shown=imaged,

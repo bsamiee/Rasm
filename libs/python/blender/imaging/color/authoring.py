@@ -4,7 +4,7 @@ import copy
 from functools import partial, reduce
 from itertools import product
 import pathlib
-from typing import Final, Self
+from typing import Self
 
 from expression import option
 from expression.collections import seq
@@ -17,10 +17,6 @@ from rasm.records.stores import committed, content_hash, files_copied
 
 from .luts import LutFormat
 from .processors import called, processor
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-OCIO_PROFILE_VERSION: Final = (2, 5)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -54,7 +50,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
 
         def built() -> PyOpenColorIO.Config:
             merged = reduce(partial(absorbed_source, self.merge), ((PyOpenColorIO.Config.CreateFromFile(str(path)), path.parent) for path in self.sources), base)
-            ensure_profile_version(merged)
+            merged.upgradeToLatestVersion()
             return merged
 
         return called(built, self.sources)
@@ -99,13 +95,10 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
                     return transform, ()
 
         def authored() -> tuple[PyOpenColorIO.Config, tuple[tuple[str, str], ...]]:
-            scene = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_SCENE, name="ACES2065-1")
-            display = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="CIE-XYZ-D65")
             scene_interop = option.of_optional(base.getColorSpace(PyOpenColorIO.ROLE_INTERCHANGE_SCENE)).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool).default_value("lin_ap0_scene")
             display_interop = option.of_optional(base.getColorSpace(PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY)).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool).default_value("")
-            scene.setInteropID(scene_interop)
-            if display_interop:
-                display.setInteropID(display_interop)
+            scene = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_SCENE, name="ACES2065-1", interopID=scene_interop)
+            display = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="CIE-XYZ-D65", interopID=display_interop)
             displays, views, looks, rules = copy.deepcopy((self.displays, self.view_transforms, self.looks, self.file_rules))
             tables = tuple(
                 (write, *tabled(held))
@@ -120,7 +113,6 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             given = base.getFileRules()
             rules.setDefaultRuleColorSpace(given.getColorSpace(given.getIndexForRule(PyOpenColorIO.DEFAULT_RULE_NAME)))
             rows = PyOpenColorIO.Config()
-            rows.setVersion(*OCIO_PROFILE_VERSION)
             rows.setDefaultViewTransformName(base.getDefaultViewTransformName())
             rows.setFileRules(rules)
             seq.iter(rows.addSearchPath)((".", *(folder.name for folder in self.luts)))
@@ -134,7 +126,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
         def merged(rows: PyOpenColorIO.Config, sources: tuple[PyOpenColorIO.Config, ...]) -> PyOpenColorIO.Config:
             expected_interops = collect_interop_ids(base, *sources, rows)
             config = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(self.merge, reduce(partial(absorbed_source, self.merge), ((source, pathlib.Path()) for source in sources), base), rows)
-            ensure_profile_version(config)
+            config.upgradeToLatestVersion()
             restore_interop_ids(config, expected_interops)
             built = tuple(space.getName() for space in self.displays)
             names = tuple(view.getName() for view in self.view_transforms)
@@ -198,12 +190,6 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def ensure_profile_version(config: PyOpenColorIO.Config) -> None:
-    """Upgrades `config` profile version to at least OCIO 2.5."""
-    if (config.getMajorVersion(), config.getMinorVersion()) < OCIO_PROFILE_VERSION:
-        config.setVersion(*OCIO_PROFILE_VERSION)
-
-
 def collect_interop_ids(*configs: PyOpenColorIO.Config) -> dict[str, str]:
     """Collects non-empty OCIO 2.5 `interop_id` metadata per colorspace name across configs, earlier configs taking precedence."""
     return {
@@ -235,9 +221,11 @@ def absorbed_source(merge: PyOpenColorIO.ConfigMergingParameters, base: PyOpenCo
     source, folder = entry
     expected_interops = collect_interop_ids(base, source)
     interchange = base.getCanonicalName(PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
-    bridge = PyOpenColorIO.ColorSpace(name=interchange, toReference=base.getProcessor(interchange, source.getCanonicalName(PyOpenColorIO.ROLE_REFERENCE)).createGroupTransform())
-    if base_interop := option.of_optional(base.getColorSpace(interchange)).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool).default_value(""):
-        bridge.setInteropID(base_interop)
+    bridge = PyOpenColorIO.ColorSpace(
+        name=interchange,
+        toReference=base.getProcessor(interchange, source.getCanonicalName(PyOpenColorIO.ROLE_REFERENCE)).createGroupTransform(),
+        interopID=option.of_optional(base.getColorSpace(interchange)).map(PyOpenColorIO.ColorSpace.getInteropID).default_value(""),
+    )
     source.addColorSpace(bridge)
     source.setRole(PyOpenColorIO.ROLE_INTERCHANGE_SCENE, interchange)
     merged = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(merge, base, source)
@@ -248,4 +236,4 @@ def absorbed_source(merge: PyOpenColorIO.ConfigMergingParameters, base: PyOpenCo
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OCIO_PROFILE_VERSION", "ConfigBuild"]
+__all__ = ["ConfigBuild"]

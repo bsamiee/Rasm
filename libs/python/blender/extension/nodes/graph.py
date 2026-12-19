@@ -1,8 +1,6 @@
 """Declarative nodes, links, and graph composition."""
 
 from collections.abc import Iterable, Iterator, Mapping
-from functools import reduce
-from itertools import groupby
 from types import MappingProxyType
 from typing import Final
 
@@ -10,12 +8,11 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ..data.lifecycle.identity import Key
 from ..data.rna.descriptors import Value
 from ..data.rna.paths import RnaPath
-from ..errors import HostReason
 from .content import Content
 from .zones import ZonePair
 
@@ -24,7 +21,7 @@ from .zones import ZonePair
 type GraphTree = bpy.types.CompositorNodeTree | bpy.types.GeometryNodeTree | bpy.types.ShaderNodeTree
 
 
-type Members = Mapping[str | RnaPath, Value]
+type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
 
 # --- [CONSTANTS] ----------------------------------------------------------------------------
 
@@ -51,6 +48,7 @@ class Link(msgspec.Struct, frozen=True, kw_only=True):
 
     source: End
     target: End
+    muted: bool | None = None
 
 
 class Membered(msgspec.Struct, frozen=True, kw_only=True):
@@ -94,16 +92,7 @@ class Graph(Membered, frozen=True, kw_only=True):
     @property
     def placed(self) -> dict[Key, tuple[Node, Option[Key]]]:
         """Node and parent frame key per key in preorder, frames as `NodeFrame` nodes."""
-
-        def rows(key: Key, node: Node | FrameNode, parent: Option[Key], /) -> Iterator[tuple[Key, tuple[Node, Option[Key]]]]:
-            match node:
-                case FrameNode(members=members, nodes=inner):
-                    yield key, (Node(kind=bpy.types.NodeFrame, members=members), parent)
-                    yield from (row for name, child in inner.items() for row in rows(name, child, Some(key)))
-                case Node():
-                    yield key, (node, parent)
-
-        return dict(row for key, node in self.nodes.items() for row in rows(key, node, NOTHING))
+        return dict(placed_rows(self.nodes))
 
     @property
     def contents(self) -> dict[Key, Content]:
@@ -111,41 +100,54 @@ class Graph(Membered, frozen=True, kw_only=True):
         return {key: content for key, (node, _) in self.placed.items() for content in node.content.to_list()}
 
     @classmethod
-    def merged(cls, kind: type[GraphTree], parts: Iterable["Graph"]) -> Outcome["Graph"]:
+    def merged(
+        cls, kind: type[GraphTree], parts: Iterable["Graph"] = (), *, nodes: Iterable[tuple[Key, Node | FrameNode]] = (), links: Iterable[Link] = (), zones: Iterable[ZonePair] = ()
+    ) -> Outcome["Graph"]:
         """Joins graph parts of one tree class purely via comprehensions, keeping one node per key, each link once, and conflict-free zone pairs."""
         held = tuple(parts)
-        entries = tuple((key, item) for part in held for key, item in part.nodes.items())
-        key_order = tuple(dict.fromkeys(key for key, _ in entries))
-        grouped = {key: tuple(item for _, item in group) for key, group in groupby(sorted(entries, key=lambda row: row[0]), key=lambda row: row[0])}
-
-        def distinct_items(items: tuple[Node | FrameNode, ...]) -> tuple[Node | FrameNode, ...]:
-            return reduce(lambda acc, item: acc if any(prev == item for prev in acc) else (*acc, item), items, ())
-
-        node_checks = accumulated(
-            Ok((key, unique[0])) if len(unique) == 1 else Error(Fault.of(HostReason.REFUSED, f"Graph.nodes[{key!r}]", ValueError(f"{len(unique)} different nodes share key {key!r}")))
-            for key in key_order
-            for unique in (distinct_items(grouped[key]),)
+        entries = (*(item for part in held for item in part.nodes.items()), *nodes)
+        by_key = dict(entries)
+        placements = tuple(placed_rows(by_key))
+        placed = dict(placements)
+        paired = tuple(dict.fromkeys((*(pair for part in held for pair in part.zones), *zones)))
+        zone_targets = {zone.input_key: zone.output_key for zone in paired}
+        zone_sources = {zone.output_key: zone.input_key for zone in paired}
+        collisions = tuple(dict.fromkeys(key for key, node in entries if node != by_key[key]))
+        frame_collisions = tuple(dict.fromkeys(key for key, placement in placements if placement != placed[key]))
+        conflicts = tuple(dict.fromkeys(zone.input_key for zone in paired if zone_targets[zone.input_key] != zone.output_key))
+        conflicting_outputs = tuple(dict.fromkeys(zone.output_key for zone in paired if zone_sources[zone.output_key] != zone.input_key))
+        faults = (
+            *(fault for part in held if part.kind is not kind for fault in Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")),
+            *(fault for key in (*collisions, *frame_collisions) for fault in Fault.of(Reason.OUTSIDE, kind, key, member="distinct node keys")),
+            *(fault for key in conflicts for fault in Fault.of(Reason.OUTSIDE, kind, key, member="one output per zone input")),
+            *(fault for key in conflicting_outputs for fault in Fault.of(Reason.OUTSIDE, kind, key, member="one input per zone output")),
         )
-        zone_list = tuple(dict.fromkeys(zone for part in held for zone in part.zones))
-        zone_inputs = {key: tuple(z for _, z in group) for key, group in groupby(sorted(((z.input_key, z) for z in zone_list), key=lambda row: row[0]), key=lambda row: row[0])}
-        zone_checks = accumulated(
-            Ok(pairs[0]) if len(pairs) == 1 else Error(Fault.of(HostReason.REFUSED, f"Graph.zones[{key!r}]", ValueError(f"Zone input {key!r} pairs with multiple outputs")))
-            for key, pairs in zone_inputs.items()
-        )
-        return combined(
-            lambda nodes, _: cls(
-                kind=kind,
-                members={path: value for part in held for path, value in part.paths.items()},
-                nodes=dict(nodes),
-                links=tuple(dict.fromkeys(link for part in held for link in part.links)),
-                zones=zone_list,
-            ),
-            node_checks,
-            zone_checks,
-        )
+        match faults:
+            case (first, *rest):
+                return Error((first, *rest))
+            case _:
+                return Ok(
+                    cls(
+                        kind=kind,
+                        members={path: value for part in held for path, value in part.paths.items()},
+                        nodes=by_key,
+                        links=tuple(dict.fromkeys((*(link for part in held for link in part.links), *links))),
+                        zones=paired,
+                    )
+                )
 
 
 # --- [OPERATIONS] ---------------------------------------------------------------------------
+
+
+def placed_rows(nodes: Mapping[Key, Node | FrameNode], parent: Option[Key] = NOTHING, /) -> Iterator[tuple[Key, tuple[Node, Option[Key]]]]:
+    for key, node in nodes.items():
+        match node:
+            case FrameNode(members=members, nodes=inner):
+                yield key, (Node(kind=bpy.types.NodeFrame, members=members), parent)
+                yield from placed_rows(inner, Some(key))
+            case Node():
+                yield key, (node, parent)
 
 
 def member_paths(members: Members) -> Mapping[RnaPath, Value]:

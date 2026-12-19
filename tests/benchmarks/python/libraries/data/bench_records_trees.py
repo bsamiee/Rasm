@@ -45,8 +45,7 @@ def owner_tree(owners: int, /, *, seed: int) -> Tree[int, str, str]:
 def edited_tree(before: Tree[int, str, str], /, *, share: float, seed: int) -> Tree[int, str, str]:
     """Returns the tree with a `share` of its owners changed in value and sibling order, a fifth of that share's leaves deleted, and a quarter of it gaining an inserted child."""
     step = max(1, round(1.0 / share))
-    owners = before.owners
-    deleted = frozenset(key for key in (f"n{index:05d}" for index in range(step, len(before.rows), step * 5)) if not owners[key].children)
+    deleted = frozenset(key for key, owner in before.rows[step :: step * 5] if not owner.children)
     kept = tuple((index, key, owner) for index, (key, owner) in enumerate(before.rows) if key not in deleted)
 
     def edited(index: int, owner: Owner[int, str, str], /) -> Owner[int, str, str]:
@@ -57,12 +56,15 @@ def edited_tree(before: Tree[int, str, str], /, *, share: float, seed: int) -> T
 
     return Tree(
         roots=tuple(root for root in before.roots if root not in deleted),
-        rows=(
-            *((key, edited(index, owner)) for index, key, owner in kept),
-            *(
-                (f"ins{index:05d}", Owner(rows=(("x", fixture_word(seed, slot) % 500 + 1), ("y", 0), ("z", 1), ("rank", -1))))
-                for slot, index in enumerate(index for index, _, _ in kept if index % (step * 4) == 0)
-            ),
+        rows=tuple(
+            *group
+            for group in (
+                ((key, edited(index, owner)) for index, key, owner in kept),
+                (
+                    (f"ins{index:05d}", Owner(rows=(("x", fixture_word(seed, slot) % 500 + 1), ("y", 0), ("z", 1), ("rank", -1))))
+                    for slot, index in enumerate(index for index, _, _ in kept if index % (step * 4) == 0)
+                ),
+            )
         ),
     )
 

@@ -15,7 +15,7 @@ import PyOpenColorIO
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.rendering.outputs import Output
 
-from ...data.ids.ids import IdName
+from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Identity, Key
 from ...data.rna.paths import subclass
 from ...nodes import groups
@@ -27,7 +27,8 @@ from ...nodes.sockets import DATA_TYPES
 from ...nodes.terms import Expr, group_input, math, switched
 from ..layers.passes import PassFlags
 from ..layers.recombination import lobe_group, Recombined, TermFilter
-from ..outputs.formats import FileItem, FileItems, OutputFormat
+from ..outputs.file_nodes import FileItem, FileItems
+from ..outputs.formats import OutputFormat
 from ..outputs.paths import Pathed
 from .catalog import OfferedEffects
 from .color_ops import COLOR_INPUT, COLOR_RESULT, with_alpha

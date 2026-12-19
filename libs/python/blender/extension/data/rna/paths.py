@@ -1,8 +1,7 @@
 """RNA path steps, cached regex path parsing, host text formatting, and context root resolution."""
 
-import ast
 from collections.abc import Callable, Iterable, Iterator
-from functools import cache, lru_cache
+from functools import cache, lru_cache, partial
 from itertools import starmap
 import re
 from typing import Final, overload, TypeIs
@@ -25,8 +24,7 @@ type NativeOwner = tuple[Native, RnaPath]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-FIRST_TOKEN: Final = re.compile(r"""(?P<attr>[^\W\d]\w*)|\[(?P<index>[0-9]+)\]|\[(?P<quote>['"])(?P<key>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)\]""")
-NEXT_TOKEN: Final = re.compile(r"""\.(?P<attr>[^\W\d]\w*)|\[(?P<index>[0-9]+)\]|\[(?P<quote>['"])(?P<key>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)\]""")
+TOKEN: Final = re.compile(r'(?:(?:\A|(?<=.)\.)(?P<attr>[^\W\d]\w*)|\[(?:(?P<index>[0-9]+)|"(?P<key>(?:\\.|[^"\\])*+)")\])')
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -50,41 +48,23 @@ def rna(path: RnaPath) -> str:
 
 @lru_cache(maxsize=2048)
 def parsed_path(text: str) -> Outcome[RnaPath]:
-    """Reads host path text (`rna_path`, `path_from_id`) as a path via a cached compiled regex parser.
+    """Decodes a complete Blender RNA path into attribute, index, and key steps."""
 
-    Args:
-        text: Host path text.
-
-    Returns:
-        Parsed RNA path steps, or an `UNREADABLE` fault for text outside the host's path grammar.
-    """
-    length = len(text)
-
-    def decoded_key(quote: str, raw_key: str) -> Outcome[Step]:
-        if "\\" not in raw_key:
-            return Ok((raw_key,))
-        try:
-            unescaped: object = ast.literal_eval(f"{quote}{raw_key}{quote}")
-        except (SyntaxError, ValueError):
-            return Error(Fault.of(Reason.UNREADABLE, text))
-        return Ok((unescaped,)) if isinstance(unescaped, str) else Error(Fault.of(Reason.UNREADABLE, text))
-
-    def token_step(matched: re.Match[str]) -> Outcome[Step]:
-        match matched.group("attr"), matched.group("index"):
-            case str(attr), _:
-                return Ok(attr)
-            case None, str(index):
-                return Ok(int(index))
+    def step(found: re.Match[str]) -> Step:
+        match found.group("attr", "index", "key"):
+            case (str(attribute), _, _):
+                return attribute
+            case (_, str(index), _):
+                return int(index)
             case _:
-                return decoded_key(matched.group("quote"), matched.group("key"))
+                return (bpy.utils.unescape_identifier(found.group("key")),)
 
-    def scan(position: int, acc: RnaPath) -> Outcome[RnaPath]:
-        if position == length:
-            return Ok(acc)
-        matched = (FIRST_TOKEN if position == 0 else NEXT_TOKEN).match(text, position)
-        return Error(Fault.of(Reason.UNREADABLE, text)) if matched is None else token_step(matched).bind(lambda step: scan(matched.end(), (*acc, step)))
-
-    return scan(0, ())
+    tokens = tuple(TOKEN.finditer(text))
+    return (
+        catch(tuple[Step, ...], exception=ValueError)(map(step, tokens)).map_error(partial(Fault.of, Reason.UNREADABLE, text))
+        if sum(found.end() - found.start() for found in tokens) == len(text)
+        else Error(Fault.of(Reason.UNREADABLE, text))
+    )
 
 
 def defined(struct: object) -> Option[bpy.types.Struct]:
@@ -139,7 +119,7 @@ def context_path(owner: Native, name: str = "", /) -> Option[str]:
         .to_option()
         .filter(lambda path: " ... " not in path)
         .filter(lambda path: path.startswith(("bpy.data.", "bpy.context.")))
-        .map(lambda path: f"blend_data.{path.removeprefix('bpy.data.')}" if path.startswith("bpy.data.") else path.removeprefix("bpy.context."))
+        .map(lambda path: path.removeprefix("bpy.context.") if path.startswith("bpy.context.") else f"blend_data.{path.removeprefix('bpy.data.')}")
     )
 
 

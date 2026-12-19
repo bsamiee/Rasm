@@ -20,7 +20,7 @@ from rasm.blender.nodes.terms import Expr
 from rasm.blender.render.color import spaces
 from rasm.blender.render.color.spaces import DISPLAY_NODE, DisplayFollowing, HdrWindow, NO_LOOK, viewed
 from rasm.blender.render.compositor.color_ops import convert_to_display, eetf
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
 from rasm.blender.render.compositor.entries import Named
 from rasm.blender.render.compositor.holds import Holds
 from rasm.blender.render.compositor.inputs import entered, GraphInputs
@@ -177,7 +177,6 @@ formation: Final = CompositorEffect(
     Formation,
     mix=Mix.REPLACE,
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
     source=lambda scene: Formation(display_view=viewed(scene)),
     holds=Holds(scene=unformed),
@@ -187,7 +186,6 @@ peak_mapping: Final = CompositorEffect(
     PeakMapping,
     interface=Interface(inputs=(SOURCE_PEAK, TARGET_PEAK, DISPLAY_BLACK, KNEE_OFFSET)),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"),
     main=TARGET_PEAK.key,
     usual=(100.0, 4000.0),
@@ -196,4 +194,4 @@ peak_mapping: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Formation", "PeakMapping", "current_view", "displayed_frame", "displays", "encoding", "formation", "formed_view", "peak_mapping", "reformed"]
+__all__ = ["Formation", "current_view", "displayed_frame", "displays", "encoding", "formation", "formed_view", "peak_mapping", "reformed"]

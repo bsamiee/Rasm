@@ -5,19 +5,20 @@ name    = "rasm-darkroom-tests"
 version = "0.1.0"
 
 dependencies = [
-    "anyio",                                # Deadlines and polling of the end-to-end capture run
-    "colour-science",                       # Independent colorimetry of rendered plates
-    "expression",                           # Results and options Darkroom answers in
-    "hypothesis",                           # Generated temporal sample timings
+    "anyio",                     # Deadlines and polling of the end-to-end capture run
+    "colour-science",            # Independent colorimetry of rendered plates
+    "expression",                # Results and options Darkroom answers in
+    "hypothesis",                # Generated temporal sample timings
     "matplotlib",
-    "msgspec",                              # Capture records the worker writes
-    "numpy",                                # Plates, motion vectors, and pixel oracles
-    "opencolorio",                          # Configs and transforms of rendered plates
-    "openimageio",                          # Readback of rendered EXR passes
-    "pytest",                               # Fixtures, parameters, and raised refusals inside Blender
-    "rasm-blender-host",                    # Host lifecycle, scene builders, and pixel matchers inside Blender
-    "rasm-extension[render,lighting,pack]", # Extension interfaces Darkroom registers through
-    "rasm-records",                         # Faults of refused operations
-    "rasm-rendering",                       # Render queues and batch supervision Darkroom drives
-    "rasm-testing[arrays,ocio]",            # Seeded plates, array digests, the session OCIO config, and settled outcomes
+    "msgspec",                   # Capture records the worker writes
+    "numpy",                     # Plates, motion vectors, and pixel oracles
+    "opencolorio",               # Configs and transforms of rendered plates
+    "openimageio",               # Readback of rendered EXR passes
+    "pytest",                    # Fixtures, parameters, and raised refusals inside Blender
+    "rasm-blender-host",         # Host lifecycle, scene builders, and pixel matchers inside Blender
+    "rasm-extension[render]",    # Extension compositor, render, and registration interfaces used by the suite
+    "rasm-imaging",              # Precision and raster contracts used by native stage builders
+    "rasm-records",              # Faults of refused operations
+    "rasm-rendering",            # Render queues and batch supervision Darkroom drives
+    "rasm-testing[arrays,ocio]", # Seeded plates, array digests, the session OCIO config, and settled outcomes
 ]

@@ -129,13 +129,16 @@ def marked(identity: Identity, scene: bpy.types.Scene) -> Iterator[tuple[bpy.typ
 @contextmanager
 def keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
     """Restores the active compositor entry after scoped operations."""
-    with ExitStack() as scope:
-        match scene.compositor_effects.active:
-            case bpy.types.SceneCompositorEffect() as active:
-                scope.callback(setattr, active, "is_active", active.is_active)
-            case None:
-                pass
+    entries = scene.compositor_effects
+    prior = entries.active
+    try:
         yield
+    finally:
+        match prior, entries.active:
+            case bpy.types.SceneCompositorEffect() as active, current if active != current and active in tuple(entries):
+                entries.active = active
+            case _:
+                pass
 
 
 @contextmanager

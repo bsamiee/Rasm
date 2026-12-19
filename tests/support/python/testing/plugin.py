@@ -2,10 +2,9 @@
 
 from collections.abc import Iterator
 from functools import partial
-from importlib.metadata import distributions, EntryPoint
+from importlib.metadata import distribution, EntryPoint, PackageNotFoundError
 import sys
 
-from expression.collections import seq
 from hypothesis import settings
 from hypothesis.configuration import set_hypothesis_home_dir, storage_directory
 from packaging.requirements import Requirement
@@ -20,17 +19,22 @@ _DISCOVERED = pytest.StashKey[None]()
 
 
 def _installed(requirement: Requirement, /) -> bool:
-    package = next(iter(distributions(name=requirement.name)), None)
-    return package is not None and (not requirement.specifier or requirement.specifier.contains(package.version, prereleases=True))
+    try:
+        return requirement.specifier.contains(distribution(requirement.name).version, prereleases=True)
+    except PackageNotFoundError:
+        return False
 
 
 def _load_optional_plugins(config: pytest.Config, /) -> None:
-    distribution_name = __name__.rpartition(".")[0].replace(".", "-")
-    match None if _DISCOVERED in config.stash else next(iter(distributions(name=distribution_name)), None):
-        case None:
+    match _DISCOVERED in config.stash:
+        case True:
             return
-        case dist:
+        case False:
             config.stash[_DISCOVERED] = None
+    try:
+        dist = distribution(canonicalize_name(__name__.rpartition(".")[0]))
+    except PackageNotFoundError:
+        return
     manager = config.pluginmanager
     extras = frozenset(map(canonicalize_name, dist.metadata.get_all("Provides-Extra", ())))
     requirements = tuple((requirement, marker) for requirement in map(Requirement, dist.requires or ()) if (marker := requirement.marker) is not None and not marker.evaluate())
@@ -58,7 +62,8 @@ def _load_optional_plugins(config: pytest.Config, /) -> None:
             case _:
                 pass
 
-    seq.iter(register)(filter(available, dist.entry_points.select(group="pytest11.optional")))
+    for entry in filter(available, dist.entry_points.select(group="pytest11.optional")):
+        register(entry)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

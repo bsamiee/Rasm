@@ -55,7 +55,7 @@ def record_batch(records: int, /, *, shuffled: bool = False, seed: int) -> Batch
         tags = tuple((f"k{slot}", (index + slot) % 97) for slot in range(6))
         turn = index % len(tags) if shuffled else 0
         return Entry(
-            id=UUID(int=fixture_word(seed, index * 4) << 96 | fixture_word(seed, index * 4 + 1) << 64 | fixture_word(seed, index * 4 + 2) << 32 | fixture_word(seed, index * 4 + 3)),
+            id=UUID(bytes=b"".join(fixture_word(seed, word).to_bytes(4) for word in range(index * 4, (index + 1) * 4))),
             name=f"entry-{index:05d}",
             submitted=_EPOCH + timedelta(seconds=index * 17),
             samples=index % 64 + 1,
@@ -109,7 +109,8 @@ def test_content_hash(benchmark: BenchmarkFixture, records: int, *, shuffled: bo
 def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[numpy.float16 | numpy.float32]) -> None:
     """Framed BLAKE2b hash of one image plane widened to `float64` chunk by chunk in C order, one digest across element widths and memory layouts."""
     held = numpy.random.default_rng(seed=42).random(size, dtype=numpy.float32).astype(width)
-    hashed = benchmark(content_hash, numpy.ndarray, arrays=(held,))
+    run = partial(content_hash, numpy.ndarray, arrays=(held,))
+    hashed = benchmark(run)
     assert hashed == content_hash(numpy.ndarray, arrays=(held.astype(numpy.float64),)) == content_hash(numpy.ndarray, arrays=(numpy.asfortranarray(held),))
     assert hashed != content_hash(numpy.ndarray, arrays=(numpy.roll(held, 1),))
-    benchmark.extra_info |= {"digest": hashed.hex(), **counted(partial(content_hash, numpy.ndarray, arrays=(held,)), calls=4), **traced(partial(content_hash, numpy.ndarray, arrays=(held,)))}
+    benchmark.extra_info |= {"digest": hashed.hex(), **counted(run, calls=4), **traced(run)}

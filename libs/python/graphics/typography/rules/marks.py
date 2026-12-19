@@ -258,8 +258,3 @@ def _fit(contours: tuple[tuple[Point, ...], ...], scale: Callable[[paths.Box], f
             return contours
         case own:
             return paths.transformed(contours, Scale(scale(own)).translate(-own.middle[0], -own.ymin))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Marks", "QuranicMarks", "WordSigns"]

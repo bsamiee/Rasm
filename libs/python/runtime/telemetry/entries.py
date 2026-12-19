@@ -3,12 +3,12 @@
 from collections import UserDict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
+from datetime import datetime, UTC
 from functools import partial
 import logging
 import re
 import sys
 import threading
-import time
 import traceback
 from types import MappingProxyType
 from typing import Final, override
@@ -27,7 +27,6 @@ from structlog.typing import EventDict, ExcInfo, Processor, WrappedLogger
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_CORRELATION: Final = ("trace_id", "span_id", "trace_flags")
 _LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE_PATH, CallsiteParameter.LINENO.value: CODE_LINE_NUMBER, CallsiteParameter.FUNC_NAME.value: CODE_FUNCTION_NAME})
 _SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
 
@@ -48,6 +47,7 @@ class _Entry(UserDict[str, object]):
 # --- [PROCESSORS]
 
 _CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
+_CONTEXT_KEYS: Final = ("trace_id", "span_id", "trace_flags")
 
 
 def formatter(*added: Processor, service: str, version: str, export: Callable[[logging.LogRecord], Logger | None] | None = None) -> ProcessorFormatter:
@@ -81,7 +81,7 @@ def formatter(*added: Processor, service: str, version: str, export: Callable[[l
 def correlated(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
     """Adds the current span's `trace_id`, `span_id`, and `trace_flags` in their W3C hexadecimal form, a remote parent's where the process starts no span of its own."""
     span = trace.get_current_span().get_span_context()
-    return {**event_dict, **dict(zip(_CORRELATION, (trace.format_trace_id(span.trace_id), trace.format_span_id(span.span_id), f"{span.trace_flags:02x}")))} if span.is_valid else event_dict
+    return event_dict | dict(zip(_CONTEXT_KEYS, (trace.format_trace_id(span.trace_id), trace.format_span_id(span.span_id), f"{span.trace_flags:02x}"), strict=True)) if span.is_valid else event_dict
 
 
 def _wrapped(logger: logging.Logger, method: str, event_dict: EventDict, /) -> tuple[tuple[EventDict], dict[str, dict[str, object]]]:
@@ -93,7 +93,8 @@ def _wrapped(logger: logging.Logger, method: str, event_dict: EventDict, /) -> t
 def _recorded(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
     """Adds the UTC time the entry's stdlib record was created, to the millisecond, and names its code location by semantic convention."""
     record = event_dict["_record"]
-    return {"timestamp": f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(record.created))}.{record.msecs:03.0f}Z", **{_LOCATION.get(key, key): value for key, value in event_dict.items()}}
+    timestamp = datetime.fromtimestamp(record.created, UTC).replace(microsecond=int(record.msecs) * 1000).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return {**{_LOCATION.get(key, key): value for key, value in event_dict.items()}, "timestamp": timestamp}
 
 
 def _redacted(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
@@ -124,18 +125,17 @@ def _nested(service: str, version: str, export: Callable[[logging.LogRecord], Lo
     """Returns an entry as one log record in key order: severity, scope, and process id from its stdlib record, a record holding no level unspecified, event name and trace context beside the body, every other field under `attributes`."""
     record = event_dict["_record"]
     severity = std_to_otel(record.levelno or logging.NOTSET)
-    timestamp, body = event_dict.pop("timestamp"), event_dict.pop("body")
-    event = {"event_name": event_dict.pop(OTEL_EVENT_NAME)} if OTEL_EVENT_NAME in event_dict else {}
-    correlation = {key: event_dict.pop(key) for key in _CORRELATION if key in event_dict}
-    attributes = {**(event_dict.pop("exception") if isinstance(event_dict.get("exception"), Mapping) else {}), **ProcessorFormatter.remove_processors_meta(logger, method, event_dict)}
-    target = export(record) if export is not None else None
-    match target:
-        case None:
-            pass
-        case target:
-            target.emit(timestamp=round(record.created * 1_000_000_000), severity_text=severity.name, severity_number=severity, body=body, attributes=attributes, **event)
+    body = event_dict["body"]
+    event = {"event_name": event_dict[OTEL_EVENT_NAME]} if OTEL_EVENT_NAME in event_dict else {}
+    correlation = {key: event_dict[key] for key in _CONTEXT_KEYS if key in event_dict}
+    exception = event_dict.get("exception")
+    fields = {"timestamp", "body", OTEL_EVENT_NAME, *correlation}
+    failure, fields = (exception, fields | {"exception"}) if isinstance(exception, Mapping) else ({}, fields)
+    attributes = {**failure, **ProcessorFormatter.remove_processors_meta(logger, method, {key: value for key, value in event_dict.items() if key not in fields})}
+    if export is not None and (target := export(record)) is not None:
+        target.emit(timestamp=round(record.created * 1_000_000_000), severity_text=severity.name, severity_number=severity, body=body, attributes=attributes, **event)
     return {
-        "timestamp": timestamp,
+        "timestamp": event_dict["timestamp"],
         "severity_text": severity.name,
         "severity_number": severity.value,
         "body": body,
@@ -214,7 +214,12 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
     def logged(level: int, value: BaseException | None, /) -> None:
         match value:
             case Exception() if _UNHANDLED.get(key) is owner and (
-                not packages or any(str(frame.f_globals.get("__name__", "")).startswith(packages) for frame, _ in traceback.walk_tb(value.__traceback__))
+                not packages
+                or any(
+                    (module := frame.f_globals.get("__name__")) == package or (isinstance(module, str) and module.startswith(f"{package}."))
+                    for frame, _ in traceback.walk_tb(value.__traceback__)
+                    for package in packages
+                )
             ):
                 log.log(level, exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
             case _:
@@ -222,8 +227,10 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
 
     def chained[**P](hook: Callable[P, object], level: int, failed: Callable[P, BaseException | None], /) -> Callable[P, None]:
         def raised(*args: P.args, **kwargs: P.kwargs) -> None:
-            logged(level, failed(*args, **kwargs))
-            hook(*args, **kwargs)
+            try:
+                logged(level, failed(*args, **kwargs))
+            finally:
+                hook(*args, **kwargs)
 
         return raised
 
@@ -236,28 +243,14 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
 
     def restored() -> None:
         del _UNHANDLED[key]
-        match sys.excepthook is installed[0]:
-            case True:
-                sys.excepthook = process
-            case False:
-                pass
-        match threading.excepthook is installed[1]:
-            case True:
-                threading.excepthook = thread
-            case False:
-                pass
-        match sys.unraisablehook is installed[2]:
-            case True:
-                sys.unraisablehook = unraisable
-            case False:
-                pass
+        if sys.excepthook is installed[0]:
+            sys.excepthook = process
+        if threading.excepthook is installed[1]:
+            threading.excepthook = thread
+        if sys.unraisablehook is installed[2]:
+            sys.unraisablehook = unraisable
 
     with ExitStack() as scope:
         scope.callback(restored)
         scope.push(lambda _, error, _traceback: logged(logging.CRITICAL, error))
         yield
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["PROCESSORS", "correlated", "formatter", "logger", "relayed", "unhandled"]

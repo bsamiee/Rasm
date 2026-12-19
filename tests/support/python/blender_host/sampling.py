@@ -1,11 +1,10 @@
 """Scene-bound compositor sampling with automatic restoration of runtime data."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
-from importlib import import_module
 from types import ModuleType
-from typing import Literal
+from typing import Literal, Protocol, TYPE_CHECKING
 
 import bpy
 from expression.collections import seq
@@ -13,8 +12,9 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.blender.data.ids.ownership import tracked
-from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.lifecycle.registration import Registration
+from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.snapshots import Snapshot
 from rasm.blender.nodes.sockets import new_group
 from rasm.blender.nodes.trees import linked_sockets
@@ -24,6 +24,29 @@ from rasm.blender.render.previews.runtime import CameraPose, PreviewScene
 from rasm.blender_host.telemetry import record_pre_teardown_peak
 from rasm.records.faults import accumulated
 from rasm.testing.outcomes import settled
+
+if TYPE_CHECKING:
+    from rasm.blender.render.compositor.catalog import OfferedEffects
+
+
+class EffectPlacement(Protocol):
+    """Places an installed effect on a supplied scene."""
+
+    def __call__(self, scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
+        """Places an entry initialized from a record or from the current scene."""
+        ...
+
+
+def effect_placement(installed: Callable[[str], ModuleType], identity: Identity, offered: "OfferedEffects", /) -> EffectPlacement:
+    """Binds the catalog and the installed entry and input operations once."""
+    entry = installed("rasm.blender.render.compositor.effects").Entry
+    entered = installed("rasm.blender.render.compositor.inputs").entered
+
+    def placed(scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
+        active = settled(offered.placed(identity, scene, effect, entry(settled(effect.seeded(scene)) if record is None else record)))
+        return active if values is None else settled(entered(identity, active, values).map(lambda _: active))
+
+    return placed
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -88,9 +111,9 @@ def _alpha_probe(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.Scene
 
 
 @contextmanager
-def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_module: ModuleType | None = None, preview: PreviewScene | None = None) -> Generator[PreviewSampler]:
+def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, preview: PreviewScene | None = None) -> Generator[PreviewSampler]:
     """Samples through the supplied or a fresh preview service and releases its newly owned runtime data."""
-    service: PreviewScene = preview if preview is not None else PreviewScene() if render_module is None else import_module(".previews.runtime", render_module.__name__).PreviewScene()
+    service = PreviewScene() if preview is None else preview
     baseline = frozenset(block.session_uid for block in service.runtime_blocks(identity))
 
     def release() -> None:
@@ -122,4 +145,4 @@ def effect_evaluator(addon: ModuleType, scene: bpy.types.Scene, /) -> Callable[[
     return run
 
 
-__all__ = ["PreviewSampler", "effect_evaluator", "preview_sampler"]
+__all__ = ["EffectPlacement", "PreviewSampler", "effect_evaluator", "effect_placement", "preview_sampler"]

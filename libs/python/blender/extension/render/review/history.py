@@ -8,13 +8,13 @@ from pathlib import Path
 from typing import ClassVar, Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
-from rasm.imaging.color.processors import DisplayView
-from rasm.imaging.files.buffers import fitted
+from rasm.imaging.color.processors import converted_image, DisplayView
+from rasm.imaging.files.buffers import fitted, rgba
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
@@ -29,8 +29,9 @@ from ...data.rna.snapshots import Snapshot, SNAPSHOT_DECODER
 from ...ui.drawing.handlers import Signal
 from ...ui.resources.previews import PreviewKey, PREVIEWS
 from ...ui.screens.areas import editor_image
+from ..color.buffers import normalized
 from ..color.spaces import viewed
-from ..outputs.frames import combined, CompletedRender, RenderSource, source_image, stable_metadata_key
+from ..outputs.frames import combined, CompletedRender, RenderSource, SceneSample, stable_metadata_key
 from ..outputs.results import ResultRead
 from ..previews.queue import Job, PreviewFeed, PreviewQueue, Rank
 from ..sessions.execution import RENDER_HISTORY
@@ -44,6 +45,7 @@ class Renders(msgspec.Struct, frozen=True, kw_only=True):
     history: History[ContentHash] = History()
     notes: Mapping[str, str] = msgspec.field(default_factory=dict)
     origins: Mapping[str, tuple[str, RenderSource | None]] = msgspec.field(default_factory=dict)
+    samples: Mapping[str, SceneSample] = msgspec.field(default_factory=dict)
 
     @property
     def names(self) -> Mapping[ContentHash, str]:
@@ -120,7 +122,11 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
                     def kept(file: Multilayer) -> CompletedRender:
                         frame = CompletedRender.stored(
-                            file, config, space=option.of_optional(origin).map(lambda found: found[0]), raw=option.of_optional(origin).bind(lambda found: option.of_optional(found[1]))
+                            file,
+                            config,
+                            space=option.of_optional(origin).map(lambda found: found[0]),
+                            raw=option.of_optional(origin).bind(lambda found: option.of_optional(found[1])),
+                            sample=renders.samples.get(key.hex()),
                         )
                         cache[path] = current, frame
                         return frame
@@ -135,42 +141,61 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         return RenderHistory.stored.marked(identity, image).bind(lambda mark: mark.content).map(lambda key: RenderHistory.completed(identity, key, config).map(Some)).default_value(Ok(NOTHING))
 
     @staticmethod
-    def selected(identity: Identity, context: bpy.types.Context) -> Outcome[CompletedRender]:
-        """Returns the current explicitly owned history image's file without associating native render slots with history."""
+    def selected(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
+        """Returns the editor's image and its explicitly recorded frame."""
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="explicitly opened history render")
+
+        def owned(image: bpy.types.Image) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
+            return RenderHistory.opened(identity, image, PyOpenColorIO.GetCurrentConfig()).bind(lambda found: found.map(lambda frame: (image, frame)).to_result_with(missing))
+
+        return editor_image(context).to_result_with(missing).bind(owned)
+
+    @staticmethod
+    def working(frame: CompletedRender, /, *, raw: bool = False) -> Outcome[ImageFile]:
+        """Reads saved pixels in current scene-linear space using their captured encoding."""
+        return joined(
+            lambda pixels, encoding: converted_image(frame.config, PyOpenColorIO.ROLE_SCENE_LINEAR, pixels, source=encoding),
+            frame.source() if raw else frame.read(),
+            frame.source_encoding if raw else frame.encoding,
+        )
+
+    @staticmethod
+    def image(identity: Identity, image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, raw: bool = False) -> Outcome[ImageFile]:
+        """Reads scene-linear pixels from either an opened history entry or a regular image."""
+
+        def ordinary() -> Outcome[ImageFile]:
+            match image.type, raw:
+                case (("RENDER_RESULT" | "COMPOSITING" | "MULTILAYER"), True):
+                    return Error(Fault.of(Reason.UNMET, image, member="explicit captured file and pass source"))
+                case _:
+                    return normalized(image, config)
+
         return (
-            editor_image(context).to_result_with(missing).bind(lambda image: RenderHistory.opened(identity, image, PyOpenColorIO.GetCurrentConfig())).bind(lambda found: found.to_result_with(missing))
+            RenderHistory
+            .opened(identity, image, config)
+            .bind(lambda held: held.map(lambda frame: RenderHistory.working(frame, raw=raw)).default_with(ordinary))
+            .map(lambda file: msgspec.structs.replace(file, pixels=rgba(file.pixels)) if raw else file)
         )
 
     @staticmethod
     def output(identity: Identity, key: ContentHash, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
-        """Returns a stored output with its native encoding, selecting a view layer or camera view when supplied."""
+        """Reads final pixels or an explicitly selected view layer in its native encoding, also supporting entries without stored metadata."""
 
-        def loaded(renders: Renders) -> Outcome[ImageFile]:
-            match layer, renders.origins.get(key.hex()):
-                case Some(), (_, RenderSource() as raw):
-                    return Multilayer.read(RenderHistory.frame(identity, key)).bind(lambda file: source_image(file, config, raw, layer=layer, view=view))
-                case _, origin:
-                    return combined(str(RenderHistory.frame(identity, key)), config, layer, view=view).map(
-                        lambda file: msgspec.structs.replace(file, colorspace=origin[0]) if origin is not None and layer.is_none() else file
-                    )
+        def loaded(frame: CompletedRender) -> Outcome[ImageFile]:
+            match layer, frame.raw, frame.space:
+                case Some(), Some(), _:
+                    return frame.source(layer=layer, view=view)
+                case _, _, Some() if layer.is_none():
+                    return frame.read(view=view)
+                case _:
+                    return combined(str(frame.file.path), config, layer, view=view)
 
-        return RenderHistory.held(identity).bind(loaded)
+        return RenderHistory.completed(identity, key, config).bind(loaded)
 
     @staticmethod
     def source(identity: Identity, key: ContentHash, config: PyOpenColorIO.Config, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
-        """Returns the captured raw source, absent for an entry without its metadata."""
-        return joined(
-            lambda stored, frame: (
-                option
-                .of_optional(stored.origins.get(key.hex()))
-                .bind(lambda origin: option.of_optional(origin[1]))
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, RenderHistory.frame(identity, key), member="recorded raw source"))
-                .bind(lambda raw: source_image(frame, config, raw, view=view))
-            ),
-            RenderHistory.held(identity),
-            Multilayer.read(RenderHistory.frame(identity, key)),
-        )
+        """Returns the captured raw source in its native encoding."""
+        return RenderHistory.completed(identity, key, config).bind(lambda frame: frame.source(view=view))
 
     @staticmethod
     def served(identity: Identity, renders: Renders) -> Renders:
@@ -188,7 +213,10 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         """Commits and publishes retained renders, then releases dropped files, tiles, and images while accumulating independent failures."""
         live = {entry.value.hex() for entry in after.history.past}
         current = msgspec.structs.replace(
-            after, notes={stem: note for stem, note in after.notes.items() if stem in live}, origins={stem: origin for stem, origin in after.origins.items() if stem in live}
+            after,
+            notes={stem: note for stem, note in after.notes.items() if stem in live},
+            origins={stem: origin for stem, origin in after.origins.items() if stem in live},
+            samples={stem: sample for stem, sample in after.samples.items() if stem in live},
         )
 
         def erased(key: ContentHash) -> Outcome[None]:
@@ -241,8 +269,14 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         content: Outcome[ContentHash] = completed.capture.map(lambda cap: Ok(cap.digest)).default_with(lambda: completed.file.fingerprint(stable_metadata_key))
 
         def stored(digest: ContentHash, space: str, renders: Renders, retention: Retention) -> Outcome[None]:
-            key = content_hash(Renders, snapshot, space, raw, digest)
-            added = msgspec.structs.replace(renders, history=renders.history.add(Dated(moment=moment, value=key), retention), origins={**renders.origins, key.hex(): (space, raw)})
+            samples = option.of_optional(completed.sample).to_list()
+            key = content_hash(Renders, snapshot, space, raw, *samples, digest)
+            added = msgspec.structs.replace(
+                renders,
+                history=renders.history.add(Dated(moment=moment, value=key), retention),
+                origins={**renders.origins, key.hex(): (space, raw)},
+                samples={**renders.samples, **{key.hex(): sample for sample in samples}},
+            )
 
             def written() -> Outcome[None]:
                 return (

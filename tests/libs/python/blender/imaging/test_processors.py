@@ -114,6 +114,19 @@ def test_basis_and_luma_match_bt709_and_reject_nonlinear_offset_and_bad_primarie
     assert all(len(refused(rendering_basis(_display_config_with_matrix(name, matrix), name), Reason.INVALID)) == 1 for name, matrix in refused_bases)
 
 
+def test_native_colorspace_names_take_precedence_over_interop_identifiers() -> None:
+    """Resolve a string through native names and roles while a stored WorkingSpace keeps its explicit interop identity."""
+    config = PyOpenColorIO.Config()
+    scene = PyOpenColorIO.ColorSpace(name="Scene", interopID=REC709_SCENE)
+    target = PyOpenColorIO.ColorSpace(name="Target")
+    config.addColorSpace(scene)
+    config.addColorSpace(target)
+    source = settled(WorkingSpace.of(config, REC709_SCENE))
+    config.setRole(REC709_SCENE, target.getName())
+    assert settled(processors.color_space(config, REC709_SCENE)).getName() == target.getName()
+    assert settled(source.resolved(config)).getName() == scene.getName()
+
+
 def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_config: PyOpenColorIO.Config) -> None:
     """Data sources stay untouched; scene sources convert accurately; HDR and PQ predicates match OCIO metadata."""
     assert settled(captured_scene_source(ocio_config, "Raw")) is NOTHING

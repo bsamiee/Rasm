@@ -18,10 +18,10 @@ from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, Term, 
 from rasm.blender.nodes.textures import MapRange, Noise
 from rasm.blender.render.compositor.color_ops import with_alpha
 from rasm.blender.render.compositor.coordinates import Border, BORDERS, folded, FrameSpace, shorter
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
 from rasm.blender.render.compositor.emission import Emission, emission, emitted, Tint
 from rasm.blender.render.compositor.inputs import GraphInputs, path_key, Step
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED, timing
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED
 from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
 from rasm.blender.render.compositor.shapes import (
     angular,
@@ -454,7 +454,6 @@ shapes: Final = CompositorEffect(
     Shapes,
     interface=Interface(inputs=(FIELD, SOFTNESS, ROUGHNESS, SEED, INVERT), panels=(FIGURE, BOOLEAN, MORPH, LIGHTNING, WINDOW, FILL, OUTLINE, EMISSION, EDGE_NOISE)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=(
         "shape",
         "sdf",
@@ -478,9 +477,8 @@ shapes: Final = CompositorEffect(
     ),
     main=path_key(FIGURE, ELLIPSE, WIDTH),
     usual=(0.1, 0.8),
-    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Shapes", "shapes"]
+__all__ = ["shapes"]

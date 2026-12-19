@@ -20,6 +20,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 
 from ...errors import HostReason
 from ..rna.paths import addon_preferences, root_in, Struct
+from .acquisitions import EventListeners
 from .scheduler import Scheduler
 from .telemetry import Telemetry
 
@@ -80,6 +81,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     folder: Path
     telemetry: Telemetry
     scheduler: Scheduler
+    listeners: EventListeners = msgspec.field(default_factory=EventListeners)
 
     # --- [NAMES]
 
@@ -140,8 +142,3 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return kind(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged))
 
         return combined(built, manifest, folder)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Identity", "Key", "Manifest"]

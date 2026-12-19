@@ -7,8 +7,8 @@ from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, option, Some
-from expression.collections import Block
 from expression.extra.result import catch
+import msgspec
 
 from rasm.records.faults import Fault, Outcome, Reason, typed
 
@@ -98,26 +98,35 @@ def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
     )
 
 
-def node_side_sockets(sockets: Iterable[bpy.types.NodeSocket] | None, /) -> Mapping[str, str]:
-    """Maps non-virtual socket names to their first live identifier on one side of a node."""
-    pairs = tuple((socket.name, socket.identifier) for socket in (sockets or ()) if socket.name and not isinstance(socket, bpy.types.NodeSocketVirtual))
-    return dict(reversed(pairs))
+class SocketIndex(msgspec.Struct, frozen=True, kw_only=True):
+    """Native identities, display names and usable positions of one live node side."""
+
+    identifiers: Mapping[str, bpy.types.NodeSocket]
+    names: Mapping[str, bpy.types.NodeSocket]
+    enabled: tuple[bpy.types.NodeSocket, ...]
+
+    @classmethod
+    def of(cls, sockets: Iterable[bpy.types.NodeSocket], /) -> "SocketIndex":
+        """Indexes sockets until the next write that can rebuild their RNA."""
+        entries = tuple(sockets)
+        named = tuple(socket for socket in entries if not isinstance(socket, bpy.types.NodeSocketVirtual))
+        enabled = tuple(socket for socket in named if socket.enabled)
+        return cls(identifiers={socket.identifier: socket for socket in entries}, names={socket.name: socket for socket in (*reversed(named), *reversed(enabled))}, enabled=enabled)
+
+    def get(self, address: str | int, aliases: Mapping[str, str], /) -> bpy.types.NodeSocket | None:
+        """Resolves native identifiers before declaration aliases and display labels."""
+        match address:
+            case int(position):
+                return self.enabled[position] if 0 <= position < len(self.enabled) else None
+            case str():
+                return self.identifiers.get(address) or self.identifiers.get(aliases.get(address, address)) or self.names.get(address)
 
 
 def socket_at(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, identifier: str | int, aliases: Mapping[str, str] = MappingProxyType({}), /) -> Outcome[bpy.types.NodeSocket]:
     """Finds socket by identifier, alias, or enabled position."""
-    match identifier:
-        case int(position):
-            found = Block.of_seq(sockets).filter(lambda socket: socket.enabled).skip(position).try_head()
-        case str():
-            address = aliases.get(identifier, identifier)
-            found = option.of_optional(
-                next((socket for socket in sockets if socket.identifier == address), None)
-                or next((socket for socket in sockets if not isinstance(socket, bpy.types.NodeSocketVirtual) and socket.name == identifier), None)
-            )
-    return found.to_result_with(lambda: Fault.of(Reason.ABSENT, sockets, member=identifier))
+    return option.of_optional(SocketIndex.of(sockets).get(identifier, aliases)).to_result_with(lambda: Fault.of(Reason.ABSENT, sockets, member=identifier))
 
 
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
-__all__ = ["DATA_TYPES", "DefaultInput", "StructureType", "base_socket", "interface_of", "new_group", "node_side_sockets", "socket_at"]
+__all__ = ["DATA_TYPES", "DefaultInput", "SocketIndex", "StructureType", "base_socket", "interface_of", "new_group", "socket_at"]

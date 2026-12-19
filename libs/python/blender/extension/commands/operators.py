@@ -128,11 +128,13 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
 
     def namespace(self, name: str, /) -> dict[str, object]:
         """Returns class members with native flags, `bl_undo_group`, `bl_cursor_pending`, and poll messages."""
+        options = self.options | {"REGISTER"}
+        grouped = self.undo_group.is_some() or "UNDO_GROUPED" in options
         return {
             "bl_idname": name,
             "bl_label": f"{self.title}..." if self.asks else self.title,
             "bl_description": self.description,
-            "bl_options": self.options | {"REGISTER"},
+            "bl_options": (options - {"UNDO"}) | {"UNDO_GROUPED"} if grouped else options,
             **self.undo_group.map(lambda group: {"bl_undo_group": group}).default_with(dict[str, str]),
             **self.cursor_pending.map(lambda cursor: {"bl_cursor_pending": cursor}).default_with(dict[str, str]),
             **polled(self.condition),
@@ -302,15 +304,21 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 
     # --- [EXECUTION]
 
+    def call(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Call[T]:
+        """Captures the live arguments shared by invocation and execution."""
+        return Call(identity=self.identity, context=context, properties=self.properties(operator), paths=paths, options=operator.options)
+
     def performed(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Outcome[Answer]:
         """Runs the command over operator properties, chosen paths, and runtime options inside one telemetry span."""
-        return self.identity.telemetry.spanned(
-            operator.bl_idname, lambda: self.command.run(Call(identity=self.identity, context=context, properties=self.properties(operator), paths=paths, options=operator.options))
-        )
+        return self.identity.telemetry.spanned(operator.bl_idname, lambda: self.command.run(self.call(operator, context, paths)))
 
     def chose(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...], /) -> set["rna_enums.OperatorReturnItems"]:
         """Runs the command over the paths a browser chose and reports its result, unmet fault when no path was chosen."""
         return self.finished(operator, Ok(paths).filter_with(bool, lambda _: Fault.of(Reason.UNMET, self.command.title, member="chosen file")).bind(partial(self.performed, operator, context)))
+
+    def available(self, operator: bpy.types.Operator, context: bpy.types.Context, /) -> Outcome[None]:
+        """Re-evaluates the live availability condition after a browser hands back control."""
+        return self.command.condition.filter(lambda _: operator.options.is_invoke).map(lambda condition: condition.check(context)).default_value(Ok(None))
 
     @property
     def execute(self) -> Callable[[bpy.types.Operator, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:

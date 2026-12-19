@@ -1,16 +1,18 @@
 """CPU compositor stages with captured inputs, prepared groups, replayed passes, and interface-locked frame_change_pre rollback."""
 
-from collections.abc import Callable, Mapping
-from contextlib import ExitStack
-from functools import cache, partial, reduce
-from itertools import chain, starmap
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager, ExitStack
+from functools import cache, lru_cache, partial, reduce
+from itertools import accumulate, chain, starmap
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 import networkx
 import numpy
@@ -28,16 +30,16 @@ from rasm.records.stores import content_hash
 from rasm.records.trees import reached
 
 from ...commands.native import called
-from ...data.ids.ids import IdName
 from ...data.ids.images import loaded, Tag
-from ...data.ids.ownership import Saved
+from ...data.ids.ownership import Saved, tracked
+from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Declaration, SceneHandler
 from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes import groups
 from ...nodes.addressing import InterfaceKeys, owned, OwnedNodes
-from ...nodes.graph import INPUTS, member_paths
+from ...nodes.graph import INPUTS, member_paths, Members
 from ...nodes.interface import Interface
 from ...nodes.reconcile import made, NodeGroup
 from ...nodes.sockets import base_socket, DATA_TYPES, socket_at
@@ -46,19 +48,21 @@ from ...nodes.trees import created, endpoints, group_set, group_tree, linked_soc
 from ..compositor.catalog import OfferedEffects
 from ..compositor.color_ops import COLOR_INPUT, COLOR_RESULT
 from ..compositor.coordinates import dimensions, FrameSpace
-from ..compositor.effects import Prepared, Stage
+from ..compositor.effects import CompositorEffect, Prepared, Stage
 from ..compositor.entries import EXECUTING
 from ..compositor.inputs import CameraFrame, captured, grouped, inputs_of, interface_input, restored, value, valued
 from ..compositor.masks import relayed
 from ..compositor.stacks import LayerStackService, stacked_by, StageTarget
-from ..layers.passes import layer_of, used
-from ..outputs.formats import Colorspace, FileItem, FileItems, OutputFormat
-from ..outputs.framing import FrameSize
+from ..layers.passes import used
+from ..outputs.file_nodes import FileItem, FileItems
+from ..outputs.formats import OutputFormat
+from ..outputs.frames import SceneSample
+from ..outputs.framing import FrameSize, Framing
 from ..outputs.paths import Pathed
 from ..outputs.results import intermediate, INTERMEDIATES, RENDER_ORIGINS
-from .capture import capture_format, capture_passes, temporary
+from .capture import capture_format, capture_passes
 from .engine import Engine, engined, Tile
-from .execution import native, reads_render, render_scope, RenderCall, restore_frame
+from .execution import native, reads_render, render_scope, RenderCall, temporary
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -95,15 +99,16 @@ class StagedJob:
 
     # --- [STATE]
 
-    __slots__ = ("config", "identity", "precision", "prepared", "rasters", "replay", "scene", "scope", "sources")
+    __slots__ = ("config", "identity", "images", "precision", "prepared", "rasters", "replay", "scene", "scope", "sources")
 
     def __init__(self, identity: Identity, scene: bpy.types.Scene, precision: Precision, rasters: Option[tuple[Raster, Raster]] = NOTHING) -> None:
         """Holds the current OCIO config, the scene, and every scene its render-enabled groups read through unmuted Render Layers or render Cryptomatte nodes, each once."""
         self.identity, self.scene, self.precision, self.rasters = identity, scene, precision, rasters
         self.config = PyOpenColorIO.GetCurrentConfig()
         self.scope = ExitStack()
-        self.replay: dict[tuple[int, int, str], tuple[Tile, ...]] = {}
+        self.replay: dict[tuple[SceneSample, int], Callable[[str], Outcome[tuple[Tile, ...]]]] = {}
         self.prepared: dict[int, tuple[Authored, ...]] = {}
+        self.images: dict[SceneSample, list[bpy.types.Image]] = {}
 
         @cache
         def inputs(owner: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
@@ -123,29 +128,31 @@ class StagedJob:
 
     # --- [CAPTURE]
 
-    def copied(self, scope: ExitStack) -> Outcome[Mapping[bpy.types.NodeTree, bpy.types.CompositorNodeTree]]:
+    def copied(self, scope: ExitStack, selected: frozenset[bpy.types.SceneCompositorEffect] | None = None) -> Outcome[Mapping[bpy.types.NodeTree, bpy.types.CompositorNodeTree]]:
         """Swaps render-enabled groups for native copies until the scope exits."""
         entries = tuple(
-            (entry, tree) for source in self.sources for entry in source.compositor_effects if entry.enable_for_render and isinstance(tree := entry.node_group, bpy.types.CompositorNodeTree)
+            (entry, tree)
+            for source in self.sources
+            for entry in source.compositor_effects
+            if entry.enable_for_render and (selected is None or entry in selected) and isinstance(tree := entry.node_group, bpy.types.CompositorNodeTree)
         )
-        copies: dict[bpy.types.NodeTree, bpy.types.CompositorNodeTree] = {tree: copy for tree in nested(tree for _, tree in entries) for copy in option.of_optional(tree.copy()).to_list()}
 
-        def release(copy: bpy.types.NodeTree) -> None:
-            scope.callback(bpy.data.node_groups.remove, copy)
+        def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.CompositorNodeTree], ...]) -> Outcome[Mapping[bpy.types.NodeTree, bpy.types.CompositorNodeTree]]:
+            copies = dict(pairs)
 
-        seq.iter(release)(copies.values())
+            def swapped(authored: Authored, group: bpy.types.CompositorNodeTree) -> Outcome[None]:
+                scope.callback(self.identity.telemetry.reported(authored.assigned))
+                return msgspec.structs.replace(authored, group=group).assigned()
 
-        def rerouted(pair: tuple[bpy.types.CompositorNodeGroup, bpy.types.NodeTree]) -> None:
-            live, child = pair
-            live.node_tree = copies[child]
+            return (
+                accumulated(
+                    group_set(live, clone) for tree in copies.values() for live in tree.nodes for child in group_tree(live).to_list() for clone in option.of_optional(copies.get(child)).to_list()
+                )
+                .bind(lambda _: accumulated(Authored.of(entry).bind(lambda authored: swapped(authored, copies[tree])) for entry, tree in entries))
+                .map(lambda _: copies)
+            )
 
-        seq.iter(rerouted)((live, child) for tree in copies.values() for live in tree.nodes if isinstance(live, bpy.types.CompositorNodeGroup) and (child := live.node_tree) is not None)
-
-        def swapped(authored: Authored, group: bpy.types.CompositorNodeTree) -> Outcome[None]:
-            scope.callback(self.identity.telemetry.reported(self.restored), (authored,))
-            return msgspec.structs.replace(authored, group=group).assigned()
-
-        return accumulated(Authored.of(entry).bind(lambda authored: swapped(authored, copies[tree])) for entry, tree in entries).map(lambda _: copies)
+        return accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries)).bind(applied)
 
     def isolated(self, scope: ExitStack) -> Outcome[Mapping[bpy.types.NodeTree, bpy.types.CompositorNodeTree]]:
         """Copies render-enabled groups and mutes their output nodes for an isolated capture."""
@@ -159,13 +166,44 @@ class StagedJob:
 
         return self.copied(scope).map(muted)
 
-    def captured(self, path: Path, source: bpy.types.Scene, frame: int) -> Outcome[None]:
-        """Reads the staged pass file and holds its tiles for replay."""
-        return Multilayer.read(path).bind(lambda file: Tile.replayed(file, source)).map(lambda tiles: self.remember(source, frame, tiles))
+    def captured(self, path: Path, source: bpy.types.Scene, sample: SceneSample) -> Outcome[None]:
+        """Holds the capture's pass inventory and reads only the layer the engine requests."""
+        framing = Framing.of(source.render)
+        return Multilayer.read(path).map(
+            lambda file: self.replay.update({(sample, source.session_uid): lambda layer: Tile.replayed(file, source, layer_name=layer, framing=framing).map(lambda found: found.get(layer, ()))})
+        )
 
-    def remember(self, source: bpy.types.Scene, frame: int, tiles: Mapping[str, tuple[Tile, ...]]) -> None:
-        """Stores tiles for the engine's frame, scene and layer callbacks."""
-        self.replay.update({(frame, source.session_uid, layer): held for layer, held in tiles.items()})
+    def remember(self, path: Path, source: bpy.types.Scene, sample: SceneSample, tiles: Mapping[str, tuple[Tile, ...]], *, spill: bool) -> Outcome[None]:
+        """Retains supplied tiles in memory for one sample or on disk for a render range."""
+        key = sample, source.session_uid
+        match spill:
+            case False:
+                self.replay[key] = lambda layer: Ok(tiles.get(layer, ()))
+                return Ok(None)
+            case True:
+                pass
+
+        rows = tuple((layer, tile) for layer, found in tiles.items() for tile in found)
+        offsets = tuple(accumulate((len(tile.planes) for _, tile in rows), initial=0))
+        names = {
+            layer: tuple((offsets[index], tile.x, tile.y, tile.view, tile.stamps, tuple(pass_ for pass_, _ in tile.planes)) for index, (owner, tile) in enumerate(rows) if owner == layer)
+            for layer in tiles
+        }
+
+        def loaded(layer: str) -> tuple[Tile, ...]:
+            with numpy.load(path, allow_pickle=False) as saved:
+                return tuple(
+                    Tile(x=x, y=y, view=view, stamps=stamps, planes=((first, saved[f"arr_{offset}"]), *((pass_, saved[f"arr_{column}"]) for column, pass_ in enumerate(rest, offset + 1))))
+                    for offset, x, y, view, stamps, passes in names.get(layer, ())
+                    for first, *rest in (passes,)
+                )
+
+        planes = tuple(plane for _, tile in rows for _, plane in tile.planes)
+        return (
+            catch(numpy.savez, exception=OSError)(path, *planes, allow_pickle=False)
+            .map_error(partial(Fault.of, Reason.UNWRITABLE, path))
+            .map(lambda _: self.replay.update({key: lambda layer: catch(loaded, exception=OSError)(layer).map_error(partial(Fault.of, Reason.UNREADABLE, path))}))
+        )
 
     def passes(self, tree: bpy.types.NodeTree, paths: Mapping[bpy.types.Scene, Path]) -> Outcome[None]:
         """Connects the capture group's actual render-pass sockets to source-owned native multi-part EXR files."""
@@ -190,11 +228,11 @@ class StagedJob:
 
             def wrote(content: FileItems, output: bpy.types.Node) -> Outcome[None]:
                 path = paths[source]
-                output_format = msgspec.structs.replace(self.format, media_type="MULTI_LAYER_IMAGE", file_format="OPEN_EXR_MULTILAYER", use_exr_interleave=False)
+                output_format = capture_format(self.config, layered=True)
                 return (
                     content
                     .write(output, self.identity)
-                    .bind(lambda _: assigned(output, member_paths({Pathed.directory.path: str(path.parent), Pathed.file_name.path: path.stem, **output_format.members(("format",))})))
+                    .bind(lambda _: assigned(output, member_paths(capture_members(path.parent, path.stem, output_format))))
                     .bind(lambda _: accumulated(linked_sockets(tree, sockets[key], output.inputs[identifier]) for key, identifier in content.sockets(output, self.identity).items()))
                     .map(lambda _: None)
                 )
@@ -222,13 +260,7 @@ class StagedJob:
                 maximum[1] + (location["Y"] + 0.5) * pitch["Y"],
             ),
         }
-        output = msgspec.structs.replace(
-            self.format,
-            media_type="MULTI_LAYER_IMAGE",
-            file_format="OPEN_EXR_MULTILAYER",
-            use_exr_interleave=False,
-            linear_colorspace_settings=Colorspace(name=self.config.getColorSpace(PyOpenColorIO.ROLE_DATA).getName()),
-        )
+        output = capture_format(self.config, layered=True, role=PyOpenColorIO.ROLE_DATA)
         layers = (
             Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(source), "layer": layer.name}, socket="Image", socket_type=bpy.types.NodeSocketColor)
             for source in (self.sources if demand else ())
@@ -238,22 +270,17 @@ class StagedJob:
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=(("image", neutral),),
-                members={Pathed.directory.path: str(directory), Pathed.file_name.path: "", **msgspec.structs.replace(self.format, use_exr_interleave=False).members(("format",))},
+                members=capture_members(directory, "", capture_format(self.config)),
                 content=Some(FileItems(items={"image": FileItem(name=name, socket_type="RGBA")})),
             ).keyed("capture_file"),
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=tuple(terms.items()),
-                members={Pathed.directory.path: str(directory), Pathed.file_name.path: f"{name}_geometry", **output.members(("format",))},
+                members=capture_members(directory, f"{name}_geometry", output),
                 content=Some(FileItems(items={key: FileItem(name=key, socket_type="RGBA") for key in terms})),
             ).keyed("capture_file_geometry"),
             *layers,
         )
-
-    @property
-    def format(self) -> OutputFormat:
-        """Native raw capture format under the job's configuration."""
-        return capture_format(self.config, layered=False)
 
     # --- [PREPARATION]
 
@@ -264,8 +291,12 @@ class StagedJob:
         def step(done: Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]], original: bpy.types.CompositorNodeGroup) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
             def entered(found: tuple[tuple[Owner, ...], bpy.types.NodeTree]) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
                 owners, tree = found
-                node = {node.name: node for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeGroup)}[original.name]
-                return group_tree(node).to_result_with(partial(Fault.of, Reason.ABSENT, node.name, member="node_tree")).map(lambda inner: ((*owners, node), inner))
+                return (
+                    option
+                    .of_optional(try_downcast(bpy.types.CompositorNodeGroup, tree.nodes.get(original.name)))
+                    .to_result_with(partial(Fault.of, Reason.ABSENT, tree, member=original.name))
+                    .bind(lambda node: group_tree(node).to_result_with(partial(Fault.of, Reason.ABSENT, node, member="node_tree")).map(lambda inner: ((*owners, node), inner)))
+                )
 
             return done.bind(entered)
 
@@ -351,6 +382,7 @@ class StagedJob:
 
         def tagged(live: bpy.types.Image) -> Outcome[bpy.types.Image]:
             self.scope.callback(bpy.data.images.remove, live)
+            self.images.setdefault(SceneSample.of(self.scene), []).append(live)
             return (assigned(live, {("use_multiview",): True, ("views_format",): "INDIVIDUAL"}) if headed else Ok(None)).map(lambda _: live)
 
         return emitted(path, parts).bind(lambda held: loaded(str(held), Tag(space=Some(self.config.getColorSpace(PyOpenColorIO.ROLE_DATA).getName()), alpha=Some("PREMUL")))).bind(tagged)
@@ -476,6 +508,23 @@ class StagedJob:
 
     # --- [LIFECYCLE]
 
+    @contextmanager
+    def held(self, *, private: bool = False) -> Generator[ExitStack]:
+        """Retains execution flags and temporary native data across all contributing scenes."""
+        with self.scope as scope:
+
+            def locked(scene: bpy.types.Scene) -> None:
+                executing(scope, self.identity, scene)
+                temporary(scope, scene.render, use_lock_interface=True)
+                match private:
+                    case True:
+                        scope.enter_context(intermediate(self.identity, scene))
+                    case False:
+                        pass
+
+            seq.iter(locked)(self.sources)
+            yield scope
+
     @staticmethod
     def restored(groups: tuple[Authored, ...]) -> Outcome[None]:
         """Assigns entry groups and inputs."""
@@ -491,12 +540,25 @@ class StagedJob:
             case _:
                 return Ok(None)
 
+    def freed(self, scene: bpy.types.Scene) -> Outcome[None]:
+        """Releases decoded staged buffers while keeping their EXR sources available."""
+        seq.iter(lambda image: image.buffers_free())(self.images.get(SceneSample.of(scene), ()) if scene.session_uid == self.scene.session_uid else ())
+        return Ok(None)
+
     def frame(
-        self, directory: Path, frame: int, subframe: float, engine: str, original: tuple[Authored, ...], staged: tuple[tuple[bpy.types.SceneCompositorEffect, StageTarget], ...], call: RenderCall
+        self,
+        directory: Path,
+        sample: SceneSample,
+        engine: str,
+        original: tuple[Authored, ...],
+        staged: tuple[tuple[bpy.types.SceneCompositorEffect, StageTarget], ...],
+        call: RenderCall,
+        *,
+        spill: bool,
     ) -> Outcome[None]:
         """Captures the frame render once under the authored groups and engines, then prepares each staged entry from its replayed prefix."""
-        path = directory / f"{frame}_entering.exr"
-        passes = {source: directory / f"{frame}_{source.session_uid}_passes.exr" for source in self.sources}
+        path = directory / f"{sample.frame}_entering.exr"
+        passes = {source: directory / f"{sample.frame}_{source.session_uid}_passes.exr" for source in self.sources}
         raster = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
 
         def prefixed(target: tuple[bpy.types.SceneCompositorEffect, StageTarget], camera: CameraFrame, *, demand: bool) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
@@ -550,7 +612,6 @@ class StagedJob:
                     owner = owners[-1]
 
                     def copied(copy: bpy.types.NodeTree) -> Outcome[None]:
-                        capture.callback(bpy.data.node_groups.remove, copy)
                         swapped = (
                             Authored.of(owner).bind(lambda before: msgspec.structs.replace(before, group=copy).assigned())
                             if isinstance(owner, bpy.types.SceneCompositorEffect)
@@ -558,7 +619,7 @@ class StagedJob:
                         )
                         return swapped.bind(lambda _: attached(copy))
 
-                    return option.of_optional(tree.copy()).to_result_with(partial(Fault.of, Reason.FAILED, f"{tree!r}.copy")).bind(copied)
+                    return copied_group(capture, tree).bind(copied)
 
                 return self.isolated(capture).bind(lambda _: self.resolved(target[0], target[1][0])).bind(selected).bind(lambda _: called(bpy.ops.render.render, {"write_still": False}))
 
@@ -571,15 +632,15 @@ class StagedJob:
             captured_frame = (
                 engined(self.sources, engine, lambda: prefixed(head, camera, demand=False)).map(lambda _: None)
                 if cached
-                else prefixed(head, camera, demand=True).bind(lambda _: accumulated(self.captured(path, source, frame) for source, path in passes.items())).map(lambda _: None)
+                else prefixed(head, camera, demand=True).bind(lambda _: accumulated(self.captured(path, source, sample) for source, path in passes.items())).map(lambda _: None)
             )
             first: Outcome[tuple[Authored, ...]] = captured_frame.bind(lambda _: self.stage(head, path, rasters[1])).map(lambda entry: (entry,))
             return first.bind(lambda ready: engined(self.sources, engine, lambda: reduce(appended, tail, Ok(ready))) if tail else Ok(ready)).map(
-                lambda completed: self.prepared.update({frame: tuple({held.entry: held for held in completed}.values())})
+                lambda completed: self.prepared.update({sample.frame: tuple({held.entry: held for held in (*original, *completed)}.values())})
             )
 
         def started(_: None) -> Outcome[None]:
-            self.scene.frame_set(frame, subframe=subframe)
+            seq.iter(sample.apply)(self.sources)
 
             def selected(targets: tuple[tuple[bpy.types.SceneCompositorEffect, StageTarget], ...], *, cached: bool) -> Outcome[None]:
                 match targets:
@@ -589,18 +650,20 @@ class StagedJob:
                             if cached
                             else reduce(
                                 lambda done, source: done.bind(
-                                    lambda _: capture_passes(self.identity, source, frame, passes[source], self.config).bind(lambda _: self.captured(passes[source], source, frame))
+                                    lambda _: capture_passes(self.identity, source, sample.frame, passes[source], self.config, subframe=sample.subframe).bind(
+                                        lambda _: self.captured(passes[source], source, sample)
+                                    )
                                 ),
                                 self.sources,
                                 Ok(None),
                             )
                         )
-                        return result.map(lambda _: self.prepared.update({frame: original}))
+                        return result.map(lambda _: self.prepared.update({sample.frame: original}))
                     case _:
                         reference = self.rasters.map(Ok).default_with(lambda: FrameSize().bound(self.identity).bind(lambda framed: framed.rasters(self.scene)))
                         return (
                             self
-                            .copied(self.scope)
+                            .copied(self.scope, frozenset(entry for entry, target in targets if target[0]))
                             .bind(lambda _: paired(CameraFrame.of(self.identity, self.scene), reference))
                             .bind(
                                 lambda held: body(
@@ -612,48 +675,57 @@ class StagedJob:
                             )
                         )
 
-            def loaded(cached: tuple[Mapping[str, tuple[Tile, ...]], ...]) -> Outcome[None]:
-                seq.iter(lambda pair: self.remember(pair[0], frame, pair[1]))(zip(self.sources, cached))
-                return self.active(staged).bind(lambda targets: selected(targets, cached=bool(cached))) if call.animation else selected(staged, cached=bool(cached))
-
-            raw = call.raw
-            return loaded(()) if raw is None else accumulated(raw(source, frame) for source in self.sources).bind(loaded)
+            raw = call.raw if sample.subframe == 0.0 else None
+            sourced = (
+                Ok(())
+                if raw is None
+                else accumulated(raw(source, sample.frame).bind(lambda tiles: self.remember(passes[source].with_suffix(".npz"), source, sample, tiles, spill=spill)) for source in self.sources)
+            )
+            return sourced.bind(lambda _: self.active(staged).bind(lambda targets: selected(targets, cached=raw is not None)) if call.animation else selected(staged, cached=raw is not None))
 
         return self.restored(original).bind(started)
 
     def rendered(self, call: RenderCall, staged: tuple[tuple[bpy.types.SceneCompositorEffect, StageTarget], ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        """Prepares every frame, locks interface across all source scenes (`use_lock_interface = True`) with rollback, then renders natively."""
-        return call.frames(self.scene).bind(lambda frames: self.render_frames(call, frames, staged))
-
-    def render_frames(self, call: RenderCall, frames: range, staged: tuple[tuple[bpy.types.SceneCompositorEffect, StageTarget], ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        """Renders the resolved frame range in one capture and replay scope."""
+        """Prepares the requested frames, then replays them through the native render under one scoped engine."""
         scene = self.scene
-        at, subframe, camera = scene.frame_current, scene.frame_subframe, scene.camera
-        sample = 0.0 if call.animation else subframe
-        original = accumulated(Authored.of(entry) for entry in dict.fromkeys(target[0] for target in staged))
+        subframe = 0.0 if call.animation else scene.frame_subframe
 
-        def completed() -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            def framed(_: None) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-                scene.frame_set(frames[0], subframe=sample)
-                return native(self.identity, scene, call)
+        @lru_cache(maxsize=1)
+        def loaded(reader: Callable[[str], Outcome[tuple[Tile, ...]]], layer: str) -> Outcome[tuple[Tile, ...]]:
+            return reader(layer)
 
-            return self.scope.enter_context(SceneHandler(handlers=bpy.app.handlers.frame_change_pre, body=self.selected).held(self.identity)).bind(framed)
+        def read(source: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[tuple[Tile, ...]]:
+            sample = SceneSample.of(scene)
+            reader = self.replay.get((sample, source.session_uid))
+            return Ok(()) if reader is None else loaded(reader, layer.name)
 
-        def prepared(directory: Path, authored: tuple[Authored, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            self.scope.callback(self.identity.telemetry.reported(self.restored), authored)
-            with Engine.replayed(self.identity, "staged_render", lambda source, layer: self.replay.get((scene.frame_current, source.session_uid, layer.name), ())) as engine:
-                return engine.bind(
-                    lambda name: reduce(lambda done, frame: done.bind(lambda _: self.frame(directory, frame, sample, name, authored, staged, call)), frames, Ok(None)).bind(
-                        lambda _: engined(self.sources, name, completed)
-                    )
-                )
+        def prepared(frames: range, authored: tuple[Authored, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+            with self.held() as scope, Engine.replayed(self.identity, "staged_render", read) as engine:
+                directory = Path(scope.enter_context(TemporaryDirectory(dir=bpy.app.tempdir)))
+                seq.iter(lambda source: SceneSample.preserve(scope, source))(self.sources)
+                scope.callback(self.identity.telemetry.reported(self.restored), authored)
 
-        with self.scope:
-            directory = Path(self.scope.enter_context(TemporaryDirectory(dir=bpy.app.tempdir)))
-            seq.iter(lambda source: temporary(self.scope, source.render, use_lock_interface=True))(dict.fromkeys((scene, *self.sources)))
-            seq.iter(partial(executing, self.scope, self.identity))(self.sources)
-            self.scope.callback(restore_frame, scene, at, subframe, camera)
-            return original.bind(partial(prepared, directory))
+                def completed() -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+                    def framed(_: tuple[None, None]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+                        seq.iter(SceneSample(frames[0], subframe).apply)(self.sources)
+                        return native(self.identity, scene, call)
+
+                    return paired(
+                        scope.enter_context(SceneHandler(handlers=bpy.app.handlers.frame_change_pre, body=self.selected).held(self.identity)),
+                        scope.enter_context(SceneHandler(handlers=bpy.app.handlers.render_post, body=self.freed).held(self.identity)),
+                    ).bind(framed)
+
+                def delivered(name: str) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+                    def stage(frame: int) -> Outcome[None]:
+                        return self.frame(directory, SceneSample(frame, subframe), name, authored, staged, call, spill=len(frames) > 1).bind(lambda _: self.freed(scene))
+
+                    result = reduce(lambda done, frame: done.bind(lambda _: stage(frame)), frames, Ok(None))
+                    loaded.cache_clear()
+                    return result.bind(lambda _: engined(self.sources, name, completed))
+
+                return engine.bind(delivered)
+
+        return joined(prepared, call.frames(scene), accumulated(Authored.of(entry) for entry in dict.fromkeys(target[0] for target in staged)))
 
 
 class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
@@ -683,23 +755,13 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
             direct = {held.entry: held.row for held in self.rows.owned(identity, scene)}
 
             def entry(held: bpy.types.SceneCompositorEffect) -> Outcome[tuple[tuple[bpy.types.SceneCompositorEffect, StageTarget], ...]]:
-                return (
-                    option
-                    .of_optional(direct.get(held))
-                    .map(
-                        lambda row: row.read(identity, held).map(
-                            lambda record: tuple[tuple[bpy.types.SceneCompositorEffect, StageTarget], ...](
-                                (held, ((), row, record, prepare, dict[tuple[bpy.types.CompositorNodeGroup, ...], tuple[Key, ...]]()))
-                                for prepare in option.of_optional(record.record.prepared).to_list()
-                            )
-                        )
-                    )
-                    .default_with(
-                        lambda: stacks.map(
-                            lambda stack: stacked_by(identity, held.node_group).map(lambda tree: stack.stages(tree).map(lambda found: tuple((held, target) for target in found))).default_value(Ok(()))
-                        ).default_value(Ok(()))
-                    )
-                )
+                match direct.get(held), stacks:
+                    case CompositorEffect() as row, _:
+                        return row.read(identity, held).map(lambda record: tuple((held, ((), row, record, prepare, {})) for prepare in option.of_optional(record.record.prepared).to_list()))
+                    case _, Some(stack):
+                        return stacked_by(identity, held.node_group).map(lambda tree: stack.stages(tree).map(lambda found: tuple((held, target) for target in found))).default_value(Ok(()))
+                    case _:
+                        return Ok(())
 
             return accumulated(entry(held) for held in scene.compositor_effects if held.enable_for_render).map(lambda found: tuple(target for entries in found for target in entries))
 
@@ -707,7 +769,7 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
             job = StagedJob(identity, scene, self.precision, rasters)
             return (
                 job.rendered(call, staged)
-                if call.raw is not None or (call.animation and staged)
+                if (call.raw is not None and (call.animation or scene.frame_subframe == 0.0)) or (call.animation and staged)
                 else job.active(staged).bind(lambda selected: job.rendered(call, selected) if selected else native(identity, scene, call))
             )
 
@@ -715,7 +777,7 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
             with render_scope(scene, layer):
                 return self.stacks.map(lambda bind: bind(identity).map(Some)).default_value(Ok(NOTHING)).bind(targets).bind(rendered_targets) if scene.render.use_compositing else rendered_targets(())
 
-        return call.layer.map(lambda name: layer_of(scene, name).map(Some)).default_value(Ok(NOTHING)).bind(scoped)
+        return call.selected_layer(scene).bind(scoped)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -724,25 +786,35 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
 def executing(scope: ExitStack, identity: Identity, source: bpy.types.Scene) -> None:
     """Marks a scene as executing until the scope exits."""
     active_set, uid = EXECUTING[identity], source.session_uid
-    active_set.add(uid)
-    scope.callback(active_set.remove, uid)
+    match uid in active_set:
+        case False:
+            active_set.add(uid)
+            scope.callback(active_set.discard, uid)
+        case True:
+            pass
+
+
+def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]:
+    """Keeps a native node tree copy alive through the caller's scope."""
+    copy = tree.copy
+    failed = partial(Fault.of, Reason.FAILED, copy)
+    return tracked(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
+
+
+def capture_members(directory: Path, name: str, output_format: OutputFormat) -> Members:
+    """Native File Output properties for one literal capture destination and format."""
+    folder, stem = (os.fsdecode(bpy.path.template_escape(text)) for text in (os.fspath(directory), name))
+    return {Pathed.directory.path: folder, Pathed.file_name.path: stem, **output_format.members(("format",))}
 
 
 def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, original: bpy.types.NodeTree, space: str) -> Outcome[ImageFile]:
     """Renders the entry input of the original group through isolated groups into an owned EXR in its captured encoding."""
-    with ExitStack() as selected, TemporaryDirectory() as directory, bpy.context.temp_override(scene=scene):
+    with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
         entries = tuple(scene.compositor_effects)
         selected_at = entries.index(entry)
         seq.iter(lambda pair: temporary(selected, pair[1], enable_for_render=pair[1].enable_for_preview if pair[0] < selected_at else pair[1] == entry))(enumerate(entries))
         job = StagedJob(identity, scene, Precision())
-        scope = selected.enter_context(job.scope)
-        seq.iter(lambda source: temporary(scope, source.render, use_lock_interface=True))(dict.fromkeys((scene, *job.sources)))
-
-        def mark_executing(rendered_scene: bpy.types.Scene) -> None:
-            executing(scope, identity, rendered_scene)
-            scope.enter_context(intermediate(identity, rendered_scene))
-
-        seq.iter(mark_executing)(job.sources)
+        scope = selected.enter_context(job.held(private=True))
         path = Path(directory, "entering.exr")
 
         def captured_tree(copies: Mapping[bpy.types.NodeTree, bpy.types.CompositorNodeTree]) -> Outcome[None]:
@@ -750,7 +822,7 @@ def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
                 return (
                     FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
                     .write(target, identity)
-                    .bind(lambda _: assigned(target, member_paths({Pathed.directory.path: str(path.parent), Pathed.file_name.path: "", **job.format.members(("format",))})))
+                    .bind(lambda _: assigned(target, member_paths(capture_members(path.parent, "", capture_format(job.config)))))
                     .bind(lambda _: socket_at(target.inputs, 0))
                     .bind(lambda inlet: linked_sockets(tree, socket, inlet))
                     .map(lambda _: None)

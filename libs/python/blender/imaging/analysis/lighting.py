@@ -13,11 +13,11 @@ import PyOpenColorIO
 from scipy.cluster.vq import kmeans, vq
 from scipy.spatial.distance import cdist
 
-from rasm.records.faults import Outcome, paired
+from rasm.records.faults import Outcome
 from rasm.records.fields import AtLeastOne, Count, NonNegative, Positive, Unit
 
 from ..color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
-from ..color.processors import basis, WorkingSpace
+from ..color.processors import WorkingSpace
 from ..files.buffers import fitted, Frozen
 from ..geometry.frames import Region
 from ..geometry.units import Percent
@@ -124,8 +124,8 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
     def read(self, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Option[LightingReading]]:
         """Reads lighting of plane fitted within `grid` pixels in explicit `working` space, or absence without covered samples inside `subject`."""
 
-        def measured(pair: tuple[Samples, NDArray[numpy.float64]]) -> Option[LightingReading]:
-            samples, matrix = pair
+        def measured(samples: Samples) -> Option[LightingReading]:
+            matrix = samples.basis
             covered = samples.finite
             height, width = covered.shape
             subject, central, core = (covered & region.mask(height, width) for region in (self.subject, self.center, self.core))
@@ -240,7 +240,7 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
                 )
             )
 
-        return fitted(plane, (self.grid, self.grid), filtername="triangle").bind(lambda values: paired(Samples.of(config, values, working=working), basis(config, working))).map(measured)
+        return fitted(plane, (self.grid, self.grid), filtername="triangle").bind(lambda values: Samples.of(config, values, working=working)).map(measured)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

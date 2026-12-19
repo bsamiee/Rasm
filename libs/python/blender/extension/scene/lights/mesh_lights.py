@@ -16,8 +16,8 @@ from rasm.records.faults import Fault, joined, Outcome, paired, typed
 from rasm.records.fields import Retention
 
 from ...commands.operators import Call, Done, Operator
-from ...data.ids.ids import Handle, IdName
 from ...data.ids.ownership import kept_block, Ownership, Saved
+from ...data.ids.references import Handle, IdName
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import acquired_rows, Acquisitions
 from ...data.rna.descriptors import Descriptor, written
@@ -35,7 +35,7 @@ from ...ui.layout.members import Member
 from ...ui.layout.rows import OperatorButton
 from ...ui.layout.sections import Section
 from ...ui.layout.stores import Store
-from ..objects import ObjectState, reconciled, shaped, spawned, VERTEX
+from ..objects import ObjectState, shaped, spawned, VERTEX
 from .photometry import TEMPERATURE
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -139,7 +139,7 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
                         tree_of(material).bind(lambda tree: reconcile.reconciled(wanted, tree, identity)),
                         written(material, ("cycles", "emission_sampling"), "FRONT" if record.single_sided else "AUTO"),
                     )
-                    .bind(lambda _: reconciled(ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),)), values=Some(visibility)), item, ()))
+                    .bind(lambda _: ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),)), values=Some(visibility)).apply(item))
                     .map(lambda _: material)
                 ),
             )
@@ -163,14 +163,14 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
                 MeshLights.attachment
                 .bound(identity)
                 .bind(lambda attached: Snapshot.capture(record).bind(lambda held: msgspec.structs.replace(held, struct=MeshLight.__name__).apply(attached.struct(item)).outcome))
-                .bind(lambda _: reconciled(ObjectState(placement=Some(scene.cursor.matrix)), item, ()))
+                .bind(lambda _: ObjectState(placement=Some(scene.cursor.matrix)).apply(item))
                 .bind(lambda _: lit(record, item, identity))
                 .map(lambda _: item)
             )
 
         return kept_block(
             catch(bpy.data.meshes.new, exception=RuntimeError)("Mesh Light").map_error(partial(Fault.of, HostReason.REFUSED, "Mesh Light mesh")),
-            lambda mesh: MeshLights.light.made(identity, lambda: spawned("Mesh Light", Some(mesh), collection), filled=configured),
+            lambda mesh: MeshLights.light.made(identity, lambda: spawned("Mesh Light", mesh, collection), filled=configured),
         )
 
     return joined(made, rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))

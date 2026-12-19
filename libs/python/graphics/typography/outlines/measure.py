@@ -94,14 +94,18 @@ def _flattened(outline: tuple[tuple[Point, ...], ...], /) -> tuple[NDArray[numpy
 
 
 def _strung(points: NDArray[numpy.float64], runs: NDArray[numpy.intp], /) -> MultiLineString:
-    """Flattened segments as one geometry through the array constructors, an empty one for none, `TypeError` for a geometry the constructors return in place of an array or a multi line."""
-    match linestrings(points, indices=runs) if len(points) else None:
-        case None:
-            return MultiLineString()
-        case numpy.ndarray() as lines if isinstance(strung := multilinestrings(lines), MultiLineString):
-            return strung
-        case other:
-            raise TypeError(other)
+    return multilinestrings(linestrings(points, indices=runs))
+
+
+def _axis_distance(vertices: NDArray[numpy.float64], spans: NDArray[numpy.float64], ids: NDArray[numpy.intp], /) -> float:
+    adjacent = ids[1:] == ids[:-1]
+    x0, y0 = spans[:-1][adjacent].T
+    x1, y1 = spans[1:][adjacent].T
+    x, y = vertices.T[:, :, None]
+    across = x1 != x0
+    slope = numpy.divide(y1 - y0, x1 - x0, out=numpy.zeros_like(x0), where=across)
+    inside = across & (numpy.minimum(x0, x1) <= x) & (x <= numpy.maximum(x0, x1))
+    return float(numpy.min(numpy.abs(y - y0 - (x - x0) * slope), initial=math.inf, where=inside))
 
 
 def inradius(outline: tuple[tuple[Point, ...], ...], /) -> float:
@@ -132,21 +136,7 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
         case () if axis is None:
             return float(_strung(points, runs).distance(_strung(others, sides)))
         case ():
-            return min(
-                (
-                    float(numpy.min(numpy.abs(vertices[:, None, 1] - start[None, :, 1] - (vertices[:, None, 0] - start[None, :, 0]) * slope[None, :]), initial=math.inf, where=inside))
-                    for vertices, spans, ids in ((points, others, sides), (others, points, runs))
-                    for adjacent in (ids[1:] == ids[:-1],)
-                    for start, end in ((spans[:-1][adjacent], spans[1:][adjacent]),)
-                    for slope in (numpy.divide(end[:, 1] - start[:, 1], end[:, 0] - start[:, 0], out=numpy.zeros(len(start)), where=end[:, 0] != start[:, 0]),)
-                    for inside in (
-                        (end[None, :, 0] != start[None, :, 0])
-                        & (numpy.minimum(start[None, :, 0], end[None, :, 0]) <= vertices[:, None, 0])
-                        & (vertices[:, None, 0] <= numpy.maximum(start[None, :, 0], end[None, :, 0])),
-                    )
-                ),
-                default=math.inf,
-            )
+            return min(_axis_distance(points, others, sides), _axis_distance(others, points, runs))
         case overlaps:
             return -inradius(overlaps)
 
@@ -157,8 +147,3 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
 def column_coverage(outline: tuple[tuple[Point, ...], ...], box: paths.Box, columns: int, /, axis: paths.Axis = 0) -> tuple[float, ...]:
     """Returns the filled fraction of each of `columns` equal strips laid across a box along an axis, left to right or bottom to top."""
     return tuple(paths.area(paths.combined(outline, (strip.contour,), PathOp.INTERSECTION)) / (strip.width * strip.height) for strip in box.strips(columns, axis))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["column_coverage", "counters", "gap", "inradius", "moments", "perimeter", "restroked", "stroke"]

@@ -16,7 +16,7 @@ from .content import Content
 from .graph import End, INPUTS, Membered
 from .items import MenuItem, MenuItems
 from .sockets import base_socket, DATA_TYPES, StructureType
-from .zones import SocketItem, ZoneItems
+from .zones import SocketItem, ZoneItems, ZoneSection
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -363,7 +363,7 @@ def combine_bundle(items: Mapping[str, tuple[type[bpy.types.NodeSocket], Term]],
         kind=bpy.types.NodeCombineBundle,
         inputs=tuple((name, term) for name, (_, term) in items.items()),
         members={"define_signature": define_signature},
-        content=Some(ZoneItems.of("bundle_items", specs)),
+        content=Some(ZoneItems.of(ZoneSection.BUNDLE, specs)),
         socket="Bundle",
         socket_type=bpy.types.NodeSocketBundle,
     )
@@ -376,7 +376,7 @@ def separate_bundle(bundle: Expr, items: Mapping[str, type[bpy.types.NodeSocket]
         kind=bpy.types.NodeSeparateBundle,
         inputs=(("Bundle", bundle),),
         members={"define_signature": define_signature},
-        content=Some(ZoneItems.of("bundle_items", specs)),
+        content=Some(ZoneItems.of(ZoneSection.BUNDLE, specs)),
         socket=next(iter(items), "Bundle"),
         socket_type=next(iter(items.values()), bpy.types.NodeSocketFloat),
     )
@@ -433,7 +433,7 @@ def repeat_zone(
         kind=bpy.types.GeometryNodeRepeatOutput,
         inputs=tuple((name, updated[name]) for name, _, _ in items),
         members={"inspection_index": inspection_index},
-        content=Some(ZoneItems.of("repeat_items", specs)),
+        content=Some(ZoneItems.of(ZoneSection.REPEAT, specs)),
         socket=items[0][0],
         socket_type=items[0][1],
         key=output_key,
@@ -461,7 +461,7 @@ def closure_zone(
         kind=bpy.types.NodeClosureOutput,
         inputs=tuple((name, results[name]) for name, _ in outputs),
         members={"define_signature": define_signature},
-        content=Some(ZoneItems(sections=(("input_items", in_specs), ("output_items", out_specs)))),
+        content=Some(ZoneItems(sections=((ZoneSection.INPUT, in_specs), (ZoneSection.OUTPUT, out_specs)))),
         socket="Closure",
         socket_type=bpy.types.NodeSocketClosure,
         key=key.map(lambda base: f"{base}_out"),
@@ -479,7 +479,7 @@ def evaluate_closure(
         kind=bpy.types.NodeEvaluateClosure,
         inputs=(("Closure", closure), *((name, term) for name, _, term in inputs)),
         members={"define_signature": define_signature},
-        content=Some(ZoneItems(sections=(("input_items", in_specs), ("output_items", out_specs)))),
+        content=Some(ZoneItems(sections=((ZoneSection.INPUT, in_specs), (ZoneSection.OUTPUT, out_specs)))),
         socket=outputs[0][0] if outputs else 0,
         socket_type=outputs[0][1] if outputs else bpy.types.NodeSocketFloat,
     )

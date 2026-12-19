@@ -30,7 +30,9 @@ def test_chart_placement_means(benchmark: BenchmarkFixture, ocio_config: PyOpenC
     (homography,) = settled(Homography.of(placement.quad)).to_list()
     chart = homography.to_plane(positions)
     inside = (chart[..., 2] > 0.0) & (chart[..., :2] >= 0.0).all(axis=-1) & (chart[..., :2] < 1.0).all(axis=-1)
-    patches = numpy.clip(numpy.floor((1.0 - chart[..., 1]) * 4), 0, 3).astype(numpy.intp) * 6 + numpy.clip(numpy.floor(chart[..., 0] * 6), 0, 5).astype(numpy.intp)
+    columns, rows = placement.chart.shape
+    cell = numpy.clip(numpy.floor(numpy.stack((chart[..., 0], 1.0 - chart[..., 1]), axis=-1) * (columns, rows)), 0, (columns - 1, rows - 1)).astype(numpy.intp)
+    patches = numpy.ravel_multi_index((cell[..., 1], cell[..., 0]), (rows, columns))
     plane = numpy.where(inside[..., None], numpy.concatenate((truth[patches], numpy.ones((*patches.shape, 1), dtype=numpy.float32)), axis=-1), numpy.float32(0.0))
     run: Callable[[], tuple[Homography, Colors]] = lambda: settled(placement.means(plane)).to_list()[0]
     _, measured = benchmark(run)

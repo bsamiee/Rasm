@@ -1,12 +1,13 @@
 """`rasm.typography.shaping.runs`: HarfBuzz shaping of corpus runs and the placed outlines of shaped runs over a declared Text Naskh original, through a face each call opens cold or one held warm."""
 
 from collections.abc import Callable
+from copy import replace
 from functools import partial
 from itertools import cycle, islice, repeat
 
 import msgspec
 import pytest
-from uharfbuzz import Buffer, Face, Font, shape
+lazy import uharfbuzz
 
 from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, traced
 from rasm.typography.faces.glyphs import Point
@@ -48,14 +49,14 @@ def test_binary_shaped(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus],
         return tuple(map(partial(supplied().shaped, language="fa"), texts))
 
     placements = tuple(map(_placements, benchmark(run)))
-    font = Font(Face(data))
+    font = uharfbuzz.Font(uharfbuzz.Face(data))
 
     def shaped(text: str, /) -> tuple[tuple[str, int, float, int, int], ...]:
-        buffer = Buffer()
+        buffer = uharfbuzz.Buffer()
         buffer.add_utf8(text.encode())
         buffer.guess_segment_properties()
         buffer.language = "fa"
-        shape(font, buffer, shapers=["ot"])
+        uharfbuzz.shape(font, buffer, shapers=["ot"])
         return tuple(
             (font.glyph_to_string(info.codepoint), info.cluster, position.x_advance, position.x_offset, position.y_offset)
             for info, position in zip(buffer.glyph_infos, buffer.glyph_positions, strict=True)
@@ -68,7 +69,7 @@ def test_binary_shaped(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus],
 @pytest.mark.parametrize("opened", _FACES)
 @pytest.mark.parametrize("runs", _RUNS)
 def test_binary_drawn(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], runs: int, opened: Callable[[bytes], Callable[[], Binary]]) -> None:
-    """Moves each glyph outline of shaped corpus runs to its placed position, a cold face drawing every glyph through HarfBuzz into an empty outline cache on every call and a warm one reading its cache, each outline spanning its glyph's extent at its pen position."""
+    """Moves each outline point to its placed position with a fresh or warm HarfBuzz outline cache."""
     data, corpus = naskh
     binary, supplied = Binary(data=data), opened(data)
     shaped = tuple(binary.shaped(text, language="fa") for text in _texts(corpus, runs))
@@ -76,6 +77,9 @@ def test_binary_drawn(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], 
     def run() -> tuple[tuple[tuple[tuple[Point, ...], ...], ...], ...]:
         return tuple(map(supplied().drawn, shaped))
 
-    extents = tuple(bounds(outline) for outlines in benchmark(run) for outline in outlines)
-    assert extents == tuple(None if (box := binary.extent(placed.glyph)) is None else box.shifted(placed.x, placed.y) for item in shaped for placed in item.placed)
+    outlines = tuple(*run_outlines for run_outlines in benchmark(run))
+    assert outlines == tuple(
+        tuple(tuple(replace(point, x=point.x + placed.x, y=point.y + placed.y) for point in contour) for contour in binary.outline(placed.glyph)) for item in shaped for placed in item.placed
+    )
+    extents = tuple(map(bounds, outlines))
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(extents)), **counted(run, calls=8), **traced(run)}

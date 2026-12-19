@@ -276,26 +276,23 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
             ])
 
         def placed(arranged: Arranged, built: PyOpenColorIO.Processor, reach: float) -> Outcome[Option[PlacedRig]]:
-            operation = built.getDefaultCPUProcessor()
+            ambient = option.of_optional(arranged.ambient)
+            colors = tuple(light.color for light in (*arranged.lights, *ambient.to_list()))
+            graded = applied(built.getDefaultCPUProcessor(), numpy.asarray(colors, dtype=numpy.float32).reshape(-1, 3))
 
-            def graded(color: Rgb) -> Outcome[Rgb]:
-                return catch(
-                    lambda: msgspec.convert(applied(operation, numpy.asarray([color], dtype=numpy.float32))[0].tolist(), type=tuple[Finite, Finite, Finite]), exception=msgspec.ValidationError
-                )().map_error(partial(Fault.of, Reason.FAILED, color))
-
-            def light_at(light: Light) -> Outcome[PlacedLight]:
+            def assembled(colors: tuple[Rgb, ...]) -> Outcome[Option[PlacedRig]]:
                 return combined(
-                    lambda color, value: PlacedLight(light=msgspec.structs.replace(light, color=color), reach=reach, irradiance=value), graded(light.color), scaled((self.irradiance,), light.stops)
+                    lambda lights, background: Some(PlacedRig(lights=lights, background=background)),
+                    accumulated(
+                        scaled((self.irradiance,), light.stops).map(lambda value: PlacedLight(light=msgspec.structs.replace(light, color=color), reach=reach, irradiance=value))
+                        for light, color in zip(arranged.lights, colors)
+                    ),
+                    ambient.map(lambda world: scaled((self.irradiance, 1.0 / math.pi), world.stops).map(lambda strength: Some(Background(color=colors[-1], strength=strength)))).default_value(
+                        Ok(NOTHING)
+                    ),
                 )
 
-            def world(ambient: AmbientLight) -> Outcome[Option[Background]]:
-                return combined(lambda color, strength: Some(Background(color=color, strength=strength)), graded(ambient.color), scaled((self.irradiance, 1.0 / math.pi), ambient.stops))
-
-            return combined(
-                lambda lights, background: Some(PlacedRig(lights=lights, background=background)),
-                accumulated(light_at(light) for light in arranged.lights),
-                option.of_optional(arranged.ambient).map(world).default_value(Ok(NOTHING)),
-            )
+            return catch(msgspec.convert, exception=msgspec.ValidationError)(graded.tolist(), type=tuple[Rgb, ...]).map_error(partial(Fault.of, Reason.FAILED, colors)).bind(assembled)
 
         return self.arranged(reading).bind(
             lambda arranged: arranged.map(

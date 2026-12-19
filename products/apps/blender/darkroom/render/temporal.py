@@ -3,8 +3,10 @@
 from typing import Annotated, Final
 
 import bpy
+import numpy
+from numpy.typing import NDArray
 
-from rasm.blender.render.sessions.planning import FollowUp, FollowUpSettings, Pixels, TemporalPlane
+from rasm.blender.render.sessions.planning import FollowUp, FollowUpSettings
 from rasm.imaging.analysis import temporal
 from rasm.records.faults import Outcome
 
@@ -26,15 +28,10 @@ class TemporalDenoise(FollowUpSettings):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def frame(planes: TemporalPlane, /) -> temporal.TemporalFrame:
-    color, motion = planes
-    return temporal.TemporalFrame(color=color, motion=motion)
-
-
-def reconstructed(settings: TemporalDenoise, center: TemporalPlane, previous: TemporalPlane | None, following: TemporalPlane | None) -> Outcome[Pixels]:
+def reconstructed(settings: TemporalDenoise, center: temporal.TemporalFrame, previous: temporal.TemporalFrame | None, following: temporal.TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
     """Reconstructs the center frame with the selected scene settings."""
     parameters = temporal.TemporalDenoise(hue=settings.hue, saturation=settings.saturation, value=settings.value, max_weight=settings.max_weight, tolerance=settings.tolerance)
-    return temporal.reconstruct(parameters, frame(center), previous=frame(previous) if previous is not None else None, following=frame(following) if following is not None else None)
+    return temporal.reconstruct(parameters, center, previous=previous, following=following)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

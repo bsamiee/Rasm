@@ -6,32 +6,29 @@ from dataclasses import dataclass
 import inspect
 from pathlib import Path
 import sys
-from typing import NoReturn
+from typing import Never, TextIO
 
-from cyclopts import App
-from expression import Error, Ok
-from expression.collections import seq
-from expression.extra.result import catch
-from opentelemetry import trace
-from opentelemetry.configuration import ConfigurationError
-from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
-from opentelemetry.trace import Span, Status, StatusCode
-import structlog
-from structlog.stdlib import BoundLogger
+lazy from cyclopts import App
+lazy from expression import Error, Ok
+lazy from expression.collections import seq
+lazy from opentelemetry import trace
+lazy from opentelemetry.configuration import ConfigurationError
+lazy from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
+lazy from opentelemetry.trace import Span, StatusCode
+lazy from structlog.stdlib import BoundLogger, get_logger
 
-from rasm.records.faults import Fault, Outcome, Reason
-from rasm.telemetry.process import instrumented
-from rasm.telemetry.settings import LogSettings
-
-from .results import exited
-from .settings import DEFAULTS, Folder, Settings
+lazy from rasm.cli.results import exited
+lazy from rasm.cli.settings import DEFAULTS, Folder, Settings
+lazy from rasm.records.faults import Fault, Outcome, Reason
+lazy from rasm.telemetry.process import instrumented
+lazy from rasm.telemetry.settings import LogSettings
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Invocation:
-    """One command line of a tool inside its telemetry scope: the logger of the tool, bound at its first entry, the call applying another settings record's levels to the running process, and the span holding the run."""
+    """A command line and its active telemetry scope. `reload` applies new logger levels during the invocation."""
 
     app: App
     tokens: tuple[str, ...]
@@ -41,28 +38,32 @@ class Invocation:
     span: Span
 
     def folder(self, kind: Folder, /) -> Path:
-        """Returns the tool's folder of a kind, not created."""
+        """Resolve a tool folder without creating it."""
         return self.settings.folder(kind, self.app.name[0])
 
-    def ended(self, result: Outcome[object] | None, /) -> NoReturn:
-        """Writes a command's result through `exited`, logs each fault with its fields, marks the span failed by the first, logs the one `INFO` entry of the run with its status, and exits with that status."""
+    def ended(self, result: Outcome[object] | None, /) -> Never:
+        """Write the result, record the exit status and any faults, and exit the process."""
         status = exited(result)
-        faults = result.error if isinstance(result, Error) else ()
-        seq.iter(lambda fault: self.log.error("Command refused", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause))(faults)
-        match faults:
-            case (fault, *_):
-                self.span.set_status(Status(StatusCode.ERROR, fault.message))
-                self.span.set_attribute(ERROR_TYPE, fault.reason.name)
-            case ():
+        match result:
+            case Error((first, *_) as faults):
+                seq.iter(lambda fault: self.log.error("Command refused", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause))(faults)
+                self.span.set_status(StatusCode.ERROR, first.message)
+                self.span.set_attribute(ERROR_TYPE, first.reason.name)
+            case _:
                 pass
         self.log.info("Command ended", status=status)
         sys.exit(status)
 
-    async def run(self) -> NoReturn:
-        """Parses the command line, supplies each unparsed parameter named for a `Folder` its folder, runs the command, and ends with its result, the start a `DEBUG` entry."""
+    async def run(self, **dependencies: object) -> Never:
+        """Run the selected command and exit with its result.
+
+        Supply `Parameter(parse=False)` dependencies by keyword. Any remaining `Path` parameter named for a `Folder` receives that tool folder.
+        """
         self.log.debug("Command started")
-        command, bound, unparsed = self.app.parse_args(self.tokens)
-        result = command(*bound.args, **bound.kwargs, **{name: self.folder(Folder(name)) for name in unparsed})
+        command, bound, ignored = self.app.parse_args(self.tokens)
+        supplied = {name: dependencies[name] for name in ignored.keys() & dependencies.keys()}
+        folders = {kind.value: self.folder(kind) for kind in Folder if ignored.get(kind) is Path and kind not in supplied}
+        result = command(*bound.args, **bound.kwargs, **(folders | supplied))
         self.ended(await result if inspect.isawaitable(result) and not isinstance(result, Ok | Error) else result)
 
 
@@ -71,52 +72,37 @@ class Invocation:
 
 @contextmanager
 def invoked(app: App, tokens: tuple[str, ...], settings: Settings, /) -> Generator[Invocation]:
-    """Holds the telemetry scope of one command line: the process instrumented under the app's name, and one span named by the tool and its command.
+    """Instrument one command line under the app name and its selected command chain.
 
-    The log is the file `<log folder>/<tool>.log` or the process's standard error, as the log target names, and the service version is the app's `version` string, empty where the app states none.
-    The log level applies to the loggers named for the tool and for the package of its meta command, the log filter to the loggers it names, every other logger passing warnings and above.
-    A log target or level name outside its accepted values logs one warning naming its variable, its value, and the accepted values, the target leaving its default in effect and the level name reading as `NOTSET`.
-    The tool's meta command awaits `Invocation.run` or hands a result to `Invocation.ended`.
-    The SDK reads the `OTEL_*` variables of the process environment, and the span continues the trace context a parent wrote there.
-    A log folder refusing creation exits with its `UNWRITABLE` fault, and an exporter, protocol, or configuration file the SDK refuses with its `INVALID` fault, before the scope opens.
+    Use `Invocation.run` to dispatch the command, or pass a result directly to `Invocation.ended`. Log output defaults to the tool's rotated log file.
+    `LogSettings` controls logger levels, and the telemetry SDK reads configuration and trace context from the environment.
+    If opening the log or telemetry fails, exit with the associated fault status.
 
     Yields:
-        Invocation of the command line.
+        An invocation with active logging and tracing.
     """
     tool, module = app.name[0], inspect.getmodule(app.meta.default_command)
-    spec = module.__spec__ if module is not None else None
-    sinks = {"file": settings.folder(Folder.LOG, tool), "stderr": sys.stderr}
-    unrecognized = (*((("target", settings.log_target, " ".join(sinks)),) if settings.log_target not in sinks else ()), *settings.log.unrecognized)
+    spec = module.__spec__ if module else None
+    scopes = (tool, spec.parent) if spec and spec.parent and spec.parent != tool else (tool,)
+    sinks: frozendict[str, Callable[[], Path | TextIO]] = frozendict(file=lambda: settings.folder(Folder.LOG, tool), stderr=lambda: sys.stderr)
+    target = sinks.get(settings.log_target)
+    unrecognized = (("target", settings.log_target, " ".join(sinks)),) if target is None else ()
     with ExitStack() as stack:
-        opened = catch(stack.enter_context, exception=Exception)(
-            instrumented(
-                sinks.get(settings.log_target, sinks[DEFAULTS.log_target]),
-                service=tool,
-                version=app.version if isinstance(app.version, str) else "",
-                settings=settings.log,
-                scopes=(tool, spec.parent) if spec is not None and spec.parent is not None else (tool,),
-            )
-        )
-        match opened:
-            case Ok(reload):
-                pass
-            case Error(OSError() as error):
-                sys.exit(exited(Error(Fault.of(Reason.UNWRITABLE, tool, error))))
-            case Error((RuntimeError() | ConfigurationError()) as error):
-                sys.exit(exited(Error(Fault.of(Reason.INVALID, tool, error))))
-            case Error(error):
-                raise error
-        warning = structlog.stdlib.get_logger(__name__).warning
+        try:
+            sink = (target or sinks[DEFAULTS.log_target])()
+            version = app.version if isinstance(app.version, str) else ""
+            reload = stack.enter_context(instrumented(sink, service=tool, version=version, settings=settings.log, scopes=scopes))
+        except (ConfigurationError, OSError, RuntimeError, ValueError) as error:
+            reason = Reason.UNWRITABLE if isinstance(error, OSError) else Reason.INVALID
+            sys.exit(exited(Error(Fault.of(reason, tool, error))))
+        warning = get_logger(__name__).warning
+        prefix = f"{tool.replace('-', '_').upper()}_LOG_"
 
         def rejected(setting: tuple[str, str, str], /) -> None:
             name, value, accepted = setting
-            warning("Setting unrecognized", variable=f"{tool.upper()}_LOG_{name.upper()}", value=value, accepted=accepted)
+            warning("Setting unrecognized", variable=f"{prefix}{name.upper()}", value=value, accepted=accepted)
 
-        seq.iter(rejected)(unrecognized)
-        span = stack.enter_context(trace.get_tracer(tool).start_as_current_span(" ".join((tool, *(token for token in tokens[:1] if token in app)))))
-        yield Invocation(app=app, tokens=tokens, settings=settings, log=structlog.stdlib.get_logger(tool), reload=reload, span=span)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Invocation", "invoked"]
+        seq.iter(rejected)((*unrecognized, *settings.log.unrecognized))
+        commands, _, _ = app.parse_commands(tokens)
+        span = stack.enter_context(trace.get_tracer(tool).start_as_current_span(" ".join((tool, *commands))))
+        yield Invocation(app=app, tokens=tokens, settings=settings, log=get_logger(tool), reload=reload, span=span)

@@ -1,6 +1,6 @@
 """Compositor effect previews over the captured render and their tile cache."""
 
-from collections import defaultdict, OrderedDict
+from collections import defaultdict
 from collections.abc import Callable, Hashable
 from contextlib import ExitStack, nullcontext
 from functools import cache, cached_property, partial, reduce
@@ -8,6 +8,7 @@ import itertools
 from typing import Self
 
 import bpy
+from cachetools import LRUCache
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
@@ -22,7 +23,7 @@ from rasm.imaging.geometry.frames import Raster, Region
 from rasm.records.faults import accumulated, Fault, Faults, joined, Outcome, Reason, typed
 from rasm.records.stores import content_hash, ContentHash
 
-from ...data.ids.ids import Handle, retained
+from ...data.ids.references import Handle, retained
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Resource, SceneHandler
@@ -37,7 +38,7 @@ from ..color.spaces import viewed
 from ..compositor.catalog import OfferedEffects
 from ..compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Entry
 from ..compositor.entries import Enabled
-from ..compositor.inputs import captured, restored
+from ..compositor.inputs import captured, restored, snapshot, valued
 from ..compositor.layers import LayerStack
 from ..compositor.motion import rate
 from ..compositor.recipes import Valued
@@ -48,26 +49,16 @@ from ..outputs.results import INTERMEDIATES, ResultRead
 from .capture import Readback
 from .fingerprints import fingerprinted, REVISIONS
 from .queue import Job, Latest, PreviewFeed, PreviewQueue, Rank
-from .runtime import PreviewLighting, PreviewScene, PreviewStack, Restoring, RoutedEntry, Staging
+from .runtime import PreviewLighting, PreviewScene, RoutedEntry, Staging
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Tiled = Valued[Entry] | Valued[LayerStack] | str | tuple[Valued[Entry], ...]
+type Tiled = Valued[Entry] | Valued[LayerStack] | TileEdit | str | tuple[Valued[Entry], ...]
 type TileSlot = tuple[Handle[bpy.types.Scene], Rank, str]
 type FrameContext = tuple[Snapshot, DisplayView, float | None, float, ContentHash | None]
 type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Region], object, TilePlan, FrameContext]
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class TileKey(msgspec.Struct, frozen=True, kw_only=True):
-    """Bounded LRU tile cache key: `(l1_revision, effect_digest, side, working_space, scale)`."""
-
-    l1_revision: int
-    effect_digest: bytes
-    side: int
-    working_space: str
-    scale: EffectScale
 
 
 class EffectPreview(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -79,47 +70,19 @@ class EffectPreview(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     camera: Raster
 
 
-class TileCache:
-    """Bounded LRU cache for effect preview tiles holding pure numpy arrays (zero Blender datablocks)."""
-
-    __slots__ = ("_capacity", "_entries")
-
-    def __init__(self, *, capacity: int = 256) -> None:
-        """Initializes an empty bounded LRU cache."""
-        self._capacity = max(1, capacity)
-        self._entries: OrderedDict[TileKey, EffectPreview] = OrderedDict()
-
-    def get(self, key: TileKey) -> Option[EffectPreview]:
-        """Returns cached preview on hit, promoting it to most-recently-used."""
-        match self._entries.get(key):
-            case None:
-                return NOTHING
-            case found:
-                self._entries.move_to_end(key)
-                return Some(found)
-
-    def put(self, key: TileKey, preview: EffectPreview) -> EffectPreview:
-        """Inserts preview and evicts least-recently-used entries beyond capacity."""
-        self._entries[key] = preview
-        self._entries.move_to_end(key)
-        match len(self._entries) > self._capacity:
-            case True:
-                self._entries.popitem(last=False)
-            case False:
-                pass
-        return preview
-
-    def clear(self) -> None:
-        """Clears all cached tile entries."""
-        self._entries.clear()
-
-
 class TilePlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Routed, offered, and layer-stack preview entries for one tile render."""
 
     routed: tuple[RoutedEntry, ...]
     offered: tuple[tuple[CompositorEffect, Valued[Entry]], ...]
     stack: Valued[LayerStack] | None = None
+
+
+class TileEdit(msgspec.Struct, frozen=True, kw_only=True):
+    """Native stack entry and input values to try in its preview copy."""
+
+    name: str
+    values: Snapshot
 
 
 class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -180,7 +143,7 @@ class TileState:
     def __init__(self) -> None:
         """Holds no proxy, empty bounded LRU cache, and no request."""
         self.proxy: Option[Proxy] = NOTHING
-        self.cache: TileCache = TileCache()
+        self.cache: LRUCache[tuple[int, ContentHash, str], EffectPreview] = LRUCache(256)
         self.requests: Latest[tuple[Rank, str], tuple[Tiled, int, EffectScale, Option[Region]], EffectPreview] = Latest()
 
     def invalidated(self, *, source_changed: bool = False) -> None:
@@ -246,6 +209,18 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             return self.rows.row(identity, item.entry).filter(lambda row: chosen.filter(lambda own: row == own or self.rows.rivals(own, row)).is_some()).is_some()
 
         match record:
+            case TileEdit(name=name, values=values):
+
+                def edited(held: bpy.types.SceneCompositorEffect, row: CompositorEffect) -> Outcome[TilePlan]:
+                    match next((item for item in routed if item.entry == held), None):
+                        case RoutedEntry() as target:
+                            return offered((), tuple(msgspec.structs.replace(item, values=values) if item is target else item for item in routed))
+                        case _:
+                            return joined(
+                                lambda entry, current: offered((Valued(entry, values=snapshot({**valued(current), **valued(values)})),), routed), row.read(identity, held), captured(identity, held)
+                            )
+
+                return self.rows.found(identity, scene, name).bind(lambda held: edited(held.entry, held.row))
             case str(name):
                 match scene.compositor_effects.find(name):
                     case -1:
@@ -276,8 +251,9 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         """Renders a tiled record over the render proxy fitted (`BROAD`) or cropped 1:1 (`FINE`), or over the preview surface without a proxy."""
         lighting = PreviewLighting()
         config = PyOpenColorIO.GetCurrentConfig()
+        view = viewed(scene)
         return joined(
-            lambda plan, prepared, proxy: self.render_plan(identity, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, scene, read)),
+            lambda plan, prepared, proxy: self.render_plan(identity, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, view, read)),
             self.planned_tile(identity, scene, record, self.routed(identity, scene)),
             lighting.prepared(),
             self.prepare_input(config, self.states[identity][Handle.of(scene)].proxy, side, scale=scale, crop=crop),
@@ -290,7 +266,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             input=plane.map(lambda held: held.file.pixels).default_value((side, side)),
             world=world,
             sun=lighting.sun,
-            stack=PreviewStack(routed=plan.routed, placing=partial(self.place_plan, plan, has_input=plane.is_some())),
+            entries=plan.routed,
+            place=partial(self.place_plan, plan, has_input=plane.is_some()),
             surface=NOTHING if plane.is_some() else Some(lighting.surface),
             rasters=plane.map(lambda held: (held.data, held.camera)),
             time=plane.map(lambda held: held.time).to_optional(),
@@ -308,26 +285,36 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
 
         return proxy.map(lambda held: converted(held).map(Some)).default_value(Ok(NOTHING))
 
-    def displayed(self, config: PyOpenColorIO.Config, scene: bpy.types.Scene, read: Readback) -> Outcome[NDArray[numpy.float32]]:
+    def displayed(self, config: PyOpenColorIO.Config, view: DisplayView, read: Readback) -> Outcome[NDArray[numpy.float32]]:
         """Forms readback into display space when no closing effect handles display formation."""
-        return Ok(read.plane) if self.closing.is_some() else read.formed(viewed(scene), config).map(lambda shown: shown.plane)
+        return Ok(read.plane) if self.closing.is_some() else read.formed(view, config).map(lambda shown: shown.plane)
 
-    def place_plan(self, plan: TilePlan, identity: Identity, source: bpy.types.Scene, target: bpy.types.Scene, rasters: Option[tuple[Raster, Raster]], *, has_input: bool) -> Outcome[Restoring]:
-        """Places offered effects and optional layer stack onto `target` with rollback restoration."""
+    def place_plan(
+        self, plan: TilePlan, scope: ExitStack, identity: Identity, source: bpy.types.Scene, target: bpy.types.Scene, rasters: Option[tuple[Raster, Raster]], *, has_input: bool
+    ) -> Outcome[None]:
+        """Places effects and the optional layer stack in the caller's preview lifetime."""
 
-        def placed_entries(scope: ExitStack) -> Outcome[None]:
-            return place_offered(self.rows, scope, plan.offered, identity, target, rasters)
+        def placed(held: bpy.types.SceneCompositorEffect, entry: Valued[Entry]) -> Outcome[None]:
+            scope.callback(lambda name: identity.telemetry.faulted(self.rows.removed(identity, target, name)), held.name)
+            return entry.rebased("").map(lambda values: restored(identity, held, values).map(lambda _: None)).default_value(Ok(None))
 
-        with ExitStack() as scope:
-            stack = (
-                Ok(None)
-                if plan.stack is None
-                else self.stacks
+        def stacked(stack: Valued[LayerStack]) -> Outcome[None]:
+            return (
+                self.stacks
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, self, member="layer stack service"))
                 .bind(lambda bind: bind(identity))
-                .bind(lambda service: service.previewed(scope, source, target, plan.stack, rasters, lead=has_input))
+                .bind(lambda service: service.previewed(scope, source, target, stack, rasters, lead=has_input))
             )
-            return stack.bind(lambda _: placed_entries(scope)).map(lambda _: restoring_scope(scope.pop_all()))
+
+        return (
+            option
+            .of_optional(plan.stack)
+            .map(stacked)
+            .default_value(Ok(None))
+            .bind(
+                lambda _: accumulated(self.rows.placed(identity, target, row, entry.structure, rasters=rasters).bind(partial(placed, entry=entry)) for row, entry in plan.offered).map(lambda _: None)
+            )
+        )
 
     # --- [DEMAND]
 
@@ -397,7 +384,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             case _:
                 pass
         config = PyOpenColorIO.GetCurrentConfig()
-        config_key = config.getCacheID()
+        config_key = config.getCacheID(config.getCurrentContext())
         working_space = bpy.data.colorspace.working_space
         revisions = REVISIONS[identity]
         lighting = PreviewLighting()
@@ -420,17 +407,13 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             return self.prepare_input(config, sources[source].proxy, side, scale=scale, crop=crop)
 
         def job(request: RequestedTile, demand: Hashable, world: Graph) -> tuple[Job, ...]:
-            (source, rank, slot), side, scale, crop, token, plan, _ = request
+            (source, rank, slot), side, scale, crop, token, plan, (_, view, *_remaining) = request
             state = sources[source]
             scene = live[source]
             native_slot = self.states, (source, slot)
             location = rank, slot
             shown = PreviewKey.read(demand, side)
-            tile_key = (
-                Some(TileKey(l1_revision=revisions.revision(scene), effect_digest=demand, side=side, working_space=working_space, scale=scale))
-                if rank is Rank.ACTIVE and isinstance(demand, bytes)
-                else NOTHING
-            )
+            tile_key = Some((revisions.revision(scene), demand, working_space)) if rank is Rank.ACTIVE and isinstance(demand, bytes) else NOTHING
 
             def published(plane: NDArray[numpy.float32], proxy: Option[Proxy]) -> Outcome[None]:
                 match state.requests.held.get(location), rank:
@@ -438,7 +421,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                         return previews.written(native_slot, shown, Some(shown.checkered(plane))).map(lambda _: None)
                     case (_, current, _), Rank.ACTIVE if current is token and isinstance(proxy, Some):
                         return effect_preview(demand, plane, proxy.value).bind(
-                            lambda result: self.changed.fired(changed=state.requests.published(location, token, tile_key.map(lambda key: state.cache.put(key, result)).default_value(result)))
+                            lambda result: self.changed.fired(changed=state.requests.published(location, token, tile_key.map(lambda key: state.cache.setdefault(key, result)).default_value(result)))
                         )
                     case _:
                         return Ok(None)
@@ -446,11 +429,11 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             def run() -> Outcome[None]:
                 return input_at(source, side, scale, crop).bind(
                     lambda proxy: (
-                        self.render_plan(identity, plan, side, scene, proxy, lighting, world).bind(lambda read: self.displayed(config, scene, read)).bind(lambda plane: published(plane, proxy))
+                        self.render_plan(identity, plan, side, scene, proxy, lighting, world).bind(lambda read: self.displayed(config, view, read)).bind(lambda plane: published(plane, proxy))
                     )
                 )
 
-            match tile_key.bind(state.cache.get):
+            match tile_key.bind(lambda key: option.of_optional(state.cache.get(key))):
                 case Some(cached):
                     identity.telemetry.faulted(self.changed.fired(changed=state.requests.published(location, token, cached)))
                     return ()
@@ -468,7 +451,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                     job(
                         request,
                         reduce(
-                            lambda own, item: own.map2(lambda previous, digest: content_hash(EffectTiles, previous, digest), hashes[item.entry]),
+                            lambda own, item: own.map2(lambda previous, digest: content_hash(EffectTiles, previous, digest, item.values), hashes[item.entry]),
                             plan.routed,
                             environment.map(lambda light: content_hash(EffectTiles, tuple(entry for _row, entry in plan.offered), plan.stack, captured_ctx, side, scale, crop, config_key, light)),
                         ).default_value(token),
@@ -598,39 +581,16 @@ class EntryTile(ConditionalRow, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def place_offered(
-    rows: OfferedEffects, scope: ExitStack, offered: tuple[tuple[CompositorEffect, Valued[Entry]], ...], identity: Identity, target: bpy.types.Scene, rasters: Option[tuple[Raster, Raster]]
-) -> Outcome[None]:
-    """Places offered entries and scopes each new entry before restoring its input values."""
-
-    def valued(row: CompositorEffect, entry: Valued[Entry]) -> Outcome[None]:
-        def scoped(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-            scope.callback(lambda name: identity.telemetry.faulted(rows.removed(identity, target, name)), held.name)
-            return entry.rebased("").map(lambda values: restored(identity, held, values).map(lambda _: None)).default_value(Ok(None))
-
-        return rows.placed(identity, target, row, entry.structure, rasters=rasters).bind(scoped)
-
-    return accumulated(itertools.starmap(valued, offered)).map(lambda _: None)
-
-
-def restoring_scope(scope: ExitStack) -> Restoring:
-    """Wraps an `ExitStack` close into a `Restoring` callback."""
-
-    def close_scope() -> Outcome[None]:
-        scope.close()
-        return Ok(None)
-
-    return close_scope
-
-
 def effect_preview(key: Hashable, pixels: NDArray[numpy.float32], proxy: Proxy) -> Outcome[EffectPreview]:
     """Validates preview RGBA shape against `proxy.data.shape` and freezes the pixel array."""
-    if pixels.shape != (*proxy.data.shape, 4):
-        return Error(Fault.of(Reason.OUTSIDE, EffectPreview, pixels.shape, member=f"RGBA preview with source extent {proxy.data.shape}"))
-    pixels.setflags(write=False)
-    return Ok(EffectPreview(key=key, pixels=pixels, data=proxy.data, camera=proxy.camera))
+    match pixels.shape:
+        case shape if shape == (*proxy.data.shape, 4):
+            pixels.setflags(write=False)
+            return Ok(EffectPreview(key=key, pixels=pixels, data=proxy.data, camera=proxy.camera))
+        case shape:
+            return Error(Fault.of(Reason.OUTSIDE, EffectPreview, shape, member=f"RGBA preview with source extent {proxy.data.shape}"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectPreview", "EffectTiles", "EntryTile", "TileCache", "TileKey", "Tiled"]
+__all__ = ["EffectPreview", "EffectTiles", "EntryTile", "TileEdit", "Tiled"]

@@ -4,30 +4,31 @@ from pathlib import Path
 from typing import Final
 
 import bpy
-from expression import Ok, Some
+from expression import Error, Ok, Some
 
 from rasm.blender.commands.invocations import Open
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
+from rasm.blender.commands.operators import Answer, Call, Empty, Operator, tallied
 from rasm.blender.data.ids.images import loaded, Tag
 from rasm.blender.data.rna.descriptors import written
 from rasm.blender.data.rna.paths import rooted
 from rasm.blender.files.interchange import dropped_in, Interchange
 from rasm.blender.render.compositor.effects import Entry
 from rasm.imaging.color.luts import LutFormat
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 
 from .catalog import effect_chain
-from .effects.grade.luts import Lookup, lookup
+from .effects.grade.luts import lookup
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 LUT_EXTENSIONS: Final = LutFormat.readable_suffixes()
-IMPORT_EXTENSIONS: Final = (*LUT_EXTENSIONS, ".exr", ".png")
+PLATE_EXTENSIONS: Final = (".exr", ".png")
+IMPORT_EXTENSIONS: Final = (*LUT_EXTENSIONS, *PLATE_EXTENSIONS)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def import_one(call: Call[Empty], scene: bpy.types.Scene, path: Path, /) -> Outcome[None]:
+def import_one(call: Call[Empty], path: Path, /) -> Outcome[None]:
     """Places a LUT in the compositor or opens a plate in the active editor."""
 
     def shown(image: bpy.types.Image) -> Outcome[None]:
@@ -37,15 +38,19 @@ def import_one(call: Call[Empty], scene: bpy.types.Scene, path: Path, /) -> Outc
             case _:
                 return Ok(None)
 
-    return (
-        effect_chain.rows.placed(call.identity, scene, lookup, Entry(Lookup(source=str(path)))).map(lambda _: None) if path.suffix.lower() in LUT_EXTENSIONS else loaded(str(path), Tag()).bind(shown)
-    )
+    match path.suffix.lower():
+        case suffix if suffix in LUT_EXTENSIONS:
+            return rooted(bpy.types.Scene, call.context).bind(lambda scene: effect_chain.rows.placed(call.identity, scene, lookup, Entry(lookup.record(source=str(path))))).map(lambda _: None)
+        case suffix if suffix in PLATE_EXTENSIONS:
+            return loaded(str(path), Tag()).bind(shown)
+        case suffix:
+            return Error(Fault.of(Reason.OUTSIDE, path, suffix, member="LUT or image format"))
 
 
 @Operator.of(Empty, invoke=Some(Open[Empty](extensions=lambda _: IMPORT_EXTENSIONS)), icon=Some("IMPORT"))
 def import_darkroom_file(call: Call[Empty]) -> Outcome[Answer]:
     """Import an OCIO LUT into the compositor or open an EXR or PNG plate."""
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: accumulated(import_one(call, scene, path) for path in call.paths)).map(lambda _: Done())
+    return tallied(tuple(import_one(call, path) for path in call.paths))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

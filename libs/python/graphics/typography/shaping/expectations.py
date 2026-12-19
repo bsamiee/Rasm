@@ -71,8 +71,3 @@ class Expected(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             *((test.input, run.serialized, test.expectation) for test, run in runs if run.serialized != test.expectation),
             *((test.input, glyph, "no forbidden glyph") for test, run in runs for glyph in run.names if glyph in self.configuration.forbidden_glyphs),
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Expected"]

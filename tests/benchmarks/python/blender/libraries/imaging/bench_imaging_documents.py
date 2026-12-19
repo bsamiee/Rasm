@@ -1,7 +1,6 @@
 """Benchmarks of `rasm.imaging.files.documents`: 1920x1080 layered TIFF documents written per layer count, and render color written as Linear Raw DNG frames."""
 
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 
 from expression import Some
@@ -23,13 +22,6 @@ from rasm.testing.outcomes import settled
 
 _LAYERS = (pytest.param(1, id="layers=1"), pytest.param(32, id="layers=32"))
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _written(document: Document, path: Path, config: PyOpenColorIO.Config, /) -> Path:
-    return settled(document.written(path, config))
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
@@ -38,14 +30,16 @@ def test_document_written(benchmark: BenchmarkFixture, ocio_config: PyOpenColorI
     """Measures one layered document written as TIFF with its Photoshop layer data, read back by tifffile and psdtags with every layer in stack order."""
     base = numpy.clip(synthetic_hdr_grid(1080, 1920, channels=3, seed=42) * 255.0, 0.0, 255.0).astype(numpy.uint8)
     alpha, mask = numpy.full(base.shape[:2], 255, dtype=numpy.uint8), numpy.full(base.shape[:2], 192, dtype=numpy.uint8)
-    graded = tuple(PixelLayer(name=f"Grade {index}", color=base // 2, alpha=alpha, mask=Some(mask), opacity=0.75) for index in range(layers - 1))
+    grade = base // 2
+    graded = tuple(PixelLayer(name=f"Grade {index}", color=grade, alpha=alpha, mask=Some(mask), opacity=0.75) for index in range(layers - 1))
     document = Document(
         layers=(PixelLayer(name="Base", color=base, alpha=alpha), *((LayerGroup(name="Grades", layers=graded),) if graded else ())),
         composite=numpy.concatenate((base, alpha[..., None]), axis=-1),
         colorspace="sRGB - Display",
         density=72.0 / 0.0254,
     )
-    run: Callable[[], Path] = partial(_written, document, tmp_path / "layered.tif", ocio_config)
+    path = tmp_path / "layered.tif"
+    run: Callable[[], Path] = lambda: settled(document.written(path, ocio_config))
     with tifffile.TiffFile(benchmark(run)) as tif:
         page = tif.pages[0]
         assert isinstance(page, tifffile.TiffPage)

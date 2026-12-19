@@ -28,7 +28,7 @@ type LightPass = Family | Descriptor
 type Recombination = Lobes | LightGroups
 
 
-type TermFilter = Callable[[Key, Expr, Option[Family], Expr], Expr]
+type TermFilter = Callable[[Key, Expr, Option[Family], Expr, Mapping[str, str]], Expr]
 
 
 TERMS: Final[tuple[tuple[Key, LightPass, str], ...]] = (
@@ -129,7 +129,7 @@ class Recombined(Case, frozen=True, kw_only=True):
             offered: Socket identifier per enabled Render Layers output name.
             flags: Pass flags naming each family's Render Layers outputs.
             lobe: Shared lobe total group.
-            filtered: Filter of each term by key, pass, family, and the Render Layers node its guides read.
+            filtered: Filter of each term by key, pass, family, and the Render Layers source and output identifiers its guides read.
 
         Returns:
             `Ok` of beauty with render alpha. `Error` of every absent pass and `absent` naming the sum when no term is offered.
@@ -146,7 +146,7 @@ class Recombined(Case, frozen=True, kw_only=True):
             return Ok(sum(terms[1:], terms[0])) if terms else Error(Fault.of(Reason.ABSENT, tuple(offered), member=requested))
 
         def finished(terms: tuple[tuple[Key, Expr, Option[Family]], ...], recombine: Callable[[Mapping[Key, Expr]], Outcome[Expr]]) -> Outcome[Expr]:
-            picked = filtered.map(lambda term: {key: term(key, source, family, render) for key, source, family in terms}).default_with(lambda: {key: source for key, source, _ in terms})
+            picked = filtered.map(lambda term: {key: term(key, source, family, render, offered) for key, source, family in terms}).default_with(lambda: {key: source for key, source, _ in terms})
             return combined(lambda alpha, color: with_alpha(color, alpha), socket("Alpha"), recombine(picked))
 
         match self.recombination:
@@ -209,4 +209,4 @@ def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter", "lobe_group", "lobed"]
+__all__ = ["TERMS", "LightGroups", "Lobes", "Recombination", "Recombined", "TermFilter", "lobe_group", "lobed"]

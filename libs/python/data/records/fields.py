@@ -3,13 +3,14 @@
 from collections.abc import Callable
 import datetime
 from functools import reduce
+from itertools import accumulate
 import math
 import re
 import sys
 from types import MemberDescriptorType
 from typing import Annotated, Self
 
-from expression import identity, NOTHING, Option, Some
+from expression import NOTHING, Option, Some
 from expression.collections import seq
 import msgspec
 import numpy
@@ -24,7 +25,6 @@ type NonNegative = Annotated[float, msgspec.Meta(ge=0.0, le=sys.float_info.max)]
 type AtLeastOne = Annotated[float, msgspec.Meta(ge=1.0, le=sys.float_info.max)]
 type Bearing = Annotated[float, msgspec.Meta(ge=-math.pi, le=math.pi)]
 type Inclination = Annotated[float, msgspec.Meta(ge=-math.pi / 2.0, le=math.pi / 2.0)]
-type Rgb = tuple[Finite, Finite, Finite]
 type Count = Annotated[int, msgspec.Meta(ge=1)]
 type Name = Annotated[str, msgspec.Meta(min_length=1)]
 type Lens = tuple[object, ...]
@@ -39,9 +39,7 @@ class Frozen(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def __post_init__(self) -> None:
         """Marks every array field read-only."""
-        seq.iter(lambda array: array.setflags(write=False))(
-            array for name in self.__struct_fields__ for value in (getattr(self, name),) if isinstance(array := value.some if isinstance(value, Some) else value, numpy.ndarray)
-        )
+        seq.iter(lambda array: array.setflags(write=False))(array for value in msgspec.structs.astuple(self) if isinstance(array := value.some if isinstance(value, Some) else value, numpy.ndarray))
 
 
 class Case(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=True):
@@ -78,7 +76,7 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
                 past = (msgspec.structs.replace(head, moment=entry.moment), *rest)
             case _:
                 past = (entry, *(held for held in self.past if held.value != entry.value))
-        return type(self)(past=past[: retention.capacity])
+        return msgspec.structs.replace(self, past=past[: retention.capacity], future=())
 
     def at(self, offset: int) -> Option[Dated[T]]:
         """Returns the entry at a signed one-based offset, past for positive and future for negative, `NOTHING` at zero or past either end."""
@@ -99,7 +97,7 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
 
     def remove(self, value: T) -> Self:
         """Removes the entries holding value."""
-        return type(self)(past=tuple(entry for entry in self.past if entry.value != value), future=tuple(entry for entry in self.future if entry.value != value))
+        return msgspec.structs.replace(self, past=tuple(entry for entry in self.past if entry.value != value), future=tuple(entry for entry in self.future if entry.value != value))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -109,7 +107,7 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
 
 def words(name: str, /) -> tuple[str, ...]:
     """Returns the words a name spells, each case change, digit run, and separator a boundary, an acronym run kept whole (`HDRTone` as `HDR`, `Tone`)."""
-    return tuple(match.group() for match in re.finditer(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", name))
+    return tuple(re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", name))
 
 
 def label(name: str, /) -> str:
@@ -120,20 +118,20 @@ def label(name: str, /) -> str:
 # --- [LENSES]
 
 
-def _stepped(held: Option[tuple[object, Callable[[object], object]]], step: object) -> Option[tuple[object, Callable[[object], object]]]:
+def _selected(held: Option[object], step: object) -> Option[object]:
     match held, step:
-        case Some((msgspec.Struct() as owner, rebuild)), MemberDescriptorType() as field if isinstance(owner, field.__objclass__):
-            return Some((field.__get__(owner), lambda new: rebuild(msgspec.structs.replace(owner, **{field.__name__: new}))))
-        case Some((tuple(items), rebuild)), int(index) if 0 <= index < len(items):
-            return Some((items[index], lambda new: rebuild((*items[:index], new, *items[index + 1 :]))))
+        case Some(msgspec.Struct() as owner), MemberDescriptorType() as field if isinstance(owner, field.__objclass__):
+            return Some(field.__get__(owner))
+        case Some(tuple(items)), int(index) if 0 <= index < len(items):
+            return Some(items[index])
         case _:
             return NOTHING
 
 
 def focused[V](kind: type[V], value: object, lens: Lens) -> Option[V]:
     """Returns the `kind` value a lens of struct fields and 0-based tuple indexes reaches, `NOTHING` where a step or the value's class misses."""
-    match reduce(_stepped, lens, Some((value, identity))):
-        case Some((found, _)) if isinstance(found, kind):
+    match reduce(_selected, lens, Some(value)):
+        case Some(found) if isinstance(found, kind):
             return Some(found)
         case _:
             return NOTHING
@@ -141,35 +139,21 @@ def focused[V](kind: type[V], value: object, lens: Lens) -> Option[V]:
 
 def amended[T: msgspec.Struct, V](kind: type[V], record: T, lens: Lens, change: Callable[[V], object]) -> Option[T]:
     """Returns record with the `kind` value a lens reaches replaced by its change, every enclosing struct and tuple rebuilt, `NOTHING` where a step or the value's class misses."""
-    match reduce(_stepped, lens, Some((record, identity))):
-        case Some((found, rebuild)) if isinstance(found, kind) and isinstance(rebuilt := rebuild(change(found)), type(record)):
-            return Some(rebuilt)
+    initial: Option[object] = Some(record)
+    path = tuple(accumulate(lens, _selected, initial=initial))
+
+    def replaced(value: object, slot: tuple[Option[object], object], /) -> object:
+        match slot:
+            case Some(msgspec.Struct() as owner), MemberDescriptorType() as field:
+                return msgspec.structs.replace(owner, **{field.__name__: value})
+            case Some(tuple(items)), int(index):
+                return (*items[:index], value, *items[index + 1 :])
+            case _:
+                raise TypeError(slot)
+
+    match path[-1]:
+        case Some(found) if isinstance(found, kind):
+            rebuilt = reduce(replaced, zip(reversed(path[:-1]), reversed(lens), strict=False), change(found))
+            return Some(rebuilt) if isinstance(rebuilt, type(record)) else NOTHING
         case _:
             return NOTHING
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "AtLeastOne",
-    "Bearing",
-    "Case",
-    "Count",
-    "Dated",
-    "Finite",
-    "Frozen",
-    "History",
-    "Inclination",
-    "Lens",
-    "Name",
-    "NonNegative",
-    "Percent",
-    "Positive",
-    "Retention",
-    "Rgb",
-    "Unit",
-    "amended",
-    "focused",
-    "label",
-    "words",
-]

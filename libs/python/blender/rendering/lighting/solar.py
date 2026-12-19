@@ -5,7 +5,7 @@ import datetime
 from enum import auto, Enum
 import functools
 import math
-from typing import Annotated, ClassVar, Final, Self
+from typing import Annotated, Final, Self
 import zoneinfo
 
 from expression import Error, Ok
@@ -164,7 +164,6 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
 class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
     """Hourly analemmas and yearly sky band as scene unit vectors."""
 
-    spacing: ClassVar[float] = math.radians(1.0)
     analemmas: NDArray[numpy.float64]
     sky_band: NDArray[numpy.float64]
 
@@ -175,7 +174,7 @@ class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
         return numpy.stack((grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1]), axis=-1).reshape(-1, 4)
 
     @classmethod
-    def of(cls, site: Site, year: int) -> Self:
+    def of(cls, site: Site, year: int, *, spacing: float = math.radians(1.0)) -> Self:
         """Returns (24, days, 3) mean-time analemmas and (rows, columns, 3) sky band."""
         seconds = (
             datetime.datetime(year, 1, 1, tzinfo=datetime.UTC).timestamp()
@@ -186,9 +185,9 @@ class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
         declination, hour = SunPosition.equatorial(site.longitude, seconds)
         low = max(float(declination.min()), site.latitude - math.pi / 2.0)
         high = min(float(declination.max()), site.latitude + math.pi / 2.0)
-        rows = numpy.linspace(low, high, math.ceil((high - low) / cls.spacing) + 1)[:, None]
+        rows = numpy.linspace(low, high, math.ceil((high - low) / spacing) + 1)[:, None]
         half_day = numpy.arccos(numpy.clip(-math.tan(site.latitude) * numpy.tan(rows), -1.0, 1.0))
-        return cls(analemmas=SunPosition.of(site, declination, hour).vectors, sky_band=SunPosition.of(site, rows, half_day * numpy.linspace(-1.0, 1.0, round(math.tau / cls.spacing) + 1)).vectors)
+        return cls(analemmas=SunPosition.of(site, declination, hour).vectors, sky_band=SunPosition.of(site, rows, half_day * numpy.linspace(-1.0, 1.0, round(math.tau / spacing) + 1)).vectors)
 
     @property
     def arcs(self) -> tuple[tuple[NDArray[numpy.float64], bool], ...]:

@@ -18,8 +18,8 @@ from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, R
 
 from ...commands.operators import Answer, Call, Done, Operator, Unchanged
 from ...commands.placements import Placement
-from ...data.ids.ids import Handle
 from ...data.ids.ownership import Mark, retained, tracked
+from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, Resource
 from ...data.rna.conditions import Condition, Job
@@ -27,9 +27,8 @@ from ...data.rna.descriptors import written
 from ...data.rna.paths import rna_definition, rooted, Struct
 from ...nodes.addressing import OwnedNodes
 from ...nodes.graph import End, INPUTS, OUTPUTS
-from ...nodes.reconcile import Removed
 from ...nodes.sockets import socket_at
-from ...nodes.trees import created, endpoints, linked_sockets, links_of
+from ...nodes.trees import created, endpoints, linked_sockets, links_of, removed
 from ...ui.layout.rows import operator_button, RowDraw
 from ...ui.screens.areas import AreaQuery, areas, EditorState, Located, render_viewer, render_viewer_image, RenderViewerState
 from ..color.spaces import entering_space
@@ -293,11 +292,11 @@ def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = Non
 def cleared_viewer(identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[bool]:
     """Removes owned Viewer, answering whether it existed."""
 
-    def removed(tree: bpy.types.NodeTree) -> Outcome[bool]:
+    def cleared(tree: bpy.types.NodeTree) -> Outcome[bool]:
         keyed_nodes = OwnedNodes.of(tree, identity)
-        return option.of_optional(keyed_nodes.nodes.get(VIEWER)).map(lambda viewer: Removed(item=viewer).applied(keyed_nodes, identity).map(lambda _: True)).default_value(Ok(False))
+        return option.of_optional(keyed_nodes.nodes.get(VIEWER)).map(lambda viewer: removed(tree, viewer).map(lambda _: True)).default_value(Ok(False))
 
-    return grouped(entry).bind(removed)
+    return grouped(entry).bind(cleared)
 
 
 def connected_viewer(identity: Identity, entry: bpy.types.SceneCompositorEffect, keyed_nodes: OwnedNodes, source: bpy.types.NodeSocket) -> Outcome[None]:
@@ -316,7 +315,7 @@ def connected_viewer(identity: Identity, entry: bpy.types.SceneCompositorEffect,
                 lambda node: (
                     socket_at(node.inputs, "Image")
                     .bind(lambda target: tracked(rollback, tree.links.remove, linked_sockets(tree, source, target, verify_limits=False)))
-                    .bind(lambda link: accumulated(Removed(item=old).applied(keyed_nodes, identity) for old in stale if old != link))
+                    .bind(lambda link: accumulated(removed(tree, old) for old in stale if old != link))
                     .map(lambda _: node)
                 )
             ),

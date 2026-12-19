@@ -149,4 +149,4 @@ def iris(read: Callable[[Socket], Scalar], shift: Scalar = 0.0) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["IRIS", "PointMap", "Sighted", "camera_info", "camera_object", "chief_ray", "confusion", "iris", "mapped", "radial", "reaimed", "seen", "tilted", "to_camera_space"]
+__all__ = ["IRIS", "PointMap", "Sighted", "camera_info", "chief_ray", "confusion", "iris", "radial", "reaimed", "seen", "to_camera_space"]

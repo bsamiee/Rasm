@@ -757,7 +757,11 @@ async def _model() -> AsyncGenerator[tuple[str, list[bytes]]]:
     bodies = list[bytes]()
 
     def reply(body: bytes, /) -> tuple[bytes, bytes]:
-        asked = _DECODE_REQUEST.decode(body)
+        match _DECODE_REQUEST.decode(body):
+            case _Request(stream=False):
+                return b"application/json", b'{"input_tokens":1}'
+            case asked:
+                pass
         blocks = tuple((message.role, block.type, block.text) for message in asked.messages for block in ((_Block("text", message.content),) if isinstance(message.content, str) else message.content))
         texts = tuple(text for role, _, text in blocks if role == "user" and text.startswith(("call:", "say:")))
         done = sum(role == "assistant" and (kind == "tool_use" or (kind == "text" and text != _REPLY)) for role, kind, text in blocks)
@@ -765,19 +769,15 @@ async def _model() -> AsyncGenerator[tuple[str, list[bytes]]]:
         tool, _, given = given.partition(" ") if kind == "call" else ("", "", (_spoken(given) if kind == "say" else "") or _REPLY)
         block = {"type": "tool_use", "id": f"toolu_{uuid4().hex}", "name": tool, "input": {}} if tool else {"type": "text", "text": ""}
         delta = {"type": "input_json_delta", "partial_json": given} if tool else {"type": "text_delta", "text": given}
-        started = _ENCODE_JSON.encode({"type": "content_block_start", "index": 0, "content_block": block})
-        streamed = _ENCODE_JSON.encode({"type": "content_block_delta", "index": 0, "delta": delta})
-        return (
-            (
-                b"text/event-stream",
-                b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_preview","type":"message","role":"assistant","model":"preview","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}\n\n'
-                + b"event: content_block_start\ndata: %b\n\nevent: content_block_delta\ndata: %b\n\n" % (started, streamed)
-                + b'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\nevent: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"%b"},"usage":{"output_tokens":1}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'
-                % (b"tool_use" if tool else b"end_turn"),
-            )
-            if asked.stream
-            else (b"application/json", b'{"input_tokens":1}')
+        events = (
+            ("message_start", {"message": {"id": "msg_preview", "type": "message", "role": "assistant", "model": "preview", "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+            ("content_block_start", {"index": 0, "content_block": block}),
+            ("content_block_delta", {"index": 0, "delta": delta}),
+            ("content_block_stop", {"index": 0}),
+            ("message_delta", {"delta": {"stop_reason": "tool_use" if tool else "end_turn"}, "usage": {"output_tokens": 1}}),
+            ("message_stop", {}),
         )
+        return b"text/event-stream", b"".join(b"event: %b\ndata: %b\n\n" % (name.encode(), _ENCODE_JSON.encode({"type": name, **data})) for name, data in events)
 
     async def serve(stream: SocketStream) -> Result[bytes, anyio.BrokenResourceError | anyio.ClosedResourceError | OSError | httptools.HttpParserError]:
         requests = _Requests()

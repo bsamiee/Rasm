@@ -33,7 +33,7 @@ class Coding(Enum):
     DIFFUSED = auto()
     BLUE_NOISE = auto()
 
-    def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /) -> Outcome[NDArray[numpy.uint8 | numpy.uint16]]:
+    def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /, *, alpha_channel: int | None = None) -> Outcome[NDArray[numpy.uint8 | numpy.uint16]]:
         """Returns contiguous integer codes of the same shape, with NaN treated as zero.
 
         Quantization scales samples to float32 code units and rounds ties to even.
@@ -44,16 +44,23 @@ class Coding(Enum):
         levels = float(numpy.iinfo(integer).max)
         values = numpy.copy(plane, order="C")
         numpy.copyto(values, 0.0, where=numpy.isnan(values))
-        rounded = values if self is Coding.ROUNDED else values[..., 3:]
+        count = values.shape[-1]
+        color_channels, _ = channel_indices(count, alpha_channel)
+        leading = color_channels == tuple(range(len(color_channels)))
+        color_slice = slice(len(color_channels)) if leading else color_channels
+        rounded_channels = slice(len(color_channels), None) if leading else tuple(index for index in range(count) if index not in color_channels)
+        rounded = values if self is Coding.ROUNDED else values[..., rounded_channels]
         numpy.clip(rounded, 0.0, 1.0, out=rounded)
         rounded *= levels
         numpy.rint(rounded, out=rounded)
+        if self is not Coding.ROUNDED and not leading:
+            values[..., rounded_channels] = rounded
         match self:
             case Coding.ROUNDED:
                 return Ok(values.astype(integer))
             case Coding.BLUE_NOISE:
                 height, width, _ = plane.shape
-                color = values[..., :3]
+                color = values[..., color_slice]
                 numpy.clip(color, 0.0, 1.0, out=color)
                 interior = (color > 0.0) & (color < 1.0)
                 color *= levels
@@ -62,10 +69,12 @@ class Coding(Enum):
                 color += numpy.where(interior, dither, numpy.float32(0.0))
                 numpy.clip(color, 0.0, levels, out=color)
                 numpy.rint(color, out=color)
+                if not leading:
+                    values[..., color_slice] = color
                 return Ok(values.astype(integer))
             case Coding.DIFFUSED:
                 height, width, _ = plane.shape
-                color = values[..., :3]
+                color = values[..., color_slice]
                 headroom = 0.5 / levels
                 numpy.clip(color, -headroom, 1.0 + headroom, out=color)
                 color *= levels
@@ -85,6 +94,8 @@ class Coding(Enum):
                     ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
 
                 seq.iter(wavefront)(range(width + 2 * height - 2))
+                if not leading:
+                    values[..., color_slice] = color
                 return Ok(values.astype(integer))
 
 
@@ -106,11 +117,11 @@ class Depth(IntEnum):
         """Bits each stored channel holds."""
         return OpenImageIO.TypeDesc(self.basetype).size() * 8
 
-    def coded(self, plane: NDArray[numpy.float32], coding: Coding = Coding.ROUNDED) -> Outcome[NDArray[Coded]]:
+    def coded(self, plane: NDArray[numpy.float32], coding: Coding = Coding.ROUNDED, *, alpha_channel: int | None = None) -> Outcome[NDArray[Coded]]:
         """Returns straight display values stored at the depth, with integer depths quantized through `coding`."""
         match self:
             case Depth.UINT8 | Depth.UINT16 as integer:
-                return coding.coded(plane, integer)
+                return coding.coded(plane, integer, alpha_channel=alpha_channel)
             case Depth.HALF | Depth.FLOAT:
                 return Ok(plane)
 
@@ -206,20 +217,49 @@ def resized(image: OpenImageIO.ImageBuf, spec: OpenImageIO.ImageSpec, /, *, filt
 # --- [CHANNELS]
 
 
-def rgba(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-    """Returns associated gray or RGB as RGBA with opaque alpha, existing RGBA unchanged."""
-    return values if values.shape[-1] == 4 else numpy.pad(numpy.broadcast_to(values, (*values.shape[:-1], 3)), ((0, 0),) * (values.ndim - 1) + ((0, 1),), constant_values=1.0)
+def channel_indices(count: int, alpha_channel: int | None) -> tuple[tuple[int, ...], int]:
+    alpha = (3 if count >= 4 else -1) if alpha_channel is None else alpha_channel
+    return tuple(index for index in range(min(count, 4)) if index != alpha)[:3], alpha
+
+
+def fill_rgb(target: NDArray[numpy.float32], values: NDArray[numpy.float32], channels: tuple[int, ...], /) -> None:
+    match channels:
+        case (gray,):
+            target[...] = values[..., gray : gray + 1]
+        case (0, 1, 2):
+            target[...] = values[..., :3]
+        case _:
+            target[..., : len(channels)] = values[..., channels]
+            target[..., len(channels) :] = 0.0
+
+
+def rgba(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
+    """Returns associated RGBA, replicating gray and using zero for omitted RGB components."""
+    colors, alpha = channel_indices(values.shape[-1], alpha_channel)
+    match colors, alpha, values.shape[-1]:
+        case (0, 1, 2), 3, 4:
+            return values
+        case _:
+            out = numpy.empty((*values.shape[:-1], 4), dtype=numpy.float32)
+            fill_rgb(out[..., :3], values, colors)
+            out[..., 3] = values[..., alpha] if alpha >= 0 else 1.0
+            return out
 
 
 # --- [ASSOCIATION]
 
 
-def unassociated(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+def unassociated(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
     """Returns a contiguous float32 copy with RGB divided by positive alpha, preserving color at zero alpha and leaving non-alpha arrays unchanged."""
     out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
-    if out.shape[-1] >= 4:
-        alpha = out[..., 3:4]
-        out[..., :3] /= numpy.where(alpha > 0.0, alpha, numpy.float32(1.0))
+    colors, alpha = channel_indices(out.shape[-1], alpha_channel)
+    if alpha >= 0:
+        scale = out[..., alpha : alpha + 1]
+        leading = alpha >= len(colors)
+        color = out[..., : len(colors)] if leading else out[..., colors]
+        numpy.divide(color, scale, out=color, where=scale > 0.0)
+        if not leading:
+            out[..., colors] = color
     return out
 
 
@@ -228,57 +268,70 @@ def associated(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
     out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
     if out.shape[-1] >= 4:
         alpha = out[..., 3:4]
-        out[..., :3] *= numpy.where(alpha > 0.0, alpha, numpy.float32(1.0))
+        numpy.multiply(out[..., :3], alpha, out=out[..., :3], where=alpha > 0.0)
     return out
 
 
-def premultiplied(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+def premultiplied(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
     """Returns a contiguous float32 copy with RGB multiplied by alpha, zeroing color at zero alpha and leaving non-alpha arrays unchanged."""
     out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
-    if out.shape[-1] >= 4:
-        out[..., :3] *= out[..., 3:4]
+    colors, alpha = channel_indices(out.shape[-1], alpha_channel)
+    if alpha >= 0:
+        scale = out[..., alpha : alpha + 1]
+        leading = alpha >= len(colors)
+        color = out[..., : len(colors)] if leading else out[..., colors]
+        numpy.multiply(color, scale, out=color)
+        if not leading:
+            out[..., colors] = color
     return out
 
 
-def applied(operation: PyOpenColorIO.CPUProcessor | Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]], values: NDArray[numpy.float32], *, straight: bool = False) -> NDArray[numpy.float32]:
-    """Transforms RGB in associated or straight colors, preserving zero-alpha additive RGB and bit-exact alpha."""
+def applied(
+    operation: PyOpenColorIO.CPUProcessor | Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]], values: NDArray[numpy.float32], *, straight: bool = False, alpha_channel: int | None = None
+) -> NDArray[numpy.float32]:
+    """Transforms color samples, preserving zero-alpha additive RGB and bit-exact RGBA alpha.
+
+    A single color channel denotes neutral gray. Two color channels denote red and green with zero blue.
+    Specify the native alpha index for gray plus alpha or reordered channels. An explicit -1 means no alpha.
+
+    Returns:
+        Color-transformed values with the original channel count.
+    """
     out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
-    channels = out.shape[-1]
-    match operation, channels:
-        case PyOpenColorIO.CPUProcessor(), count if count < 4:
-            match out.size:
-                case 0:
-                    return out
-                case _:
-                    operation.applyRGB(out)
-                    return out
-        case _, count if count < 4 and not isinstance(operation, PyOpenColorIO.CPUProcessor):
-            return numpy.ascontiguousarray(operation(out), dtype=numpy.float32)
+    colors, alpha = channel_indices(out.shape[-1], alpha_channel)
+    match operation, colors, alpha:
+        case _, _, _ if out.size == 0 or not colors:
+            return out
+        case PyOpenColorIO.CPUProcessor(), (0, 1, 2), -1 if out.shape[-1] == 3:
+            operation.applyRGB(out)
+            return out
+        case PyOpenColorIO.CPUProcessor(), _, -1:
+            rgb = numpy.empty((*out.shape[:-1], 3), numpy.float32)
+            fill_rgb(rgb, out, colors)
+            operation.applyRGB(rgb)
+            out[..., colors] = rgb[..., : len(colors)]
+            return out
+        case transform, _, -1 if not isinstance(transform, PyOpenColorIO.CPUProcessor) and out.shape[-1] <= 3:
+            return numpy.ascontiguousarray(transform(out), dtype=numpy.float32)
         case _:
             pass
-    alpha = values[..., 3:4]
-    scale = None if straight or not numpy.any(positive := alpha > 0.0) else numpy.where(positive, alpha, numpy.float32(1.0))
-    color = out[..., :3]
-    match scale:
-        case numpy.ndarray():
-            numpy.divide(color, scale, out=color)
-        case None:
-            pass
+    packed = out if colors == (0, 1, 2) and alpha == 3 and out.shape[-1] == 4 else rgba(out, alpha_channel=alpha)
+    color = packed[..., :3]
+    coverage = values[..., alpha : alpha + 1] if alpha >= 0 else None
+    scale = None if straight else coverage
+    if scale is not None:
+        positive = scale > 0.0
+        numpy.divide(color, scale, out=color, where=positive)
     match operation:
-        case PyOpenColorIO.CPUProcessor() if out.size == 0:
-            return out
         case PyOpenColorIO.CPUProcessor():
-            pixels = numpy.ascontiguousarray(out[..., :4])
-            operation.applyRGBA(pixels)
-            color[...] = pixels[..., :3]
-            out[..., 3:4] = alpha
+            operation.applyRGBA(packed)
+            packed[..., 3:4] = values[..., alpha : alpha + 1]
         case transform:
             color[...] = transform(color)
-    match scale:
-        case numpy.ndarray():
-            numpy.multiply(color, scale, out=color)
-        case None:
-            pass
+    if scale is not None:
+        numpy.multiply(color, scale, out=color, where=scale > 0.0)
+    if packed is not out:
+        out[..., colors] = color[..., : len(colors)]
     return out
 
 

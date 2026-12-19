@@ -1,12 +1,12 @@
 """Local render queue supervision, worker ownership, and progress."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack
 from datetime import timedelta
 from functools import partial, reduce
 from graphlib import TopologicalSorter
 from heapq import heappop, heappush
-from itertools import groupby, repeat, takewhile
+from itertools import chain, groupby, repeat, takewhile
 import os
 from pathlib import Path
 import subprocess
@@ -26,7 +26,7 @@ from rasm.records.stores import ContentHash, RecordFile
 from ..errors import RenderReason
 from .control import ControlAddress, leased, listening, QueueControl, Request
 from .host import HostCommands, RunCommand, RunFile
-from .processes import reaped, signal_group, spawned
+from .processes import reaped, signal_group
 from .queue import Ending, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue, saved_key
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -45,34 +45,38 @@ class LocalMachine(Case, frozen=True, kw_only=True):
     retries: Annotated[int, msgspec.Meta(ge=0)] = 3
     sampled: bool = True
 
-    def schedule(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
-        """Orders frames by prerequisites, sampled frames, job, then frame."""
-        graph = TopologicalSorter({part: job.prerequisites for part, job in enumerate(queue.jobs)})
-        frames = tuple(job.frames.numbers for job in queue.jobs)
-        lead = 2 if self.sampled else 0
-        ready: list[tuple[bool, int, int]] = []
+    def schedule(self, queue: RenderQueue) -> Iterable[tuple[int, int]]:
+        """Streams frame order with a fresh traversal of prerequisites each time."""
 
-        def queued(part: int, offset: int = 0, /) -> None:
-            heappush(ready, (offset >= lead, part, offset))
+        def ordered() -> Iterator[tuple[int, int]]:
+            graph = TopologicalSorter({part: job.prerequisites for part, job in enumerate(queue.jobs)})
+            samples = 2 if self.sampled else 0
+            frames = tuple(job.frames.numbers for job in queue.jobs)
+            ready: list[tuple[bool, int]] = []
 
-        def advance() -> tuple[int, int] | None:
-            seq.iter(queued)(graph.get_ready())
-            match ready:
-                case []:
-                    return None
-                case _:
-                    _, part, offset = heappop(ready)
-                    following = offset + 1
-                    pending = frames[part]
-                    match following < len(pending):
-                        case True:
-                            queued(part, following)
-                        case False:
-                            graph.done(part)
-                    return part, pending[offset]
+            def queued(part: int) -> None:
+                heappush(ready, (samples == 0, part))
 
-        graph.prepare()
-        return tuple(iter(advance, None))
+            def advance() -> Iterator[tuple[int, int]] | None:
+                seq.iter(queued)(graph.get_ready())
+                match ready:
+                    case []:
+                        return None
+                    case _:
+                        tail, part = heappop(ready)
+                        pending = frames[part]
+                        match tail:
+                            case False if len(pending) > samples:
+                                heappush(ready, (True, part))
+                                return ((part, frame) for frame in pending[:samples])
+                            case _:
+                                graph.done(part)
+                                return ((part, frame) for frame in pending[samples if tail else 0 :])
+
+            graph.prepare()
+            return chain.from_iterable(iter(advance, None))
+
+        return Seq.delay(ordered)
 
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes queue file, then starts detached supervisor over the file, returning log path."""
@@ -96,7 +100,7 @@ class Run(Case, frozen=True, kw_only=True):
         """Writes the queue file and starts the background supervisor."""
         stem = self.key_for(queue, host).hex()
         records = RecordFile(path=Path(self.queue), decoder=RENDER_QUEUE_DECODER)
-        return leased(host.lease(stem), lambda: leased(host.lease(stem, worker=True), lambda: records.written(queue))).bind(lambda _: spawned(host.argv(RunCommand.SUPERVISE, self), detached=True))
+        return leased(host.lease(stem), lambda: leased(host.lease(stem, worker=True), lambda: records.written(queue))).bind(lambda _: host.launch(host.argv(RunCommand.SUPERVISE, self), detached=True))
 
     def key_for(self, queue: RenderQueue, host: HostCommands) -> ContentHash:
         """Retains a generated queue's saved key and hashes queues opened from job files."""
@@ -122,7 +126,6 @@ def supervise(
     key = run.key_for(queue, host)
     stem = key.hex()
     records = RecordFile(path=host.path(stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
-    schedule = run.target.schedule(queue)
     control = QueueControl()
     restarted = Retrying(
         stop=stop_after_attempt(run.target.retries + 1),
@@ -150,10 +153,9 @@ def supervise(
         return Error(Fault.of(Reason.UNMET, records.path, tuple(sorted(missing)), member="worker frame marks")) if missing else Ok(held)
 
     def rendered(progress: Progress) -> Outcome[Progress]:
-        def pending(held: Progress) -> tuple[tuple[int, int], ...]:
-            marked = held.marked
-            groups = groupby((step for step in schedule if step not in marked), lambda step: step[0])
-            return next((tuple(group) for _, group in groups), ())
+        marked = progress.marked
+        steps = run.target.schedule(queue)
+        batches = (tuple(frames) for _, frames in groupby((step for step in steps if step not in marked), lambda step: step[0]))
 
         def batch(held: Progress, frames: tuple[tuple[int, int], ...]) -> Outcome[Progress]:
             argv = host.argv(RunCommand.RENDER, msgspec.structs.replace(run, control=held.control), Some(queue.jobs[frames[0][0]].file))
@@ -166,7 +168,7 @@ def supervise(
 
         def advance(prior: Outcome[Progress]) -> Option[tuple[Outcome[Progress], Outcome[Progress]]]:
             match prior:
-                case Ok(ok=held) if not control.stopped and (frames := pending(held)):
+                case Ok(ok=held) if not control.stopped and (frames := next(batches, ())):
                     answer = batch(held, frames)
                     return Some((answer, answer))
                 case _:
@@ -191,7 +193,7 @@ def supervise(
             case (False, _):
                 result = ended(Ending.CANCELLED)
             case (True, Ok()):
-                result = ended(Ending.SUCCEEDED).bind(lambda held: host.completed(stem, queue).map(lambda _: held))
+                result = host.completed(stem, queue).bind(lambda _: ended(Ending.SUCCEEDED)).or_else_with(failed)
             case (True, Error(faults)):
                 return failed(faults)
         return result.map(reported).bind(powered)
@@ -235,21 +237,6 @@ def worked[T](run: Run, key: ContentHash, host: HostCommands, operation: Callabl
             )
 
 
-def stop(progress: Progress) -> Outcome[None]:
-    """Requests cancellation from the live supervisor which wrote progress."""
-    return requested(progress, Request.STOP)
-
-
-def requested(progress: Progress, request: Request) -> Outcome[None]:
-    """Dispatches `request` to the live control address held by `progress`."""
-    return progress.control.send(request) if progress.control is not None else Error(Fault.of(RenderReason.UNREACHABLE, request, member="live queue supervisor"))
-
-
-def shutdown_cancelled(progress: Progress) -> Outcome[None]:
-    """Requests cancellation during the live owner's power delay."""
-    return requested(progress, Request.CANCEL_SHUTDOWN)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LocalMachine", "PowerOff", "Run", "shutdown_cancelled", "stop", "supervise", "worked"]
+__all__ = ["LocalMachine", "PowerOff", "Run", "supervise", "worked"]

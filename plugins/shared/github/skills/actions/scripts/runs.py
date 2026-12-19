@@ -496,10 +496,10 @@ class _Record(msgspec.Struct, frozen=True, gc=False):
 
     def stored(self, path: Path, /) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete_on_close=False) as stage:
-            stage.write(msgspec.json.encode(self))
-            stage.close()
-            Path(stage.name).replace(path)
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}.") as directory:
+            stage = Path(directory, path.name)
+            stage.write_bytes(msgspec.json.encode(self))
+            stage.replace(path)
         return f"{path}"
 
 

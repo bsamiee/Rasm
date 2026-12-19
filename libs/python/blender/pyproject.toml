@@ -78,9 +78,11 @@ required-environments   = [
 [tool.uv.workspace]
 members = [
     "*",
+    "../stubs/pyopencolorio-stubs",
     "../../../products/apps/blender/*",
     "../../../tests/benchmarks/python/blender/*",
     "../../../tests/libs/python/blender/*",
+    "../../../tests/libs/python/stubs/pyopencolorio-stubs",
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",
 ]
@@ -105,7 +107,3 @@ project-manager = { project = "uv" }                                            
 rules           = { all = "error", unsound-assignment = "ignore", unsound-return = "ignore" }                                                                             # mypy infers the lambdas ty reads as `Unknown` in an annotated assignment or return, and `no-any-return` owns `Any` returned
 src             = { exclude-scripts = true }
 terminal        = { error-on-warning = true }
-
-[[tool.ty.overrides]]
-include = ["opencolorio-stubs/hatch_build.py"]
-rules   = { lost-keyword-for-regular-parameter = "ignore" } # pybind11-stubgen 3.0.0 names one parameter two ways across its own mixins (`attr` and `value`), which the hook class composing them inherits

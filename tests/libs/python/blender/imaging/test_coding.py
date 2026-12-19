@@ -170,6 +170,13 @@ def test_applied_transforms_straight_rgb_and_preserves_alpha() -> None:
     scaled_cpu = applied(cpu, associated)
     numpy.testing.assert_allclose(scaled_cpu, scaled_fn, rtol=1e-6)
 
+    rgb = numpy.arange(12, dtype=numpy.float32).reshape(2, 6) / 12.0
+    cross_channel = config.getProcessor(PyOpenColorIO.MatrixTransform(matrix=[0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1])).getDefaultCPUProcessor()
+    gray = rgb[..., None]
+    rg = numpy.stack((rgb, rgb + 0.25), axis=-1)
+    numpy.testing.assert_array_equal(applied(cross_channel, gray), gray)
+    numpy.testing.assert_array_equal(applied(cross_channel, rg), rg[..., ::-1])
+
 
 # --- [BUFFERS_AND_WINDOWS]
 

@@ -5,7 +5,7 @@ __lazy_modules__ = ("expression",)
 from collections.abc import Callable, Iterable
 from datetime import date
 from enum import StrEnum
-from functools import partial, singledispatch
+from functools import singledispatch
 import os
 import reprlib
 from string import Formatter
@@ -14,7 +14,7 @@ import traceback
 from types import FunctionType
 from typing import Final, overload, override
 
-from expression import Error, Ok, option, Result, try_downcast
+from expression import Error, Ok, Result
 import msgspec
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -39,12 +39,13 @@ class Reason(StrEnum):
 
 
 class _Bounded(reprlib.Repr):
-    """`reprlib` text with its container bounds and no cut of a name or reference, a NumPy array or its subclass as its `str`, matched by class name so NumPy stays unloaded."""
+    """Bounded containers with complete strings and NumPy's array display."""
 
     @override
     def repr_instance(self, x: object, level: int) -> str:
         """Returns an array's text without its constructor, and any other instance's `repr`."""
-        return str(x) if any(f"{kind.__module__}.{kind.__qualname__}" == "numpy.ndarray" for kind in type(x).__mro__) else super().repr_instance(x, level)
+        array_type = getattr(sys.modules.get("numpy"), "ndarray", ())
+        return str(x) if isinstance(x, array_type) else super().repr_instance(x, level)
 
 
 class Fault(msgspec.Struct, frozen=True, kw_only=True):
@@ -94,11 +95,12 @@ shown.register(date, str)
 def accumulated[T](results: Iterable[Outcome[T]]) -> Outcome[tuple[T, ...]]:
     """Combines results, keeping every fault in input order."""
     held = tuple(results)
-    match tuple(fault for result in held if isinstance(result, Error) for fault in result.error):
-        case (head, *rest):
-            return Error((head, *rest))
-        case _:
+    faults = (fault for result in held if isinstance(result, Error) for fault in result.error)
+    match next(faults, None):
+        case None:
             return Ok(tuple(result.ok for result in held if isinstance(result, Ok)))
+        case first:
+            return Error((first, *faults))
 
 
 @overload
@@ -148,9 +150,4 @@ def joined[*Ts, R](step: Callable[[*Ts], Outcome[R]], /, *results: Outcome[objec
 
 def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
     """Returns value narrowed to kind, `OUTSIDE` fault naming the kind and the class found."""
-    return option.of_optional(try_downcast(kind, value)).to_result_with(partial(Fault.of, Reason.OUTSIDE, subject, type(value), member=kind))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "joined", "paired", "shown", "typed"]
+    return Ok(value) if isinstance(value, kind) else Error(Fault.of(Reason.OUTSIDE, subject, type(value), member=kind))

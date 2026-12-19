@@ -11,7 +11,7 @@ from expression import Some
 import numpy
 from numpy.typing import NDArray
 
-from ...nodes.content import Generated
+from ...nodes.images import Generated
 from ...nodes.interface import Interface, Socket
 from ...nodes.stock import StockInput
 from ...nodes.terms import Component, Expr, float_to_int, integer_math, math, repeat_zone, rgba, Scalar, switched, Term, vector, where, xyz
@@ -145,7 +145,7 @@ def filtered(image: Term, kind: str) -> Expr:
 
 
 def convolve_psf(image: Term, kernel_image: Term, /, *, color: bool = True, normalize: bool = False) -> Expr:
-    """Convolves `image` with a point-spread function image on Blender 5.4's GPU FFT `CompositorNodeConvolve`."""
+    """Convolves `image` with a point-spread function image on Blender's `CompositorNodeConvolve`."""
     kernel_type, kernel_socket = ("Color", "Color Kernel") if color else ("Float", "Float Kernel")
     return Expr(
         kind=bpy.types.CompositorNodeConvolve,
@@ -217,4 +217,4 @@ def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HIGHLIGHTS", "GlareQuality", "GlareType", "bilateral", "block_mean", "blurred", "convolve_psf", "convolved", "filtered", "glare", "highlight", "ranked", "tiled"]
+__all__ = ["HIGHLIGHTS", "bilateral", "block_mean", "blurred", "convolve_psf", "convolved", "filtered", "glare", "highlight", "ranked", "tiled"]

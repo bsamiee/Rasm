@@ -6,7 +6,7 @@ from functools import partial
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from mathutils import Matrix
 import msgspec
@@ -24,9 +24,9 @@ from rasm.rendering.lighting.rigs import Arranged, PlacedLight, PlacedRig, Rig, 
 from ...commands.invocations import Popup
 from ...commands.native import called
 from ...commands.operators import Call, Done, Empty, Operator
-from ...data.ids.ids import Handle, IdName
 from ...data.ids.images import Tag
 from ...data.ids.ownership import Mark, Ownership, released, retained, Saved
+from ...data.ids.references import Handle, IdName
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler
@@ -35,16 +35,16 @@ from ...data.rna.enums import choices, enum_choices
 from ...data.rna.paths import rooted
 from ...data.rna.properties import reconciling
 from ...data.rna.snapshots import assigned, Snapshot
-from ...nodes.content import Generated
+from ...nodes.images import Generated
 from ...render.color.buffers import lighting
 from ...settings.attachments import Attached, Attachment
 from ...settings.storage import Stored
 from ...ui.layout.members import Member
-from ...ui.layout.rows import FUNCTIONS, OperatorButton, Property
+from ...ui.layout.rows import OperatorButton, Property
 from ...ui.layout.sections import Section
 from ...ui.layout.stores import Store
 from ..collections import created
-from ..objects import active_object, descendants, ObjectState, owned_object, reconciled, spawned, StackEntry
+from ..objects import active_object, descendants, ObjectState, owned_object, spawned, StackEntry
 from ..worlds import BackdropSource, reverted, swapped
 from .groups import light_group
 from .linking import LINK_STATE, linked, RECEIVERS
@@ -107,14 +107,19 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
             `Nothing` naming no undo step, or `absent`, `unregistered`, `unreadable`, and `rigged` faults.
         """
         context = bpy.context
-        return rig.resolve().bind(
-            lambda empty: (
-                LightRig.empty
-                .marked(identity, empty)
-                .map(lambda _: served(identity, empty).bind(lambda target: rigged(target, Some(empty), context, identity)).map(lambda _: NOTHING))
-                .default_value(Ok(NOTHING))
-            )
-        )
+
+        def placed(empty: bpy.types.Object, target: bpy.types.Object, /) -> Outcome[Option[str]]:
+            current = context.scene, context.view_layer
+            layers = tuple((scene, layer) for scene in empty.users_scene for layer in scene.view_layers if empty in layer.objects.values() and target in layer.objects.values())
+            selected = current if current in layers else next(iter(layers), None)
+
+            def rebuilt(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> Outcome[Option[str]]:
+                with context.temp_override(scene=scene, view_layer=layer):
+                    return rigged(target, Some(empty), context, identity).map(lambda _: NOTHING)
+
+            return option.of_optional(selected).to_result_with(lambda: Fault.of(Reason.ABSENT, empty, member="view layer containing rig and target")).bind(lambda pair: rebuilt(*pair))
+
+        return rig.resolve().bind(lambda empty: LightRig.empty.marked(identity, empty).map(lambda _: served(identity, empty).bind(partial(placed, empty))).default_value(Ok(NOTHING)))
 
     setup: ClassVar[Attachment[RigSetup]] = Attachment(key="rig", form=RigSetup, owner=bpy.types.Object, changed=Some(partial(reconciling, bpy.types.Object, replaced)))
     empty: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig", saved=Saved.USED)
@@ -167,7 +172,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                     attachment=LightRig.setup,
                     host=Some(Member(root=bpy.types.LayerObjects, path=("active",))),
                     retention=self.retention,
-                    fields={"reference": lambda member: Property(target=member, function=FUNCTIONS["template_ID_preview"], keywords={"open": "image.open"})},
+                    fields={"reference": lambda member: Property(target=member, control=lambda layout, owner, key: layout.template_ID_preview(owner, key, open="image.open"))},
                 )
             ),
         )
@@ -284,7 +289,7 @@ def rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], context
                     return (
                         LIGHT_TYPE
                         .write(light_data, kind)
-                        .bind(lambda _: reconciled(state, item, ()))
+                        .bind(lambda _: state.apply(item))
                         .bind(lambda _: assigned(light_data.type_recast(), values))
                         .bind(lambda _: ies_reconciled(light_data, placement.light.ies_profile, identity))
                         .map(lambda _: item)
@@ -329,13 +334,14 @@ def rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], context
 
             def empty(home: bpy.types.Collection) -> Outcome[bpy.types.Object]:
                 return existing.map(Ok).default_with(
-                    lambda: spawned(f"{target.name} Rig", NOTHING, home).bind(lambda rig: LightRig.empty.owned(identity, rig, of=Some(target), filled=copied, scope=Some(rollback)))
+                    lambda: spawned(f"{target.name} Rig", None, home).bind(lambda rig: LightRig.empty.owned(identity, rig, of=Some(target), filled=copied, scope=Some(rollback)))
                 )
 
             return LightRig.collection.made(identity, lambda: created(Some(scene.collection), f"{target.name} Rig"), of=Some(target), scope=Some(rollback)).bind(
                 lambda home: empty(home).bind(
                     lambda rig: (
-                        reconciled(ObjectState(values=Some(display), placement=Some(matrix), constraints=Some({"Follow": StackEntry(kind="CHILD_OF", values=Some(follow))})), rig, ())
+                        ObjectState(values=Some(display), placement=Some(matrix), constraints=Some({"Follow": StackEntry(kind="CHILD_OF", values=Some(follow))}))
+                        .apply(rig)
                         .bind(lambda _: called(bpy.ops.constraint.childof_set_inverse, {"constraint": "Follow", "owner": "OBJECT"}, override=Some(context.temp_override(object=rig))))
                         .bind(lambda _: lights(rig, home, placed, alone=setup.linked))
                     )
@@ -366,7 +372,7 @@ def rig_place(call: Call[Empty]) -> Outcome[Done]:
     )
 
 
-@Operator.of(RigPick, invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_search_popup))), primary=Some("name"))
+@Operator.of(RigPick, invoke=Some(Popup.search()), primary=Some("name"))
 def rig_pick(call: Call[RigPick]) -> Outcome[Done]:
     """Sets the resolved rig's layout from the catalog."""
     return restated(call, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=RIGS[call.properties.name])))
@@ -408,19 +414,19 @@ def rig_remove(call: Call[Empty]) -> Outcome[Done]:
     ).map(lambda count: Done(notes=(("INFO", f"Removed {count} rig data-blocks"),)))
 
 
-@Operator.of(ReferencePick, invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_search_popup))), primary=Some("name"))
+@Operator.of(ReferencePick, invoke=Some(Popup.search()), primary=Some("name"))
 def rig_reference_pick(call: Call[ReferencePick]) -> Outcome[Done]:
     """Renders a catalog reference as the matched rig image."""
     return restated(call, partial(referenced_image, lambda _: REFERENCES[call.properties.name][1], identity=call.identity))
 
 
-@Operator.of(ReferenceDraw, invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_props_popup))))
+@Operator.of(ReferenceDraw, invoke=Some(Popup.properties()))
 def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Done]:
     """Draws a seeded reference as the matched rig image."""
     return restated(call, partial(referenced_image, lambda _: ReferenceImage.drawn(ReferenceDistribution[call.properties.distribution], call.properties.seed), identity=call.identity))
 
 
-@Operator.of(GelPick, invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_search_popup))), primary=Some("name"))
+@Operator.of(GelPick, invoke=Some(Popup.search()), primary=Some("name"))
 def rig_reference_gel(call: Call[GelPick]) -> Outcome[Done]:
     """Tints the reference with a catalog gel."""
     return restated(call, partial(referenced_image, lambda state: msgspec.structs.replace(state.recipe, tint=Gel[call.properties.name].value), identity=call.identity))

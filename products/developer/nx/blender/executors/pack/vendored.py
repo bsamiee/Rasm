@@ -5,14 +5,16 @@
 # [tool.uv]
 # prerelease = "allow"
 # ///
-"""Stage declared pure-Python wheel portions under the extension's private package."""
+"""Stage private Python imports and identify unmodified platform wheels selected by uv."""
 
 from collections.abc import Iterable, Sequence
-from email.parser import BytesParser
+from email.parser import BytesParser, Parser
 from functools import partial, reduce
+from importlib.metadata import distributions
 from itertools import filterfalse, starmap
 from pathlib import Path, PurePosixPath
 import sys
+import tomllib
 from typing import Annotated, override
 from zipfile import ZipFile, ZipInfo
 
@@ -22,7 +24,8 @@ import libcst
 from libcst.helpers import get_full_name_for_node_or_raise
 import msgspec
 from packaging.metadata import Metadata
-from packaging.tags import parse_tag
+from packaging.pylock import Pylock
+from packaging.tags import parse_tag, Tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
@@ -128,7 +131,7 @@ def _stage_wheel(stage: Path, staged: tuple[frozendict[str, str], frozendict[Pat
         dist_info = metadata_file.removesuffix("/METADATA")
         metadata = Metadata.from_email(archive.read(metadata_file))
         wheel_info = BytesParser().parsebytes(archive.read(f"{dist_info}/WHEEL"))
-        tagged = frozenset(tag for value in wheel_info.get_all("Tag", ()) for tag in parse_tag(value))
+        tagged = _tags(wheel_info.get_all("Tag", ()))
         portions = _import_fields(metadata.import_names or ())
         namespaces = _import_fields(metadata.import_namespaces or ())
         roots = frozendict({PurePosixPath(*portion.split(".")): portion for portion in portions})
@@ -191,16 +194,45 @@ def _written(stage: Path, portions: frozenset[str], entry: tuple[Path, bytes | N
             return 0
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+def _tags(values: Iterable[str], /) -> frozenset[Tag]:
+    return frozenset(tag for value in values for tag in parse_tag(value))
 
 
-def _main() -> None:
-    stage = Path(_sole(sys.argv[1:], "stage directory argument")).resolve(strict=True)
-    inputs = msgspec.json.decode(sys.stdin.buffer.read(), type=tuple[_LocalWheel, ...])
+def _selected(registry: Path, /) -> tuple[dict[str, str], ...]:
+    """Match uv's installed platform selections to the locked wheel files, including compressed tags and build numbers."""
+    with registry.open("rb") as stream:
+        lock = Pylock.from_dict(tomllib.load(stream))
+    candidates = tuple(
+        ((name, version, "".join(map(str, build)), tags), (wheel.url, wheel.hashes["sha256"], wheel.filename))
+        for package in lock.packages
+        for wheel in package.wheels or ()
+        if wheel.url is not None
+        for name, version, build, tags in (parse_wheel_filename(wheel.filename),)
+    )
+    selected = frozenset(
+        (canonicalize_name(dist.name), Version(dist.version), header.get("Build", ""), _tags(header.get_all("Tag", ())))
+        for dist in distributions(path=[str(directory) for directory in registry.parent.iterdir() if directory.is_dir()])
+        for header in (Parser().parsestr(dist.read_text("WHEEL") or ""),)
+    )
+    return tuple({"url": url, "sha256": digest, "file": name} for url, digest, name in sorted(_sole({info for key, info in candidates if key == selection}, str(selection)) for selection in selected))
+
+
+def _vendor(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> None:
     origins, files = reduce(partial(_stage_wheel, stage), inputs, (frozendict[str, str](), frozendict[Path, bytes]()))
     run(amap, partial(run_sync, partial(_written, stage, frozenset(origins))), (*files.items(), *((module, None) for module in stage.rglob("*.py"))))
     with (stage / "vendored-imports.toml").open("x", encoding="utf-8") as stream:
         stream.writelines(f"{msgspec.json.encode(name).decode()} = {msgspec.json.encode(origins[name]).decode()}\n" for name in sorted(origins))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+def _main() -> None:
+    stage, registry = map(Path, sys.argv[1:])
+    inputs = msgspec.json.decode(sys.stdin.buffer.read(), type=tuple[_LocalWheel, ...])
+    if inputs:
+        _vendor(stage.resolve(strict=True), inputs)
+    sys.stdout.buffer.write(msgspec.json.encode(_selected(registry) if registry.is_file() else ()))
 
 
 if __name__ == "__main__":

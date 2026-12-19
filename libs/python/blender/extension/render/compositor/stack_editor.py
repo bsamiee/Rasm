@@ -22,7 +22,7 @@ from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, R
 
 from ...commands.operators import Answer, Command, Done, Unchanged
 from ...commands.placements import Placement, PopupKind, PopupTarget
-from ...data.ids.ids import Handle
+from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Declaration, Resource, Subscription, UnitHandler
 from ...data.rna.descriptors import written
@@ -173,7 +173,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         UNPICKED,
                         "None",
                         "Head stack as it stands, no preset written over it",
-                        Icons.value(identity, Some("X")).default_value(NOTHING).map(lambda value: value(UNPICKED, CLEAR)).default_value(0),
+                        Icons.value(identity, Some("X")).default_value(NOTHING).map(lambda value: value(CLEAR)).default_value(0),
                         0,
                     ),
                 ),
@@ -469,4 +469,4 @@ def draw_presets(stacking: LayerStackService, creating: Command, listings: tuple
 
 VIEW: Final = Attachment(key=f"{OWNERSHIP.key}_view", form=StackView, owner=bpy.types.Screen)
 
-__all__ = ["VIEW", "LayerStackExtension", "StackLook"]
+__all__ = ["LayerStackExtension"]

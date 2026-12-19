@@ -4,8 +4,7 @@ from collections.abc import Callable, Generator, Hashable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property, partial
-from types import MappingProxyType
-from typing import Annotated, override, Self, TYPE_CHECKING
+from typing import Annotated, override, Self, TYPE_CHECKING, TypedDict
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -35,7 +34,7 @@ from ..resources.theme import Metrics
 from ..screens.areas import AreaRef, Located, region_in
 from .members import LocatedMembers, Member
 from .presets import CATALOGS, Listing, StoreCommand
-from .rows import ConditionalRow, FUNCTIONS, gridded, Keywords, Property, RowDraw
+from .rows import ConditionalRow, gridded, Property, RowDraw
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -46,17 +45,20 @@ if TYPE_CHECKING:
 class Preview(Property, frozen=True, kw_only=True):
     """Data-block pointer drawn as its `template_preview` shaded preview where the host renders one, else as the ID's own preview image."""
 
-    function: bpy.types.Function = FUNCTIONS["template_preview"]
-    plain: Keywords = MappingProxyType({})
+    show_buttons: bool = True
+    parent: bpy.types.ID | None = None
+    slot: bpy.types.TextureSlot | None = None
+    preview_id: str = ""
+    icon_scale: float = 1.0
 
     @override
-    def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, _identity: Identity, _icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context, /) -> None:
         """Draws the located data-block's shaded preview or icon."""
         match getattr(*held[0][1]):
-            case bpy.types.Material() | bpy.types.Texture() | bpy.types.World() | bpy.types.Light() | bpy.types.FreestyleLineStyle():
-                super().shown(identity, icon, held, layout, _holder, context)
+            case bpy.types.Material() | bpy.types.Texture() | bpy.types.World() | bpy.types.Light() | bpy.types.FreestyleLineStyle() as data:
+                layout.template_preview(data, show_buttons=self.show_buttons, parent=self.parent, slot=self.slot, preview_id=self.preview_id)
             case bpy.types.ID() as data:
-                seq.iter(lambda preview: getattr(layout, FUNCTIONS["template_icon"].identifier)(preview.icon_id, **self.plain))(option.of_optional(data.preview_ensure()).to_list())
+                seq.iter(lambda preview: layout.template_icon(preview.icon_id, scale=self.icon_scale))(option.of_optional(data.preview_ensure()).to_list())
             case _:
                 pass
 
@@ -64,26 +66,38 @@ class Preview(Property, frozen=True, kw_only=True):
 class ImageFormat(Property, frozen=True, kw_only=True):
     """Image format settings through `template_image_settings`, then view settings while the owning scene renders multiview."""
 
-    function: bpy.types.Function = FUNCTIONS["template_image_settings"]
+    color_management: bool = False
 
     @override
-    def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, _identity: Identity, _icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context, /) -> None:
         """Draws the located settings and their views under a multiview owner scene."""
-        super().shown(identity, icon, held, layout, _holder, context)
-        if isinstance(settings := getattr(*held[0][1]), bpy.types.ImageFormatSettings) and id_data(bpy.types.Scene, settings).filter(lambda scene: scene.render.use_multiview).is_some():
-            layout.template_image_views(settings)
+        match getattr(*held[0][1]):
+            case bpy.types.ImageFormatSettings() as settings:
+                layout.template_image_settings(settings, color_management=self.color_management)
+                seq.iter(lambda _: layout.template_image_views(settings))(id_data(bpy.types.Scene, settings).filter(lambda scene: scene.render.use_multiview).to_list())
+            case _:
+                pass
+
+
+class GalleryScale(TypedDict, total=False):
+    """Native preview scale in the row and in the selection popup."""
+
+    scale: float
+    scale_popup: float
 
 
 class Gallery(Property, frozen=True, kw_only=True):
     """Enum of preview icons drawn through `template_icon_view` in the value cell beside the enum's name."""
 
-    function: bpy.types.Function = FUNCTIONS["template_icon_view"]
-    keywords: Keywords = MappingProxyType({"show_labels": True})
+    show_labels: bool = True
+    sizes: GalleryScale | None = None
 
     @override
-    def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, _identity: Identity, _icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context, /) -> None:
         """Draws the located enum's icons in the value cell under its name in the label cell."""
-        super().shown(identity, icon, held, gridded(held[0][0].prop.name, layout), _holder, context)
+        member, at = held[0]
+        value = gridded(member.prop.name, layout, text_ctxt=member.prop.translation_context)
+        value.template_icon_view(*at, show_labels=self.show_labels, **(self.sizes or {}))
 
 
 class Pick(bpy.types.PropertyGroup):

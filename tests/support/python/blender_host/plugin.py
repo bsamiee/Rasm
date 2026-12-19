@@ -2,7 +2,8 @@
 
 from collections import Counter
 from collections.abc import Callable, Generator, Iterator, Mapping
-from contextlib import AbstractContextManager, ExitStack
+from contextlib import ExitStack
+from dataclasses import dataclass
 from importlib import import_module
 import inspect
 from pathlib import Path
@@ -26,6 +27,7 @@ from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.bootstrap import collect_ui_cases
 from rasm.blender_host.events import UiPump
 from rasm.blender_host.runner import GpuBackend, RunMode
+from rasm.blender_host.sampling import effect_evaluator, preview_sampler, PreviewSampler
 from rasm.blender_host.telemetry import datablock_counts, datablock_leaks, record_pre_teardown_peak, reset_peak
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
@@ -35,7 +37,6 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from rasm.blender.render.compositor.effects import CompositorRecord, Mix
-    from rasm.blender_host.sampling import PreviewSampler
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -47,6 +48,14 @@ class CallOp(Protocol):
 
     def __call__(self, active: Identity, key: str, params: Mapping[str, Setting | set[str] | Option[Setting]] = ..., /) -> Outcome[frozenset[str]]:
         """Calls operator `key` registered under `active` with `params`."""
+        ...
+
+
+class Installed(Protocol):
+    """Importer rooted at the active installed extension's qualified package."""
+
+    def __call__(self, name: str, /) -> ModuleType:
+        """Imports `name` relative to the installed extension."""
         ...
 
 
@@ -99,6 +108,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "blender_ui: tests requiring a Blender UI window (--enable-event-simulate --no-window-focus)")
     config.addinivalue_line("markers", "blender_subprocess: tests launching an isolated Blender subprocess boundary")
     config.addinivalue_line("markers", "blender_gpu: benchmarks requiring an explicit hardware graphics backend")
+    config.addinivalue_line("markers", "blender_replay: save the current blend file to blender_artifacts when the case fails")
     match config.getoption("--blender-artifacts"):
         case str(folder) if folder:
             Path(folder).mkdir(parents=True, exist_ok=True)
@@ -138,14 +148,26 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
-    """Keeps the Cycles renders a case's captured output reports, its measured rounds alone when pytest-benchmark ran it."""
+    """Keeps Cycles render metrics and any requested failure replay before scene teardown."""
     report = yield
     if report.when != "call":
         return report
+    arguments = item.funcargs if isinstance(item, pytest.Function) else {}
+    if report.failed and item.get_closest_marker("blender_replay") is not None:
+        match arguments.get("blender_artifacts"):
+            case Path() as folder:
+                replay = folder / "failed.blend"
+                try:
+                    status = bpy.ops.wm.save_as_mainfile(filepath=str(replay), copy=True)
+                    detail = str(replay) if "FINISHED" in status else f"Save copy returned {status!r}"
+                except (OSError, ReferenceError, RuntimeError, ValueError) as error:
+                    detail = str(error)
+                report.sections.append(("Blender replay", detail))
+            case _:
+                report.sections.append(("Blender replay", "Request the blender_artifacts fixture to keep a replay file."))
     renders = tuple(row for stream in ("stderr", "stdout") for row in parse_cycles_log("".join(content for name, content in report.sections if name == f"Captured {stream} call")))
     if renders:
-        benchmark = item.funcargs.get("benchmark") if isinstance(item, pytest.Function) else None
-        match benchmark:
+        match arguments.get("benchmark"):
             case object(stats=object(iterations=int(iterations), stats=object(data=[_, *_] as rounds))) if iterations > 0:
                 item.config.stash[_RENDERS][item.nodeid] = renders[-len(rounds) * iterations :]
             case _:
@@ -193,20 +215,21 @@ def blender_artifacts(request: pytest.FixtureRequest) -> Path:
 
 @pytest.fixture(scope="session")
 def addon(request: pytest.FixtureRequest) -> ModuleType:
-    """Returns the enabled `bl_ext.user_default.<id>` extension module loaded inside Blender."""
-    explicit = request.config.getoption("--blender-extension", default=None)
-    archive_option = request.config.getoption("--blender-archive", default=None)
-    preferences = bpy.context.preferences
-    enabled = tuple(entry.module for entry in preferences.addons if entry.module.startswith("bl_ext.")) if preferences is not None else ()
-    match explicit, archive_option, enabled:
-        case str(selected), _, _ if selected:
+    """Returns the enabled extension module loaded inside Blender."""
+    match request.config.getoption("--blender-extension", default=None):
+        case str(selected) if selected:
             package = selected
-        case _, str(archive_path), _ if archive_path:
-            package = f"bl_ext.user_default.{settled(read_manifest(Path(archive_path))).id}"
-        case _, _, (only,):
-            package = only
         case _:
-            pytest.fail("No Blender extension specified; pass --blender-extension or --blender-archive", pytrace=False)
+            archive = request.config.getoption("--blender-archive", default=None)
+            extension_id = settled(read_manifest(Path(archive))).id if archive else None
+            preferences = bpy.context.preferences
+            enabled = preferences.addons if preferences is not None else ()
+            matching = tuple(entry.module for entry in enabled if entry.module.startswith("bl_ext.") and (extension_id is None or entry.module.rsplit(".", maxsplit=1)[-1] == extension_id))
+            match matching:
+                case (only,):
+                    package = only
+                case _:
+                    pytest.fail(f"Expected one enabled Blender extension, found {matching!r}. Select it with --blender-extension.", pytrace=False)
     match sys.modules.get(package):
         case None:
             pytest.fail(f"Extension {package} is not loaded in sys.modules", pytrace=False)
@@ -227,7 +250,7 @@ def identity(addon: ModuleType) -> Iterator[Identity]:
 
 
 @pytest.fixture(scope="session")
-def installed(addon: ModuleType) -> Callable[[str], ModuleType]:
+def installed(addon: ModuleType) -> Installed:
     """Returns the importer of a module by its path inside the installed extension, `catalog` or a vendored library's `rasm.blender.render` alike."""
 
     def imported(name: str, /) -> ModuleType:
@@ -236,34 +259,33 @@ def installed(addon: ModuleType) -> Callable[[str], ModuleType]:
     return imported
 
 
-@pytest.fixture(scope="session")
-def render(addon: ModuleType) -> ModuleType:
-    """Returns the `rasm.blender.render` the extension registered through, its vendored copy where it vendors one."""
-    package = f"{addon.__name__}.rasm.blender"
-    try:
-        import_module(package)
-    except ModuleNotFoundError as error:
-        missing = error.name
-        if missing is None or (missing != package and not package.startswith(f"{missing}.")):
-            raise
-        return import_module("rasm.blender.render")
-    return import_module(f"{package}.render")
-
-
 @pytest.fixture
-def sampler(identity: Identity, camera_scene: bpy.types.Scene, render: ModuleType) -> "Iterator[PreviewSampler]":
-    """Yields a compositor sampler for the camera scene and releases its preview runtime data after the case."""
-    scope: AbstractContextManager[PreviewSampler] = import_module(f"{__package__}.sampling").preview_sampler(identity, camera_scene, render_module=render)
-    with scope as active:
+def sampler(identity: Identity, camera_scene: bpy.types.Scene, addon: ModuleType) -> Iterator[PreviewSampler]:
+    """Holds one compositor sampler in the same module namespace as the registered effect types."""
+    source = "rasm.blender"
+    vendored = f"{addon.__name__}.{source}"
+    path = ".render.previews.runtime"
+    try:
+        runtime = import_module(path, vendored)
+    except ModuleNotFoundError as error:
+        match error.name:
+            case str(missing) if missing == vendored or vendored.startswith(f"{missing}."):
+                runtime = import_module(path, source)
+            case _:
+                raise
+    with preview_sampler(identity, camera_scene, preview=runtime.PreviewScene()) as active:
         yield active
 
 
 @pytest.fixture(autouse=True)
 def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
     """Reloads the empty startup file around each in-process case and reports leaked host state."""
-    if request.node.get_closest_marker("blender_subprocess") is not None:
-        yield
-        return
+    match request.node.get_closest_marker("blender_subprocess"):
+        case None:
+            pass
+        case _:
+            yield
+            return
     handlers = tuple((name, entries, tuple(entries)) for name, entries in _handler_lists().items())
 
     def restore_handlers() -> None:
@@ -281,9 +303,9 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
 
     reset_scene()
     baseline_runtime_scenes = frozenset(scene.session_uid for scene in bpy.data.scenes if scene.is_runtime_data)
-    baseline_datablocks = datablock_counts()
     measured = request.config.getoption("--blender-mode").measured
-    baseline_names = frozenset((type(block).__name__, block.name_full) for block in bpy.data.all_ids) if measured else frozenset()
+    baseline_names = Counter((type(block).__name__, block.name_full) for block in bpy.data.all_ids) if measured else Counter()
+    baseline_datablocks = Counter(kind for kind, _ in baseline_names.elements()) if measured else datablock_counts()
 
     def restore() -> None:
         with ExitStack() as reset:
@@ -293,7 +315,7 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
             )
             restore_handlers()
             runtime_scenes = tuple(sorted(scene.name_full for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes))
-            missing = baseline_names.difference((type(block).__name__, block.name_full) for block in bpy.data.all_ids) if measured else frozenset()
+            missing = baseline_names - Counter((type(block).__name__, block.name_full) for block in bpy.data.all_ids) if measured else Counter()
         reset_leaks = datablock_leaks(baseline_datablocks, datablock_counts())
         benchmark_leaks = ", ".join(f"{kind} {name!r}" for kind, name in sorted(missing))
         leaks = (
@@ -302,12 +324,16 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
             *((f"benchmark lost startup datablocks: {benchmark_leaks}",) if benchmark_leaks else ()),
             *((f"bpy.data datablocks leaked across reset: {reset_leaks}",) if reset_leaks else ()),
         )
-        if leaks:
-            pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
+        match leaks:
+            case ():
+                pass
+            case _:
+                pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
 
-    with ExitStack() as cleanup:
-        cleanup.callback(restore)
+    try:
         yield
+    finally:
+        restore()
 
 
 @pytest.fixture
@@ -360,8 +386,7 @@ def call_op() -> CallOp:
 @pytest.fixture
 def eval_effect(addon: ModuleType, scene: bpy.types.Scene) -> "Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]]":
     """Evaluates a compositor effect under the add-on's registration."""
-    evaluate: Callable[[ModuleType, bpy.types.Scene], Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]]] = import_module(f"{__package__}.sampling").effect_evaluator
-    return evaluate(addon, scene)
+    return effect_evaluator(addon, scene)
 
 
 @pytest.fixture
@@ -389,32 +414,35 @@ def ui_pump() -> UiPump:
             pytest.fail("Blender has no open UI window for ui_pump", pytrace=False)
 
 
+@dataclass(frozen=True, slots=True)
+class BlendFile:
+    """A case-owned blend file whose native scene is acquired on each load."""
+
+    path: Path
+
+    def save(self) -> None:
+        """Saves the current scene, exercising Blender's save handlers."""
+        assert bpy.ops.wm.save_as_mainfile(filepath=str(self.path)) == {"FINISHED"}
+
+    def open(self) -> bpy.types.Scene:
+        """Opens the saved file and acquires the new scene."""
+        assert bpy.ops.wm.open_mainfile(filepath=str(self.path)) == {"FINISHED"}
+        scene = bpy.context.scene
+        assert scene is not None
+        return scene
+
+    def reload(self) -> bpy.types.Scene:
+        """Round-trips the current file."""
+        self.save()
+        return self.open()
+
+
+@pytest.fixture
+def blend_file(tmp_path: Path) -> BlendFile:
+    """Allocates a separate file path for each native scene lifecycle."""
+    return BlendFile(tmp_path / "scene.blend")
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "CallOp",
-    "Registered",
-    "addon",
-    "blender_archive",
-    "blender_artifacts",
-    "call_op",
-    "camera_scene",
-    "clean_scene",
-    "eval_effect",
-    "identity",
-    "installed",
-    "pytest_addoption",
-    "pytest_collection_modifyitems",
-    "pytest_configure",
-    "pytest_pycollect_makeitem",
-    "pytest_runtest_makereport",
-    "pytest_runtest_teardown",
-    "pytest_sessionfinish",
-    "pytest_sessionstart",
-    "registered",
-    "render",
-    "render_output_dir",
-    "sampler",
-    "scene",
-    "ui_pump",
-]
+__all__ = ["BlendFile", "CallOp", "Installed", "Registered"]

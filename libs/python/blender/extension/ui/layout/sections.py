@@ -1,7 +1,8 @@
 """Sections drawn as panels or layout panels over the holder they reach."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import partial
+from itertools import chain
 from types import MappingProxyType
 from typing import Final, Never, Protocol, runtime_checkable
 
@@ -91,14 +92,12 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def children(self) -> tuple[RowContent, ...]:
-        """Rows, header rows, absent rows, store fields, and the list the holder reads."""
-        return (
-            *self.rows,
-            *self.header,
-            *self.absent,
-            *(row for store in self.store.to_list() for row in field_rows(store.attachment.form, store.attachment.key, store.fields)),
-            *(held for held in self.holder.to_list() if isinstance(held, ItemList)),
-        )
+        """All declared rows, including the rows derived from a store's form."""
+        return (*self._rows, *(row for store in self.store.to_list() for row in field_rows(store.attachment.form, store.attachment.key, store.fields)))
+
+    @property
+    def _rows(self) -> tuple[RowContent, ...]:
+        return (*self.rows, *self.header, *self.absent, *(held for held in self.holder.to_list() if isinstance(held, ItemList)))
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
@@ -116,8 +115,7 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
                 held_members = ()
         members = (*held_members, *self.enable.to_list(), *(member for store in self.store.to_list() for member in store.host.to_list()))
         fields = self.store.map(lambda store: store.attachment.bound(identity).map(lambda attached: field_rows(attached.form, store.attachment.key, store.fields))).default_value(Ok(()))
-        children = (*self.store.to_list(), *self.rows, *self.header, *self.absent, *(item for item in self.holder.to_list() if isinstance(item, ItemList)))
-        return fields.map(lambda rows: (*(declaration for member in members for declaration in member.prerequisites), *acquired_rows((*children, *rows))))
+        return fields.map(lambda rows: (*(declaration for member in members for declaration in member.prerequisites), *acquired_rows((*self.store.to_list(), *self._rows, *rows))))
 
     def realized(self, identity: Identity) -> "Outcome[SectionDraws]":
         """Realizes the layout panel name, header boolean, store parts, header, body, and absent rows, and the holder reach once."""
@@ -306,9 +304,9 @@ class SectionDraws(msgspec.Struct, frozen=True, kw_only=True):
 # --- [WALKS]
 
 
-def sections_in(rows: Iterable[object]) -> tuple[Section, ...]:
-    """Sections the rows hold, each ahead of the sections its own rows hold, through every container."""
-    return tuple(found for row in rows for found in (*((row,) if isinstance(row, Section) else ()), *sections_in(row.children if isinstance(row, Container) else ())))
+def sections_in(rows: Iterable[object]) -> Iterator[Section]:
+    """Yields each section before its descendants."""
+    return (found for row in rows for found in chain((row,) if isinstance(row, Section) else (), sections_in(row.children) if isinstance(row, Container) else ()))
 
 
 # --- [FIELDS]
@@ -353,4 +351,4 @@ def held_structs[P: bpy.types.Property](bound: ResolvedMember[P], holder: Struct
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Container", "Items", "Section", "SectionDraws", "field_rows", "sections_in"]
+__all__ = ["Items", "Section", "SectionDraws", "field_rows", "sections_in"]

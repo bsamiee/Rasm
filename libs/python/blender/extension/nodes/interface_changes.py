@@ -1,15 +1,13 @@
-"""Changes to a live node tree's interface."""
+"""Native changes to a keyed node tree interface."""
 
 from collections.abc import Mapping
 from functools import partial, reduce
-from types import MappingProxyType
 from typing import Literal
 
 import bpy
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok, Option
 from expression.collections import seq
 from expression.extra.result import catch
-import msgspec.structs
 
 from rasm.records.faults import accumulated, Fault, joined, Outcome
 
@@ -22,129 +20,90 @@ from .addressing import InterfaceItem, InterfaceKeys, OwnedNodes
 from .interface import DesiredItem, InterfacePanel
 from .sockets import base_socket, interface_of
 
-# --- [MODELS] -------------------------------------------------------------------------------
+# --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
-class Withdrawn(msgspec.Struct, frozen=True, kw_only=True):
-    """Stored item interface drops or redeclares."""
+def withdrawn(identity: Identity, key: Key, keyed: OwnedNodes, /) -> Outcome[None]:
+    """Removes an item, its native panel toggle, and its stored key."""
+    live = InterfaceKeys.of(keyed.interface.tree, identity)
+    interface = interface_of(live.tree)
 
-    key: Key
+    def remove(item: bpy.types.NodeTreeInterfaceItem) -> None:
+        seq.iter(interface.remove)(live.toggle(item).to_list())
+        interface.remove(item)
+        live.store({name: identifier for name, identifier in live.stored.items() if name != key})
 
-    def applied(self, keyed: OwnedNodes, identity: Identity) -> Outcome[None]:
-        """Removes the item and its panel toggle, then its stored key."""
-        live = InterfaceKeys.of(keyed.interface.tree, identity)
-
-        def withdrawn(held: bpy.types.NodeTreeInterfaceItem) -> None:
-            interface = interface_of(live.tree)
-            seq.iter(interface.remove)(live.toggle(held).to_list())
-            interface.remove(held)
-            live.store({name: identifier for name, identifier in live.stored.items() if name != self.key})
-
-        return live.item(self.key, bpy.types.NodeTreeInterfaceItem).map(withdrawn)
+    return live.item(key, bpy.types.NodeTreeInterfaceItem).map(remove)
 
 
-class Declared(msgspec.Struct, frozen=True, kw_only=True):
-    """Interface item to create."""
+def declared(identity: Identity, key: Key, entry: DesiredItem, keyed: OwnedNodes, /) -> Outcome[None]:
+    """Creates an interface item with its optional panel toggle, retaining its native identifier."""
+    live = InterfaceKeys.of(keyed.interface.tree, identity)
+    interface = interface_of(live.tree)
+    refused = partial(Fault.of, HostReason.REFUSED, interface)
 
-    key: Key
-    entry: DesiredItem
+    def socket(
+        name: str, kind: type[bpy.types.NodeSocket], /, *, description: str = "", side: Literal["INPUT", "OUTPUT"] = "INPUT", parent: bpy.types.NodeTreeInterfacePanel | None = None
+    ) -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
+        try:
+            return Ok(interface.new_socket(name, description=description, in_out=side, socket_type=rna_definition(kind).identifier, parent=parent))  # ty: ignore[invalid-argument-type]
+        except (TypeError, RuntimeError) as error:
+            return Error(refused(error))
 
-    def applied(self, keyed: OwnedNodes, identity: Identity) -> Outcome[None]:
-        """Creates the socket, or the panel with its toggle, and stores its key."""
-        live = InterfaceKeys.of(keyed.interface.tree, identity)
+    def toggle(panel: bpy.types.NodeTreeInterfacePanel, /, *, value: bool) -> Outcome[None]:
+        return socket(panel.name, bpy.types.NodeSocketBool, parent=panel).bind(lambda created: assigned(created, {("is_panel_toggle",): True, ("default_value",): value}))
 
-        def created() -> Outcome[InterfaceItem]:
-            interface = interface_of(live.tree)
-            refused = partial(Fault.of, HostReason.REFUSED, interface)
-
-            def make_socket(
-                name: str, *, description: str = "", in_out: Literal["INPUT", "OUTPUT"] = "INPUT", socket_type: str = "DEFAULT", parent: bpy.types.NodeTreeInterfacePanel | None = None
-            ) -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
-                try:
-                    return Ok(interface.new_socket(name, description=description, in_out=in_out, socket_type=socket_type, parent=parent))  # ty: ignore[invalid-argument-type]
-                except (TypeError, RuntimeError) as error:
-                    return Error(refused(error))
-
-            def toggled(panel: bpy.types.NodeTreeInterfacePanel, *, value: bool) -> Outcome[None]:
-                return make_socket(panel.name, socket_type=rna_definition(bpy.types.NodeSocketBool).identifier, parent=panel).bind(
-                    lambda socket: accumulated((written(socket, ("is_panel_toggle",), value=True), written(socket, ("default_value",), value))).map(lambda _: None)
-                )
-
-            match self.entry:
-                case InterfacePanel() as panel:
-                    return (
-                        catch(interface.new_panel, exception=TypeError)(panel.title, description=panel.description, default_closed=panel.closed)
-                        .map_error(refused)
-                        .bind(lambda built: accumulated(toggled(built, value=value) for value in panel.toggle.to_list()).map(lambda _: built))
-                    )
-                case socket, side:
-                    return make_socket(socket.title, description=socket.description, in_out=side, socket_type=rna_definition(socket.base).identifier)
-
-        return created().map(lambda declared: live.store({**live.stored, self.key: declared.identifier}))
-
-
-class Placed(msgspec.Struct, frozen=True, kw_only=True):
-    """Socket type to write and place to move an item to, ahead of node writes reading the sockets they give."""
-
-    key: Key
-    kind: Option[type[bpy.types.NodeSocket]] = NOTHING
-    place: Option[tuple[Option[Key], int]] = NOTHING
-
-    def applied(self, keyed: OwnedNodes, identity: Identity) -> Outcome[None]:
-        """Retypes the item, reading it again under its refined class, then moves it under its panel."""
-
-        def moved(live: InterfaceKeys, parent: Option[Key], position: int) -> Outcome[None]:
-            return joined(
-                lambda item, panel: catch(interface_of(live.tree).move_to_parent, exception=TypeError)(item, panel, position).map_error(partial(Fault.of, HostReason.REFUSED, interface_of(live.tree))),
-                live.item(self.key, bpy.types.NodeTreeInterfaceItem),
-                parent.map(lambda key: live.item(key, bpy.types.NodeTreeInterfacePanel)).default_value(Ok(None)),
-            )
-
-        retyped = self.kind.map(
-            lambda kind: (
-                InterfaceKeys
-                .of(keyed.interface.tree, identity)
-                .item(self.key, bpy.types.NodeTreeInterfaceItem)
-                .bind(lambda held: written(held, ("socket_type",), rna_definition(base_socket(kind)).identifier))
-            )
+    def panel(entry: InterfacePanel, /) -> Outcome[InterfaceItem]:
+        return (
+            catch(interface.new_panel, exception=TypeError)(entry.title, description=entry.description, default_closed=entry.closed)
+            .map_error(refused)
+            .bind(lambda created: entry.toggle.map(lambda value: toggle(created, value=value)).default_value(Ok(None)).map(lambda _: created))
         )
-        return retyped.default_value(Ok(None)).bind(lambda _: self.place.map(lambda place: moved(InterfaceKeys.of(keyed.interface.tree, identity), *place)).default_value(Ok(None)))
+
+    match entry:
+        case InterfacePanel():
+            created = panel(entry)
+        case descriptor, side:
+            created = socket(descriptor.title, descriptor.base, description=descriptor.description, side=side)
+
+    return created.map(lambda item: live.store({**live.stored, key: item.identifier}))
 
 
-class Restated(msgspec.Struct, frozen=True, kw_only=True):
-    """Item parts to write once sockets hold their values."""
+def positioned(identity: Identity, key: Key, kind: Option[type[bpy.types.NodeSocket]], place: Option[tuple[Option[Key], int]], keyed: OwnedNodes, /) -> Outcome[None]:
+    """Applies a native retype before moving the freshly resolved item to its panel."""
+    tree = keyed.interface.tree
+    interface = interface_of(tree)
 
-    key: Key
-    name: Option[str] = NOTHING
-    description: Option[str] = NOTHING
-    closed: Option[bool] = NOTHING
-    toggle: Option[bool] = NOTHING
-    members: Mapping[RnaPath, Value] = MappingProxyType({})
+    def move(parent: Option[Key], position: int, /) -> Outcome[None]:
+        live = InterfaceKeys.of(tree, identity)
+        return joined(
+            lambda item, panel: catch(interface.move_to_parent, exception=TypeError)(item, panel, position).map_error(partial(Fault.of, HostReason.REFUSED, interface)),
+            live.item(key, bpy.types.NodeTreeInterfaceItem),
+            parent.map(lambda name: live.item(name, bpy.types.NodeTreeInterfacePanel)).default_value(Ok(None)),
+        )
 
-    def applied(self, keyed: OwnedNodes, identity: Identity) -> Outcome[None]:
-        """Writes name, description, panel state, toggle default, and socket members, re-reading after each RNA-refining property (`dimensions`, `subtype`, `min_value`, `max_value`)."""
-        refinements: tuple[RnaPath, ...] = (("dimensions",), ("subtype",), ("min_value",), ("max_value",))
-        members = {path: value for path, value in self.members.items() if path not in refinements}
-
-        def item() -> Outcome[bpy.types.NodeTreeInterfaceItem]:
-            return InterfaceKeys.of(keyed.interface.tree, identity).item(self.key, bpy.types.NodeTreeInterfaceItem)
-
-        def rest(held: bpy.types.NodeTreeInterfaceItem) -> Outcome[None]:
-            return accumulated((
-                *(written(held, ("name",), name) for name in self.name.to_list()),
-                *(written(held, ("description",), text) for text in self.description.to_list()),
-                *(written(held, ("default_closed",), closed) for closed in self.closed.to_list()),
-                *(written(toggle, ("default_value",), value) for value in self.toggle.to_list() for toggle in InterfaceKeys.toggle(held).to_list()),
-                assigned(held, members),
-            )).map(lambda _: None)
-
-        return reduce(
-            lambda ready, path: ready.bind(lambda _: item().bind(lambda held: written(held, path, self.members[path])).map(lambda _: None)),
-            (path for path in refinements if path in self.members),
-            Ok(None),
-        ).bind(lambda _: item().bind(rest))
+    return (
+        kind
+        .map(lambda socket: keyed.interface.item(key, bpy.types.NodeTreeInterfaceItem).bind(lambda held: written(held, ("socket_type",), rna_definition(base_socket(socket)).identifier)))
+        .default_value(Ok(None))
+        .bind(lambda _: place.map(lambda target: move(*target)).default_value(Ok(None)))
+    )
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
+def restated(identity: Identity, key: Key, members: Mapping[RnaPath, Value], toggle: Option[bool], keyed: OwnedNodes, /) -> Outcome[None]:
+    """Restates native interface members, resolving an item anew between refining writes."""
+    refinements: tuple[RnaPath, ...] = (("dimensions",), ("subtype",), ("min_value",), ("max_value",))
+    simple = {path: value for path, value in members.items() if path not in refinements}
 
-__all__ = ["Declared", "Placed", "Restated", "Withdrawn"]
+    def item() -> Outcome[bpy.types.NodeTreeInterfaceItem]:
+        return InterfaceKeys.of(keyed.interface.tree, identity).item(key, bpy.types.NodeTreeInterfaceItem)
+
+    def write(held: bpy.types.NodeTreeInterfaceItem) -> Outcome[None]:
+        return accumulated((assigned(held, simple), *(written(socket, ("default_value",), value) for value in toggle.to_list() for socket in InterfaceKeys.toggle(held).to_list()))).map(lambda _: None)
+
+    return reduce(
+        lambda ready, path: ready.bind(lambda _: item().bind(lambda held: written(held, path, members[path])).map(lambda _: None)), (path for path in refinements if path in members), Ok(None)
+    ).bind(lambda _: item().bind(write))
+
+
+__all__ = ["declared", "positioned", "restated", "withdrawn"]

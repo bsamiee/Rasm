@@ -52,10 +52,15 @@ _DIGEST_SIZE: Final = 16
 
 
 class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
-    """JSON or TOML file whose decoder defines the stored value."""
+    """Atomic record file with caller-supplied codecs or JSON and TOML defaults.
+
+    A callable decoder reports invalid input with `msgspec.DecodeError`. A JSON
+    decoder supplies the schema and settings for TOML when the path ends in `.toml`.
+    """
 
     path: Path
-    decoder: msgspec.json.Decoder[T]
+    decoder: msgspec.json.Decoder[T] | Callable[[bytes], T]
+    encoder: Callable[[T], bytes] | None = None
 
     def read(self) -> Outcome[T]:
         """Decodes and validates the record.
@@ -63,8 +68,13 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Ok(record), `UNREADABLE` fault for a missing or unreadable file, `INVALID` for a refused decode.
         """
-        held = self.decoder
-        decode = partial(msgspec.toml.decode, type=held.type, strict=held.strict, dec_hook=held.dec_hook) if self.path.suffix == ".toml" else held.decode
+        match self.decoder:
+            case msgspec.json.Decoder() as decoder if self.path.suffix.casefold() == ".toml":
+                decode = partial(msgspec.toml.decode, type=decoder.type, strict=decoder.strict, dec_hook=decoder.dec_hook)
+            case msgspec.json.Decoder() as decoder:
+                decode = decoder.decode
+            case decode:
+                pass
         return read(self.path).bind(lambda data: catch(decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.INVALID, self.path)))
 
     def found(self) -> Outcome[Option[T]]:
@@ -83,14 +93,19 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
         """Writes the record in sorted key order through one atomic commit.
 
         Args:
-            value: Record to hold.
+            value: Record to encode. The defaults encode deterministic key order.
             place: Atomic rename onto the path, `no_clobber_move` refusing a held file.
 
         Returns:
             Ok(path), `UNWRITABLE` fault for a refused write.
         """
-        encode = msgspec.toml.encode if self.path.suffix == ".toml" else msgspec.json.encode
-        return committed(self.path, encode(value, order="deterministic"), place=place)
+        match self.encoder:
+            case None:
+                encode = msgspec.toml.encode if self.path.suffix.casefold() == ".toml" else msgspec.json.encode
+                data = encode(value, order="deterministic")
+            case encoder:
+                data = encoder(value)
+        return committed(self.path, data, place=place)
 
     def revised(self, change: Callable[[T], T]) -> Outcome[T]:
         """Writes change of the held record.
@@ -142,7 +157,7 @@ def _flushed(paths: Iterable[Path], /) -> None:
     seq.iter(synced)(path for path in paths if path.is_file() or (posix and path.is_dir()))
 
 
-def directory_moved(source: Path, target: Path, /) -> None:
+def _directory_moved(source: Path, target: Path, /) -> None:
     match os.name:
         case "nt":
             source.rename(target)
@@ -154,12 +169,12 @@ def directory_moved(source: Path, target: Path, /) -> None:
                 rollback.pop_all()
 
 
-def file_moved(source: Path, target: Path, /) -> None:
+def _file_moved(source: Path, target: Path, /) -> None:
     target.hardlink_to(source)
     source.unlink()
 
 
-def link_moved(source: Path, target: Path, /) -> None:
+def _link_moved(source: Path, target: Path, /) -> None:
     target.symlink_to(source.readlink(), target_is_directory=source.is_dir())
     source.unlink()
 
@@ -168,11 +183,11 @@ def no_clobber_move(source: Path, target: Path, /) -> None:
     """Moves an entry onto a free target, including case-only renames and moves between filesystems."""
     match source.is_symlink(), source.is_dir():
         case True, _:
-            move, copy, remove = link_moved, partial(shutil.copy2, follow_symlinks=False), Path.unlink
+            move, copy, remove = _link_moved, partial(shutil.copy2, follow_symlinks=False), Path.unlink
         case False, True:
-            move, copy, remove = directory_moved, partial(shutil.copytree, symlinks=True), shutil.rmtree
+            move, copy, remove = _directory_moved, partial(shutil.copytree, symlinks=True), shutil.rmtree
         case False, False:
-            move, copy, remove = file_moved, shutil.copy2, Path.unlink
+            move, copy, remove = _file_moved, shutil.copy2, Path.unlink
 
     match catch(move, exception=OSError)(source, target):
         case Error(FileExistsError()) if target.exists() and source.samefile(target):
@@ -216,19 +231,21 @@ def committed(path: Path, write: bytes | Callable[[Path], Outcome[object]], /, *
     Returns:
         Ok(path), writer faults, or `UNWRITABLE` fault for folder creation or replacement. A held folder leaves for the stage folder by two renames, renamed back when the second fails.
     """
-    unwritable = partial(Fault.of, Reason.UNWRITABLE, path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as name:
+            folder = Path(name)
+            stage = folder / path.name
+            staged = Ok(stage.write_bytes(write)) if isinstance(write, bytes) else write(stage)
+            match staged:
+                case Error():
+                    return staged
+                case Ok():
+                    _placed(place, stage, folder / f"{path.name}.prior", path)
+                    return Ok(path)
 
-    @catch(exception=OSError)
-    def staging(parent: Path) -> tempfile.TemporaryDirectory[str]:
-        return tempfile.TemporaryDirectory(dir=parent)
-
-    def replaced(folder: tempfile.TemporaryDirectory[str]) -> Outcome[Path]:
-        with folder as name:
-            stage = Path(name) / path.name
-            staged: Outcome[object] = catch(stage.write_bytes, exception=OSError)(write).map_error(unwritable) if isinstance(write, bytes) else write(stage)
-            return staged.bind(lambda _: _written(partial(_placed, place, stage, Path(name) / f"{path.name}.prior"), path))
-
-    return folder_made(path.parent).bind(lambda parent: staging(parent).map_error(unwritable)).bind(replaced)
+    except OSError as cause:
+        return Error(Fault.of(Reason.UNWRITABLE, path, cause))
 
 
 def files_copied(pairs: Iterable[tuple[Path, Path]]) -> Outcome[tuple[Path, ...]]:
@@ -304,8 +321,3 @@ def mirrored(root: Path, path: Path) -> Path:
 def existing(path: Path) -> Path:
     """Returns deepest existing folder on absolute path."""
     return next(filter(Path.is_dir, (path, *path.parents)))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["ContentHash", "Provider", "RecordFile", "committed", "content_hash", "existing", "files_copied", "folder_made", "mirrored", "no_clobber_move", "read", "removed"]

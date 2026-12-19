@@ -5,8 +5,10 @@ from functools import cached_property, partialmethod
 from pathlib import Path
 from typing import Annotated
 
+from expression import Ok
 import msgspec
 
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.typography.faces.declaration import Face, Genres, OrnamentFace
 
@@ -41,6 +43,9 @@ class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
     faces: Annotated[tuple[frozendict[str, object], ...], msgspec.Meta(min_length=1)]
     notes: str | None = None
 
+    def _converted[T](self, model: type[T], /, **fields: object) -> tuple[T, ...]:
+        return tuple(msgspec.convert(row | fields | {"family": self.name}, type=model) for row in self.faces)
+
 
 class _Family(_Group, frozen=True, kw_only=True):
     """Text family under one genre, each face built from its table with the family's name and genre."""
@@ -50,8 +55,7 @@ class _Family(_Group, frozen=True, kw_only=True):
     @cached_property
     def members(self) -> tuple[_Text, ...]:
         """Every face of the family in declaration order."""
-        genre = msgspec.to_builtins(self.genre)
-        return msgspec.convert([row | {"family": self.name, "genre": genre} for row in self.faces], type=tuple[_Text, ...])
+        return self._converted(_Text, genre=msgspec.to_builtins(self.genre))
 
 
 class _OrnamentSet(_Group, frozen=True, kw_only=True):
@@ -60,10 +64,10 @@ class _OrnamentSet(_Group, frozen=True, kw_only=True):
     @cached_property
     def members(self) -> tuple[_Ornament, ...]:
         """Every face of the set in declaration order."""
-        return msgspec.convert([row | {"family": self.name} for row in self.faces], type=tuple[_Ornament, ...])
+        return self._converted(_Ornament)
 
 
-class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, dict=True):
     """Declared font set: families, ornament sets, the shaping corpus, and the folder of approved shaping, both paths relative to the declaration."""
 
     name: Name
@@ -89,10 +93,16 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
         """Every family and ornament set in declaration order."""
         return (*self.families, *self.ornaments)
 
-    @property
+    @cached_property
     def faces(self) -> tuple[Faces, ...]:
         """Every text and ornament face in declaration order."""
         return tuple(*group.members for group in self.groups)
+
+    def selected(self, name: str | None = None, /) -> Outcome[tuple[Faces, ...]]:
+        """Selects faces by set, family, typographic family, or PostScript name, in declaration order."""
+        return Ok(self.faces if name in {None, self.name} else tuple(face for face in self.faces if name in {face.family, face.typographic, face.postscript})).filter_with(
+            bool, lambda _: Fault.of(Reason.ABSENT, self.name, member=f"family or face {name}")
+        )
 
 
 class Declared(msgspec.Struct, frozen=True, kw_only=True):
@@ -123,8 +133,3 @@ class Declared(msgspec.Struct, frozen=True, kw_only=True):
     binary = partialmethod(_output, None, ".ttf")
     check = partialmethod(_output, "check", ".json")
     stamp = partialmethod(_output, None, ".json")
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Declared", "Faces", "FontSet"]

@@ -163,8 +163,3 @@ def seated(glyph: Glyph, vowels: tuple[tuple[str, tuple[tuple[Point, ...], ...]]
 def middle(values: tuple[float, ...], /, default: float = 0.0) -> float:
     """Returns the median of measured values, the default where nothing was measured."""
     return median(values) if values else default
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Rule", "band", "bounded_glyph", "dotted", "joining", "made", "mapped", "middle", "nuqta", "placement", "seated", "text_outline", "vowels"]

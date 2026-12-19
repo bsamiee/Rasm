@@ -30,9 +30,18 @@ class LogPreferences(bpy.types.PropertyGroup):
             name="Level", description="Least severe entry logged", items=choices((name, name.title(), None) for _, name in sorted(LEVEL_TO_NAME.items())), default=LOG_DEFAULTS.level
         ),
     ]
-    size: Annotated[int, bpy.props.IntProperty(name="Size", description="Megabytes log file reaches before rotating", min=1, max=1024, default=LOG_DEFAULTS.size >> 20)]
-    age: Annotated[float, bpy.props.FloatProperty(name="Age", description="Days log file reaches before rotating", min=1.0 / 24.0, max=365.0, default=LOG_DEFAULTS.age / datetime.timedelta(days=1))]
-    files: Annotated[int, bpy.props.IntProperty(name="Files", description="Rotated log files kept", min=1, max=100, default=LOG_DEFAULTS.files)]
+    size: Annotated[int, bpy.props.IntProperty(name="Size", description="Megabytes log file reaches before rotating", min=1, soft_max=1024, default=LOG_DEFAULTS.size >> 20)]
+    age: Annotated[
+        float,
+        bpy.props.FloatProperty(
+            name="Age",
+            description="Days log file reaches before rotating",
+            min=datetime.timedelta(seconds=1) / datetime.timedelta(days=1),
+            soft_max=365.0,
+            default=LOG_DEFAULTS.age / datetime.timedelta(days=1),
+        ),
+    ]
+    files: Annotated[int, bpy.props.IntProperty(name="Files", description="Rotated log files kept", min=1, soft_max=100, default=LOG_DEFAULTS.files)]
     use_export: Annotated[bool, bpy.props.BoolProperty(name="Export", description="Send operator and command spans to OpenTelemetry collector while online access is allowed")]
     endpoint: Annotated[str, bpy.props.StringProperty(name="Collector", description="OTLP HTTP traces URL of collector, empty for the OTEL_EXPORTER_OTLP variables and their default")]
     timeout: Annotated[float, bpy.props.FloatProperty(name="Export Timeout", description="Seconds one export holds interface at most", unit="TIME_ABSOLUTE", min=0.1, max=60.0, default=1.0)]
@@ -51,11 +60,11 @@ class LogPreferences(bpy.types.PropertyGroup):
 class RetentionSettings(bpy.types.PropertyGroup):
     """History capacity and merge interval of extension preferences, read as the retention record."""
 
-    capacity: Annotated[int, bpy.props.IntProperty(name="Capacity", description="Entries kept, newest first", min=1, max=100, default=RETENTION_DEFAULTS.capacity)]
+    capacity: Annotated[int, bpy.props.IntProperty(name="Capacity", description="Entries kept, newest first. Zero disables history", min=0, soft_max=100, default=RETENTION_DEFAULTS.capacity)]
     interval: Annotated[
         float,
         bpy.props.FloatProperty(
-            name="Merge Interval", description="Seconds within which next entry replaces newest", unit="TIME_ABSOLUTE", min=0.0, max=600.0, default=RETENTION_DEFAULTS.interval.total_seconds()
+            name="Merge Interval", description="Seconds within which next entry replaces newest", unit="TIME_ABSOLUTE", min=0.0, soft_max=600.0, default=RETENTION_DEFAULTS.interval.total_seconds()
         ),
     ]
 

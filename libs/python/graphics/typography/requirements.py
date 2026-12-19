@@ -27,8 +27,6 @@ lazy from .faces.layout import subtables
 lazy from .faces.names import GlyphName
 lazy from .outlines import measure, paths
 lazy from .rules import measures
-lazy from .rules.fits import Outlines
-lazy from .rules.plans import planned
 lazy from .shaping.corpus import Corpus
 lazy from .shaping.expectations import Expected
 lazy from .shaping.runs import Binary
@@ -320,12 +318,7 @@ class LineMetrics(_Requirement, frozen=True, kw_only=True, tag="metrics"):
         low, high = self.pitch or (_pitch(original),) * 2
         extents = (
             *((glyph, box) for glyph in binary.order if (box := binary.extent(glyph))),
-            *(
-                (text, reduce(paths.Box.__or__, (box for _, box in run)))
-                for text in (*corpus.lines, *corpus.matrix)
-                for language in corpus.languages
-                if (run := binary.placed_extents(text, language)) and all(placed.glyph != binary.order[0] for placed, _ in run)
-            ),
+            *((text, extent) for text in (*corpus.lines, *corpus.matrix) for language in corpus.languages if (extent := binary.run_extent(text, language)) is not None),
         )
         return (
             *(("line pitch", line, bound) for bound in (min(max(line, low), high),) if bound != line),
@@ -442,7 +435,7 @@ def requirements(face: Faces, /) -> tuple[Requirements, ...]:
     """
     match face:
         case Face(genre=genre, treatments=treatments):
-            filled, dotted = all(treatment.filled for treatment in treatments), any(isinstance(rule, Outlines) and rule.dot is not None for rule in planned(face))
+            filled, dotted = all(treatment.filled for treatment in treatments), face.dotted is not None
             return (
                 Expectations(),
                 Reachable(),
@@ -482,26 +475,3 @@ def verified(binary: Binary, face: Faces, /, *, coverage: coverage.Coverage, ori
         for requirement in requirements(face)
         for subject, measured, bound in requirement.measured(binary, coverage=coverage, original=original, corpus=corpus, approved=approved, joinings=joinings)
     ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "Covered",
-    "Distinct",
-    "Expectations",
-    "Finding",
-    "Identity",
-    "JoinParity",
-    "LigatureArea",
-    "LineMetrics",
-    "MarkClearance",
-    "MarkLine",
-    "MarkSide",
-    "PartClearance",
-    "Reachable",
-    "Requirements",
-    "Seam",
-    "requirements",
-    "verified",
-]

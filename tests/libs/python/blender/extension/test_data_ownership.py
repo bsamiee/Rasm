@@ -9,7 +9,7 @@ import pytest
 from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.errors import HostReason
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -36,7 +36,7 @@ def test_made_rolls_back_only_new_allocation_when_fill_refuses(identity: Identit
     assert worlds.found(identity) == NOTHING
 
 
-def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Identity, scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """A `Saved.ALWAYS` singleton survives `.blend` save/reopen with zero users, stays distinct from unowned blocks, and reuses on subsequent `created` calls."""
     worlds = Ownership(kind=bpy.types.World, key="owned_world", saved=Saved.ALWAYS)
     foreign = bpy.data.worlds.new("Ownership witness")
@@ -48,13 +48,10 @@ def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Ident
     installed.color = (0.125, 0.375, 0.625)
     saved_names = (installed.name, foreign.name)
 
-    blend = tmp_path / "owned_world.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-    assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
+    reloaded = blend_file.reload()
 
     owner, unowned = (bpy.data.worlds[name] for name in saved_names)
-    assert bpy.context.scene is not None
-    assert bpy.context.scene.world == unowned
+    assert reloaded.world == unowned
     assert (unowned.color.r, unowned.color.g, unowned.color.b) == (0.25, 0.5, 0.75)
     assert (owner.color.r, owner.color.g, owner.color.b) == (0.125, 0.375, 0.625)
     assert worlds.found(identity) == Some(owner)
@@ -62,7 +59,7 @@ def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Ident
     assert "Unused name" not in bpy.data.worlds
 
 
-def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(identity: Identity, scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`Saved.NEVER` marks blocks runtime-only (dropped on save/reopen); `Saved.USED` sets neither flag and `removed()` purges only zero-user holders."""
     ephemeral = Ownership(kind=bpy.types.World, key="ephemeral_world", saved=Saved.NEVER)
     used_row = Ownership(kind=bpy.types.World, key="used_world", saved=Saved.USED, single=False)
@@ -82,9 +79,7 @@ def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(i
     assert orphan_name not in bpy.data.worlds
     assert settled(ephemeral.removed(identity)) == 0
 
-    blend = tmp_path / "lifetimes.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-    assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
+    blend_file.reload()
     assert ephemeral.found(identity) == NOTHING
     assert used_row.found(identity).map(lambda block: block.name) == Some(kept_name)
 
@@ -132,7 +127,8 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     local_blocker = bpy.data.worlds.new("OriginalWorld")
     assert bpy.ops.wm.link(directory=f"{lib_blend}/World/", filename="OriginalWorld") == {"FINISHED"}
     linked_holder = bpy.data.worlds["OriginalWorld", str(lib_blend)]
-    assert linked_holder.library is not None
+    library = linked_holder.library
+    assert library is not None
     assert worlds.marked(identity, linked_holder).is_some()
     assert not worlds.held(identity)
     assert worlds.found(identity) == NOTHING
@@ -144,6 +140,7 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
         return Ok(candidate)
 
     refused(worlds.rebuilt(identity, linked_holder, build_colliding), HostReason.TAKEN)
+    assert linked_holder.library == library
     assert local_blocker.name == "OriginalWorld"
     assert built_holder[0].name == "UniqueBuilt"
 

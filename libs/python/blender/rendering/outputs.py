@@ -90,7 +90,7 @@ class Fields(msgspec.Struct, frozen=True, kw_only=True):
     numbers: Mapping[NumberKey, int] = MappingProxyType({})
 
 
-class OutputName(msgspec.Struct, frozen=True, kw_only=True):
+class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Literal text and fields in path order."""
 
     parts: tuple[Part, ...]
@@ -144,8 +144,9 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
         """Keys of the text and number fields in template."""
         return frozenset(part.key for part in self.fields)
 
-    def patterns(self) -> dict[Field, re.Pattern[str]]:
-        """Returns value pattern per field, excluding template separators."""
+    @functools.cached_property
+    def _patterns(self) -> dict[Field, re.Pattern[str]]:
+        """Value patterns keyed by field with template separators excluded."""
         excluded = re.escape("".join(dict.fromkeys((*[char for part in self.parts if isinstance(part, Text) for char in part.text if not char.isalnum()], "/", "\\"))))
 
         def pattern(part: Field) -> re.Pattern[str]:
@@ -164,7 +165,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
 
     def compose(self, fields: Fields, written: Callable[[Field], Option[str]] = lambda _: NOTHING) -> Outcome[str]:
         """Composes name, accumulating field refusals."""
-        patterns = self.patterns()
+        patterns = self._patterns
 
         def spelled(part: Part) -> Outcome[str]:
             raw: str | int | None
@@ -181,11 +182,10 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
 
         return accumulated(map(spelled, self.parts)).map("".join)
 
-    def _parser(self) -> tuple[re.Pattern[str], Callable[[str], Fields | None]]:
-        patterns = self.patterns()
+    @functools.cached_property
+    def _grammar(self) -> re.Pattern[str]:
+        patterns = self._patterns
         first = {part: index for index, part in reversed(tuple(enumerate(self.parts))) if not isinstance(part, Text)}
-        texts = tuple(field.key for field in patterns if isinstance(field, TextField))
-        numbers = tuple(field.key for field in patterns if isinstance(field, NumberField))
 
         def named(index: int, part: Part) -> str:
             match part:
@@ -194,21 +194,17 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
                 case TextField() | NumberField():
                     return f"(?P<{part.key}>{patterns[part].pattern})" if first[part] == index else f"(?P={part.key})"
 
-        grammar = re.compile("".join(starmap(named, enumerate(self.parts))))
+        return re.compile("".join(starmap(named, enumerate(self.parts))))
 
-        def parsed(text: str) -> Fields | None:
-            match grammar.fullmatch(text):
-                case None:
-                    return None
-                case found:
-                    return Fields(texts={key: found[key] for key in texts}, numbers={key: int(found[key]) for key in numbers})
-
-        return grammar, parsed
+    def _matched(self, found: re.Match[str]) -> Fields:
+        parts = self.fields
+        return Fields(
+            texts={field.key: found[field.key] for field in parts if isinstance(field, TextField)}, numbers={field.key: int(found[field.key]) for field in parts if isinstance(field, NumberField)}
+        )
 
     def parse(self, text: str) -> Outcome[Fields]:
         """Parses relative extensionless name, requiring repeated fields to agree."""
-        grammar, parsed = self._parser()
-        return option.of_optional(parsed(text)).to_result_with(functools.partial(Fault.of, Reason.OUTSIDE, type(self), text, member=grammar.pattern))
+        return option.of_optional(self._grammar.fullmatch(text)).map(self._matched).to_result_with(functools.partial(Fault.of, Reason.OUTSIDE, type(self), text, member=self._grammar.pattern))
 
     def path(self, root: Path, fields: Fields, *, suffix: str | None = None, written: Callable[[Field], Option[str]] = lambda _: NOTHING) -> Outcome[Path]:
         """Composes path with its file suffix when one is given, refusing one resolving outside root."""
@@ -224,7 +220,6 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
     def next_version(self, root: Path, fields: Fields, *, stem_suffixes: tuple[str, ...] = ()) -> int:
         """Returns next version past matching files, allowing known suffixes before or without a file extension."""
         held = {key: count for key, count in fields.numbers.items() if key not in {NumberKey.VERSION, NumberKey.FRAME}}
-        _, parse = self._parser()
 
         def spellings(file: Path) -> set[str]:
             relative = file.relative_to(root)
@@ -238,7 +233,8 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
                 for file in root.rglob("*")
                 if file.is_file()
                 for text in spellings(file)
-                if (name := parse(text)) is not None
+                if (found := self._grammar.fullmatch(text)) is not None
+                for name in (self._matched(found),)
                 if NumberKey.VERSION in name.numbers and fields.texts.items() <= name.texts.items() and held.items() <= name.numbers.items()
             ),
             default=0,

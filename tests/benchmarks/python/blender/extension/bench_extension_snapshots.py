@@ -5,7 +5,7 @@ from functools import partial
 from typing import Annotated
 
 import bpy
-from expression import Some
+from expression import Option, Some
 from expression.collections import seq
 import pytest
 
@@ -53,11 +53,11 @@ class _Owners:
     active: Identity
     settings: _Settings
     objects: tuple[bpy.types.Object, ...]
+    selection: Option[tuple[Descriptor, ...]]
 
     def captured(self) -> tuple[Snapshot, ...]:
         """Captures the settings record and the transform of every object."""
-        selection = Some(tuple(settled(Descriptor.resolve(self.objects[0], (member,), bpy.types.Property)) for member in ("location", "rotation_euler", "scale")))
-        return (settled(Snapshot.capture(self.settings, owned=self.active.owns)), *(settled(Snapshot.capture(obj, selection)) for obj in self.objects))
+        return (settled(Snapshot.capture(self.settings, owned=self.active.owns)), *(settled(Snapshot.capture(obj, self.selection)) for obj in self.objects))
 
     def changed(self) -> None:
         """Moves every object and empties the settings rows, the state each projection and restore starts from."""
@@ -117,7 +117,8 @@ def owners(request: pytest.FixtureRequest, registered: Registered, scene: bpy.ty
         return obj
 
     built = tuple(map(animated, build_instanced_field(scene, object_count=objects, mesh_cuts=1)))
-    return _Owners(active=active, settings=settings, objects=built)
+    selection = Some(tuple(settled(Descriptor.resolve(built[0], (member,), bpy.types.Property)) for member in ("location", "rotation_euler", "scale")))
+    return _Owners(active=active, settings=settings, objects=built, selection=selection)
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

@@ -20,9 +20,9 @@ from ...nodes.groups import built, grouped, placed
 from ...nodes.interface import DesiredItem, Interface, InterfacePanel, item_key, Socket
 from ...nodes.items import MenuItem, MenuItems
 from ...nodes.reconcile import NodeGroup
-from ...nodes.terms import Expr, group_input, math, menu, mixed, switched, Term, typed_mix, vector, xyz
+from ...nodes.terms import Expr, group_input, math, menu, mixed, Scalar, switched, Term, typed_mix, vector, xyz
 from .color_ops import COLOR_INPUT, converted_color, hsy, logarithmic, straight, with_alpha
-from .coordinates import FrameSpace, shorter
+from .coordinates import dimensions, FrameSpace, shorter, uv_mapped
 from .shapes import turned
 
 if TYPE_CHECKING:
@@ -159,6 +159,22 @@ def luminance_group(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
     return converted_color("xyz", config, PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, input_socket(COLOR_INPUT)).bind(
         lambda xyz_space: built("working_luminance", Interface(inputs=(COLOR_INPUT,), outputs=(LUMINANCE,)), {LUMINANCE.key: xyz_space["Green"]}, bpy.types.CompositorNodeTree)
     )
+
+
+def stroke_field(core: Expr, width: Scalar, /) -> tuple[Expr, Expr]:
+    """Returns a mask's signed pixel distance and stroke width sampled at the nearest feature pixel."""
+    signed = Expr(kind=bpy.types.CompositorNodeMaskToSDF, inputs=(("Mask", core),), socket="SDF")
+    seeded = core * width
+    step = vector("DIVIDE", (1.0, 1.0, 0.0), dimensions(seeded))
+    nearest = signed.at("Nearest Pixel", bpy.types.NodeSocketIntVector2D)
+    uv = vector("MULTIPLY_ADD", nearest, step, vector("MULTIPLY_ADD", step, (0.5, 0.5, 0.0), (0.0, 0.0, 1.0)))
+    return signed, uv_mapped(seeded, uv, interpolation="Nearest")["Red"]
+
+
+def centered_stroke(core: Expr, width: Scalar, /) -> Expr:
+    """Expands a contour to an antialiased stroke of the declared pixel width."""
+    signed, sampled = stroke_field(core, width)
+    return math("MULTIPLY_ADD", signed, -1.0, sampled * 0.5, clamp=True)
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("masks_edge"))
@@ -381,10 +397,8 @@ __all__ = [
     "BLEND",
     "BOX_ITEM",
     "ELLIPSE_ITEM",
-    "FORMULAS",
     "KEY",
     "LUMINANCE",
-    "MASK",
     "MODE",
     "OPACITY",
     "QUALIFIED_ITEM",
@@ -395,22 +409,18 @@ __all__ = [
     "TRANSITION",
     "TRANSITIONED_ITEM",
     "Blend",
-    "MaskOperation",
-    "band",
     "blended",
+    "centered_stroke",
     "edge",
     "luminance",
     "luminance_group",
-    "mask",
     "mask_coverage",
-    "masked",
     "matte",
-    "mixback",
     "mixed_back",
     "outlined",
     "photoshop",
     "qualifier",
     "relayed",
-    "shape",
+    "stroke_field",
     "wipe",
 ]

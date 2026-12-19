@@ -205,8 +205,8 @@ def test_local_machine_schedule_distinguishes_sampled_and_sequential_order(make_
         blender="5.0",
         extension="0.1",
     )
-    assert LocalMachine(sampled=False).schedule(queue) == ((0, 1), (0, 2), (0, 3), (0, 4), (1, 10), (1, 11), (1, 12), (1, 13), (2, 20), (2, 21))
-    assert LocalMachine().schedule(queue) == ((0, 1), (0, 2), (1, 10), (1, 11), (0, 3), (0, 4), (2, 20), (2, 21), (1, 12), (1, 13))
+    assert tuple(LocalMachine(sampled=False).schedule(queue)) == ((0, 1), (0, 2), (0, 3), (0, 4), (1, 10), (1, 11), (1, 12), (1, 13), (2, 20), (2, 21))
+    assert tuple(LocalMachine().schedule(queue)) == ((0, 1), (0, 2), (1, 10), (1, 11), (0, 3), (0, 4), (2, 20), (2, 21), (1, 12), (1, 13))
 
 
 @given(
@@ -219,7 +219,7 @@ def test_local_machine_schedule_respects_all_dag_and_frame_dependencies(make_job
     edges = tuple(tuple(before for before in range(idx) if edge_mask & (1 << (idx * (idx - 1) // 2 + before))) for idx in range(len(lengths)))
     jobs = tuple(make_job(frames=Frames(start=1, end=length, step=1), prerequisites=prereqs) for length, prereqs in zip(lengths, edges))
     queue = RenderQueue(jobs=jobs, blender="5.0", extension="0.1")
-    schedule = mode.schedule(queue)
+    schedule = tuple(mode.schedule(queue))
     positions = {step: index for index, step in enumerate(schedule)}
     assert set(schedule) == set(queue.steps)
     assert len(schedule) == len(queue.steps)
@@ -240,7 +240,7 @@ def test_host_commands_encoded_roundtrip_and_traced_environment() -> None:
 # --- [TARGETS]
 
 
-def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_job: partial[Job], make_host: partial[HostCommands]) -> None:
+def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_job: partial[Job], host: HostCommands) -> None:
     """Renderon writes one range line for step=1, one line per frame for step>1, and one line for step=0."""
     queue = RenderQueue(
         jobs=(
@@ -251,7 +251,6 @@ def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_job: partia
         blender="5.0",
         extension="0.1",
     )
-    host = make_host()
     written = Path(settled(Renderon(blender="Blender5").sent(queue, host)))
     lines = tuple(msgspec.json.decode(line, type=_RenderonLine) for line in written.read_text(encoding="utf-8").splitlines())
     assert lines == (
@@ -263,10 +262,9 @@ def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_job: partia
     )
 
 
-def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both(make_job: partial[Job], make_host: partial[HostCommands]) -> None:
+def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both(make_job: partial[Job], host: HostCommands) -> None:
     """Renderon refuses queues with prerequisites or negative start frames and reports both faults together without writing."""
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=-5, end=-1, step=1)), make_job(frames=Frames(start=1, end=2, step=1), prerequisites=(0,))), blender="5.0", extension="0.1")
-    host = make_host()
     faults = refused(Renderon().sent(queue, host), Reason.OUTSIDE)
     assert tuple((fault.reason, fault.member) for fault in faults) == ((Reason.OUTSIDE, "jobs without prerequisites"), (Reason.OUTSIDE, "nonnegative absolute frames"))
     assert not host.path(queue.stem, RunFile.RENDERON).exists()
@@ -304,12 +302,12 @@ def test_renderon_launches_detached_supervisor_when_executable_is_set(render_wor
     assert msgspec.json.Decoder(Program).decode(base64.b64decode(payload)) == Program(key=queue.stem, argv=("/opt/b-renderon", "-sq", written))
 
 
-def test_job_file_writes_into_override_folder_and_relays_command_output(make_job: partial[Job], make_host: partial[HostCommands], tmp_path: Path) -> None:
+def test_job_file_writes_into_override_folder_and_relays_command_output(make_job: partial[Job], host: HostCommands, tmp_path: Path) -> None:
     """JobFile writes the queue JSON into its folder override, runs the submission command, and surfaces nonzero exit faults."""
     export_dir = tmp_path / "exports"
     export_dir.mkdir()
     output = StringIO()
-    host = make_host(logs=lambda _: logging.StreamHandler(output))
+    host = msgspec.structs.replace(host, logs=lambda _: logging.StreamHandler(output))
     queue = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
 
     ok_script = tmp_path / "submit_ok.sh"
@@ -330,9 +328,8 @@ def test_job_file_writes_into_override_folder_and_relays_command_output(make_job
 
 
 @pytest.mark.enable_socket
-def test_worked_refuses_absent_and_dead_control(make_job: partial[Job], make_host: partial[HostCommands]) -> None:
+def test_worked_refuses_absent_and_dead_control(make_job: partial[Job], host: HostCommands) -> None:
     """`supervision.worked` refuses runs without a control address or targeting a closed port."""
-    host = make_host()
     queue = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
     run_without_control = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=LocalMachine())
     assert len(refused(supervision.worked(run_without_control, queue.key, host, lambda: Ok(None)), Reason.UNMET)) == 1
@@ -344,20 +341,19 @@ def test_worked_refuses_absent_and_dead_control(make_job: partial[Job], make_hos
     assert len(refused(supervision.worked(dead_run, queue.key, host, lambda: Ok(None)), RenderReason.UNREACHABLE)) == 1
 
 
-def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(make_host: partial[HostCommands], tmp_path: Path) -> None:
+def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(host: HostCommands, tmp_path: Path) -> None:
     """`HostCommands.run` returns UNWRITABLE on log OSError, FAILED on missing binary, and keeps only the last 20 output lines on nonzero exit."""
 
     def broken_log(_path: Path) -> logging.Handler:
         raise PermissionError("read-only logs")
 
-    unwritable_host = make_host(logs=broken_log)
+    unwritable_host = msgspec.structs.replace(host, logs=broken_log)
     assert len(refused(unwritable_host.run("k1", (sys.executable, "-c", "pass")), Reason.UNWRITABLE, cause=PermissionError)) == 1
 
-    missing_host = make_host()
-    assert len(refused(missing_host.run("k2", (str(tmp_path / "no-such-binary"),)), Reason.FAILED, cause=FileNotFoundError)) == 1
+    assert len(refused(host.run("k2", (str(tmp_path / "no-such-binary"),)), Reason.FAILED, cause=FileNotFoundError)) == 1
 
     noisy = "import sys\nfor i in range(30):\n    print(f'line-{i}')\nsys.exit(3)\n"
-    fault, *extra = refused(missing_host.run("k3", (sys.executable, "-c", noisy)), Reason.FAILED, cause=subprocess.CalledProcessError)
+    fault, *extra = refused(host.run("k3", (sys.executable, "-c", noisy)), Reason.FAILED, cause=subprocess.CalledProcessError)
     assert not extra
     assert isinstance(fault.cause, subprocess.CalledProcessError)
     assert fault.cause.returncode == 3

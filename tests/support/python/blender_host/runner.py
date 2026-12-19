@@ -19,16 +19,18 @@ import sys
 import sysconfig
 from tempfile import mkdtemp, TemporaryDirectory
 from threading import current_thread, main_thread
+from time import perf_counter_ns
 from types import FrameType, MappingProxyType
 from typing import Annotated
 
+from expression import Error, Ok
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 from opentelemetry.logs import SeverityNumber
 import psutil
 
-from rasm.blender_host.archive import InstalledOrigins
+from rasm.blender_host.archive import InstalledOrigins, read_manifest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -79,6 +81,7 @@ class GpuBackend(StrEnum):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _BOOTSTRAP = Path(__file__).with_name("bootstrap.py")
+_ARCHIVE_REPOSITORY = "user_default"
 _INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\b|\w*Error:|Traceback \(most recent call last\):|Exception in )", re.MULTILINE)
 _INSTALL_DIAGNOSTIC_LIMIT = 8192
 _TERMINATION_TIMEOUT = 5
@@ -119,6 +122,13 @@ class SessionVerdict(msgspec.Struct, frozen=True, kw_only=True):
     instructions: int | None = None
     pcore_ratio: float | None = None
     energy_nj: int | None = None
+    python_version: str | None = None
+    python_abi: str | None = None
+    blender_cache_directory: str | None = None
+    install_seconds: float | None = None
+    startup_seconds: float | None = None
+    setup_seconds: float | None = None
+    pytest_seconds: float | None = None
 
 
 class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
@@ -138,16 +148,17 @@ _SESSION_VERDICT = msgspec.json.Decoder(SessionVerdict)
 
 
 def isolated_profile(root: Path, /) -> tuple[Path, Mapping[str, str]]:
-    """Returns temporary Blender resources and child environment with isolated config, home, cache and downloads."""
+    """Returns temporary Blender resources and the child environment for home, config and scratch."""
     root = root.resolve()
-    resources, system = root / "user", root / "system-extensions"
+    resources, system, scratch = root / "user", root / "system-extensions", root / "tmp"
     windows_profile = {"APPDATA": root / "AppData" / "Roaming", "LOCALAPPDATA": root / "AppData" / "Local"} if os.name == "nt" else {}
-    seq.iter(partial(Path.mkdir, parents=True, exist_ok=True))((resources / "config", resources / "extensions" / "user_default", system, *windows_profile.values()))
+    seq.iter(partial(Path.mkdir, parents=True, exist_ok=True))((resources / "config", resources / "extensions" / _ARCHIVE_REPOSITORY, system, scratch, *windows_profile.values()))
     return resources, {
         **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON", "PYTEST_")) and key not in _STRIPPED_ENV_KEYS},
         "BLENDER_USER_RESOURCES": str(resources),
         "BLENDER_SYSTEM_EXTENSIONS": str(system),
-        **dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(root)),
+        "HOME": str(root),
+        **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(scratch)),
         **({"USERPROFILE": str(root), "HOMEDRIVE": root.drive, "HOMEPATH": root.root + str(root.relative_to(root.anchor))} if windows_profile else {}),
         **{key: str(path) for key, path in windows_profile.items()},
     }
@@ -262,7 +273,9 @@ def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, 
 def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
     """Replaces collected profile logs and crash reports, returning crash paths and numbered error and fatal records."""
     profile = profile.resolve()
-    evidence = artifacts.resolve() / "profile-logs"
+    artifacts = artifacts.resolve()
+    evidence = artifacts / "profile-logs"
+    excluded = {artifacts, evidence}
     if profile.is_relative_to(evidence):
         raise ValueError(f"Blender profile {profile} overlaps its evidence directory {evidence}")
 
@@ -277,7 +290,7 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
 
     def collected(entry: os.DirEntry[str], /) -> tuple[str, ...]:
         source = Path(entry.path)
-        if source == evidence:
+        if source in excluded:
             return ()
         try:
             if entry.is_dir(follow_symlinks=False):
@@ -318,9 +331,9 @@ def _read_verdict(path: Path, /) -> tuple[SessionVerdict | None, str | None]:
         return None, f"Could not read Blender verdict {path}: {failure}"
 
 
-def _install_archive(source: Path, profile: Path, log: Path, environment: Mapping[str, str], startup: tuple[str, ...], /) -> Path:
+def _install_archive(source: Path, profile: Path, log: Path, environment: Mapping[str, str], startup: tuple[str, ...], /) -> tuple[Path, str, str]:
     copied = Path(shutil.copyfile(source, profile / source.name))
-    status = _run_process((*startup, "--command", "extension", "install-file", "--repo", "user_default", str(copied)), profile, environment, log, timeout=120)
+    status = _run_process((*startup, "--command", "extension", "install-file", "--repo", _ARCHIVE_REPOSITORY, str(copied)), profile, environment, log, timeout=120)
     with log.open(encoding="utf-8", errors="replace") as output:
         chunks = iter(partial(output.readline, _INSTALL_DIAGNOSTIC_LIMIT), "")
         failure = next((line.rstrip() for previous, line in pairwise(chain(("\n",), chunks)) if previous.endswith("\n") and _INSTALL_FAILURE.match(line)), None)
@@ -330,7 +343,11 @@ def _install_archive(source: Path, profile: Path, log: Path, environment: Mappin
             tail = output.read(_INSTALL_DIAGNOSTIC_LIMIT).decode("utf-8", errors="replace").rstrip()
         detail = "\n".join(filter(None, (failure if failure is not None and failure not in tail else None, tail)))
         raise RuntimeError(f"Blender extension install failed (exit {status}): {log}\n{detail}")
-    return copied
+    match read_manifest(copied):
+        case Ok(manifest):
+            return copied, _ARCHIVE_REPOSITORY, manifest.id
+        case Error(faults):
+            raise RuntimeError("\n".join(fault.message for fault in faults))
 
 
 def run_blender_pytest(
@@ -365,7 +382,7 @@ def run_blender_pytest(
     site_candidates = (*(location for name in ("purelib", "platlib") if (location := sysconfig.get_path(name))), *site.getsitepackages())
     site_paths = tuple(dict.fromkeys(str(resolved) for raw in site_candidates if (resolved := Path(raw).resolve()).is_dir()))
 
-    with TemporaryDirectory(prefix="rasm-blender-pytest-") as temporary:
+    with TemporaryDirectory(prefix="blender-pytest-") as temporary:
         resources, isolated = isolated_profile(Path(temporary))
         profile = resources.parent
         environment = {**isolated, **_BENCH_PINNED_ENV} if mode.measured else isolated
@@ -374,7 +391,9 @@ def run_blender_pytest(
         try:
             verdict_path = artifact_dir / "session-exit.json"
             seq.iter(partial(Path.unlink, missing_ok=True))((verdict_path, artifact_dir / "metrics.json", artifact_dir / "install.log", artifact_dir / "blender.log"))
-            copied_archive = _install_archive(archive.resolve(), profile, artifact_dir / "install.log", environment, startup) if archive is not None else None
+            install_started = perf_counter_ns()
+            installation = _install_archive(archive.resolve(), profile, artifact_dir / "install.log", environment, startup) if archive is not None else None
+            launched = perf_counter_ns()
             bootstrap_args = (
                 "--artifacts",
                 str(artifact_dir),
@@ -382,10 +401,11 @@ def run_blender_pytest(
                 str(verdict_path),
                 "--mode",
                 mode.value,
-                *(("--measured",) if mode.measured else ()),
+                "--launch-ns",
+                str(launched),
+                *(("--archive", *map(str, installation), "--install-ns", str(launched - install_started)) if installation is not None else ()),
                 *(token for entry in site_paths for token in ("--site-path", entry)),
                 *(("--expected-build", expected) if expected is not None else ()),
-                *(("--archive", str(copied_archive)) if copied_archive is not None else ()),
                 *(("--test-dependencies",) if test_dependencies else ()),
                 *gpu,
                 "--",
@@ -481,4 +501,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GpuBackend", "RunMode", "SessionResult", "SessionVerdict", "collect_profile_faults", "isolated_profile", "main", "run_blender_pytest"]
+__all__ = ["GpuBackend", "RunMode", "SessionResult", "SessionVerdict", "collect_profile_faults", "main", "run_blender_pytest"]

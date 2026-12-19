@@ -1,15 +1,17 @@
 """Blender asset metadata, user and project libraries, imports, and publication."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from types import MappingProxyType
-from typing import Final, Self, TYPE_CHECKING
+from tempfile import NamedTemporaryFile
+from time import monotonic
+from typing import Self, TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
 
 import bpy
-from expression import Error, NOTHING, Nothing, Ok, Option, option, Result, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, Result, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -17,29 +19,22 @@ import msgspec
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.stores import committed, folder_made
 
+from ..commands.native import called
 from ..data.ids.ownership import tracked
+from ..data.ids.references import Handle
 from ..data.lifecycle.acquisitions import Tier
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
+from ..data.lifecycle.scheduler import Scheduler
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import RnaPath, root_in, rooted
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
 from .catalogs import CATALOG_FILENAME, CatalogEntry, CatalogPath, format_catalogs, parse_catalogs
-from .libraries import blocks_loaded, library_listing, LoadOptions, sourced
+from .libraries import blocks_loaded, inventory, LoadOptions
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-ESSENTIALS: Final = frozenset({"ESSENTIALS", "ONLINE_ESSENTIALS"})
-LOADS: Final[Mapping[str, LoadOptions]] = MappingProxyType({
-    "LINK": {"link": True},
-    "PACK": {"link": True, "pack": True},
-    "APPEND": {"link": False, "relative": False, "recursive": True, "clear_asset_data": True},
-    "APPEND_REUSE": {"link": False, "relative": False, "recursive": True, "clear_asset_data": True, "reuse_local_id": True},
-})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -56,6 +51,7 @@ class AssetLibraryInfo(msgspec.Struct, frozen=True, kw_only=True):
     use_relative_path: bool
     is_project_defined: bool
     uuid: str
+    remote_url: str | None = None
 
     @classmethod
     def of(cls, library: bpy.types.PreferencesAssetLibrary | bpy.types.ProjectAssetLibrary, /) -> Self:
@@ -70,6 +66,7 @@ class AssetLibraryInfo(msgspec.Struct, frozen=True, kw_only=True):
             use_relative_path=bool(library.use_relative_path),
             is_project_defined=bool(library.is_project_defined),
             uuid=library.uuid,
+            remote_url=library.remote_url if library.use_remote_url else None,
         )
 
 
@@ -94,37 +91,52 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the mark key stored on an asset by this extension, `Nothing` if unmarked."""
         return option.of_optional(asset.metadata).bind(lambda data: option.of_optional(try_downcast(str, data.get(identity.manifest.id))))
 
-    def marked[T: bpy.types.ID](self, identity: Identity, block: T, uid: str) -> Outcome[T]:
+    def marked[T: bpy.types.ID](self, identity: Identity, block: T, uid: str, /, *, rollback: ExitStack | None = None, preview: bool = True) -> Outcome[T]:
         """Marks block as an asset, requests a preview if absent, and reconciles metadata."""
 
         def applied(data: bpy.types.AssetMetaData) -> Outcome[T]:
-            existing_tags = tuple((tag.name, tag) for tag in data.tags)
-            seq.iter(data.tags.remove)(tag for name, tag in existing_tags if name not in self.tags)
-
-            def added(name: str) -> None:
-                data.tags.new(name)
-
-            seq.iter(added)(sorted(self.tags.difference(name for name, _ in existing_tags)))
-            data[identity.manifest.id] = self.key
+            key = identity.manifest.id
             text_fields: dict[RnaPath, Value] = {
-                (field,): text for field, text in (("description", self.description), ("author", self.author), ("copyright", self.copyright), ("license", self.license)) if text is not None
+                (field,): text for field, text in msgspec.structs.asdict(self).items() if field in {"description", "author", "copyright", "license"} and isinstance(text, str)
             }
-            return assigned(
-                data,
-                {**text_fields, ("catalog_id",): uid, ("use_preferred_import_method",): self.method.is_some(), ("preferred_import_method",): self.method.default_value(data.preferred_import_method)},
-            ).map(lambda _: block)
+            values: dict[RnaPath, Value] = {
+                **text_fields,
+                ("catalog_id",): uid,
+                ("use_preferred_import_method",): self.method.is_some(),
+                ("preferred_import_method",): self.method.default_value(data.preferred_import_method),
+            }
+            if rollback is not None and not fresh:
+                prior = data.get(key)
+                rollback.callback(assigned, data, {path: getattr(data, path[0]) for path in values if isinstance(path[0], str)})
+                rollback.callback(self._tagged, data, frozenset(tag.name for tag in data.tags))
+                if key in data:
+                    rollback.callback(data.__setitem__, key, prior)
+                else:
+                    rollback.callback(data.pop, key, None)
+            data[key] = self.key
+            self._tagged(data, self.tags)
+            return assigned(data, values).map(lambda _: block)
 
-        block.asset_mark()
-        match block.preview:
-            case None:
-                block.asset_generate_preview()
-            case _:
-                pass
+        fresh = block.asset_data is None
+        if fresh:
+            if rollback is not None:
+                rollback.callback(setattr, block, "use_fake_user", block.use_fake_user)
+                rollback.callback(block.asset_clear)
+            block.asset_mark()
+        if preview and block.preview is None:
+            block.asset_generate_preview()
         return option.of_optional(block.asset_data).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="asset_data")).bind(applied)
+
+    @staticmethod
+    def _tagged(data: bpy.types.AssetMetaData, names: frozenset[str], /) -> None:
+        tags = tuple(data.tags)
+        seq.iter(data.tags.remove)(tag for tag in tags if tag.name not in names)
+        for name in sorted(names.difference(tag.name for tag in tags)):
+            data.tags.new(name)
 
 
 class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
-    """Preferences asset library row over an extension asset folder, stamping `extension_id` and `enabled`."""
+    """Scoped local preferences asset library over an extension's asset folder."""
 
     title: str
     folder: Key
@@ -142,69 +154,114 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
     @contextmanager
     def acquired(self, identity: Identity) -> Generator[Outcome[None]]:
         """Holds the extension's asset library row in preferences until release."""
-        extension_id = ".".join(identity.package.split(".")[-2:])
         with ExitStack() as lifetime:
 
-            def held(folder: Path, rows: bpy.types.AssetLibraryCollection) -> Outcome[bpy.types.PreferencesAssetLibrary]:
-                existing = next((row for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary) and Path(row.path) == folder), None)
+            def held(folder: Path, preferences: bpy.types.Preferences) -> Outcome[None]:
+                rows = preferences.filepaths.asset_libraries
+
+                def configured(row: bpy.types.UserAssetLibrary) -> Outcome[None]:
+                    return tracked(lifetime, rows.remove, Ok(row)).bind(lambda item: assigned(item, {("enabled",): self.enabled, ("import_method",): self.method.default_value(item.import_method)}))
+
                 return (
-                    option
-                    .of_optional(existing)
-                    .map(Ok)
-                    .default_with(lambda: catch(rows.new, exception=RuntimeError)(name=self.title, directory=str(folder)).map_error(partial(Fault.of, HostReason.REFUSED, rows)))
-                    .bind(lambda row: option.of_optional(try_downcast(bpy.types.PreferencesAssetLibrary, row)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=self.title)))
-                    .bind(lambda row: tracked(lifetime, rows.remove, Ok(row)))
+                    Ok(None)
+                    if any(isinstance(row, bpy.types.PreferencesAssetLibrary) and not row.use_remote_url and Path(row.path) == folder for row in rows)
+                    else catch(rows.new, exception=RuntimeError)(name=self.title, directory=str(folder))
+                    .map_error(partial(Fault.of, HostReason.REFUSED, rows))
+                    .bind(lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=self.title)))
+                    .bind(configured)
                 )
 
-            yield (
-                joined(
-                    lambda folder, preferences: held(folder, preferences.filepaths.asset_libraries).map(lambda row: (folder, row)),
-                    folder_made(self.located(identity)),
-                    rooted(bpy.types.Preferences, bpy.context),
-                ).bind(
-                    lambda pair: assigned(
-                        pair[1],
-                        {
-                            ("name",): self.title,
-                            ("path",): str(pair[0]),
-                            ("enabled",): self.enabled,
-                            ("extension_id",): extension_id,
-                            ("import_method",): self.method.default_value(pair[1].import_method),
-                        },
-                    )
-                )
-            )
+            yield joined(held, folder_made(self.located(identity)), rooted(bpy.types.Preferences, bpy.context))
 
 
-class Publishing(msgspec.Struct, frozen=True, kw_only=True):
-    """Scheduled asset library write waiting on `RENDER_PREVIEW` with GUI backoff and background deadlock protection."""
+@dataclass(slots=True, kw_only=True, eq=False)
+class Publishing:
+    """Preview preparation and one publication attempt in the owning Blender session."""
 
+    identity: Identity
     target: Path
-    blocks: frozenset[bpy.types.ID]
-    fresh: tuple[bpy.types.ID, ...]
+    entries: tuple[tuple[Handle[bpy.types.ID], AssetMark], ...]
+    kept: bool
+    finished: Callable[[Outcome[Path]], None]
+    previewed: bool = False
+    settled: bool = False
 
     def advanced(self) -> Outcome[Option[Self]]:
-        """Defers in GUI mode while `RENDER_PREVIEW` runs, fails fast with `HostReason.LOCKED` in background mode, else writes the blend library."""
-        match bpy.app.is_job_running("RENDER_PREVIEW"):
-            case True:
-                return Error(Fault.of(HostReason.LOCKED, self.target, "RENDER_PREVIEW job blocked in background mode")) if bpy.app.background else Ok(Some(self))
-            case False:
-                pass
-        with ExitStack() as clearing:
+        """Writes only after preview jobs finish and reports the settled publication."""
+        if self.settled:
+            return Ok(NOTHING)
+        result: Outcome[Path]
+        match accumulated(handle.resolve().map(lambda block: (block, mark)) for handle, mark in self.entries):
+            case Error() as error:
+                result = error
+            case Ok(entries):
+                if not self.previewed:
+                    seq.iter(lambda block: block.asset_generate_preview())(block for block, _ in entries if block.preview is None)
+                    self.previewed = True
+                if bpy.app.is_job_running("RENDER_PREVIEW"):
+                    return Ok(Some(self))
+                result = self._written(entries)
+        self._finish(result)
+        return result.map(lambda _: NOTHING)
 
-            def clear_after_write(block: bpy.types.ID) -> None:
-                clearing.callback(block.asset_clear)
+    def close(self) -> None:
+        """Cancels a queued publication before any metadata or catalog changes."""
+        if not self.settled:
+            self._finish(Error(Fault.of(HostReason.CANCELLED, self.target)))
 
-            seq.iter(clear_after_write)(self.fresh)
+    def _finish(self, result: Outcome[Path], /) -> None:
+        self.settled = True
+        self.finished(result)
+
+    def _written(self, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], /) -> Outcome[Path]:
+        catalogs = self.target.with_name(CATALOG_FILENAME)
+
+        def staged(prior: Option[str], existing: tuple[CatalogEntry, ...]) -> Outcome[Path]:
+            held = {row.path: row.uuid for row in reversed(existing)}
+            added = {path: str(uuid5(NAMESPACE_URL, f"{self.identity.manifest.id}/{path}")) for path in sorted({mark.catalog for _, mark in entries} - held.keys())}
+            limit = Descriptor.of(bpy.types.AssetMetaData, ("catalog_simple_name",), bpy.types.StringProperty).prop.length_max
+            rows = tuple(
+                CatalogEntry(uuid=uid, path=path, simple_name=name if not limit or len(encoded := name.encode()) < limit else f"...{encoded[4 - limit :].decode(errors='ignore')}")
+                for path, uid in added.items()
+                for name in (path.replace("/", "-"),)
+            )
+            uids = held | added
+            with ExitStack() as rollback:
+                marked = accumulated(mark.marked(self.identity, block, uids[mark.catalog], rollback=rollback, preview=False) for block, mark in entries)
+
+                def publish(blocks: tuple[bpy.types.ID, ...]) -> Outcome[Path]:
+                    with NamedTemporaryFile(dir=self.target.parent, prefix=f".{self.target.stem}-", suffix=self.target.suffix, delete=False) as temporary:
+                        stage = Path(temporary.name)
+                    rollback.callback(stage.unlink, missing_ok=True)
+                    bpy.data.libraries.write(str(stage), set(blocks), path_remap="RELATIVE_ALL", fake_user=True)
+
+                    def place(_: object) -> Outcome[Path]:
+                        try:
+                            return Ok(stage.replace(self.target))
+                        except OSError as error:
+                            refusal = Error(Fault.of(Reason.UNWRITABLE, self.target, error))
+                            if not rows:
+                                return refusal
+                            restored = prior.map(lambda text: committed(catalogs, text.encode())).default_with(
+                                lambda: catch(catalogs.unlink, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, catalogs)).map(lambda _: catalogs)
+                            )
+                            return accumulated((refusal, restored)).map(lambda _: self.target)
+
+                    return (committed(catalogs, format_catalogs((*existing, *rows)).encode()) if rows else Ok(catalogs)).bind(place)
+
+                result = marked.bind(publish)
+                if self.kept and result.is_ok():
+                    rollback.pop_all()
+                return result
+
+        try:
             return (
                 folder_made(self.target.parent)
-                .bind(
-                    lambda _: catch(bpy.data.libraries.write, exception=OSError)(str(self.target), set(self.blocks), path_remap="RELATIVE_ALL", fake_user=True).map_error(
-                        partial(Fault.of, Reason.UNWRITABLE, self.target)
-                    )
-                )
-                .map(lambda _: NOTHING)
+                .bind(lambda _: read_text(catalogs).map_error(partial(Fault.of, Reason.UNREADABLE, catalogs)))
+                .bind(lambda text: text.map(partial(parse_catalogs, subject=catalogs)).default_value(Ok(())).bind(partial(staged, text)))
             )
+        except (OSError, RuntimeError) as error:
+            return Error(Fault.of(Reason.UNWRITABLE, self.target, error))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -212,16 +269,18 @@ class Publishing(msgspec.Struct, frozen=True, kw_only=True):
 # --- [LIBRARIES]
 
 
-def asset_libraries() -> tuple[AssetLibraryInfo, ...]:
-    """Returns Blender 5.4 asset libraries from both user preferences and the active `bpy.data.project`."""
-    preference_rows = tuple(
-        AssetLibraryInfo.of(row)
-        for preferences in root_in(bpy.types.Preferences, bpy.context).to_list()
-        for row in preferences.filepaths.asset_libraries
-        if isinstance(row, bpy.types.PreferencesAssetLibrary)
+def asset_libraries(context: bpy.types.Context | None = None, /, *, data: bpy.types.BlendData | None = None) -> tuple[bpy.types.PreferencesAssetLibrary | bpy.types.ProjectAssetLibrary, ...]:
+    """Returns native user and project rows, borrowed until the owning preferences or project changes."""
+    project = (bpy.data if data is None else data).project
+    return (
+        *(
+            row
+            for preferences in root_in(bpy.types.Preferences, bpy.context if context is None else context).to_list()
+            for row in preferences.filepaths.asset_libraries
+            if isinstance(row, bpy.types.PreferencesAssetLibrary)
+        ),
+        *(project.asset_libraries if project is not None else ()),
     )
-    project_rows = tuple(AssetLibraryInfo.of(row) for project in option.of_optional(bpy.data.project).to_list() for row in project.asset_libraries if isinstance(row, bpy.types.ProjectAssetLibrary))
-    return (*preference_rows, *project_rows)
 
 
 # --- [PUBLICATION]
@@ -237,35 +296,13 @@ def read_text(path: Path, /) -> Result[Option[str], OSError | UnicodeError]:
         return Error(error)
 
 
-def published(identity: Identity, folder: Path, stem: str, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], *, kept: bool = False) -> Outcome[Path]:
-    """Marks blocks, merges new catalog definitions into `blender_assets.cats.txt`, and schedules library write."""
-    target, catalogs = folder / f"{stem}.blend", folder / CATALOG_FILENAME
-    fresh = () if kept else tuple(block for block, _ in entries if block.asset_data is None)
-    limit = Descriptor.of(bpy.types.AssetMetaData, ("catalog_simple_name",), bpy.types.StringProperty).prop.length_max
-
-    def catalogued(existing_rows: tuple[CatalogEntry, ...]) -> Outcome[Mapping[str, str]]:
-        held = {row.path: row.uuid for row in reversed(existing_rows)}
-        added = {path: str(uuid5(NAMESPACE_URL, f"{identity.manifest.id}/{path}")) for path in sorted({mark.catalog for _, mark in entries} - held.keys())}
-        rows = tuple(
-            CatalogEntry(uuid=uid, path=path, simple_name=name if not limit or len(encoded := name.encode()) < limit - 1 else f"...{encoded[4 - limit :].decode(errors='ignore')}")
-            for path, uid in added.items()
-            for name in (path.replace("/", "-"),)
-        )
-        return committed(catalogs, format_catalogs((*existing_rows, *rows)).encode()).map(lambda _: held | added) if rows else Ok(held)
-
-    def marked(uids: Mapping[str, str]) -> Outcome[Path]:
-        return (
-            accumulated(mark.marked(identity, block, uids[mark.catalog]) for block, mark in entries)
-            .bind(lambda blocks: identity.scheduler.queued(Publishing(target=target, blocks=frozenset(blocks), fresh=fresh)))
-            .map(lambda _: target)
-        )
-
-    existing_catalogs = (
-        folder_made(folder)
-        .bind(lambda _: read_text(catalogs).map_error(partial(Fault.of, Reason.UNREADABLE, catalogs)))
-        .bind(lambda text: text.map(partial(parse_catalogs, subject=catalogs)).default_value(Ok(())))
-    )
-    return existing_catalogs.bind(catalogued).bind(marked)
+def published(
+    identity: Identity, folder: Path, stem: str, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], *, kept: bool = False, finished: Callable[[Outcome[Path]], None] = lambda _: None
+) -> Outcome[Path]:
+    """Schedules publication and returns its destination. The completion callback receives the write result."""
+    target = folder / f"{stem}.blend"
+    work = Publishing(identity=identity, target=target, entries=tuple((Handle.of(block), mark) for block, mark in entries), kept=kept, finished=finished)
+    return identity.scheduler.queued(work).map(lambda _: target)
 
 
 # --- [IMPORTS]
@@ -273,8 +310,8 @@ def published(identity: Identity, folder: Path, stem: str, entries: tuple[tuple[
 
 def loading(method: "rna_enums.AssetImportMethodItems", *, relative: bool) -> LoadOptions:
     """Returns the `BlendDataLibraries.load` flags for an asset import method."""
-    options: LoadOptions = {"relative": relative, **LOADS[method]}
-    return options
+    linked = method in {"LINK", "PACK"}
+    return {"link": linked, "pack": method == "PACK", "relative": linked and relative, "recursive": not linked, "clear_asset_data": not linked, "reuse_local_id": method == "APPEND_REUSE"}
 
 
 def essential() -> Outcome["rna_enums.AssetImportMethodItems"]:
@@ -282,13 +319,12 @@ def essential() -> Outcome["rna_enums.AssetImportMethodItems"]:
     return rooted(bpy.types.Preferences, bpy.context).map(lambda preferences: "APPEND_REUSE" if preferences.experimental.no_data_block_packing else "PACK")
 
 
-def imported[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T]) -> Outcome[T]:
-    """Returns local asset data, else imports it by the preferred or owning library's import method."""
+def import_options(asset: bpy.types.AssetRepresentation, /) -> Outcome[LoadOptions]:
     preferred = option.of_optional(asset.metadata).filter(lambda data: data.use_preferred_import_method).map(lambda data: data.preferred_import_method)
 
     def keywords(library: bpy.types.AssetLibrary) -> Outcome[LoadOptions]:
         match library.type:
-            case lib_kind if lib_kind in ESSENTIALS:
+            case "ESSENTIALS" | "ONLINE_ESSENTIALS":
                 return preferred.map(Ok).default_with(essential).map(lambda method: loading(method, relative=True))
             case _:
                 return (
@@ -298,18 +334,83 @@ def imported[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
                 )
 
-    match option.of_optional(asset.local_id):
-        case Some(block):
-            return Ok(block) if isinstance(block, kind) else Error(Fault.of(Reason.ABSENT, asset.full_path, member=asset.name))
-        case Nothing():
-            return (
-                option
-                .of_optional(asset.owner_asset_library)
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="owner_asset_library"))
-                .bind(keywords)
-                .bind(lambda load: blocks_loaded(Path(asset.full_library_path), kind, (asset.name,), **load))
-                .map(lambda blocks: blocks[0])
-            )
+    return option.of_optional(asset.owner_asset_library).to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="owner_asset_library")).bind(keywords)
+
+
+def imported[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T]) -> Outcome[T]:
+    """Returns a local asset or imports an available external asset by its native import preferences."""
+    match asset.local_id, asset.full_library_path:
+        case (block, _) if isinstance(block, kind):
+            return Ok(block)
+        case (None, path) if path:
+            location = Path(path)
+            if asset.is_online and not location.is_file():
+                return Error(Fault.of(Reason.UNMET, asset.full_path, member="downloaded asset"))
+            return import_options(asset).bind(lambda load: blocks_loaded(location, kind, (asset.name,), **load)).map(lambda blocks: blocks[0])
+        case _:
+            return Error(Fault.of(Reason.ABSENT, asset.full_path, member=asset.name))
+
+
+@dataclass(slots=True, kw_only=True, eq=False)
+class Download[T: bpy.types.ID]:
+    """Native download continuation holding only the expected cache path and import settings."""
+
+    path: Path
+    name: str
+    kind: type[T]
+    options: LoadOptions
+    deadline: float
+    finished: Callable[[Outcome[T]], None]
+    settled: bool = False
+
+    def advanced(self) -> Outcome[Option[Self]]:
+        result: Outcome[T]
+        match self.settled, self.path.is_file():
+            case True, _:
+                return Ok(NOTHING)
+            case False, True:
+                result = blocks_loaded(self.path, self.kind, (self.name,), **self.options).map(lambda blocks: blocks[0])
+            case False, False if monotonic() >= self.deadline:
+                result = Error(Fault.of(Reason.UNMET, self.path, member="completed asset download"))
+            case _:
+                return Ok(Some(self))
+        self._finish(result)
+        return result.map(lambda _: NOTHING)
+
+    def close(self) -> None:
+        if not self.settled:
+            self._finish(Error(Fault.of(HostReason.CANCELLED, self.path)))
+
+    def _finish(self, result: Outcome[T], /) -> None:
+        self.settled = True
+        self.finished(result)
+
+
+def acquired[T: bpy.types.ID](
+    context: bpy.types.Context, scheduler: Scheduler, asset: bpy.types.AssetRepresentation, kind: type[T], finished: Callable[[Outcome[T]], None], /, *, timeout: float = 120.0
+) -> Outcome[None]:
+    """Imports available assets immediately or uses Blender's downloader before importing on the main thread."""
+    path = Path(asset.full_library_path)
+    if asset.local_id is not None or not asset.is_online or path.is_file():
+        result = imported(asset, kind)
+        finished(result)
+        return result.map(lambda _: None)
+    if bpy.app.background or not asset.full_library_path:
+        error = Error(Fault.of(Reason.UNMET, asset.full_path, member="downloaded asset"))
+        finished(error)
+        return error
+
+    def requested(load: LoadOptions) -> Outcome[Download[T]]:
+        return called(bpy.ops.asset.assets_download, {}, override=Some(context.temp_override(selected_assets=[asset]))).map(
+            lambda _: Download(path=path, name=asset.name, kind=kind, options=load, deadline=monotonic() + timeout, finished=finished)
+        )
+
+    match import_options(asset).bind(requested):
+        case Ok(work):
+            return scheduler.queued(work)
+        case Error() as error:
+            finished(error)
+            return error
 
 
 @catch(exception=OSError)
@@ -323,9 +424,7 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str) -> Outcome[T]:
     root = Path(bpy.utils.resource_path("LOCAL")) / "datafiles" / "assets"
 
     def listed(path: Path) -> Outcome[Option[Path]]:
-        return sourced(bpy.data, path, lambda source: (library_listing(source, kind, path), {}), assets_only=True).bind(
-            lambda answer: answer[0].map(lambda listing: Some(path).filter(lambda _: name in listing[1]))
-        )
+        return inventory(path, assets_only=True).map(lambda record: Some(path).filter(lambda _: name in record.names(kind)))
 
     found = (
         blends(root)
@@ -338,4 +437,4 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str) -> Outcome[T]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AssetLibraryInfo", "AssetMark", "UserLibrary", "asset_libraries", "bundled", "imported", "published"]
+__all__ = ["AssetLibraryInfo", "AssetMark", "UserLibrary", "acquired", "asset_libraries", "bundled", "imported", "published"]

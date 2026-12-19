@@ -1,15 +1,15 @@
 """Darkroom compositor stacks of the grade, optics, and film catalog regimes sampled over HD and UHD linear plates through the catalog's preview scene, on the CPU and the hardware compositor."""
 
-from types import SimpleNamespace
+from collections.abc import Callable
+from types import ModuleType
 from typing import Literal
 
-import bpy
 import gpu
 import numpy
 import pytest
 
 from rasm.blender_host.pixels import assert_non_black, assert_pixels_close
-from rasm.blender_host.sampling import PreviewSampler
+from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture
 
@@ -28,8 +28,8 @@ DEVICES = (pytest.param("CPU", id="device=cpu"), pytest.param("GPU", id="device=
 def test_compositor_stacks(
     benchmark: BenchmarkFixture,
     request: pytest.FixtureRequest,
-    darkroom: SimpleNamespace,
-    camera_scene: bpy.types.Scene,
+    installed: Callable[[str], ModuleType],
+    place: EffectPlacement,
     sampler: PreviewSampler,
     regime: Literal["grade", "optics", "film"],
     height: int,
@@ -44,29 +44,28 @@ def test_compositor_stacks(
         case "CPU":
             pass
     sampler.device(device)
-    load = darkroom.module
     stops: float | None
     match regime:
         case "grade":
             stops = 0.5
-            effects = (load("effects.grade.primary").primary, load("effects.grade.colorimetry").white_balance, load("effects.grade.curves").curves)
+            effects = (installed("effects.grade.primary").primary, installed("effects.grade.colorimetry").white_balance, installed("effects.grade.curves").curves)
         case "optics":
             stops = None
-            glare = load("effects.optics.glare")
-            lens = load("effects.optics.lens")
+            glare = installed("effects.optics.glare")
+            lens = installed("effects.optics.lens")
             effects = (glare.bloom, glare.glare, lens.distortion, lens.aberration, lens.vignette)
         case "film":
             stops = 0.35
             effects = (
-                load("effects.optics.glare").halation,
-                load("effects.grade.grain").grain,
-                load("effects.formation.tone").neutral,
-                load("effects.formation.display").formation,
-                load("effects.finish.dither").dither,
+                installed("effects.optics.glare").halation,
+                installed("effects.grade.grain").grain,
+                installed("effects.formation.tone").neutral,
+                installed("effects.formation.display").formation,
+                installed("effects.finish.dither").dither,
             )
-    exposure = load("effects.grade.exposure")
-    first = () if stops is None else (darkroom.place(camera_scene, exposure.exposure, values={exposure.STOPS.key: stops}),)
-    entries = (*first, *(darkroom.place(camera_scene, effect) for effect in effects))
+    exposure = installed("effects.grade.exposure")
+    first = () if stops is None else (place(sampler.scene, exposure.exposure, values={exposure.STOPS.key: stops}),)
+    entries = (*first, *(place(sampler.scene, effect) for effect in effects))
     plate = synthetic_hdr_grid(height, width, channels=4, seed=42)
     reference = sampler(entries, plate)
     rendered = benchmark(sampler, entries, plate)

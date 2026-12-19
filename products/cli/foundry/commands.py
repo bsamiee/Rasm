@@ -1,67 +1,35 @@
 """Commands for sourcing, building, verifying, approving, and publishing a declared font set."""
 
-from enum import auto, StrEnum
+from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import Annotated
 
 from cyclopts import Parameter
-from expression import snd
 
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import Outcome
 
-from .builds import across, Builds, Report
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Action(StrEnum):
-    """Stage applied to each selected face: write its UFO source, compile it when changed, verify its build, approve its shaping, or build and verify."""
-
-    SOURCE = auto()
-    BUILD = auto()
-    CHECK = auto()
-    APPROVE = auto()
-    RUN = auto()
-
+from .builds import Builds, Report
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-async def acted(builds: Builds, action: Action, /) -> Outcome[tuple[Report, ...]]:
-    """Runs an action over the selected faces across worker processes."""
-    match action:
-        case Action.SOURCE:
-            return accumulated(await across(builds.sourced, builds.selected))
-        case Action.BUILD:
-            return accumulated(outcome.map(snd) for outcome in await builds.settled(builds.selected))
-        case Action.CHECK:
-            return await builds.verified(await across(builds.staged, builds.selected))
-        case Action.RUN:
-            return await builds.verified(await builds.settled(builds.selected))
-        case Action.APPROVE:
-            return accumulated(await across(builds.approved, builds.selected))
-
-
-async def performed(action: Action, declaration: Path, /, name: str | None = None, *, output: Path, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[Report, ...]]:
-    """Runs an action across worker processes over each face a name selects in a set declaration, keeping every face's faults.
+async def _performed(
+    action: Callable[[Builds], Awaitable[Outcome[tuple[Report, ...]]]], declaration: Path, /, name: str | None = None, *, output: Path, cache: Annotated[Path, Parameter(parse=False)]
+) -> Outcome[tuple[Report, ...]]:
+    """Applies an operation to the selected faces of a font set.
 
     Args:
-        action: Stage to run.
-        declaration: Set declaration TOML.
+        action: Operation to apply to the opened set.
+        declaration: Font set declaration.
         name: Set, family, ornament set, typographic family, or PostScript name, `None` for the whole set.
         output: Folder the set's sources, binaries, and check reports write to.
-        cache: Folder holding the pinned Unicode joining table, the tool's cache folder from the invocation.
-
-    Builds key on the installed version of every distribution the app requires, transitively, each requirement taken where its marker holds for the extras requesting it.
+        cache: Cache folder for Unicode joining data.
 
     Returns:
-        One report per face in declaration order, or every face's faults: `UNREADABLE` for a required distribution the environment lacks, `UNREADABLE` and `INVALID` for the declaration, corpus, or an approval,
-        `OUTSIDE` for an original GSUB lookup kind or format the import holds no record for, `UNMET` for a build missing a requirement, `ABSENT` for an unknown name, a missing current build, a face a rule cannot measure, or
-        an approval no requirement of the face reads, `FAILED` for failed hinting, a failed fontspector run or Unicode download, an outline operation the native boolean refuses,
-        or feature code the compiler refuses, `UNWRITABLE` for an output.
+        Per-face reports in declaration order, or the faults from opening the set or running the operation.
     """
-    return await Builds.opened(declaration, name, output=output, cache=cache).abind(lambda builds: acted(builds, action))
+    return await Builds.opened(declaration, name, output=output, cache=cache).abind(action)
 
 
 async def publish(declaration: Path, destination: Path, /, name: str | None = None, *, output: Path, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[Report, ...]]:
@@ -77,18 +45,13 @@ async def publish(declaration: Path, destination: Path, /, name: str | None = No
     Returns:
         One report per face in declaration order, or the faults of staging, verification, or writing a published file.
     """
-    return await Builds.opened(declaration, name, output=output, cache=cache).abind(lambda builds: builds.publication(destination))
+    return await _performed(lambda builds: builds.publish(destination), declaration, name, output=output, cache=cache)
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------
 
-source = partial(performed, Action.SOURCE)
-build = partial(performed, Action.BUILD)
-check = partial(performed, Action.CHECK)
-approve = partial(performed, Action.APPROVE)
-run = partial(performed, Action.RUN)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Action", "approve", "build", "check", "performed", "publish", "run", "source"]
+source = partial(_performed, Builds.source)
+build = partial(_performed, Builds.build)
+check = partial(_performed, Builds.check)
+approve = partial(_performed, Builds.approve)
+run = partial(_performed, Builds.run)

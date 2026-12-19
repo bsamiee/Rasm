@@ -9,11 +9,11 @@ from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.terms import Expr, math, mixed, switched, vector, where, xyz
 from rasm.blender.nodes.textures import MapRange, Noise
 from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, EffectScale, Mix, precise
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, Mix, precise
 from rasm.blender.render.compositor.emission import Emission, emission, emitted, Incandescence
 from rasm.blender.render.compositor.filters import blurred
 from rasm.blender.render.compositor.inputs import FRAME_METERS, GraphInputs, path_key
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, SEED, timing
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, SEED
 from rasm.blender.render.compositor.optics import chief_ray
 from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
 from rasm.blender.render.compositor.shapes import turned
@@ -165,18 +165,15 @@ atmosphere: Final = CompositorEffect(
     Atmosphere,
     interface=Interface(inputs=(ATTENUATION_LENGTH, START), panels=(INSCATTERING, NOISE, CUTOFF)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("atmosphere", "fog", "haze", "mist", "aerial perspective", "scattering", "medium"),
     main=path_key(ATTENUATION_LENGTH),
     usual=(5.0, 100.0),
     check=Some(lambda _identity, scene, _entry: camera_type("PERSP", "ORTHO").check(bpy.context, Some(scene))),
-    derives=(timing,),
 )
 depth_fog: Final = CompositorEffect(
     DepthFog,
     interface=Interface(inputs=(FOG_DENSITY, FOG_START, FOG_COLOR)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("depth fog", "fog", "mist", "haze", "distance fog", "beer-lambert", "z depth", "aerial perspective"),
     main=path_key(FOG_DENSITY),
     usual=(0.005, 0.2),
@@ -185,13 +182,11 @@ noise_field: Final = CompositorEffect(
     NoiseField,
     interface=Interface(inputs=(DRIFT, EVOLUTION, CENTER, ANGLE, SEED), panels=(BASIS, EMISSION, EXTINCTION, CLOCK, VORTEX, ENVELOPE)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("noise", "noise field", "fire", "smoke", "mist", "clouds", "fog", "light leaks", "flow", "vortex", "procedural"),
     main=path_key(EMISSION.socket(Emission.intensity)),
     usual=(-2.0, 4.0),
-    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Atmosphere", "DepthFog", "NoiseField", "atmosphere", "depth_fog", "noise_field"]
+__all__ = ["atmosphere", "depth_fog", "noise_field"]

@@ -16,12 +16,12 @@ from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Term, where, xyz
 from rasm.blender.nodes.textures import Noise
 from rasm.blender.render.color.spaces import EXPOSURE
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
 from rasm.blender.render.compositor.entries import Enabled
 from rasm.blender.render.compositor.filters import bilateral
 from rasm.blender.render.compositor.inputs import entered, entry_input, GraphInputs, path_key
 from rasm.blender.render.compositor.masks import BLEND, luminance, OPACITY
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.blender.render.compositor.viewers import READ
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import GRAY
@@ -172,7 +172,6 @@ exposure: Final = CompositorEffect(
     Exposure,
     interface=Interface(inputs=(STOPS,)),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("exposure", "stops", "ev", "brightness", "brighten", "darken", "gain", "exposure compensation"),
     main=path_key(STOPS),
     usual=(-2.0, 2.0),
@@ -181,8 +180,6 @@ flicker: Final = CompositorEffect(
     Flicker,
     interface=Interface(inputs=(SEED, AMPLITUDE, LAMP_RATE), panels=(LAMP_CLOCK,)),
     pointwise=True,
-    derives=(timing,),
-    scale=EffectScale.BROAD,
     synonyms=("flicker", "lamp flicker", "strobe", "pulse", "unstable light", "light variation", "candle"),
     main=path_key(AMPLITUDE),
     usual=(0.02, 0.3),
@@ -192,7 +189,6 @@ levels: Final = CompositorEffect(
     interface=Interface(inputs=(BLACK, WHITE)),
     pointwise=True,
     registers=(READ.measuring(auto_levels, icon=Some("SEQ_HISTOGRAM")),),
-    scale=EffectScale.BROAD,
     synonyms=("levels", "auto levels", "black point", "white point", "input levels", "stretch", "range"),
     main=path_key(WHITE),
     usual=(-1.0, 3.0),
@@ -201,7 +197,6 @@ local_exposure: Final = CompositorEffect(
     LocalExposure,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(HIGHLIGHTS, SHADOWS, CLARITY, SMOOTHING, REACH)),
-    scale=EffectScale.BROAD,
     synonyms=("local exposure", "tone mapping", "local contrast", "shadows highlights", "dynamic range", "hdr", "clarity", "compress highlights"),
     main=path_key(HIGHLIGHTS),
     usual=(0.4, 1.0),
@@ -209,4 +204,4 @@ local_exposure: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LATER", "STOPS", "Exposure", "Flicker", "Levels", "LocalExposure", "exposed", "exposure", "flicker", "gain", "later", "levels", "local_exposure"]
+__all__ = ["LATER", "STOPS", "exposed", "exposure", "flicker", "gain", "later", "levels", "local_exposure"]

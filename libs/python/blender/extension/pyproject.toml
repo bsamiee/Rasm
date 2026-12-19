@@ -29,9 +29,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-render   = ["rasm-imaging", "rasm-rendering", "opencolorio", "openimageio", "psdtags", "portalocker", "networkx", "tzdata"]
-lighting = ["rasm-rendering", "rasm-imaging"]
-pack     = ["blender-asset-tracer"]
+render = [
+    "cachetools>=8.0.5",          # Size-bounded image tiles, charts, and scopes
+    "networkx",                   # Layer dependencies and preview fingerprints
+    "opencolorio",                # Color-managed node images, materials, and render transforms
+    "openimageio",                # Image buffers, staging, and file readback
+    "portalocker",                # Render queue ownership
+    "psdtags",                    # Photoshop blend modes used by the compositor
+    "rasm-imaging",               # Color, raster geometry, metering, and image files
+    "rasm-rendering",             # Light rigs, solar studies, output naming, and batch rendering
+    "tzdata",                     # Zone database for solar studies on platforms without one
+]
+pack   = ["blender-asset-tracer"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

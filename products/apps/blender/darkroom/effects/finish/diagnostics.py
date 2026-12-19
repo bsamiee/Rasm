@@ -9,17 +9,18 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 
 from rasm.blender.data.ids.images import Tag
-from rasm.blender.nodes.content import Loaded
 from rasm.blender.nodes.groups import placed
+from rasm.blender.nodes.images import Loaded
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
 from rasm.blender.render.compositor.color_ops import COLOR_INPUT, with_alpha
-from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
+from rasm.blender.render.compositor.coordinates import PixelGrid, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.inputs import FRAME_ASPECT, FRAME_SCALE, GraphInputs, path_key, toggled, value
 from rasm.blender.render.compositor.masks import (
     ASPECT_SOCKET,
+    centered_stroke,
     KEY,
     luminance,
     outlined,
@@ -87,16 +88,6 @@ def diagonal_hatch(source: Expr, spacing: Scalar, duty: Scalar) -> Expr:
     return math("FRACT", (pixel["X"] + pixel["Y"]) / math("MAXIMUM", spacing, 1.0)) < duty
 
 
-def sdf_stroke(core: Expr, width: Scalar) -> Expr:
-    """Expands a binary contour mask to pixel width `width` via `CompositorNodeMaskToSDF`, staying zero when the mask is empty."""
-    signed = Expr(kind=bpy.types.CompositorNodeMaskToSDF, inputs=(("Mask", core),), socket="SDF")
-    seeded = core * width
-    step = vector("DIVIDE", (1.0, 1.0, 0.0), dimensions(seeded))
-    uv = vector("MULTIPLY_ADD", signed.at("Nearest Pixel", bpy.types.NodeSocketVector), step, vector("MULTIPLY_ADD", step, (0.5, 0.5, 0.0), (0.0, 0.0, 1.0)))
-    sampled_width = uv_mapped(seeded, uv, interpolation="Nearest")["Red"]
-    return math("MULTIPLY_ADD", signed, -1.0, sampled_width * 0.5, clamp=True)
-
-
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
@@ -115,7 +106,9 @@ class Contours(CompositorRecord, frozen=True, kw_only=True):
             right = uv_mapped(zone, grid.at((1.0, 0.0, 0.0), grid.inverse), interpolation="Nearest", extension=("Extend", "Extend"))["Red"]
             up = uv_mapped(zone, grid.at((0.0, 1.0, 0.0), grid.inverse), interpolation="Nearest", extension=("Extend", "Extend"))["Red"]
             core = math("MAXIMUM", abs(zone - right) > 0.5, abs(zone - up) > 0.5)
-            smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", sdf_stroke(core, shell.input(CONTOUR_WIDTH))),), socket="Image", socket_type=bpy.types.NodeSocketColor)["Red"]
+            smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", centered_stroke(core, shell.input(CONTOUR_WIDTH))),), socket="Image", socket_type=bpy.types.NodeSocketColor)[
+                "Red"
+            ]
             stripes = diagonal_hatch(source, shell.input(BURN, HATCH_SPACING), shell.input(BURN, HATCH_DUTY))
             burned = (level > shell.input(BURN, BURN_THRESHOLD)) * stripes
             with_burn = switched(shell.input(BURN), source, mixed(burned * shell.input(BURN, HATCH_OPACITY), source, shell.input(BURN, BURN_COLOR)))
@@ -202,7 +195,7 @@ class Difference(CompositorRecord, frozen=True, kw_only=True):
 
             def measured(reference_path: Path, quantile: float, ceiling: float) -> Outcome[Prepared]:
                 return joined(
-                    lambda before_file, after_plane: fitted(rgba(before_file.pixels), (after_plane.shape[1], after_plane.shape[0]), exact=True).bind(
+                    lambda before_file, after_plane: fitted(before_file.rgba(), (after_plane.shape[1], after_plane.shape[0]), exact=True).bind(
                         lambda before_plane: Reach.of(before_plane, rgba(after_plane), quantile=quantile, ceiling=ceiling).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
                     ),
                     read_file(reference_path, stage.config),
@@ -227,7 +220,6 @@ contours: Final = CompositorEffect(
     Contours,
     interface=Interface(inputs=(STEP, CONTOUR_WIDTH, CONTOUR_COLOR), panels=(BURN,)),
     mix=Mix.INPUT,
-    scale=EffectScale.BROAD,
     synonyms=("exposure", "stops", "false color", "zones", "iso", "luminance", "burn", "clipping", "diagnostic"),
     main=path_key(STEP),
     usual=(0.5, 2.0),
@@ -236,7 +228,6 @@ isolation: Final = CompositorEffect(
     Isolation,
     interface=Interface(inputs=(MASK_SOURCE, INVERT, THRESHOLD, OUTLINE_WIDTH, OUTLINE_COLOR, DIM), panels=(HATCH, SHAPE_PANEL, QUALIFIER_PANEL, TRANSITION_PANEL)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("mask", "matte", "outline", "sdf", "selection", "solo", "isolate", "hatch", "diagnostic"),
     main=path_key(DIM),
     usual=(0.25, 0.85),
@@ -245,7 +236,6 @@ difference: Final = CompositorEffect(
     Difference,
     interface=Interface(inputs=(AUTO_GAIN, GAIN, QUANTILE, CEILING, MEASURED_GAIN)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("diff", "compare", "delta", "before", "after", "ab", "proof", "reach", "diagnostic"),
     main=path_key(GAIN),
     usual=(1.0, 16.0),
@@ -253,4 +243,4 @@ difference: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Contours", "Difference", "Isolation", "contours", "difference", "isolation"]
+__all__ = ["Difference", "contours", "difference", "isolation"]

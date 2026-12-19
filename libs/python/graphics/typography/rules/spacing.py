@@ -158,8 +158,3 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                 )
             case Error() as refused:
                 return refused
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Spacing"]

@@ -13,8 +13,9 @@ from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.descriptors import written
 from rasm.blender.data.rna.paths import Struct
 from rasm.blender.nodes.addressing import InterfaceKeys, owned
-from rasm.blender.nodes.content import CurvePoints, Generated, Ramp, Stop
+from rasm.blender.nodes.content import CurvePoints, Ramp, Stop
 from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
+from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.reconcile import made, NodeGroup

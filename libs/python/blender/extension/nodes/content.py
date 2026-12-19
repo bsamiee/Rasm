@@ -1,33 +1,26 @@
 """Node content with native editors, image sources, and generated pixels."""
 
 from abc import abstractmethod
-from collections.abc import Callable, Mapping
-from functools import partial
-from pathlib import Path
+from collections.abc import Mapping
 from typing import override, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
-from expression.extra.result import catch
 import msgspec
 import msgspec.structs
 import numpy
 from numpy.typing import NDArray
-import PyOpenColorIO
 
-from rasm.imaging.color.processors import called, color_space
-from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Unit
 from rasm.records.stores import content_hash, ContentHash
 from rasm.records.trees import Owner, Tree
 
-from ..data.ids.images import filled, loaded, Tag
-from ..data.ids.ownership import kept_block, Mark, Ownership
+from ..data.ids.ownership import Mark
 from ..data.lifecycle.identity import Identity
-from ..data.rna.descriptors import differing, Value, written
+from ..data.rna.descriptors import Value
 from ..data.rna.paths import rna_definition, RnaPath, struct_at
-from ..data.rna.snapshots import assigned, Snapshot
-from ..errors import HostReason
+from ..data.rna.snapshots import Snapshot
 
 # --- [TYPES] --------------------------------------------------------------------------------
 
@@ -93,10 +86,11 @@ class Edited(Content, frozen=True, kw_only=True):
 
 
 class Stop(msgspec.Struct, frozen=True, kw_only=True):
-    """`ColorRampElement` position and color, written at alpha 1."""
+    """Native color-ramp stop with a position and all four color components."""
 
     position: Unit
     color: tuple[float, float, float]
+    alpha: Unit = 1.0
 
 
 class Ramp(Edited, frozen=True, kw_only=True):
@@ -116,14 +110,14 @@ class Ramp(Edited, frozen=True, kw_only=True):
             positions, colors = numpy.empty(len(ramp.elements), dtype=numpy.float32), numpy.empty((len(ramp.elements), 4), dtype=numpy.float32)
             ramp.elements.foreach_get("position", positions)
             ramp.elements.foreach_get("color", colors.reshape(-1))
-            return tuple(Stop(position=position, color=(red, green, blue)) for position, (red, green, blue, _) in zip(positions.tolist(), colors.tolist()))
+            return tuple(Stop(position=position, color=(red, green, blue), alpha=alpha) for position, (red, green, blue, alpha) in zip(positions.tolist(), colors.tolist()))
 
         return ramp_of(live).map(lambda ramp: cls(stops=stops(ramp), interpolation=ramp.interpolation, color_mode=ramp.color_mode, hue_interpolation=ramp.hue_interpolation))
 
     @property
     def table(self) -> NDArray[numpy.float32]:
-        """Stops as float32 rows of position and RGB in position order."""
-        return numpy.array(sorted((stop.position, *stop.color) for stop in self.stops), dtype=numpy.float32)
+        """Stops as float32 rows of position and RGBA in stable position order."""
+        return numpy.array([(stop.position, *stop.color, stop.alpha) for stop in sorted(self.stops, key=lambda stop: stop.position)], dtype=numpy.float32)
 
     def applied(self, ramp: bpy.types.ColorRamp) -> Outcome[None]:
         """Writes members and elements by position onto a host ramp, adding and removing elements to the stop count."""
@@ -133,7 +127,7 @@ class Ramp(Edited, frozen=True, kw_only=True):
             rows=(
                 ((), Owner(rows=((("interpolation",), self.interpolation), (("color_mode",), self.color_mode), (("hue_interpolation",), self.hue_interpolation)), children=(("elements",),))),
                 (("elements",), Owner(children=elements)),
-                *((key, Owner[Value, RnaPath, RnaPath](rows=((("position",), position), (("color",), (*color, 1.0))))) for key, (position, *color) in zip(elements, self.table.tolist())),
+                *((key, Owner[Value, RnaPath, RnaPath](rows=((("position",), position), (("color",), tuple(color))))) for key, (position, *color) in zip(elements, self.table.tolist())),
             ),
         )
         return Snapshot(struct=bpy.types.ColorRamp.__name__, tree=tree).apply(ramp).outcome
@@ -160,17 +154,17 @@ class CurveAxes(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class CurvePoints(Edited, frozen=True, kw_only=True):
-    """Curve map points with view bounds and evaluation clipping, `handle` a `CurveMapPoint.handle_type` identifier."""
+    """Curve map points with view bounds, clipping and shared or per-point handles."""
 
     maps: tuple[Points, *tuple[Points, ...]]
     clip: Option[tuple[float, float, float, float]] = NOTHING
-    handle: str = "VECTOR"
+    handle: str | tuple[tuple[str, ...], ...] = "VECTOR"
     clipped: bool = False
 
     @classmethod
     @override
     def read(cls, live: bpy.types.Node, /) -> Outcome[Self]:
-        """Reads the points of every curve the node's mapping holds, its view bounds and clipping, and the handle of its first point."""
+        """Reads each curve's points and handles with the native view bounds and clipping."""
 
         def held(mapping: bpy.types.CurveMapping) -> Outcome[Self]:
             match tuple(tuple((point.location.x, point.location.y) for point in curve.points) for curve in mapping.curves):
@@ -179,7 +173,7 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
                         cls(
                             maps=(first, *rest),
                             clip=Some((mapping.clip_min_x, mapping.clip_min_y, mapping.clip_max_x, mapping.clip_max_y)),
-                            handle=mapping.curves[0].points[0].handle_type,
+                            handle=tuple(tuple(point.handle_type for point in curve.points) for curve in mapping.curves),
                             clipped=mapping.use_clip,
                         )
                     )
@@ -193,6 +187,7 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
         """Curve point settings by node RNA path, collections owning items as `Snapshot.capture` reads them."""
         curves: Mapping[RnaPath, Points] = {("mapping", "curves", index): points for index, points in enumerate(self.maps)}
         keys: Mapping[RnaPath, tuple[RnaPath, ...]] = {curve: tuple((*curve, "points", index) for index in range(len(points))) for curve, points in curves.items()}
+        handles = tuple((self.handle,) * len(points) for points in self.maps) if isinstance(self.handle, str) else self.handle
         bounds = self.clip.map(lambda span: tuple(zip((("clip_min_x",), ("clip_min_y",), ("clip_max_x",), ("clip_max_y",)), span))).default_value(())
         return Tree(
             roots=(("mapping",),),
@@ -201,7 +196,11 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
                 (("mapping", "curves"), Owner(children=tuple(curves))),
                 *((curve, Owner[Value, RnaPath, RnaPath](children=((*curve, "points"),))) for curve in curves),
                 *(((*curve, "points"), Owner[Value, RnaPath, RnaPath](children=keys[curve])) for curve in curves),
-                *((key, Owner[Value, RnaPath, RnaPath](rows=((("location",), point), (("handle_type",), self.handle)))) for curve, points in curves.items() for key, point in zip(keys[curve], points)),
+                *(
+                    (key, Owner[Value, RnaPath, RnaPath](rows=((("location",), point), (("handle_type",), handle))))
+                    for (curve, points), curve_handles in zip(curves.items(), handles, strict=True)
+                    for key, point, handle in zip(keys[curve], points, curve_handles, strict=True)
+                ),
             ),
         )
 
@@ -217,122 +216,6 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
             return self.stamped(live, identity)
 
         return Snapshot(struct=rna_definition(live).identifier, tree=self.tree).apply(live).outcome.bind(refreshed)
-
-
-class ImageFrames(msgspec.Struct, frozen=True, kw_only=True):
-    """Frame window of image users and compositor image nodes, each field the member it writes."""
-
-    frame_start: int
-    frame_duration: int
-    frame_offset: int
-
-    @property
-    def members(self) -> dict[RnaPath, Value]:
-        """Frame fields by the member path each writes."""
-        return {(name,): value for name, value in msgspec.structs.asdict(self).items()}
-
-
-def image_tag(tag: Tag) -> Outcome[Tag]:
-    """Resolves OCIO roles, aliases and interop identifiers to the canonical name Blender stores on an image."""
-    return tag.space.map(
-        lambda name: called(PyOpenColorIO.GetCurrentConfig, name).bind(lambda config: color_space(config, name)).map(lambda space: msgspec.structs.replace(tag, space=Some(space.getName())))
-    ).default_value(Ok(tag))
-
-
-class Loaded(Content, frozen=True, kw_only=True):
-    """Image file or sequence a node shows."""
-
-    path: Path
-    tag: Tag = Tag()
-    frames: Option[ImageFrames] = NOTHING
-
-    @override
-    def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
-        def shown(image: bpy.types.Image) -> Outcome[bool]:
-            path = Path(bpy.path.abspath(image.filepath, library=image.library)).resolve()
-            return image_tag(self.tag).map(lambda tag: path == Path(bpy.path.abspath(str(self.path))).resolve() and not differing(image, tag.members()))
-
-        return paired(
-            self.frames.map(lambda want: framed_holder(live).map(lambda user: not differing(user, want.members))).default_value(Ok(True)),
-            struct_at(live, ("image",), bpy.types.Image).map(shown).default_value(Ok(False)),
-        ).map(all)
-
-    @override
-    def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
-        return (
-            image_tag(self.tag)
-            .bind(partial(loaded, str(self.path)))
-            .bind(lambda image: written(live, ("image",), image))
-            .bind(lambda _: self.frames.map(lambda want: framed_holder(live).bind(lambda user: assigned(user, want.members))).default_value(Ok(None)))
-        )
-
-
-class Generated(Content, frozen=True, kw_only=True, eq=False):
-    """Packed image generated from a plane, built once per content hash and owned for one purpose."""
-
-    ownership: Ownership[bpy.types.Image]
-    content: ContentHash
-    name: str
-    plane: Callable[[], Outcome[Option[NDArray[numpy.float32]]]]
-    tag: Tag = Tag()
-
-    def made(self, identity: Identity, *, of: Option[bpy.types.ID] = NOTHING) -> Outcome[Option[bpy.types.Image]]:
-        """Reuses the equal-content image before reading the plane, else packs the plane into a new image."""
-        return self.context_hash().bind(lambda digest: self.made_with(identity, digest, of))
-
-    @property
-    @override
-    def digest_form(self) -> object:
-        """Ownership key, content hash, name, and requested reading, without reading the plane."""
-        return (self.ownership.key, self.content, self.name, self.tag)
-
-    @override
-    def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
-        return self.context_hash().map(
-            lambda digest: (
-                struct_at(live, ("image",), bpy.types.Image)
-                .map(lambda image: Mark.read(identity, image) == Some(Mark(key=self.ownership.key, content=Some(digest))))
-                .default_with(lambda: Mark.read(identity, live).map(lambda mark: mark.content == Some(digest)).default_value(value=False))
-            )
-        )
-
-    @override
-    def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
-        return self.context_hash().bind(
-            lambda digest: self.made_with(identity, digest, NOTHING).bind(
-                lambda image: written(live, ("image",), image.to_optional()).bind(lambda _: stamped_mark(identity, live, Some(digest) if image.is_none() else NOTHING))
-            )
-        )
-
-    def context_hash(self) -> Outcome[ContentHash]:
-        """Captures the native configuration and hashes its identity with requested content and reading."""
-        return called(PyOpenColorIO.GetCurrentConfig, self.name).bind(lambda config: called(config.getCacheID, self.name).map(lambda cache: content_hash(type(self), self.digest_form, cache)))
-
-    def made_with(self, identity: Identity, content: ContentHash, of: Option[bpy.types.ID]) -> Outcome[Option[bpy.types.Image]]:
-        """Reuses or packs pixels under one captured configuration and content identity."""
-
-        def built(values: NDArray[numpy.float32]) -> Outcome[bpy.types.Image]:
-            height, width, channels = values.shape
-            return kept_block(
-                catch(bpy.data.images.new, exception=RuntimeError)(self.name, width, height, alpha=channels == 4, float_buffer=True).map_error(partial(Fault.of, HostReason.REFUSED, self.name)),
-                lambda image: (
-                    image_tag(self.tag)
-                    .bind(lambda tag: tag.applied(image))
-                    .bind(lambda _: filled(image, values))
-                    .bind(lambda _: catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, image)))
-                    .map(lambda _: image)
-                ),
-            )
-
-        def owned_image(values: NDArray[numpy.float32]) -> Outcome[Option[bpy.types.Image]]:
-            return built(values).bind(lambda image: self.ownership.owned(identity, image, of=of, content=Some(content))).map(Some)
-
-        return (
-            self.ownership
-            .reused(identity, of=of, content=Some(content))
-            .map(lambda image: Ok(Some(image)))
-            .default_with(lambda: self.plane().bind(lambda values: values.map(owned_image).default_value(Ok(NOTHING))))
-        )
 
 
 # --- [OPERATIONS] ---------------------------------------------------------------------------
@@ -353,17 +236,4 @@ def stamped_mark(identity: Identity, live: bpy.types.Node, content: Option[Conte
     )
 
 
-def framed_holder(live: bpy.types.Node) -> Outcome[bpy.types.ImageUser | bpy.types.CompositorNodeImage]:
-    """Frame window holder, compositor image node itself or shader image node `image_user`."""
-    match live:
-        case bpy.types.CompositorNodeImage():
-            return Ok(live)
-        case bpy.types.ShaderNodeTexImage() | bpy.types.ShaderNodeTexEnvironment():
-            return Ok(live.image_user)
-        case _:
-            return Error(Fault.of(Reason.ABSENT, live, member="image_user"))
-
-
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["Content", "CurveAxes", "CurvePoints", "Edited", "Generated", "ImageFrames", "ItemContent", "Loaded", "Points", "Ramp", "Stop"]
+__all__ = ["Content", "CurveAxes", "CurvePoints", "Edited", "ItemContent", "Points", "Ramp", "Stop"]

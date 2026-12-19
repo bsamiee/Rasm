@@ -20,14 +20,15 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.stores import content_hash, ContentHash
 from rasm.records.trees import Tree
 
-from ...data.ids.ids import IdName
 from ...data.ids.images import pixels
+from ...data.ids.references import IdName
 from ...data.lifecycle.registration import Resource
 from ...data.rna.descriptors import Descriptor, DTYPES, Value
 from ...data.rna.paths import definition_at, Native, rna_definition, RnaPath, Struct, struct_at
 from ...data.rna.snapshots import Capture, Snapshot
 from ...errors import HostReason
 from ...nodes.trees import endpoints
+from ..color.spaces import working_space
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -46,7 +47,7 @@ class HotFingerprint(msgspec.Struct, frozen=True, kw_only=True):
     scene_uid: int
     frame: float
     slot: int | None
-    working_space: str
+    color_config: tuple[str, ...]
     view_settings: tuple[ScalarValue, ...]
     active_effect_sockets: tuple[tuple[str, bool, bool, int, tuple[tuple[str, ScalarValue], ...]], ...]
 
@@ -119,10 +120,13 @@ def hot_fingerprint(revision: int, scene: bpy.types.Scene, /, *, slot: int | Non
     """Computes the L1 hot fingerprint (<0.1ms) using only monotonic revision and direct scalar RNA reads."""
     display = scene.display_settings
     view = scene.view_settings
+    colorspace = bpy.data.colorspace
+    working = working_space()
     render_image = scene.render_image
     active_slot = slot if slot is not None else (render_image.render_slots.active_index if render_image is not None and render_image.render_slots.active is not None else None)
     view_tuple: tuple[ScalarValue, ...] = (
         display.display_device,
+        display.emulation,
         view.view_transform,
         view.look,
         view.exposure,
@@ -138,7 +142,7 @@ def hot_fingerprint(revision: int, scene: bpy.types.Scene, /, *, slot: int | Non
         scene_uid=scene.session_uid,
         frame=scene.frame_current_final,
         slot=active_slot,
-        working_space=str(bpy.data.colorspace.working_space),
+        color_config=(colorspace.ocio_config_source, colorspace.ocio_config_path, working.name, working.interop_id or ""),
         view_settings=view_tuple,
         active_effect_sockets=active_effects,
     )

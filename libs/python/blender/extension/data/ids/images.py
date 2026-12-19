@@ -1,5 +1,6 @@
 """Host-only Blender image boundary: pixel buffer transfer, Blender 5.4 `imbuf` disk reads, and color-management metadata."""
 
+from collections.abc import Buffer
 from contextlib import AbstractContextManager, ExitStack
 from functools import partial
 from math import prod
@@ -97,7 +98,7 @@ def loaded(path: str, tag: Tag) -> Outcome[bpy.types.Image]:
 
 def disk_path(image: bpy.types.Image, /) -> Option[Path]:
     """Returns a resolved absolute disk path only for clean, unpacked, single-layer file images."""
-    if image.type == "MULTILAYER" or image.source != "FILE" or image.is_dirty or image.packed_file is not None:
+    if image.type == "MULTILAYER" or image.source != "FILE" or image.is_dirty or image.packed_file is not None or image.is_multiview:
         return NOTHING
     raw = image.filepath_raw or image.filepath
     if not raw:
@@ -106,41 +107,46 @@ def disk_path(image: bpy.types.Image, /) -> Option[Path]:
     return Some(resolved) if resolved.is_file() else NOTHING
 
 
-def load_imbuf(path: Path, region: Region | None = None) -> Outcome[NDArray[numpy.float32]]:
-    """Loads a clean resolved absolute disk image via Blender 5.4 `imbuf.load` + `ImBuf.with_buffer`.
+def load_imbuf(source: Path | Buffer, region: Region | None = None) -> Outcome[NDArray[numpy.float32]]:
+    """Loads a disk image or encoded memory through Blender's float ImBuf acquisition.
 
     Args:
-        path: Resolved absolute filesystem path (never `//`-relative or unpacked in-memory data).
+        source: Resolved absolute filesystem path or an encoded image buffer such as `Image.packed_file.data`.
         region: Optional `((x_min, y_min), (x_max, y_max))` pixel sub-region.
 
     Returns:
         Owned float32 array shaped `(height, width, channels)` bottom-row-first, or invalid/absent/refused fault.
     """
-    if not path.is_absolute():
-        return Error(Fault.of(Reason.INVALID, path, "path must be resolved and absolute"))
-    if not path.is_file():
-        return Error(Fault.of(Reason.ABSENT, path.parent, member=path.name))
-    refused = partial(Fault.of, HostReason.REFUSED, path)
+    match source:
+        case Path() if not source.is_absolute():
+            return Error(Fault.of(Reason.INVALID, source, "path must be resolved and absolute"))
+        case Path() if not source.is_file():
+            return Error(Fault.of(Reason.ABSENT, source.parent, member=source.name))
+        case _:
+            pass
+    subject = source if isinstance(source, Path) else imbuf.load_from_buffer
     try:
         with ExitStack() as lifetime:
-            ibuf = imbuf.load(os.fsdecode(path))
+            ibuf = imbuf.load(os.fsdecode(source)) if isinstance(source, Path) else imbuf.load_from_buffer(source)
             lifetime.callback(ibuf.free)
             if ibuf.buffer_type != "FLOAT":
                 ibuf.convert_buffer_type("FLOAT")
-            guard = ibuf.with_buffer(write=False, region=region)
-            if not isinstance(guard, AbstractContextManager):
-                return Error(refused("ImBuf.with_buffer returned no context manager"))
-            with guard as view:
-                return Ok(numpy.array(view, dtype=numpy.float32, copy=True))
-    except (OSError, RuntimeError, ValueError) as error:
-        return Error(refused(error))
+            guard = ibuf.with_buffer(region=region)
+            match guard:
+                case AbstractContextManager():
+                    with guard as view:
+                        return Ok(numpy.array(view, dtype=numpy.float32, copy=True))
+                case _:
+                    return Error(Fault.of(HostReason.REFUSED, subject, member=imbuf.types.ImBuf.with_buffer))
+    except (BufferError, OSError, RuntimeError, TypeError, ValueError) as error:
+        return Error(Fault.of(HostReason.REFUSED, subject, error))
 
 
 # --- [PIXELS]
 
 
 def pixel_shape(image: bpy.types.Image, /) -> Outcome[tuple[int, int, int]]:
-    width, height = int(image.size[0]), int(image.size[1])
+    width, height = map(int, image.size)
     shape = (height, width, image.channels)
     match image.type:
         case "MULTILAYER":

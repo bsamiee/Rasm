@@ -25,9 +25,6 @@ dependencies = [
 [project.scripts]
 rasm-blender-pytest = "rasm.blender_host.runner:main"
 
-[project.entry-points."pytest11"]
-rasm_blender_host = "rasm.blender_host.plugin"
-
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]

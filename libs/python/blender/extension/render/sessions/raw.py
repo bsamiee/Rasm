@@ -1,7 +1,8 @@
 """Private multi-part 32-bit float EXR receipts from one queue producer, shared across delivery processes."""
 
 from collections.abc import Callable, Mapping
-from functools import partial
+from contextlib import ExitStack
+from functools import lru_cache, partial
 from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,6 +16,7 @@ import msgspec
 import OpenImageIO
 import PyOpenColorIO
 
+from rasm.imaging.analysis.temporal import TemporalFrame
 from rasm.imaging.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.stores import content_hash
@@ -23,10 +25,11 @@ from rasm.rendering.batch.queue import Job
 from ...data.lifecycle.identity import Identity
 from ...scene.cameras import render_views
 from ..layers.passes import used
+from ..outputs.frames import SceneSample
 from ..outputs.framing import Framing
 from .capture import capture_passes
 from .engine import Engine, Tile
-from .planning import neighbors, Temporal, TemporalPlane
+from .planning import neighbors, Temporal
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -117,19 +120,30 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
 
             return catch(folder.mkdir, exception=OSError)(parents=True, exist_ok=True).map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).bind(rendered)
 
-        return self.read(scene, frame).map(Ok).default_with(captured)
+        sample = SceneSample(frame)
+        with ExitStack() as restored:
+            match SceneSample.of(scene):
+                case current if current != sample:
+                    SceneSample.preserve(restored, scene)
+                    sample.apply(scene)
+            return self.read(scene, frame).map(Ok).default_with(captured)
 
     def following(self, blend: Temporal) -> Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]]:
-        """Replays reconstructed Combined alongside the center frame's remaining passes."""
+        """Replays reconstructed Combined, retaining the center and its immediate neighbors for consecutive deliveries."""
+        receipts = lru_cache(maxsize=3)(self.available)
 
         def reconstructed(
             scene: bpy.types.Scene, current: Mapping[str, tuple[Tile, ...]], previous: Mapping[str, tuple[Tile, ...]] | None, following: Mapping[str, tuple[Tile, ...]] | None
         ) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            before, after = ({(layer, tile.view): temporal_plane(tile) for layer, tiles in (held or {}).items() for tile in tiles} for held in (previous, following))
+            def exposure(tile: Tile) -> TemporalFrame:
+                planes = dict(tile.planes)
+                return TemporalFrame(color=planes[Engine.combined], motion=planes[Engine.vector])
+
+            before, after = ({(layer, tile.view): exposure(tile) for layer, tiles in (held or {}).items() for tile in tiles} for held in (previous, following))
 
             def updated(layer: str, tile: Tile) -> Outcome[Tile]:
                 view = layer, tile.view
-                return blend(self.identity, scene, temporal_plane(tile), before.get(view), after.get(view)).map(
+                return blend(self.identity, scene, exposure(tile), before.get(view), after.get(view)).map(
                     lambda beauty: msgspec.structs.replace(tile, planes=tuple((held, beauty if held == Engine.combined else plane) for held, plane in tile.planes))
                 )
 
@@ -137,12 +151,12 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
 
         def read(scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
             def ensured(number: int | None) -> Outcome[Mapping[str, tuple[Tile, ...]] | None]:
-                return self.available(scene, number).map(lambda tiles: tiles) if number is not None else Ok(None)
+                return receipts(scene, number).map(lambda tiles: tiles) if number is not None else Ok(None)
 
             match scene.name:
                 case name if name == self.job.scene:
                     previous, following = neighbors(self.job.frames, self.job.camera, frame)
-                    return joined(partial(reconstructed, scene), self.available(scene, frame), ensured(previous), ensured(following))
+                    return joined(partial(reconstructed, scene), receipts(scene, frame), ensured(previous), ensured(following))
                 case _:
                     return self.available(scene, frame)
 
@@ -156,12 +170,6 @@ def file_sha256(path: Path) -> str:
     """Reads the exact encoded receipt bytes, including its complete pass inventory."""
     with path.open("rb") as source:
         return file_digest(source, "sha256").hexdigest()
-
-
-def temporal_plane(tile: Tile) -> TemporalPlane:
-    """Selects the canonical native color and motion planes already validated on read."""
-    declared = dict(tile.planes)
-    return declared[Engine.combined], declared[Engine.vector]
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

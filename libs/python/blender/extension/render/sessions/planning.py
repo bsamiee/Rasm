@@ -22,8 +22,9 @@ import numpy
 from numpy.typing import NDArray
 import portalocker
 
+from rasm.imaging.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, Fault, Faults, joined, Outcome, paired, Reason
-from rasm.records.stores import content_hash, RecordFile
+from rasm.records.stores import content_hash, RecordFile, removed
 from rasm.rendering.batch.control import leased
 from rasm.rendering.batch.host import HostCommands, RunCommand, RunFile
 from rasm.rendering.batch.notices import Endpoint, Listener, Notice, published
@@ -56,9 +57,7 @@ from .members import Members
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Pixels = NDArray[numpy.float32]
-type TemporalPlane = tuple[Pixels, Pixels]
-type Temporal = Callable[[Identity, bpy.types.Scene, TemporalPlane, TemporalPlane | None, TemporalPlane | None], Outcome[Pixels]]
+type Temporal = Callable[[Identity, bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
 
 
 class RenderScope(Enum):
@@ -127,6 +126,24 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
 
     plan: str
     target: Target
+    source: str | None = None
+
+    @property
+    def capture(self) -> Option[Path]:
+        """Location of the captured file beside the authored blend."""
+        return option.of_optional(self.source).map(lambda source: Path(source).with_name(f".{self.plan}") / Path(source).name)
+
+    def released(self) -> Outcome[None]:
+        """Removes the captured blend and its temporary directory."""
+
+        def release(directory: Path) -> Outcome[None]:
+            match catch(directory.rmdir, exception=OSError)():
+                case Ok() | Error(error=FileNotFoundError()):
+                    return Ok(None)
+                case Error(error):
+                    return Error(Fault.of(Reason.UNWRITABLE, directory, error))
+
+        return self.capture.map(lambda file: removed(file).bind(lambda _: release(file.parent))).default_value(Ok(None))
 
 
 class Sent(msgspec.Struct, frozen=True, kw_only=True):
@@ -252,7 +269,7 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
 
     key: Key
     form: type[G]
-    blended: Callable[[G, TemporalPlane, TemporalPlane | None, TemporalPlane | None], Outcome[Pixels]]
+    blended: Callable[[G, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
 
     @cached_property
     def settings(self) -> Attachment[G]:
@@ -264,7 +281,7 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
         """Scene settings and presets."""
         return Section(key=self.key, store=Some(Store(attachment=self.settings, presets=Some(Preset(key=self.key, decoder=SNAPSHOT_DECODER)))))
 
-    def blended_frame(self, identity: Identity, scene: bpy.types.Scene, center: TemporalPlane, previous: TemporalPlane | None, following: TemporalPlane | None) -> Outcome[Pixels]:
+    def blended_frame(self, identity: Identity, scene: bpy.types.Scene, center: TemporalFrame, previous: TemporalFrame | None, following: TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
         """Reconstructs the current layer and view from the available neighbors."""
         return self.settings.read(identity, scene).bind(lambda settings: self.blended(settings, center, previous, following))
 
@@ -358,39 +375,51 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
 class QueueState:
     """Last queue observation, its native timer, and the preparation process with guaranteed cleanup on exit/cancel."""
 
-    __slots__ = ("observed", "preparing", "watching")
+    __slots__ = ("capture", "identity", "observed", "preparing", "watching")
 
-    def __init__(self) -> None:
+    def __init__(self, identity: Identity) -> None:
         """Holds no observation, timer, or process."""
+        self.identity = identity
         self.observed: Option[Observed] = NOTHING
         self.watching: Option[Callable[[], float | None]] = NOTHING
         self.preparing: Option[tuple[str, subprocess.Popen[bytes]]] = NOTHING
+        self.capture: Option[PrepareArguments] = NOTHING
 
-    def started(self, plan: str, process: subprocess.Popen[bytes]) -> subprocess.Popen[bytes]:
+    def started(self, arguments: PrepareArguments, process: subprocess.Popen[bytes]) -> subprocess.Popen[bytes]:
         """Holds the dispatched plan key with its native preparation process, reaping any prior unfinished preparation child."""
         self.terminate_preparing()
-        self.preparing = Some((plan, process))
+        self.preparing = Some((arguments.plan, process))
+        self.capture = Some(arguments)
         return process
 
     def terminate_preparing(self) -> bool:
         """Terminates and reaps any active background preparation child, returning True when a live process was stopped."""
         preparing, self.preparing = self.preparing, NOTHING
-        match preparing:
-            case Some((_, process)) if process.poll() is None:
-                terminate_child(process, owned=True)
-                return True
-            case _:
-                return False
+        stopped = preparing.filter(lambda held: held[1].poll() is None).map(lambda held: terminate_child(held[1], owned=True))
+        self.released_capture()
+        return stopped.default_value(value=False)
+
+    def released_capture(self) -> None:
+        """Removes consumed preparation input."""
+        seq.iter(lambda capture: self.identity.telemetry.faulted(capture.released()))(self.capture.to_list())
+        self.capture = NOTHING
 
     def exited(self) -> Option[tuple[str, int]]:
         """Plan key and native preparation exit status once its process ends."""
-        return self.preparing.bind(lambda held: option.of_optional(held[1].poll()).map(lambda code: (held[0], code)))
+        exited = self.preparing.bind(lambda held: option.of_optional(held[1].poll()).map(lambda code: (held[0], code)))
+        match exited:
+            case Some():
+                self.released_capture()
+                self.preparing = NOTHING
+            case _:
+                pass
+        return exited
 
     @classmethod
     @contextmanager
-    def held(cls) -> Generator[Self]:
+    def held(cls, identity: Identity) -> Generator[Self]:
         """Yields fresh state, stopping its observation timer and reaping any active preparation process at scope exit."""
-        state = cls()
+        state = cls(identity)
         with ExitStack() as scope:
             scope.callback(state.terminate_preparing)
             scope.callback(state.unwatched)
@@ -410,7 +439,7 @@ class QueueState:
         seq.iter(bpy.app.timers.unregister)(self.watching.filter(bpy.app.timers.is_registered).to_list())
 
 
-QUEUES: Final = Resource[QueueState](made=lambda _identity: QueueState.held())
+QUEUES: Final = Resource[QueueState](made=QueueState.held)
 
 
 class Dispatcher(msgspec.Struct, frozen=True):
@@ -589,7 +618,7 @@ def ranged(scene: bpy.types.Scene) -> Frames:
 # --- [TEMPORAL]
 
 
-def reserved(plan: Plan, pathed: Pathed) -> Outcome[Plan]:
+def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> Outcome[Plan]:
     """Reserves each queued take and its temporal companion before writing snapshots."""
     day = plan.moment.astimezone().date()
 
@@ -630,7 +659,7 @@ def reserved(plan: Plan, pathed: Pathed) -> Outcome[Plan]:
         )
         .bind(
             lambda scopes: accumulated(
-                scene_of(scope.scene).bind(lambda scene: pathed.path(scene, day).bind(partial(claimed, scope, scene))) if scope.raw_source is None else Ok(NOTHING) for scope in scopes
+                scene_of(scope.scene).bind(lambda scene: pathed.path(scene, day, source).bind(partial(claimed, scope, scene))) if scope.raw_source is None else Ok(NOTHING) for scope in scopes
             )
         )
         .map(
@@ -675,17 +704,13 @@ __all__ = [
     "JobScope",
     "LocalRun",
     "Observed",
-    "Pixels",
     "Plan",
     "PrepareArguments",
     "QueuePreferences",
-    "QueueState",
     "Queued",
     "Refused",
-    "RenderScope",
     "Sent",
     "Temporal",
-    "TemporalPlane",
     "neighbors",
     "ranged",
     "reserved",

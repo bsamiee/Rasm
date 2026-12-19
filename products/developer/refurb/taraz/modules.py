@@ -66,7 +66,7 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
     @cached_property
     def source(self) -> Source:
         """Text the module was checked from."""
-        return Source.of(Path(self.tree.path).read_text(encoding="utf-8", newline=""))
+        return Source(Path(self.tree.path).read_text(encoding="utf-8", newline=""))
 
     @cached_property
     def project(self) -> Project:
@@ -81,10 +81,8 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
 
     @cached_property
     def _calls(self) -> Mapping[str, tuple[CallExpr, ...]]:
-        def name(call: CallExpr) -> str:
-            return (call.callee.fullname or call.callee.name).rpartition(".")[2] if isinstance(call.callee, NameExpr | MemberExpr) else ""
-
-        return {key: tuple(group) for key, group in groupby(sorted(self.nodes(CallExpr), key=name), key=name)}
+        calls = ((owner, call) for call in self.nodes(CallExpr) if (owner := resolved(call.callee)))
+        return {owner: tuple(call for _, call in group) for owner, group in groupby(sorted(calls, key=lambda entry: entry[0]), key=lambda entry: entry[0])}
 
     @cached_property
     def deferred(self) -> bool:
@@ -193,8 +191,8 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
         return tuple(found for kind in kinds for found in self._kinds.get(kind, ()) if isinstance(found, kind))
 
     def calls(self, owners: Collection[str], /) -> tuple[tuple[str, CallExpr], ...]:
-        """Calls reaching one of the named declarations, resolving only calls that end in its name."""
-        return tuple((owner, call) for name in dict.fromkeys(owner.rpartition(".")[2] for owner in owners) for call in self._calls.get(name, ()) if (owner := resolved(call.callee)) in owners)
+        """Calls reaching one of the given declarations, including calls through imported names."""
+        return tuple((owner, call) for owner in dict.fromkeys(owners) for call in self._calls.get(owner, ()))
 
     def matches(self, *forms: str) -> Iterator[tuple[Expression, Mapping[str, Expression]]]:
         """Expressions each form matches with their captures, read from the index of the form's root."""
@@ -204,13 +202,13 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
                 case CallExpr(callee=callee) if name := symbol(callee):
                     return (call for _, call in self.calls((name,)))
                 case CallExpr(callee=MemberExpr(name=name)):
-                    return self._calls.get(name, ())
+                    return (call for call in self.nodes(CallExpr) if isinstance(call.callee, MemberExpr) and call.callee.name == name)
                 case GeneratorExpr():
                     return self.generators
                 case _:
                     return self.nodes(type(root))
 
-        return ((found, held) for form in map(pattern, forms) for found in candidates(form) if (held := matched(form, found)) is not None)
+        return ((found, held) for source in forms for form in (pattern(source, self.version),) for found in candidates(form) if (held := matched(form, found)) is not None)
 
     def text(self, node: Context, /) -> str:
         """Whole source a node covers."""

@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 import datetime
 from enum import Enum
-from functools import cache, partial
+from functools import cache, lru_cache, partial
 import math
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
@@ -23,8 +23,8 @@ from rasm.records.fields import Retention
 from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from ...data.ids.ids import Handle
 from ...data.ids.ownership import Mark, Ownership, released, retained, Saved
+from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.animation import Animation, Keys
@@ -101,24 +101,31 @@ class SunSetup(bpy.types.PropertyGroup):
 class SolarCaption(ConditionalRow, frozen=True, kw_only=True):
     """Row of sunrise, solar noon, sunset, day length, and sun position at start."""
 
+    @staticmethod
+    @lru_cache
+    def lines(site: Site, start: datetime.datetime, *, refraction: bool) -> Outcome[tuple[str, ...]]:
+        """Returns the first moment's position and its day events, reused across redraws."""
+
+        def text(day: SolarDay, position: SunPosition) -> tuple[str, ...]:
+            sun = f"Azimuth {math.degrees(float(position.azimuth[0])):.2f}°, elevation {math.degrees(float(position.elevation[0])):.2f}°"
+            match day.light:
+                case Daylight(sunrise=sunrise, sunset=sunset):
+                    return (f"Sunrise {sunrise:%H:%M}", f"Solar noon {day.noon:%H:%M}", f"Sunset {sunset:%H:%M}", f"Day length {sunset - sunrise}", sun)
+                case Polar() as polar:
+                    return (f"Solar noon {day.noon:%H:%M}", f"Polar {polar.name.lower()}", sun)
+
+        moment = Study(start=start, frames=1, step=datetime.timedelta(0))
+        return combined(text, SolarDay.of(site, start.date()), moment.positions(site, refraction=refraction))
+
     def drawn(self, identity: Identity) -> Outcome[RowDraw]:
-        """Returns caption draw, `unregistered` fault for a refused attachment name."""
-
-        def lines(setup: SunSetup) -> Outcome[tuple[str, ...]]:
-            def text(day: SolarDay, position: SunPosition) -> tuple[str, ...]:
-                sun = f"Azimuth {math.degrees(float(position.azimuth[0])):.2f}°, elevation {math.degrees(float(position.elevation[0])):.2f}°"
-                match day.light:
-                    case Daylight(sunrise=sunrise, sunset=sunset):
-                        return (f"Sunrise {sunrise:%H:%M}", f"Solar noon {day.noon:%H:%M}", f"Sunset {sunset:%H:%M}", f"Day length {sunset - sunrise}", sun)
-                    case Polar() as polar:
-                        return (f"Solar noon {day.noon:%H:%M}", f"Polar {polar.name.lower()}", sun)
-
-            return sited(setup).bind(
-                lambda held: combined(text, SolarDay.of(held[0], held[1].start.date()), msgspec.structs.replace(held[1], frames=1).positions(held[0], refraction=setup.refraction))
-            )
+        """Binds the scene's solar caption to its registered attachment."""
 
         def shown(attached: Attached[SunSetup], layout: bpy.types.UILayout, _holder: Native, context: bpy.types.Context) -> None:
-            seq.iter(lambda text: layout.label(text=text))(root_in(bpy.types.Scene, context).bind(identity.telemetry.reported(lambda scene: lines(attached.struct(scene)))).default_value(()))
+            def lines(scene: bpy.types.Scene) -> Outcome[tuple[str, ...]]:
+                setup = attached.struct(scene)
+                return sited(setup).bind(lambda held: self.lines(held[0], held[1].start, refraction=setup.refraction))
+
+            seq.iter(lambda text: layout.label(text=text))(root_in(bpy.types.Scene, context).bind(identity.telemetry.reported(lines)).default_value(()))
 
         return SceneSun.attachment.bound(identity).map(lambda attached: self.conditioned(partial(shown, attached)))
 
@@ -181,16 +188,22 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True):
 
 def sited(setup: SunSetup) -> Outcome[tuple[Site, Study]]:
     """Returns the site and timing a setup states, a moment as a one-frame study, `outside` for a site or time zone the record refuses."""
-    start = datetime.datetime.combine(datetime.date(setup.year, setup.month, 1) + datetime.timedelta(days=setup.day - 1), datetime.time(setup.hour, setup.minute))
-    step, frames = {
-        Timing.MOMENT: (datetime.timedelta(), 1),
-        Timing.DAY: (datetime.timedelta(minutes=setup.minutes), setup.frames),
-        Timing.SEASON: (datetime.timedelta(days=setup.days), setup.frames),
-    }[Timing[setup.timing]]
-    site = catch(lambda: msgspec.convert({"latitude": setup.latitude, "longitude": setup.longitude, "north": setup.north, "zone": setup.zone}, Site), exception=msgspec.ValidationError)().map_error(
-        lambda error: Fault.of(Reason.OUTSIDE, setup, error, member="a site the time zone database holds")
+
+    @catch(exception=OverflowError)
+    def study() -> Study:
+        start = datetime.datetime.combine(datetime.date(setup.year, setup.month, 1) + datetime.timedelta(days=setup.day - 1), datetime.time(setup.hour, setup.minute))
+        step, frames = {
+            Timing.MOMENT: (datetime.timedelta(), 1),
+            Timing.DAY: (datetime.timedelta(minutes=setup.minutes), setup.frames),
+            Timing.SEASON: (datetime.timedelta(days=setup.days), setup.frames),
+        }[Timing[setup.timing]]
+        return Study(start=start, step=step, frames=frames)
+
+    site = catch(Site, exception=ValueError)(latitude=setup.latitude, longitude=setup.longitude, north=setup.north, zone=setup.zone)
+    return paired(
+        site.map_error(partial(Fault.of, Reason.OUTSIDE, setup, member="a site the time zone database holds")),
+        study().map_error(partial(Fault.of, Reason.OUTSIDE, setup, member="Blender's solar study calendar")),
     )
-    return site.map(lambda held: (held, Study(start=start, step=step, frames=frames)))
 
 
 def sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types.Object]:
@@ -206,11 +219,7 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types.
     name = f"{scene.name} Sun"
 
     def keyed(
-        distance: float,
-        timing: Study,
-        position: SunPosition,
-        sun: bpy.types.Object,
-        following: tuple[tuple[bpy.types.NodeTree, tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float]], ...],
+        distance: float, timing: Study, position: SunPosition, sun: bpy.types.Object, following: tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]
     ) -> Outcome[None]:
         frames, located = (scene.frame_start + numpy.arange(timing.frames)).tolist(), position.vectors * distance
         rows = (
@@ -218,7 +227,7 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types.
             (sun, ("rotation_euler", 0), position.elevation - math.pi / 2.0),
             (sun, ("rotation_euler", 1), numpy.zeros_like(position.elevation)),
             (sun, ("rotation_euler", 2), -position.rotation),
-            *((owner, path, value(position)) for tree, follower in following for owner, path, value in channels(tree, *follower)),
+            *((tree, path, value(position)) for tree, path, value in following),
         )
         return written(sun, ("rotation_mode",), "XYZ").bind(
             lambda _: accumulated((
@@ -227,8 +236,12 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types.
             )).map(lambda _: None)
         )
 
-    def followed(tree: bpy.types.NodeTree) -> Outcome[tuple[tuple[bpy.types.NodeTree, tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float]], ...]]:
-        return followers(tree, identity).map(lambda nodes: tuple((tree, node) for node in nodes))
+    def followed(tree: bpy.types.NodeTree) -> Outcome[tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
+        return followers(tree, identity).bind(
+            lambda nodes: cleared(tree, (node for held in (frozenset(node for node, _ in nodes),) for node in tree.nodes if node not in held and Mark.read(identity, node).is_some())).map(
+                lambda _: tuple((tree, path, value) for node, heading in nodes for path, value in channels(node, heading))
+            )
+        )
 
     def lit() -> Outcome[tuple[bpy.types.Object, bpy.types.Light]]:
         seeded: Callable[[bpy.types.Light], Outcome[bpy.types.Light]] = lambda light: IRRADIANCE.write(light, 139.3).map(lambda _: light)
@@ -295,21 +308,11 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types.
 
     def placed(setup: SunSetup, site: Site, timing: Study) -> Outcome[bpy.types.Object]:
         return timing.positions(site, refraction=setup.refraction).bind(
-            lambda position: (
-                unkeyed(
-                    scene,
-                    identity,
-                    lambda tree, following: tuple(
-                        (node, 0.0) for held in (frozenset(node for node, _ in following),) for node in tree.nodes if node not in held and Mark.read(identity, node).is_some()
-                    ),
-                )
-                .bind(lambda _: paired(lit(), world_tree(scene).map(followed).default_value(Ok(()))))
-                .bind(
-                    lambda pair: (
-                        keyed(setup.distance, timing, position, pair[0][0], pair[1])
-                        .bind(lambda _: paths_placed(site, timing.start.year, Some(setup).filter(lambda held: held.use_paths)))
-                        .map(lambda _: pair[0][0])
-                    )
+            lambda position: paired(lit(), world_tree(scene).map(followed).default_value(Ok(()))).bind(
+                lambda pair: (
+                    keyed(setup.distance, timing, position, pair[0][0], pair[1])
+                    .bind(lambda _: paths_placed(site, timing.start.year, Some(setup).filter(lambda held: held.use_paths)))
+                    .map(lambda _: pair[0][0])
                 )
             )
         )
@@ -323,38 +326,22 @@ def world_tree(scene: bpy.types.Scene) -> Option[bpy.types.NodeTree]:
     return option.of_optional(scene.world).bind(lambda world: option.of_optional(world.node_tree))
 
 
-def unkeyed(
-    scene: bpy.types.Scene,
-    identity: Identity,
-    chosen: Callable[[bpy.types.NodeTree, tuple[tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float], ...]], Iterable[tuple[bpy.types.Node, float]]],
-) -> Outcome[None]:
-    """Clears sun channel keys of the world nodes `chosen` picks from the tree and its followers."""
-
-    def cleared(tree: bpy.types.NodeTree) -> Outcome[None]:
-        return (
-            followers(tree, identity)
-            .bind(
-                lambda following: accumulated(
-                    Animation(path=path, source=Keys(points=())).clear(owner) for node, heading in chosen(tree, following) for owner, path, _ in channels(tree, node, heading)
-                )
-            )
-            .map(lambda _: None)
-        )
-
-    return world_tree(scene).map(cleared).default_value(Ok(None))
+def cleared(tree: bpy.types.NodeTree, nodes: Iterable[bpy.types.Node], /) -> Outcome[None]:
+    """Clears the solar animation channels of the selected world nodes."""
+    return accumulated(Animation(path=path, source=Keys(points=())).clear(tree) for node in nodes for path, _ in channels(node, 0.0)).map(lambda _: None)
 
 
-def channels(owner: bpy.types.NodeTree, node: bpy.types.Node, heading: float) -> tuple[tuple[bpy.types.ID, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]:
-    """Returns owner, channel path ending at the member or its element, and position value per sun channel, the image sun heading applied."""
+def channels(node: bpy.types.Node, heading: float) -> tuple[tuple[RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]:
+    """Returns paths relative to the node tree and their solar values, including the image heading."""
     match node, id_path(node).to_optional():
         case bpy.types.ShaderNodeTexSky(), tuple(path):
             return (
-                (owner, (*path, "sun_elevation"), lambda position: position.elevation),
-                (owner, (*path, "sun_rotation"), lambda position: position.rotation),
-                *((owner, (*path, "sun_direction", axis), lambda position, axis=axis: position.vectors[:, axis]) for axis in range(3)),
+                ((*path, "sun_elevation"), lambda position: position.elevation),
+                ((*path, "sun_rotation"), lambda position: position.rotation),
+                *(((*path, "sun_direction", axis), lambda position, axis=axis: position.vectors[:, axis]) for axis in range(3)),
             )
         case bpy.types.ShaderNodeTexEnvironment(), tuple(path):
-            return ((owner, (*path, "texture_mapping", "rotation", 2), lambda position: position.rotation - heading),)
+            return (((*path, "texture_mapping", "rotation", 2), lambda position: position.rotation - heading),)
         case _:
             return ()
 
@@ -386,7 +373,9 @@ def sun_remove(call: Call[Empty]) -> Outcome[Answer]:
     """Removes the scene sun, its paths, and its keys."""
     return rooted(bpy.types.Scene, call.context).bind(
         lambda scene: (
-            unkeyed(scene, call.identity, lambda _, following: following)
+            world_tree(scene)
+            .map(lambda tree: followers(tree, call.identity).bind(lambda nodes: cleared(tree, (node for node, _ in nodes))))
+            .default_value(Ok(None))
             .bind(lambda _: removed_sun_blocks(blocks, call.identity))
             .map(lambda count: Done(notes=(("INFO", f"Removed {count} sun objects"),)))
             if (blocks := tuple(item for row in (SceneSun.sun, SceneSun.sky_band, SceneSun.analemmas) for item in row.serving(call.identity, scene)))

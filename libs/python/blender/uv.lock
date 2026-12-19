@@ -123,6 +123,15 @@ wheels = [
 ]
 
 [[package]]
+name = "cachetools"
+version = "8.0.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/8f/a366660659cbbb76e9667021694495a74d4078074320cd6d757aeaa79fa2/cachetools-8.0.5.tar.gz", hash = "sha256:cc2dbc2ee6c37e275b479eb2d3600582ac084a2018c19d2365be32f039264300", size = 55050, upload-time = "2026-12-01T22:56:24.833Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/57/5b/ccd719f903d8b6afef153162b51d90fb39fd3fa839203f717b61b6bf1594/cachetools-8.0.5-py3-none-any.whl", hash = "sha256:bfde872a3964b249d4d8ff61a426010e44b2fa95c1984685831f84ceb678dca6", size = 19843, upload-time = "2026-12-01T22:56:23.294Z" },
+]
+
+[[package]]
 name = "cattrs"
 version = "25.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1104,7 +1113,7 @@ wheels = [
 [[package]]
 name = "pyopencolorio-stubs"
 version = "0.1.0"
-source = { editable = "opencolorio-stubs" }
+source = { editable = "../stubs/pyopencolorio-stubs" }
 
 [package.dev-dependencies]
 dev = [
@@ -1115,7 +1124,7 @@ dev = [
 [[package]]
 name = "pyopencolorio-stubs-tests"
 version = "0.1.0"
-source = { virtual = "../../../tests/libs/python/blender/opencolorio-stubs" }
+source = { virtual = "../../../tests/libs/python/stubs/pyopencolorio-stubs" }
 dependencies = [
     { name = "hatchling" },
     { name = "opencolorio" },
@@ -1262,7 +1271,8 @@ dependencies = [
     { name = "numpy" },
     { name = "pytest" },
     { name = "rasm-blender-host" },
-    { name = "rasm-extension", extra = ["lighting", "pack", "render"] },
+    { name = "rasm-extension", extra = ["render"] },
+    { name = "rasm-rendering" },
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
@@ -1329,12 +1339,13 @@ name = "rasm-darkroom"
 version = "0.0.0"
 source = { virtual = "../../../products/apps/blender/darkroom" }
 dependencies = [
+    { name = "cachetools" },
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
     { name = "openimageio" },
-    { name = "rasm-extension", extra = ["lighting", "pack", "render"] },
+    { name = "rasm-extension", extra = ["pack", "render"] },
     { name = "rasm-imaging" },
     { name = "rasm-records" },
     { name = "rasm-rendering" },
@@ -1357,7 +1368,8 @@ dependencies = [
     { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-blender-host" },
-    { name = "rasm-extension", extra = ["lighting", "pack", "render"] },
+    { name = "rasm-extension", extra = ["render"] },
+    { name = "rasm-imaging" },
     { name = "rasm-records" },
     { name = "rasm-rendering" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
@@ -1382,14 +1394,11 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-lighting = [
-    { name = "rasm-imaging" },
-    { name = "rasm-rendering" },
-]
 pack = [
     { name = "blender-asset-tracer" },
 ]
 render = [
+    { name = "cachetools" },
     { name = "networkx" },
     { name = "opencolorio" },
     { name = "openimageio" },
@@ -1412,7 +1421,7 @@ dependencies = [
     { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-blender-host" },
-    { name = "rasm-extension", extra = ["lighting", "pack", "render"] },
+    { name = "rasm-extension", extra = ["render"] },
     { name = "rasm-imaging" },
     { name = "rasm-records" },
     { name = "rasm-rendering" },

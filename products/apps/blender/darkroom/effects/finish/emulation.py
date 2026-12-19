@@ -23,7 +23,7 @@ from rasm.blender.render.compositor.coordinates import Border, dimensions, exten
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.filters import blurred
 from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key, toggled, value
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.blender.render.outputs.framing import capacity
 from rasm.imaging.color.colorimetry import ycbcr_weights
 from rasm.imaging.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
@@ -378,9 +378,8 @@ emulation: Final = CompositorEffect(
     synonyms=("crt", "vhs", "tape", "analog", "video", "television", "tv", "scanlines", "phosphor", "retro", "ntsc", "composite", "jpeg", "compression", "glitch", "broadcast", "tube"),
     main=path_key(DISPLAY, SCANLINES, DARKENING),
     usual=(0.1, 0.8),
-    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Compression", "Emulation", "emulation"]
+__all__ = ["Compression", "emulation"]

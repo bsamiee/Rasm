@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
-from typing import TYPE_CHECKING
+from typing import Protocol, runtime_checkable, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, Some
@@ -17,7 +17,15 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Operation = Callable[[rna_enums.OperatorContextItems, bool], set[rna_enums.OperatorReturnItems]]
-type Setting = Scalar | tuple[Scalar, ...]
+type Setting = Scalar | tuple[Scalar, ...] | Mapping[str, Setting]
+
+
+@runtime_checkable
+class Identified(Protocol):
+    def __call__(self, *execution: *tuple["rna_enums.OperatorContextItems", bool], **properties: object) -> set["rna_enums.OperatorReturnItems"]: ...
+    def idname_py(self, /) -> str: ...
+    def get_rna_type(self, /) -> bpy.types.Struct: ...
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -30,56 +38,69 @@ def called(
     context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT",
     undo: bool = False,
     override: Option[bpy.types.ContextTempOverride] = NOTHING,
+    accept: frozenset["rna_enums.OperatorReturnItems"] = frozenset({"FINISHED", "RUNNING_MODAL", "INTERFACE", "PASS_THROUGH"}),
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-    """Calls a `bpy.ops` operator handle or `category.name` `bl_idname`, leaving Nothing-valued properties unset."""
+    """Returns the full native result when any accepted flag is present. An empty set accepts every result."""
     keywords = {key: value for key, held in properties.items() for value in (held.to_list() if isinstance(held, Some | Nothing) else (held,))}
 
-    def invoked(resolved: tuple[str, Operation]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+    def invoked(resolved: tuple[str, Identified]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         identifier, target = resolved
-        request = f"bpy.ops.{identifier}({', '.join(f'{key}={value!r}' for key, value in keywords.items())})"
+
+        def request() -> str:
+            return f"bpy.ops.{identifier}({', '.join(f'{key}={value!r}' for key, value in keywords.items())})"
+
         try:
             with override.default_with(nullcontext):
                 answer: frozenset[rna_enums.OperatorReturnItems] = frozenset(target(context, undo, **keywords))
         except AttributeError as error:
             return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=identifier))
         except (RuntimeError, TypeError) as error:
-            return Error(Fault.of(Reason.FAILED, request, error))
-        return Ok(answer).filter_with(
-            lambda returned: not returned.isdisjoint(("FINISHED", "RUNNING_MODAL", "INTERFACE")), lambda returned: Fault.of(Reason.FAILED, request, ", ".join(sorted(returned)))
-        )
+            return Error(Fault.of(Reason.FAILED, request(), error))
+        return Ok(answer).filter_with(lambda returned: not accept or not returned.isdisjoint(accept), lambda returned: Fault.of(Reason.FAILED, request(), ", ".join(sorted(returned))))
 
     return resolved_operator(operator).bind(invoked)
 
 
-def resolved_operator(operator: Operation | str, /) -> Outcome[tuple[str, Operation]]:
+def resolved_operator(operator: Operation | str, /) -> Outcome[tuple[str, Identified]]:
     """Resolves either a `category.name` `bl_idname` string or a live `bpy.ops` callable handle."""
     match operator:
         case str(bl_idname):
             match bl_idname.split(".", 1):
                 case [category, name] if category and name:
                     try:
-                        resolved: Operation = getattr(getattr(bpy.ops, category), name)
+                        resolved: Identified = getattr(getattr(bpy.ops, category), name)
                     except AttributeError as error:
                         return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=bl_idname))
                     return Ok((bl_idname, resolved))
                 case _:
                     return Error(Fault.of(Reason.INVALID, bl_idname, "expected 'category.name' bl_idname"))
         case handle:
-            return Ok((dotted(handle), handle))
+            return Ok((handle.idname_py(), handle)) if isinstance(handle, Identified) else Error(Fault.of(Reason.INVALID, handle, member="bpy.ops"))
 
 
-def dotted(operator: Operation, /) -> str:
+def operator_type(operator: Operation | str, /) -> Outcome[bpy.types.Struct]:
+    """Native operator properties used by Blender's hovered button."""
+
+    def definition(resolved: tuple[str, Identified]) -> Outcome[bpy.types.Struct]:
+        identifier, handle = resolved
+        try:
+            return Ok(handle.get_rna_type())
+        except KeyError as error:
+            return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=identifier))
+
+    return resolved_operator(operator).bind(definition)
+
+
+def dotted(operator: object, /) -> str:
     """Returns the `category.name` Python identifier of a `bpy.ops` operator handle."""
-    match getattr(operator, "idname_py", None):
-        case native if callable(native):
-            return str(native())
+    match operator:
+        case Identified() as native:
+            return native.idname_py()
         case _:
-            module = getattr(operator, "__module__", "").removeprefix("bpy.ops.")
-            name = getattr(operator, "__name__", "")
-            return f"{module}.{name}" if module and name else name
+            raise TypeError(operator)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 
-__all__ = ["Operation", "Setting", "called", "dotted"]
+__all__ = ["Operation", "Setting", "called", "dotted", "operator_type"]

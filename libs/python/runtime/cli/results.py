@@ -2,32 +2,37 @@
 
 from enum import StrEnum
 import sys
-from typing import Final
+from typing import BinaryIO, TextIO
 
-import sysexits
 lazy from expression import Error, Ok
 lazy import msgspec
+lazy import sysexits
 
-from rasm.records.faults import Reason
-lazy from rasm.records.faults import Outcome
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-EXITS: Final = frozendict[StrEnum, int]({
-    **dict.fromkeys((Reason.OUTSIDE, Reason.INVALID, Reason.ABSENT, Reason.UNMET), sysexits.EX_DATAERR),
-    Reason.UNREADABLE: sysexits.EX_NOINPUT,
-    Reason.UNWRITABLE: sysexits.EX_CANTCREAT,
-    Reason.FAILED: sysexits.EX_SOFTWARE,
-})
+lazy from rasm.records.faults import Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def exited(result: Outcome[object] | None, /) -> int:
-    """Writes a command's result on stdout as JSON lines, one per item of a tuple, or each distinct fault message on stderr.
+def reason_status(reason: StrEnum, /) -> int:
+    """Return a process status for a fault reason, including faults from other packages."""
+    match reason:
+        case Reason.OUTSIDE | Reason.INVALID | Reason.ABSENT | Reason.UNMET:
+            return sysexits.EX_DATAERR
+        case Reason.UNREADABLE:
+            return sysexits.EX_NOINPUT
+        case Reason.UNWRITABLE:
+            return sysexits.EX_CANTCREAT
+        case _:
+            return sysexits.EX_SOFTWARE
+
+
+def exited(result: Outcome[object] | None, /, *, stdout: BinaryIO | None = None, stderr: TextIO | None = None) -> int:
+    """Write JSON lines or distinct fault messages to the supplied streams, which default to standard output and error.
+
+    A tuple supplies one JSON line per item.
 
     Returns:
-        Zero for help, version, and written results. Integer results supply their own status. Faults use the status of their first reason or `EX_SOFTWARE` for a package-specific reason.
+        The integer carried by a success, the first fault's status on failure, or zero.
     """
     match result:
         case None:
@@ -35,13 +40,8 @@ def exited(result: Outcome[object] | None, /) -> int:
         case Ok(int(status)):
             return status
         case Ok(value):
-            sys.stdout.buffer.write(msgspec.json.Encoder().encode_lines(value if isinstance(value, tuple) else (value,)))
+            (sys.stdout.buffer if stdout is None else stdout).write(msgspec.json.Encoder().encode_lines(value if isinstance(value, tuple) else (value,)))
             return 0
         case Error(faults):
-            sys.stderr.writelines(dict.fromkeys(f"{fault.message}\n" for fault in faults))
-            return EXITS.get(faults[0].reason, sysexits.EX_SOFTWARE)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["EXITS", "exited"]
+            (sys.stderr if stderr is None else stderr).writelines(dict.fromkeys(f"{fault.message}\n" for fault in faults))
+            return reason_status(faults[0].reason)

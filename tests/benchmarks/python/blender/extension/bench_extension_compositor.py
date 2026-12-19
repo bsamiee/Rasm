@@ -1,6 +1,7 @@
 """Compositor stacks of `rasm.blender.render`: a layer stack of 1 or 32 layers read from and written into its node group, and an offered grade placed at its rank among a scene's entries."""
 
 from functools import partial
+import math
 from typing import override
 
 import bpy
@@ -8,7 +9,7 @@ from expression import Ok
 from expression.collections import seq
 import pytest
 
-from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.nodes.sockets import new_group
 from rasm.blender.nodes.terms import Expr
 from rasm.blender.render.compositor.catalog import OfferedEffects, Phase
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry
@@ -31,13 +32,13 @@ _ROUNDS = 30
 
 
 class _Grade(CompositorRecord, frozen=True):
-    """Pointwise grade effect a layer and a scene entry hold."""
+    """Scene-linear gain applied through Blender's Exposure node."""
 
     gain: float = 1.0
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        return Ok(shell.color)
+        return Ok(Expr(kind=bpy.types.CompositorNodeExposure, inputs=(("Image", shell.color), ("Exposure", math.log2(self.gain))), socket="Image", socket_type=bpy.types.NodeSocketColor))
 
 
 class _Finish(CompositorRecord, frozen=True):
@@ -52,9 +53,8 @@ class _Finish(CompositorRecord, frozen=True):
 
 
 def _offered() -> OfferedEffects:
-    """Offers a pointwise grade with a tint input, then a finish singleton ranked after it."""
-    grade = CompositorEffect(_Grade, interface=Interface(inputs=(Socket(key="tint", kind=bpy.types.NodeSocketColor, default_value=(1.0, 1.0, 1.0, 1.0)),)), pointwise=True)
-    return OfferedEffects(phases=(Phase(key="grade", members=(grade,)), Phase(key="finish", members=((CompositorEffect(_Finish, pointwise=True),),))))
+    """Offers a repeatable grade followed by a finish singleton."""
+    return OfferedEffects(phases=(Phase(key="grade", members=(CompositorEffect(_Grade, pointwise=True),)), Phase(key="finish", members=((CompositorEffect(_Finish, pointwise=True),),))))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -62,13 +62,13 @@ def _offered() -> OfferedEffects:
 
 @pytest.fixture(params=[pytest.param(1, id="layers=1"), pytest.param(32, id="layers=32")])
 def stack(request: pytest.FixtureRequest, registered: Registered, scene: bpy.types.Scene) -> tuple[LayerStackService, bpy.types.NodeTree, LayerStack]:
-    """Registers the stack extension over the offered effects and returns its service, the scene's empty head stack, and render pass layers each holding one grade of its own gain."""
+    """Holds layer storage in a detached native group while row edits schedule refreshes of attached scene graphs."""
     offered = _offered()
     extension = LayerStackExtension(rows=offered)
     service = settled(extension.bound(registered((offered, extension))))
     view = scene.view_layers[0].name
     record = LayerStack(tuple(StackLayer(f"layer_{index}", f"Layer {index:02d}", RenderPass(layer=view), (Entry(_Grade(gain=1.0 + index * 0.05)),)) for index in range(1, request.param + 1)))
-    return service, settled(service.made(scene, bpy.context)), record
+    return service, settled(new_group(bpy.types.CompositorNodeTree, "Layer Storage")), record
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

@@ -1,7 +1,6 @@
 """Emitter discovery through active Cycles output and nested shader trees."""
 
-from collections.abc import Iterable, Mapping
-from types import MappingProxyType
+from collections.abc import Iterable
 
 import bpy
 from expression import option
@@ -16,7 +15,6 @@ from ...nodes.trees import active_output, feeds, nested
 
 def strengths(material: bpy.types.Material) -> tuple[tuple[bpy.types.NodeSocketFloat, bool], ...]:
     """Returns linked or positive Emission and Principled BSDF strength sockets reaching active Cycles output, each with whether a valid unmuted link feeds it."""
-    emitted: Mapping[type[bpy.types.Node], str] = MappingProxyType({bpy.types.ShaderNodeEmission: "Strength", bpy.types.ShaderNodeBsdfPrincipled: "Emission Strength"})
     roots = option.of_optional(material.node_tree).to_list()
     fed = feeds(nested(roots))
 
@@ -34,14 +32,26 @@ def strengths(material: bpy.types.Material) -> tuple[tuple[bpy.types.NodeSocketF
             case bpy.types.NodeGroupInput() if path:
                 return ((path[-1], outer, path[:-1]) for outer in path[-1].inputs if outer.identifier == socket.identifier)
             case _:
-                return ((node, inner, path) for inner in node.inputs)
+                return ((node, inner, path) for inner in node.inputs if inner.enabled and not inner.is_unavailable)
 
-    states = reached(((output, socket, ()) for tree in roots for output in option.of_optional(tree.get_output_node("CYCLES")).to_list() for socket in output.inputs), expanded)
+    def emitted(node: bpy.types.Node, /) -> tuple[str, ...]:
+        match node:
+            case bpy.types.ShaderNodeEmission():
+                return ("Strength",)
+            case bpy.types.ShaderNodeBsdfPrincipled():
+                return ("Emission Strength",)
+            case _:
+                return ()
+
+    states = reached(
+        ((output, socket, ()) for tree in roots for output in option.of_optional(tree.get_output_node("CYCLES")).to_list() for socket in output.inputs if socket.enabled and not socket.is_unavailable),
+        expanded,
+    )
     found = dict.fromkeys(
         strength
         for node, socket, _ in states
         if socket.is_output and not node.mute
-        for identifier in option.of_optional(emitted.get(type(node))).to_list()
+        for identifier in emitted(node)
         for strength in socket_at(node.inputs, identifier).to_option().to_list()
         if isinstance(strength, bpy.types.NodeSocketFloat) and (strength in fed or strength.default_value > 0.0)
     )

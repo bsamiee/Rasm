@@ -1,38 +1,22 @@
-"""Blender registration of classes whose property declarations it skips."""
+"""Blender registration of RNA property factories wrapped in typing metadata."""
 
+import ast
 from collections.abc import Iterable
 from typing import override, Self
 
-from mypy.nodes import AssignmentStmt, RefExpr, TypeInfo
-from mypy.types import UnboundType
+from mypy.nodes import ClassDef, ListExpr, NameExpr, RefExpr, TupleExpr, TypeInfo
 
 from .modules import Module
 from .rules import Rule
 from .symbols import special
-from .traversal import descended
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
 class ErrorAnnotatedRegistration(Rule):
-    """Blender registers a class whose properties `Annotated` declares and creates none of them, as it reads `__annotations__` values as property definitions.
+    """Blender reads deferred property definitions directly from class annotations.
 
-    Bad:
-
-    ```
-    class Settings(bpy.types.PropertyGroup):
-        width: Annotated[float, bpy.props.FloatProperty()]
-
-
-    bpy.utils.register_class(Settings)
-    ```
-
-    Good:
-
-    ```
-    class Settings(bpy.types.PropertyGroup):
-        width: bpy.props.FloatProperty()
-    ```
+    An `Annotated` declaration around a `bpy.props` factory leaves the property unregistered, including classes passed to `register_classes_factory`.
     """
 
     code = 118
@@ -41,27 +25,39 @@ class ErrorAnnotatedRegistration(Rule):
     @override
     @classmethod
     def found(cls, file: Module, /) -> Iterable[Self]:
-        """Reports each `bpy.utils.register_class` of a class of the module annotating a field with `Annotated` anywhere in its declared type."""
+        calls = file.calls(("bpy.utils.register_class", "bpy.utils.register_classes_factory"))
+        if not calls:
+            return ()
 
-        def annotated(part: UnboundType) -> bool:
-            head, dot, rest = part.name.partition(".")
-            return head in file.tree.names and f"{file.tree.names[head].fullname}{dot}{rest}" in special("Annotated")
+        def symbol(node: ast.expr, /) -> str:
+            match node:
+                case ast.Name(id=name) if (definition := file.tree.names.get(name)) is not None:
+                    return definition.fullname
+                case ast.Attribute(value=receiver, attr=name) if owner := symbol(receiver):
+                    return f"{owner}.{name}"
+                case _:
+                    return ""
 
+        classes = {(node.lineno, node.name): node for node in ast.walk(file.source.tree) if isinstance(node, ast.ClassDef)}
+        known = {definition.info: classes.get((definition.line, definition.name)) for definition in file.nodes(ClassDef)}
+        sequences = {target.node: value.items for _, target, value in file.bindings if isinstance(target, NameExpr) and isinstance(value, TupleExpr | ListExpr) and file.written[target.node] == 1}
         return (
-            cls.at(
-                call,
-                f"`{file.line(call.callee)}({file.line(registered)})` registers `Annotated` property declarations, which Blender skips without an error, annotate each property with its `bpy.props` call, as Blender reads `__annotations__` values as property definitions",
+            cls.at(registered, f"`{target.name}` wraps RNA property `{field.target.id}` in `Annotated`, expose the `bpy.props` call directly to register it")
+            for owner, call in calls
+            for argument in call.args[:1]
+            for registered in (
+                (argument,)
+                if owner.endswith(".register_class")
+                else argument.items
+                if isinstance(argument, TupleExpr | ListExpr)
+                else sequences.get(argument.node, ())
+                if isinstance(argument, RefExpr)
+                else ()
             )
-            for _, call in file.calls(("bpy.utils.register_class",))
-            for registered in call.args[:1]
-            if isinstance(registered, RefExpr)
-            and isinstance(declaration := registered.node, TypeInfo)
-            and declaration.module_name == file.tree.fullname
-            and any(
-                isinstance(part, UnboundType) and annotated(part)
-                for part in descended(
-                    (statement.unanalyzed_type for statement in declaration.defn.defs.body if isinstance(statement, AssignmentStmt) and statement.unanalyzed_type is not None),
-                    lambda part: part.args if isinstance(part, UnboundType) else (),
-                )
-            )
+            if isinstance(registered, RefExpr) and isinstance(target := registered.node, TypeInfo)
+            if (definition := known.get(target)) is not None
+            for field in definition.body
+            if isinstance(field, ast.AnnAssign) and isinstance(field.target, ast.Name)
+            if isinstance(annotation := field.annotation, ast.Subscript) and symbol(annotation.value) in special("Annotated")
+            if any(isinstance(metadata, ast.Call) and (factory := symbol(metadata.func)).startswith("bpy.props.") and factory.endswith("Property") for metadata in ast.walk(annotation.slice))
         )

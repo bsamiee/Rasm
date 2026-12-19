@@ -13,8 +13,8 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.blender.data.ids.images import Tag
-from rasm.blender.nodes.content import Loaded
 from rasm.blender.nodes.expressions import EXPRESSIONS
+from rasm.blender.nodes.images import Loaded
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.stock import StockInput
@@ -22,11 +22,11 @@ from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector
 from rasm.blender.nodes.textures import Noise
 from rasm.blender.render.compositor.color_ops import with_alpha
 from rasm.blender.render.compositor.coordinates import Border, dimensions, extended, FrameSpace, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
 from rasm.blender.render.compositor.filters import blurred
 from rasm.blender.render.compositor.inputs import GraphInputs, path_key
 from rasm.blender.render.compositor.masks import luminance
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, origin, SEED, timing
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, origin, SEED
 from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
 from rasm.blender.render.compositor.shapes import PROFILE, profiled, rotated
 from rasm.blender.render.compositor.workspace import FilePath
@@ -369,14 +369,12 @@ displacement: Final = CompositorEffect(
     Displacement,
     interface=Interface(inputs=(LATER, INTERPOLATION), panels=(TWIRL, WAVE, TURBULENCE, SPHERE, LUMA, BUBBLES, RAINDROPS, MAP, GLASS)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("displace", "warp", "distort", "twirl", "swirl", "ripple", "wave", "turbulence", "bulge", "pinch", "spherize", "glass", "frosted glass", "raindrops", "refraction", "displacement map"),
     main=path_key(WAVE, AMPLITUDE),
     usual=(0.005, 0.05),
-    derives=(timing,),
     animates=Some(later),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Displacement", "MapReading", "displacement"]
+__all__ = ["MapReading", "displacement"]

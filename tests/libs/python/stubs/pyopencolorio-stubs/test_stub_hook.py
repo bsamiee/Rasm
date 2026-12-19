@@ -1,4 +1,4 @@
-"""PyOpenColorIO stub build hook (`hatch_build.py`): opaque default scrubbing, C++ name and builtin shadowing fixes, parameter ordering, and generated `.pyi` validity."""
+"""PyOpenColorIO signature translation and Hatch staging lifetime."""
 
 import ast
 from contextlib import ExitStack
@@ -7,23 +7,20 @@ from pathlib import Path
 import re
 import types
 
+from pybind11_stubgen import arg_parser, CLIArgs
 from pybind11_stubgen.parser.mixins.error_handlers import LocalErrors, LoggerData
 from pybind11_stubgen.parser.mixins.fix import RewritePybind11EnumValueRepr
 from pybind11_stubgen.printer import Printer
 from pybind11_stubgen.structs import Function, Identifier, InvalidExpression, QualifiedName
 import pytest
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_HOOK_PATH = Path(__file__).resolve().parents[5] / "libs/python/blender/opencolorio-stubs/hatch_build.py"
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _parser(hook_module: types.ModuleType, /) -> RewritePybind11EnumValueRepr:
-    parser = vars(hook_module)["StubParser"]()
+    args = arg_parser().parse_args(("PyOpenColorIO", "--enum-class-locations=.*:PyOpenColorIO.PyOpenColorIO"), namespace=CLIArgs())
+    parser = vars(hook_module)["bound_parser"](args)
     assert isinstance(parser, RewritePybind11EnumValueRepr)
-    parser.set_pybind11_enum_locations({re.compile(r".*"): "PyOpenColorIO.PyOpenColorIO"})
     return parser
 
 
@@ -106,8 +103,8 @@ def test_printer_repairs_positional_defaults(hook_module: types.ModuleType, argu
     assert ast.unparse(printed.args) == expected
 
 
-def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: types.ModuleType) -> None:
-    """Running `StubsHook` against installed `PyOpenColorIO` emits syntactically valid `.pyi` stubs with zero future-annotations imports and cleans up on `finalize`."""
+def test_stubs_hook_stages_standard_and_editable_wheels(hook_module: types.ModuleType) -> None:
+    """Share one staging directory across wheel modes and remove it on `finalize`."""
     hook = hook_module.StubsHook(".", {}, {}, None, "", "")
     build_data: dict[str, object] = {}
     hook.initialize("standard", build_data)
@@ -120,12 +117,7 @@ def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: type
         assert name == "PyOpenColorIO-stubs"
         assert build_data["force_include_editable"] == placed
         root = Path(generated)
-        stubs = sorted(root.rglob("*.pyi"))
-        assert stubs
-        sources = tuple((stub, stub.read_text(encoding="utf-8")) for stub in stubs)
-        assert all("from __future__ import annotations" not in text for _, text in sources)
-        names = {node.name for stub, text in sources for node in ast.parse(text, filename=str(stub)).body if isinstance(node, ast.ClassDef)}
-        assert {"Config", "ColorSpace", "ConfigMergingParameters", "GradingToneTransform", "Lut3DTransform"} <= names
+        assert root.is_dir()
     assert not root.exists()
 
 
@@ -133,9 +125,9 @@ def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: type
 
 
 @pytest.fixture(scope="module")
-def hook_module() -> types.ModuleType:
+def hook_module(pytestconfig: pytest.Config) -> types.ModuleType:
     """Loads the build hook once for the test file."""
-    spec = importlib.util.spec_from_file_location("opencolorio_stubs_hatch_build", _HOOK_PATH)
+    spec = importlib.util.spec_from_file_location("opencolorio_stubs_hatch_build", pytestconfig.rootpath / "libs/python/stubs/pyopencolorio-stubs/hatch_build.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)

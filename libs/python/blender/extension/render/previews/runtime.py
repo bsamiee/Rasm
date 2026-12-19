@@ -26,9 +26,9 @@ from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, p
 from rasm.records.fields import Case, label, NonNegative
 from rasm.records.stores import ContentHash
 
-from ...data.ids.ids import Handle, IdName
 from ...data.ids.images import filled, loaded, Tag
 from ...data.ids.ownership import kept_block, Mark, Ownership, Saved, tracked
+from ...data.ids.references import Handle, IdName
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Registrable
 from ...data.rna.descriptors import Descriptor, Value, written
@@ -46,7 +46,7 @@ from ...scene.objects import bound_corners, owned_object
 from ...scene.worlds import shaders
 from ..color.buffers import space_processor
 from ..compositor.entries import added_entry, Enabled
-from ..compositor.inputs import inputs_of
+from ..compositor.inputs import inputs_of, restored
 from ..compositor.motion import rate
 from ..outputs.framing import RESOLUTION
 from ..outputs.results import intermediate, INTERMEDIATES, RENDER_ORIGINS
@@ -104,7 +104,6 @@ class CameraPose(Enum):
 
 
 type Ambient = White | Studio
-type Restoring = Callable[[], Outcome[None]]
 
 
 class BlockOwnership(Registrable, Protocol):
@@ -203,6 +202,7 @@ class RoutedEntry(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     entry: bpy.types.SceneCompositorEffect
     group: bpy.types.NodeTree
+    values: Snapshot | None = None
 
     @classmethod
     def of(cls, source: bpy.types.Scene, enabled: Enabled) -> tuple[Self, ...]:
@@ -215,13 +215,6 @@ class RoutedEntry(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         )
 
 
-class PreviewStack(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Compositor entries of one preview render: ordered routed entries and the placement adding entries after them."""
-
-    routed: tuple[RoutedEntry, ...] = ()
-    placing: Callable[[Identity, bpy.types.Scene, bpy.types.Scene, Option[tuple[Raster, Raster]]], Outcome[Restoring]] = lambda _identity, _source, _scene, _rasters: Ok(lambda: Ok(None))
-
-
 class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Preview scene state of one render."""
 
@@ -229,7 +222,8 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     input: tuple[int, int] | NDArray[numpy.float32]
     world: Graph | bpy.types.World
     sun: Mapping[RnaPath, Value] | bpy.types.Light
-    stack: PreviewStack = PreviewStack()
+    entries: tuple[RoutedEntry, ...] = ()
+    place: Callable[[ExitStack, Identity, bpy.types.Scene, bpy.types.Scene, Option[tuple[Raster, Raster]]], Outcome[None]] | None = None
     transparent: bool = True
     surface: Option[PreviewMesh] = NOTHING
     material: Option[bpy.types.Material] = NOTHING
@@ -311,15 +305,16 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.image.made(identity, new_image).bind(graphed)
 
-    def stacked(self, identity: Identity, staging: Staging, scene: bpy.types.Scene, release: ExitStack) -> Outcome[Restoring]:
-        """Appends input and routed entries with their source inputs, removed when `release` closes, then runs the stack's placement, returning its removal."""
-        stack = staging.stack
+    def stacked(self, identity: Identity, staging: Staging, scene: bpy.types.Scene, release: ExitStack) -> Outcome[None]:
+        """Installs the input, routed entries and optional placement under the preview scene's lifetime."""
         width, height = staging.size
         greater = max(width, height)
         rasters = Some(staging.rasters.default_with(lambda: (raster := Raster(bounds=Region(right=width / greater, top=height / greater), shape=(height, width)), raster)))
 
-        def copied(held: bpy.types.SceneCompositorEffect, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-            return joined(lambda snapshot, inputs: snapshot.apply(inputs).outcome, inputs_of(held).bind(Snapshot.capture), inputs_of(entry)).map(lambda _: None)
+        def copied(held: RoutedEntry, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
+            return joined(lambda snapshot, inputs: snapshot.apply(inputs).outcome, inputs_of(held.entry).bind(Snapshot.capture), inputs_of(entry)).bind(
+                lambda _: restored(identity, entry, held.values).map(lambda _: None) if held.values is not None else Ok(None)
+            )
 
         @cache
         def isolated(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
@@ -350,8 +345,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 .of_optional(try_downcast(numpy.ndarray, staging.input))
                 .map(lambda pixels: self.input_built(identity, pixels).bind(lambda group: added_entry(release, scene, group)).map(lambda _: None))
                 .default_value(Ok(None))
-                .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: added_entry(release, scene, tree)).bind(lambda entry: copied(held.entry, entry)) for held in stack.routed))
-                .bind(lambda _: stack.placing(identity, staging.source, scene, rasters))
+                .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: added_entry(release, scene, tree)).bind(lambda entry: copied(held, entry)) for held in staging.entries))
+                .bind(lambda _: staging.place(release, identity, staging.source, scene, rasters) if staging.place is not None else Ok(None))
             )
 
     @contextmanager
@@ -360,7 +355,10 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         release = ExitStack()
 
         def undone(request: object, step: Callable[[], object]) -> None:
-            release.callback(released_step, identity, lambda: catch(step, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, request)))
+            def restored() -> None:
+                identity.telemetry.faulted(catch(step, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, request)))
+
+            release.callback(restored)
 
         def lit(light: bpy.types.Object, data: bpy.types.Light) -> Outcome[None]:
             def relit() -> None:
@@ -402,6 +400,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                         .bind(lambda clips: paired(assigned(data, {**dict(clips), **lens}), assigned(camera, transform)))
                         .map(lambda _: None)
                     )
+                case bpy.types.Object(data=bpy.types.Camera()):
+                    return Ok(None)
                 case bpy.types.Object() as subject:
                     rotation = Vector((-0.55, 0.8, -0.5)).to_track_quat("-Z", "Y").to_euler()
                     with bpy.context.temp_override(scene=scene):
@@ -426,11 +426,22 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             pieces: tuple[tuple[tuple[PreviewMesh, tuple[bpy.types.Object, bpy.types.Mesh]], ...], tuple[bpy.types.Object, bpy.types.Camera], tuple[bpy.types.Object, bpy.types.Light]],
         ) -> Outcome[bpy.types.Scene]:
             shapes, (camera, lens), (light, data) = pieces
+            viewpoint = staging.viewpoint
+            selected = viewpoint if isinstance(viewpoint, bpy.types.Object) and isinstance(viewpoint.data, bpy.types.Camera) else camera
+            prior = scene.camera
+
+            def restored() -> None:
+                scene.camera = prior
+
+            def mounted(_: None) -> Outcome[None]:
+                undone(scene, restored)
+                return written(scene, ("camera",), selected).map(lambda _: None)
+
             return (
-                paired(meshed(scene, shapes), written(scene, ("camera",), camera))
+                meshed(scene, shapes)
+                .bind(mounted)
                 .bind(lambda _: paired(lit(light, data), aimed(scene, camera, lens), environment(scene)))
                 .bind(lambda _: self.stacked(identity, staging, scene, release))
-                .map(lambda restoring: release.callback(released_step, identity, restoring))
                 .map(lambda _: scene)
             )
 
@@ -497,17 +508,17 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         viewpoint: CameraPose | bpy.types.Object | None = None,
         working: WorkingSpace | str | None = None,
     ) -> Outcome[NDArray[numpy.float32]]:
-        """Renders pixels through entries, with an optional round trip from another working space."""
+        """Renders pixels through entries, using a camera viewpoint or framing an object, with an optional working-space round trip."""
         channels = pixels.shape[2]
         lighting = PreviewLighting()
-        stack = PreviewStack(routed=tuple(RoutedEntry(entry=entry, group=group) for entry in entries for group in option.of_optional(entry.node_group).to_list()))
+        routed = tuple(RoutedEntry(entry=entry, group=group) for entry in entries for group in option.of_optional(entry.node_group).to_list())
         point = CameraPose.TOP if viewpoint is None else viewpoint
 
         def sampled(plane: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
             return (
                 lighting
                 .prepared()
-                .bind(lambda prepared: self.rendered(identity, Staging(source=scene, input=plane, world=prepared[0], sun=lighting.sun, stack=stack, viewpoint=point)))
+                .bind(lambda prepared: self.rendered(identity, Staging(source=scene, input=plane, world=prepared[0], sun=lighting.sun, entries=routed, viewpoint=point)))
                 .map(lambda readback: readback.plane[..., :channels])
             )
 
@@ -593,14 +604,6 @@ class Sampling(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def released_step(identity: Identity, step: Callable[[], Outcome[object]]) -> None:
-    """Runs one release step, logging its faults."""
-    identity.telemetry.faulted(step())
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 SURFACE_OBJECTS: Final[Mapping[PreviewMesh, PreviewObject[bpy.types.Mesh]]] = MappingProxyType({
@@ -618,4 +621,4 @@ SUN_OBJECT: Final[PreviewObject[bpy.types.Light]] = PreviewObject(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Ambient", "CameraPose", "PreviewLighting", "PreviewMesh", "PreviewScene", "PreviewStack", "Restoring", "RoutedEntry", "Sampling", "Staging", "Studio", "White"]
+__all__ = ["Ambient", "CameraPose", "PreviewLighting", "PreviewMesh", "PreviewScene", "RoutedEntry", "Sampling", "Staging", "Studio", "White"]

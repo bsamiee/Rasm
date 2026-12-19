@@ -24,8 +24,10 @@ lazy from uharfbuzz import OTNameIdPredefined
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
 
+lazy from ..shaping.runs import Binary
 lazy from .declaration import Face, Faces, OrnamentFace
-lazy from .glyphs import Anchor, Glyph, Info, Joinings, Ornament, role, Side, Source, traced, VerticalMetrics
+lazy from .glyphs import Anchor, Glyph, Info, Ornament, role, Side, Source, traced, VerticalMetrics
+lazy from .joining import Joinings
 lazy from .layout import Chain, Contextual, Ligatures, Single, subtables
 lazy from .names import Form, GlyphName
 lazy from .tables import Header
@@ -58,11 +60,11 @@ class _Claims:
 # --- [SOURCES]
 
 
-def imported(original: bytes, face: Faces, joinings: Joinings, /) -> Outcome[Source]:
+def imported(original: bytes | Binary, face: Faces, joinings: Joinings, /) -> Outcome[Source]:
     """Reads a TrueType or CFF original into a source under a face's design record.
 
     Args:
-        original: Font file contents the face is rebuilt from.
+        original: Font bytes or an open binary reader with the original face.
         face: Design record the source carries.
         joinings: Unicode joining type and group of each code point `fetched` read.
 
@@ -71,7 +73,7 @@ def imported(original: bytes, face: Faces, joinings: Joinings, /) -> Outcome[Sou
     """
 
     def read() -> Outcome[Source]:
-        font = TTFont(BytesIO(original), lazy=True, recalcBBoxes=False, recalcTimestamp=False)
+        font = original.tables if isinstance(original, Binary) else TTFont(BytesIO(original), lazy=True, recalcBBoxes=False, recalcTimestamp=False)
         cmap, advances, order = font.getBestCmap() or {}, font["hmtx"].metrics, font.getGlyphOrder()
         glyphs = font.getGlyphSet()
 
@@ -330,8 +332,3 @@ def imported(original: bytes, face: Faces, joinings: Joinings, /) -> Outcome[Sou
         return read()
     except (TTLibError, msgspec.ValidationError, KeyError) as error:
         return Error(Fault.of(Reason.UNREADABLE, face.postscript, error))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["imported"]

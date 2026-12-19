@@ -9,8 +9,8 @@ import numpy
 import pytest
 
 from rasm.blender.data.ids.evaluation import hit, instances, meshed, Update
-from rasm.blender.data.ids.ids import Handle, holder, IdName, retained
 from rasm.blender.data.ids.images import aspect, ImageTag, load_imbuf, pixels, read_pixels_into, Tag
+from rasm.blender.data.ids.references import Handle, holder, IdName, retained
 from rasm.blender.data.lifecycle.events import Change
 from rasm.blender.data.lifecycle.registration import DepsgraphHandler
 from rasm.blender.data.rna.descriptors import written

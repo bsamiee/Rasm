@@ -53,25 +53,22 @@ def rgb_to_hsv(rgb: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
     return numpy.ascontiguousarray(numpy.stack((hue, saturation, maximum), axis=-1), dtype=numpy.float32)
 
 
-def warp_plane(plane: NDArray[numpy.float32], x: NDArray[numpy.float32], y: NDArray[numpy.float32], *, filtername: str, filterwidth: float) -> Outcome[NDArray[numpy.float32]]:
-    """Warps a float32 plane at pixel coordinates `(x, y)` using `OpenImageIO.ImageBufAlgo.st_warp`."""
-    height, width, channels = plane.shape
-    s = (x + numpy.float32(0.5)) / numpy.float32(width)
-    t = (y + numpy.float32(0.5)) / numpy.float32(height)
-    st = OpenImageIO.ImageBuf(numpy.ascontiguousarray(numpy.stack((s, t), axis=-1), dtype=numpy.float32))
-    source = OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane, dtype=numpy.float32))
-    roi = OpenImageIO.ROI(0, width, 0, height, 0, 1, 0, channels)
-    return checked(OpenImageIO.ImageBufAlgo.st_warp(source, st, filtername, filterwidth, flip_t=False, roi=roi)).bind(pixels)
-
-
 def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: TemporalFrame | None = None, following: TemporalFrame | None = None) -> Outcome[NDArray[numpy.float32]]:
     """Motion-compensated temporal reconstruction of `center` from optional previous/following frames preserving center alpha."""
-    if center.color.ndim != 3 or center.color.shape[0] == 0 or center.color.shape[1] == 0 or center.color.shape[2] != 4 or center.motion.shape != center.color.shape:
-        return Error(Fault.of(ImagingReason.SHAPE_MISMATCH, reconstruct, (center.color.shape, center.motion.shape), member="nonempty (H, W, 4) RGBA color and XYZW motion planes"))
-    height, width = center.color.shape[:2]
-    mismatched = next((neighbor for neighbor in (previous, following) if neighbor is not None and (neighbor.color.shape != center.color.shape or neighbor.motion.shape != center.color.shape)), None)
-    if mismatched is not None:
-        return Error(Fault.of(ImagingReason.SHAPE_MISMATCH, reconstruct, (mismatched.color.shape, mismatched.motion.shape), member=f"neighbor matching center shape {center.color.shape}"))
+    match center.color.shape:
+        case (height, width, 4) if height and width and center.motion.shape == center.color.shape:
+            pass
+        case _:
+            return Error(Fault.of(ImagingReason.SHAPE_MISMATCH, reconstruct, (center.color.shape, center.motion.shape), member="nonempty (H, W, 4) RGBA color and XYZW motion planes"))
+
+    neighbors = tuple((frame, toward, reverse, direction) for frame, toward, reverse, direction in ((previous, 0, 2, 1.0), (following, 2, 0, -1.0)) if frame is not None)
+    match next((frame for frame, *_ in neighbors if frame.color.shape != center.color.shape or frame.motion.shape != center.motion.shape), None):
+        case TemporalFrame(color=color, motion=motion):
+            return Error(Fault.of(ImagingReason.SHAPE_MISMATCH, reconstruct, (color.shape, motion.shape), member=f"neighbor matching center shape {center.color.shape}"))
+        case None if not neighbors:
+            return Ok(numpy.ascontiguousarray(center.color, dtype=numpy.float32))
+        case None:
+            pass
 
     current_straight = unassociated(center.color)[..., :3]
     current_hsv = rgb_to_hsv(current_straight)
@@ -84,11 +81,13 @@ def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: Temp
     def contribution(neighbor: TemporalFrame, toward: int, reverse: int, direction: float) -> Outcome[NDArray[numpy.float32]]:
         vectors = center.motion[..., toward : toward + 2]
         dx, dy = vectors[..., 0], vectors[..., 1]
-        y = row_f - numpy.float32(direction) * dy
-        x = col_f + numpy.float32(direction) * dx
+        x, y = col_f + direction * dx, row_f - direction * dy
         inside = (y >= 0.0) & (y <= height - 1.0) & (x >= 0.0) & (x <= width - 1.0)
-        safe_x = numpy.where(inside, x, numpy.float32(0.0))
-        safe_y = numpy.where(inside, y, numpy.float32(0.0))
+        mapping = OpenImageIO.ImageBuf(numpy.stack(((numpy.where(inside, x, 0.0) + 0.5) / width, (numpy.where(inside, y, 0.0) + 0.5) / height), axis=-1, dtype=numpy.float32))
+
+        def warped(plane: NDArray[numpy.float32], filtername: str, width: float) -> Outcome[NDArray[numpy.float32]]:
+            source = OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane))
+            return checked(OpenImageIO.ImageBufAlgo.st_warp(source, mapping, filtername, width, flip_t=False)).bind(pixels)
 
         def blended(warped: NDArray[numpy.float32], returned: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
             agreed = inside & (warped[..., 3] > 0.0) & numpy.all(numpy.abs(returned - vectors) <= settings.tolerance, axis=-1)
@@ -101,13 +100,8 @@ def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: Temp
             weight = numpy.where(agreed, numpy.clip(similarity, 0.0, 1.0).prod(axis=-1) * numpy.float32(settings.max_weight), numpy.float32(0.0)).astype(numpy.float32)
             return numpy.asarray(weight[..., None] * (rgb - current_straight), dtype=numpy.float32)
 
-        return warp_plane(neighbor.color, safe_x, safe_y, filtername="triangle", filterwidth=2.0).bind(
-            lambda warped: warp_plane(neighbor.motion[..., reverse : reverse + 2], safe_x, safe_y, filtername="box", filterwidth=1.0).map(lambda returned: blended(warped, returned))
-        )
+        return warped(neighbor.color, "triangle", 2.0).bind(lambda color: warped(neighbor.motion[..., reverse : reverse + 2], "box", 1.0).map(lambda returned: blended(color, returned)))
 
-    neighbors = tuple((frame, toward, reverse, direction) for frame, toward, reverse, direction in ((previous, 0, 2, 1.0), (following, 2, 0, -1.0)) if frame is not None)
-    if not neighbors:
-        return Ok(numpy.ascontiguousarray(center.color, dtype=numpy.float32))
     alpha = center.color[..., 3:4]
     return accumulated(starmap(contribution, neighbors)).map(
         lambda deltas: numpy.ascontiguousarray(numpy.concatenate((sum((alpha * delta for delta in deltas), start=center.color[..., :3]), alpha), axis=-1), dtype=numpy.float32)

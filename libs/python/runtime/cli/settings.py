@@ -25,35 +25,18 @@ class Folder(StrEnum):
     RUNTIME = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_FLAG: Final = "log-{}".format
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _bounded(_: type, settings: Settings, /) -> None:
-    """Refuses log settings outside their bounds, from a flag, a variable, or the defaults alike, as a usage error naming each flag."""
-    match settings.log.refused:
-        case (_, *_) as refused:
-            raise ValueError(f"{', '.join(f'--{_FLAG(name)}' for name in refused)} below its bound")
-        case _:
-            pass
-
-
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-@Parameter(name="*", group=Group.create_ordered("Process"), validator=_bounded)
+@Parameter(name="*", group=Group.create_ordered("Process"))
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Settings:
-    """Settings every tool reads before its command, each a flag and the variable `<TOOL>_<FLAG>` a `cyclopts.config.Env` source of the tool's meta app names, a log field left unset by both reading `LOG_<FIELD>`.
+    """Process options for a Cyclopts meta command.
 
-    Log fields are the flags `--log-<field>`, `--log-filter` taking comma-separated `<logger>=<level>` pairs, and a size, age, or count outside its bounds is refused as a usage error.
-    Each field's description is its `doc`.
+    Log options use `--log-<field>`. A meta app's `cyclopts.config.Env` source can also supply them. Log fields omitted by both use `LogSettings` defaults.
     """
 
-    log: Annotated[LogSettings, Parameter(name="*", name_transform=_FLAG)] = field(default_factory=LogSettings, doc="Levels and rotation of the log.")
+    log: Annotated[LogSettings, Parameter(name="*", name_transform="log-{}".format)] = field(default_factory=LogSettings, doc="Levels and rotation of the log.")
     log_target: str = field(
         default="file", doc="Destination of the log: `file` for the rotated file `<log folder>/<tool>.log` every process of the tool appends to, `stderr` for the standard error a container collects."
     )
@@ -83,7 +66,3 @@ class Settings:
 
 
 DEFAULTS: Final = Settings()
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["DEFAULTS", "Folder", "Settings"]

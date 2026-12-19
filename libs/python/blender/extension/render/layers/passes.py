@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 import enum
 import functools
-from itertools import groupby
+from itertools import groupby, starmap
 from typing import Final, Self
 
 import bpy
@@ -18,14 +18,14 @@ from rasm.records.fields import label
 
 from ...commands.native import called
 from ...commands.operators import Answer, tallied, Unchanged
-from ...data.ids.ownership import retained
+from ...data.ids.ownership import retained, tracked
 from ...data.lifecycle.identity import Identity
 from ...data.rna.conditions import Condition, Setting
-from ...data.rna.descriptors import Descriptor, written
-from ...data.rna.paths import id_data, rooted, Struct
+from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.paths import id_data, RnaPath, rooted, Struct
 from ...errors import HostReason
-from ...nodes.sockets import socket_at
-from ...nodes.trees import nested
+from ...nodes.sockets import new_group, socket_at
+from ...nodes.trees import created, nested
 from ...scene.materials import stored, Utility
 from ...settings.presets import Preset
 from ...ui.layout.presets import Listing
@@ -113,15 +113,6 @@ class CryptomatteKind(PassFlag):
 EMISSION, ENVIRONMENT, OCCLUSION, DEPTH = (
     Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
 )
-DENOISING_ALBEDO: Final = "Denoising Albedo"
-DENOISING_DIFFUSE_ALBEDO: Final = "Denoising Diffuse Albedo"
-DENOISING_SPECULAR_ALBEDO: Final = "Denoising Specular Albedo"
-DENOISING_NORMAL: Final = "Denoising Normal"
-DENOISING_ROUGHNESS: Final = "Denoising Roughness"
-DENOISING_DEPTH: Final = "Denoising Depth"
-CYCLES_DENOISING_PASSES: Final = (DENOISING_ALBEDO, DENOISING_SPECULAR_ALBEDO, DENOISING_NORMAL, DENOISING_ROUGHNESS, DENOISING_DEPTH)
-CYCLES_DENOISING_MOTION_PASSES: Final = ("Denoising Backward Motion", "Denoising Specular Motion")
-EEVEE_DENOISING_PASSES: Final = (DENOISING_DEPTH, DENOISING_NORMAL, DENOISING_ROUGHNESS, DENOISING_DIFFUSE_ALBEDO, DENOISING_SPECULAR_ALBEDO)
 ENGINE: Final = Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["engine"])
 CYCLES: Final = Setting(descriptor=ENGINE, accepted=("CYCLES",))
 EEVEE: Final = Setting(descriptor=ENGINE, accepted=("BLENDER_EEVEE",))
@@ -243,15 +234,45 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
 # --- [PASSES]
 
 
-def denoising_passes(engine: str, *, motion: bool = False) -> tuple[str, ...]:
-    """Returns Blender 5.4 Render Layers denoising pass names for `engine`."""
-    match engine:
-        case "BLENDER_EEVEE":
-            return EEVEE_DENOISING_PASSES
-        case "CYCLES":
-            return (*CYCLES_DENOISING_PASSES, *CYCLES_DENOISING_MOTION_PASSES) if motion else CYCLES_DENOISING_PASSES
-        case _:
-            return ()
+def denoising_guides(outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[str | None, str | None]:
+    """Selects native albedo and normal identifiers, preferring a family's own color pass when available."""
+    colors = family.map(lambda held: sorted(flag.prop.name for flag in PassFlags.of().families[held][LightSlot.COLOR])).default_value([])
+    albedo = next((outputs[name] for name in (*colors, "Denoising Albedo", "Denoising Diffuse Albedo") if name in outputs), None)
+    return albedo, outputs.get("Denoising Normal")
+
+
+def enabled_outputs(node: bpy.types.Node) -> dict[str, str]:
+    """Returns enabled socket identifiers by their native output names in socket order."""
+    return {socket.name: socket.identifier for socket in node.outputs if socket.enabled}
+
+
+def render_layers[T](
+    scene: bpy.types.Scene, layers: Iterable[str], read: Callable[[bpy.types.ViewLayer, bpy.types.CompositorNodeRLayers], Outcome[T]], nodes: Iterable[bpy.types.Node] = ()
+) -> Outcome[dict[str, T]]:
+    """Reads each requested layer's native pass declaration while its Render Layers node is live."""
+    borrowed = {node.layer: node for node in nodes if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene}
+
+    def observed(requested: tuple[bpy.types.ViewLayer, ...]) -> Outcome[dict[str, T]]:
+        if not requested:
+            return Ok({})
+        requested[0].update_render_passes()
+        with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+
+            @functools.cache
+            def temporary() -> Outcome[bpy.types.CompositorNodeRLayers]:
+                made = new_group(bpy.types.CompositorNodeTree, bpy.types.CompositorNodeRLayers.__name__)
+                return tracked(scope, bpy.data.node_groups.remove, made).bind(lambda tree: created(tree, bpy.types.CompositorNodeRLayers))
+
+            def declared(layer: bpy.types.ViewLayer) -> Outcome[T]:
+                match borrowed.get(layer.name):
+                    case bpy.types.CompositorNodeRLayers() as node:
+                        return read(layer, node)
+                    case _:
+                        return temporary().bind(lambda node: written(node, ("layer",), layer.name).bind(lambda _: read(layer, node)))
+
+            return accumulated(declared(layer).map(lambda found: (layer.name, found)) for layer in requested).map(dict[str, T])
+
+    return accumulated(layer_of(scene, name) for name in dict.fromkeys(layers)).bind(observed)
 
 
 # --- [LAYERS]
@@ -321,24 +342,25 @@ def layer_listing[T: msgspec.Struct](
 # --- [REQUESTS]
 
 
-def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple[PassRequest, ...]) -> Outcome[None]:
-    """Enables the passes each request needs and full compositor precision where one asks, faulting unmet conditions."""
+def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple[PassRequest, ...], *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+    """Resolves requests and writes each required native setting once."""
 
-    def met(request: PassRequest) -> Outcome[None]:
-        gate: Outcome[None] = request.condition.map(lambda condition: condition.check(context, Some(scene))).default_value(Ok(None))
-        return (
-            gate
-            .bind(lambda _: layer_of(scene, request.layer))
-            .bind(
-                lambda layer: accumulated((
-                    *(written(layer, flag.path, value=True) for flag in sorted(request.flags, key=lambda flag: flag.path)),
-                    *((written(scene, ("render", "compositor_precision"), "FULL"),) if request.precise else ()),
-                ))
+    def enable(layers: tuple[bpy.types.ViewLayer, ...]) -> Outcome[None]:
+        flags = dict.fromkeys((layer, flag.path) for layer, request in zip(layers, requests, strict=True) for flag in sorted(request.flags, key=lambda member: member.path))
+        with ExitStack() as rollback:
+
+            def changed(owner: Struct, path: RnaPath, *, value: Value = True) -> Outcome[None]:
+                return written(owner, path, value).map(lambda prior: prior.map(lambda held: rollback.callback(written, owner, path, held))).map(lambda _: None)
+
+            writes = accumulated((*starmap(changed, flags), *((changed(scene, ("render", "compositor_precision"), value="FULL"),) if any(request.precise for request in requests) else ()))).map(
+                lambda _: None
             )
-            .map(lambda _: None)
-        )
+            return retained(writes, rollback, scope)
 
-    return accumulated(map(met, requests)).map(lambda _: None)
+    def resolved(request: PassRequest) -> Outcome[bpy.types.ViewLayer]:
+        return request.condition.map(lambda condition: condition.check(context, Some(scene))).default_value(Ok(None)).bind(lambda _: layer_of(scene, request.layer))
+
+    return accumulated(map(resolved, requests)).bind(enable)
 
 
 def synced(scene: bpy.types.Scene, identity: Identity) -> Outcome[None]:
@@ -401,15 +423,6 @@ def synced(scene: bpy.types.Scene, identity: Identity) -> Outcome[None]:
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
-    "CYCLES_DENOISING_MOTION_PASSES",
-    "CYCLES_DENOISING_PASSES",
-    "DENOISING_ALBEDO",
-    "DENOISING_DEPTH",
-    "DENOISING_DIFFUSE_ALBEDO",
-    "DENOISING_NORMAL",
-    "DENOISING_ROUGHNESS",
-    "DENOISING_SPECULAR_ALBEDO",
-    "EEVEE_DENOISING_PASSES",
     "EMISSION",
     "ENVIRONMENT",
     "OCCLUSION",
@@ -420,9 +433,11 @@ __all__ = [
     "PassFlags",
     "PassRequest",
     "assign_use",
-    "denoising_passes",
+    "denoising_guides",
+    "enabled_outputs",
     "layer_listing",
     "layer_of",
+    "render_layers",
     "required",
     "solo_uses",
     "soloed",

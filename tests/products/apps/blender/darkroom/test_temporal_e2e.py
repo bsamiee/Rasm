@@ -1,25 +1,31 @@
 """End-to-end sparse temporal queue preparation, mid-run cancellation, corrupted-receipt auto-repair, and resumed scene-linear delivery."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from itertools import repeat, takewhile
 from pathlib import Path
 import subprocess
-from types import SimpleNamespace
 
 import anyio
 import bpy
 from expression import Option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+import numpy
 import pytest
 
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.render.sessions.planning import RenderScope, Sent
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
-from rasm.blender_host.plugin import CallOp
+from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
 from rasm.records.stores import RecordFile
+from rasm.rendering.batch.control import Request
+from rasm.rendering.batch.host import HostCommands, RunCommand, RunFile
 from rasm.rendering.batch.processes import terminate_child
-from rasm.rendering.batch.queue import Progress
+from rasm.rendering.batch.queue import Ending, Progress, PROGRESS_DECODER
+from rasm.rendering.batch.supervision import LocalMachine, Run
 from rasm.testing.outcomes import settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -36,29 +42,28 @@ class _CaptureRecord(msgspec.Struct, frozen=True, kw_only=True):
 
 
 @pytest.mark.enable_socket
+@pytest.mark.blender_replay
 @pytest.mark.timeout(180)
 def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_delivers(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, scene_proof: SimpleNamespace, blender_artifacts: Path, call_op: CallOp
+    identity: Identity,
+    temporal_delivery: bpy.types.Scene,
+    motion_scene: tuple[bpy.types.Object, tuple[tuple[int, int, float], ...]],
+    blender_artifacts: Path,
+    prepare_queue: Callable[[Path, RenderScope], tuple[HostCommands, Sent]],
 ) -> None:
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer
     assert layer is not None
 
-    camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = 1, 10, 2
-    configure_cycles_cpu(camera_scene)
-    camera_scene.view_layers.new("Unused").use = False
+    _, samples = motion_scene
+    delivery = tuple(range(1, len(samples) + 1, 2))
+    temporal_delivery.frame_start, temporal_delivery.frame_end, temporal_delivery.frame_step = delivery[0], len(samples), delivery[1] - delivery[0]
+    configure_cycles_cpu(temporal_delivery)
+    temporal_delivery.view_layers.new("Unused").use = False
     layer.use_pass_vector = False
-    scene_proof.animate()
-    attach_exr_compositor_sink(camera_scene, directory=blender_artifacts / "composite", exposure=1.0)
-    camera_scene.frame_set(3, subframe=0.25)
+    attach_exr_compositor_sink(temporal_delivery, directory=blender_artifacts / "composite", exposure=1.0)
+    temporal_delivery.frame_set(3, subframe=0.25)
 
-    settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(camera_scene)
-    settings.enabled = True
-    settings.value = 1.0
-    settings.max_weight = 0.25
-    settings.tolerance = 0.125
-
-    host, receipt, dispatch = darkroom.configure_queue(blender_artifacts, render_output=blender_artifacts)
     source = blender_artifacts / "Motion_001.blend"
     assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
 
@@ -66,25 +71,22 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     prior.parent.mkdir(parents=True)
     prior.write_bytes(b"prior delivery")
 
-    log = darkroom.identity.telemetry.logs / f"{darkroom.identity.identifier(darkroom.run_host.RunCommand.RENDER)}.log"
+    log = identity.telemetry.logs / f"{identity.identifier(RunCommand.RENDER)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
-    assert settled(call_op(darkroom.identity, dispatch, {"scope": "LAYER"})) == {"FINISHED"}
-    assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
+    host, sent = prepare_queue(blender_artifacts, RenderScope.LAYER)
+    assert (temporal_delivery.frame_current, temporal_delivery.frame_subframe, layer.use_pass_vector, temporal_delivery.view_layers["Unused"].use) == (3, 0.25, False, False)
 
-    pending = receipt.dispatched
-    assert isinstance(pending, Some), pending
-    sent = darkroom.wait_for_sent(host, pending.value)
     base, temporal = sent.queue.jobs
     assert temporal.prerequisites == (0,)
-    assert tuple(base.frames.numbers) == tuple(temporal.frames.numbers) == scene_proof.delivery
+    assert tuple(base.frames.numbers) == tuple(temporal.frames.numbers) == delivery
     assert base.raw_frames == (1, 2, 3, 4, 5, 6, 7, 9, 10)
     assert temporal.raw_source == 0
 
-    job = darkroom.supervision.Run(queue=sent.issued[0], target=darkroom.supervision.LocalMachine(retries=0))
+    job = Run(queue=sent.issued[0], target=LocalMachine(retries=0))
     run_key = job.key_for(sent.queue, host).hex()
-    progress: RecordFile[Progress] = darkroom.stores.RecordFile(path=host.path(run_key, darkroom.run_host.RunFile.PROGRESS), decoder=darkroom.queue.PROGRESS_DECODER)
-    binary, *arguments = host.argv(darkroom.run_host.RunCommand.SUPERVISE, job)
+    progress: RecordFile[Progress] = RecordFile(path=host.path(run_key, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+    binary, *arguments = host.argv(RunCommand.SUPERVISE, job)
     command = (binary, "--offline-mode", *arguments)
 
     interrupted = blender_artifacts / "interrupted.stdout"
@@ -92,7 +94,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
         cleanup.callback(terminate_child, supervisor, owned=False)
 
         async def _stop_after_base_job() -> None:
-            expected_marks = tuple((0, frame) for frame in scene_proof.delivery)
+            expected_marks = tuple((0, frame) for frame in delivery)
 
             async def observed() -> Option[Progress]:
                 current = settled(progress.found())
@@ -107,18 +109,18 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
                 )
                 current = await anext(ready, None)
             assert current is not None, (progress.found(), interrupted.read_text(encoding="utf-8"))
-            settled(darkroom.supervision.stop(current))
+            settled(current.requested(Request.STOP))
 
         anyio.run(_stop_after_base_job)
         assert supervisor.wait(timeout=15) == 0
 
     cancelled = settled(progress.read())
-    assert cancelled.ending is darkroom.queue.Ending.CANCELLED
-    assert tuple((mark.job, mark.frame) for mark in cancelled.marks) == tuple((0, frame) for frame in scene_proof.delivery)
+    assert cancelled.ending is Ending.CANCELLED
+    assert tuple((mark.job, mark.frame) for mark in cancelled.marks) == tuple((0, frame) for frame in delivery)
 
     receipts = base.raw_path
     saved = {int(path.stem.rpartition("-")[0]): path for path in receipts.glob("*/*.exr")}
-    assert tuple(sorted(saved)) == scene_proof.delivery
+    assert tuple(sorted(saved)) == delivery
     saved[3].write_bytes(saved[1].read_bytes())
     saved[5].write_bytes(b"interrupted native receipt")
 
@@ -127,9 +129,9 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert resumed.returncode == 0, (blender_artifacts / "resumed.stdout").read_text(encoding="utf-8")
 
     done = settled(progress.read())
-    assert done.ending is darkroom.queue.Ending.SUCCEEDED
+    assert done.ending is Ending.SUCCEEDED
     assert done.marks[: len(cancelled.marks)] == cancelled.marks
-    assert tuple((mark.job, mark.frame) for mark in done.marks) == tuple((part, frame) for part in range(2) for frame in scene_proof.delivery)
+    assert tuple((mark.job, mark.frame) for mark in done.marks) == tuple((part, frame) for part in range(2) for frame in delivery)
     assert not receipts.exists()
 
     native_frames = tuple(
@@ -140,4 +142,19 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert tuple(sorted(native_frames)) == (1, 2, 3, 3, 4, 5, 5, 6, 7, 9, 10), native_frames
     assert prior.read_bytes() == b"prior delivery"
 
-    scene_proof.verify_delivery(source, Path(temporal.file))
+    temporal_path = Path(temporal.file)
+    composite_dir = blender_artifacts / "composite"
+    assert {path.name for path in composite_dir.iterdir() if path.is_dir()} == {temporal_path.stem}
+    expected_sets = ((composite_dir, 4, tuple(samples[frame - 1][2] for frame in delivery)), (composite_dir / temporal_path.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
+    deliveries = tuple((version, tuple(sorted(folder.glob("*.exr"))), values) for folder, version, values in expected_sets)
+    assert all(len(outputs) == len(delivery) for _, outputs, _ in deliveries), deliveries
+    assert all((blender_artifacts / source.stem / f"v{version:03}").is_dir() for version, _, _ in deliveries)
+
+    def verify_frame(proof: tuple[int, Path, int, float]) -> None:
+        version, path, frame, expected = proof
+        x, y, _ = samples[frame - 1]
+        actual = numpy.asarray(pixel_at(read_exr(path), x, y), dtype=numpy.float32)
+        wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
+        assert_pixels_close(actual, wanted, rtol=0.0, atol=0.004, artifacts=blender_artifacts, label=f"v{version}-frame-{frame}")
+
+    seq.iter(verify_frame)((version, path, frame, value) for version, outputs, values in deliveries for path, frame, value in zip(outputs, delivery, values, strict=True))

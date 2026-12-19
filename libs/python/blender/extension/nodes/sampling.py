@@ -14,18 +14,17 @@ import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 
 from ..data.ids.evaluation import evaluated_depsgraph
-from ..data.ids.ownership import tracked
+from ..data.ids.ownership import Saved
 from ..data.lifecycle.identity import Identity
 from ..data.rna.descriptors import written
 from ..errors import HostReason
 from .graph import RESULT
 from .groups import built
 from .interface import Interface, Socket
-from .reconcile import reconciled
-from .sockets import new_group
+from .reconcile import made
 from .terms import Expr, group_input
 
 if TYPE_CHECKING:
@@ -130,12 +129,8 @@ def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr) 
         interface = Interface(inputs=(GEOMETRY_SOCKET,), outputs=(msgspec.structs.replace(GEOMETRY_SOCKET, key=RESULT),))
         return (
             accumulated(starmap(attributed, held.items()))
-            .bind(
-                lambda _: paired(
-                    built(label, interface, {RESULT: stored}, bpy.types.GeometryNodeTree, name=Some(label)), tracked(scratch, bpy.data.node_groups.remove, new_group(bpy.types.GeometryNodeTree, label))
-                )
-            )
-            .bind(lambda pair: reconciled(*pair, identity).map(lambda _: pair[1]))
+            .bind(lambda _: built(label, interface, {RESULT: stored}, bpy.types.GeometryNodeTree, name=Some(label)))
+            .bind(lambda group: made(msgspec.structs.replace(group, saved=Saved.NEVER, single=False), identity, scope=Some(scratch)))
             .bind(geometry_read)
         )
 

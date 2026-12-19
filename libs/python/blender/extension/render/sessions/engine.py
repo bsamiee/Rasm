@@ -15,7 +15,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.imaging.files.multilayer import Layer, Multilayer
+from rasm.imaging.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.fields import label
 
@@ -38,11 +38,12 @@ class EnginePass(msgspec.Struct, frozen=True, kw_only=True):
 
     name: str
     chanid: str
+    socket_type: Literal["VALUE", "VECTOR", "COLOR"] | None = None
 
     @property
     def kind(self) -> Literal["VALUE", "VECTOR", "COLOR"]:
         """Registered pass type: one channel a value, RGB or RGBA a color, others a vector."""
-        return "VALUE" if len(self.chanid) == 1 else "COLOR" if self.chanid.upper() in {"RGB", "RGBA"} else "VECTOR"
+        return self.socket_type or ("VALUE" if len(self.chanid) == 1 else "COLOR" if self.chanid.upper() in {"RGB", "RGBA"} else "VECTOR")
 
 
 class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -55,28 +56,32 @@ class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     stamps: tuple[tuple[str, str], ...] = ()
 
     @classmethod
-    def replayed(cls, file: Multilayer, scene: bpy.types.Scene, /) -> Outcome[Mapping[str, tuple[Self, ...]]]:
+    def replayed(cls, file: Multilayer, scene: bpy.types.Scene, /, *, layer_name: str | None = None, framing: Framing | None = None) -> Outcome[Mapping[str, tuple[Self, ...]]]:
         """Returns the tiles of each scene view layer a saved multilayer render holds, one per view, under the first part's header stamps.
 
         Planes a file holds at the whole canvas of a border render are cropped to the border window the engine writes.
         """
         names = tuple(sorted((layer.name for layer in scene.view_layers), key=len, reverse=True))
-        framing = Framing.of(scene.render)
+        framing = framing or Framing.of(scene.render)
         (width, height), window = framing.bounds
         stamps = tuple((attribute.name, value) for part in islice(file.parts.values(), 1) for attribute in part.extra_attribs if isinstance(value := attribute.value, str))
+        channels = {held.name: tuple(held.chanid) for held in (Engine.combined, Engine.vector, Engine.uv)}
 
         def cropped(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
             bordered = isinstance(framing.extent, RenderRegion) and values.shape[:2] == (height, width)
             return numpy.ascontiguousarray(values[window.ybegin : window.yend, window.xbegin : window.xend] if bordered else values)
 
-        def plane(owner: str, layer: Layer) -> Outcome[tuple[str, str, EnginePass, NDArray[numpy.float32]]]:
-            name = layer.name[len(owner) + 1 :]
-            known = {held.name: tuple(held.chanid) for held in (Engine.combined, Engine.vector, Engine.uv)}.get(name, layer.channels)
-            declared = EnginePass(name=name, chanid="".join(known))
-            return file.plane(layer, known).map(lambda values: (owner, file.parts[layer.part].get_string_attribute("view"), declared, cropped(values)))
+        selected = tuple(
+            (owner, views.get_string_attribute("view"), EnginePass(name=name, chanid="".join(known)), layer, known)
+            for layer in file.layers
+            for owner in option.of_optional(next((name for name in names if layer.name.startswith(f"{name}.")), None)).to_list()
+            if layer_name is None or owner == layer_name
+            for name in (layer.name[len(owner) + 1 :],)
+            for known, views in ((channels.get(name, layer.channels), file.parts[layer.part]),)
+        )
 
-        def grouped(planes: tuple[tuple[str, str, EnginePass, NDArray[numpy.float32]], ...]) -> Mapping[str, tuple[Self, ...]]:
-            ordered = sorted(planes, key=lambda row: (row[0], row[1]))
+        def grouped(planes: tuple[NDArray[numpy.float32], ...]) -> Mapping[str, tuple[Self, ...]]:
+            ordered = sorted(((owner, view, pass_, cropped(plane)) for (owner, view, pass_, _, _), plane in zip(selected, planes, strict=True)), key=lambda row: (row[0], row[1]))
             return {
                 owner: tuple(
                     cls(x=0, y=0, planes=(entries[0], *entries[1:]), view=view, stamps=stamps)
@@ -87,9 +92,7 @@ class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 for owner, owner_rows in groupby(ordered, key=lambda row: row[0])
             }
 
-        return accumulated(plane(owner, layer) for layer in file.layers for owner in option.of_optional(next((name for name in names if layer.name.startswith(f"{name}.")), None)).to_list()).map(
-            grouped
-        )
+        return file.planes((layer, known) for _, _, _, layer, known in selected).map(grouped)
 
 
 class Engine(msgspec.Struct, frozen=True, kw_only=True):
@@ -119,34 +122,55 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
             absent = Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult)
 
             def scanned(final: bpy.types.RenderResult) -> tuple[Fault, ...]:
+                canvas_width, canvas_height = final.resolution_x, final.resolution_y
+                area = max(1, canvas_width * canvas_height * len(final.views))
+                stamps: dict[str, str] = {}
+
                 def wrote(tile: Tile) -> Outcome[int]:
-                    seq.iter(lambda field: final.stamp_data_add_field(field[0], field[1]))(tile.stamps)
-                    height, width = tile.planes[0][1].shape[:2]
-                    match engine.begin_result(tile.x, tile.y, width, height, layer=layer, view=tile.view):
+                    rows, columns = tile.planes[0][1].shape[:2]
+                    x, y = max(tile.x, 0), max(tile.y, 0)
+                    width, height = min(tile.x + columns, canvas_width) - x, min(tile.y + rows, canvas_height) - y
+                    match width, height:
+                        case w, h if w <= 0 or h <= 0:
+                            return Ok(0)
+                    left, bottom = x - tile.x, y - tile.y
+                    match engine.begin_result(x, y, width, height, layer=layer, view=tile.view):
                         case None:
                             return Error(absent)
                         case result:
                             with ExitStack() as scope:
-                                scope.callback(lambda: engine.end_result(result, cancel=engine.test_break()))
-                                return accumulated(
+                                scope.callback(engine.end_result, result, cancel=True)
+                                width, height = result.resolution_x, result.resolution_y
+                                wrote = accumulated(
                                     Error(Fault.of(Reason.ABSENT, result, member=pass_.name))
                                     if found is None
-                                    else catch(found.rect.foreach_set, exception=TypeError)(plane[-result.resolution_y :, : result.resolution_x][::-1].ravel()).map_error(
+                                    else catch(found.rect.foreach_set, exception=TypeError)(plane[rows - bottom - height : rows - bottom, left : left + width][::-1].ravel()).map_error(
                                         partial(Fault.of, Reason.INVALID, pass_.name)
                                     )
                                     for pass_, plane in tile.planes
                                     for found in (result.layers[0].passes.find_by_name(pass_.name, tile.view),)
-                                ).map(lambda _: result.resolution_x * result.resolution_y)
+                                )
 
-                def advanced(area: Outcome[int], answer: Outcome[Tile]) -> Outcome[int]:
+                                def published(_: tuple[None, ...]) -> int:
+                                    cancelled = engine.test_break()
+                                    scope.pop_all()
+                                    engine.end_result(result, cancel=cancelled)
+                                    stamps.update((name, value) for name, value in tile.stamps if not cancelled and name not in stamps)
+                                    return 0 if cancelled else width * height
+
+                                return wrote.map(published)
+
+                def advanced(progress: Outcome[int], answer: Outcome[Tile]) -> Outcome[int]:
                     def reported(total: int) -> int:
-                        engine.update_progress(total / (engine.resolution_x * engine.resolution_y))
+                        engine.update_progress(min(total / area, 1.0))
                         return total
 
-                    return area.bind(lambda prior: answer.bind(wrote).map(lambda covered: reported(prior + covered)))
+                    return progress.bind(lambda prior: answer.bind(wrote).map(lambda covered: reported(prior + covered)))
 
                 totals: Iterable[Outcome[int]] = accumulate(takewhile(lambda _: not engine.test_break(), tiles), advanced, initial=Ok(0))
-                return next((outcome.error for outcome in totals if isinstance(outcome, Error)), ())
+                faults = next((outcome.error for outcome in totals if isinstance(outcome, Error)), ())
+                seq.iter(lambda stamp: final.stamp_data_add_field(stamp[0], stamp[1]))(stamps.items())
+                return faults
 
             return option.of_optional(engine.get_result()).map(scanned).default_value(absent)
 
@@ -203,13 +227,20 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     @contextmanager
-    def replayed(cls, identity: Identity, key: Key, tiles: Callable[[bpy.types.Scene, bpy.types.ViewLayer], tuple[Tile, ...]]) -> Generator[Outcome[str]]:
+    def replayed(cls, identity: Identity, key: Key, tiles: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Outcome[tuple[Tile, ...]]]) -> Generator[Outcome[str]]:
         """Registers a postprocess engine writing the tiles the caller holds for each rendered scene and view layer until scope exit."""
 
         def passes(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> tuple[EnginePass, ...]:
-            return tuple({held.name: held for tile in tiles(scene, layer) for held, _ in tile.planes if held.name != cls.combined.name}.values())
+            return tuple({held.name: held for tile in tiles(scene, layer).to_option().default_value(()) for held, _ in tile.planes if held.name != cls.combined.name}.values())
 
-        replay = cls(key=key, render=lambda scene, layer: map(Ok, tiles(scene, layer)), pass_builder=Some(passes)).built(identity)
+        def render(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[Outcome[Tile]]:
+            match tiles(scene, layer):
+                case Ok(held):
+                    return map(Ok, held)
+                case Error(faults):
+                    return (Error(faults),)
+
+        replay = cls(key=key, render=render, pass_builder=Some(passes)).built(identity)
         with ExitStack() as scope:
             yield entered(identity, scope, (replay,)).map(lambda _: replay.bl_idname)
 

@@ -52,8 +52,3 @@ def monoline(skeleton: tuple[tuple[Point, ...], ...], width: float, /, *, closed
     path.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 1.0)
     path.convertConicsToQuads()
     return paths.union(traced(path.draw))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["extruded", "monoline", "swept"]

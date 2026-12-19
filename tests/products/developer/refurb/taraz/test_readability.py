@@ -256,6 +256,9 @@ CASES = frozendict(
 
         missing = object()  # expect: TRZ123 `missing` `Nothing`
 
+        def absent(value: object) -> bool:
+            return value is missing
+
         class Item:
             def __init__(self) -> None:
                 self.pending: list[int] = []

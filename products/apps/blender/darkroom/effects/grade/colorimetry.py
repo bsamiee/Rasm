@@ -17,7 +17,7 @@ from rasm.blender.nodes.terms import Expr, math, rgba, xyz
 from rasm.blender.render.color.spaces import ColorSpace, tint_of
 from rasm.blender.render.compositor import color_ops
 from rasm.blender.render.compositor.color_ops import color_balance, converted_color, matrixed
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
 from rasm.blender.render.compositor.inputs import entered, GraphInputs
 from rasm.blender.render.compositor.viewers import READ
 from rasm.imaging.analysis.metering import Samples
@@ -192,7 +192,6 @@ white_balance: Final = CompositorEffect(
     mix=Mix.STRAIGHT,
     interface=Interface(panels=WHITES),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("white balance", "kelvin", "temperature", "tint", "warmth", "cool", "chromatic adaptation", "bradford"),
     main=TEMPERATURE.key,
     usual=(3000.0, 9000.0),
@@ -203,7 +202,6 @@ primaries: Final = CompositorEffect(
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(REMAP,), panels=(MIXER,)),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("primaries", "channel mixer", "matrix", "colorspace", "convert", "interop", "gamut", "calibration"),
 )
 gamut_compression: Final = CompositorEffect(
@@ -211,7 +209,6 @@ gamut_compression: Final = CompositorEffect(
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(GAMUT_MODE, POWER), panels=CHANNELS),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("gamut compression", "aces", "aces 2.0", "rgc", "clipping", "neon", "out of gamut", "boundary"),
     main=POWER.key,
     usual=(1.0, 2.5),
@@ -219,4 +216,4 @@ gamut_compression: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ACES_RGC_LOOK", "MIXER", "REMAP", "TEMPERATURE", "GamutCompression", "Primaries", "WhiteBalance", "gamut_compression", "primaries", "unread", "white_balance"]
+__all__ = ["ACES_RGC_LOOK", "MIXER", "REMAP", "TEMPERATURE", "Primaries", "gamut_compression", "primaries", "unread", "white_balance"]

@@ -1,6 +1,6 @@
 """Darkroom proofs: every stock look rendered beside the pinned model, and the active effect's main property stepped across a parameter test strip, each compared as slices of the latest captured render."""
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from functools import partial
 import math
 from typing import Annotated, Final
@@ -15,17 +15,16 @@ from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.paths import rooted
 from rasm.blender.nodes.interface import InterfacePanel, Socket
-from rasm.blender.render.compositor.effects import CompositorEffect, EffectScale, Entry
-from rasm.blender.render.compositor.inputs import captured, entered, snapshot, valued
-from rasm.blender.render.compositor.recipes import Valued
+from rasm.blender.render.compositor.effects import CompositorEffect, EffectScale
+from rasm.blender.render.compositor.inputs import entered, entry_value, snapshot
 from rasm.blender.render.outputs.results import active_render_slot
-from rasm.blender.render.previews.tiles import Tiled
+from rasm.blender.render.previews.tiles import Tiled, TileEdit
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.images.slices import SlicePicture, SliceView
 from rasm.blender.ui.resources.theme import Metrics
-from rasm.blender.ui.screens.areas import AreaRef, Located
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.blender.ui.screens.areas import AreaRef, Located, render_viewer_image
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.stores import content_hash, ContentHash
 
 from ..catalog import effect_chain
 
@@ -45,14 +44,12 @@ class TestStrip(bpy.types.PropertyGroup):
 
 
 class Stepped(msgspec.Struct, frozen=True, kw_only=True):
-    """Active entry with its effect, record, captured values, main socket, and the value the entry holds there."""
+    """Active entry with its effect, main socket, and current scalar value."""
 
     entry: bpy.types.SceneCompositorEffect
     effect: CompositorEffect
-    record: Entry
-    values: Mapping[Key, Value]
     socket: Socket
-    current: float
+    current: int | float
 
     @property
     def usual(self) -> tuple[float, float]:
@@ -74,17 +71,14 @@ class Stepped(msgspec.Struct, frozen=True, kw_only=True):
         low, high = self.domain
         return self.span(spread) <= (high - low) + 1e-9
 
-    def candidates(self, count: int, spread: float, /) -> tuple[float, ...]:
+    def candidates(self, count: int, spread: float, /) -> tuple[int | float, ...]:
         """Monotonic strip values centered on the current value and clamped as a window inside the socket domain."""
         low, high = self.domain
         total = min(self.span(spread), high - low)
         start = max(low, min(self.current - total * 0.5, high - total))
         step = total / (count - 1)
-        return tuple(start + index * step for index in range(count))
-
-    def tiled(self, value: float) -> Tiled:
-        """Entry record with its main input replaced by `value`."""
-        return Valued(self.record, values=snapshot({**self.values, self.socket.key: value}))
+        values = tuple(start + index * step for index in range(count))
+        return tuple(dict.fromkeys(map(round, values))) if isinstance(self.current, int) else values
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -93,16 +87,23 @@ class Stepped(msgspec.Struct, frozen=True, kw_only=True):
 def proof_revision(identity: Identity, context: bpy.types.Context) -> Option[ContentHash]:
     """Captured source of the render slot the context's Image Editor shows."""
     match context.scene, context.space_data:
-        case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor(image=bpy.types.Image(type="RENDER_RESULT")) as space:
-            index, _ = active_render_slot(scene, space)
-            return effect_chain.tiles.proxy_key(identity, scene, slot=index)
+        case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as space if not space.is_render_viewer or (space.render_scene or scene) == scene:
+            match active_render_slot(scene, space):
+                case int(index), str(name):
+                    return (
+                        render_viewer_image(scene, space)
+                        .filter(lambda image: image == scene.render_image)
+                        .bind(lambda _: effect_chain.tiles.proxy_key(identity, scene, slot=index).map(lambda source: content_hash(bpy.types.SpaceImageEditor, scene.session_uid, index, name, source)))
+                    )
+                case _:
+                    return NOTHING
         case _:
             return NOTHING
 
 
 def slot(area: AreaRef, stem: str) -> str:
     """Tile slot of one candidate in one editor area."""
-    return f"proof {area.screen_uid} {area.index} {stem}"
+    return f"proof {area.screen_uid} {area.window_address} {area.address} {area.space_address} {stem}"
 
 
 def pictured[K: Hashable](
@@ -115,7 +116,7 @@ def pictured[K: Hashable](
 
             def sampled(held: tuple[tuple[K, str, str, Tiled, EffectScale, bool], ...]) -> tuple[SlicePicture[tuple[K, ContentHash]], ...]:
                 pictures = tuple(
-                    SlicePicture(key=(key, captured_key), label=label, pixels=preview.pixels, pinned=pinned)
+                    SlicePicture(key=(key, captured_key), label=label, pixels=preview.pixels, token=preview.key, pinned=pinned)
                     for key, tile_key, label, record, scale, pinned in held
                     for preview in effect_chain.tiles.sample(identity, scene, slot(area, tile_key), record, side=side, scale=scale).to_list()
                 )
@@ -163,13 +164,13 @@ def choose_look(identity: Identity, context: bpy.types.Context, key: tuple[str |
 # --- [STRIP]
 
 
-def scalar_value(held: Value, /) -> Option[float]:
+def scalar_value(held: Value, /) -> Option[int | float]:
     """Reads a numeric input value, excluding booleans."""
     match held:
         case bool():
             return NOTHING
         case int() | float():
-            return Some(float(held))
+            return Some(held)
         case _:
             return NOTHING
 
@@ -179,36 +180,36 @@ def stepped(identity: Identity, scene: bpy.types.Scene) -> Outcome[Stepped]:
     missing = Fault.of(Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry")
 
     def selected(entry: bpy.types.SceneCompositorEffect, row: CompositorEffect) -> Outcome[Stepped]:
-        def measured(socket: Socket, record: Entry, values: Mapping[Key, Value]) -> Outcome[Stepped]:
-            return (
-                option
-                .of_optional(values.get(socket.key))
-                .bind(scalar_value)
-                .map(lambda number: Stepped(entry=entry, effect=row, record=record, values=values, socket=socket, current=number))
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, entry.name, member=socket.key))
-            )
-
         socket = next((item[0] for key, item, _, _ in row.interface.walked() if key == row.main and not isinstance(item, InterfacePanel)), None)
         return (
             option
             .of_optional(socket)
             .to_result_with(lambda: Fault.of(Reason.ABSENT, row.title, member="main property"))
-            .bind(lambda held: joined(partial(measured, held), row.read(identity, entry), captured(identity, entry).map(valued)))
+            .bind(
+                lambda held: entry_value(identity, entry, held).bind(
+                    lambda value: (
+                        scalar_value(value)
+                        .map(lambda number: Stepped(entry=entry, effect=row, socket=held, current=number))
+                        .to_result_with(lambda: Fault.of(Reason.OUTSIDE, entry.name, member=held.key))
+                    )
+                )
+            )
         )
 
     return option.of_optional(scene.compositor_effects.active).to_result(missing).bind(lambda entry: effect_chain.rows.row(identity, entry).to_result(missing).bind(partial(selected, entry)))
 
 
-def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[tuple[float, str, str, Tiled, EffectScale, bool], ...]]:
+def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[tuple[tuple[int, Key, int | float], str, str, Tiled, EffectScale, bool], ...]]:
     """Strip values of the active entry's main property at its native spatial scale (`BROAD` or 1:1 `FINE` crop)."""
 
-    def candidates(held: Stepped, strip: TestStrip) -> tuple[tuple[float, str, str, Tiled, EffectScale, bool], ...]:
+    def candidates(held: Stepped, strip: TestStrip) -> tuple[tuple[tuple[int, Key, int | float], str, str, Tiled, EffectScale, bool], ...]:
+        pointer = held.entry.as_pointer()
         return tuple(
             (
-                value,
-                f"strip-{index}",
+                (pointer, held.socket.key, value),
+                str(index),
                 f"{held.socket.title} {value:.4g}" + (" · Current" if abs(value - held.current) <= 1e-6 * max(1.0, abs(held.current)) else ""),
-                held.tiled(value),
+                TileEdit(name=held.entry.name, values=snapshot({held.socket.key: value})),
                 held.effect.scale,
                 False,
             )
@@ -218,12 +219,18 @@ def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tupl
     return stepped(identity, scene).bind(lambda held: STRIP.read(identity, scene).map(lambda strip: candidates(held, strip)))
 
 
-def choose_value(identity: Identity, context: bpy.types.Context, key: tuple[float, ContentHash]) -> Outcome[None]:
-    """Writes the chosen strip value into the active entry's main property."""
-    value, captured_key = key
-    return current(identity, context, captured_key).bind(
-        lambda _: rooted(bpy.types.Scene, context).bind(lambda scene: stepped(identity, scene)).bind(lambda held: entered(identity, held.entry, {held.socket.key: value})).map(lambda _: None)
-    )
+def choose_value(identity: Identity, context: bpy.types.Context, key: tuple[tuple[int, Key, int | float], ContentHash]) -> Outcome[None]:
+    """Applies a candidate while the captured render and active compositor entry still match."""
+    (pointer, socket, choice), captured_key = key
+
+    def applied(held: Stepped) -> Outcome[None]:
+        match held.entry.as_pointer(), held.socket.key:
+            case seen, member if (seen, member) == (pointer, socket):
+                return entered(identity, held.entry, {socket: choice}).map(lambda _: None)
+            case _:
+                return Error(Fault.of(Reason.UNMET, held.entry.name, member="active effect changed during comparison"))
+
+    return current(identity, context, captured_key).bind(lambda _: rooted(bpy.types.Scene, context).bind(partial(stepped, identity)).bind(applied))
 
 
 def respread(call: Call[Empty], factor: float, refusal: str) -> Outcome[Answer]:
@@ -262,19 +269,19 @@ proof: Final = SliceView(
     choose=choose_look,
     release=Some(lambda identity, scene, area: released(identity, scene, area, ("Model", *effect_chain.stacks.looks))),
     refreshes=(effect_chain.tiles.changed,),
-    spaces="IMAGE_EDITOR",
+    spaces=(bpy.types.SpaceImageEditor,),
 )
 strip_proof: Final = SliceView(
     key="parameter_test_strip",
     read=lambda identity, context: pictured(identity, context, lambda scene: strip_candidates(identity, scene), "Parameter Test Strip"),
     choose=choose_value,
-    release=Some(lambda identity, scene, area: released(identity, scene, area, tuple(f"strip-{index}" for index in range(MAX_STRIPS)))),
+    release=Some(lambda identity, scene, area: released(identity, scene, area, tuple(map(str, range(MAX_STRIPS))))),
     refreshes=(effect_chain.tiles.changed, (STRIP, "spread"), (STRIP, "count")),
-    spaces="IMAGE_EDITOR",
+    spaces=(bpy.types.SpaceImageEditor,),
     page_size=MAX_STRIPS,
 )
 rows: Final = (STRIP, proof, strip_proof, finer_strip, wider_strip)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["STRIP", "Stepped", "TestStrip", "finer_strip", "proof", "proof_revision", "rows", "stepped", "strip_proof", "wider_strip"]
+__all__ = ["STRIP", "finer_strip", "proof", "proof_revision", "rows", "stepped", "strip_proof", "wider_strip"]

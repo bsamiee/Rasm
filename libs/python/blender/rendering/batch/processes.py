@@ -1,7 +1,9 @@
 """Background process launch, cancellation, and trace propagation."""
 
+from collections.abc import Mapping
 from functools import partial
 import os
+from pathlib import Path
 import re
 import shlex
 import signal
@@ -28,11 +30,11 @@ def env_key(key: str) -> str:
     return f"_{normalized}" if not normalized or normalized[0].isdigit() else normalized
 
 
-def traced_environment() -> dict[str, str]:
+def traced_environment(environment: Mapping[str, str] | None = None) -> dict[str, str]:
     """Returns a copy of `os.environ` carrying W3C trace context injected via public `opentelemetry.propagate.inject`."""
     carrier: dict[str, str] = {}
     propagate.inject(carrier)
-    return {**os.environ, **{env_key(key): value for key, value in carrier.items()}}
+    return {**os.environ, **(environment or {}), **{env_key(key): value for key, value in carrier.items()}}
 
 
 def signal_group(pid: int, /, *, force: bool = False) -> bool:
@@ -40,33 +42,27 @@ def signal_group(pid: int, /, *, force: bool = False) -> bool:
     if sys.platform == "win32":
         return False
     try:
-        match os.getsid(pid) == pid:
-            case False:
-                return False
-            case True:
-                os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
-                return True
+        os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
     except ProcessLookupError:
         return True
     except PermissionError:
         return False
+    else:
+        return True
 
 
 def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float = 0.25) -> bool:
     """Closes stdin, escalates from terminate to kill, and reports whether the child exited."""
 
     def ended(*, force: bool) -> bool:
-        match child.poll():
-            case None:
-                match owned and signal_group(child.pid, force=force):
-                    case False:
-                        stop = child.kill if force else child.terminate
-                        catch(stop, exception=OSError)()
-                    case True:
-                        pass
-                return catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace).is_ok()
+        group = owned and signal_group(child.pid, force=force)
+        match child.poll(), group:
+            case None, False:
+                stop = child.kill if force else child.terminate
+                catch(stop, exception=OSError)()
             case _:
-                return True
+                pass
+        return catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace).is_ok()
 
     match child.stdin:
         case pipe if pipe is not None and not pipe.closed:
@@ -80,7 +76,7 @@ def reaped[T](value: T, process: subprocess.Popen[bytes], /) -> T:
     return value
 
 
-def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = False) -> Outcome[subprocess.Popen[bytes]]:
+def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = False, directory: Path | None = None, environment: Mapping[str, str] | None = None) -> Outcome[subprocess.Popen[bytes]]:
     """Starts process with the current trace context in its environment, its output on a pipe its parent reads to the end, or detached in its own session.
 
     A detached process is a command of the host that records for itself under the trace it continues, so its standard streams hold nothing and go nowhere.
@@ -89,7 +85,7 @@ def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = Fals
         Ok(process handle for `poll`), `FAILED` fault for a refused launch.
     """
     flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if detached and sys.platform == "win32" else 0
-    environment = traced_environment()
+    child_environment = traced_environment(environment)
 
     @catch(exception=OSError)
     def started() -> subprocess.Popen[bytes]:
@@ -98,7 +94,8 @@ def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = Fals
             stdin=subprocess.PIPE if owned else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL if detached else subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            env=environment,
+            cwd=directory,
+            env=child_environment,
             start_new_session=detached or owned,
             creationflags=flags,
         )

@@ -1,12 +1,13 @@
-"""Dynamic socket declarations, bundles, and paired zones."""
+"""Ordered native socket items and paired zone declarations."""
 
 from collections.abc import Iterable, Mapping
+from enum import Enum
 from functools import partial
 from itertools import starmap
-from typing import override, Self, TYPE_CHECKING
+from typing import override, Protocol, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Option, option, Some
+from expression import Error, Ok
 from expression.collections import seq
 import msgspec
 
@@ -17,7 +18,7 @@ from ..data.rna.descriptors import written
 from ..errors import HostReason
 from .content import ItemContent
 from .items import matched_items, ordered_items
-from .sockets import base_socket, DATA_TYPES, node_side_sockets, StructureType
+from .sockets import base_socket, DATA_TYPES, StructureType
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -25,75 +26,81 @@ if TYPE_CHECKING:
 # --- [MODELS] -------------------------------------------------------------------------------
 
 
+class ZoneSection(Enum):
+    """Native item collections that back dynamic sockets."""
+
+    REPEAT = "repeat_items"
+    STATE = "state_items"
+    BUNDLE = "bundle_items"
+    INPUT = "input_items"
+    OUTPUT = "output_items"
+    MAIN = "main_items"
+    GENERATION = "generation_items"
+
+
+class NativeSocketItem(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def socket_type(self) -> "rna_enums.NodeSocketDataTypeItems": ...
+
+
 class SocketItem(msgspec.Struct, frozen=True, kw_only=True):
-    """Dynamic socket item declared on Blender 5.4 zone outputs, closures, or bundles."""
+    """Dynamic socket item, optionally addressable by a distinct declaration key."""
 
     name: str
     socket_type: "rna_enums.NodeSocketDataTypeItems"
     structure_type: StructureType = "AUTO"
+    key: Key | None = None
 
     @classmethod
-    def of(cls, name: str, socket_type: type[bpy.types.NodeSocket], /, *, structure_type: StructureType = "AUTO") -> Self:
-        """Builds a dynamic socket item from a Blender `NodeSocket` class."""
-        return cls(name=name, socket_type=DATA_TYPES[base_socket(socket_type)], structure_type=structure_type)
+    def of(cls, name: str, socket_type: type[bpy.types.NodeSocket], /, *, structure_type: StructureType = "AUTO", key: Key | None = None) -> Self:
+        """Builds a dynamic socket item from a Blender socket class."""
+        return cls(name=name, socket_type=DATA_TYPES[base_socket(socket_type)], structure_type=structure_type, key=key)
 
 
 class ZoneItems(ItemContent, frozen=True, kw_only=True):
-    """Ordered dynamic socket item sections for Blender 5.4 Repeat, Closure, Simulation, ForEach, and Bundle nodes."""
+    """Ordered item declarations for native zones, bundles, and closure evaluation."""
 
-    sections: tuple[tuple[str, tuple[SocketItem, ...]], ...]
+    sections: tuple[tuple[ZoneSection, tuple[SocketItem, ...]], ...]
 
     @classmethod
-    def of(cls, collection: str, items: Iterable[SocketItem], /) -> Self:
-        """Builds a single-section `ZoneItems` for `collection` (e.g. `repeat_items`, `bundle_items`, `state_items`)."""
-        return cls(sections=((collection, tuple(items)),))
+    def of(cls, section: ZoneSection, items: Iterable[SocketItem], /) -> Self:
+        """Declares one native item section."""
+        return cls(sections=((section, tuple(items)),))
 
-    def side_positions(self, holder: bpy.types.Node, target: bpy.types.Node, *, output: bool) -> Mapping[int, str]:
-        """Retained socket identifiers by position after updating one side."""
-        sockets = target.outputs if output else target.inputs
-        identifiers = tuple(socket.identifier for socket in sockets if socket.enabled and not isinstance(socket, bpy.types.NodeSocketVirtual))
-        match section_name(target, output=output):
-            case Some(None):
-                return dict(enumerate(identifiers))
-            case Some(str(member)) if member in (sections := dict(self.sections)) and (collection := getattr(holder, member, None)) is not None:
-                live = tuple(collection)
-                first_dynamic = len(identifiers) - len(live)
-                future = indexed_items(live, sections[member]) if first_dynamic >= 0 else ()
-                return {
-                    **dict(enumerate(identifiers[:first_dynamic] if first_dynamic >= 0 else ())),
-                    **{index: identifiers[first_dynamic + source] for index, source in enumerate(future, first_dynamic) if source is not None},
-                }
-            case _:
-                return {}
+    @property
+    @override
+    def digest_form(self) -> object:
+        """Stable expression input, independent of native socket allocation."""
+        return tuple((section.value, items) for section, items in self.sections)
 
     @override
     def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
-        def item_matches(live_item: object, wanted: SocketItem) -> bool:
-            return (
-                getattr(live_item, "name", None) == wanted.name
-                and getattr(live_item, "socket_type", None) == wanted.socket_type
-                and (not hasattr(live_item, "structure_type") or getattr(live_item, "structure_type", None) == wanted.structure_type)
-            )
+        def same(item: NativeSocketItem, wanted: SocketItem) -> bool:
+            return item.name == wanted.name and item.socket_type == wanted.socket_type and getattr(item, "structure_type", wanted.structure_type) == wanted.structure_type
 
-        return accumulated(
-            option
-            .of_optional(getattr(live, member, None))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, live, member=member))
-            .map(lambda collection: len(collection) == len(expected) and all(starmap(item_matches, zip(collection, expected, strict=True))))
-            for member, expected in self.sections
-        ).map(all)
+        def matches(section: ZoneSection, expected: tuple[SocketItem, ...]) -> Outcome[bool]:
+            match getattr(live, section.value, None):
+                case None:
+                    return Error(Fault.of(Reason.ABSENT, live, member=section.value))
+                case collection:
+                    return Ok(len(collection) == len(expected) and all(starmap(same, zip(collection, expected, strict=True))))
+
+        return accumulated(starmap(matches, self.sections)).map(all)
 
     @override
     def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
         refused = partial(Fault.of, HostReason.REFUSED, live)
 
-        def write_section(collection_name: str, expected: tuple[SocketItem, ...]) -> Outcome[None]:
-            match getattr(live, collection_name, None):
+        def write_section(section: ZoneSection, expected: tuple[SocketItem, ...]) -> Outcome[None]:
+            match getattr(live, section.value, None):
                 case None:
-                    return Error(Fault.of(Reason.ABSENT, live, member=collection_name))
+                    return Error(Fault.of(Reason.ABSENT, live, member=section.value))
                 case collection:
                     try:
-                        matched = indexed_items(tuple(collection), expected)
+                        matched = indexed_items(collection, expected)
                         retained = frozenset(matched)
                         seq.iter(lambda index: collection.remove(collection[index]))(index for index in reversed(range(len(collection))) if index not in retained)
                         existing = tuple(sorted(index for index in retained if index is not None))
@@ -114,25 +121,52 @@ class ZoneItems(ItemContent, frozen=True, kw_only=True):
 
         return accumulated(starmap(write_section, self.sections)).map(lambda _: None)
 
+    def addressed(self, holder: bpy.types.Node, target: bpy.types.Node, /, *, output: bool) -> tuple[Mapping[str, str], Mapping[int, str]]:
+        """Maps declared keys and future enabled positions to retained native identifiers."""
+        sockets = tuple(target.outputs if output else target.inputs)
+        declarations = dict(self.sections)
+
+        def section_ids(section: ZoneSection, prefix: str) -> tuple[tuple[str, ...], tuple[str | None, ...], Mapping[str, str]]:
+            native = tuple(socket.identifier for socket in sockets if socket.identifier.startswith(prefix))
+            expected = declarations.get(section)
+            match expected:
+                case None:
+                    return native, native, {}
+                case items:
+                    live = getattr(holder, section.value)
+                    matched = indexed_items(live, items)
+                    available = dict(enumerate(native))
+                    keys = tuple(available.get(index) if index is not None else None for index in matched)
+                    return native, keys, {item.key or item.name: identifier for item, identifier in zip(items, keys, strict=True) if identifier is not None}
+
+        sections = {marker: section_ids(section, prefix) for section, prefix, marker in side_sections(target, output=output)}
+        dynamic = frozenset(identifier for original, _, _ in sections.values() for identifier in original)
+        enabled = frozenset(socket.identifier for socket in sockets if socket.enabled and not isinstance(socket, bpy.types.NodeSocketVirtual))
+        projected = (
+            identifier
+            for socket in sockets
+            for identifier in (sections[socket.identifier][1] if socket.identifier in sections else (socket.identifier,) if socket.identifier not in dynamic else ())
+            if identifier is None or identifier in enabled
+        )
+        return {key: identifier for _, _, aliases in sections.values() for key, identifier in aliases.items()}, {
+            index: identifier for index, identifier in enumerate(projected) if identifier is not None
+        }
+
     @override
     def sockets(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[str, str]:
-        return {**node_side_sockets(live.outputs), **node_side_sockets(live.inputs)}
+        return {**self.addressed(live, live, output=True)[0], **self.addressed(live, live, output=False)[0]}
 
     @override
     def directed_sockets(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[bool, Mapping[str, str]]:
-        return {False: node_side_sockets(live.inputs), True: node_side_sockets(live.outputs)}
+        return {output: self.addressed(live, live, output=output)[0] for output in (False, True)}
 
     @override
     def positions(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[bool, Mapping[int, str]]:
-        return {False: self.side_positions(live, live, output=False), True: self.side_positions(live, live, output=True)}
-
-    def paired_positions(self, output_node: bpy.types.Node, input_node: bpy.types.Node, /) -> Mapping[bool, Mapping[int, str]]:
-        """Returns retained future-position socket identifiers on a paired zone input node, empty when not yet paired to `output_node`."""
-        return {output: self.side_positions(output_node, input_node, output=output) if getattr(input_node, "paired_output", None) == output_node else {} for output in (False, True)}
+        return {output: self.addressed(live, live, output=output)[1] for output in (False, True)}
 
 
 class ZonePair(msgspec.Struct, frozen=True, kw_only=True):
-    """First-class Blender 5.4 zone pairing linking a zone input node (`GeometryNodeRepeatInput`, `NodeClosureInput`, `GeometryNodeSimulationInput`, `GeometryNodeForeachGeometryElementInput`) to its paired output node via `pair_with_output`."""
+    """Native input and output nodes paired by Blender."""
 
     input_key: Key
     output_key: Key
@@ -141,31 +175,28 @@ class ZonePair(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
-def section_name(target: bpy.types.Node, *, output: bool) -> Option[str | None]:
+def side_sections(target: bpy.types.Node, *, output: bool) -> tuple[tuple[ZoneSection, str, str], ...]:
     match target, output:
         case bpy.types.GeometryNodeRepeatOutput() | bpy.types.GeometryNodeRepeatInput(), _:
-            return Some("repeat_items")
+            return ((ZoneSection.REPEAT, "Item_", "__extend__"),)
         case bpy.types.GeometryNodeSimulationOutput() | bpy.types.GeometryNodeSimulationInput(), _:
-            return Some("state_items")
+            return ((ZoneSection.STATE, "Item_", "__extend__"),)
         case (bpy.types.NodeClosureOutput(), False) | (bpy.types.NodeEvaluateClosure(), True):
-            return Some("output_items")
+            return ((ZoneSection.OUTPUT, "Item_", "__extend__"),)
         case (bpy.types.NodeClosureInput(), True) | (bpy.types.NodeEvaluateClosure(), False):
-            return Some("input_items")
+            return ((ZoneSection.INPUT, "Item_", "__extend__"),)
         case (bpy.types.NodeCombineBundle(), False) | (bpy.types.NodeSeparateBundle(), True):
-            return Some("bundle_items")
-        case bpy.types.NodeClosureOutput() | bpy.types.NodeCombineBundle(), True:
-            return Some(None)
-        case bpy.types.NodeClosureInput() | bpy.types.NodeSeparateBundle(), False:
-            return Some(None)
+            return ((ZoneSection.BUNDLE, "Item_", "__extend__"),)
+        case bpy.types.GeometryNodeForeachGeometryElementInput(), _:
+            return ((ZoneSection.INPUT, "Input_", "__extend__"),)
+        case bpy.types.GeometryNodeForeachGeometryElementOutput(), _:
+            return ((ZoneSection.MAIN, "Main_", "__extend__main"), (ZoneSection.GENERATION, "Generation_", "__extend__generation"))
         case _:
-            return NOTHING
+            return ()
 
 
-def indexed_items(live: Iterable[object], expected: Iterable[SocketItem], /) -> tuple[int | None, ...]:
-    return matched_items((((getattr(item, "name", None), getattr(item, "socket_type", None)), index) for index, item in enumerate(live)), ((item.name, item.socket_type) for item in expected))
+def indexed_items(live: Iterable[NativeSocketItem], expected: Iterable[SocketItem], /) -> tuple[int | None, ...]:
+    return matched_items((((item.name, item.socket_type), index) for index, item in enumerate(live)), ((item.name, item.socket_type) for item in expected))
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-
-__all__ = ["SocketItem", "ZoneItems", "ZonePair"]
+__all__ = ["SocketItem", "ZoneItems", "ZonePair", "ZoneSection"]

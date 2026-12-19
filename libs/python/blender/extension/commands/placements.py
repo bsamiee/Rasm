@@ -1,13 +1,14 @@
 """Operator, macro, and popup placement in Blender controls and keymaps."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from enum import Enum
+from itertools import chain
 from types import MappingProxyType
-from typing import override, Self
+from typing import override, Self, TypeIs
 
 import bpy
-from expression import Option, option, try_downcast
+from expression import Ok, Option, option, try_downcast
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -15,6 +16,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from ..data.lifecycle.acquisitions import Tier
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
+from ..data.rna.descriptors import Value
 from ..data.rna.paths import rna, rna_definition, RnaPath, Struct
 from ..data.rna.snapshots import assigned
 from .native import dotted, Operation, Setting
@@ -65,17 +67,16 @@ class Placement(msgspec.Struct, frozen=True):
         return cls(operator, MappingProxyType({"data_path": rna(path), **values}))
 
     def resolved(self, identity: Identity, /) -> tuple[str, Pairs]:
-        """Resolves operator idname and property pairs, an opened popup's name leading its call operator's values."""
-        values = tuple(self.values.items())
+        """Resolves operator idname and property pairs for the target."""
         match self.operator:
             case PopupTarget(kind=kind) as opened:
-                return dotted(kind.operator), (("name", idname(identity, opened)), *values)
+                return dotted(kind.operator), tuple({**self.values, "name": idname(identity, opened)}.items())
             case operator:
-                return idname(identity, operator), values
+                return idname(identity, operator), tuple(self.values.items())
 
 
 class Macro(Command, frozen=True, kw_only=True):
-    """Operator steps run in one undo step and redo entry, stating the key and description no body function holds."""
+    """Native sequence with one undo step. Earlier edits remain when a later step cancels."""
 
     key: Key = msgspec.field()
     description: str = msgspec.field()
@@ -124,8 +125,17 @@ def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
         option
         .of_optional(try_downcast(bpy.types.OperatorProperties, properties))
         .to_result_with(lambda: Fault.of(Reason.ABSENT, operator, member="properties"))
-        .bind(lambda held: assigned(held, {(name,): value for name, value in pairs}))
+        .bind(lambda held: assigned(held, dict(expanded(pairs))))
+        if pairs
+        else Ok(None)
     )
+
+
+def expanded(pairs: Iterable[tuple[str, Setting]], prefix: RnaPath = (), /) -> Iterator[tuple[RnaPath, Value]]:
+    def nested(value: Setting) -> TypeIs[Mapping[str, Setting]]:
+        return isinstance(value, Mapping)
+
+    return chain.from_iterable(expanded(value.items(), path) if nested(value) else ((path, value),) for name, value in pairs for path in ((*prefix, name),))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

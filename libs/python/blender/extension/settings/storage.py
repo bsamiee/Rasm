@@ -1,11 +1,11 @@
 """MessagePack record storage in Blender ID properties with data-block references."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import lru_cache, partial
-from typing import ClassVar
+from typing import ClassVar, Never
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Result, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
@@ -13,7 +13,6 @@ import msgspec
 from rasm.records.faults import Fault, joined, Outcome, Reason, typed
 
 from ..data.lifecycle.identity import Identity, Key
-from ..data.rna.descriptors import custom_read
 from ..errors import HostReason
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -39,60 +38,70 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
         return Stored(name=identity.identifier(key), decoder=decoder, enc_hook=enc_hook)
 
     def read(self, host: Holder) -> Outcome[Option[T]]:
-        """Returns decoded value, `Nothing` when absent, hitting the session-UID + raw-bytes cache for pure immutable records."""
-        request = f"{host!r}[{self.name!r}]"
-        uid = owner_uid(host)
-
-        def decoded(kind: type, value: object) -> object:
-            return value if isinstance(value, kind) else option.of_optional(self.decoder.dec_hook).map(lambda hook: hook(kind, value)).default_with(lambda: refused_type(kind))
+        """Decodes the stored value, returning Nothing until a record is written."""
+        decoder = self.decoder
 
         def extended(references: IDPropertyGroup, code: int, data: memoryview) -> object:
-            hook = self.decoder.ext_hook
-            return references.get(bytes(data).decode()) if code == self.reference_code else hook(code, data) if hook is not None else msgspec.msgpack.Ext(code, data)
+            if code == self.reference_code:
+                return references.get(bytes(data).decode())
+            hook = decoder.ext_hook
+            return msgspec.msgpack.Ext(code, data) if hook is None else hook(code, data)
+
+        def decoded(kind: type, value: object) -> object:
+            match value, decoder.dec_hook:
+                case _, _ if isinstance(value, kind):
+                    return value
+                case _, hook if hook is not None:
+                    return hook(kind, value)
+                case _:
+                    return refused_type(kind)
 
         def unpacked(references: IDPropertyGroup, data: bytes) -> Outcome[T]:
-            @catch(exception=msgspec.DecodeError)
-            def read() -> T:
-                return (
-                    decode_cached(self.decoder, uid, data)
-                    if next(iter(references.keys()), None) is None
-                    else msgspec.msgpack.Decoder(self.decoder.type, strict=self.decoder.strict, dec_hook=decoded, ext_hook=partial(extended, references)).decode(data)
-                )
-
-            return read().map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
+            try:
+                match bool(references), decoder.dec_hook, decoder.ext_hook:
+                    case False, None, None:
+                        return Ok(decode_cached(decoder, owner_uid(host), data))
+                    case False, _, _:
+                        return Ok(decoder.decode(data))
+                    case _:
+                        referenced = msgspec.msgpack.Decoder(decoder.type, strict=decoder.strict, dec_hook=decoded, ext_hook=partial(extended, references))
+                        return Ok(referenced.decode(data))
+            except msgspec.DecodeError as error:
+                return Error(Fault.of(Reason.OUTSIDE, host, error, member=self.name))
 
         def found(held: IDPropertyGroup) -> Outcome[T]:
-            return joined(unpacked, typed(IDPropertyGroup, request, held.get(self.references_key)), typed(bytes, request, held.get(self.data_key)))
+            return joined(unpacked, typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key)))
 
-        return (
-            custom_read(host, self.name)
-            .map_error(partial(Fault.of, HostReason.REFUSED, request))
-            .bind(lambda held: option.of_optional(held).map(lambda value: typed(IDPropertyGroup, request, value).bind(found).map(Some)).default_value(Ok(NOTHING)))
+        return self._on(host, lambda owner, name: owner.get(name)).bind(
+            lambda held: option.of_optional(held).map(lambda value: typed(IDPropertyGroup, self.name, value).bind(found).map(Some)).default_value(Ok(NOTHING))
         )
 
     def write(self, host: Holder, record: T) -> Outcome[None]:
-        """Encodes record and replaces its stored group atomically."""
-        refused = partial(Fault.of, HostReason.REFUSED, f"{host!r}[{self.name!r}]")
-        references: dict[str, bpy.types.ID] = {}
+        """Encodes a record and replaces the ID property in one native write."""
+        references: dict[bpy.types.ID, str] = {}
 
         def encoded(value: object) -> object:
             match value:
                 case bpy.types.ID():
-                    references[key := str(len(references))] = value
-                    return msgspec.msgpack.Ext(self.reference_code, key.encode())
+                    return msgspec.msgpack.Ext(self.reference_code, references.setdefault(value, str(len(references))).encode())
                 case _:
                     return self.enc_hook.map(lambda hook: hook(value)).default_with(lambda: refused_type(type(value)))
 
-        return (
-            catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded, order="deterministic")
-            .map_error(refused)
-            .bind(lambda data: id_property(host, self.name, Some({self.data_key: data, self.references_key: references})).map_error(refused))
-            .map(lambda _: None)
-        )
+        def stored(data: bytes) -> Outcome[None]:
+            group = {self.data_key: data, self.references_key: {index: block for block, index in references.items()}}
+            return self._on(host, lambda owner, name: owner.__setitem__(name, group))
+
+        return catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded, order="deterministic").map_error(partial(Fault.of, HostReason.REFUSED, host, member=self.name)).bind(stored)
 
     def removed(self, host: Holder) -> Outcome[bool]:
-        """Removes stored record, returning whether host held one."""
-        return id_property(host, self.name, NOTHING).map_error(partial(Fault.of, HostReason.REFUSED, f"{host!r}[{self.name!r}]")).map(lambda found: found is not None)
+        """Removes the record, returning whether it existed."""
+        return self._on(host, lambda owner, name: owner.pop(name, None) is not None)
+
+    def _on[V](self, host: Holder, operation: Callable[[Holder, str], V], /) -> Outcome[V]:
+        try:
+            return Ok(operation(host, self.name))
+        except (TypeError, ReferenceError) as error:
+            return Error(Fault.of(HostReason.REFUSED, host, error, member=self.name))
 
 
 def owner_uid(host: Holder, /) -> int:
@@ -112,24 +121,11 @@ def decode_cached[T](decoder: msgspec.msgpack.Decoder[T], _owner_uid_key: int, d
     return decoder.decode(data)
 
 
-def refused_type(kind: type) -> object:
+def refused_type(kind: type) -> Never:
     """Raises the type error msgspec reports as a validation error at decode and an unsupported type at encode."""
     raise TypeError(kind)
 
 
-def id_property(host: Holder, name: str, value: Option[Mapping[str, object]]) -> Result[object, TypeError | ReferenceError]:
-    """Sets or pops one ID property under a single `try/except (TypeError, ReferenceError)` boundary."""
-    try:
-        match value:
-            case Some(held):
-                host[name] = held
-                return Ok(held)
-            case _:
-                return Ok(host.pop(name, None))
-    except (TypeError, ReferenceError) as error:
-        return Error(error)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Holder", "Host", "Stored"]
+__all__ = ["Host", "Stored"]

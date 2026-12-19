@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, fst, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -72,22 +72,26 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     # --- [BINDING]
 
     def bound(self, identity: Identity) -> Outcome[Members]:
-        """Resolves stores and each category's settings on its root."""
-        selections = accumulated(
-            accumulated(
-                (parsed_path(setting) if isinstance(setting, str) else Ok(setting)).bind(lambda path: Descriptor.resolve(category.root, path, bpy.types.Property)) for setting in category.settings
-            ).map(lambda found: (category, found))
-            for category in self.categories
-        )
-        return combined(
-            lambda sets, scenes, layers, resolved_selections: Members(
-                identity=identity, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(resolved_selections)), recovery=Recovery.before_after(identity, "render_set_sync")
-            ),
-            self.record.attachment.bound(identity),
-            self.scenes.bound(identity),
-            self.layers.bound(identity),
-            selections,
-        )
+        """Read the registration's bound members or resolve stores and category settings for a caller outside its scope."""
+
+        def resolved() -> Outcome[Members]:
+            selections = accumulated(
+                accumulated(
+                    (parsed_path(setting) if isinstance(setting, str) else Ok(setting)).bind(lambda path: Descriptor.resolve(category.root, path, bpy.types.Property)) for setting in category.settings
+                ).map(lambda found: (category, found))
+                for category in self.categories
+            )
+            return combined(
+                lambda sets, scenes, layers, selected: Members(
+                    identity=identity, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selected)), recovery=Recovery.before_after(identity, "render_set_sync")
+                ),
+                self.record.attachment.bound(identity),
+                self.scenes.bound(identity),
+                self.layers.bound(identity),
+                selections,
+            )
+
+        return self.controls.get(identity).map(lambda held: held.map(fst)).default_with(resolved)
 
     # --- [COMMANDS]
 
@@ -105,9 +109,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         def message(members: Members, context: bpy.types.Context, _properties: Converting) -> Outcome[tuple[str, ...]]:
             return members.members(context).map(lambda owners: (f"Converts {', '.join(owner.name for owner in owners)} to the form below",))
 
-        converting = Operator.of(
-            Converting, icon=Some("ARROW_LEFTRIGHT"), invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_props_dialog))), draw=Some(partial(confirmed, self.bound, message, ("form",)))
-        )
+        converting = Operator.of(Converting, icon=Some("ARROW_LEFTRIGHT"), invoke=Some(Popup.dialog()), draw=Some(partial(confirmed, self.bound, message, ("form",))))
         locking = Operator.of(Empty, icon=Some("LOCKED"), invoke=Some(Suppressible[Empty](message=lambda _context, _record: Ok("Unlocking never-synced member copies every category from source"))))
         return MappingProxyType({
             **{step: Operator.of(Empty, icon=Some(icon))(BoundBody(self.bound, step)) for step, icon in icons},
@@ -129,11 +131,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
         return tuple(
             Operator.of(
-                Empty,
-                icon=Some("FILE_REFRESH"),
-                named=Some(f"render_set_sync_{category.key}"),
-                invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_props_dialog))),
-                draw=Some(partial(confirmed, self.bound, partial(message, category), ())),
+                Empty, icon=Some("FILE_REFRESH"), named=Some(f"render_set_sync_{category.key}"), invoke=Some(Popup.dialog()), draw=Some(partial(confirmed, self.bound, partial(message, category), ()))
             )(BoundBody(self.bound, partial(render_set_sync, category)))
             for category in self.categories
         )
@@ -285,11 +283,14 @@ def removed(owner: bpy.types.Scene | tuple[bpy.types.Scene, bpy.types.ViewLayer]
             return catch(scene.view_layers.remove, exception=RuntimeError)(layer).map_error(partial(Fault.of, HostReason.REFUSED, layer))
 
 
-def added(members: Members, source: bpy.types.Scene, name: str) -> Outcome[bpy.types.Scene]:
+def added(members: Members, source: bpy.types.Scene, name: str, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Scene]:
     """Copies source as retained member under name, the host suffixing a taken name."""
-    return OWNERSHIP.made(members.identity, lambda: option.of_optional(source.copy()).to_result_with(partial(Fault.of, Reason.FAILED, f"{source!r}.copy")), of=Some(source)).bind(
-        lambda scene: assigned(scene, {("name",): name}).map(lambda _: scene)
-    )
+
+    def copied() -> Outcome[bpy.types.Scene]:
+        refused = partial(Fault.of, HostReason.REFUSED, source, member="copy")
+        return catch(source.copy, exception=RuntimeError)().map_error(refused).bind(lambda scene: option.of_optional(scene).to_result_with(refused))
+
+    return OWNERSHIP.made(members.identity, copied, filled=lambda scene: assigned(scene, {("name",): name}).map(lambda _: scene), scope=scope, of=Some(source))
 
 
 def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Outcome[Done]:
@@ -329,7 +330,7 @@ def render_set_adopt(members: Members, call: Call[Empty]) -> Outcome[Answer]:
     def joined_scenes(source: bpy.types.Scene) -> Outcome[Answer]:
         sources = frozenset(scene for _, mark in OWNERSHIP.held(members.identity) for scene in mark.of.to_list())
         unmarked = tuple(scene for scene in bpy.data.scenes if scene != source and scene not in sources and not scene.is_runtime_data and Mark.read(members.identity, scene).is_none())
-        edits = tuple(OWNERSHIP.owned(members.identity, scene, of=Some(source)) for scene in unmarked)
+        edits = tuple(Mark(key=OWNERSHIP.key, of=Some(source)).write(members.identity, scene).bind(lambda _: assigned(scene, {("use_fake_user",): True})).map(lambda _: scene) for scene in unmarked)
         return tallied(edits, tuple(("INFO", f"Adopted {scene.name}") for edit in edits for scene in edit.to_option().to_list())) if edits else Ok(Unchanged(reason="No unmarked scene to adopt"))
 
     return members.source(call.context).bind(joined_scenes)
@@ -449,25 +450,32 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answ
                 return catch(created, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, f"{source!r}.view_layers.new({name!r})"))
 
             def filled(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, target: bpy.types.ViewLayer) -> Outcome[str]:
+                membership = members.scenes.struct(scene)
+                locked = membership.locked or members.layers.struct(layer).locked
                 return (
                     Snapshot
                     .capture(layer)
                     .bind(lambda snapshot: snapshot.apply(target).outcome)
                     .bind(lambda _: samples(scene, layer).map(lambda count: written(target, ("samples",), count).map(lambda _: None)).default_value(Ok(None)))
+                    .bind(lambda _: assigned(target, {("use",): membership.rendered}))
+                    .bind(lambda _: assigned(members.layers.struct(target), {("locked",): locked}))
                     .map(lambda _: target.name)
                 )
 
             return accumulated(starmap(placed, planned)).bind(lambda targets: accumulated(starmap(filled, targets))).bind(lambda names: committed(names, tuple(copies)))
 
         def copied(source: bpy.types.Scene) -> Outcome[tuple[str, ...]]:
-            def each(name: str) -> Outcome[str]:
+            def each(selected: bpy.types.ViewLayer) -> Outcome[str]:
                 def retained_copy(scene: bpy.types.Scene) -> Outcome[str]:
-                    rollback.callback(removed, scene)
-                    return accumulated(removed((scene, layer)) for layer in tuple(scene.view_layers) if layer.name != name).map(lambda _: scene.name)
+                    return (
+                        accumulated(removed((scene, layer)) for layer in tuple(scene.view_layers) if layer.name != selected.name)
+                        .bind(lambda _: assigned(members.scenes.struct(scene), {("locked",): members.layers.struct(selected).locked, ("rendered",): selected.use}))
+                        .map(lambda _: scene.name)
+                    )
 
-                return added(members, source, name).bind(retained_copy)
+                return added(members, source, selected.name, Some(rollback)).bind(retained_copy)
 
-            return accumulated(each(layer.name) for layer in used(source)).bind(committed)
+            return accumulated(map(each, used(source))).bind(committed)
 
         match Form[current.form], form:
             case Form.COPIES, Form.LAYERS:
@@ -487,4 +495,4 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answ
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Converting", "RenderSet", "render_set_add", "render_set_adopt", "render_set_convert", "render_set_lock", "render_set_remove", "render_set_restore", "render_set_sync", "render_set_unsync"]
+__all__ = ["Converting", "RenderSet", "render_set_add", "render_set_convert", "render_set_lock", "render_set_restore", "render_set_unsync"]

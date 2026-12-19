@@ -9,6 +9,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
+from cachetools import LRUCache
 from expression import NOTHING, Ok, Option, option, snd, Some
 import msgspec
 import numpy
@@ -22,26 +23,25 @@ from rasm.imaging.files.buffers import applied
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import label
 
-from ...data.ids.ids import Handle
+from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Resource
 from ...data.rna.conditions import Condition, Setting
 from ...data.rna.paths import root_in
 from ...settings.attachments import Attachment
-from ...ui.drawing.canvas import Align
+from ...ui.drawing.canvas import Align, Canvas, FontStyle, Rect
 from ...ui.drawing.charts import Chart, GRID, Label, Layer, ruled, stop_histogram_chart, TRACE, vectorscope_chart
-from ...ui.drawing.handlers import DrawingPart, Signal
+from ...ui.drawing.handlers import Drawing, DrawingPart, Overlay, Signal
 from ...ui.elements.menus import Append
 from ...ui.images.views import image_type, overlaid, RESULT
 from ...ui.layout.members import Member
 from ...ui.layout.rows import Layout, Property
 from ...ui.resources.theme import Metrics
 from ...ui.screens.areas import AreaQuery
-from ..color.spaces import file_colorspace, viewed
+from ..color.spaces import viewed, working_space
 from ..previews.fingerprints import HotFingerprint, REVISIONS
 from ..previews.queue import Job, Latest, PreviewFeed, Rank
 from ..previews.runtime import PreviewScene, Sampling
-from ._cache import Retained
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,9 +54,6 @@ class ScopeKind(Enum):
     CHROMATICITY = auto()
 
 
-type EntrySelector = Callable[[Identity, bpy.types.Scene], tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]]
-type ClosingView = Callable[[Identity, bpy.types.Scene, tuple[bpy.types.SceneCompositorEffect, ...]], Option[DisplayView]]
-type GuideEncoding = Callable[[Identity, bpy.types.Scene, PyOpenColorIO.Config], Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]]
 type ScopeSample = tuple[NDArray[numpy.float32], Option[NDArray[numpy.float32]], str]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -100,9 +97,16 @@ class ScopeRequest(msgspec.Struct, frozen=True, kw_only=True):
 CHARTED: Final = Attachment(key="tone_response", form=ResponseChart, owner=bpy.types.Screen)
 TONE_LATEST: Final = Resource[Latest[int, ToneRequest, Chart]](made=lambda _identity: nullcontext(Latest()))
 SCOPE_LATEST: Final = Resource[Latest[tuple[int, ScopeKind], ScopeRequest, Chart]](made=lambda _identity: nullcontext(Latest()))
-SCOPE_CACHE: Final = Resource[Retained[tuple[ScopeRequest, str, DisplayView, str, Align], Chart]](made=lambda _identity: nullcontext(Retained(32)), renewed=Some(lambda held: Retained(held.capacity)))
+SCOPE_CACHE: Final = Resource[LRUCache[tuple[ScopeRequest, str, DisplayView, str, Align], Chart]](made=lambda _identity: nullcontext(LRUCache(32)), renewed=Some(lambda held: LRUCache(held.maxsize)))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def visible_scenes(context: bpy.types.Context, editors: AreaQuery, enabled: Callable[[bpy.types.Screen], Outcome[bool]], /) -> Outcome[tuple[bpy.types.Scene, ...]]:
+    """Returns the distinct scenes with a matching visible area and enabled screen."""
+    windows = (window for manager in root_in(bpy.types.WindowManager, context).to_list() for window in manager.windows)
+    visible = tuple(dict.fromkeys(at.window for at in editors.located(windows)))
+    return accumulated(enabled(window.screen) for window in visible).map(lambda shown: tuple(dict.fromkeys(window.scene for window, active in zip(visible, shown, strict=True) if active)))
 
 
 def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[float, float] = DEFAULT_TONE_WINDOW) -> tuple[float, float]:
@@ -122,7 +126,7 @@ def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[floa
 def default_encoding(config: PyOpenColorIO.Config, scene: bpy.types.Scene) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
     """Resolves the display's lookless matrix-only encoding view and processor for `scene`."""
     display = scene.display_settings.display_device
-    return DisplayView.for_encoding(config, display, working=file_colorspace().working).bind(
+    return DisplayView.for_encoding(config, display, working=working_space()).bind(
         lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, config.getName() or config, member=f"display encoding {display}"))
     )
 
@@ -227,9 +231,9 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [STATE]
 
-    select: EntrySelector
-    closing: ClosingView = lambda _identity, _scene, _entries: NOTHING
-    encoding: GuideEncoding = lambda _identity, scene, config: default_encoding(config, scene)
+    select: Callable[[Identity, bpy.types.Scene], tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]]
+    closing: Callable[[Identity, bpy.types.Scene, tuple[bpy.types.SceneCompositorEffect, ...]], Option[DisplayView]] = lambda _identity, _scene, _entries: NOTHING
+    encoding: Callable[[Identity, bpy.types.Scene, PyOpenColorIO.Config], Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]] = lambda _identity, scene, config: default_encoding(config, scene)
     units: int = 10
     levels: ClassVar[tuple[float, ...]] = (*(GRAY * 2.0**stop for stop in range(-4, 3)), 1.0)
     key: ClassVar[Key] = "tone_response"
@@ -255,8 +259,6 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     def fed(self, signal: Signal, editors: AreaQuery, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Job, ...]]:
         """Schedules off-draw sampling per visible scene whose screen enables the chart, using `compositing_log_window` with `[-8, +6]` fallback."""
         latest, config, columns = TONE_LATEST[identity], PyOpenColorIO.GetCurrentConfig(), self.units * Metrics.read().unit
-        windows = (window for manager in root_in(bpy.types.WindowManager, context).to_list() for window in manager.windows)
-        visible = tuple(dict.fromkeys(at.window for at in editors.located(windows)))
 
         def queued(request: ToneRequest) -> Outcome[tuple[Job, ...]]:
             slot = request.sampling.scene.uid
@@ -269,8 +271,8 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
                 lambda sampling: queued(ToneRequest(sampling=sampling, columns=columns, window=window, codes=codes))
             )
 
-        def prepared(active_windows: tuple[bpy.types.Window, ...]) -> Outcome[tuple[Job, ...]]:
-            active = tuple((scene, entries) for scene in dict.fromkeys(window.scene for window in active_windows) for entries, left in (self.select(identity, scene),) if entries and not left)
+        def prepared(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[tuple[Job, ...]]:
+            active = tuple((scene, entries) for scene in scenes for entries, left in (self.select(identity, scene),) if entries and not left)
             wanted = frozenset(Handle.of(scene) for scene, _ in active)
             window = compositing_log_window(config)
             return signal.fired(changed=latest.cleared(lambda request: request.sampling.scene not in wanted)).bind(
@@ -279,9 +281,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
                 )
             )
 
-        return accumulated(CHARTED.read(identity, window.screen).map(lambda held: held.shown) for window in visible).bind(
-            lambda shown: prepared(tuple(window for window, on in zip(visible, shown, strict=True) if on))
-        )
+        return visible_scenes(context, editors, lambda screen: CHARTED.read(identity, screen).map(lambda held: held.shown)).bind(prepared)
 
     @staticmethod
     def rendered(signal: Signal, identity: Identity, request: ToneRequest, token: object) -> Outcome[None]:
@@ -306,6 +306,28 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
             .bind(lambda chart: signal.fired(changed=TONE_LATEST[identity].published(request.sampling.scene.uid, token, chart)))
         )
 
+    @staticmethod
+    def probe(chart: Chart, canvas: Canvas) -> None:
+        """Highlights the closest response sample and displays its encoded output."""
+        _, curve = chart.layers
+        plot = chart.bounds(canvas)
+        unit = canvas.metrics.unit
+
+        def drawn() -> None:
+            match chart.nearest(canvas, curve, reach=0.5 * unit):
+                case Some((x, y)):
+                    at = plot.x + x * plot.width, plot.y + y * plot.height
+                    size, ink = canvas.metrics.line(4.0), canvas.theme.text_hi
+                    canvas.frame(Rect(x=at[0] - 0.5 * size, y=at[1] - 0.5 * size, width=size, height=size), ink, ink, 0.5 * size)
+                    align = Align.START if x < 0.5 else Align.END
+                    style = FontStyle(size=canvas.metrics.styles.widget, align=align)
+                    baseline = min(at[1] + 0.4 * unit, plot.top - unit)
+                    canvas.label(f"{y:.2%}", (at[0] + (0.5 - align.value) * unit, baseline), ink, style)
+                case _:
+                    pass
+
+        canvas.clipped(plot, drawn)
+
     @classmethod
     def header_row(cls) -> Append:
         """Returns the Image Editor header toggle button for `ResponseChart.shown`."""
@@ -319,9 +341,11 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Holds request cache, screen switch, event-driven preview feed, and cached `POST_PIXEL` chart overlay."""
         signal = Signal()
-        overlay = overlaid(DrawingPart(read=partial(self.chart, identity), drawn=Chart.drawn), VIEWER_IMAGE, (signal, (CHARTED, "shown")))
+        read = partial(self.chart, identity)
+        overlay = overlaid(DrawingPart(read=read, drawn=Chart.drawn), VIEWER_IMAGE, (signal, (CHARTED, "shown")))
+        probe = Overlay(drawing=Drawing(area=overlay.drawing.area, part=DrawingPart(read=read, drawn=self.probe)), cursor=Some("IMAGE_EDITOR"), respect_overlays=overlay.respect_overlays)
         with Latest.invalidating(identity, TONE_LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
-            yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.drawing.area)), overlay))
+            yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.drawing.area)), overlay, probe))
 
 
 class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True):
@@ -355,8 +379,6 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True):
         """Enqueues off-draw scope recomputation only when a visible scene's L1 `HotFingerprint` changes."""
         latest, metrics = SCOPE_LATEST[identity], Metrics.read()
         width = self.units * metrics.unit
-        windows = (window for manager in root_in(bpy.types.WindowManager, context).to_list() for window in manager.windows)
-        visible = tuple(dict.fromkeys(at.window for at in editors.located(windows)))
 
         def queued(scene: bpy.types.Scene) -> Outcome[tuple[Job, ...]]:
             slot = (scene.session_uid, self.kind)
@@ -366,14 +388,13 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True):
                 lambda _: () if value.is_some() else (Job(place=slot, key=token, rank=Rank.SHOWN, run=partial(self.evaluated, signal, identity, Handle.of(scene), metrics, request, token)),)
             )
 
-        def prepared(active_windows: tuple[bpy.types.Window, ...]) -> Outcome[tuple[Job, ...]]:
-            scenes = tuple(dict.fromkeys(window.scene for window in active_windows))
+        def prepared(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[tuple[Job, ...]]:
             wanted = frozenset(scene.session_uid for scene in scenes)
             return signal.fired(changed=latest.cleared(lambda req: req.kind is self.kind and req.fingerprint.scene_uid not in wanted)).bind(
                 lambda _: accumulated(queued(scene) for scene in scenes).map(lambda batches: tuple(job for jobs in batches for job in jobs))
             )
 
-        return accumulated(self.enabled(identity, window.screen) for window in visible).bind(lambda flags: prepared(tuple(window for window, on in zip(visible, flags, strict=True) if on)))
+        return visible_scenes(context, editors, partial(self.enabled, identity)).bind(prepared)
 
     def evaluated(self, signal: Signal, identity: Identity, scene_handle: Handle[bpy.types.Scene], metrics: Metrics, request: ScopeRequest, token: object) -> Outcome[None]:
         """Evaluates scope off-draw using `rasm.imaging.analysis.metering` and publishes the cached `Chart`."""
@@ -394,7 +415,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True):
                     case ScopeKind.CHROMATICITY:
                         return chromaticity_scope(config, metrics, graded.default_value(ungraded), view, working=working, corner=self.corner)
 
-            return cache.get(key).map(Ok).default_with(lambda: computed().map(lambda chart: cache.put(key, chart)))
+            return option.of_optional(cache.get(key)).map(Ok).default_with(lambda: computed().map(lambda chart: cache.setdefault(key, chart)))
 
         return scene_handle.resolve().bind(
             lambda scene: self.source(identity, scene).bind(
@@ -417,9 +438,6 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True):
 
 __all__ = [
     "DEFAULT_TONE_WINDOW",
-    "ClosingView",
-    "EntrySelector",
-    "GuideEncoding",
     "ScopeKind",
     "ScopeOverlay",
     "ScopeSample",

@@ -1,6 +1,7 @@
 """Theme colors, region overlap, HDR display capabilities, and interface metrics."""
 
 from collections.abc import Iterable
+from colorsys import hls_to_rgb, rgb_to_hls
 from enum import IntEnum
 import math
 from typing import Final, Self, SupportsFloat, TYPE_CHECKING
@@ -87,9 +88,9 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
     # --- [READS]
 
     @classmethod
-    def read(cls) -> Self:
+    def read(cls, context: bpy.types.Context | None = None, /) -> Self:
         """Reads metrics from running preferences, falling back to view scale while no window sets system scale."""
-        match bpy.context.preferences:
+        match (context if context is not None else bpy.context).preferences:
             case bpy.types.Preferences(system=system, view=view) as preferences:
                 return cls(scale=system.ui_scale if system.ui_scale > 0.0 else view.ui_scale, pixel_size=int(system.pixel_size), preferences=preferences)
             case other:
@@ -136,13 +137,23 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [STYLES]
 
+    @property
+    def ui(self) -> bpy.types.ThemeUserInterface:
+        """Active interface colors and widget roles."""
+        return self.preferences.themes[0].user_interface
+
+    @property
+    def styles(self) -> bpy.types.ThemeStyle:
+        """Active UI font roles for use with the default BLF face."""
+        return self.preferences.ui_styles[0]
+
     def font(self, style: bpy.types.ThemeFontStyle, factor: float = 1.0) -> float:
         """Returns a theme font style's size times `factor` in device pixels."""
         return float(self.scaled(style.points * factor))
 
     def checker(self) -> Checker:
         """Reads transparency checker."""
-        ui = self.preferences.themes[0].user_interface
+        ui = self.ui
         return Checker(primary=display_color(ui.transparent_checker_primary), secondary=display_color(ui.transparent_checker_secondary), cell=ui.transparent_checker_size * self.pixel_size)
 
 
@@ -254,6 +265,26 @@ def display_color(values: Shade) -> Color:
             raise ValueError(values)
 
 
+def widget_colors(widget: bpy.types.ThemeWidgetColors, /, *, selected: bool = False, hovered: bool = False) -> tuple[Color, Color, Color]:
+    """Returns a native widget role's fill, outline, and text for custom drawing."""
+    match selected, hovered:
+        case True, _:
+            return display_color(widget.inner_sel), display_color(widget.outline_sel), display_color(widget.text_sel)
+        case False, False:
+            return display_color(widget.inner), display_color(widget.outline), display_color(widget.text)
+        case False, True:
+            fill, outline, text = map(display_color, (widget.inner, widget.outline, widget.text))
+            weights = (0.2126, 0.7152, 0.0722)
+            dark = sum(map(math.prod, zip(text[:3], weights, strict=True))) > sum(map(math.prod, zip(fill[:3], weights, strict=True)))
+            red, green, blue, alpha = ((rest + active) * 0.5 for rest, active in zip(outline, display_color(widget.outline_sel), strict=True))
+            return _hovered(fill, 1.2 if dark else 1.1), (red, green, blue, alpha), _hovered(text, 1.25 if dark else 0.8)
+
+
+def _hovered(color: Color, factor: float, /) -> Color:
+    hue, lightness, saturation = rgb_to_hls(*color[:3])
+    return (*hls_to_rgb(hue, min(1.0, lightness * factor), min(1.0, saturation * 1.15)), color[3])
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR", "Checker", "Color", "HdrDisplay", "Metrics", "Shade", "Spacing", "Theme", "display_color", "overlaps"]
+__all__ = ["CLEAR", "Checker", "Color", "HdrDisplay", "Metrics", "Shade", "Spacing", "Theme", "display_color", "overlaps", "widget_colors"]

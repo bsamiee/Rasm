@@ -1,16 +1,16 @@
 """Blender image pixels, OCIO color conversion, and Image Editor view policy."""
 
-from pathlib import Path
-
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
 from rasm.imaging.analysis.lighting import Lighting, LightingReading
-from rasm.imaging.color.processors import color_space, DisplayView, processor, WorkingSpace
-from rasm.imaging.files.buffers import applied, premultiplied
+from rasm.imaging.color.identifiers import interop_space
+from rasm.imaging.color.processors import called, color_space, DisplayView, WorkingSpace
+from rasm.imaging.files.buffers import premultiplied
 from rasm.imaging.files.images import ImageFile, read_file
 from rasm.records.faults import combined, Fault, Outcome, paired, Reason
 
@@ -25,7 +25,7 @@ def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, ta
     """Resolves both colorspaces and compiles their conversion through the config's processor cache."""
     return (
         paired(color_space(config, source).map(PyOpenColorIO.ColorSpace.getName), color_space(config, target).map(PyOpenColorIO.ColorSpace.getName))
-        .bind(lambda names: processor(config, PyOpenColorIO.ColorSpaceTransform(src=names[0], dst=names[1])))
+        .bind(lambda names: called(config.getProcessor, names, *names))
         .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
     )
 
@@ -45,56 +45,38 @@ def normalized(image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, worki
 
     def convert(tag: ImageTag) -> Outcome[ImageFile]:
         declared = (
-            Some(tag.interop_id)
-            .filter(lambda identifier: bool(identifier) and identifier != "NONE")
-            .bind(lambda identifier: color_space(config, identifier).to_option())
-            .map(PyOpenColorIO.ColorSpace.getName)
-            .default_value(tag.colorspace)
+            option.of_optional(config.getColorSpace(tag.colorspace)).or_else_with(lambda: interop_space(config, tag.interop_id)).map(PyOpenColorIO.ColorSpace.getName).default_value(tag.colorspace)
         )
-        in_memory = min(int(image.size[0]), int(image.size[1]), image.channels) > 0
-        straight = straight_alpha(image)
+        host = WorkingSpace(name=tag.working_space, interop_id=tag.working_space_interop_id or None)
+        unassociated = tag.is_data or tag.alpha_mode in {"CHANNEL_PACKED", "NONE"}
 
-        def reader_options() -> OpenImageIO.ImageSpec:
-            options = OpenImageIO.ImageSpec()
-            options.attribute("oiio:UnassociatedAlpha", 1)
-            return options
+        def working_name() -> Outcome[str]:
+            return (
+                color_space(config, working).map(PyOpenColorIO.ColorSpace.getName)
+                if working is not None
+                else host.space_name(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(PyOpenColorIO.ColorSpace.getName))
+            )
 
-        def disk(*, unassociated: bool) -> Outcome[ImageFile]:
-            def opened(path: Path) -> Outcome[ImageFile]:
-                return read_file(path, config, colorspace=Some(declared), options=Some(reader_options()) if unassociated else NOTHING)
+        def transformed(file: ImageFile, *, straight: bool, associate: bool = False) -> Outcome[ImageFile]:
+            return (
+                Ok(file)
+                if tag.is_data
+                else working_name().bind(lambda space: space_processor(config, file.colorspace, space).map(lambda cpu: file.transformed(cpu, space, straight=straight, associate=associate)))
+            )
 
-            return disk_path(image).to_result_with(lambda: Fault.of(Reason.ABSENT, image, member=image.filepath)).bind(opened)
+        def memory(plane: NDArray[numpy.float32]) -> Outcome[ImageFile]:
+            straight = straight_alpha(image)
+            source = host.space_name(config) if image.is_float and not tag.is_data else Ok(declared)
+            top = numpy.ascontiguousarray(plane[::-1]) if tag.is_data else plane[::-1]
+            return source.bind(lambda space: transformed(ImageFile(pixels=top, colorspace=space), straight=straight or unassociated, associate=straight))
 
-        def transformed(target: str, file: ImageFile, *, straight: bool, associate: bool = False) -> Outcome[ImageFile]:
-            def viewed(cpu: PyOpenColorIO.CPUProcessor) -> ImageFile:
-                converted = numpy.ascontiguousarray(file.pixels) if cpu.isNoOp() else applied(cpu, file.pixels, straight=straight)
-                return ImageFile(pixels=premultiplied(converted) if associate else converted, colorspace=target, header=file.header)
-
-            return space_processor(config, file.colorspace, target).map(viewed)
-
-        def converted_for(target: str) -> Outcome[ImageFile]:
-            match in_memory:
-                case False:
-                    unassociated = tag.alpha_mode in {"CHANNEL_PACKED", "NONE"}
-                    return disk(unassociated=unassociated).bind(lambda file: transformed(target, file, straight=unassociated))
-                case True:
-                    source = (tag.working_space_interop_id or tag.working_space or PyOpenColorIO.ROLE_SCENE_LINEAR) if image.is_float else declared
-                    return pixels(image).bind(lambda plane: transformed(target, ImageFile(pixels=plane[::-1], colorspace=source), straight=straight, associate=straight))
-
-        def working_space() -> Outcome[WorkingSpace]:
-            match working:
-                case WorkingSpace() as chosen:
-                    return Ok(chosen)
-                case str(chosen):
-                    return WorkingSpace.of(config, chosen)
-                case None:
-                    return WorkingSpace.of(config, tag.working_space_interop_id or tag.working_space).or_else_with(lambda _: WorkingSpace.of(config))
-
-        match tag.is_data:
-            case True:
-                return read(image, tag.colorspace) if in_memory else disk(unassociated=True)
-            case False:
-                return working_space().bind(lambda space: space.space_name(config)).bind(converted_for)
+        match disk_path(image) if not image.has_data else NOTHING:
+            case Some(path):
+                options = OpenImageIO.ImageSpec()
+                options.attribute("oiio:UnassociatedAlpha", int(unassociated))
+                return read_file(path, config, colorspace=Some(declared), options=Some(options)).bind(lambda file: transformed(file, straight=unassociated))
+            case _:
+                return pixels(image).bind(memory)
 
     return ImageTag.of(image).bind(convert)
 

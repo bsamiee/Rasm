@@ -22,7 +22,7 @@ from ..lifecycle.acquisitions import Tier
 from ..lifecycle.identity import Identity, Key
 from ..lifecycle.registration import Acquisitions, ImportHandler, Resource
 from ..rna.descriptors import converted_value, custom_read
-from .ids import collection_name, renamed
+from .references import collection_name, renamed, RenameResult
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -127,19 +127,21 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
         def swapped(block: T) -> Outcome[T]:
             name, prior = held.name, block.name
-            taken: Outcome[T] = Error(Fault.of(HostReason.TAKEN, name, member=collection_name(type(block))))
-            held.user_remap(block)
-            match released((held,)).bind(lambda _: renamed(block, name, mode="NEVER")):
-                case Ok("RENAMED_COLLISION_ADJUSTED"):
-                    return renamed(block, prior, mode="NEVER").bind(lambda _: taken)
-                case Ok("UNCHANGED_COLLISION"):
-                    return taken
-                case result:
-                    return result.map(lambda _: block)
+
+            def swapped_name(status: RenameResult) -> Outcome[T]:
+                match status:
+                    case "RENAMED_COLLISION_ADJUSTED" | "UNCHANGED_COLLISION":
+                        taken = Error(Fault.of(HostReason.TAKEN, name, member=collection_name(type(block))))
+                        return renamed(block, prior).bind(lambda _: taken)
+                    case _:
+                        held.user_remap(block)
+                        return released((held,)).map(lambda _: block)
+
+            return renamed(block, name, mode="ALWAYS" if held.library is None else "NEVER").bind(swapped_name)
 
         return (
-            Mark
-            .read(identity, held)
+            self
+            .marked(identity, held)
             .to_result_with(lambda: Fault.of(Reason.ABSENT, held, member=identity.manifest.id))
             .bind(lambda mark: build().bind(lambda block: self.owned(identity, block, of=mark.of, content=mark.content, slot=mark.slot)))
             .bind(swapped)

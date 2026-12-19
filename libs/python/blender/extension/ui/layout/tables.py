@@ -6,7 +6,7 @@ from pathlib import PurePath
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block, seq
+from expression.collections import seq
 
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
@@ -14,7 +14,7 @@ from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import acquired_rows, Acquisitions
 from ...data.rna.conditions import Scoped
 from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import Native, rna_definition, RnaPath, Struct
+from ...data.rna.paths import Native, rna_definition, RnaPath, Struct, subclass
 from .members import marked
 from .rows import ConditionalRow, realized, RowContent, RowDraw, split
 
@@ -36,8 +36,13 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
 
         def celled(setting: Descriptor) -> Outcome[tuple[Descriptor, RowDraw]]:
             action = accumulated(build(identity, setting) for build in self.action.to_list())
-            editor = Block.of_seq(self.compound).filter(lambda pair: isinstance(setting.prop, bpy.types.PointerProperty) and isinstance(setting.prop.fixed_type, pair[0])).try_head()
-            return action.map(lambda extra: (setting, editor.map(lambda pair: partial(edited, setting, pair[1], extra)).default_with(lambda: partial(beside, setting, extra))))
+            match setting.prop:
+                case bpy.types.PointerProperty(fixed_type=bpy.types.Struct() as schema):
+                    kind = subclass(bpy.types.bpy_struct, schema.identifier).to_option()
+                    editor = kind.bind(lambda actual: option.of_optional(next((draw for expected, draw in self.compound if issubclass(actual, expected)), None)))
+                case _:
+                    editor = NOTHING
+            return action.map(lambda extra: (setting, editor.map(lambda draw: partial(edited, setting, draw, extra)).default_with(lambda: partial(beside, setting, extra))))
 
         named = option.of_optional(rna_definition(owner_type).name_property).to_result_with(lambda: Fault.of(Reason.ABSENT, owner_type, member="name_property"))
         settings = accumulated(Descriptor.resolve(owner_type, path, bpy.types.Property) for path in self.settings).map(lambda found: tuple(leaf for each in found for leaf in each.leaves(kinds)))
@@ -54,7 +59,7 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
                 setting, drawing = entry
                 names, cells = grid(layout, len(owners))
                 names.alignment = "RIGHT"
-                mixed = identity.telemetry.settled(marked(setting, owners)).default_value(NOTHING)
+                mixed = marked(setting, owners)
                 names.label(text=mixed.default_value(setting.prop.name), text_ctxt=setting.prop.translation_context, translate=mixed.is_none())
                 seq.iter(lambda owner: drawing(cells.column(), owner, context))(owners)
 

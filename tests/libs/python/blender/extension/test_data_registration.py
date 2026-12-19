@@ -19,12 +19,13 @@ from rasm.blender.data.lifecycle.scheduler import Scheduler, WorkStep
 from rasm.blender.data.lifecycle.telemetry import Telemetry
 from rasm.blender.errors import HostReason
 from rasm.blender.settings.attachments import Attachment
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -226,7 +227,7 @@ def test_property_group_topological_sort_and_cycle_refusal(addon: ModuleType, re
         refused(cyclic, HostReason.UNREGISTERED)
 
 
-def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, tmp_path: Path) -> None:
+def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, blend_file: BlendFile) -> None:
     """`Resource` is readable only inside registration scope, invokes cleanup on exit, and runs `renewed` after `.blend` load."""
     closed: list[int] = []
 
@@ -241,9 +242,7 @@ def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, tmp_path: P
         active = settled(outcome)
         assert state[active] == 1
 
-        blend = tmp_path / "renew.blend"
-        assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-        assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
+        blend_file.reload()
         assert state[active] == 11
 
     assert state.get(active) == NOTHING

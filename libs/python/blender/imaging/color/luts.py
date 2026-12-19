@@ -156,7 +156,7 @@ class Lattice(msgspec.Struct, frozen=True, kw_only=True):
 
         return (
             self.shaper.shaper
-            .map(lambda shaper: converted(ocio_v25_config(), PyOpenColorIO.GroupTransform([shaper], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE), codes))
+            .map(lambda shaper: converted(PyOpenColorIO.Config(), PyOpenColorIO.GroupTransform([shaper], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE), codes))
             .default_value(Ok(codes))
             .map(planed)
         )
@@ -164,7 +164,7 @@ class Lattice(msgspec.Struct, frozen=True, kw_only=True):
     def lut3d(self, outputs: NDArray[numpy.float32]) -> PyOpenColorIO.Lut3DTransform:
         """Builds a tetrahedral OCIO `Lut3DTransform` from packed `(size, size * size, 3)` outputs."""
         table = PyOpenColorIO.Lut3DTransform(gridSize=self.size, interpolation=PyOpenColorIO.INTERP_TETRAHEDRAL)
-        table.setData(unpack_lattice(outputs, self.size).reshape(-1))
+        table.setData(outputs.reshape(self.size, self.size, self.size, 3).transpose(2, 1, 0, 3).flatten())
         return table
 
     def transform(self, outputs: NDArray[numpy.float32]) -> PyOpenColorIO.GroupTransform:
@@ -223,11 +223,11 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
         """Returns an OCIO 2.5 `.clf` output writer (analytical when `lattice` is `NOTHING`)."""
         return cls(format=LutFormat.clf(), lattice=lattice)
 
-    def written(self, sources: Mapping[pathlib.Path, PyOpenColorIO.GroupTransform]) -> Outcome[tuple[pathlib.Path, ...]]:
+    def written(self, sources: Mapping[pathlib.Path, PyOpenColorIO.GroupTransform], /, *, config: PyOpenColorIO.Config | None = None) -> Outcome[tuple[pathlib.Path, ...]]:
         """Encodes every source under OCIO 2.5 before publishing each path atomically in mapping order."""
 
         def baked(source: PyOpenColorIO.GroupTransform, lattice: Lattice) -> str:
-            config = ocio_v25_config()
+            config = PyOpenColorIO.Config()
             entry = PyOpenColorIO.ColorSpace(name="source")
             target = PyOpenColorIO.ColorSpace(name="target", fromReference=source)
             shapers = [PyOpenColorIO.ColorSpace(name="shaper", fromReference=shaper) for shaper in lattice.shaper.shaper.to_list()]
@@ -242,78 +242,20 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
                 shaperSpace=shapers[0].getName() if shapers else "",
             ).bake()
 
-        def exact(source: PyOpenColorIO.GroupTransform) -> str:
-            return source.write(formatName=self.format.name, config=ocio_v25_config())
+        context = PyOpenColorIO.Config() if config is None else config
 
         def encoded(path: pathlib.Path, source: PyOpenColorIO.GroupTransform) -> Outcome[tuple[pathlib.Path, str]]:
-            return self.lattice.map(lambda lattice: called(baked, path, source, lattice)).default_with(lambda: called(exact, path, source)).map(lambda text: (path, text))
+            return (
+                self.lattice
+                .map(lambda lattice: called(baked, path, source, lattice))
+                .default_with(lambda: called(source.write, path, formatName=self.format.name, config=context))
+                .map(lambda text: (path, text))
+            )
 
         return accumulated(starmap(encoded, sources.items())).bind(lambda texts: accumulated(committed(path, text.encode()) for path, text in texts))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def ocio_v25_config() -> PyOpenColorIO.Config:
-    """Returns a fresh empty OCIO 2.5 config for analytical CLF serialization and standalone transforms."""
-    config = PyOpenColorIO.Config()
-    config.setVersion(2, 5)
-    return config
-
-
-# --- [PACKING]
-
-
-def pack_lattice(cube: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-    """Packs an OCIO `(size, size, size, 3)` RGB-major 3D LUT cube into a 2D `(size, size * size, 3)` `(blue, green * size + red)` tetrahedral tile."""
-    size = cube.shape[0]
-    return numpy.ascontiguousarray(cube.transpose(2, 1, 0, 3).reshape(size, size * size, 3), dtype=numpy.float32)
-
-
-def unpack_lattice(plane: NDArray[numpy.float32], size: int) -> NDArray[numpy.float32]:
-    """Unpacks a 2D `(size, size * size, 3)` tetrahedral tile into an OCIO `(size, size, size, 3)` RGB-major 3D LUT cube."""
-    return numpy.ascontiguousarray(plane.reshape(size, size, size, 3).transpose(2, 1, 0, 3), dtype=numpy.float32)
-
-
-def tetrahedral_eval(plane: NDArray[numpy.float32], encoded: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-    """Evaluates tetrahedral interpolation on a packed `(size, size * size, 3)` tile at `[0, 1]^3` coordinates `encoded` of shape `(..., 3)`."""
-    size = plane.shape[0]
-    cube = plane.reshape(size, size, size, 3)
-    limit = float(size - 1)
-    coords = numpy.clip(numpy.asarray(encoded, dtype=numpy.float64), 0.0, 1.0) * limit
-    base = numpy.floor(coords).astype(numpy.intp)
-    top = numpy.minimum(base + 1, size - 1)
-    frac = coords - base
-    r0, g0, b0 = base[..., 0], base[..., 1], base[..., 2]
-    r1, g1, b1 = top[..., 0], top[..., 1], top[..., 2]
-    fr, fg, fb = frac[..., 0:1], frac[..., 1:2], frac[..., 2:3]
-
-    c000 = cube[b0, g0, r0].astype(numpy.float64)
-    c111 = cube[b1, g1, r1].astype(numpy.float64)
-
-    r_ge_g = fr >= fg
-    g_ge_b = fg >= fb
-    r_ge_b = fr >= fb
-
-    cases = (r_ge_g & g_ge_b, r_ge_g & ~g_ge_b & r_ge_b, r_ge_g & ~g_ge_b & ~r_ge_b, ~r_ge_g & g_ge_b & r_ge_b, ~r_ge_g & g_ge_b & ~r_ge_b)
-    values = (
-        (1.0 - fr) * c000 + (fr - fg) * cube[b0, g0, r1] + (fg - fb) * cube[b0, g1, r1] + fb * c111,
-        (1.0 - fr) * c000 + (fr - fb) * cube[b0, g0, r1] + (fb - fg) * cube[b1, g0, r1] + fg * c111,
-        (1.0 - fb) * c000 + (fb - fr) * cube[b1, g0, r0] + (fr - fg) * cube[b1, g0, r1] + fg * c111,
-        (1.0 - fg) * c000 + (fg - fr) * cube[b0, g1, r0] + (fr - fb) * cube[b0, g1, r1] + fb * c111,
-        (1.0 - fg) * c000 + (fg - fb) * cube[b0, g1, r0] + (fb - fr) * cube[b1, g1, r0] + fr * c111,
-    )
-    default = (1.0 - fb) * c000 + (fb - fg) * cube[b1, g0, r0] + (fg - fr) * cube[b1, g1, r0] + fr * c111
-    return numpy.asarray(numpy.select(cases, values, default=default), dtype=numpy.float32)
-
-
-# --- [EXPORT]
-
-
-def write_clf(path: pathlib.Path, transform: PyOpenColorIO.GroupTransform, config: PyOpenColorIO.Config | None = None) -> Outcome[pathlib.Path]:
-    """Writes `transform` analytically to an OCIO 2.5 Common LUT Format (`.clf`) file through an atomic commit."""
-    target = config if config is not None else ocio_v25_config()
-    return called(transform.write, path, formatName=LutFormat.clf().name, config=target).bind(lambda text: committed(path, text.encode()))
 
 
 # --- [CORRECTIONS]
@@ -340,7 +282,7 @@ def cube_split(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform)
                 return (
                     lattice
                     .samples()
-                    .bind(lambda samples: converted(ocio_v25_config(), PyOpenColorIO.GroupTransform(transforms=operations[index:]), samples))
+                    .bind(lambda samples: converted(PyOpenColorIO.Config(), PyOpenColorIO.GroupTransform(transforms=operations[index:]), samples))
                     .map(lambda outputs: (PyOpenColorIO.GroupTransform(transforms=operations[:index]), Some((lattice, outputs))))
                 )
             case _:
@@ -351,19 +293,4 @@ def cube_split(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "LATTICE_SIZES",
-    "Lattice",
-    "Logarithmic",
-    "LutFormat",
-    "LutOutput",
-    "Rational",
-    "Shaper",
-    "Uniform",
-    "corrections",
-    "cube_split",
-    "pack_lattice",
-    "tetrahedral_eval",
-    "unpack_lattice",
-    "write_clf",
-]
+__all__ = ["LATTICE_SIZES", "Lattice", "Logarithmic", "LutFormat", "LutLayout", "LutOutput", "Rational", "Shaper", "Uniform", "corrections", "cube_split"]

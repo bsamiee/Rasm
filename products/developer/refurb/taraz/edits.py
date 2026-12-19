@@ -32,12 +32,15 @@ class Source(msgspec.Struct, frozen=True, dict=True):
     """File text addressed by mypy's lines and columns."""
 
     text: str
-    starts: tuple[int, ...]
 
-    @classmethod
-    def of(cls, text: str, /) -> Self:
-        """Splits a text at the line ends Python reads."""
-        return cls(text, tuple(accumulate(map(len, StringIO(text, newline="")), initial=0)))
+    @cached_property
+    def lines(self) -> tuple[str, ...]:
+        """Source lines with their original endings."""
+        return tuple(StringIO(self.text, newline=""))
+
+    @cached_property
+    def _starts(self) -> tuple[int, ...]:
+        return tuple(accumulate(map(len, self.lines), initial=0))
 
     @cached_property
     def tree(self) -> ast.Module:
@@ -59,12 +62,16 @@ class Source(msgspec.Struct, frozen=True, dict=True):
 
     def offset(self, line: int, column: int, /) -> int:
         """Offset of a line and column."""
-        return self.starts[line - 1] + column
+        return self._starts[line - 1] + column
 
     def span(self, node: ast.expr | ast.stmt | ast.pattern | ast.keyword | ast.alias, /) -> tuple[int, int]:
-        """Offsets a parsed node covers, from its first decorator."""
+        """Character offsets of a parsed node from its first decorator, converting AST byte columns."""
+
+        def character(line: int, column: int, /) -> int:
+            return self.offset(line, len(self.lines[line - 1].encode()[:column].decode()))
+
         first = min((node, *getattr(node, "decorator_list", ())), key=lambda part: part.lineno)
-        return self.offset(first.lineno, first.col_offset) - (first is not node), self.offset(node.end_lineno or node.lineno, node.end_col_offset or 0)
+        return character(first.lineno, first.col_offset) - (first is not node), character(node.end_lineno or node.lineno, node.end_col_offset or 0)
 
 
 class _Part(msgspec.Struct, frozen=True, order=True):
@@ -95,9 +102,26 @@ def _fitted(source: str, start: int, end: int, text: str, /) -> _Part:
 
 
 def rendered(template: str, values: Mapping[str, str], /) -> str:
-    """A template with each name replaced by the source it stands for."""
-    names = re.compile(rf"(?<![\w.])(?:{'|'.join(map(re.escape, sorted(values, key=len, reverse=True)))})(?!\w)")
-    return _spliced(template, (_fitted(template, *name.span(), values[name[0]]) for name in names.finditer(template)))
+    """Substitutes syntax nodes for captures and qualified declarations."""
+
+    def dotted(node: ast.AST) -> str | None:
+        match node:
+            case ast.Name(id=name):
+                return name
+            case ast.Attribute(value=owner, attr=name) if (head := dotted(owner)) is not None:
+                return f"{head}.{name}"
+            case _:
+                return None
+
+    def parts(node: ast.AST) -> Iterable[_Part]:
+        match node:
+            case ast.Name() | ast.Attribute() if (name := dotted(node)) is not None and name in values:
+                return (_fitted(template, *source.span(node), values[name]),)
+            case _:
+                return chain.from_iterable(map(parts, ast.iter_child_nodes(node)))
+
+    source = Source(template)
+    return _spliced(template, parts(source.tree))
 
 
 def _removed(source: Source, start: int, end: int, /) -> _Part:
@@ -157,15 +181,14 @@ def _merged(text: str, changes: Iterable[Iterable[_Part]], /) -> tuple[_Part, ..
 
 def applied(text: str, changes: Iterable[tuple[Edit, ...]], /) -> str:
     """Source after each change whose edits all fit, less the imports only replaced code read, and less changes reaching a line of non-ASCII text, whose columns mypy's native parser counts short."""
-    source = Source.of(text)
-    lines = tuple(StringIO(text, newline=""))
+    source = Source(text)
 
     def part(edit: Edit) -> _Part:
         start, end = source.covered(edit)
         return _fitted(text, start, end, edit.text) if edit.text else _removed(source, start, end)
 
-    parts = _merged(text, (map(part, change) for change in changes if all(lines[line - 1].isascii() for edit in change for line, _ in (edit.start, edit.end))))
-    edited = Source.of(_spliced(text, parts))
+    parts = _merged(text, (map(part, change) for change in changes if all(source.lines[line - 1].isascii() for edit in change for line, _ in (edit.start, edit.end))))
+    edited = Source(_spliced(text, parts))
     names = tuple((node.id, *source.span(node)) for node in ast.walk(source.tree) if isinstance(node, ast.Name))
     dropped = {name for name, start, end in names for part in parts if part.start <= start and end <= part.end}
     nodes = tuple(ast.walk(edited.tree))

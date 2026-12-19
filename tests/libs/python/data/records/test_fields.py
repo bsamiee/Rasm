@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.records.fields import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Rgb, Unit, words
+from rasm.records.fields import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Unit, words
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -70,7 +70,6 @@ class _Scene(msgspec.Struct, frozen=True, kw_only=True):
         (AtLeastOne, (1.0, 2.5, sys.float_info.max), (math.nextafter(1.0, 0.0), math.inf, math.nan)),
         (Bearing, (-math.pi, 0.0, math.pi), (math.nextafter(-math.pi, -4.0), math.nextafter(math.pi, 4.0), math.inf, math.nan)),
         (Inclination, (-math.pi / 2.0, 0.0, math.pi / 2.0), (math.nextafter(-math.pi / 2.0, -2.0), math.nextafter(math.pi / 2.0, 2.0), math.inf, math.nan)),
-        (Rgb, ((0.0, 0.5, 1.0), (-sys.float_info.max, -0.0, sys.float_info.max)), ((0.0, 0.5), (0.0, 0.5, 1.0, 1.0), (math.nan, 0.0, 0.0), (0.0, math.inf, 0.0), (0.0, 0.0, -math.inf))),
         (Count, (1, 2, 10**9), (0, -1, 1.5)),
         (Name, ("a", " ", "scene_01"), ("",)),
     ],

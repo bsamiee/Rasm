@@ -19,9 +19,9 @@ from rasm.imaging.files.multilayer import Multilayer
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.rendering.outputs import Output
 
-from ...data.ids.ids import IdName
-from ...data.ids.images import read_pixels_into
+from ...data.ids.images import pixels
 from ...data.ids.ownership import Ownership, Saved
+from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Identity
 from ...nodes.groups import built
 from ...nodes.interface import Interface
@@ -30,7 +30,8 @@ from ...nodes.sockets import DATA_TYPES
 from ...nodes.terms import Expr, group_input, typed_mix
 from ..compositor.color_ops import COLOR_INPUT, COLOR_RESULT, with_alpha
 from ..compositor.entries import added_entry
-from ..outputs.formats import Colorspace, FileItem, FileItems, OutputFormat
+from ..outputs.file_nodes import FileItem, FileItems
+from ..outputs.formats import Colorspace, OutputFormat
 from ..outputs.paths import Pathed
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -73,8 +74,9 @@ class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[object]], scene: bpy.types.Scene, /, *, size: tuple[int, int], value: Option[str]) -> Outcome[Readback]:
-    """Reads the GUI viewer or captures the same compositor output and optional AOVs to files."""
+    """Reads a runtime scene's viewer or captures its compositor output and optional AOVs to files."""
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
+    colorspace = bpy.data.colorspace.working_space
     domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
     fitted = with_alpha(typed_mix(bpy.types.NodeSocketColor, 1.0, domain, image, blend="MIX"), image["Alpha"])
 
@@ -88,18 +90,24 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
 
     def viewer_pixels() -> Outcome[Option[Readback]]:
         match scene.viewer_image:
-            case bpy.types.Image(has_data=True, channels=channels) as viewer if tuple(viewer.size) == size and channels >= 4:
-                width, height = size
-                return read_pixels_into(viewer, numpy.empty((height, width, channels), dtype=numpy.float32)).map(
-                    lambda pixels: Some(Readback(plane=numpy.ascontiguousarray(pixels[::-1, :, :4], dtype=numpy.float32), colorspace=bpy.data.colorspace.working_space))
-                )
+            case bpy.types.Image(has_data=True, is_float=True, is_multiview=False) as viewer:
+                return pixels(viewer).map(lambda plane: Some(Readback(plane=plane[::-1, :, :4], colorspace=colorspace)) if plane.shape[:2] == size[::-1] and plane.shape[-1] >= 4 else NOTHING)
             case _:
                 return Ok(NOTHING)
 
     def viewer() -> Outcome[Option[Readback]]:
         with ExitStack() as release:
             sink = Expr(kind=bpy.types.CompositorNodeViewer, inputs=(("Image", fitted),), key=Some("viewer"))
-            return attached(release, VIEWER.key, "Preview Viewer", sink).bind(lambda _: render(scene)).bind(lambda _: viewer_pixels())
+
+            def rendered() -> Outcome[object]:
+                match scene.viewer_image:
+                    case bpy.types.Image(has_data=True) as held:
+                        held.buffers_free()
+                    case _:
+                        pass
+                return render(scene)
+
+            return attached(release, VIEWER.key, "Preview Viewer", sink).bind(lambda _: rendered()).bind(lambda _: viewer_pixels())
 
     def files() -> Outcome[Readback]:
         with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:
@@ -107,9 +115,9 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
             sources = {CaptureItem.IMAGE: fitted, **{key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in passes.items()}}
 
             def declared(output: OutputFormat) -> Outcome[object]:
-                members = msgspec.structs.replace(
-                    output, color_mode="RGBA", color_management="OVERRIDE", use_exr_interleave=False, linear_colorspace_settings=Colorspace(name=bpy.data.colorspace.working_space)
-                ).members(("format",))
+                members = msgspec.structs.replace(output, color_mode="RGBA", color_management="OVERRIDE", use_exr_interleave=False, linear_colorspace_settings=Colorspace(name=colorspace)).members((
+                    "format",
+                ))
                 sink = Expr(
                     kind=bpy.types.CompositorNodeOutputFile,
                     inputs=tuple(sources.items()),
@@ -127,7 +135,7 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
 
             def readback() -> Outcome[Readback]:
                 samples = combined(covered, read(CaptureItem.VALUE, "R"), read(CaptureItem.COVERAGE, "R")) if value.is_some() else Ok(NOTHING)
-                return combined(lambda plane, values: Readback(plane=plane, colorspace=bpy.data.colorspace.working_space, values=values), read(CaptureItem.IMAGE, "R", "G", "B", "A"), samples)
+                return combined(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values), read(CaptureItem.IMAGE, "R", "G", "B", "A"), samples)
 
             match value:
                 case Some(name):
@@ -146,7 +154,7 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
         except OSError as cause:
             return Error(Fault.of(Reason.FAILED, scene, cause))
 
-    return file_capture() if bpy.app.background or value.is_some() else viewer().bind(lambda shown: shown.map(Ok).default_with(file_capture))
+    return file_capture() if bpy.app.background or not scene.is_runtime_data or value.is_some() else viewer().bind(lambda shown: shown.map(Ok).default_with(file_capture))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -80,8 +80,3 @@ class Ornaments(measures.Rule, frozen=True, kw_only=True):
         )
         rest = tuple(glyph for glyph in source.glyphs if not isinstance(glyph.role, Ornament) and glyph.name.text not in spaces)
         return Ok(msgspec.structs.replace(source, glyphs=(*rest, *words, *kept), metrics=msgspec.structs.replace(source.metrics, x_height=0, cap_height=0), lookups=()))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Ornaments"]

@@ -343,6 +343,11 @@ class Face(_Named, frozen=True, kw_only=True):
     values: Values = Values()
     genre: Genres = TextNaskh()
 
+    @property
+    def dotted(self) -> Code | None:
+        """Reference letter for measuring separate dots."""
+        return None if isinstance(self.genre, DotMatrix) or any(treatment.pieced for treatment in self.treatments) else self.genre.script.dotted
+
 
 class OrnamentFace(_Named, frozen=True, kw_only=True):
     """Ornament face re-encoded from a first Private Use code point."""
@@ -351,40 +356,3 @@ class OrnamentFace(_Named, frozen=True, kw_only=True):
 
 
 type Faces = Face | OrnamentFace
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "Advance",
-    "Arrangement",
-    "Band",
-    "BlackNaskh",
-    "Code",
-    "Contour",
-    "Derived",
-    "Diwani",
-    "DotMatrix",
-    "Em",
-    "Face",
-    "Faces",
-    "Foot",
-    "Genre",
-    "Genres",
-    "Kufi",
-    "OrnamentFace",
-    "Ratio",
-    "Recipe",
-    "Ringed",
-    "Ruqah",
-    "Script",
-    "Segmented",
-    "Shadow",
-    "Sheared",
-    "Style",
-    "TextNaskh",
-    "Thuluth",
-    "Treatment",
-    "Treatments",
-    "Values",
-    "Weight",
-]

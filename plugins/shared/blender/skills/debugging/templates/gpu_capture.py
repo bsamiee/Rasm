@@ -5,28 +5,43 @@ from contextlib import contextmanager, ExitStack
 import ctypes
 import os
 from pathlib import Path
+from typing import overload
 
 import bpy
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class Id(ctypes.c_void_p):
-    """Objective-C reference, returned unconverted as a subclass of its ctypes type."""
+class _Object(ctypes.c_void_p):
+    """Objective-C reference preserved as a ctypes value."""
+
+
+class _Boolean(ctypes.c_byte):
+    """Objective-C Boolean preserved as a ctypes value."""
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
-OBJC = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
-METAL = ctypes.CDLL("/System/Library/Frameworks/Metal.framework/Metal")
-OBJC.objc_getClass.restype = OBJC.sel_registerName.restype = METAL.MTLCreateSystemDefaultDevice.restype = Id
+_OBJC = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+_METAL = ctypes.CDLL("/System/Library/Frameworks/Metal.framework/Metal")
+_OBJC.objc_getClass.argtypes = _OBJC.sel_registerName.argtypes = (ctypes.c_char_p,)
+_METAL.MTLCreateSystemDefaultDevice.argtypes = ()
+_OBJC.objc_getClass.restype = _OBJC.sel_registerName.restype = _METAL.MTLCreateSystemDefaultDevice.restype = _Object
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def send(receiver: Id, selector: str, /, *arguments: Id | ctypes.c_long | ctypes.c_char_p) -> Id:
-    """Returns the answer of one Objective-C message typed by its arguments."""
-    return Id(ctypes.CFUNCTYPE(ctypes.c_void_p, Id, Id, *(type(argument) for argument in arguments))(("objc_msgSend", OBJC))(receiver, OBJC.sel_registerName(selector.encode()), *arguments))
+@overload
+def _send(receiver: _Object, selector: bytes, result: None, /, *arguments: object) -> None: ...
+
+
+@overload
+def _send[R: _Object | _Boolean](receiver: _Object, selector: bytes, result: type[R], /, *arguments: object) -> R: ...
+
+
+def _send[R: _Object | _Boolean](receiver: _Object, selector: bytes, result: type[R] | None, /, *arguments: object) -> R | None:
+    returned: R | None = ctypes.CFUNCTYPE(result, _Object, _Object, *map(type, arguments))(("objc_msgSend", _OBJC))(receiver, _OBJC.sel_registerName(selector), *arguments)
+    return returned
 
 
 @contextmanager
@@ -37,22 +52,28 @@ def capture(path: Path, /) -> Generator[None]:
             pass
         case _:
             raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
-    manager = send(OBJC.objc_getClass(b"MTLCaptureManager"), "sharedCaptureManager")
+    manager = _send(_OBJC.objc_getClass(b"MTLCaptureManager"), b"sharedCaptureManager", _Object)
     with ExitStack() as scope:
-        descriptor = send(OBJC.objc_getClass(b"MTLCaptureDescriptor"), "new")
-        scope.callback(send, descriptor, "release")
-        name = send(OBJC.objc_getClass(b"NSString"), "stringWithUTF8String:", ctypes.c_char_p(os.fsencode(path)))
-        send(descriptor, "setCaptureObject:", METAL.MTLCreateSystemDefaultDevice())
-        send(descriptor, "setDestination:", ctypes.c_long(2))
-        send(descriptor, "setOutputURL:", send(OBJC.objc_getClass(b"NSURL"), "fileURLWithPath:", name))
-        error = Id()
-        send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.cast(ctypes.pointer(error), Id))
-        match error.value:
-            case None:
-                scope.callback(send, manager, "stopCapture")
+        pool = _send(_OBJC.objc_getClass(b"NSAutoreleasePool"), b"new", _Object)
+        scope.callback(_send, pool, b"drain", None)
+        descriptor = _send(_OBJC.objc_getClass(b"MTLCaptureDescriptor"), b"new", _Object)
+        scope.callback(_send, descriptor, b"release", None)
+        device = _METAL.MTLCreateSystemDefaultDevice()
+        scope.callback(_send, device, b"release", None)
+        url = _send(_OBJC.objc_getClass(b"NSURL"), b"fileURLWithFileSystemRepresentation:isDirectory:relativeToURL:", _Object, ctypes.c_char_p(os.fsencode(path.absolute())), _Boolean(0), _Object())
+        _send(descriptor, b"setCaptureObject:", None, device)
+        _send(descriptor, b"setDestination:", None, ctypes.c_long(2))
+        _send(descriptor, b"setOutputURL:", None, url)
+        error = _Object()
+        match bool(_send(manager, b"startCaptureWithDescriptor:error:", _Boolean, descriptor, ctypes.pointer(error)).value), error.value:
+            case True, _:
+                scope.callback(_send, manager, b"stopCapture", None)
                 yield
+            case False, None:
+                raise RuntimeError(f"Metal could not start capture to {path}")
             case _:
-                raise RuntimeError(ctypes.string_at(send(send(error, "localizedDescription"), "UTF8String")).decode())
+                message = _send(_send(error, b"localizedDescription", _Object), b"UTF8String", _Object)
+                raise RuntimeError(ctypes.string_at(message).decode())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

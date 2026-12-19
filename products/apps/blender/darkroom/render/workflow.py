@@ -17,9 +17,9 @@ from expression import Some
 
 from rasm.blender.commands.placements import Placement, PopupKind, PopupTarget
 from rasm.blender.render.layers.freestyle import FREESTYLE
-from rasm.blender.render.layers.layers import COLLECTIONS, LAYERS, OVERRIDES
 from rasm.blender.render.layers.mattes import ids_export
 from rasm.blender.render.layers.routing import RoutingRow
+from rasm.blender.render.layers.view_layers import COLLECTIONS, LAYERS, OVERRIDES
 from rasm.blender.render.outputs.exports import Export
 from rasm.blender.render.outputs.formats import format_listing
 from rasm.blender.render.outputs.framing import camera_border, FrameSize, Framing, selection_border
@@ -45,7 +45,7 @@ from .temporal import temporal_denoise
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _passes: Final = RoutingRow()
-_export: Final = Export(selected=history.history.selected, layering=(effect_chain.stacks.layering, RoutingRow.layering))
+_export: Final = Export(selected=lambda identity, context: history.history.selected(identity, context).map(lambda held: held[1]), layering=(effect_chain.stacks.layering, RoutingRow.layering))
 _render_sets: Final = RenderSet(
     capture=EffectSetups(effects=effect_chain.rows, tile=Some(effect_chain.tiles.icon)),
     categories=(
@@ -88,7 +88,17 @@ _render_sets: Final = RenderSet(
                 ("cycles", "filter_width"),
             ),
         ),
-        Category(key="performance", settings=(*AddPresetPerformance.preset_values, ("cycles", "use_auto_tile"), ("render", "compositor_device"))),
+        Category(
+            key="performance",
+            settings=(
+                *AddPresetPerformance.preset_values,
+                ("cycles", "use_auto_tile"),
+                ("render", "compositor_device"),
+                ("render", "compositor_denoise_device"),
+                ("render", "compositor_denoise_preview_quality"),
+                ("render", "compositor_denoise_final_quality"),
+            ),
+        ),
         Category(key="color_management", settings=(("display_settings",), ("view_settings",), ("sequencer_colorspace_settings",))),
         Category(key="resolution", settings=tuple(("render", member) for member in Framing.native)),
         Category(key="output_format", settings=(("render", "image_settings"),)),
@@ -97,9 +107,7 @@ _render_sets: Final = RenderSet(
 _checks: Final = Preflight()
 _batch: Final = QueueRun(sets=_render_sets, render=effect_chain.render.rendered, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
 _slots: Final = RenderSlots(render=effect_chain.render.rendered)
-_still_button: Final = OperatorButton(target=_export.still)
-_linear_button: Final = OperatorButton(target=_export.linear)
-_layered_buttons: Final = tuple(OperatorButton(target=command) for command in _export.layered)
+_exports: Final = tuple(OperatorButton(target=command) for command in (_export.still, _export.linear, *_export.layered))
 render_picture: Final = OperatorButton(target=_slots.rendering, keywords={"text": "Render Picture"}, icon=Some("RENDER_STILL"))
 production: Final = (_render_sets.section, _batch.section, _checks.section, temporal_denoise.section)
 delivery: Final = Section(
@@ -107,9 +115,7 @@ delivery: Final = Section(
     title=Some("Deliver"),
     rows=(
         OperatorButton(target=Placement(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), condition=Some(RESULT), keywords={"text": "Save Displayed Render"}, icon=Some("FILE_IMAGE")),
-        _still_button,
-        _linear_button,
-        *_layered_buttons,
+        *_exports,
         ScenePaths.section,
     ),
 )
@@ -126,7 +132,7 @@ rows: Final = (
     temporal_denoise,
     _slots,
     Append(target=RENDER_PT_output, rows=(Opens(target=PopupTarget(format_listing.key, PopupKind.MENU)),)),
-    Append(target=IMAGE_MT_image, rows=(_linear_button, _still_button, *_layered_buttons)),
+    Append(target=IMAGE_MT_image, rows=_exports),
     Append(target=NODE_MT_node, rows=(OperatorButton(target=output_replace), OperatorButton(target=output_version))),
     Append(target=VIEW3D_MT_object_context_menu, rows=(OperatorButton(target=camera_border), OperatorButton(target=selection_border))),
     Append(target=CYCLES_RENDER_PT_bake, rows=(RenderSlots.bake_presets,)),

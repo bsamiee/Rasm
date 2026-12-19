@@ -1,6 +1,7 @@
 """Cycles device selection and CPU and GPU parity for Darkroom compositor stacks."""
 
 from os import environ
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 
@@ -11,8 +12,9 @@ import pytest
 
 from rasm.blender_host.bench.devices import available_backends, ComputeBackend, configure_cycles_device, resolve_backend
 from rasm.blender_host.pixels import assert_pixels_close
+from rasm.blender_host.plugin import Installed
 from rasm.blender_host.runner import GpuBackend
-from rasm.blender_host.sampling import preview_sampler, PreviewSampler
+from rasm.blender_host.sampling import EffectPlacement, preview_sampler, PreviewSampler
 from rasm.testing.arrays import synthetic_hdr_grid
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -101,18 +103,21 @@ def test_metalrt_selects_compatible_devices_and_restores_settings(scene: bpy.typ
     assert scene.render.threads == 3
 
 
+@pytest.mark.blender_replay
 @pytest.mark.parametrize("stops,formation", STACKS)
-def test_gpu_compositor_matches_cpu_compositor(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stops: float, *, formation: bool) -> None:
+def test_gpu_compositor_matches_cpu_compositor(
+    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, blender_artifacts: Path, stops: float, *, formation: bool
+) -> None:
     """A placed stack sampled on the GPU compositor matches the same stack on the CPU compositor within float tolerance, both moving the plate."""
-    load = darkroom.module
+    load = installed
     exposure = load("effects.grade.exposure")
-    first = darkroom.place(camera_scene, exposure.exposure, values={exposure.STOPS.key: stops})
+    first = place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: stops})
     effects = (
         (load("effects.formation.tone").neutral, load("effects.formation.display").formation)
         if formation
         else (load("effects.grade.primary").primary, load("effects.grade.colorimetry").white_balance, load("effects.grade.curves").curves)
     )
-    entries = (first, *(darkroom.place(camera_scene, effect) for effect in effects))
+    entries = (first, *(place_effect(camera_scene, effect) for effect in effects))
     plate = synthetic_hdr_grid(48, 80, channels=4, seed=1187)
     sampler.device("CPU")
     cpu_device = sampler.runtime.render.compositor_device
@@ -131,4 +136,4 @@ def test_gpu_compositor_matches_cpu_compositor(darkroom: SimpleNamespace, camera
     hardware = sampler(entries, plate)
     assert (cpu_device, sampler.runtime.render.compositor_device) == ("CPU", "GPU")
     assert not numpy.allclose(reference[..., :3], plate[..., :3], atol=1e-3)
-    assert_pixels_close(hardware, reference, rtol=1e-3, atol=1e-4, label="gpu-against-cpu")
+    assert_pixels_close(hardware, reference, rtol=1e-3, atol=1e-4, artifacts=blender_artifacts, label="gpu-against-cpu")

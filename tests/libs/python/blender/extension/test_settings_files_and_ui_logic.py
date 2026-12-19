@@ -16,7 +16,7 @@ from rasm.blender.files.assets import bundled, UserLibrary
 from rasm.blender.files.sessions import Rebased, relinked
 from rasm.blender.settings.presets import Preset
 from rasm.blender.settings.storage import Stored
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.records.faults import Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -40,7 +40,7 @@ class _SamplePreset(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_stored_msgpack_ext0_id_pointer_survives_rename_and_blend_reload(identity: Identity, scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_stored_msgpack_ext0_id_pointer_survives_rename_and_blend_reload(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`Stored` encodes live `bpy.types.ID` pointers via MsgPack Ext 0 so pointers survive block renames and `.blend` save/reopen."""
     store = Stored.keyed(identity, "ext0_probe", msgspec.msgpack.Decoder(_PointerPayload))
     target = bpy.data.objects.new("OriginalTarget", None)
@@ -51,12 +51,7 @@ def test_stored_msgpack_ext0_id_pointer_survives_rename_and_blend_reload(identit
     after_rename = settled(store.read(scene))
     assert after_rename == Some(_PointerPayload(label="live", target=target))
 
-    blend = tmp_path / "ext0_pointer.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-    assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
-
-    reloaded_scene = bpy.context.scene
-    assert reloaded_scene is not None
+    reloaded_scene = blend_file.reload()
     reloaded_target = bpy.data.objects["RenamedTarget"]
     after_reload = settled(store.read(reloaded_scene))
     assert after_reload == Some(_PointerPayload(label="live", target=reloaded_target))

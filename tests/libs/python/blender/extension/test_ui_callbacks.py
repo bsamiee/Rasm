@@ -1,7 +1,6 @@
 """Native UI callback lifetimes across file reload, undo, and unregistration."""
 
 from collections.abc import Generator
-from pathlib import Path
 from types import ModuleType
 
 import bpy
@@ -14,6 +13,7 @@ from rasm.blender.ui.drawing.handlers import Drawing, DrawingPart, Overlay, Sign
 from rasm.blender.ui.resources.theme import Metrics
 from rasm.blender.ui.screens.areas import AreaQuery
 from rasm.blender_host.events import UiPump
+from rasm.blender_host.plugin import BlendFile
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
@@ -69,18 +69,16 @@ def _observe(ui_pump: UiPump, value: int, notified: list[int], drawn: list[tuple
 
 @pytest.mark.blender_ui
 @pytest.mark.parametrize("saved_frame", [17, 31])
-def test_callbacks_survive_file_reload(addon: ModuleType, ui_pump: UiPump, tmp_path: Path, saved_frame: int) -> Generator[float]:
+def test_callbacks_survive_file_reload(addon: ModuleType, ui_pump: UiPump, blend_file: BlendFile, saved_frame: int) -> Generator[float]:
     """`Subscription`, `Timer`, and `Overlay` + `Signal` fire before and after `.blend` save and reopen."""
     notified, drawn, ticks, marker, signal, overlay, binding, timer = _callback_bundle()
-    blend = tmp_path / "callback_reload.blend"
 
     with Registration(addon.__name__, (overlay, binding, timer)).opened() as enabled:
         settled(enabled)
         yield from _observe(ui_pump, saved_frame, notified, drawn, ticks, marker, signal)
-        assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
+        blend_file.save()
         _set_frame(saved_frame + 2)
-        assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
-        assert _frame() == saved_frame
+        assert blend_file.open().frame_current == saved_frame
         yield from _observe(ui_pump, saved_frame + 6, notified, drawn, ticks, marker, signal)
 
 
@@ -104,15 +102,14 @@ def test_callbacks_survive_undo(addon: ModuleType, ui_pump: UiPump, scene: bpy.t
 
 
 @pytest.mark.blender_ui
-def test_callbacks_silent_after_unregister(addon: ModuleType, ui_pump: UiPump, tmp_path: Path) -> Generator[float]:
+def test_callbacks_silent_after_unregister(addon: ModuleType, ui_pump: UiPump, blend_file: BlendFile) -> Generator[float]:
     """Closing `Registration` silences `Subscription`, `Timer`, and `Overlay` both immediately and after `.blend` reload."""
     notified, drawn, ticks, marker, signal, overlay, binding, timer = _callback_bundle()
-    blend = tmp_path / "callback_silent.blend"
 
     with Registration(addon.__name__, (overlay, binding, timer)).opened() as enabled:
         settled(enabled)
         yield from _observe(ui_pump, 7, notified, drawn, ticks, marker, signal)
-        assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
+        blend_file.save()
 
     before = (len(notified), len(drawn), len(ticks))
 
@@ -125,5 +122,5 @@ def test_callbacks_silent_after_unregister(addon: ModuleType, ui_pump: UiPump, t
             assert (len(notified), len(drawn), len(ticks)) == before
 
     yield from verify_silent(37)
-    assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
+    blend_file.open()
     yield from verify_silent(41)

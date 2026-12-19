@@ -842,7 +842,7 @@ def test_duplicate_handler_fails_teardown(blender_artifacts):
     log = (result.artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")
     assert result.exit_code == 1, log
     assert not result.profile_faults
-    assert result.verdict is not None
+    assert result.verdict is not None, log
     assert result.verdict.exit_code == 1
     assert result.verdict.origins is not None
     assert result.verdict.origins.verified_members == 2

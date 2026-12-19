@@ -1,6 +1,6 @@
 """Render noise and fine detail: firefly suppression and guided Open Image Denoise over the frame, light passes, or light groups, and Laplace sharpening."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import functools
 from typing import Final, override
 
@@ -14,7 +14,7 @@ from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, So
 from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.reconcile import NodeGroup
 from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, group_input, math, menu, mixed, Scalar, switched, vector, where
+from rasm.blender.nodes.terms import Expr, group_input, math, menu, mixed, Scalar, switched, Term, vector, where
 from rasm.blender.render.compositor.color_ops import COLOR_INPUT, COLOR_RESULT
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, ResultOverBase
 from rasm.blender.render.compositor.filters import filtered, ranked
@@ -22,7 +22,7 @@ from rasm.blender.render.compositor.holds import Holds
 from rasm.blender.render.compositor.inputs import GraphInputs, path_key
 from rasm.blender.render.compositor.masks import BLEND, LUMINANCE, luminance, luminance_group, OPACITY
 from rasm.blender.render.compositor.stack_graph import TermFiltering
-from rasm.blender.render.layers.passes import DENOISING_ALBEDO, DENOISING_NORMAL, Family, LightSlot, PassFlags, PassRequest
+from rasm.blender.render.layers.passes import denoising_guides, Family, PassRequest
 from rasm.blender.render.layers.recombination import LightGroups, Lobes, Recombined, TermFilter, TERMS
 from rasm.records.faults import Outcome
 
@@ -77,7 +77,7 @@ class SpatialDenoise(CompositorRecord, frozen=True, kw_only=True):
         """Filters the frame under its target over the noisy frame as base, the light-term targets passing the stage input to the layer that filters its terms."""
 
         def targeted(group: NodeGroup) -> ResultOverBase:
-            frame = denoised(group, group_input, FRAME.key, shell.color, guide_passes(shell.render, NOTHING)).keyed("target_frame")
+            frame = denoised(group, group_input, FRAME.key, shell.color, guide_passes(shell.render, shell.passes)).keyed("target_frame")
             chosen = shell.menu(TARGET, cases={FRAME.item: frame, LIGHT_PASSES.item: shell.color, LIGHT_GROUPS.item: shell.color}).keyed("target")
             return ResultOverBase(result=chosen, base=switched(chosen.at(FRAME.title), shell.color, frame.at(NOISY.key, bpy.types.NodeSocketColor)).keyed("frame_base"))
 
@@ -139,13 +139,13 @@ def denoiser(luminance: NodeGroup) -> Outcome[NodeGroup]:
     return built("denoiser", interface, {COLOR_RESULT.key: filtered, NOISY.key: cleaned}, bpy.types.CompositorNodeTree)
 
 
-def guide_passes(render: Expr, family: Option[Family]) -> tuple[Expr, Expr]:
-    """Cycles denoising albedo and normal of a render layer, a family's color pass as the albedo of its term."""
-    albedo = family.map(lambda held: min((flag.prop.name for flag in PassFlags.of().families[held][LightSlot.COLOR]), default=DENOISING_ALBEDO)).default_value(DENOISING_ALBEDO)
-    return render.at(albedo, bpy.types.NodeSocketColor), render.at(DENOISING_NORMAL, bpy.types.NodeSocketVector)
+def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[Term, Term]:
+    """Uses the live engine's guide outputs, with neutral inputs for unavailable guides."""
+    albedo, normal = denoising_guides(outputs, family)
+    return (render.at(albedo, bpy.types.NodeSocketColor) if albedo is not None else (0.8, 0.8, 0.8, 1.0), render.at(normal, bpy.types.NodeSocketVector) if normal is not None else (0.0, 0.0, 0.0))
 
 
-def denoised(group: NodeGroup, read: Callable[[Key], Scalar], filter_at: Key, source: Scalar, guides: tuple[Expr, Expr]) -> Expr:
+def denoised(group: NodeGroup, read: Callable[[Key], Scalar], filter_at: Key, source: Scalar, guides: tuple[Term, Term]) -> Expr:
     """Places the denoiser group over a source, its filter controls read under `filter_at` and the firefly controls at the record root."""
     albedo, normal = guides
     controls = {socket.key: read(item_key(filter_at, socket.key)) for socket in FILTER.inputs} | {key: read(key) for key, _, _, _ in Interface(panels=(FIREFLIES,)).walked()}
@@ -155,14 +155,14 @@ def denoised(group: NodeGroup, read: Callable[[Key], Scalar], filter_at: Key, so
 # --- [LAYERS]
 
 
-def filtered_term(source: Recombined, read: Callable[[Key], Expr], chosen: Expr, group: NodeGroup, key: Key, held: Expr, family: Option[Family], render: Expr) -> Expr:
+def filtered_term(source: Recombined, read: Callable[[Key], Expr], chosen: Expr, group: NodeGroup, key: Key, held: Expr, family: Option[Family], render: Expr, outputs: Mapping[str, str]) -> Expr:
     """Filters one recombined term through the denoiser group while the effect's target selects its light passes or light groups."""
     match source.recombination:
         case Lobes():
             at, active = path_key(LIGHT_PASSES, key), chosen.at(LIGHT_PASSES.title) * read(path_key(LIGHT_PASSES, key))
         case LightGroups():
             at, active = LIGHT_GROUPS.key, chosen.at(LIGHT_GROUPS.title)
-    cleaned = denoised(group, read, at, held, guide_passes(render, family))
+    cleaned = denoised(group, read, at, held, guide_passes(render, outputs, family))
     return switched(active, held, mixed(read(item_key(BLEND, OPACITY.key)), cleaned.at(NOISY.key, bpy.types.NodeSocketColor), cleaned))
 
 
@@ -196,4 +196,4 @@ sharpen: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Sharpen", "SpatialDenoise", "filtering", "sharpen", "spatial_denoise"]
+__all__ = ["filtering", "sharpen", "spatial_denoise"]

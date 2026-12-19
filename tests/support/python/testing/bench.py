@@ -254,13 +254,20 @@ def memory_footprint() -> int:
 
 
 def _bytes_written() -> int | None:
-    if sys.platform == "linux":
-        try:
-            return psutil.Process().io_counters().write_bytes
-        except (psutil.NoSuchProcess, psutil.AccessDenied, FileNotFoundError, RuntimeError):
+    match sys.platform:
+        case "linux":
+            try:
+                return int(psutil.Process().io_counters().write_bytes)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, FileNotFoundError, RuntimeError):
+                return None
+        case "darwin":
+            match darwin_counters():
+                case DarwinCounters(logical_writes=written):
+                    return written
+                case None:
+                    return None
+        case _:
             return None
-    counters = darwin_counters()
-    return None if counters is None else counters.logical_writes
 
 
 # --- [PASSES]
@@ -288,13 +295,6 @@ def _positive_calls(calls: int, /) -> None:
             raise ValueError("Measurement calls must be positive")
 
 
-def _repeated(run: Callable[[], object], calls: int, /) -> None:
-    def invoke(_: int, /) -> None:
-        run()
-
-    seq.iter(invoke)(range(calls))
-
-
 @contextmanager
 def _settled() -> Generator[None]:
     gc.collect()
@@ -312,7 +312,8 @@ def _counted(after: DarwinCounters, before: DarwinCounters, /) -> DarwinCounters
 
 def _change[V](read: Callable[[], V | None], change: Callable[[V, V], V], run: Callable[[], object], calls: int, /) -> Option[V]:
     def measured(before: V, /) -> Option[V]:
-        _repeated(run, calls)
+        for _ in range(calls):
+            run()
         return option.of_optional(read()).map(lambda after: change(after, before))
 
     with _settled():
@@ -374,7 +375,8 @@ def _allocations(run: Callable[[], object], calls: int, /) -> int:
     with TemporaryDirectory(prefix="allocation-profile-") as folder:
         capture = Path(folder, "capture.bin")
         with memray.Tracker(capture, trace_python_allocators=True):
-            _repeated(run, calls)
+            for _ in range(calls):
+                run()
         with closing(memray.FileReader(capture)) as reader:
             return sum(record.n_allocations for record in reader.get_allocation_records() if record.allocator not in releases)
 
@@ -404,7 +406,7 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
                     case None:
                         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), executable)
                     case resolved:
-                        child = os.posix_spawn(resolved, tuple(command), env, file_actions=redirections)
+                        child = os.posix_spawn(resolved, tuple(command), os.environ if env is None else env, file_actions=redirections)
                 try:
                     _, status, usage = os.wait4(child, 0)
                 except BaseException:
@@ -566,23 +568,3 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, p
         case _:
             pass
     return report
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "BenchmarkFixture",
-    "DarwinCounters",
-    "allocated",
-    "clear_type_lookup_cache",
-    "counted",
-    "darwin_counters",
-    "digest_bytes",
-    "fixture_cache_filter",
-    "fixture_word",
-    "memory_footprint",
-    "memory_footprint_budget",
-    "traced",
-    "waited",
-    "written",
-]

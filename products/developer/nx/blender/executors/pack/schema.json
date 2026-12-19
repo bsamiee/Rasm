@@ -5,7 +5,13 @@
     "properties": {
         "outputPath": { "type": "string", "minLength": 1, "description": "Workspace-relative folder where completed archives replace earlier versions of the extension" },
         "workspace": { "type": "string", "minLength": 1, "description": "Workspace-relative path to the owning uv.lock workspace root" },
-        "hostDistributions": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Python distributions supplied by the supported Blender hosts and omitted from the archive" },
+        "hostDistributions": {
+            "anyOf": [
+                { "type": "string", "const": "constraints" },
+                { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            ],
+            "description": "Python distributions Blender supplies, given by name or by exact version constraints in the owning uv.lock"
+        },
         "wheelStore": { "type": "string", "minLength": 1, "description": "Workspace-relative or absolute directory of this extension caching downloaded third-party wheels by SHA-256, a pack of every platform removing wheels it no longer selects" },
         "platform": { "type": "string", "minLength": 1, "description": "Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory" },
         "builderIdentity": { "type": "string", "minLength": 1, "description": "Graph-stamped SHA-256 digest of blender_ext.py for cache keying" },

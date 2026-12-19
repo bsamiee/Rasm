@@ -60,30 +60,24 @@ def datablock_leaks(before: Mapping[str, int], after: Mapping[str, int], /, *, i
     return ", ".join(f"{kind}=+{delta}" for kind in sorted(after) if kind not in ignore if (delta := after[kind] - before.get(kind, 0)) > 0)
 
 
-def assert_no_datablock_leaks(before: Mapping[str, int], after: Mapping[str, int], /, *, label: str = "bpy.data", ignore: Collection[str] = ()) -> None:
-    """Fails immediately if `after` holds more non-excluded datablocks of any RNA kind than `before`."""
-    match datablock_leaks(before, after, ignore=ignore):
-        case "":
-            pass
-        case summary:
-            pytest.fail(f"{label}: leaked bpy.data datablocks: {summary}", pytrace=False)
-
-
 @contextmanager
 def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ()) -> Generator[None]:
     """Reports net new Blender IDs and preserves body exceptions when the scope fails."""
     before = datablock_counts()
+    interrupted: BaseException | None = None
     try:
         yield
     except BaseException as failure:
-        match datablock_leaks(before, datablock_counts(), ignore=ignore):
-            case "":
-                pass
-            case summary:
-                failure.add_note(f"{label}: leaked bpy.data datablocks: {summary}")
+        interrupted = failure
         raise
-    else:
-        assert_no_datablock_leaks(before, datablock_counts(), label=label, ignore=ignore)
+    finally:
+        match datablock_leaks(before, datablock_counts(), ignore=ignore), interrupted:
+            case "", _:
+                pass
+            case summary, None:
+                pytest.fail(f"{label}: leaked bpy.data datablocks: {summary}", pytrace=False)
+            case summary, error:
+                error.add_note(f"{label}: leaked bpy.data datablocks: {summary}")
 
 
-__all__ = ["PeakTelemetry", "assert_no_datablock_leaks", "datablock_counts", "datablock_leaks", "no_datablock_leaks", "peak_rss_bytes", "record_pre_teardown_peak", "reset_peak"]
+__all__ = ["datablock_counts", "datablock_leaks", "no_datablock_leaks", "peak_rss_bytes", "record_pre_teardown_peak", "reset_peak"]

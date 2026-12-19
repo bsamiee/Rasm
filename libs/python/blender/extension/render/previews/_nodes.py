@@ -10,7 +10,6 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
-import PyOpenColorIO
 
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 
@@ -25,7 +24,6 @@ from ...nodes.sockets import socket_at
 from ...nodes.terms import Expr
 from ...nodes.trees import active_output, created, endpoints, group_tree, Holder, linked_sockets, tree_of
 from ...scene.materials import Clay, shaded
-from ..color.spaces import viewed
 from ..outputs.results import intermediate
 from ._targets import PreviewTarget, RenderKind
 from .capture import Readback
@@ -62,7 +60,7 @@ def copied_block[T: bpy.types.ID](identity: Identity, block: T, copies: ExitStac
 
 
 def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
-    """Renders a geometry or field target through routed copies in the preview scene, formed through the scene view."""
+    """Renders a geometry or field target through routed copies in the preview scene."""
     editor = target.editor
     aov = Some(identity.identifier(PreviewScene.value)) if target.valued else NOTHING
 
@@ -163,7 +161,7 @@ def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, s
                     staging = clayed(copies).map(lambda subject: staged(scene, viewpoint=subject))
                 case RenderKind.FIELD_SWATCH:
                     staging = swatched().map(lambda material: staged(scene, material=Some(material), surface=Some(lighting.surface), value=target.valued))
-            return staging.bind(lambda desired: preview.rendered(identity, desired)).bind(lambda readback: readback.formed(viewed(scene), PyOpenColorIO.GetCurrentConfig()))
+            return staging.bind(lambda desired: preview.rendered(identity, desired))
 
     return editor.scene.resolve().bind(sourced)
 

@@ -21,6 +21,7 @@ class Adjustment(msgspec.Struct, frozen=True, kw_only=True):
     dx: int = 0
     dy: int = 0
     advance: int = 0
+    vertical_advance: int = 0
 
 
 class Chain[T](msgspec.Struct, frozen=True, kw_only=True):
@@ -96,8 +97,3 @@ def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
                 return table
 
     yield from (unwrapped(entry.value) for entry in lookup.iterSubTables())
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Adjustment", "Chain", "Contextual", "Lifts", "Ligatures", "Lookups", "Pairs", "Positions", "Single", "Tag", "subtables"]

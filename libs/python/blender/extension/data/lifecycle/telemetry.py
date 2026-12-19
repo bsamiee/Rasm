@@ -2,14 +2,12 @@
 
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, closing, contextmanager, ExitStack
-from dataclasses import replace
 from functools import partial, wraps
 import logging
 import os
 from pathlib import Path
 import subprocess
 from threading import RLock
-from types import MappingProxyType
 from typing import override, Self
 
 import bpy
@@ -111,8 +109,8 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     def __exit__(self, *_: object) -> None:
         """Unregisters handlers, flushes export, and closes the log file."""
         self._configuration = None
-        self._scope.close()
-        self._telemetry.close()
+        with self._telemetry:
+            self._scope.close()
 
     def _opened(self, settings: LogSettings, collector: Option[Collector], /) -> None:
         """Installs a replacement log handler and provider."""
@@ -136,7 +134,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
             Ok when unchanged or reopened, `UNWRITABLE` fault when the log folder refuses creation.
         """
         online = bpy.app.online_access
-        active = collector.filter(lambda _: online).map(lambda target: replace(target, headers=MappingProxyType(dict(target.headers))) if target.headers is not None else target)
+        active = collector.filter(lambda _: online)
         configuration = (settings, active, online)
 
         def applied() -> None:
@@ -152,20 +150,38 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         Yields:
             Nothing while the process records as the command.
         """
+        previous = self._configuration
+        service = self._service
+        disabled = os.environ.get(OTEL_SDK_DISABLED)
         self._configuration = None
         self._telemetry.close()
+        self._export = NOTHING
         self._service = command
-        os.environ.update({OTEL_SDK_DISABLED: "true"} if not bpy.app.online_access else {})
-        with instrumented(
-            self.logs,
-            service=command,
-            version=self._version,
-            settings=self.settings,
-            scopes=(self._package,),
-            span_processors=tuple(BatchSpanProcessor(target.exporter()) for target in self._collector.to_list()),
-        ):
-            self.tracer, self._export = trace.get_tracer(self._package), NOTHING
-            yield
+        try:
+            os.environ.update({OTEL_SDK_DISABLED: "true"} if not bpy.app.online_access else {})
+            with instrumented(
+                self.logs,
+                service=command,
+                version=self._version,
+                settings=self.settings,
+                scopes=(self._package,),
+                span_processors=tuple(BatchSpanProcessor(target.exporter()) for target in self._collector.to_list()),
+            ):
+                self.tracer = trace.get_tracer(self._package)
+                yield
+        finally:
+            match disabled:
+                case str():
+                    os.environ[OTEL_SDK_DISABLED] = disabled
+                case None:
+                    os.environ.pop(OTEL_SDK_DISABLED, None)
+            self._service = service
+            match previous:
+                case (settings, collector, _):
+                    self._opened(settings, collector)
+                    self._configuration = previous
+                case None:
+                    pass
 
     @property
     def path(self) -> Path:
@@ -222,8 +238,3 @@ class Telemetry(AbstractContextManager["Telemetry"]):
             return self.settled(callback(*args, **kwargs))
 
         return translated
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Telemetry"]

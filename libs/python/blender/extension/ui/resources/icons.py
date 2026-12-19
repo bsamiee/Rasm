@@ -1,10 +1,11 @@
-"""Packaged SVG icons drawn as packed 8-bit previews tinted in the text color of the widget or region holding them, quarter-turned variants, data-block icons, and built-in icon values."""
+"""Native icons and theme-tinted packaged SVG previews."""
 
-from collections.abc import Callable, Generator, Hashable, Mapping
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Generator, Mapping
+from contextlib import closing, contextmanager
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, Self, TYPE_CHECKING
+from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
 import bpy.utils.previews
@@ -13,14 +14,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ...data.lifecycle.acquisitions import Tier
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, Declaration, Resource
 from ...data.rna.paths import rna_definition
-from .previews import filled_u8, PREVIEWS
-from .theme import Color, display_color, Metrics, Theme
+from ...errors import HostReason
+from .previews import filled_u8
+from .theme import Color, Metrics, Theme, widget_colors
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -28,147 +30,147 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Icon = rna_enums.IconItems | Path | bpy.types.ID
-type IconValue = Callable[[Hashable, Color], int]
+type IconValue = Callable[[Color], int]
 type Widget = Callable[[bpy.types.ThemeUserInterface], bpy.types.ThemeWidgetColors]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-ICON: Final = typed(bpy.types.EnumProperty, bpy.types.UILayout, rna_definition(bpy.types.UILayout).functions["prop"].parameters["icon"])
-WIDGET_ROLES: Final[tuple[str, ...]] = tuple(
-    prop.identifier
-    for prop in rna_definition(bpy.types.ThemeUserInterface).properties
-    if isinstance(prop, bpy.types.PointerProperty) and prop.fixed_type == rna_definition(bpy.types.ThemeWidgetColors)
-)
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class IconSet:
-    """Coverage of one extension's packaged icons, rows bottom first, and one packed 8-bit tinted preview per icon and place."""
+class _IconSet:
+    """Owns native preview IDs, lazily rasterized masters, and explicitly declared quarter-turns."""
 
-    __slots__ = ("collection", "coverage", "tints")
+    __slots__ = ("collection", "coverage", "folder", "masters", "turned")
 
-    def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, coverage: dict[Path, NDArray[numpy.float32]]) -> None:
-        """Holds the collection and icon coverage with no tinted preview."""
-        self.collection, self.coverage = collection, coverage
-        self.tints: dict[str, Color] = {}
+    def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, folder: Path, /) -> None:
+        self.collection, self.folder = collection, folder
+        self.masters = frozenset(path.relative_to(folder) for path in folder.rglob("*.svg"))
+        self.coverage: dict[Path, NDArray[numpy.float32]] = {}
+        self.turned: dict[Path, Path] = {}
 
-    @classmethod
-    def loaded(cls, identity: Identity) -> Self:
-        """Reads the alpha of every packaged SVG icon at the size the host rasterizes it, dropping each untinted preview."""
-        collection = PREVIEWS[identity].collection
+    def variants(self, turned: Mapping[Path, Path], /) -> Outcome[None]:
+        """Registers quarter-turn sources against the packaged masters."""
 
-        def alpha(entry: Path) -> tuple[Path, NDArray[numpy.float32]]:
-            icon = Path(entry.name)
-            preview = collection.load(icon.as_posix(), str(entry), "IMAGE")
-            width, height = preview.image_size[0], preview.image_size[1]
-            pixels = numpy.empty(width * height * 4, dtype=numpy.float32)
-            preview.image_pixels_float.foreach_get(pixels)
-            del collection[icon.as_posix()]
-            return icon, pixels.reshape(height, width, 4)[..., 3]
+        def registered(_: tuple[None, ...]) -> None:
+            self.turned.update(turned)
 
-        return cls(collection=collection, coverage=dict(alpha(entry) for entry in Icons.folder(identity).iterdir() if entry.suffix == ".svg"))
+        return accumulated(Ok(None) if master in self.masters else Error(Fault.of(Reason.ABSENT, self.folder, member=master)) for master in turned.values()).map(registered)
 
-    def turned(self, identity: Identity, variants: Mapping[Path, Path]) -> Outcome[None]:
-        """Adds each variant as its master turned a quarter clockwise, the host's bottom-first rows turning a quarter counterclockwise."""
-        missing = tuple(master for master in variants.values() if master not in self.coverage)
-        self.coverage.update({variant: numpy.ascontiguousarray(numpy.rot90(self.coverage[master])) for variant, master in variants.items()} if not missing else {})
-        return accumulated(Error(Fault.of(Reason.ABSENT, Icons.folder(identity), member=master)) for master in missing).map(lambda _: None)
+    def alpha(self, source: Path, /) -> NDArray[numpy.float32]:
+        """Returns bottom-first alpha from the native rasterizer."""
+        match self.coverage.get(source):
+            case numpy.ndarray() as held:
+                return held
+            case _:
+                master = self.turned.get(source)
+                name = (master if master is not None else source).as_posix()
+                preview = self.collection.load(name, str(self.folder / name), "IMAGE")
+                try:
+                    size = preview.image_size
+                    width, height = size[0], size[1]
+                    pixels = numpy.empty((height, width, 4), dtype=numpy.float32)
+                    preview.image_pixels_float.foreach_get(pixels.ravel())
+                    alpha = pixels[..., 3]
+                    held = numpy.ascontiguousarray(numpy.rot90(alpha) if master is not None else alpha)
+                    self.coverage[source] = held
+                    return held
+                finally:
+                    del self.collection[name]
 
-    def tinted(self, source: Path, place: Hashable, color: Color) -> int:
-        """Returns the icon ID of the source's packed 8-bit preview at the place, rewritten only when its color changes."""
-        name = repr((source.as_posix(), place))
-        preview = self.collection.get(name) or self.collection.new(name)
-        match self.tints.get(name) == color:
-            case False:
-                coverage = self.coverage[source]
-                tinted_f32 = coverage[..., None] * numpy.asarray((*color[:3], 1.0), dtype=numpy.float32)
-                tinted_u8 = numpy.rint(numpy.clip(tinted_f32, 0.0, 1.0) * 255.0).astype(numpy.uint8)
-                filled_u8(preview, tinted_u8, (coverage.shape[1], coverage.shape[0]))
-                self.tints[name] = color
+    def icon(self, source: Path, /) -> Outcome[IconValue]:
+        """Resolves one packaged icon to its runtime color variants."""
+        match source in self.masters or source in self.turned:
             case True:
-                pass
-        return preview.icon_id
+                try:
+                    return Ok(partial(self.tinted, source, self.alpha(source)))
+                except (OSError, RuntimeError, ValueError) as error:
+                    return Error(Fault.of(HostReason.REFUSED, self.folder / source, error))
+            case False:
+                return Error(Fault.of(Reason.ABSENT, self.folder, member=source))
+
+    def tinted(self, source: Path, coverage: NDArray[numpy.float32], color: Color, /) -> int:
+        """Reuses immutable premultiplied preview pixels across every draw of a color variant."""
+        channels = tuple(round(min(1.0, max(0.0, value)) * 255.0) for value in color)
+        name = repr((source.as_posix(), channels))
+        match self.collection.get(name):
+            case bpy.types.ImagePreview() as preview:
+                return preview.icon_id
+            case _:
+                tinted = numpy.rint(coverage[..., None] * (channels[3] / 255.0) * numpy.asarray((*channels[:3], 255), dtype=numpy.float32)).astype(numpy.uint8)
+                preview = self.collection.new(name)
+                filled_u8(preview, tinted)
+                return preview.icon_id
+
+
+@contextmanager
+def _opened(identity: Identity, /) -> Generator[_IconSet]:
+    with closing(bpy.utils.previews.new()) as collection:
+        yield _IconSet(collection, Icons.folder(identity))
+
+
+_ICONS: Final = Resource[_IconSet](made=_opened)
 
 
 class Icons(msgspec.Struct, frozen=True, kw_only=True):
-    """Packaged SVG icons of one extension and quarter-turned variants keyed by the name rows state, each drawn in the text color of what holds it."""
+    """Packaged SVG icons and optional names for clockwise quarter-turns of their masters."""
 
     turned: Mapping[Path, Path] = MappingProxyType({})
 
-    # --- [REGISTRATION]
-
     def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Builds the icon set, then adds the turned variants in the resources tier."""
+        """Scopes packaged and derived preview IDs to the installing extension."""
 
         @contextmanager
         def turning() -> Generator[Outcome[None]]:
-            """Adds the turned variants."""
-            yield ICONS[identity].turned(identity, self.turned)
+            yield _ICONS[identity].variants(self.turned)
 
-        return (ICONS, (Tier.RESOURCES, turning()))
-
-    # --- [READS]
+        return (_ICONS, (Tier.RESOURCES, turning()))
 
     @staticmethod
     def folder(identity: Identity) -> Path:
-        """Returns packaged icon folder."""
+        """Returns the installed package's icon directory."""
         return identity.installed / "icons"
 
     @staticmethod
     def declarations(icon: Option[Icon]) -> tuple[Declaration, ...]:
-        """Icon set a packaged icon reads, none for a stock icon or data-block preview."""
-        return tuple(ICONS for _ in icon.filter(lambda held: isinstance(held, Path)).to_list())
+        """Acquires the packaged icon resource only for a packaged path."""
+        return (_ICONS,) if isinstance(icon.to_optional(), Path) else ()
 
     @staticmethod
     def value(identity: Identity, icon: Option[Icon]) -> Outcome[Option[IconValue]]:
-        """Returns the icon value at a place and text color: a packaged icon's preview tinted there, a data-block's preview icon, or a built-in icon's value."""
-        stated: Option[Path | bpy.types.ID | str] = icon
+        """Resolves a packaged, datablock, or built-in icon."""
+        stated: Path | bpy.types.ID | str | None = icon.to_optional()
         match stated:
-            case Some(Path() as source):
-                return (
-                    ICONS
-                    .get(identity)
-                    .filter(lambda icons: source in icons.coverage)
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, Icons.folder(identity), member=source))
-                    .map(lambda icons: Some(lambda place, color: icons.tinted(source, place, color)))
-                )
-            case Some(bpy.types.ID() as block):
-                return Ok(Some(lambda _place, _color: bpy.types.UILayout.icon(block)))
-            case Some(str(name)):
-                return (
-                    ICON
-                    .bind(lambda prop: option.of_optional(prop.enum_items.get(name)).to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.UILayout, member=name)))
-                    .map(lambda item: item.value)
-                    .map(lambda value: Some(lambda _place, _color: value))
-                )
-            case _:
+            case Path() as source:
+                return _ICONS.get(identity).to_result_with(lambda: Fault.of(Reason.ABSENT, Icons.folder(identity), member=source)).bind(lambda icons: icons.icon(source)).map(Some)
+            case bpy.types.ID() as block:
+                return Ok(Some(lambda _color: bpy.types.UILayout.icon(block)))
+            case str(name):
+                return option.of_optional(_builtin_icon(name)).to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.UILayout, member=name)).map(lambda item: Some(lambda _color: item.value))
+            case None:
                 return Ok(NOTHING)
 
     @staticmethod
-    def tint(emboss: str, area: bpy.types.Area | None, region: bpy.types.Region | None, widget: Option[Widget], *, selected: bool) -> tuple[Hashable, Color]:
-        """Returns a stable non-pointer place key and text color of a button drawn in an editor region, selected text while selected."""
-        preferences = Metrics.read().preferences
-        ui = preferences.themes[0].user_interface
-        match emboss, widget, area, region:
+    def tint(context: bpy.types.Context, emboss: Literal["NORMAL", "NONE", "NONE_OR_STATUS", "PULLDOWN_MENU", "PIE_MENU"], widget: Option[Widget], /, *, selected: bool) -> Color:
+        """Returns the label color supplied by an embossed role or the current editor region."""
+        metrics = Metrics.read(context)
+        match emboss, widget, context.area, context.region:
             case "PULLDOWN_MENU", _, _, _:
-                role, colors = "wcol_menu_item", ui.wcol_menu_item
+                colors = metrics.ui.wcol_menu_item
             case "PIE_MENU", _, _, _:
-                role, colors = "wcol_pie_menu", ui.wcol_pie_menu
-            case "NORMAL", Some(own), _, _:
-                colors = own(ui)
-                role = next((name for name in WIDGET_ROLES if getattr(ui, name) == colors), "wcol_regular")
+                colors = metrics.ui.wcol_pie_menu
+            case "NORMAL", Some(role), _, _:
+                colors = role(metrics.ui)
             case _, _, bpy.types.Area(type=space), bpy.types.Region(type=kind):
-                theme = Theme(space=space, region=kind, preferences=preferences)
-                return (space, kind, selected), theme.text_hi if selected else theme.text
+                theme = Theme(space=space, region=kind, preferences=metrics.preferences)
+                return theme.text_hi if selected else theme.text
             case _:
-                role, colors = "wcol_regular", ui.wcol_regular
-        return (role, selected), display_color(colors.text_sel if selected else colors.text)
+                colors = metrics.ui.wcol_regular
+        return widget_colors(colors, selected=selected)[2]
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+def _builtin_icon(name: str, /) -> bpy.types.EnumPropertyItem | None:
+    prop = rna_definition(bpy.types.UILayout).functions["prop"].parameters["icon"]
+    return prop.enum_items_static.get(name) if isinstance(prop, bpy.types.EnumProperty) else None
 
-ICONS: Final = Resource[IconSet](made=lambda identity: nullcontext(IconSet.loaded(identity)), prerequisites=(PREVIEWS,))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

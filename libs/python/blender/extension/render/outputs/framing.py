@@ -43,8 +43,7 @@ type Extents = Whole | RenderRegion
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 RESOLUTION: Final = Descriptor.of(bpy.types.RenderSettings, ("resolution_x",), bpy.types.IntProperty).prop
-CPU_TEXTURE_LIMIT: Final = 32768
-DEFAULT_GPU_TEXTURE_LIMIT: Final = 8192
+INTERACTIVE_GPU_LIMIT: Final = 8192
 EDGES: Final = (("left", "border_min_x"), ("bottom", "border_min_y"), ("right", "border_max_x"), ("top", "border_max_y"))
 CAMERA_VIEW: Final = Setting(descriptor=Descriptor(root=bpy.types.RegionView3D, prop=bpy.types.RegionView3D.bl_rna.properties["view_perspective"]), accepted=("CAMERA",))
 
@@ -305,12 +304,18 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
 def gpu_texture_limit() -> int:
     """Reads the device limit after acquiring the background context when necessary."""
-    return ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(DEFAULT_GPU_TEXTURE_LIMIT)
+    return ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(INTERACTIVE_GPU_LIMIT)
 
 
-def capacity(scene: bpy.types.Scene, size: tuple[int, int]) -> Outcome[None]:
-    """Accepts canvas sizes within derived GPU or CPU compositor limits."""
-    bound = gpu_texture_limit() if scene.render.compositor_device == "GPU" else CPU_TEXTURE_LIMIT
+def capacity(scene: bpy.types.Scene, size: tuple[int, int], *, interactive: bool = False) -> Outcome[None]:
+    """Checks texture allocation or the full GPU canvas for a native interactive invocation."""
+    match scene.render.compositor_device, interactive:
+        case "GPU", True:
+            bound = min(gpu_texture_limit(), INTERACTIVE_GPU_LIMIT)
+        case "GPU", False:
+            bound = gpu_texture_limit()
+        case _:
+            bound = 32768
     return (
         Ok(size)
         .filter_with(lambda held: max(held) <= bound, lambda held: Fault.of(Reason.OUTSIDE, "Compositor canvas", " x ".join(map(str, held)), member=f"at most {bound} pixels per side"))
@@ -374,20 +379,4 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "CPU_TEXTURE_LIMIT",
-    "DEFAULT_GPU_TEXTURE_LIMIT",
-    "RESOLUTION",
-    "Extents",
-    "FrameSize",
-    "Framed",
-    "Framing",
-    "Grown",
-    "Overscan",
-    "RenderRegion",
-    "Whole",
-    "camera_border",
-    "capacity",
-    "gpu_texture_limit",
-    "selection_border",
-]
+__all__ = ["RESOLUTION", "Extents", "FrameSize", "Framed", "Framing", "Overscan", "RenderRegion", "Whole", "camera_border", "capacity", "gpu_texture_limit", "selection_border"]

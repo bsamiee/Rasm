@@ -14,7 +14,7 @@ from expression.extra.result import catch
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.trees import reached
 
-from ..data.ids.ids import embedded_tree
+from ..data.ids.references import embedded_tree
 from ..data.rna.descriptors import written
 from ..data.rna.paths import id_data, rna_definition, struct_at
 from ..errors import HostReason
@@ -95,6 +95,16 @@ def created[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outco
                 return Error(Fault.of(Reason.OUTSIDE, tree.nodes, replaced, member=identifier))
 
     return catch(tree.nodes.new, exception=RuntimeError)(identifier).map_error(partial(Fault.of, HostReason.REFUSED, tree.nodes)).bind(narrowed)
+
+
+def removed(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink, /) -> Outcome[None]:
+    """Removes a node or link through its owning collection."""
+    match item:
+        case bpy.types.NodeLink():
+            result = catch(tree.links.remove, exception=RuntimeError)(item)
+        case _:
+            result = catch(tree.nodes.remove, exception=RuntimeError)(item)
+    return result.map_error(partial(Fault.of, HostReason.REFUSED, tree))
 
 
 def group_set(node: bpy.types.Node, group: bpy.types.NodeTree) -> Outcome[None]:
@@ -180,4 +190,21 @@ def feeds(trees: Iterable[bpy.types.NodeTree], /) -> Mapping[bpy.types.NodeSocke
 
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
-__all__ = ["OUTPUT_NODES", "Holder", "active_output", "created", "emptied", "endpoints", "feeds", "group_set", "group_tree", "linked_sockets", "links_of", "native", "nested", "ordered", "tree_of"]
+__all__ = [
+    "OUTPUT_NODES",
+    "Holder",
+    "active_output",
+    "created",
+    "emptied",
+    "endpoints",
+    "feeds",
+    "group_set",
+    "group_tree",
+    "linked_sockets",
+    "links_of",
+    "native",
+    "nested",
+    "ordered",
+    "removed",
+    "tree_of",
+]

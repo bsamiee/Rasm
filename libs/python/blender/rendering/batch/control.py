@@ -4,7 +4,6 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from datetime import timedelta
 from enum import auto, StrEnum
-from io import BytesIO
 from pathlib import Path
 import socket
 import socketserver
@@ -78,7 +77,7 @@ class QueueControl:
         self._lock = Lock()
         self._cancelled = Event()
         self._phase: Request | None = Request.STOP
-        self._worker: IO[bytes] = BytesIO()
+        self._worker: IO[bytes] | None = None
 
     @property
     def stopped(self) -> bool:
@@ -91,9 +90,13 @@ class QueueControl:
             match request:
                 case Request.PROBE:
                     return self._phase is Request.STOP and not self.stopped
-                case self._phase:
+                case self._phase if not self.stopped:
                     self._cancelled.set()
-                    self._worker.close()
+                    match self._worker:
+                        case None:
+                            pass
+                        case pipe:
+                            pipe.close()
                     return True
                 case _:
                     return False
@@ -101,7 +104,7 @@ class QueueControl:
     def worker(self, pipe: IO[bytes] | None) -> None:
         """Holds the pipe that a later stop request closes to notify the worker, `stopped` reporting an earlier one."""
         with self._lock:
-            self._worker = pipe or BytesIO()
+            self._worker = pipe
 
     def finish(self, phase: Request | None) -> bool:
         """Closes the current phase, opens the next one unless stopped, and reports whether the closed phase completed."""

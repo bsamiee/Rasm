@@ -44,7 +44,11 @@ def _painted(labels: int, canvas: Canvas, /) -> None:
     seq.iter(paint)(range(labels))
 
 
-def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, labels: int, /) -> abc.Generator[float]:
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("labels", [pytest.param(16, id="labels=16"), pytest.param(256, id="labels=256")])
+def test_overlay_drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, labels: int) -> abc.Generator[float]:
     """Times one window redraw per round with the overlay registered, reading the region back before registration and after the rounds."""
     area, region = ui_pump.area()
     space = area.spaces.active
@@ -79,16 +83,3 @@ def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump,
     assert not numpy.array_equal(drawn, blank)
     assert datablock_counts() == before
     benchmark.extra_info["digest"] = digest_array(drawn)
-
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-
-def test_overlay_drawn_16_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> abc.Generator[float]:
-    """Measures a redraw of a 3D View under an overlay of 16 framed labels."""
-    yield from _drawn(benchmark, registered, ui_pump, 16)
-
-
-def test_overlay_drawn_256_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> abc.Generator[float]:
-    """Measures a redraw of a 3D View under an overlay of 256 framed labels."""
-    yield from _drawn(benchmark, registered, ui_pump, 256)

@@ -1,10 +1,12 @@
 """Queue record builders and synchronized script-backed render workers."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from functools import partial
 import logging
 from pathlib import Path
 import sys
+from tempfile import NamedTemporaryFile
 from threading import Event
 from typing import override
 
@@ -63,21 +65,23 @@ def make_job() -> partial[Job]:
 
 
 @pytest.fixture
-def make_host(tmp_path: Path) -> partial[HostCommands]:
+def host(tmp_path: Path) -> HostCommands:
     """Builds a host rooted in the test's temporary folder."""
-    return partial(HostCommands, binary=sys.executable, folder=str(tmp_path), commands={command: command.value for command in RunCommand}, logs=lambda _: logging.NullHandler())
+    return HostCommands(binary=sys.executable, folder=str(tmp_path), commands={command: command.value for command in RunCommand}, logs=lambda _: logging.NullHandler())
 
 
 @pytest.fixture
-def render_worker(tmp_path: Path, make_host: partial[HostCommands]) -> Callable[[str], tuple[HostCommands, Event, list[str]]]:
+def render_worker(tmp_path: Path, host: HostCommands) -> Iterator[Callable[[str], tuple[HostCommands, Event, list[str]]]]:
     """Stages a script with a host, ready signal, and captured log lines."""
+    with ExitStack() as scripts:
 
-    def built(source: str) -> tuple[HostCommands, Event, list[str]]:
-        script = tmp_path / "worker.py"
-        script.write_text(source, encoding="utf-8")
-        ready = Event()
-        lines: list[str] = []
-        host = make_host(logs=lambda _: _WorkerLog(ready, lines))
-        return _ScriptHost(binary=host.binary, folder=host.folder, commands=host.commands, logs=host.logs, script=script), ready, lines
+        def built(source: str) -> tuple[HostCommands, Event, list[str]]:
+            worker = scripts.enter_context(NamedTemporaryFile(mode="w", encoding="utf-8", dir=tmp_path, suffix=".py", delete_on_close=False))
+            worker.write(source)
+            worker.close()
+            ready = Event()
+            lines: list[str] = []
+            script_host = _ScriptHost(binary=host.binary, folder=host.folder, commands=host.commands, logs=lambda _: _WorkerLog(ready, lines), script=Path(worker.name))
+            return script_host, ready, lines
 
-    return built
+        yield built
