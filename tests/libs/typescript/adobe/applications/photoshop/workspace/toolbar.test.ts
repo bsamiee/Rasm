@@ -14,12 +14,15 @@ const OPTIONS = { _obj: 'brushOptions', smoothing: true, opacity: 54, name: 'Arc
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const holdPaths = ({ document }: FakePhotoshop['Service']) => {
-    const remove = vi.fn<() => Promise<void>>(() => Promise.resolve());
     const strokePath = vi.fn<(tool: string, pressure: boolean) => Promise<void>>(() => Promise.resolve());
-    const add = vi.fn<(name: string, subpaths: unknown) => void>();
-    document.pathItems.push({ name: 'paintbrushTool 0' });
-    Object.assign(document.pathItems, { add, getByName: () => ({ remove, strokePath }) });
-    return { add, strokePath, remove };
+    const original = { name: 'paintbrushTool 0' };
+    const paths = new Map([[original.name, original]]);
+    const add = vi.fn<(name: string, subpaths: unknown) => void>((name) => {
+        const item = { name, strokePath, remove: () => Promise.resolve(paths.delete(name)) };
+        paths.set(name, item);
+    });
+    Object.defineProperty(document, 'pathItems', { get: () => Object.assign([...paths.values()], { add, getByName: (name: string) => paths.get(name) }) });
+    return { add, strokePath, original };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -196,8 +199,15 @@ layer(photoshopTestLayer, { buildPerTest: true })('toolbar', (it) => {
         Effect.fnUntraced(function* ({ pressure, taper, approximated }) {
             const photoshop = yield* FakePhotoshop;
             photoshop.core.getActiveTool.mockResolvedValue({ classId: constants.ToolType.BRUSH, key: 'brush', title: 'Brush' });
-            const { add, strokePath, remove } = holdPaths(photoshop);
-            const receipt = yield* toolbar.canvas.apply({ pointer: [17, 23, 0.25, 0.1, 0.4], path: [[99, 71, pressure, -0.2, 0.4]], modifiers: ['command'] });
+            const { add, strokePath, original } = holdPaths(photoshop);
+            const receipt = yield* toolbar.canvas.apply({
+                pointer: [17, 23, 0.25, 0.1, 0.4],
+                path: [
+                    [83, 19, 0.25],
+                    [99, 71, pressure, -0.2, 0.4],
+                ],
+                modifiers: ['command'],
+            });
             assert.deepStrictEqual(add.mock.calls, [
                 [
                     'paintbrushTool 1',
@@ -207,6 +217,7 @@ layer(photoshopTestLayer, { buildPerTest: true })('toolbar', (it) => {
                             operation: constants.ShapeOperation.SHAPEXOR,
                             entireSubPath: [
                                 { anchor: [17, 23], leftDirection: [17, 23], rightDirection: [17, 23], kind: constants.PointKind.CORNERPOINT },
+                                { anchor: [83, 19], leftDirection: [83, 19], rightDirection: [83, 19], kind: constants.PointKind.CORNERPOINT },
                                 { anchor: [99, 71], leftDirection: [99, 71], rightDirection: [99, 71], kind: constants.PointKind.CORNERPOINT },
                             ],
                         },
@@ -214,7 +225,7 @@ layer(photoshopTestLayer, { buildPerTest: true })('toolbar', (it) => {
                 ],
             ]);
             assert.deepStrictEqual(strokePath.mock.calls, [[constants.ToolType.BRUSH, taper]]);
-            assert.strictEqual(remove.mock.calls.length, 1);
+            assert.deepStrictEqual([...photoshop.document.pathItems], [original]);
             assert.deepStrictEqual(receipt, { member: 'PathItem.strokePath paintbrushTool', approximated });
         }),
     );
@@ -224,12 +235,12 @@ layer(photoshopTestLayer, { buildPerTest: true })('toolbar', (it) => {
         Effect.fnUntraced(function* () {
             const photoshop = yield* FakePhotoshop;
             photoshop.core.getActiveTool.mockResolvedValue({ classId: constants.ToolType.BRUSH, key: 'brush', title: 'Brush' });
-            const { strokePath, remove } = holdPaths(photoshop);
-            strokePath.mockRejectedValue(new Error('stroke refused'));
+            const { strokePath, original } = holdPaths(photoshop);
+            const cause = new Error('stroke refused');
+            strokePath.mockRejectedValue(cause);
             const failed = yield* Effect.flip(toolbar.canvas.apply({ pointer: [17, 23], path: [[99, 71]], modifiers: [] }));
             assert.instanceOf(failed, ObjectModelError);
-            assert.strictEqual(failed.reason._tag, 'Refused');
-            assert.strictEqual(remove.mock.calls.length, 1);
+            assert.deepStrictEqual([failed.reason._tag, failed.cause, [...photoshop.document.pathItems]], ['Refused', cause, [original]]);
         }),
     );
 

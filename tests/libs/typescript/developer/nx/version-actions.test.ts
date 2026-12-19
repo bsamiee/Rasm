@@ -62,12 +62,12 @@ describe(versionActions, () => {
     });
 
     test('writes the new version once, keeping the rest of the manifest', async ({ opened }) => {
-        const { tree, actions } = await opened({ 'pkg/first.json': '{\n\t"name": "pkg",\n\t"version": "1.0.0"\n}\n' });
+        const { tree, actions } = await opened({ 'pkg/first.json': '{\n\t"name": "pkg",\n\t"version": "1.0.0",\n\t"protocol": "1.0.0"\n}\n', 'pkg/second.json': '{ "version": "9.0.0" }' });
 
         const written = await actions.updateProjectVersion(tree, '1.2.0');
         const repeated = await actions.updateProjectVersion(tree, '1.2.0');
 
-        expect([written.length, repeated, tree.read('pkg/first.json', 'utf-8')]).toStrictEqual([1, [], '{\n\t"name": "pkg",\n\t"version": "1.2.0"\n}\n']);
+        expect([written.length, repeated, tree.listChanges().map(({ path }) => path), tree.read('pkg/first.json', 'utf-8'), tree.read('pkg/second.json', 'utf-8')]).toStrictEqual([1, [], ['pkg/first.json'], '{\n\t"name": "pkg",\n\t"version": "1.2.0",\n\t"protocol": "1.0.0"\n}\n', '{ "version": "9.0.0" }']);
     });
 
     test('writes nothing where a repeated key keeps the old version in force', async ({ opened }) => {

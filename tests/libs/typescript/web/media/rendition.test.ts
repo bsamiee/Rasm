@@ -1,11 +1,12 @@
 import { it } from '@effect/vitest';
 import { Rendition } from '@rasm/web-media/rendition';
-import { Array, ByteSize, Option, Schema } from 'effect';
+import { Array, ByteSize, Number, Option, Order, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const formats = [{ mime: 'image/webp', quality: 0.8 }] as const;
+const widthsOf = (ladder: typeof Rendition.Ladder.Type, original: number) => Array.unfold<readonly Pick<Rendition, 'width' | 'size'>[], number>([], (rungs) => Option.map(Rendition.next(ladder, original, rungs), (width) => [width, [...rungs, { width, size: ByteSize.bytes(1) }]]));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,9 +23,8 @@ describe('rendition planning', () => {
             },
             formats,
         });
-        const widths = Array.unfold<readonly Pick<Rendition, 'width' | 'size'>[], number>([], (rungs) => Option.map(Rendition.next(ladder, 1000, rungs), (width) => [width, [...rungs, { width, size: ByteSize.bytes(1) }]]));
 
-        expect(widths).toStrictEqual([1000, 900, 800, 720, 600, 480, 450, 300]);
+        expect(widthsOf(ladder, 1000)).toStrictEqual([1000, 900, 800, 720, 600, 480, 450, 300]);
     });
 
     it('allocates byte steps from measured sizes, ends on the minimum width and respects the rung limit', () => {
@@ -81,14 +81,14 @@ describe('rendition planning', () => {
     });
 
     it.prop(
-        'produces strictly descending widths bounded by original width across arbitrary layout ladders',
+        'includes every distinct 1x and 2x slot endpoint, capped at the original width',
         { original: Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 4000 })), slotMin: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 600 })), slotSpan: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 600 })) },
         ({ original, slotMin, slotSpan }) => {
             const ladder = Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: slotMin, maximum: slotMin + slotSpan }], density: { minimum: 1, maximum: 2 } }, formats });
-            const widths = Array.unfold<readonly Pick<Rendition, 'width' | 'size'>[], number>([], (rungs) => Option.map(Rendition.next(ladder, original, rungs), (width) => [width, [...rungs, { width, size: ByteSize.bytes(1) }]]));
+            const slotMax = slotMin + slotSpan;
+            const expected = [...new Set([slotMin, slotMax, 2 * slotMin, 2 * slotMax].map((size) => Math.min(size, original)))].toSorted(Order.flip(Number.Order));
 
-            expect(widths.every((width) => width <= original)).toBe(true);
-            expect(Array.window(widths, 2).every(([prev, next]) => prev > next)).toBe(true);
+            expect(widthsOf(ladder, original)).toStrictEqual(expected);
         },
         { arbitrary: { seed: 2032 } },
     );

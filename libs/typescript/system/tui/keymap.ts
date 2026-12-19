@@ -1,7 +1,7 @@
 import type { Keymap, KeymapEvent, ReactiveMatcher } from '@opentui/keymap';
 import { registerEmacsBindings, registerEnabledFields, registerEscapeClearsPendingSequence, registerMetadataFields, registerModBindings } from '@opentui/keymap/addons';
 import { getGraphSnapshot } from '@opentui/keymap/extras/graph';
-import { Array, Context, Effect, Equal, Function, Option, Predicate, Schema, UndefinedOr } from 'effect';
+import { Array, Chunk, Context, Effect, Function, HashMap, Option, Predicate, Schema, UndefinedOr } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription, UiAtom } from 'effect/ui';
 
@@ -35,7 +35,7 @@ const ACTIONS = {
     toggle: { keys: ['space'], step: 0 },
 } as const satisfies Record<string, { readonly keys: Array.NonEmptyReadonlyArray<string>; readonly step: number }>;
 
-const PRIORITY = ['fallback', 'default', 'override'] as const;
+const PRIORITY = { fallback: -1, default: 0, override: 1 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,13 +56,17 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     const publish = () => {
         const { activeKeys, bindings, pendingSequence } = getGraphSnapshot(keymap, { includeTargets: false });
         const depth = pendingSequence.length;
-        const reachable = bindings.filter((binding) => binding.reachable && pendingSequence.every(({ match }, index) => binding.sequence[index]?.match === match));
+        const labels = bindings.reduce((index, { reachable, sequence, attrs }) => {
+            const stroke = sequence[depth]?.stroke;
+            const label = attrs?.['desc'];
+            return reachable && stroke !== undefined && Predicate.isString(label) && pendingSequence.every(({ match }, at) => sequence[at]?.match === match) ? HashMap.modifyAt(index, [stroke, sequence.length > depth + 1], (prior) => prior.pipe(Option.getOrElse(Chunk.empty), Chunk.append(label), Option.some)) : index;
+        }, HashMap.empty<readonly [stroke: (typeof activeKeys)[number]['stroke'], continues: boolean], Chunk.Chunk<string>>());
         registry.set(KeyMap.hints, {
             active: activeKeys.flatMap(({ display, stroke, continues }) =>
-                Option.liftPredicate(
-                    reachable.filter(({ sequence }) => Equal.equals(sequence[depth]?.stroke, stroke) && sequence.length > depth + 1 === continues).flatMap(({ attrs }) => Option.toArray(Option.liftPredicate(attrs?.['desc'], Predicate.isString))),
-                    Array.isReadonlyArrayNonEmpty,
-                ).pipe(Option.match({ onNone: () => [], onSome: (labels) => [{ keys: display, label: Array.dedupe(labels).join('/'), continues }] })),
+                HashMap.get(labels, [stroke, continues]).pipe(
+                    Option.map((group) => ({ keys: display, label: Array.dedupe(group).join('/'), continues })),
+                    Option.toArray,
+                ),
             ),
             pending: pendingSequence.map(({ display }) => display),
         });
@@ -76,24 +80,14 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
             registerMetadataFields(keymap),
             registerEnabledFields(keymap),
             keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => holds(value), subscribe: (onChange) => registry.subscribe(stack, onChange) }) }),
-            keymap.registerBindingFields({
-                typing: (value, context) => {
-                    if (value !== true) {
-                        context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe });
-                    }
-                },
-            }),
-            keymap.appendBindingTransformer((binding, context) => {
-                if (binding['typing'] === true) {
+            keymap.registerBindingFields({ typing: (value, context) => (value === true ? undefined : context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe })) }),
+            keymap.appendBindingTransformer((binding, context) =>
+                UndefinedOr.map(binding['typing'] === true ? binding : undefined, (held) => {
                     context.skipOriginal();
-                    context.add({ ...binding, typing: !binding.sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))) });
-                }
-            }),
-            keymap.intercept('key:after', ({ handled, focused, consume }) => {
-                if (!handled && focused === null && !holds(Option.none())) {
-                    consume({ preventDefault: true, stopPropagation: true });
-                }
-            }),
+                    context.add({ ...held, typing: !held.sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))) });
+                }),
+            ),
+            keymap.intercept('key:after', ({ handled, focused, consume }) => (handled || focused !== null || holds(Option.none()) ? undefined : consume({ preventDefault: true, stopPropagation: true }))),
             keymap.on('state', publish),
             keymap.on('pendingSequence', publish),
         ]),
@@ -107,29 +101,22 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
             rows,
         }: {
             readonly scope: Option.Option<number>;
-            readonly priority: (typeof PRIORITY)[number];
+            readonly priority: keyof typeof PRIORITY;
             readonly rows: readonly { readonly keys: readonly string[]; readonly desc?: string | undefined; readonly command: Option.Option<Pick<Command, 'id' | 'title'> & { readonly category?: Command['category'] | undefined; readonly enabled?: Command['enabled'] | undefined }>; readonly run: () => boolean }[];
         }) =>
             keymap.registerLayer({
                 scope,
-                priority: PRIORITY.indexOf(priority) - PRIORITY.indexOf('default'),
+                priority: PRIORITY[priority],
                 commands: rows.flatMap(({ command, run }) =>
                     command.pipe(
                         Option.map(({ id, title, category, enabled }) => ({ name: id, run, title, enabled, scope, ...(category !== undefined && { category }) })),
                         Option.toArray,
                     ),
                 ),
-                bindings: rows.flatMap(({ keys, desc, command, run }) =>
-                    keys.map((key) => ({
-                        key,
-                        typing: true,
-                        cmd: command.pipe(
-                            Option.map(({ id }): string | (() => boolean) => id),
-                            Option.getOrElse(() => run),
-                        ),
-                        ...(desc !== undefined && { desc }),
-                    })),
-                ),
+                bindings: rows.flatMap(({ keys, desc, command, run }) => {
+                    const cmd = Option.getOrUndefined(command)?.id ?? run;
+                    return keys.map((key) => ({ key, typing: true, cmd, ...(desc !== undefined && { desc }) }));
+                }),
             }),
         keys: (action: Action) => actions[action] ?? ACTIONS[action].keys,
         display: (key: string) => keymap.formatKey(key),
@@ -167,47 +154,39 @@ class KeyMap extends Context.Service<KeyMap>()('@rasm/tui/keymap', { make }) {
 
     // --- [OPERATIONS]
 
-    static readonly subscribe = <const Rows extends readonly Row[]>(rows: Rows, priority: (typeof PRIORITY)[number] = 'default'): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
-        Subscription.direct(
-            '@rasm/tui/KeyMap',
-            [priority, ...rows.flatMap(({ on, desc, id, category, enabled }) => [UndefinedOr.match(on, { onUndefined: () => null, onDefined: (held) => (Predicate.isString(held) ? held : held.chord) }), desc ?? null, id ?? null, category ?? null, enabled ?? null])],
-            rows,
-            (context, { drawn, emit, enter }) => {
-                const keymap = Context.get(context, KeyMap);
-                return keymap.register({
-                    scope: Context.get(context, KeyMap.Scope),
-                    priority,
-                    rows: rows.map((row: Row, index) => ({
-                        keys: UndefinedOr.match(row.on, { onUndefined: () => [], onDefined: (held) => (Predicate.isString(held) ? keymap.keys(held) : [held.chord]) }),
-                        desc: row.desc,
-                        command: Option.map(
-                            Option.liftPredicate(row, (held): held is Extract<Row, { readonly id: string }> => held.id !== undefined),
-                            ({ id, desc, category, enabled }) => ({ id, title: desc, category, enabled }),
-                        ),
-                        run: () => {
-                            const live = drawn();
-                            enter((latest) => {
-                                const chosen = latest[index];
-                                if (live && chosen !== undefined) {
-                                    emit(chosen.message);
-                                }
-                            });
-                            return live;
-                        },
-                    })),
-                });
-            },
-        );
+    static readonly subscribe = <const Rows extends readonly Row[]>(rows: Rows, priority: keyof typeof PRIORITY = 'default'): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
+        Subscription.direct('@rasm/tui/KeyMap', [priority, ...rows.flatMap(({ on, desc, id, category, enabled }) => [Predicate.isString(on) ? on : null, Predicate.isString(on) ? null : (on?.chord ?? null), desc ?? null, id ?? null, category ?? null, enabled ?? null])], rows, (context, { drawn, emit, enter }) => {
+            const keymap = Context.get(context, KeyMap);
+            return keymap.register({
+                scope: Context.get(context, KeyMap.Scope),
+                priority,
+                rows: rows.map((row: Row, index) => ({
+                    keys: UndefinedOr.match(row.on, { onUndefined: () => [], onDefined: (held) => (Predicate.isString(held) ? keymap.keys(held) : [held.chord]) }),
+                    desc: row.desc,
+                    command: Option.map(
+                        Option.liftPredicate(row, (held): held is Extract<Row, { readonly id: string }> => held.id !== undefined),
+                        ({ id, desc, category, enabled }) => ({ id, title: desc, category, enabled }),
+                    ),
+                    run: () => {
+                        const live = drawn();
+                        enter((latest) => UndefinedOr.map(live ? latest[index] : undefined, ({ message }) => emit(message)));
+                        return live;
+                    },
+                })),
+            });
+        });
 
     static readonly traverse = <A, Msg>(
         order: Array.NonEmptyReadonlyArray<A>,
         current: A,
         { to, desc = Function.constUndefined, along = ['next', 'previous'] }: { readonly to: (target: A) => Msg; readonly desc?: ((target: A) => string | undefined) | undefined; readonly along?: readonly Step[] | undefined },
-    ): readonly { readonly on: Step; readonly message: Msg; readonly desc: string | undefined }[] =>
-        along.map((on) => {
-            const target = Array.getUnsafe(order, (Math.max(0, order.indexOf(current)) + ACTIONS[on].step + order.length) % order.length);
+    ): readonly { readonly on: Step; readonly message: Msg; readonly desc: string | undefined }[] => {
+        const at = Math.max(0, order.indexOf(current));
+        return along.map((on) => {
+            const target = Array.getUnsafe(order, (at + ACTIONS[on].step + order.length) % order.length);
             return { on, message: to(target), desc: desc(target) };
         });
+    };
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

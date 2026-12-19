@@ -53,31 +53,17 @@ describe('TuiHarness', () => {
     );
 
     it.live(
-        'types and pastes into the focused input',
+        'keeps the focused draft through a resize and dispatches clicks through the empty overlay host',
         Effect.fnUntraced(function* () {
-            const { frame, type, paste } = yield* TuiHarness.mount(Draft, { label: 'Note' }, STAGE);
+            const { frame, spans, type, paste, resize, click } = yield* TuiHarness.mount(Draft, { label: 'Note' }, STAGE);
             yield* type('ab');
             yield* paste('cd');
-            assert.include(yield* frame, 'Note:abcd');
-        }),
-    );
-
-    it.live(
-        'clicks the content below the overlay host while no overlay is open',
-        Effect.fnUntraced(function* () {
-            const { frame, click } = yield* TuiHarness.mount(Draft, { label: 'Note' }, STAGE);
-            yield* click(1, 1);
-            assert.include(yield* frame, 'Note:clicked');
-        }),
-    );
-
-    it.live(
-        'captures the resized terminal',
-        Effect.fnUntraced(function* () {
-            const { spans, resize } = yield* TuiHarness.mount(Draft, { label: 'Note' }, STAGE);
             yield* resize(50, 6);
             const { cols, rows } = yield* spans;
-            assert.deepStrictEqual({ cols, rows }, { cols: 50, rows: 6 });
+            assert.deepStrictEqual([cols, rows], [50, 6]);
+            assert.include(yield* frame, 'Note:abcd');
+            yield* click(1, 1);
+            assert.include(yield* frame, 'Note:clicked');
         }),
     );
 });

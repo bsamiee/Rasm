@@ -17,12 +17,7 @@ UxpPlugin.serve({
     connect: (manifest) =>
         UxpPeer.connect(manifest, {
             application: Photoshop.application,
-            group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
-            handlers: Layer.mergeAll(
-                UxpPeer.Evaluate.layer(Photoshop.execute),
-                UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
-                described.handlers,
-            ),
+            protocol: [UxpPeer.Evaluate.bind(Photoshop.execute), UxpPeer.Render.bind((target) => UxpHost.renderFile((file) => render(target, file))), [InterfaceDescription.Rpcs, described.handlers]],
             events: Stream.merge(Notifications.events, described.pointer),
             dialogs: Photoshop.suppressDialogs,
         }),

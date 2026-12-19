@@ -10,29 +10,31 @@ import { rhinoPlugIn } from '#/rhino-plug-in';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { it } = Workspace;
-const MANIFEST = "name: Arches\nversion: 0.1.0\nauthors:\n- Suite\ndescription: 'Rhino arches plug-in'\n";
+const manifest = (name: string, version: string) => `name: ${name}\nversion: ${version}\nauthors:\n- Suite\ndescription: '${name} plug-in'\nkeywords:\n- guid:a0000000-0000-4000-8000-000000000001\n`;
+const arches = manifest('Arches', '0.1.0');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const it = Workspace.it.extend('pack', ({ workspace }) => {
+    const graph = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
+    return (platform = 'any') => packYak({ source: 'out/publish', outputPath: 'out/package', platform }, workspace.context({ graph, project: 'Arches', target: 'pack' }));
+});
+
 describe('pack executor', () => {
-    it('builds the archive from the publish folder without its old archives, and replaces only the earlier archives of the same package', async ({ workspace }) => {
-        const graph = await workspace
-            .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
+    it('builds the archive from the publish folder without its old archives, and replaces only the earlier archives of the same package', async ({ workspace, pack }) => {
+        workspace
             .commands({ yak: `printf '%s\n' "$@" > '${workspace.root}/yak.log'\nfind . -type f | sort > ../listing\nmv ../listing arches-0.1.0-rh9_0-mac.yak` })
             .write({
-                'apps/Arches/Arches.csproj': rhinoPlugIn({ Version: '0.1.0' }, '  <ItemGroup>\n    <SupportedPlatform Remove="@(SupportedPlatform)" />\n    <SupportedPlatform Include="macOS" />\n  </ItemGroup>\n'),
-                'out/publish/manifest.yml': MANIFEST,
+                'out/publish/manifest.yml': arches,
                 'out/publish/Arches.rhp': 'plug-in',
                 'out/publish/old-0.0.1-mac.yak': 'archive left in the publish folder',
                 'out/package/arches-0.0.9-rh9_0-mac.yak': 'earlier archive',
                 'out/package/ARCHES-0.0.8-rh8_0-mac.yak': 'earlier archive, upper case',
                 'out/package/arches-studio-0.1.0-rh9_0-mac.yak': 'another package',
                 'out/package/notes.txt': 'kept',
-            })
-            .graph(plugin, { outputPath: 'out/package', source: 'out/publish' });
+            });
 
-        const { success } = await workspace.execute(packYak, { graph, project: 'Arches', target: 'pack' });
+        const { success } = await pack('mac');
 
         expect(success).toBe(true);
         expect(['yak.log', 'out/package/arches-0.1.0-rh9_0-mac.yak'].map((file) => readFileSync(join(workspace.root, file), 'utf-8'))).toStrictEqual(['build\n--platform\nmac\n', './Arches.rhp\n./manifest.yml\n']);
@@ -43,7 +45,7 @@ describe('pack executor', () => {
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
             .commands({ yak: 'find . -type f | sort > ../listing\nmv ../listing marker-1.2.3-any-any.yak' })
-            .write({ 'rhino/Marker.csproj': rhinoPlugIn(), 'rhino/project.json': Formatter.formatJson({ name: 'Marker', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/out/publish'] } } }), 'out/publish/manifest.yml': MANIFEST.replace('Arches', 'Marker'), 'out/publish/Marker.rhp': 'plug-in' })
+            .write({ 'rhino/Marker.csproj': rhinoPlugIn(), 'rhino/project.json': Formatter.formatJson({ name: 'Marker', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/out/publish'] } } }), 'out/publish/manifest.yml': manifest('Marker', '1.2.3'), 'out/publish/Marker.rhp': 'plug-in' })
             .graph(plugin, { outputPath: 'out/package' });
 
         await workspace.execute(packYak, { graph, project: 'Marker', target: 'pack' });
@@ -53,15 +55,14 @@ describe('pack executor', () => {
 
     it.for([
         { case: 'a publish folder without manifest.yml', publish: { 'out/publish/Arches.rhp': 'plug-in' }, yak: 'touch arches-0.1.0-rh9_0-any.yak', refusal: /manifest\.yml missing in publish output/v },
-        { case: 'a yak build that writes two archives', publish: { 'out/publish/manifest.yml': MANIFEST }, yak: 'touch arches-0.1.0-rh9_0-any.yak arches-0.1.0-rh9_0-mac.yak', refusal: /must write one \.yak archive/v },
-        { case: 'an archive whose name states no version', publish: { 'out/publish/manifest.yml': MANIFEST }, yak: 'touch arches.yak', refusal: /Invalid Yak archive filename: arches\.yak/v },
-    ])('refuses $case and leaves the output folder as it was', async ({ publish, yak, refusal }, { workspace }) => {
-        const graph = await workspace
-            .commands({ yak })
-            .write({ 'Arches/Arches.csproj': rhinoPlugIn(), 'out/package/arches-0.0.9-rh9_0-any.yak': 'earlier archive', ...publish })
-            .graph(plugin, { outputPath: 'out/package', source: 'out/publish' });
+        { case: 'a yak build that writes two archives', publish: { 'out/publish/manifest.yml': arches }, yak: 'touch arches-0.1.0-rh9_0-any.yak arches-0.1.0-rh9_0-mac.yak', refusal: /must write one \.yak archive/v },
+        { case: 'an archive whose name states no version', publish: { 'out/publish/manifest.yml': arches }, yak: 'touch arches.yak', refusal: /Invalid Yak archive filename: arches\.yak/v },
+    ])('refuses $case and preserves the previous archive bytes', async ({ publish, yak, refusal }, { workspace, pack }) => {
+        const prior = 'out/package/arches-0.0.9-rh9_0-any.yak';
+        workspace.commands({ yak }).write({ [prior]: 'earlier archive', ...publish });
 
-        await expect(workspace.execute(packYak, { graph, project: 'Arches', target: 'pack' })).rejects.toSatisfy(matchError(refusal));
-        expect([...workspace.files()].filter((file) => file.startsWith('out/package/'))).toStrictEqual(['out/package/arches-0.0.9-rh9_0-any.yak']);
+        await expect(pack()).rejects.toSatisfy(matchError(refusal));
+        expect([...workspace.files()].filter((file) => file.startsWith('out/package/'))).toStrictEqual([prior]);
+        expect(readFileSync(join(workspace.root, prior), 'utf-8')).toBe('earlier archive');
     });
 });

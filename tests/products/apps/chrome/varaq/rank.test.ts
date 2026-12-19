@@ -27,17 +27,14 @@ it.each([
 it('orders the host tab first, then visited tabs by latest visit, then the rest by latest access, then by id', () => {
     const tabs = [tab({ id: 30, lastAccessed: 500 }), tab({ id: 10, lastAccessed: 500 }), tab({ id: 20, lastAccessed: 500 }), tab({ id: 40, lastAccessed: 900 }), tab({ id: 50, lastAccessed: 100 }), tab({ id: 60, lastAccessed: 200 })];
 
-    assert.deepStrictEqual(Rank.recent(tabs, { 60: 2000, 50: 10 }, 50).map(Struct.get('id')), [50, 60, 40, 10, 20, 30]);
-});
-
-it('orders no tab from an empty list', () => {
-    assert.deepStrictEqual(Rank.recent([], { 1: 1 }, 1), []);
+    assert.deepStrictEqual(Rank.recent(tabs, { 60: 1, 50: 10 }, 50).map(Struct.get('id')), [50, 60, 40, 10, 20, 30]);
+    assert.deepStrictEqual(Rank.recent([], { 60: 1 }, 50), []);
 });
 
 it.prop('orders tabs of distinct ids the same whatever order they arrive in, with the host tab first', { tabs: Schema.NonEmptyArray(Rank.Tab) }, ({ tabs }) => {
-    const distinct = Array.dedupeWith(tabs, (one, other) => one.id === other.id);
+    const distinct = [...new Map(tabs.map((opened) => [opened.id, opened])).values()];
     const visits = Object.fromEntries(distinct.map(({ id, index }) => [id, index]));
-    const host = Array.headNonEmpty(distinct).id;
+    const host = Array.headNonEmpty(tabs).id;
     const ordered = Rank.recent(distinct, visits, host);
 
     assert.deepStrictEqual(ordered, Rank.recent(distinct.toReversed(), visits, host));
@@ -157,13 +154,13 @@ it.each([
     { query: '-cafe', expected: [2, 3] },
 ])('finds tabs $expected for $query across titles folded of diacritics, hosts, group titles, and paths', ({ query, expected }) => {
     const open = [
-        tab({ id: 1, title: 'Café Espresso Guide', url: 'https://roast.example/beans/light', groupId: 2, groupTitle: 'Brewing' }),
-        tab({ id: 2, title: 'Streams Reference', url: 'https://docs.effect.website/guides/streams', groupId: 3, groupTitle: 'Engineering' }),
-        tab({ id: 3, title: 'Quarterly Budget', url: 'https://ledger.internal/2026/q4' }),
+        tab({ id: 1, title: 'Café Espresso Guide Q4', url: 'https://roast.example/beans/light', groupId: 2, groupTitle: 'Brewing' }),
+        tab({ id: 2, title: 'Streams Ledger', url: 'https://docs.effect.website/guides/streams', groupId: 3, groupTitle: 'Engineering' }),
+        tab({ id: 3, title: 'Quarterly Budget', url: 'https://ledger.internal/espresso/q4' }),
     ];
 
     assert.deepStrictEqual(
         Rank.search({ open, hostWindowId: 1 }, query).map(({ entry }) => Rank.entryKey(entry)),
-        expected.map(Rank.tabKey),
+        expected.map((id) => `tab:${id}`),
     );
 });

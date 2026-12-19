@@ -9,7 +9,7 @@ import { Locator, TestHost } from 'effect/ui/testing';
 const options = [
     { value: { id: 4, finish: 'matt' }, label: 'Limestone', description: 'Honed matte finish' },
     { value: { id: 7, finish: 'polished' }, label: 'Marble', disabled: true },
-    { value: { id: 9, finish: 'brushed' }, label: 'Steel' },
+    { value: { id: 4, finish: 'brushed' }, label: 'Steel' },
 ] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,7 +29,7 @@ it.effect(
         yield* play.expect(HtmlLocator.role('radio', { name: 'Marble' })).toBeDisabled();
         yield* play.expect(HtmlLocator.role('radio', { name: 'Steel' })).toBeChecked(false);
         yield* play.click(HtmlLocator.role('radio', { name: 'Steel' }));
-        assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Changed', value: { id: 9, finish: 'brushed' } }]);
+        assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Changed', value: { id: 4, finish: 'brushed' } }]);
     }, Effect.provide(TestHost.layer())),
 );
 
@@ -47,6 +47,6 @@ it.effect(
         yield* play.expect(limestone).toHaveAttribute('aria-describedby', yield* Schema.decodeUnknownEffect(Schema.NonEmptyString)(play.root.get(description).attrs?.['id']));
         yield* play.expect(HtmlLocator.role('option', { name: 'Marble' })).toHaveAttribute('aria-disabled', 'true');
         yield* play.click(HtmlLocator.role('option', { name: 'Steel' }));
-        assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Changed', value: { id: 9, finish: 'brushed' } }]);
+        assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Changed', value: { id: 4, finish: 'brushed' } }]);
     }, Effect.provide(TestHost.layer())),
 );

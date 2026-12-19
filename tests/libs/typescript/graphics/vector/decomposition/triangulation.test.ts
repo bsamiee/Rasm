@@ -1,6 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Triangulation } from '@rasm/vector/decomposition/triangulation';
 import { Path } from '@rasm/vector/path';
+import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
 import { Array, Number, Predicate } from 'effect';
@@ -8,16 +9,18 @@ import { Array, Number, Predicate } from 'effect';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const trianglesOf = ({ vertices, indices }: Triangulation) =>
-    Array.chunksOf(
-        indices.flatMap((index) => vertices.slice(index, index + 1)),
-        3,
-    )
+    Array.chunksOf(indices, 3)
         .filter(Predicate.isTupleOf(3))
-        .map(([a, b, c]) => ({
-            area: Math.abs(Point.cross(Point.subtract(b, a), Point.subtract(c, a))) / 2,
-            center: Point.scale(Point.add(Point.add(a, b), c), 1 / 3),
-            angles: [Point.angle(Point.subtract(b, a), Point.subtract(c, a)), Point.angle(Point.subtract(a, b), Point.subtract(c, b)), Point.angle(Point.subtract(a, c), Point.subtract(b, c))],
-        }));
+        .map(([first, second, third]) => {
+            const a = Array.getUnsafe(vertices, first);
+            const b = Array.getUnsafe(vertices, second);
+            const c = Array.getUnsafe(vertices, third);
+            return {
+                area: Math.abs(Point.cross(Point.subtract(b, a), Point.subtract(c, a))) / 2,
+                center: Point.scale(Point.add(Point.add(a, b), c), 1 / 3),
+                angles: [Point.angle(Point.subtract(b, a), Point.subtract(c, a)), Point.angle(Point.subtract(a, b), Point.subtract(c, b)), Point.angle(Point.subtract(a, c), Point.subtract(b, c))],
+            };
+        });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -28,8 +31,12 @@ describe(Triangulation, () => {
     });
 
     it('fills around a hole and its island with triangles up to the largest area', () => {
-        const region = Region.of(Path.concat(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 40 }), Path.fromShape({ _tag: 'Rect', x: 10, y: 10, width: 20, height: 20 }).reverse(), Path.fromShape({ _tag: 'Rect', x: 16, y: 16, width: 8, height: 8 })));
+        const outer = Box.make({ x: 0, y: 0, width: 40, height: 40 });
+        const hole = Box.make({ x: 10, y: 10, width: 20, height: 20 });
+        const island = Box.make({ x: 16, y: 16, width: 8, height: 8 });
+        const region = Region.of(Path.concat(Path.fromShape({ _tag: 'Rect', ...outer }), Path.fromShape({ _tag: 'Rect', ...hole }).reverse(), Path.fromShape({ _tag: 'Rect', ...island })));
         const mesh = Triangulation.of(region, Path.Tolerance.make(1)).refine(Triangulation.Quality.make({ maxArea: 25 }));
+        assert.strictEqual(mesh.indices.length % 3, 0);
         const triangles = trianglesOf(mesh);
         assert.closeTo(Number.sumAll(triangles.map(({ area }) => area)), 40 ** 2 - 20 ** 2 + 8 ** 2, 1e-6);
         assert.deepStrictEqual(
@@ -37,7 +44,11 @@ describe(Triangulation, () => {
             [],
         );
         assert.deepStrictEqual(
-            triangles.filter(({ center }) => !region.contains(center)),
+            triangles.filter(({ center }) => !outer.containsPoint(center)),
+            [],
+        );
+        assert.deepStrictEqual(
+            triangles.filter(({ center }) => hole.containsPoint(center)).filter(({ center }) => !island.containsPoint(center)),
             [],
         );
         assert.isBelow(mesh.deviation, 1e-6);

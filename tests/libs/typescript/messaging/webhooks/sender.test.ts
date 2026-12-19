@@ -10,14 +10,14 @@ import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { Array, Cause, Duration, Effect, Fiber, Function, Layer, Number, Option, Record, Redacted, Ref, Result, Schedule, Schema, SchemaIssue, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
-import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import { CircuitBreaker, RateLimiter } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 import { webHandlerClient } from '#/web-handler-client';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const url = 'https://hooks.test/sender';
+const url = new URL('https://hooks.test/sender');
 const origin = 'events.sender.example';
 const token = Redacted.make('ce-bearer-token');
 const primarySecret = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
@@ -30,6 +30,7 @@ const ed25519Public = Redacted.make('whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaP
 const TypedEvent = Schema.Struct({ type: Schema.Literals(['order.created', 'order.cancelled']), id: Schema.String });
 const typedEndpoint = Endpoint.make({ protocol: Scheme.standard, payload: TypedEvent, eventType: Struct.get('type') });
 const jsonEndpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
+const asymmetricEndpoint = Endpoint.make({ protocol: Scheme.standardAsymmetric('endpoint-123'), payload: Schema.Json });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +52,7 @@ it.effect.each([
             const delivery = yield* receiver.verify(incoming);
             assert.deepStrictEqual(delivery, { id: 'msg_retry', event: { test: 1 }, queryAuth: false });
             yield* Ref.update(seen, Array.append(Option.getOrElse(Headers.get(incoming.headers, 'webhook-timestamp'), Function.constant(''))));
-            return HttpServerResponse.empty({ status, headers: { location: url, 'retry-after': '120' } });
+            return HttpServerResponse.empty({ status, headers: { location: url.href, 'retry-after': '120' } });
         });
         const retry: Schedule.Schedule<number, HttpClientError.HttpClientError> = Schedule.recurs(2).pipe(Schedule.while(HttpClient.retryAfterAtMost('5 minutes')));
         const sending = yield* sender.deliver(url, { id: 'msg_retry', event: { test: 1 } }, { retry }).pipe(Effect.result, Effect.provide(webHandlerClient(app)), Effect.forkChild);
@@ -114,10 +115,10 @@ it.effect(
         const outcomes = yield* sender
             .broadcast(
                 [
-                    { id: 'sub-created', url: 'https://hooks.test/created', eventTypes: ['order.created'] },
-                    { id: 'sub-keyed', url: 'https://hooks.test/keyed', eventTypes: ['order.created'], secrets: [secondarySecret] },
-                    { id: 'sub-cancelled', url: 'https://hooks.test/cancelled', eventTypes: ['order.cancelled'] },
-                    { id: 'sub-broken', url: 'https://hooks.test/broken' },
+                    { id: 'sub-created', url: new URL('/created', url), eventTypes: ['order.created'] },
+                    { id: 'sub-keyed', url: new URL('/keyed', url), eventTypes: ['order.created'], secrets: [secondarySecret] },
+                    { id: 'sub-cancelled', url: new URL('/cancelled', url), eventTypes: ['order.cancelled'] },
+                    { id: 'sub-broken', url: new URL('/broken', url) },
                 ],
                 { type: 'order.created', id: 'o4' },
                 { concurrency: 1 },
@@ -171,7 +172,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const sender = yield* Sender.make({ endpoint: typedEndpoint, secrets: [primarySecret] });
         const client = webHandlerClient(Effect.die('refused destination must not reach transport'));
-        const error = yield* sender.deliver('http://hooks.test/sender', { event: { type: 'order.created', id: 'o1' } }).pipe(Effect.provide(client), Effect.flip);
+        const error = yield* sender.deliver(Url.setProtocol(url, 'http:'), { event: { type: 'order.created', id: 'o1' } }).pipe(Effect.provide(client), Effect.flip);
         assert.deepStrictEqual(HttpClientError.isHttpClientError(error) ? error.reason._tag : error._tag, 'InvalidUrlError');
     }, Effect.provide(layer)),
 );
@@ -207,7 +208,7 @@ it.effect(
         const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
         const client = Layer.provide(
             FetchHttpClient.layer,
-            Layer.succeed(FetchHttpClient.Fetch, (_input, init) => Ref.update(seen, Array.append(init?.redirect)).pipe(Effect.as(new Response(null, { status: 302, headers: { location: 'https://hooks.test/redirected' } })), runPromise)),
+            Layer.succeed(FetchHttpClient.Fetch, (_input, init) => Ref.update(seen, Array.append(init?.redirect)).pipe(Effect.as(new Response(null, { status: 302, headers: { location: new URL('/redirected', url).href } })), runPromise)),
         );
         const sender = yield* Sender.make({ endpoint: typedEndpoint, secrets: [primarySecret], egress: Egress.permissive });
         const refusal = yield* sender.deliver(url, { event: { type: 'order.created', id: 'o-redir' } }).pipe(Effect.provide(client), Effect.flip);
@@ -235,10 +236,10 @@ it.effect(
             const calls = yield* Ref.make(0);
             const sender = yield* Sender.make({ endpoint: typedEndpoint, secrets: [primarySecret], egress: Egress.permissive, rateLimiter: { limiter, limit: 1, window: '1 second', times: 0 } });
             const client = yield* calls.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty({ status: 204 })), webHandlerClient, Layer.build);
-            const deliver = (target: string, id: string) => sender.deliver(target, { event: { type: 'order.created', id } }).pipe(Effect.provide(client));
+            const deliver = (target: URL, id: string) => sender.deliver(target, { event: { type: 'order.created', id } }).pipe(Effect.provide(client));
             assert.strictEqual((yield* deliver(url, 'first')).status, 204);
-            const second = yield* deliver(new URL('/another', url).href, 'second').pipe(Effect.forkChild);
-            const independent = yield* deliver('https://other.test/sender', 'independent').pipe(Effect.forkChild);
+            const second = yield* deliver(new URL('/another', url), 'second').pipe(Effect.forkChild);
+            const independent = yield* deliver(Url.setHostname(url, 'other.test'), 'independent').pipe(Effect.forkChild);
             yield* TestClock.adjust('999 millis');
             assert.strictEqual(yield* Ref.get(calls), 2);
             assert.strictEqual((yield* Fiber.join(independent)).status, 204);
@@ -258,11 +259,11 @@ it.effect(
         const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
         const client = Layer.provide(
             FetchHttpClient.layer,
-            Layer.succeed(FetchHttpClient.Fetch, (input) => Ref.update(calls, Array.append(new Request(input).url)).pipe(Effect.as(new Response(null, { status: 307, headers: { location: 'http://hooks.test/second' } })), runPromise)),
+            Layer.succeed(FetchHttpClient.Fetch, (input) => Ref.update(calls, Array.append(new Request(input).url)).pipe(Effect.as(new Response(null, { status: 307, headers: { location: Url.setProtocol(new URL('/second', url), 'http:').href } })), runPromise)),
         );
         const error = yield* sender.deliver(url, { event: { type: 'order.created', id: 'r1' } }).pipe(Effect.provide(client), Effect.flip);
         assert.deepStrictEqual(HttpClientError.isHttpClientError(error) ? error.reason._tag : error._tag, 'InvalidUrlError');
-        assert.deepStrictEqual(yield* Ref.get(calls), [url]);
+        assert.deepStrictEqual(yield* Ref.get(calls), [url.href]);
     }, Effect.provide(layer)),
 );
 
@@ -272,23 +273,25 @@ it.effect(
         const rfcEndpoint = Endpoint.make({ protocol: MessageSignature.make({ algorithm: 'hmac-sha256' }), payload: Schema.Json });
         const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint: rfcEndpoint, secrets: [primarySecret], egress: Egress.make({ redirects: 1 }) }), Receiver.make({ endpoint: rfcEndpoint, secrets: [primarySecret] })]);
         const seen = yield* Ref.make(Array.empty<{ readonly target: string; readonly event: typeof rfcEndpoint.payload.Type }>());
+        const first = new URL('/first', url);
+        const second = new URL('/second', url);
         const client = webHandlerClient(
             HttpServerRequest.HttpServerRequest.pipe(
                 Effect.flatMap((request) =>
                     receiver.verify(request).pipe(
                         Effect.tap(({ event }) => Ref.update(seen, Array.append({ target: request.url, event }))),
-                        Effect.as(request.url.endsWith('/first') ? HttpServerResponse.empty({ status: 307, headers: { location: 'https://hooks.test/second' } }) : HttpServerResponse.empty({ status: 204 })),
+                        Effect.as(request.url === first.pathname ? HttpServerResponse.empty({ status: 307, headers: { location: second.href } }) : HttpServerResponse.empty({ status: 204 })),
                     ),
                 ),
             ),
         );
         const event = { order: 'r2' };
-        const response = yield* sender.deliver('https://hooks.test/first', { event }).pipe(Effect.provide(client));
+        const response = yield* sender.deliver(first, { event }).pipe(Effect.provide(client));
         assert.strictEqual(response.status, 204);
-        assert.deepStrictEqual(yield* Ref.get(seen), [
-            { target: '/first', event },
-            { target: '/second', event },
-        ]);
+        assert.deepStrictEqual(
+            yield* Ref.get(seen),
+            [first, second].map(({ pathname }) => ({ target: pathname, event })),
+        );
     }, Effect.provide(layer)),
 );
 
@@ -309,16 +312,17 @@ it.effect(
     'asks for its origin, rate and callback and reads a wildcard answer as unlimited',
     Effect.fnUntraced(function* () {
         const sender = yield* Sender.make({ endpoint: CloudEvents, secrets: [token], egress: Egress.permissive, origin });
-        const asked = yield* Ref.make(Array.empty<Headers.Headers>());
+        const asked = yield* Ref.make(Array.empty<{ readonly method: string; readonly url: string; readonly body: string; readonly headers: Headers.Headers }>());
         const app = HttpServerRequest.HttpServerRequest.pipe(
-            Effect.flatMap(({ headers }) => Ref.update(asked, Array.append(headers))),
+            Effect.flatMap(({ method, url: path, text, headers }) => Effect.flatMap(text, (body) => Ref.update(asked, Array.append({ method, url: path, body, headers })))),
             Effect.as(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST', 'webhook-allowed-origin': '*', 'webhook-allowed-rate': '*' } })),
         );
         const answer = yield* sender.preflight(url, { rate: 60, callback: 'https://callbacks.example/confirm' }).pipe(Effect.provide(webHandlerClient(app)));
         assert.deepStrictEqual(answer, { allowedOrigin: '*', allowedRate: Option.none(), allow: Option.some(['POST'] as const) });
-        const [headers] = yield* Ref.get(asked);
-        assertDefined(headers);
-        assert.include(headers, { 'webhook-request-origin': origin, 'webhook-request-rate': '60', 'webhook-request-callback': 'https://callbacks.example/confirm' });
+        const [request] = yield* Ref.get(asked);
+        assertDefined(request);
+        assert.deepStrictEqual([request.method, request.url, request.body], ['OPTIONS', '/sender', '']);
+        assert.include(request.headers, { 'webhook-request-origin': origin, 'webhook-request-rate': '60', 'webhook-request-callback': 'https://callbacks.example/confirm' });
     }, Effect.provide(layer)),
 );
 
@@ -345,20 +349,13 @@ it.effect(
     }, Effect.provide(layer)),
 );
 
-it.effect(
-    'completes the WEV-v1 HTTP challenge without dispatching a delivery',
-    Effect.fnUntraced(function* () {
-        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint: jsonEndpoint, secrets: [primarySecret], egress: Egress.permissive }), Receiver.make({ endpoint: jsonEndpoint, secrets: [primarySecret] })]);
-        const client = webHandlerClient(receiver.receive(() => Effect.die('challenge must not reach delivery handler')));
-        yield* sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }).pipe(Effect.provide(client));
-    }, Effect.provide(layer)),
-);
-
-it.effect(
-    'completes the WEV-v2a HTTP challenge with a verify-only public key',
-    Effect.fnUntraced(function* () {
-        const asymmetricEndpoint = Endpoint.make({ protocol: Scheme.standardAsymmetric('endpoint-123'), payload: Schema.Json });
-        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint: asymmetricEndpoint, secrets: [ed25519Private], egress: Egress.permissive }), Receiver.make({ endpoint: asymmetricEndpoint, secrets: [ed25519Public] })]);
+it.effect.each([
+    { version: 'WEV-v1', pair: Effect.all([Sender.make({ endpoint: jsonEndpoint, secrets: [primarySecret], egress: Egress.permissive }), Receiver.make({ endpoint: jsonEndpoint, secrets: [primarySecret] })]) },
+    { version: 'WEV-v2a', pair: Effect.all([Sender.make({ endpoint: asymmetricEndpoint, secrets: [ed25519Private], egress: Egress.permissive }), Receiver.make({ endpoint: asymmetricEndpoint, secrets: [ed25519Public] })]) },
+])(
+    'completes the $version HTTP challenge without dispatching a delivery',
+    Effect.fnUntraced(function* ({ pair }) {
+        const [sender, receiver] = yield* pair;
         const client = webHandlerClient(receiver.receive(() => Effect.die('challenge must not reach delivery handler')));
         yield* sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }).pipe(Effect.provide(client));
     }, Effect.provide(layer)),

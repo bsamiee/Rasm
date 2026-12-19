@@ -6,11 +6,9 @@ import { describe, expect, vi } from 'vitest';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = Workspace.it.extend('decoded', ({ workspace }) => async (raw: object) => {
-    const seen = MutableRef.make(Option.none<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[] }>());
-    const read = executor(Schema.Struct({ dryRun: executor.dryRun, outputMode: Schema.optionalKey(Schema.String), strictMode: Schema.optionalKey(Schema.Boolean) }), function* ({ dryRun, __unparsed__ }) {
-        yield* Effect.sync(() => {
-            MutableRef.set(seen, Option.some({ dryRun, __unparsed__ }));
-        });
+    const seen = MutableRef.make(Option.none<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[]; readonly outputMode?: string; readonly strictMode?: boolean }>());
+    const read = executor(Schema.Struct({ dryRun: executor.dryRun, outputMode: Schema.optionalKey(Schema.String), strictMode: Schema.optionalKey(Schema.Boolean) }), function* (options) {
+        yield* Effect.sync(() => MutableRef.set(seen, Option.some(options)));
     });
     const graph = await workspace.write({ 'app/project.json': '{ "name": "app", "targets": { "check": { "executor": "nx:noop" } } }' }).graph({});
     await read(raw, workspace.context({ graph, project: 'app', target: 'check' }));
@@ -21,9 +19,11 @@ describe('executor', () => {
     test.for([
         { case: 'a flag, its negation, and a camel-cased name', words: ['--dry-run', '--no-strict-mode', '--strictMode'], forwarded: [] },
         { case: 'a value beside or within its option', words: ['--output-mode', 'json', '--output-mode=text', '--strict-mode=true'], forwarded: [] },
-        { case: 'words of the tool among its own options', words: ['--fix', '--strict-mode', 'src/a.ts', '--reporter', 'json'], forwarded: ['--fix', 'src/a.ts', '--reporter', 'json'] },
-    ])('forwards $forwarded given $case', async ({ words, forwarded }, { decoded }) => {
-        await expect(decoded({ __unparsed__: words })).resolves.toHaveProperty('__unparsed__', forwarded);
+        { case: 'words of the tool among its own options', words: ['--fix', '--strict-mode', 'src/a.ts', '--reporter', 'json', '--output-mode-extra=plain'], forwarded: ['--fix', 'src/a.ts', '--reporter', 'json', '--output-mode-extra=plain'] },
+    ])('forwards only $forwarded given $case and preserves decoded Nx options', async ({ words, forwarded }, { decoded }) => {
+        const options = { dryRun: true, outputMode: 'xml', strictMode: false };
+
+        await expect(decoded({ ...options, __unparsed__: words })).resolves.toStrictEqual({ ...options, __unparsed__: forwarded });
     });
 
     test.for([

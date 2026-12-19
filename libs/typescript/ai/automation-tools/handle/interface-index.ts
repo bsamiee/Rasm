@@ -72,7 +72,7 @@ class InterfaceIndex extends Data.Class<{
                 const control = yield* Option.filter(Option.liftPredicate(element, Element.isAnyOf(['control'])), ({ kind }) => kind === 'region');
                 const frame = yield* Option.fromUndefinedOr(control.frame);
                 const window = containers.findLast((each) => each.window !== undefined)?.window;
-                const eligible = !HashMap.has(read.unvisited, element.ref) && (windows.length === 0 || (window !== undefined && windows.includes(window)));
+                const eligible = !HashMap.has(read.unvisited, element.ref) && (window === undefined || windows.length === 0 || windows.includes(window));
                 const [[left, top], [width, height]] = frame;
                 const matches = Predicate.isNumber(at) ? element.ref === at : at[0] >= left && at[0] < left + width && at[1] >= top && at[1] < top + height;
                 const locator = yield* eligible && matches && width > 0 && height > 0 ? InterfaceIndex.route(read, element.ref) : Option.none();

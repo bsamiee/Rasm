@@ -8,11 +8,12 @@ import { SampleServer } from '#/sample-server';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CALLS = [
-    { name: 'test_error_handling', isError: true, failure: 'This tool intentionally returns an error for testing', blocks: [] },
+    { name: 'test_error_handling', isError: true, failure: 'This tool intentionally returns an error for testing', binary: undefined, blocks: [] },
     {
         name: 'test_multiple_content_types',
         isError: false,
         failure: undefined,
+        binary: SampleServer.PNG,
         blocks: [
             { type: 'text', text: 'Multiple content types test:' },
             { type: 'image', mimeType: 'image/png', data: Uint8Array.fromBase64(SampleServer.PNG) },
@@ -26,7 +27,8 @@ const CALLS = [
 const Asked = Schema.Struct({ result: Schema.Struct({ resultType: Schema.Literal('input_required'), requestState: Schema.String }) });
 const Refused = Schema.Struct({ error: Schema.Struct({ code: Schema.Int }) });
 const Listed = Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.optionalKey(Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) })) })) }) });
-const Called = Schema.Struct({ result: McpSchema.CallToolResult });
+const decodeCall = Schema.decodeUnknownEffect(Schema.Struct({ result: McpSchema.CallToolResult }));
+const decodeWire = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ content: Schema.Array(Schema.Struct({ type: Schema.String, data: Schema.optionalKey(Schema.String) })) }) }));
 const Opening = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), failure: Schema.optionalKey(Schema.String) }));
 const Weather = Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), temperature: Schema.Finite, conditions: Schema.String });
 const Choice = Toolkit.make(Tool.make('choice', { parameters: Schema.Struct({ item: Schema.Union([Schema.Struct({ name: Schema.String }), Schema.Struct({ label: Schema.String, count: Schema.Int })]) }), success: Schema.String }));
@@ -49,12 +51,14 @@ describe('results', () => {
 
     it.live.each(CALLS)(
         'answers $name with an issued handle and its failure text in one leading block, the declared outcome and complete payload',
-        Effect.fnUntraced(function* ({ name, isError, failure, blocks }) {
+        Effect.fnUntraced(function* ({ name, isError, failure, binary, blocks }) {
             const { tool, probe } = yield* SampleServer.open(McpProtocol.v2026_07_28);
-            const { result } = yield* Effect.flatMap(tool(name), Schema.decodeUnknownEffect(Called));
+            const wire = yield* tool(name);
+            const { result } = yield* decodeCall(wire);
             const [leading, ...content] = result.content;
             const opening = yield* Schema.decodeUnknownEffect(Opening)(SampleServer.lines({ content: [leading] })[0]);
             assert.deepStrictEqual([result.isError, result.structuredContent, opening.failure, content, yield* Ref.get(probe.calls)], [isError, undefined, failure, blocks, [name]]);
+            assert.strictEqual((yield* decodeWire(wire)).result.content.find(({ type }) => type === 'image')?.data, binary);
         }),
     );
 
@@ -171,11 +175,11 @@ describe('client input of a stateless client', () => {
         Effect.fnUntraced(function* () {
             const { tool, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const answered = yield* Effect.flatMap(tool('test_input', {}, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Called));
-            const [line, body] = SampleServer.lines(answered.result);
+            const answered = yield* called('test_input', {}, { requestState: asked.result.requestState });
+            const [line, body] = SampleServer.lines(answered);
             const resumed = yield* called('test_value', { value: 'kept', handle: yield* Effect.fromOption(SampleServer.issued(line)) });
             assert.deepStrictEqual(
-                [asked.result.requestState.split('.').some((part) => new TextDecoder().decode(Uint8Array.fromBase64(part, { alphabet: 'base64url' })).includes(SampleServer.STATE)), answered.result.isError, body, resumed.isError, SampleServer.lines(resumed)],
+                [asked.result.requestState.split('.').some((part) => new TextDecoder().decode(Uint8Array.fromBase64(part, { alphabet: 'base64url' })).includes(SampleServer.STATE)), answered.isError, body, resumed.isError, SampleServer.lines(resumed)],
                 [false, false, SampleServer.STATE, false, ['kept']],
             );
         }),
@@ -184,10 +188,10 @@ describe('client input of a stateless client', () => {
     it.live(
         'answers a request state sealed for another tool with an error result naming the refusal, without running the tool',
         Effect.fnUntraced(function* () {
-            const { probe, tool } = yield* SampleServer.open(McpProtocol.v2026_07_28);
+            const { probe, tool, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const refused = yield* Effect.flatMap(tool('test_value', { value: 'replayed' }, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Called));
-            assert.deepStrictEqual([refused.result.isError, SampleServer.lines(refused.result), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);
+            const refused = yield* called('test_value', { value: 'replayed' }, { requestState: asked.result.requestState });
+            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);
         }),
     );
 });

@@ -16,12 +16,7 @@ UxpPlugin.serve({
     connect: (manifest) =>
         UxpPeer.connect(manifest, {
             application: UxpHost.application,
-            group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
-            handlers: Layer.mergeAll(
-                UxpPeer.Evaluate.layer(AfterEffects.execute),
-                UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
-                described.handlers,
-            ),
+            protocol: [UxpPeer.Evaluate.bind(AfterEffects.execute), UxpPeer.Render.bind((target) => UxpHost.renderFile((file) => render(target, file))), [InterfaceDescription.Rpcs, described.handlers]],
             events: described.pointer,
             dialogs: AfterEffects.suppressDialogs,
         }),

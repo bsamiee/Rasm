@@ -9,7 +9,7 @@ import { Table } from '@rasm/database/schema/table';
 import { Array, Effect, FileSystem, Function, Layer, Predicate, Schema, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
-import { relationalCases, watchCommit } from '#/relational-cases';
+import { relationalCases } from '#/relational-cases';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'ar
 
 it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('SQLite on Node', (node) => {
     reconciliationCases(node, sqlite);
-    relationalCases(node, sqlite);
+    relationalCases.register(node, sqlite);
 
     node.effect(
         'creates STRICT tables, and a declared table without rowid',
@@ -244,5 +244,5 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         }, Effect.provide(layer)),
     );
 
-    node.effect('invalidates a watch on commit alone, never for a transaction it rolls back', () => watchCommit);
+    node.effect('invalidates a watch on commit alone, never for a transaction it rolls back', () => relationalCases.watchCommit);
 });

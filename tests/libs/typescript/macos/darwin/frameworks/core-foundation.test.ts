@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { execFileSync } from 'node:child_process';
 import { assert, layer } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
@@ -33,7 +34,7 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(Layer
         'reads integer $input back as $expected without rounding',
         Effect.fnUntraced(function* ({ input, expected }) {
             const cf = yield* CoreFoundation;
-            using stack = new DisposableStack();
+            const stack = yield* Ffi.scopedStack;
             const ref = yield* Effect.fromResult(cf.createValue(input, stack));
             assertSome(cf.readValue(ref), expected);
         }),
@@ -43,9 +44,9 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(Layer
         'refuses integer %s outside 64 bits instead of truncating it',
         Effect.fnUntraced(function* (value) {
             const cf = yield* CoreFoundation;
-            using stack = new DisposableStack();
+            const stack = yield* Ffi.scopedStack;
             const failure = yield* cf.createValue(value, stack).pipe(Effect.fromResult, Effect.flip);
-            assert.strictEqual(failure.reason._tag, 'BadArgument');
+            assert.include(failure.reason, { _tag: 'BadArgument', method: 'createValue' });
         }),
     );
 
@@ -57,13 +58,18 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(Layer
         }),
     );
 
-    suite.effect(
-        'writes the property list format asked for without losing content',
-        Effect.fnUntraced(function* () {
+    suite.effect.each([
+        { format: 'kCFPropertyListBinaryFormat_v1_0', signature: 'bplist00' },
+        { format: 'kCFPropertyListXMLFormat_v1_0', signature: '<?xml' },
+    ] as const)(
+        'writes $format that plutil reads as a property list',
+        Effect.fnUntraced(function* ({ format, signature }) {
             const cf = yield* CoreFoundation;
             const value = { title: '日本語 🌱', list: [false, -19, 2.625, { empty: [] }], data: Buffer.from([128, 255, 0]), timestamp: DateTime.makeUnsafe(978_307_201_000) };
-            const encoded = yield* cf.encodePropertyList(value, 'kCFPropertyListBinaryFormat_v1_0');
-            assert.strictEqual(encoded.subarray(0, 8).toString(), 'bplist00');
+            const encoded = yield* cf.encodePropertyList(value, format);
+            assert.strictEqual(encoded.subarray(0, signature.length).toString(), signature);
+            const title = yield* Effect.sync(() => execFileSync('/usr/bin/plutil', ['-extract', 'title', 'raw', '-n', '--', '-'], { input: encoded, encoding: 'utf-8' }));
+            assert.strictEqual(title, value.title);
             assert.deepStrictEqual(yield* cf.decodePropertyList(encoded), value);
         }),
     );
@@ -83,7 +89,7 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(Layer
         'renames the dictionary keys it is given and keeps the others',
         Effect.fnUntraced(function* () {
             const cf = yield* CoreFoundation;
-            using stack = new DisposableStack();
+            const stack = yield* Ffi.scopedStack;
             const dict = yield* Effect.fromResult(cf.createValue({ code: -12, name: '東京', extra: true }, stack));
             assert.deepStrictEqual(yield* cf.readDictionary(dict, { count: 'code', label: 'name', missing: 'absent' }, CALL), { count: -12, label: '東京', extra: true });
         }),
@@ -93,7 +99,7 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(Layer
         'takes no value from a null reference',
         Effect.fnUntraced(function* () {
             const cf = yield* CoreFoundation;
-            using stack = new DisposableStack();
+            const stack = yield* Ffi.scopedStack;
             assertNone(cf.adopt(stack, 0n));
             assertNone(cf.readValue(0n));
             assert.strictEqual((yield* Effect.flip(cf.adoptOrFail(stack, 0n, CALL))).reason._tag, 'Unknown');
@@ -105,7 +111,7 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(Layer
         'refuses to read an array as a dictionary',
         Effect.fnUntraced(function* () {
             const cf = yield* CoreFoundation;
-            using stack = new DisposableStack();
+            const stack = yield* Ffi.scopedStack;
             const array = yield* Effect.fromResult(cf.createValue(['text', 42], stack));
             assert.strictEqual((yield* Effect.flip(cf.readDictionary(array, {}, CALL))).reason._tag, 'InvalidData');
         }),

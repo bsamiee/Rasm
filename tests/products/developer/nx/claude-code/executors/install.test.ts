@@ -50,7 +50,7 @@ test.for([
     const installed = [...workspace.files()].filter((file) => file.startsWith('home/delegate/')).toSorted();
 
     expect(installed).toStrictEqual(['.claude-plugin/plugin.json', '.in_use', 'skills/review.md'].map((file) => join('home/delegate', file)));
-    expect(readFileSync(join(installer.held, '.in_use'), 'utf-8')).toBe('session-1\n');
+    expect(['.in_use', 'skills/review.md'].map((file) => readFileSync(join(installer.held, file), 'utf-8'))).toStrictEqual(['session-1\n', '# review\n']);
 });
 
 test.for([

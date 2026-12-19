@@ -34,7 +34,6 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
 
     // --- [CLOUD]
 
-    static readonly #cloudflareStackName = (app: App, environment: keyof typeof App.environments) => `${app.resourceName(environment)}.cloudflare`;
     static readonly webhook = Effect.fnUntraced(function* (files: readonly string[]) {
         const hostings = yield* Effect.forEach(files, (file) => Hosting.load(resolve(file)), { concurrency: 'unbounded' });
         const bindings = hostings.flatMap(({ app, root }) => Record.collect(Record.filter(app.env, App.Binding.$is('Webhook')), (variable, { path }) => ({ root, variable, path })));
@@ -52,21 +51,14 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
     cloudflareStack(environment: keyof typeof App.environments, infrastructure: string) {
         const { app, root } = this;
         return {
-            stackName: Hosting.#cloudflareStackName(app, environment),
+            stackName: `${app.resourceName(environment)}.cloudflare`,
             program: Effect.gen(function* () {
                 const { deployCloudflare } = yield* Effect.promise(() => import('@rasm/web-hosting/deploy/cloudflare.node'));
                 const webhooks = Record.filter(app.env, App.Binding.$is('Webhook'));
                 const bindings = Record.isEmptyRecord(webhooks) ? {} : new StackReference(infrastructure).requireOutput('webhooks');
                 const workers = yield* deployCloudflare({ app, environment, root, secrets: bindings });
                 return { ...workers, origin: output(workers[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`) ?? worker?.url) };
-            }).pipe(
-                Effect.provide(
-                    ConfigProvider.layerAdd(
-                        Effect.map(Inventory.accountId, (accountId) => ConfigProvider.fromUnknown({ CLOUDFLARE_ACCOUNT_ID: accountId })),
-                        { asPrimary: true },
-                    ),
-                ),
-            ),
+            }).pipe(Effect.provide(ConfigProvider.layerAdd(Inventory.accountId.pipe(Effect.map((accountId) => ConfigProvider.fromUnknown({ CLOUDFLARE_ACCOUNT_ID: accountId }))), { asPrimary: true }))),
         };
     }
 

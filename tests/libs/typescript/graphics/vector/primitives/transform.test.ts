@@ -14,11 +14,14 @@ const Factor = Schema.Finite.check(Schema.isBetween({ minimum: 0.25, maximum: 4 
 
 describe(Transform, () => {
     it.prop(
-        'returns each point through its inverse',
+        'scales, rotates, and translates arbitrary points and recovers them from those coordinates',
         { x: Coordinate, y: Coordinate, tx: Coordinate, ty: Coordinate, sx: Factor, sy: Factor, angle: Coordinate },
         ({ x, y, tx, ty, sx, sy, angle }) => {
-            const matrix = Transform.make(compose(translate(tx, ty), rotate(angle), scale(sx, sy)));
-            assert.closeTo(Point.distance(Option.getOrThrow(matrix.inverse()).apply(matrix.apply(Point.of(x, y))), Point.of(x, y)), 0, 1e-6);
+            const transform = Transform.make(compose(translate(tx, ty), rotate(angle), scale(sx, sy)));
+            const point = Point.of(x, y);
+            const placed = { x: tx + x * sx * Math.cos(angle) - y * sy * Math.sin(angle), y: ty + x * sx * Math.sin(angle) + y * sy * Math.cos(angle) };
+            assert.closeTo(Point.distance(transform.apply(point), placed), 0, 1e-9);
+            assert.closeTo(Point.distance(Option.getOrThrow(transform.inverse()).apply(placed), point), 0, 1e-6);
         },
         { arbitrary: { seed: 42 } },
     );

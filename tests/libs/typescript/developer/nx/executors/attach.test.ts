@@ -38,7 +38,7 @@ describe('attach executor', () => {
     test.for([
         { case: 'uploads the packed files the release lacks', stated: {}, sent: ['release', 'upload', 'marker@1.2.4', 'marker/marker-mac.yak'] },
         { case: 'uploads only what the release lacks beside a file it holds unchanged', stated: { files: { ...packed, 'marker/marker-win.yak': 'second' }, lookup: holding([matching]) }, sent: ['release', 'upload', 'marker@1.2.4', 'marker/marker-win.yak'] },
-        { case: 'uploads nothing where a later page of the release holds the file unchanged', stated: { lookup: holding([{ name: 'earlier.yak', digest: null }], [matching]) }, sent: [] },
+        { case: 'matches a file by its exact name on a later release page', stated: { lookup: holding([{ name: `old-${matching.name}`, digest: null }], [matching]) }, sent: [] },
         { case: 'creates the release from the packed files where the tag has none', stated: { lookup: answered(null) }, sent: ['release', 'create', 'marker@1.2.4', '--verify-tag', 'marker/marker-mac.yak'] },
         { case: 'uploads nothing where HEAD holds no tag of the project', stated: { tags: ['other@2.0.0'] }, sent: [] },
     ])('$case', async ({ stated, sent }, { attached }) => {

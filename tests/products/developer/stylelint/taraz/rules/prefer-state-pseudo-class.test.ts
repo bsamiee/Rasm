@@ -10,7 +10,6 @@ testRule('prefer-state-pseudo-class', {
         'list mixing an equivalent element with another': ':is(dialog, select)[open] { color: inherit; }',
         'selector without an element': '.menu[open] { color: inherit; }',
         'negated element': ':not(details)[open] { color: inherit; }',
-        'foreign namespace prefix on the element': '@namespace svg "http://www.w3.org/2000/svg"; svg|details[open] { color: inherit; }',
         'foreign namespace prefix on the parent rule': '@namespace svg "http://www.w3.org/2000/svg"; svg|dialog { &[open] { color: inherit; } }',
         'foreign default namespace': '@namespace "http://www.w3.org/2000/svg"; details[open] { color: inherit; }',
         'element in any namespace': '*|details[open] { color: inherit; }',
@@ -21,8 +20,8 @@ testRule('prefer-state-pseudo-class', {
     reject: {
         'mixed-case [open] attributes across a selector list': { code: 'details«[open]», dialog«[OPEN]» { color: inherit; }', messages: [/":open" for the equivalent "\[open\]"/v, /":open" for the equivalent "\[open\]"/v], fixed: 'details:open, dialog:open { color: inherit; }' },
         'explicit HTML namespace prefix beside a foreign namespace': {
-            code: '@namespace html url(http://www.w3.org/1999/xhtml); @namespace svg "http://www.w3.org/2000/svg"; html|details«[open]» { color: inherit; }',
-            fixed: '@namespace html url(http://www.w3.org/1999/xhtml); @namespace svg "http://www.w3.org/2000/svg"; html|details:open { color: inherit; }',
+            code: '@namespace html url(http://www.w3.org/1999/xhtml); @namespace svg "http://www.w3.org/2000/svg"; html|details«[open]», svg|details[open] { color: inherit; }',
+            fixed: '@namespace html url(http://www.w3.org/1999/xhtml); @namespace svg "http://www.w3.org/2000/svg"; html|details:open, svg|details[open] { color: inherit; }',
         },
         '[required] on an :is() list of equivalent elements': { code: ':is(select, textarea)«[required]» { color: inherit; }', messages: /":required" for the equivalent "\[required\]"/v, fixed: ':is(select, textarea):required { color: inherit; }' },
         'escaped attribute name preserving inner comment': { code: String.raw`details:i\73(«[/*keep*/op\65 n]», .active) { color: inherit; }`, fixed: String.raw`details:i\73(:open/*keep*/, .active) { color: inherit; }` },

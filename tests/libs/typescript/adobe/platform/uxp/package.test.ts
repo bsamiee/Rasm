@@ -4,32 +4,32 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
-import { Effect, FileSystem, Option, Path, Record, Schema } from 'effect';
+import { Effect, FileSystem, Path, Record, Schema, SemVer, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ID = 'app.rasm.fixture';
 const ADOBE = 'Library/Application Support/Adobe';
-const REGISTRY = `${ADOBE}/UXP/PluginsInfo/v1`;
 const EXTERNAL = `${ADOBE}/UXP/Plugins/External`;
-const LEGACY = `${ADOBE}/CEP/extensions/${ID}`;
 const MANIFEST = '{"manifestVersion":4,"id":"app.rasm.fixture","name":"Fixture","version":"2.3.4","host":[{"app":"PS","minVersion":"26.1.0"},{"app":"PS","minVersion":"28.0.0"},{"app":"ID","minVersion":"20.0.0"},{"app":"AI","minVersion":"29.0.0"}]}';
+const manifest = Schema.decodeSync(UxpManifest.Package)(MANIFEST);
+const LEGACY = `${ADOBE}/CEP/extensions/${manifest.id}`;
+const TARGET = `${manifest.id}_${SemVer.format(manifest.version)}`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Json);
+const registryFile = (app: UxpManifest['host']['app']) => `${ADOBE}/UXP/PluginsInfo/v1/${app}.json`;
 const planned = Effect.fnUntraced(function* (home: Record.ReadonlyRecord<string, string>) {
     const [path, root] = yield* Effect.all([Path.Path, temporaryFolder(home)]);
-    const manifest = yield* Schema.decodeEffect(UxpManifest.Package)(MANIFEST);
     const plan = yield* UxpPackage.planInstall(manifest).pipe(Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home: root }));
     return { plan, at: (relative: string) => path.join(root, relative) };
 });
-const listed = (app: UxpManifest['host']['app'], registries: Record.ReadonlyRecord<string, string>) => {
+const listed = (app: UxpManifest['host']['app'], user: string, system?: string) => {
+    const machine = { platform: 'darwin', home: '/Users/fixture' } as const;
+    const registry = registryFile(app);
+    const registries = { [`${machine.home}/${registry}`]: user, [`/${registry}`]: system };
     const missing = FileSystem.makeNoop({});
-    return UxpPackage.listInstalled(app).pipe(
-        Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({ readFileString: (file) => Record.get(registries, file).pipe(Option.match({ onSome: Effect.succeed, onNone: () => missing.readFileString(file) })) })),
-        Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home: '/Users/fixture' }),
-    );
+    return UxpPackage.listInstalled(app).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({ readFileString: (file) => UndefinedOr.match(registries[file], { onDefined: Effect.succeed, onUndefined: () => missing.readFileString(file) }) })), Effect.provideService(UxpPackage.Machine, machine));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -38,40 +38,40 @@ it.layer(layer)('UxpPackage.planInstall', (suite) => {
     suite.effect(
         'writes a row into the registry of each host the package declares, keeping disabled status, vendor, foreign rows and the file layout',
         Effect.fnUntraced(function* () {
-            const registry = '{\n  "revision": 7,\n  "plugins": [\n    {"pluginId":"other","status":"disabled"},\n    {"pluginId":"app.rasm.fixture","path":"$localPlugins/External/old-location","status":"disabled","vendor":"Example"}\n  ]\n}\n';
-            const { plan, at } = yield* planned({ [`${REGISTRY}/PS.json`]: registry });
-            const written = Record.fromEntries(plan.registries.map(({ file, text }) => [file, text]));
-            assert.sameMembers(Record.keys(written), [at(`${REGISTRY}/PS.json`), at(`${REGISTRY}/ID.json`)]);
-            const photoshop = written[at(`${REGISTRY}/PS.json`)] ?? '';
+            const registry = `{\n  "revision": 7,\n  "plugins": [\n    {"pluginId":"other","status":"disabled"},\n    {"pluginId":"${manifest.id}","path":"$localPlugins/External/old-location","status":"disabled","vendor":"Example"},\n    {"pluginId":"${manifest.id}","status":"enabled","vendor":"Duplicate"}\n  ]\n}\n`;
+            const photoshopFile = registryFile('PS');
+            const { plan, at } = yield* planned({ [photoshopFile]: registry });
+            const photoshop = plan.registries.find(({ file }) => file === at(photoshopFile))?.text ?? '';
+            const installed = { pluginId: manifest.id, name: manifest.name, path: `$localPlugins/External/${TARGET}`, type: 'uxp', versionString: SemVer.format(manifest.version) };
             assert.isTrue(photoshop.startsWith('{\n  "revision": 7,\n  "plugins": [\n    {"pluginId":"other","status":"disabled"},\n    ') && photoshop.endsWith('\n  ]\n}\n'));
-            assert.deepStrictEqual(
-                Record.map(written, (text) => Schema.decodeSync(Json)(text)),
-                {
-                    [at(`${REGISTRY}/PS.json`)]: {
-                        revision: 7,
-                        plugins: [
-                            { pluginId: 'other', status: 'disabled' },
-                            { pluginId: ID, name: 'Fixture', path: '$localPlugins/External/app.rasm.fixture_2.3.4', status: 'disabled', type: 'uxp', hostMinVersion: '26.1.0', versionString: '2.3.4', vendor: 'Example' },
-                        ],
-                    },
-                    [at(`${REGISTRY}/ID.json`)]: { plugins: [{ pluginId: ID, name: 'Fixture', path: '$localPlugins/External/app.rasm.fixture_2.3.4', status: 'enabled', type: 'uxp', hostMinVersion: '20.0.0', versionString: '2.3.4' }] },
+            assert.deepStrictEqual(Record.fromEntries(plan.registries.map(({ file, text }) => [file, Schema.decodeSync(Json)(text)])), {
+                [at(photoshopFile)]: {
+                    revision: 7,
+                    plugins: [
+                        { pluginId: 'other', status: 'disabled' },
+                        { ...installed, status: 'disabled', hostMinVersion: '26.1.0', vendor: 'Example' },
+                    ],
                 },
-            );
+                [at(registryFile('ID'))]: { plugins: [{ ...installed, status: 'enabled', hostMinVersion: '20.0.0' }] },
+            });
         }),
     );
 
     suite.effect(
         'installs into the versioned folder, retiring only folders of earlier versions of the same package',
         Effect.fnUntraced(function* () {
-            const { plan, at } = yield* planned({ [`${EXTERNAL}/${ID}_1.2.3/manifest.json`]: MANIFEST, [`${EXTERNAL}/${ID}_2.3.4/manifest.json`]: MANIFEST, [`${EXTERNAL}/${ID}-extra_1.0.0/manifest.json`]: '{}', [`${EXTERNAL}/old-location/manifest.json`]: '{}', [`${EXTERNAL}/${ID}_1.0.0`]: '' });
-            assert.strictEqual(plan.target, at(`${EXTERNAL}/${ID}_2.3.4`));
-            assert.deepStrictEqual(plan.earlier, [at(`${EXTERNAL}/${ID}_1.2.3`)]);
+            const { id } = manifest;
+            const target = `${EXTERNAL}/${TARGET}`;
+            const earlier = `${EXTERNAL}/${id}_1.2.3`;
+            const { plan, at } = yield* planned({ [`${earlier}/${UxpManifest.file}`]: MANIFEST, [`${target}/${UxpManifest.file}`]: MANIFEST, [`${EXTERNAL}/${id}-extra_1.0.0/${UxpManifest.file}`]: '{}', [`${EXTERNAL}/old-location/${UxpManifest.file}`]: '{}', [`${EXTERNAL}/${id}_1.0.0`]: '' });
+            assert.strictEqual(plan.target, at(target));
+            assert.deepStrictEqual(plan.earlier, [at(earlier)]);
         }),
     );
 
     suite.effect.each([
-        { bundle: ID, owner: 'the package', retired: true },
-        { bundle: `${ID}-other`, owner: 'another extension', retired: false },
+        { bundle: manifest.id, owner: 'the package', retired: true },
+        { bundle: `${manifest.id}-other`, owner: 'another extension', retired: false },
     ])(
         'retires the legacy extension folder of the package id when $owner owns it: $retired',
         Effect.fnUntraced(function* ({ bundle, retired }) {
@@ -86,7 +86,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const machine = { pluginId: 'machine.fixture', status: 'enabled', path: '/machine', hostMinVersion: '26.0.0' } as const;
         const user = { pluginId: 'user.fixture', status: 'disabled', path: '$localPlugins/External/user', vendor: 'Example' } as const;
-        const entries = yield* listed('PS', { [`/${REGISTRY}/PS.json`]: yield* Schema.encodeEffect(Json)({ plugins: [machine] }), [`/Users/fixture/${REGISTRY}/PS.json`]: yield* Schema.encodeEffect(Json)({ plugins: [user] }) });
+        const entries = yield* listed('PS', yield* Schema.encodeEffect(Json)({ plugins: [user] }), yield* Schema.encodeEffect(Json)({ plugins: [machine] }));
         assert.sameDeepMembers(entries, [machine, user]);
     }, Effect.provide(layer)),
 );
@@ -102,7 +102,7 @@ it.effect(
 it.effect(
     'refuses a registry whose plugins array is invalid instead of reading it as empty',
     Effect.fnUntraced(function* () {
-        const failure = yield* Effect.flip(listed('PS', { [`/Users/fixture/${REGISTRY}/PS.json`]: '{"plugins":[{"pluginId":""}]}' }));
+        const failure = yield* Effect.flip(listed('PS', '{"plugins":[{"pluginId":""}]}'));
         assert.instanceOf(failure, ObjectModelError);
         assert.deepStrictEqual(failure.reason, { _tag: 'Refused' });
     }, Effect.provide(layer)),

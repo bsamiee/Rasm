@@ -14,15 +14,17 @@ const holding = (initial: Record.ReadonlyRecord<string, string>) => Memory.layer
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([
-    { name: 'the first byte of an empty object', held: '', start: 0 },
-    { name: 'the byte after the last', held: 'abc', start: 3 },
-])(
-    'refuses a range starting at $name',
-    Effect.fnUntraced(function* ({ held, start }) {
-        const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.get('k', { range: { start } }))).pipe(Effect.provide(holding({ k: held })));
-        assert.strictEqual(error.reason._tag, 'RangeNotSatisfiable');
-    }),
+it.effect(
+    'refuses the first byte of an empty object while allowing an unrestricted read',
+    Effect.fnUntraced(
+        function* () {
+            const { get } = yield* ObjectStorage;
+            const failure = yield* Effect.flip(get('k', { range: { start: 0 } }));
+            const { bytes } = yield* get('k');
+            assert.deepStrictEqual([failure.reason._tag, yield* bytes], ['RangeNotSatisfiable', new Uint8Array()]);
+        },
+        Effect.provide(holding({ k: '' })),
+    ),
 );
 
 it.effect(

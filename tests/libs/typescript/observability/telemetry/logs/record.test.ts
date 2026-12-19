@@ -109,8 +109,9 @@ it.effect(
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const directory = yield* fs.makeTempDirectoryScoped().pipe(Effect.flatMap(fs.realPath));
         const generated = path.join(directory, 'generated.cjs');
-        const [module, original] = yield* Effect.all([path.toFileUrl(generated), path.toFileUrl(path.join(directory, 'original.ts'))]);
-        const map = Buffer.from(Formatter.formatJson({ version: 3, sources: ['original.ts'], names: [], mappings: 'AAKE' })).toString('base64');
+        const original = path.join(directory, 'original.ts');
+        const [module, source] = yield* Effect.all([path.toFileUrl(generated), path.toFileUrl(original)]);
+        const map = Buffer.from(Formatter.formatJson({ version: 3, sources: [path.relative(directory, original)], names: [], mappings: 'AAKE' })).toString('base64');
         yield* fs.writeFileString(generated, `module.exports = 42;\n//# sourceMappingURL=data:application/json;base64,${map}\n`);
         yield* Effect.acquireRelease(Effect.sync(getSourceMapsSupport), ({ enabled, ...options }) => Effect.sync(() => setSourceMapsSupport(enabled, options)));
         yield* Effect.sync(() => {
@@ -120,7 +121,7 @@ it.effect(
         const records = yield* printed(Effect.logWarning('mapped').pipe(Effect.provideService(References.CurrentStackFrame, { name: 'mapped', stack: () => `Error\n    at mapped (${generated}:1:1)`, parent: undefined })));
         assert.deepStrictEqual(
             records.map(({ attributes }) => attributes['code.stacktrace']),
-            [`Error\n    at mapped (${original.href}:6:3)`],
+            [`Error\n    at mapped (${source.href}:6:3)`],
         );
     }, Effect.provide(layer)),
 );

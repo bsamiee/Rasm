@@ -26,7 +26,8 @@ const readNames = Schema.decodeUnknownSync(Schema.NonEmptyArray(Schema.NonEmptyS
 const readCredentials = Schema.decodeUnknownSync(Schema.Struct({ credentials: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }));
 const readBrowserPublish = Schema.decodeUnknownOption(Schema.Struct({ deployTarget: Schema.NonEmptyString }));
 const readWheelPack = Schema.decodeUnknownOption(Schema.Struct({ wheelStore: Schema.NonEmptyString }));
-const readDraft = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Schema.Struct({ tagName: Schema.NonEmptyString, isDraft: Schema.Boolean })) }) }) })));
+const Draft = Schema.Struct({ tagName: Schema.NonEmptyString, isDraft: Schema.Boolean });
+const readDraft = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Draft) }) }) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -114,8 +115,9 @@ const tagRelease = Effect.fnUntraced(function* (graph: ProjectGraph, notes: Arra
 });
 
 const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: Note) {
-    const query = 'query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { tagName isDraft } } }';
-    const { release: existing } = readDraft(yield* command('gh', ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`])).data.repository;
+    const { release: existing } = readDraft(
+        yield* command('gh', ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { ${Struct.keys(Draft.fields).join(' ')} } } }`]),
+    ).data.repository;
     assert.ok(existing === null || existing.tagName === tag, `GitHub returned a different release for ${tag}`);
     return yield* Option.fromNullishOr(existing).pipe(Option.match({ onSome: ({ isDraft }) => Effect.succeed(isDraft), onNone: () => command('gh', ['release', 'create', '--verify-tag', '--draft', `--prerelease=${prerelease}`, '--title', tag, '--notes-file=-', '--', tag], contents).pipe(Effect.as(true)) }));
 });

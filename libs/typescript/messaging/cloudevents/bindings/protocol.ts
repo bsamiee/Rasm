@@ -1,4 +1,4 @@
-import { Array, Data, Function, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Data, Function, Iterable, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { MIMEType } from 'whatwg-mimetype';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
@@ -13,7 +13,21 @@ const STRUCTURED = /^application\/cloudevents(?<batched>-batch)?\+./v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Values = Schema.Literals(['Percent', 'Plain', 'Native']);
+const attributeText = (raw: unknown, name: string) => Result.liftPredicate(raw, Predicate.isString, CloudEventError.from({ _tag: 'Malformed' }, name));
+const formats = {
+    Percent: {
+        encode: (value: string) => value.replaceAll(PERCENT_UNSAFE, encodeURIComponent),
+        decode: (raw: unknown, name: string) =>
+            attributeText(raw, name).pipe(
+                Result.map((text) => text.replaceAll(HEADER_WHITESPACE, '')),
+                Result.flatMap((trimmed) => Result.fromOption(trimmed.startsWith('"') ? Option.map(Option.fromUndefinedOr(QUOTED_STRING.exec(trimmed)?.groups?.['quoted']), (quoted) => quoted.replaceAll(QUOTED_PAIR, '$<char>')) : Option.some(trimmed), CloudEventError.from({ _tag: 'Malformed' }, name))),
+                Result.flatMap((text) => Result.try({ try: () => decodeURIComponent(text), catch: CloudEventError.from({ _tag: 'Malformed' }, name) })),
+            ),
+    },
+    Plain: { encode: Function.identity<string>, decode: attributeText },
+    Native: { encode: Function.identity<string>, decode: Result.succeed<unknown> },
+};
+const Values = Schema.Literals(Struct.keys(formats));
 
 class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyReadonlyArray<string>; readonly normalize: (key: string) => string; readonly values: typeof Values.Type; readonly prefixedContentType: boolean }> {
     // --- [BINDINGS]
@@ -30,8 +44,10 @@ class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyRead
 
     // --- [HEADERS]
 
-    #header(headers: Record.ReadonlyRecord<string, unknown>, name: string): Option.Option<string> {
-        return Record.findFirst(headers, (value, key) => value !== undefined && this.normalize(key) === name).pipe(
+    readonly #prefixes = this.prefixes.map((prefix) => this.normalize(prefix));
+
+    #contentType(headers: Record.ReadonlyRecord<string, unknown>) {
+        return Record.findFirst(headers, (value, key) => value !== undefined && this.normalize(key) === 'content-type').pipe(
             Option.map(([, value]) => value),
             Option.filter(Predicate.isString),
             Option.map(String.trim),
@@ -39,26 +55,20 @@ class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyRead
         );
     }
 
-    #attributes(headers: Record.ReadonlyRecord<string, unknown>): Record.ReadonlyRecord<string, unknown> {
-        return Record.fromEntries(
-            Record.toEntries(headers).flatMap(([key, raw]) => {
-                const name = this.normalize(key);
-                return raw === undefined || name === 'content-type' ? [] : Option.toArray(Array.findFirst(this.prefixes, (prefix) => name.startsWith(this.normalize(prefix))).pipe(Option.map((prefix) => [name.slice(prefix.length), raw] as const)));
-            }),
-        );
+    #attributes(headers: Record.ReadonlyRecord<string, unknown>) {
+        return Iterable.filterMap(Record.keys(headers), (key) => {
+            const value = headers[key];
+            const name = this.normalize(key);
+            const prefix = this.#prefixes.find((candidate) => name.startsWith(candidate));
+            return value === undefined || name === 'content-type' || prefix === undefined ? Result.failVoid : Result.succeed([name.slice(prefix.length), value] as const);
+        });
     }
 
     mode(headers: Record.ReadonlyRecord<string, unknown>): typeof ProtocolBinding.Mode.Type {
-        const structured = this.#header(headers, 'content-type').pipe(
+        return this.#contentType(headers).pipe(
             Option.flatMapNullishOr((type) => MIMEType.parse(type)?.essence),
             Option.flatMapNullishOr((essence) => STRUCTURED.exec(essence)?.groups),
-            Option.getOrUndefined,
-        );
-        return Match.value({ structured, binary: Record.has(this.#attributes(headers), 'specversion') }).pipe(
-            Match.when({ structured: { batched: Match.defined } }, () => 'Batched' as const),
-            Match.when({ structured: Match.defined }, () => 'Structured' as const),
-            Match.when({ binary: true }, () => 'Binary' as const),
-            Match.orElse(() => 'Unknown' as const),
+            Option.match({ onSome: ({ batched }) => (batched === undefined ? 'Structured' : 'Batched'), onNone: () => (Iterable.some(this.#attributes(headers), ([name]) => name === 'specversion') ? 'Binary' : 'Unknown') }),
         );
     }
 
@@ -66,23 +76,8 @@ class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyRead
 
     #encodeValues(attributes: CloudEvent['extensions']): Result.Result<Record.ReadonlyRecord<string, string>, CloudEventError> {
         return CloudEvent.encodeAttributes(attributes).pipe(
-            Result.map((values) => Record.map(values, (value) => (this.values === 'Percent' ? `${value}`.replaceAll(PERCENT_UNSAFE, encodeURIComponent) : `${value}`))),
+            Result.map((values) => Record.map(values, (value) => formats[this.values].encode(`${value}`))),
             Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, 'attributes')),
-        );
-    }
-
-    #decodeValue(name: string, value: unknown): Result.Result<unknown, CloudEventError> {
-        return Match.value({ raw: value, values: this.values }).pipe(
-            Match.when({ raw: Predicate.isString, values: 'Percent' }, ({ raw }) => {
-                const trimmed = raw.replaceAll(HEADER_WHITESPACE, '');
-                return (trimmed.startsWith('"') ? Option.map(Option.fromUndefinedOr(QUOTED_STRING.exec(trimmed)?.groups?.['quoted']), (quoted) => quoted.replaceAll(QUOTED_PAIR, '$<char>')) : Option.some(trimmed)).pipe(
-                    Result.fromOption(CloudEventError.from({ _tag: 'Malformed' }, name)),
-                    Result.flatMap((text) => Result.try({ try: () => decodeURIComponent(text), catch: CloudEventError.from({ _tag: 'Malformed' }, name) })),
-                );
-            }),
-            Match.when({ raw: Predicate.isString }, ({ raw }) => Result.succeed(raw)),
-            Match.when({ values: 'Native' }, ({ raw }) => Result.succeed(raw)),
-            Match.orElse(() => Result.fail(CloudEventError.of({ _tag: 'Malformed' }, name))),
         );
     }
 
@@ -97,22 +92,20 @@ class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyRead
     }
 
     decode(headers: Record.ReadonlyRecord<string, unknown>, body?: Uint8Array): Result.Result<CloudEvent, CloudEventError> {
-        return Result.succeed(this.#attributes(headers)).pipe(
-            Result.filterOrFail((attributes) => this.prefixedContentType || !Record.has(attributes, 'datacontenttype'), CloudEventError.from({ _tag: 'Malformed' }, `${Array.headNonEmpty(this.prefixes)}datacontenttype`)),
-            Result.flatMap((attributes) => Result.all(Record.map(attributes, (value, name) => this.#decodeValue(name, value)))),
-            Result.flatMap((attributes) => {
-                const datacontenttype = Record.get(attributes, 'datacontenttype').pipe(
-                    Option.filter(Predicate.isString),
-                    Option.orElse(() => this.#header(headers, 'content-type')),
-                    Option.getOrUndefined,
-                );
-                return Option.fromUndefinedOr(body).pipe(
-                    Option.filter((bytes) => bytes.byteLength > 0),
-                    Result.transposeMapOption((bytes) => CloudEvent.decodeData(bytes, CloudEvent.MediaType.of(datacontenttype))),
-                    Result.flatMap((data) => Result.mapError(CloudEvent.fromAttributes({ ...attributes, datacontenttype }, data), CloudEventError.from({ _tag: 'Malformed' }, CloudEvent.identifier))),
-                );
-            }),
-        );
+        return Result.gen(this, function* () {
+            const raw = yield* Result.liftPredicate(Record.fromEntries(this.#attributes(headers)), (attributes) => this.prefixedContentType || !Record.has(attributes, 'datacontenttype'), CloudEventError.from({ _tag: 'Malformed' }, `${Array.headNonEmpty(this.prefixes)}datacontenttype`));
+            const attributes = yield* Result.all(Record.map<string, unknown, Result.Result<unknown, CloudEventError>>(raw, formats[this.values].decode));
+            const datacontenttype = Record.get(attributes, 'datacontenttype').pipe(
+                Option.filter(Predicate.isString),
+                Option.orElse(() => this.#contentType(headers)),
+                Option.getOrUndefined,
+            );
+            const data = yield* Option.fromUndefinedOr(body).pipe(
+                Option.filter((bytes) => bytes.byteLength > 0),
+                Result.transposeMapOption((bytes) => CloudEvent.decodeData(bytes, CloudEvent.MediaType.of(datacontenttype))),
+            );
+            return yield* Result.mapError(CloudEvent.fromAttributes({ ...attributes, datacontenttype }, data), CloudEventError.from({ _tag: 'Malformed' }, CloudEvent.identifier));
+        });
     }
 
     #message<V>(event: CloudEvent, encodeValues: (attributes: CloudEvent['extensions']) => Result.Result<Record.ReadonlyRecord<string, V>, CloudEventError>) {

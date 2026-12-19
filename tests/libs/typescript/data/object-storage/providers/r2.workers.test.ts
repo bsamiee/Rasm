@@ -16,8 +16,9 @@ layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: 
             const storage = yield* ObjectStorage;
             const expected = new Uint8Array(size).fill(42);
             yield* storage.put('boundary', Stream.make(expected));
-            const stored = yield* Effect.flatMap(storage.get('boundary'), ({ bytes }) => bytes);
-            assert.deepStrictEqual([stored.byteLength, stored.findIndex((byte) => byte !== 42)], [size, -1]);
+            const object = yield* Effect.promise(() => env.BUCKET.get('boundary')).pipe(Effect.flatMap(Effect.fromNullishOr));
+            const stored = yield* Effect.promise(() => object.arrayBuffer());
+            assert.deepStrictEqual([object.size, stored.byteLength, new Uint8Array(stored).findIndex((byte) => byte !== 42)], [size, size, -1]);
         }),
     );
 

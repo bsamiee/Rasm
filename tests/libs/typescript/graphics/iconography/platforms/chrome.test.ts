@@ -36,12 +36,18 @@ layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layerPosix)), Dige
         'pads the store icon to 96 pixels of artwork in 128',
         Effect.fnUntraced(function* () {
             const { files } = yield* ChromeIcons.build(yield* FULL_BLEED, { theme: THEME, icons: { '128': 'icons/128.png' } });
-            const { width, data } = decode(Option.getOrThrow(Record.get(files, 'icons/128.png')), { checkCrc: true });
-            const alpha = [...data].filter((_, index) => index % 4 === 3);
-            assert.deepStrictEqual(alpha.slice(64 * width, 65 * width), [...Array.replicate(0, 16), ...Array.replicate(0xff, 96), ...Array.replicate(0, 16)]);
+            const { width, height, channels, data } = decode(Option.getOrThrow(Record.get(files, 'icons/128.png')), { checkCrc: true });
+            const alpha = data.filter((_, index) => index % 4 === 3);
+            assert.deepStrictEqual({ width, height, channels }, { width: 128, height: 128, channels: 4 });
             assert.deepStrictEqual(
-                alpha.filter((_, index) => index % width === 64),
-                [...Array.replicate(0, 16), ...Array.replicate(0xff, 96), ...Array.replicate(0, 16)],
+                alpha,
+                Uint8Array.from(
+                    Array.makeBy(128 ** 2, (index) => {
+                        const x = index % 128;
+                        const y = Math.floor(index / 128);
+                        return x >= 16 && x < 112 && y >= 16 && y < 112 ? 0xff : 0;
+                    }),
+                ),
             );
         }),
     );

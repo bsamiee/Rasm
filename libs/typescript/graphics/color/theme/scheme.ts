@@ -63,7 +63,7 @@ class Roles extends Schema.Opaque<Roles>()(
         const view = viewing.view();
         const { extreme, opposite } = Record.map(extremes(canvas, pole), (lightness) => Color.of(space, [lightness, lightness, lightness]));
         const white = Color.of(space, [1, 1, 1]);
-        const strictest = Array.lastNonEmpty(levels(contrast).ladder);
+        const strictest = Array.lastNonEmpty(LEVELS[contrast._tag].ladder);
         const inks = { ...hues, pole };
         const keeps = Function.memoize((ground: Color) => extreme.meetsMinimum([ground, ...Record.collect(ROLES.washes, (_, { ink, steps }) => viewing.wash(inks[ink], steps * distinction, [ground]).compositeOver(ground))], strictest, view));
         const admissible = (colors: readonly Color[]) => colors.every((color, index) => keeps(color) && colors.slice(0, index).every((other) => !short(viewing.distance(other, color), distinction)));
@@ -130,7 +130,7 @@ class Roles extends Schema.Opaque<Roles>()(
     static readonly derive = (side: Result.Result.Success<ReturnType<typeof resolve>>['sides'][keyof typeof ROOM], lines: { readonly [Hue in keyof Result.Result.Success<ReturnType<typeof resolve>>['hues']]: ReturnType<ViewingConditions['correlates']> }) => {
         const { canvas, pole, hues, contrast, gamut, distinction, viewing } = side;
         const { space } = gamut;
-        const { promoted, ladder } = levels(contrast);
+        const { promoted, ladder } = LEVELS[contrast._tag];
         const view = viewing.view();
         const { extreme } = extremes(canvas, pole);
         const black = Color.of(space, [0, 0, 0]);
@@ -238,7 +238,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         Result.flatMap(resolve(options), ({ given, variant, contrast, distinction, gamut, viewed, hues, sides }) => {
             const lines = Record.map(hues, (seed) => viewed.light.correlates(seed));
             const solved = Record.map(sides, (side) => Roles.derive(side, lines));
-            const bands = levels(contrast).ladder.length;
+            const bands = LEVELS[contrast._tag].ladder.length;
             const separation = { method: 'OK', minimum: ROLES.washes.hover.steps * distinction } as const;
             const grow = (held: Record<keyof typeof ROOM, Array.NonEmptyArray<Color>>, index = 1, misses = 0): typeof held => {
                 const next = Record.map(solved, (mode) => mode.candidate(index));
@@ -251,16 +251,15 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
                 onEmpty: () => Result.succeed(scheme),
                 onNonEmpty: (findings) => {
                     const worst = Array.min(
-                        Array.map(
-                            findings,
-                            Finding.$match({
-                                Contrast: ({ mode, role, index, backdrop, algorithm, contrast: measured, minimum }) => ({ subject: `${mode} ${role} ${index + 1} on ${backdrop.join(' ')} ${algorithm}`, measured, minimum }),
-                                Distinction: ({ mode, role, backdrop, distance, minimum }) => ({ subject: `${mode} ${role} from ${backdrop.join(' ')}`, measured: distance, minimum }),
-                            }),
-                        ),
-                        Order.mapInput(Number.Order, ({ measured, minimum }) => measured / minimum),
+                        findings,
+                        Order.mapInput(Number.Order, (finding) => (finding._tag === 'Contrast' ? finding.contrast : finding.distance) / finding.minimum),
                     );
-                    return Result.fail(ColorError.of({ _tag: 'Unsolved', residual: worst.minimum - worst.measured }, worst.subject));
+                    return Result.fail(
+                        Finding.$match(worst, {
+                            Contrast: ({ mode, role, index, backdrop, algorithm, contrast: measured, minimum }) => ColorError.of({ _tag: 'Unsolved', residual: minimum - measured }, `${mode} ${role} ${index + 1} on ${backdrop.join(' ')} ${algorithm}`),
+                            Distinction: ({ mode, role, backdrop, distance, minimum }) => ColorError.of({ _tag: 'Unsolved', residual: minimum - distance }, `${mode} ${role} from ${backdrop.join(' ')}`),
+                        }),
+                    );
                 },
             });
         });
@@ -299,7 +298,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     // --- [OPERATIONS]
 
     level(role: keyof Roles): Option.Option<Parameters<Color['margin']>[1]> {
-        return Option.map(Record.get<string, keyof typeof Color.levels>(KINDS, role), (kind) => levels(this.contrast).promoted[kind]);
+        return Option.map(Record.get<string, keyof typeof Color.levels>(KINDS, role), (kind) => LEVELS[this.contrast._tag].promoted[kind]);
     }
 
     separation(role: keyof Roles, ground: (typeof ColorScheme.Ground)['Type']) {
@@ -360,7 +359,7 @@ const cssBlock = (header: string, lines: readonly string[]): string => `${header
 const PRELUDES = { registered: (values: ReadonlyMap<string, Toned>) => Array.map([...values], ([prop, { dark }]) => cssBlock(`@property ${prop}`, ["syntax: '<color>';", 'inherits: true;', `initial-value: ${dark.toCss()};`])), inline: () => Array.empty<string>() } as const;
 
 const verifyScheme = Function.memoize((scheme: ColorScheme): readonly Finding[] => {
-    const { promoted } = levels(scheme.contrast);
+    const { promoted } = LEVELS[scheme.contrast._tag];
     const sides = MODES.map((mode) => ({ mode, roles: scheme[mode], grounds: backdrops(scheme[mode]), viewing: scheme.viewing[mode], view: scheme.viewing[mode].view() }));
     return [
         ...Array.cartesian(sides, Record.toEntries(KINDS)).flatMap(([{ mode, roles, grounds, view }, [role, kind]]) => {
@@ -416,12 +415,15 @@ const resolve = ({ seeds = {}, variant = { _tag: 'Fidelity' }, contrast = { _tag
         return { given, variant: resolvedVariant, contrast, distinction, gamut, viewed, hues, sides: Record.map({ light: tuned.dark, dark: tuned.light }, (pole, mode) => ({ canvas: tuned[mode], pole, hues, contrast, gamut, distinction, viewing: viewed[mode] })) };
     });
 
-const levels = (contrast: ColorScheme['contrast']) => {
-    const ranked = Array.sortWith(Struct.keys(Color.levels), (kind) => Color.levels[kind], Order.Struct({ WCAG21: Number.Order, APCA: Number.Order }));
-    const step = ColorScheme.fields.contrast.match(contrast, { Standard: () => 0, High: () => 1 });
-    const promoted = Record.map(Color.levels, (_, kind) => Color.levels[Array.getUnsafe(ranked, Number.min(ranked.indexOf(kind) + step, ranked.length - 1))]);
-    return { promoted, ladder: Array.dedupe(Array.makeBy(ranked.length, (index) => promoted[Array.getUnsafe(ranked, index)])) };
-};
+const LEVELS = pipe(
+    Struct.keys(Color.levels),
+    Array.sortWith((kind) => Color.levels[kind], Order.Struct({ WCAG21: Number.Order, APCA: Number.Order })),
+    (ranked) =>
+        Record.map({ Standard: 0, High: 1 } satisfies Record<ColorScheme['contrast']['_tag'], number>, (shift) => {
+            const promoted = Record.map(Color.levels, (_, kind) => Color.levels[Array.getUnsafe(ranked, Number.min(ranked.indexOf(kind) + shift, ranked.length - 1))]);
+            return { promoted, ladder: Array.dedupe(Array.makeBy(ranked.length, (index) => promoted[Array.getUnsafe(ranked, index)])) };
+        }),
+);
 
 const backdrops = (roles: Pick<Roles, (typeof GROUNDS)[number] | keyof typeof ROLES.washes>) =>
     Array.flatMap(GROUNDS, (ground) =>

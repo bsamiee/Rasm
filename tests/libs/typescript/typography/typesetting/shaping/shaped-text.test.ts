@@ -12,6 +12,8 @@ import { Digest } from 'effect/crypto';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SCRIPT_METRICS = new Map([
+    [2, 400],
+    [3, 5],
     [5, 500],
     [6, 500],
     [8, 125],
@@ -213,11 +215,11 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
     );
 
     methods.effect(
-        'writes the digits of 2026 in the arab numbering system of CLDR',
+        'writes decimal digits in the CLDR arab numbering system alongside unchanged letters',
         Effect.fnUntraced(function* () {
             const face = yield* Face.open(RECTANGLES);
-            const arab = yield* Schema.decodeEffect(Digits.System)('arab');
-            assert.strictEqual(ShapedText.of(face, ShapedText.Run.make({ text: '2026' }), CharacterStyle.make({ numberingSystem: Option.some(arab) })).text, '\u0662\u0660\u0662\u0666');
+            const shaped = ShapedText.of(face, ShapedText.Run.make({ text: 'A20B6' }), CharacterStyle.make({ numberingSystem: Digits.of('arab') }));
+            assert.strictEqual(shaped.text, 'A\u0662\u0660B\u0666');
         }),
     );
 
@@ -250,7 +252,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
         'sets Aa in $caps without smcp or c2sc in the face, synthesized as capitals scaled by 0.75 under font-synthesis-small-caps $smallCaps',
         Effect.fnUntraced(function* ({ caps, smallCaps, glyphs }) {
             const face = yield* Face.open(RECTANGLES);
-            const shaped = ShapedText.of(face, ShapedText.Run.make({ text: 'Aa' }), CharacterStyle.make({ size: 20, caps, smallCapScale: 0.75, synthesis: { weight: 'auto', smallCaps, position: 'auto', style: 'auto' } }));
+            const shaped = ShapedText.of(face, ShapedText.Run.make({ text: 'Aa' }), CharacterStyle.make({ size: 20, caps, smallCapScale: 0.75, synthesis: { smallCaps } }));
             assert.deepStrictEqual(
                 shaped.glyphs.map(({ glyph, xAdvance, scale }) => ({ glyph, xAdvance, scale: [scale.x, scale.y] })),
                 glyphs,
@@ -266,7 +268,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
         'sets a in $position position without sups or subs in the face from the OS/2 script size and offset under font-synthesis-position $synthesized',
         Effect.fnUntraced(function* ({ position, synthesized, glyph }) {
             const face = yield* Face.open(RECTANGLES);
-            const shaped = ShapedText.of(face, ShapedText.Run.make({ text: 'a' }), CharacterStyle.make({ size: 20, position, synthesis: { weight: 'auto', smallCaps: 'auto', position: synthesized, style: 'auto' } }));
+            const shaped = ShapedText.of(face, ShapedText.Run.make({ text: 'a' }), CharacterStyle.make({ size: 20, position, synthesis: { position: synthesized } }));
             assert.deepStrictEqual(
                 shaped.glyphs.map(({ glyph: id, xAdvance, yOffset, scale }) => ({ glyph: id, xAdvance, yOffset, scale: [scale.x, scale.y] })),
                 [glyph],

@@ -29,7 +29,7 @@ describe('@rasm/pdf', () => {
                 Effect.fnUntraced(function* (pages: number) {
                     const { bytes, words } = yield* specSheets(pages);
                     const revised = yield* specSheets(pages, 'brass');
-                    return [pages, { document: yield* Document.open(bytes), revised: yield* Document.open(revised.bytes), words }] as const;
+                    return [pages, { document: yield* Document.open(bytes), revised: yield* Document.open(revised.bytes), words: words.map((page) => page.toSorted()) }] as const;
                 }),
             );
             yield* Effect.promise(() =>
@@ -45,14 +45,14 @@ describe('@rasm/pdf', () => {
                         verify: (texts, { words }) =>
                             assert.deepStrictEqual(
                                 texts.map((text) => text.trim().split(/\s+/v).toSorted()),
-                                words.map((page) => page.toSorted()),
+                                words,
                             ),
                     }),
                     workload('Inspection.inventory pages', {
                         work: ({ document }) => run(Effect.forEach(Document.indices(document), (index) => Inspection.inventory(document, index)).pipe(Effect.map((inventories) => inventories.map((inventory) => ({ widths: inventory.strokes.map(Struct.get('width')), transparent: inventory.transparent() }))))),
                         verify: (inventories, { words }) => {
                             assert.strictEqual(inventories.length, words.length);
-                            assert.isTrue(inventories.every(({ widths, transparent }) => transparent && [0.4, 0.75].every((drawn, index) => widths.filter((width) => Math.abs(width - drawn) < 1e-3).length === [8, 1][index])));
+                            assert.isTrue(inventories.every(({ widths, transparent }) => transparent && widths.length === 9 && [0.4, 0.75].every((drawn, index) => widths.filter((width) => Math.abs(width - drawn) < 1e-3).length === [8, 1][index])));
                         },
                     }),
                     workload('Comparison.text pages', {
@@ -104,11 +104,15 @@ describe('@rasm/pdf', () => {
                             Document.open(bytes).pipe(
                                 Effect.flatMap((document) => Structure.write(document, forest).pipe(Effect.andThen(Structure.read(document)))),
                                 Effect.flatMap(Effect.fromOption),
-                                Effect.map(outline),
                                 Effect.scoped,
                             ),
                         ),
-                    verify: (read, forest) => assert.deepStrictEqual(read, outline(forest)),
+                    verify: (read, forest) => {
+                        const hierarchy = (nodes: readonly (typeof Structure.Node.Type)[]): readonly unknown[] =>
+                            nodes.map(Structure.Node.match({ Element: ({ name, kids }) => [name, hierarchy(kids)], Content: ({ page, mcid, stream }) => ['Content', page, mcid, stream], Object: ({ page, object }) => ['Object', page, object] }));
+                        assert.deepStrictEqual(hierarchy(read), hierarchy(forest));
+                    },
+                    digest: outline,
                 }),
             ],
         );

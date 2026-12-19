@@ -13,9 +13,10 @@ const neutral = (reflectance: number) => Spectrum.make({ start: 380, step: 10, v
 
 describe(Spectrum, () => {
     it('resamples along straight lines and holds its ends beyond its wavelengths', () => {
-        const { start, step, values } = Spectrum.make({ start: 400, step: 20, values: [0.2, 0.8, 0.4] }).resample({ start: 390, step: 10, count: 7 });
-        assert.deepStrictEqual([start, step], [390, 10]);
-        assert.deepStrictEqual(deviations(values, [0.2, 0.2, 0.5, 0.8, 0.6, 0.4, 0.4], 1e-12), []);
+        const grid = { start: 395, step: 10 };
+        const { values, ...domain } = Spectrum.make({ start: 400, step: 20, values: [0.2, 0.8, 0.4] }).resample({ ...grid, count: 6 });
+        assert.deepStrictEqual(domain, grid);
+        assert.deepStrictEqual(deviations(values, [0.2, 0.35, 0.65, 0.7, 0.5, 0.4], 1e-12), []);
     });
 
     it.each(Array.cartesianWith(['D65', 'A'] as const, ['2', '10'] as const, (illuminant, observer) => ({ illuminant, observer })))('shows a half reflecting neutral as half of D65 white under $illuminant for the $observer degree observer', (viewing) => {

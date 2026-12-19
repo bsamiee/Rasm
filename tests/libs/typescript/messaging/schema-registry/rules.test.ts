@@ -80,7 +80,7 @@ it.effect(
             },
         };
         const rules = Layer.effect(Rules, Rules.make({ executors: [executor], ruleConfig: { shared: Redacted.make('from-rules'), override: 'from-rules' } }));
-        yield* JsonFormat.codec(Schema.Struct({ id: Schema.String }), { ruleConfig: { override: 'from-codec', local: 'only-codec' } }).pipe(Effect.provide(Layer.merge(memoryRegistry, rules)));
+        yield* JsonFormat.codec(Schema.Struct({ id: Schema.String }), { ruleConfig: { override: 'from-codec', local: 'only-codec' } }).pipe(Effect.provide(Layer.merge(memoryRegistry.layer, rules)));
         assert.deepStrictEqual(MutableRef.get(configured), { shared: 'from-rules', override: 'from-codec', local: 'only-codec' });
     }),
 );

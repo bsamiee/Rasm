@@ -4,7 +4,7 @@ import { Color } from '@rasm/color/color';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
 import { Raster } from '@rasm/color/image/raster';
-import { spaces } from 'colorjs.io/fn';
+import { spaces, to } from 'colorjs.io/fn';
 import { Array, Effect, ErrorReporter, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
@@ -52,6 +52,7 @@ describe(IccTransform, () => {
             using lazy = yield* toSrgb();
             using built = yield* toSrgb({ buildLut: true });
             assert.deepStrictEqual([lazy.hasLut, built.hasLut], [false, true]);
+            assert.deepStrictEqual(deviations(yield* Effect.fromResult(built.convertChannels(RED_IN_P3)), [1, 0, 0], 0.005), []);
         }),
     );
 
@@ -96,11 +97,15 @@ describe(IccTransform, () => {
     );
 
     it.effect(
-        'answers a device buffer with a device buffer',
+        'transforms each device pixel independently into the output profile',
         Effect.fnUntraced(function* () {
             using transform = yield* toSrgb();
-            const converted = yield* Effect.fromResult(transform.convertBuffer(IccTransform.Device.make({ channels: 3, data: Uint8Array.of(128, 128, 128, 255, 255, 255) })));
-            assert.deepStrictEqual(converted, IccTransform.Device.make({ channels: 3, data: Uint8ClampedArray.of(128, 128, 128, 255, 255, 255) }));
+            const p3 = [101, 149, 173] as const;
+            const { channels, data } = yield* Effect.fromResult(transform.convertBuffer(IccTransform.Device.make({ channels: 3, data: Uint8Array.of(128, 128, 128, ...p3, 255, 255, 255) })));
+            assert.strictEqual(channels, 3);
+            assertInstanceOf(data, Uint8ClampedArray);
+            const { coords } = to({ space: spaces.P3, coords: [p3[0] / 255, p3[1] / 255, p3[2] / 255], alpha: 1 }, spaces.sRGB);
+            assert.deepStrictEqual(deviations(data, [128, 128, 128, ...coords.map((channel) => Math.round(Number(channel) * 255)), 255, 255, 255], 2), []);
         }),
     );
 

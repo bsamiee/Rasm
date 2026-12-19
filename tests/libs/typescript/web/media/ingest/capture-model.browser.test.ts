@@ -21,12 +21,16 @@ it.effect(
     'paints a glTF triangle into a transparent PNG',
     Effect.fnUntraced(function* () {
         const captured = yield* captureModel(new File([yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(triangle)], 'triangle.gltf', { type: 'model/gltf+json' }), 64);
-        const bitmap = yield* Effect.promise(() => createImageBitmap(captured));
+        const bitmap = yield* Effect.acquireRelease(
+            Effect.promise(() => createImageBitmap(captured)),
+            (image) => Effect.sync(() => image.close()),
+        );
         const context = yield* Effect.fromNullishOr(new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d'));
         context.drawImage(bitmap, 0, 0);
         const opaque = context.getImageData(0, 0, bitmap.width, bitmap.height).data.filter((sample, index) => index % 4 === 3 && sample > 0).length / (bitmap.width * bitmap.height);
 
         assert.strictEqual(captured.type, 'image/png');
+        assert.isAtMost(Math.max(bitmap.width, bitmap.height), 64);
         assert.isAbove(opaque, 0);
         assert.isBelow(opaque, 0.5);
         assert.isNull(document.querySelector('model-viewer'));

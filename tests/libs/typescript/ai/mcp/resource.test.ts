@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Resource } from '@rasm/mcp/resource';
-import { Array, Cause, Effect, Filter, Layer, Number, Queue, Ref, Schema, Stream, SubscriptionRef } from 'effect';
+import { Array, Cause, Effect, Filter, Layer, Number, Queue, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpSchema, McpServer, type McpTest } from 'effect/ai';
 import { SampleServer } from '#/sample-server';
 
@@ -15,14 +15,13 @@ const Siblings = new Map([
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Updated = Schema.Struct({ method: Schema.Literal('notifications/resources/updated'), payload: Schema.Struct({ uri: Schema.String }) });
+const updatedUri = Filter.map(Filter.fromPredicateOption(Schema.decodeUnknownOption(Schema.Struct({ method: Schema.Literal(McpSchema.ResourceUpdatedNotification._tag), payload: McpSchema.ResourceUpdatedNotification.payloadSchema.mapFields(Struct.pick(['uri'])) }))), ({ payload }) => payload.uri);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const updated = (client: McpTest.Client, until: string) =>
     Stream.fromQueue(client.notifications).pipe(
-        Stream.filterMap(Filter.fromPredicateOption(Schema.decodeUnknownOption(Updated))),
-        Stream.map(({ payload }) => payload.uri),
+        Stream.filterMap(updatedUri),
         Stream.takeUntil((uri) => uri === until),
         Stream.runCollect,
         (uris) => SampleServer.awaited(uris, `no resources/updated notification names ${until}`),
@@ -56,14 +55,14 @@ describe('resources of the server', () => {
                 const { probe, client } = yield* SampleServer.connect();
                 yield* Effect.forEach([URIS.alpha, URIS.beta, URIS.opal], (uri) => Effect.andThen(client.subscribe({ uri }), client.readResource({ uri })), { discard: true });
                 yield* settle;
-                const changed = Effect.map(Queue.clear(client.notifications), Array.filterMap(Filter.fromPredicateOption(Schema.decodeUnknownOption(Updated))));
+                const changed = Effect.map(Queue.clear(client.notifications), Array.filterMap(updatedUri));
                 assert.deepStrictEqual(yield* changed, []);
-                yield* SubscriptionRef.set(probe.versions, { alpha: 1 });
+                yield* SubscriptionRef.set(probe.versions, { alpha: 3 });
                 yield* settle;
-                assert.deepStrictEqual(yield* changed, [{ method: 'notifications/resources/updated', payload: { uri: URIS.alpha } }]);
-                yield* SubscriptionRef.set(probe.versions, { alpha: 1, opal: 1 });
+                assert.deepStrictEqual(yield* changed, [URIS.alpha]);
+                yield* SubscriptionRef.set(probe.versions, { alpha: 3, opal: 8 });
                 yield* settle;
-                assert.deepStrictEqual(yield* changed, [{ method: 'notifications/resources/updated', payload: { uri: URIS.opal } }]);
+                assert.deepStrictEqual(yield* changed, [URIS.opal]);
             }),
         ),
     );

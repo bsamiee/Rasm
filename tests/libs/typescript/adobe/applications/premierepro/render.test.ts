@@ -21,16 +21,17 @@ layer(premiereProTestLayer, { buildPerTest: true })('render', (it) => {
                 sequences: [, final],
             } = yield* FakePremierePro;
             yield* render(yield* Specifier.parse('/project/sequence[@guid="b2"]'), WRITTEN);
-            assert.deepStrictEqual(Exporter.exportSequenceFrame.mock.calls, [[final, final.position, 'rendered.png', '/plugin-temp/', final.frame.width, final.frame.height]]);
+            assert.deepStrictEqual(Exporter.exportSequenceFrame.mock.calls, [[final, { seconds: 5 }, 'rendered.png', '/plugin-temp/', 1080, 1920]]);
         }),
     );
 
     it.effect(
         'refuses a project, which has no frame',
         Effect.fnUntraced(function* () {
+            const { Exporter } = yield* FakePremierePro;
             const failed = yield* Effect.flip(render(yield* Specifier.parse('/project'), WRITTEN));
             assert.instanceOf(failed, SearchError);
-            assert.deepStrictEqual([failed.reason._tag, failed.subject], ['Missing', 'sequence']);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, Exporter.exportSequenceFrame.mock.calls], ['Missing', 'sequence', []]);
         }),
     );
 

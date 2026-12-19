@@ -8,7 +8,7 @@ import { Effect, Option } from 'effect';
 
 it.each([
     { text: "can't stop", words: [Words.Word.Letter({ span: Span.make({ start: 0, end: 5 }) }), Words.Word.Letter({ span: Span.make({ start: 6, end: 10 }) })] },
-    { text: '3.14 is pi', words: [Words.Word.Number({ span: Span.make({ start: 0, end: 4 }) }), Words.Word.Letter({ span: Span.make({ start: 5, end: 7 }) }), Words.Word.Letter({ span: Span.make({ start: 8, end: 10 }) })] },
+    { text: '🦊3.14 is pi', words: [Words.Word.Number({ span: Span.make({ start: 2, end: 6 }) }), Words.Word.Letter({ span: Span.make({ start: 7, end: 9 }) }), Words.Word.Letter({ span: Span.make({ start: 10, end: 12 }) })] },
     { text: 'a1 2b', words: [Words.Word.Letter({ span: Span.make({ start: 0, end: 2 }) }), Words.Word.Letter({ span: Span.make({ start: 3, end: 5 }) })] },
     { text: 'a_b', words: [Words.Word.Letter({ span: Span.make({ start: 0, end: 3 }) })] },
     { text: 'e\u{301}te\u{301}', words: [Words.Word.Letter({ span: Span.make({ start: 0, end: 5 }) })] },

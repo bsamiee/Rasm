@@ -21,17 +21,7 @@ import { McpSchema } from 'effect/ai';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const UXP_TYPES = ['@adobe/cc-ext-uxp-types/uxp'] as const;
-const CHECKED = {
-    photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations, types: UXP_TYPES, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function require(id: 'uxp'): typeof import('uxp');\ndeclare function resolve(specifier: string): unknown;" },
-    premierepro: {
-        product: UxpManifest.hosts.premierepro.product,
-        ...PremiereDeclarations,
-        types: UXP_TYPES,
-        preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function require(id: 'uxp'): typeof import('uxp');\ndeclare function resolve(specifier: string): unknown;",
-    },
-    indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations, types: [...UXP_TYPES, ...InDesignDeclarations.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');\ndeclare function require(id: 'uxp'): typeof import('uxp');" },
-} as const;
+const CHECKED = { photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations }, premierepro: { product: UxpManifest.hosts.premierepro.product, ...PremiereDeclarations }, indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations } } as const;
 const AFTEREFFECTS = await readReference();
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
 
@@ -72,7 +62,16 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             yield* sea ? Effect.forEach(sources, ({ name, from }) => copyTree(from, path.join(root, name)), { concurrency: 'unbounded', discard: true }) : Effect.void;
             return yield* TypeScriptDeclarations.open(path.join(root, 'node_modules'), Option.liftPredicate({ executable: path.join(path.dirname(process.execPath), 'tsc'), library: path.join(root, 'typescript') }, isSea));
         }).pipe(Scope.provide(scope), cacheSuccess);
-        const compiled = yield* Effect.all(Record.map(CHECKED, (row) => cacheSuccess(opened.pipe(Effect.flatMap((reader) => reader.load(Struct.omit(row, ['product'])))))));
+        const compiled = yield* Effect.all(
+            Record.map(CHECKED, (row, host) => {
+                const requiredType = host === 'premierepro' ? `import('${row.root}').${host}` : `typeof import('${host}')`;
+                const preamble = `declare function require(id: '${host}'): ${requiredType};\ndeclare function require(id: 'uxp'): typeof import('uxp');${host === 'indesign' ? '' : '\ndeclare function resolve(specifier: string): unknown;'}`;
+                return opened.pipe(
+                    Effect.flatMap((reader) => reader.load({ ...Struct.omit(row, ['product']), types: ['@adobe/cc-ext-uxp-types/uxp', ...('types' in row ? row.types : [])], preamble })),
+                    cacheSuccess,
+                );
+            }),
+        );
         const illustrator = yield* cacheSuccess(readInstalledOmv.pipe(Effect.flatMap((text) => readDeclarations(text, cache('ExtendScript', 'declarations')))));
         const mediaencoder = yield* cacheSuccess(
             Effect.gen(function* () {
@@ -113,12 +112,13 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     static readonly checked = Record.keys(CHECKED);
     static readonly resources = Effect.gen(function* () {
         const { index, definition } = yield* Declarations;
+        const completeHost = () => Effect.succeed([...Host.literals]);
         yield* Resource.register`object-model/${McpSchema.param('host', Host)}`({
             name: 'object-model',
             description: 'Class and enumeration names of one host. illustrator states its ExtendScript model, mediaencoder internal classes too',
             schema: Declaration,
             changes: Stream.empty,
-            completion: { host: () => Effect.succeed([...Host.literals]) },
+            completion: { host: completeHost },
             content: (_, host) => index(host),
         });
         yield* Resource.register`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
@@ -126,7 +126,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             description: 'Class with fields and methods, or enumeration with members, name in any case',
             schema: Declaration,
             changes: Stream.empty,
-            completion: { host: () => Effect.succeed([...Host.literals]), name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
+            completion: { host: completeHost, name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
             content: (_, host, name) => definition(host, name),
         });
     });

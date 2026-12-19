@@ -1,5 +1,4 @@
 import { assert, it } from '@effect/vitest';
-import { assertEquals } from '@effect/vitest/utils';
 import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, ByteSize, Effect } from 'effect';
@@ -17,11 +16,14 @@ const redThenBlue = Effect.fnUntraced(function* (width: number, height: number) 
 });
 
 const pixelAt = Effect.fnUntraced(function* (blob: Blob, x: number, y: number, colorSpace: PredefinedColorSpace = 'srgb') {
-    const bitmap = yield* Effect.promise(() => createImageBitmap(blob));
+    const bitmap = yield* Effect.acquireRelease(
+        Effect.promise(() => createImageBitmap(blob)),
+        (image) => Effect.sync(() => image.close()),
+    );
     const context = yield* Effect.fromNullishOr(new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { colorSpace }));
     context.drawImage(bitmap, 0, 0);
     return { width: bitmap.width, height: bitmap.height, rgba: [...context.getImageData(x, y, 1, 1).data] };
-});
+}, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -45,14 +47,17 @@ it.effect.each([
     }),
 );
 
-it.effect.each(['image/webp', 'image/jpeg', 'image/png'] as const)(
-    'encodes %s at the requested width and reports the measured size',
-    Effect.fnUntraced(function* (mime) {
+it.effect.each([
+    { mime: 'image/webp', offset: 8, signature: '57454250' },
+    { mime: 'image/jpeg', offset: 0, signature: 'ffd8ff' },
+    { mime: 'image/png', offset: 0, signature: '89504e470d0a1a0a' },
+] as const)(
+    'writes $mime bytes at the requested width and reports their measured size',
+    Effect.fnUntraced(function* ({ mime, offset, signature }) {
         const { rendition, blob } = yield* Encoder.transcode(yield* redThenBlue(160, 80), { width: 40, mime, quality: 0.9, subject: 'halves' });
-
-        assert.strictEqual(blob.type, mime);
-        assertEquals(rendition, Rendition.make({ width: 40, height: 20, mime, size: ByteSize.bytes(blob.size) }));
-        assert.deepInclude(yield* pixelAt(blob, 10, 10), { width: 40, height: 20 });
+        const { width, height } = yield* pixelAt(blob, 10, 10);
+        const bytes = yield* Effect.promise(() => blob.slice(offset, offset + signature.length / 2).bytes());
+        assert.deepStrictEqual([bytes.toHex(), blob.type, rendition.mime, ByteSize.toUnit(rendition.size, 'B'), rendition.width, rendition.height, width, height], [signature, mime, mime, blob.size, 40, 20, 40, 20]);
     }),
 );
 

@@ -2,11 +2,17 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
+import { vi } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = Workspace.it
-    .extend('toolchain', { auto: true }, ({ workspace }) => workspace.install(import.meta.resolve('@rasm/nx-rust/package.json')).write({ 'rust-toolchain.toml': readFileSync(new URL('../../../../../rust-toolchain.toml', import.meta.url), 'utf-8'), 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' }))
+    .extend('toolchain', { auto: true }, ({ workspace, scratch }) => {
+        vi.stubEnv('CARGO_HOME', scratch('cargo-home-'));
+        vi.stubEnv('RUSTC_WRAPPER', '');
+        vi.stubEnv('RUSTC_WORKSPACE_WRAPPER', '');
+        workspace.install(import.meta.resolve('@rasm/nx-rust/package.json')).write({ 'rust-toolchain.toml': readFileSync(new URL('../../../../../rust-toolchain.toml', import.meta.url), 'utf-8'), 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' });
+    })
     .extend(
         'cargo',
         ({ workspace }) =>

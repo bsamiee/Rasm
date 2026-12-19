@@ -6,9 +6,7 @@ import { describe, it } from 'vitest';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 RuleTester.describe = (name, cases) => {
-    describe(name, () => {
-        cases();
-    });
+    describe(name, cases);
 };
 RuleTester.it = it;
 

@@ -20,6 +20,10 @@ const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[,;]]+$/v)).pipe(
 const Nonce = Schema.String.check(Schema.isPattern(/^[\w+\-\/]+={0,2}$/v)).pipe(Schema.brand('Nonce'));
 const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' }));
 const AllowlistKeyword = Schema.Literals(['self', '*']);
+const defaultField = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: NoInfer<S['Encoded'] & S['~type.make.in']>) => {
+    const fallback = Effect.succeed(value);
+    return schema.pipe(Schema.withDecodingDefaultKey(fallback), Schema.withConstructorDefault(fallback));
+};
 
 class ContentSecurity extends Schema.Opaque<ContentSecurity>()(
     Schema.Struct({
@@ -35,24 +39,24 @@ class ContentSecurity extends Schema.Opaque<ContentSecurity>()(
 ) {}
 
 class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: unique symbol }>('ResponsePolicy')({
-    frameOptions: Schema.Literals(['DENY', 'SAMEORIGIN', false]).pipe(Schema.withDecodingDefaultKey(Effect.succeed('DENY' as const)), Schema.withConstructorDefault(Effect.succeed('DENY' as const))),
-    referrerPolicy: Schema.Literals(['no-referrer', 'no-referrer-when-downgrade', 'origin', 'origin-when-cross-origin', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin', 'unsafe-url', false]).pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed('strict-origin-when-cross-origin' as const)),
-        Schema.withConstructorDefault(Effect.succeed('strict-origin-when-cross-origin' as const)),
+    frameOptions: defaultField(Schema.Literals(['DENY', 'SAMEORIGIN', false]), 'DENY'),
+    referrerPolicy: defaultField(Schema.Literals(['no-referrer', 'no-referrer-when-downgrade', 'origin', 'origin-when-cross-origin', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin', 'unsafe-url', false]), 'strict-origin-when-cross-origin'),
+    coop: defaultField(Schema.Literals(['same-origin', 'same-origin-allow-popups', 'unsafe-none', false]), false),
+    corp: defaultField(Schema.Literals(['same-origin', 'same-site', 'cross-origin', false]), false),
+    coep: defaultField(Schema.Literals(['require-corp', 'credentialless', 'unsafe-none', false]), false),
+    originAgentCluster: defaultField(Schema.Boolean, true),
+    hsts: defaultField(
+        Schema.Union([
+            Schema.Literal(false),
+            Schema.Struct({ maxAge: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true })), includeSubDomains: Schema.Boolean.pipe(Schema.optionalKey), preload: Schema.Boolean.pipe(Schema.optionalKey) }),
+        ]),
+        false,
     ),
-    coop: Schema.Literals(['same-origin', 'same-origin-allow-popups', 'unsafe-none', false]).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false as const)), Schema.withConstructorDefault(Effect.succeed(false as const))),
-    corp: Schema.Literals(['same-origin', 'same-site', 'cross-origin', false]).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false as const)), Schema.withConstructorDefault(Effect.succeed(false as const))),
-    coep: Schema.Literals(['require-corp', 'credentialless', 'unsafe-none', false]).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false as const)), Schema.withConstructorDefault(Effect.succeed(false as const))),
-    originAgentCluster: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)), Schema.withConstructorDefault(Effect.succeed(true))),
-    hsts: Schema.Union([
-        Schema.Literal(false),
-        Schema.Struct({ maxAge: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true })), includeSubDomains: Schema.Boolean.pipe(Schema.optionalKey), preload: Schema.Boolean.pipe(Schema.optionalKey) }),
-    ]).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false as const)), Schema.withConstructorDefault(Effect.succeed(false as const))),
-    permissionsPolicy: Schema.Record(DictionaryKey, Schema.Array(Schema.Union([AllowlistKeyword, Schema.TemplateLiteral([Schema.Literals(['https', 'http']), '://', Schema.String])]))).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
-    reportingEndpoints: Schema.Record(DictionaryKey, Schema.URLFromString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
+    permissionsPolicy: defaultField(Schema.Record(DictionaryKey, Schema.Array(Schema.Union([AllowlistKeyword, Schema.TemplateLiteral([Schema.Literals(['https', 'http']), '://', Schema.String])]))), {}),
+    reportingEndpoints: defaultField(Schema.Record(DictionaryKey, Schema.URLFromString), {}),
     contentSecurity: Schema.optionalKey(ContentSecurity),
     contentSecurityReportOnly: Schema.optionalKey(ContentSecurity),
-    nonceStyles: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)), Schema.withConstructorDefault(Effect.succeed(false))),
+    nonceStyles: defaultField(Schema.Boolean, false),
 }) {
     // --- [RESPONSES]
 

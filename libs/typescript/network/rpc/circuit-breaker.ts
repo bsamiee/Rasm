@@ -14,55 +14,52 @@ const isRpcError = Schema.is(RpcError);
 const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerError);
 const isCircuitOpen = Schema.is(CircuitBreaker.CircuitOpen);
 
+const openStream = Effect.fnUntraced(function* <A, E, R>(stream: Stream.Stream<A, E, R>) {
+    const pull = yield* Stream.toPull(stream);
+    const first = yield* pull.pipe(Effect.asSome, Pull.catchDone(Function.constant(Effect.succeedNone)));
+    return Option.match(first, { onNone: () => Stream.empty, onSome: (chunk) => Stream.concat(Stream.fromArray(chunk), pull.pipe(Effect.succeed, Stream.fromPull)) });
+});
+
 function withCircuitBreaker<Group extends RpcGroup.Any>(group: Group, client: NoInfer<RpcClient.FromGroup<Group, RpcClientError.RpcClientError>>, options?: Options): Effect.Effect<RpcClient.FromGroup<Group, RpcClientError.RpcClientError | RpcError>, never, CircuitBreaker.CircuitBreaker>;
 function withCircuitBreaker(_group: unknown, client: Readonly<Record<string, unknown>>, options?: Options): Effect.Effect<object, never, CircuitBreaker.CircuitBreaker> {
-    return CircuitBreaker.CircuitBreaker.useSync((breaker) => {
-        const execute = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
-            breaker
-                .execute(effect, {
-                    ...options,
-                    key: options?.key?.(method) ?? method,
-                    classify:
-                        options?.classify ??
-                        ((exit: Exit.Exit<unknown, unknown>, { probe }: { readonly probe: boolean }) =>
-                            Exit.match(exit, {
-                                onSuccess: () => CircuitBreaker.success,
-                                onFailure: (cause) =>
-                                    Match.value({ dies: Cause.hasDies(cause), error: cause.pipe(Cause.findErrorOption, Option.getOrUndefined) }).pipe(
-                                        Match.whenOr({ dies: true }, { error: isClientError }, () => CircuitBreaker.failure()),
-                                        Match.when({ error: isRpcError }, ({ error: { reason } }) =>
-                                            RpcError.fields.reason.matchOrElse(
-                                                reason,
-                                                { Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }), DeadlineExceeded: () => CircuitBreaker.failure(), RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored) },
-                                                () => CircuitBreaker.ignored,
-                                            ),
-                                        ),
-                                        Match.orElse(() => CircuitBreaker.ignored),
-                                    ),
-                            })),
-                })
-                .pipe(Effect.catchIf(isCircuitBreakerError, ({ reason }) => RpcError.of(RpcError.fields.reason.cases.Unavailable.make({ detail: reason.message, ...(isCircuitOpen(reason) && { retryAfter: reason.retryAfter }) }), method)));
-        const opened = Effect.fnUntraced(function* <A, E>(stream: Stream.Stream<A, E>) {
-            const pull = yield* Stream.toPull(stream);
-            return Option.match(yield* pull.pipe(Effect.asSome, Pull.catchDone(Function.constant(Effect.succeedNone))), { onNone: () => Stream.empty, onSome: (first) => Stream.concat(Stream.fromArray(first), pull.pipe(Effect.succeed, Stream.fromPull)) });
-        });
-        return Record.map(client, (call, method) =>
-            Predicate.isFunction(call)
-                ? (...args: readonly unknown[]) =>
-                      Match.value<unknown>(Reflect.apply(call, client, args)).pipe(
-                          Match.when(
-                              (result: unknown): result is Effect.Effect<unknown> => Effect.isEffect(result),
-                              (effect) => execute(method, effect),
-                          ),
-                          Match.when(
-                              (result: unknown): result is Stream.Stream<unknown> => Stream.isStream(result),
-                              (stream) => Stream.unwrap(execute(method, opened(stream))),
-                          ),
-                          Match.orElse(Function.identity),
-                      )
-                : call,
-        );
-    });
+    return CircuitBreaker.CircuitBreaker.useSync((breaker) =>
+        Record.map(client, (call, method) => {
+            const execute = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+                breaker
+                    .execute(effect, {
+                        ...options,
+                        key: options?.key?.(method) ?? method,
+                        classify:
+                            options?.classify ??
+                            ((exit, { probe }) =>
+                                Exit.match(exit, {
+                                    onSuccess: () => CircuitBreaker.success,
+                                    onFailure: (cause) => {
+                                        const error = Cause.findErrorOption(cause).pipe(Option.getOrUndefined);
+                                        return Cause.hasDies(cause) || isClientError(error)
+                                            ? CircuitBreaker.failure()
+                                            : Option.liftPredicate(error, isRpcError).pipe(
+                                                  Option.map(({ reason }) =>
+                                                      RpcError.fields.reason.matchOrElse(
+                                                          reason,
+                                                          { Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }), DeadlineExceeded: () => CircuitBreaker.failure(), RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored) },
+                                                          () => CircuitBreaker.ignored,
+                                                      ),
+                                                  ),
+                                                  Option.getOrElse(() => CircuitBreaker.ignored),
+                                              );
+                                    },
+                                })),
+                    })
+                    .pipe(Effect.catchIf(isCircuitBreakerError, ({ reason }) => RpcError.of({ _tag: 'Unavailable', detail: reason.message, ...(isCircuitOpen(reason) && { retryAfter: reason.retryAfter }) }, method)));
+            const wrap = Match.type<unknown>().pipe(
+                Match.when(Effect.isEffect, execute),
+                Match.when(Stream.isStream, <A, E, R>(stream: Stream.Stream<A, E, R>) => stream.pipe(openStream, execute, Stream.unwrap)),
+                Match.orElse(Function.identity),
+            );
+            return Predicate.isFunction(call) ? (...args: readonly unknown[]) => wrap(Reflect.apply(call, client, args)) : call;
+        }),
+    );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

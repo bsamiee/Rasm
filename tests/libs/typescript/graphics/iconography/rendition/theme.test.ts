@@ -1,8 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
 import { Color } from '@rasm/color/color';
 import { Theme } from '@rasm/iconography/rendition/theme';
-import { Effect, Match, Option, Schema } from 'effect';
+import { Match, Option, Result, Schema } from 'effect';
 import { type ChildNode, parse } from 'postcss';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -87,16 +86,13 @@ describe(Theme, () => {
         assert.deepStrictEqual(wide, ['@media (color-gamut:p3) .accent fill: light-dark(color(display-p3 1 0 0), color(display-p3 0 1 0))']);
     });
 
-    it.effect.each([
+    it.each([
         { fault: 'a part name no class selector reads', parts: { '1invalid': { fill: '#fff' } } },
         { fault: 'a part name of two words', parts: { 'a b': { fill: '#fff' } } },
         { fault: 'a part that paints nothing', parts: { accent: {} } },
         { fault: 'opacity above 1', parts: { accent: { opacity: 1.1 } } },
         { fault: 'negative opacity', parts: { accent: { fillOpacity: -0.1 } } },
-    ])(
-        'refuses $fault',
-        Effect.fnUntraced(function* ({ parts }) {
-            assertInstanceOf(yield* Effect.flip(Schema.decodeEffect(Theme)({ color: '#000', parts })), Schema.SchemaError);
-        }),
-    );
+    ])('refuses $fault', ({ parts }) => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(Theme)({ color: '#000', parts })));
+    });
 });

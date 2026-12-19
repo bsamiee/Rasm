@@ -22,18 +22,23 @@ layer(illustratorTestLayer, { buildPerTest: true })('render', (it) => {
         Effect.fnUntraced(function* ({ target, captured }) {
             const { documents } = yield* FakeIllustrator;
             yield* render(yield* Specifier.parse(target), WRITTEN);
-            const captures = Array.flatMap(documents, ({ fullName, imageCapture }) => imageCapture.mock.calls.map(([file, bounds]) => ({ file, captured: [fullName, bounds] })));
-            assert.deepStrictEqual(captures, [{ file: WRITTEN, captured }]);
+            const captures = Array.flatMap(documents, ({ fullName, imageCapture }) => imageCapture.mock.calls.map(([file, bounds, options]) => ({ file, captured: [fullName, bounds], options })));
+            assert.deepStrictEqual(captures, [{ file: WRITTEN, captured, options: { resolution: 72, transparency: true, antiAliasing: true } }]);
         }),
     );
 
     it.effect(
         'refuses a document, which has no bounds of its own',
         Effect.fnUntraced(function* () {
+            const { documents } = yield* FakeIllustrator;
             const target = yield* Specifier.parse('/document[0]');
             const failed = yield* Effect.flip(render(target, WRITTEN));
             assert.instanceOf(failed, SearchError);
             assert.deepStrictEqual([failed.reason._tag, failed.query], ['Missing', Option.some(target.path)]);
+            assert.deepStrictEqual(
+                documents.flatMap(({ imageCapture }) => imageCapture.mock.calls),
+                [],
+            );
         }),
     );
 });

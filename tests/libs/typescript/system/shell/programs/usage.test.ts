@@ -50,6 +50,7 @@ const programs: Parameters<typeof Shell.make>[0]['programs'] = [
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decode = Schema.decodeUnknownSync(Usage);
+const encode = Schema.encodeSync(Usage);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -86,7 +87,7 @@ describe('usage', () => {
             interspersed: false,
             commands: [{ name: 'mix', flags: [['optional', '--mode']] }],
         };
-        assert.deepStrictEqual(Schema.encodeSync(Usage)(decode(row)), row);
+        assert.deepStrictEqual(encode(decode(row)), row);
     });
 
     it('joins flags sharing a spelling under the later arity, and drops a local flag a persistent one spells', () => {
@@ -95,7 +96,7 @@ describe('usage', () => {
             flags: [Usage.Flag.make({ arity: 'none', spellings: ['-a', '--all'] }), Usage.Flag.make({ arity: 'one', spellings: ['--all', '--every'] }), Usage.Flag.make({ arity: 'none', spellings: ['-v'] })],
             inherited: [Usage.Flag.make({ arity: 'one', spellings: ['-v', '--verbose'] })],
         });
-        assert.deepStrictEqual([usage.flags, usage.inherited], [[Usage.Flag.make({ arity: 'one', spellings: ['--all', '--every', '-a'] })], [Usage.Flag.make({ arity: 'one', spellings: ['-v', '--verbose'] })]]);
+        assert.deepStrictEqual(encode(usage), { name: 'paint', flags: [['one', '--all', '--every', '-a']], inherited: [['one', '-v', '--verbose']] });
     });
 
     it.each([

@@ -64,12 +64,14 @@ layer(azure.pipe(Layer.provideMerge(azurite), Layer.merge(FetchHttpClient.layer)
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* storage.put('signed/read.txt', 'held');
+            yield* storage.put('signed/other.txt', 'other');
             const signed = yield* storage.sign(GetObject.make({ key: 'signed/read.txt' }));
-            assert.deepStrictEqual(yield* send('GET', signed), { status: 200, text: 'held' });
             const writing = { ...signed, headers: { 'x-ms-blob-type': 'BlockBlob' } };
-            assert.strictEqual((yield* send('PUT', writing, 'replaced')).status, 403);
             const elsewhere = { ...signed, url: signed.url.replace('read.txt', 'other.txt') };
-            assert.strictEqual((yield* send('GET', elsewhere)).status, 403);
+            const read = yield* send('GET', signed);
+            const write = yield* send('PUT', writing, 'replaced');
+            const other = yield* send('GET', elsewhere);
+            assert.deepStrictEqual({ read, denied: [write.status, other.status], after: yield* send('GET', signed) }, { read: { status: 200, text: 'held' }, denied: [403, 403], after: { status: 200, text: 'held' } });
         }),
     );
 

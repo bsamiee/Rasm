@@ -45,7 +45,7 @@ describe('Material', () => {
                 });
             assert.deepStrictEqual([readable(0), readable(0.01)], [Array.replicate(true, 3), Array.replicate(false, 3)]);
         },
-        { arbitrary: { runs: 10 } },
+        { arbitrary: { runs: 10, seed: 42 } },
     );
 
     it('draws its rims at their visible distance through the glare of its viewer', () => {

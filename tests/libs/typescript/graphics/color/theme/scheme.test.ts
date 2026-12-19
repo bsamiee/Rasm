@@ -11,6 +11,7 @@ import { deviations } from '#/deviations';
 const statements = (nodes: readonly ChildNode[]): readonly ChildNode[] => nodes.flatMap((node) => [node, ...('nodes' in node ? statements(node.nodes ?? []) : [])]);
 
 const emit = (options?: Parameters<ColorScheme['toCss']>[0]) => ColorScheme.default.toCss(options).pipe(Result.getOrThrow, parse, ({ nodes }) => statements(nodes));
+const inline = emit({ declarations: 'inline' }).filter((node) => node.type === 'decl');
 
 const header = Match.type<ChildNode>().pipe(
     Match.when({ type: 'rule' }, ({ selector }) => [selector]),
@@ -91,29 +92,14 @@ describe(ColorScheme, () => {
         { property: '--color-shadow-key', role: 'shadowKey' },
         { property: '--color-shadow-ambient', role: 'shadowAmbient' },
     ] as const)('declares $property as the $role of both modes', ({ property, role }) => {
-        const declared = emit({ declarations: 'inline' })
-            .filter((node) => node.type === 'decl')
-            .filter(({ prop }) => prop === property)
-            .slice(0, 1)
-            .flatMap(({ value }) => list.comma(value.replace(/^light-dark\((?<sides>.*)\)$/v, '$<sides>')))
-            .map((css) => Result.getOrThrow(Color.parse(css)));
-        const { light, dark } = ColorScheme.default;
-        assert.deepStrictEqual(
-            deviations(
-                declared.map(({ alpha }) => alpha),
-                [light[role].alpha, dark[role].alpha],
-                1e-3,
-            ),
-            [],
-        );
-        assert.deepStrictEqual(
-            deviations(
-                Array.zipWith(declared, [light[role], dark[role]], (shown, solved) => shown.withAlpha(1).deltaE(solved.withAlpha(1), 'OK')),
-                [0, 0],
-                1e-3,
-            ),
-            [],
-        );
+        const declaration = Array.findFirst(inline, ({ prop }) => prop === property).pipe(Option.getOrThrow);
+        const declared = list.comma(declaration.value.replace(/^light-dark\((?<sides>.*)\)$/v, '$<sides>')).map((css) => Result.getOrThrow(Color.parse(css)));
+        const expected = [ColorScheme.default.light[role], ColorScheme.default.dark[role]];
+        assert.lengthOf(declared, expected.length);
+        Array.zipWith(declared, expected, (shown, solved) => {
+            assert.deepStrictEqual(deviations([shown.alpha], [solved.alpha], 1e-3), []);
+            assert.isBelow(shown.withAlpha(1).deltaE(solved.withAlpha(1), 'OK'), 1e-3);
+        });
     });
 
     it('registers its properties ahead of the layer that declares them', () => {

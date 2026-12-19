@@ -22,17 +22,17 @@ it.each([
 });
 
 it.each([
-    { codes: [0x05_d0, 0x20, 0x31, 0x2d, 0x32], base: Option.some('LTR' as const), level: 0, levels: [1, 1, 2, 2, 2], order: [2, 3, 4, 1, 0] },
-    { codes: [0x06_1c, 0x20, 0x31, 0x2d, 0x32], base: Option.some('LTR' as const), level: 0, levels: [1, 1, 2, 1, 2], order: [4, 3, 2, 1, 0] },
-    { codes: [0x06_2a, 0x31, 0x2f, 0x32], base: Option.none(), level: 1, levels: [1, 2, 2, 2], order: [1, 2, 3, 0] },
-    { codes: [0x31, 0x28, 0x05_d0, 0x29], base: Option.some('LTR' as const), level: 0, levels: [0, 0, 1, 0], order: [0, 1, 2, 3] },
-    { codes: [0x61, 0x28, 0x06_61, 0x29], base: Option.some('RTL' as const), level: 1, levels: [2, 1, 2, 1], order: [3, 2, 1, 0] },
-    { codes: [0x61, 0x28, 0x62, 0x29, 0x03_31], base: Option.some('RTL' as const), level: 1, levels: [2, 2, 2, 2, 2], order: [0, 1, 2, 3, 4] },
-    { codes: [0x06_61, 0x09, 0x28, 0x06_62, 0x29], base: Option.none(), level: 0, levels: [2, 0, 1, 2, 1], order: [0, 1, 4, 3, 2] },
-    { codes: [0x20_66, 0x29, 0x29, 0x06_61, 0x28, 0x06_27, 0x29], base: Option.some('RTL' as const), level: 1, levels: [1, 2, 2, 4, 3, 3, 3], order: [1, 2, 6, 5, 4, 3, 0] },
-])('resolves the paragraph level, line levels, and visual order of BidiCharacterTest.txt row $codes', ({ codes, base, level, levels, order }) => {
+    { codes: [0x05_d0, 0x20, 0x31, 0x2d, 0x32], base: 'LTR', level: 0, levels: [1, 1, 2, 2, 2], order: [2, 3, 4, 1, 0] },
+    { codes: [0x06_1c, 0x20, 0x31, 0x2d, 0x32], base: 'LTR', level: 0, levels: [1, 1, 2, 1, 2], order: [4, 3, 2, 1, 0] },
+    { codes: [0x06_2a, 0x31, 0x2f, 0x32], base: undefined, level: 1, levels: [1, 2, 2, 2], order: [1, 2, 3, 0] },
+    { codes: [0x31, 0x28, 0x05_d0, 0x29], base: 'LTR', level: 0, levels: [0, 0, 1, 0], order: [0, 1, 2, 3] },
+    { codes: [0x61, 0x28, 0x06_61, 0x29], base: 'RTL', level: 1, levels: [2, 1, 2, 1], order: [3, 2, 1, 0] },
+    { codes: [0x61, 0x28, 0x62, 0x29, 0x03_31], base: 'RTL', level: 1, levels: [2, 2, 2, 2, 2], order: [0, 1, 2, 3, 4] },
+    { codes: [0x06_61, 0x09, 0x28, 0x06_62, 0x29], base: undefined, level: 0, levels: [2, 0, 1, 2, 1], order: [0, 1, 4, 3, 2] },
+    { codes: [0x20_66, 0x29, 0x29, 0x06_61, 0x28, 0x06_27, 0x29], base: 'RTL', level: 1, levels: [1, 2, 2, 4, 3, 3, 3], order: [1, 2, 6, 5, 4, 3, 0] },
+] as const)('resolves the paragraph level, line levels, and visual order of BidiCharacterTest.txt row $codes', ({ codes, base, level, levels, order }) => {
     const text = String.fromCodePoint(...codes);
-    const info = BidiInfo.of(text, base);
+    const info = BidiInfo.of(text, Option.fromUndefinedOr(base));
     assert.deepStrictEqual({ level: info.baseLevel(), levels: info.line(Span.of(text)), order: info.visual(Span.of(text)) }, { level, levels, order });
 });
 

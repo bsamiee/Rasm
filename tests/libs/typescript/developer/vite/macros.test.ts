@@ -23,10 +23,10 @@ it.for([
     await Promise.all([
         writeFile(join(folder.path, 'package.json'), '{"type":"module"}'),
         writeFile(macro, 'const module = new URL(import.meta.url).pathname.split("/").at(-1); export const evaluated = (value) => `${value * 2} in ${module}`;'),
-        writeFile(entry, `import { evaluated } from './macro.mjs'${clause}; console.log(evaluated(19));`),
+        writeFile(entry, `import { evaluated } from './macro.mjs'${clause}; console.log(evaluated(19), evaluated(-7));`),
     ]);
     await build({ configFile: false, root: folder.path, logLevel: 'silent', plugins: [macros(options)], build: { rolldownOptions: { input: entry, output: { entryFileNames: 'bundle.mjs' } } } });
     await rm(macro);
 
-    expect(execFileSync(execPath, [join(folder.path, 'dist', 'bundle.mjs')], { encoding: 'utf-8' }).trim()).toBe(`38 in ${module}`);
+    expect(execFileSync(execPath, [join(folder.path, 'dist', 'bundle.mjs')], { encoding: 'utf-8' }).trim()).toBe(`38 in ${module} -14 in ${module}`);
 });

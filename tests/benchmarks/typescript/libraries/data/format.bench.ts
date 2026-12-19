@@ -10,10 +10,10 @@ describe('@rasm/format', () => {
     it('Egyptian Arabic numbers, sizes, durations, and digits', async ({ bench, random }) => {
         const locales = 'ar-EG';
         const formatter = new Format({ locales });
-        const digits = Schema.decodeSync(Digits.System)('arab');
         const rounding: Intl.NumberFormatOptions = { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision' };
         const number = new Intl.NumberFormat(locales, rounding);
         const plain = new Intl.NumberFormat(locales, { useGrouping: false });
+        const digits = Schema.decodeSync(Digits.System)(plain.resolvedOptions().numberingSystem);
         const megabytes = new Intl.NumberFormat(locales, { ...rounding, style: 'unit', unit: 'megabyte', unitDisplay: 'narrow' });
         const seconds = new Intl.DurationFormat(locales, { milliseconds: 'numeric', fractionalDigits: 1 });
         await Workload.measure(

@@ -18,8 +18,7 @@ type Declaration = { readonly property: string; readonly value: Value; readonly 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENCODER = new TextEncoder();
-const CURRENT_COLOR = 'currentColor';
-const CURRENT: Identifier = { type: 'Identifier', name: CURRENT_COLOR };
+const CURRENT: Identifier = { type: 'Identifier', name: 'currentColor' };
 const EVENT_ATTRIBUTES = new Set(
     Array.filterMap(
         ['animationEvent', 'documentEvent', 'documentElementEvent', 'globalEvent', 'graphicalEvent'],
@@ -228,7 +227,7 @@ const declaration = (property: string, value: Value): Declaration => {
     return {
         property,
         value,
-        paint: Match.value({ current: fragments('Keyword', CURRENT_COLOR).size > 0, fixed: fixed.size > 0 }).pipe(
+        paint: Match.value({ current: fragments('Keyword', CURRENT.name).size > 0, fixed: fixed.size > 0 }).pipe(
             Match.when({ current: true }, () => Paint.Current()),
             Match.when({ fixed: true }, () => Paint.Fixed({ colors: fixed })),
             Match.orElse(() => Paint.Inert()),

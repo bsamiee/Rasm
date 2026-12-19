@@ -1,10 +1,10 @@
-import { isatty } from 'node:tty';
 import { Context, Effect, Layer, Option, pipe, Predicate, Record, References, String, Tracer } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isatty = (fd: number) => typeof process !== 'undefined' && process.getBuiltinModule('node:tty').isatty(fd);
 const hasExternalAncestor = (span: Tracer.AnySpan): boolean => span._tag === 'ExternalSpan' || Option.exists(span.parent, hasExternalAncestor);
 
 const traceEnv = Effect.all({ parent: Effect.serviceOption(Tracer.ParentSpan), tracer: Tracer.Tracer, baggage: HttpTraceContext.CurrentBaggage }).pipe(

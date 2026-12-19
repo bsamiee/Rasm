@@ -4,19 +4,19 @@ import { Suite } from '@rasm/benchmark/suite';
 import swiftPlugin from '@rasm/nx-swift';
 import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Record, Schema } from 'effect';
+import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REPORTS = 'reports';
 const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('suite', async ({ installed, benchmarks }) => {
-    const graph = await installed.write(benchmarks).graph(swiftPlugin);
+    const graph = await installed.write(benchmarks).graph(swiftPlugin, { outputPath: 'reports' });
+    const suite = { graph, project: 'CoreBenchmarks', target: 'bench' };
     installed.commands({
         swift: `printf '%s|%s\\n' "$PWD" "$*" >> '${installed.root}/swift-args.log'
 case "$1" in --version) printf '%s\\nTarget: arm64-apple-macosx27.2.0\\n' "\${BENCH_SWIFT_VERSION:-swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)}"; exit 0 ;; esac
@@ -46,8 +46,11 @@ case "\${BENCH_BASE_ONLY:-}\${out##*/}" in 1base-*) for file in "$run".*; do cp 
     return {
         graph,
         sha: () => installed.committed()('rev-parse', 'HEAD').toString().trim(),
-        measured: (overrides: Readonly<Record<string, unknown>> = {}, project = 'CoreBenchmarks') => installed.execute(bench, { graph, project, target: 'bench' }, { outputDir: REPORTS, ...overrides }),
-        report: () => decodeReport(readFileSync(join(installed.root, REPORTS, 'CoreBenchmarks.json'), 'utf-8')),
+        measured: (overrides: Readonly<Record<string, unknown>> = {}, project = suite.project) => installed.execute(bench, { ...suite, project }, overrides),
+        report: async () => {
+            const { outputDir } = await installed.targetOptions(bench.options, suite);
+            return decodeReport(readFileSync(join(installed.root, Option.fromUndefinedOr(outputDir).pipe(Option.getOrThrow), `${suite.project}.json`), 'utf-8'));
+        },
     };
 });
 
@@ -55,7 +58,7 @@ describe(bench, () => {
     it('measures instruction, allocation, and timing phases in every round of the merge base and the workspace, reporting the base commit', async ({ suite: { sha, measured, report } }) => {
         const commit = sha();
         const { success } = await measured();
-        const { base, head } = report();
+        const { base, head } = await report();
 
         expect({ success, commit: base?.host?.commit, metrics: [base, head].map((side) => Record.keys(side?.benchmarks.find(({ name }) => name === 'Basic_n=16')?.metrics ?? {}).toSorted()) }).toStrictEqual({
             success: true,

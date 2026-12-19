@@ -16,16 +16,16 @@ const RENDER_BENCHMARK = 'def test_render(benchmark):\n    pass\n';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const manifest = (extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n${extra}`;
+const manifest = (platforms?: readonly string[]) => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n${platforms === undefined ? '' : `platforms = ${Formatter.formatJson(platforms)}\n`}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('extension projects', () => {
     it.for([
-        { case: 'the platforms its lock requires over the ones its manifest lists', required: ["sys_platform == 'darwin' and platform_machine == 'arm64'", "sys_platform == 'linux' and platform_machine == 'x86_64'"], listed: 'platforms = ["windows-x64"]\n', platforms: ['darwin', 'linux'] },
-        { case: 'the platforms its manifest lists under a lock requiring none', required: [], listed: 'platforms = ["windows-x64", "windows-arm64"]\n', platforms: ['win32'] },
-        { case: 'no platform when neither names one', required: [], listed: '', platforms: undefined },
+        { case: 'the platforms its lock requires over the ones its manifest lists', required: ["sys_platform == 'darwin' and platform_machine == 'arm64'", "sys_platform == 'linux' and platform_machine == 'x86_64'"], listed: ['windows-x64'], platforms: ['darwin', 'linux'] },
+        { case: 'the platforms its manifest lists under a lock requiring none', required: [], listed: ['windows-x64', 'windows-arm64'], platforms: ['win32'] },
+        { case: 'no platform when neither names one', required: [], platforms: undefined },
     ])('states $case', async ({ required, listed, platforms }, { workspace }) => {
         workspace.write({ 'environment/pyproject.toml': `[tool.uv]\nrequired-environments = ${Formatter.formatJson(required)}\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`, 'apps/marker/blender_manifest.toml': manifest(listed), 'apps/marker/pyproject.toml': pyproject('marker-tools') });
         execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, 'environment') }));
@@ -36,12 +36,12 @@ describe('extension projects', () => {
     });
 
     it.for([
-        { case: 'holds sources alone', root: 'apps/marker', beside: {}, delivered: DELIVERY },
-        { case: 'sits under the tests root', root: 'tests/marker', beside: {}, delivered: [] },
-        { case: 'holds pytest files beside its manifest', root: 'apps/marker', beside: { 'apps/marker/test_panel.py': PANEL_TEST }, delivered: [] },
-        { case: 'holds benchmarks beside its manifest', root: 'apps/marker', beside: { 'apps/marker/bench_render.py': RENDER_BENCHMARK }, delivered: [] },
-    ])('delivers $delivered of an extension that $case', async ({ root, beside, delivered }, { workspace }) => {
-        const graph = await workspace.write({ [`${root}/blender_manifest.toml`]: manifest(), ...beside }).graph(blender);
+        { case: 'holds sources alone', root: 'apps/marker', beside: undefined, delivered: DELIVERY },
+        { case: 'sits under the tests root', root: 'tests/marker', beside: undefined, delivered: [] },
+        { case: 'holds pytest files beside its manifest', root: 'apps/marker', beside: ['test_panel.py', PANEL_TEST], delivered: [] },
+        { case: 'holds benchmarks beside its manifest', root: 'apps/marker', beside: ['bench_render.py', RENDER_BENCHMARK], delivered: [] },
+    ] as const)('delivers $delivered of an extension that $case', async ({ root, beside, delivered }, { workspace }) => {
+        const graph = await workspace.write({ [join(root, 'blender_manifest.toml')]: manifest(), ...(beside !== undefined && { [join(root, beside[0])]: beside[1] }) }).graph(blender);
         const targets = graph.nodes['marker_tools']?.data.targets ?? {};
 
         expect(targets).toHaveProperty('pack');

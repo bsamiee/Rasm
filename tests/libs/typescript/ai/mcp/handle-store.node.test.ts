@@ -113,8 +113,9 @@ describe('persistent handles', () => {
             ).pipe(Effect.withSupervisor(diagnostics));
 
             const { client } = yield* SampleServer.connect((yield* jobs()).registrations, { state });
-            const after = SampleServer.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } }));
-            assert.strictEqual(after.at(-1), '0');
+            const renewed = yield* client.callTool({ name: 'get_count', arguments: { handle } });
+            const [issued, ...value] = SampleServer.lines(renewed);
+            assert.deepStrictEqual([renewed.isError, SampleServer.issued(issued), value], [false, Option.some(handle), ['0']]);
         }, Effect.provide(layer)),
     );
 

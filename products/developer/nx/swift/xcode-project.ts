@@ -1,7 +1,7 @@
 import { basename, extname, isAbsolute, posix, resolve } from 'node:path';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Xcconfig } from '@rasm/nx/xcconfig';
-import { Array, Cause, Effect, FileSystem, Function, Glob, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Formatter, Function, Glob, Iterable, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Json5, Xml } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,7 +33,8 @@ interface BuiltProject {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MARKETING_VERSION = 'MARKETING_VERSION';
+const VERSION_PATH = ['build-settings', 'MARKETING_VERSION'] as const;
+const VERSION_SETTINGS = new RegExp(`"${RegExp.escape(VERSION_PATH[0])}"\\s*:\\s*\\{`, 'gv');
 const BRACE_DELTA: Record.ReadonlyRecord<string, number> = { '{': 1, '}': -1 };
 const RESOLVED_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
 const APPLICATION_TYPES = new Set(['application', 'com.apple.product-type.application']);
@@ -69,7 +70,13 @@ const ProjectFile = Schema.Struct({
     'build-settings': BuildSettingsMap.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 const decodeProjectFile = Schema.decodeUnknownEffect(ProjectFile);
-const decodeTestPlan = Schema.decodeUnknownEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean), selectedTags: Schema.optionalKey(Schema.Struct({ tags: Schema.Array(Schema.String) })) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodeTestPlan = Schema.decodeUnknownEffect(
+    Schema.Struct({
+        testTargets: Schema.Array(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean), selectedTags: Schema.optionalKey(Schema.Struct({ tags: Schema.Array(Schema.String) })) })).pipe(
+            Schema.withDecodingDefaultKey(Effect.succeed([])),
+        ),
+    }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -386,20 +393,22 @@ const XcodeProject = {
     }),
     readVersion: Effect.fnUntraced(function* (text: string) {
         const parsed = yield* decodeJson5('project.xcproj', text, decodeProjectFile);
-        const value = parsed['build-settings'][MARKETING_VERSION];
-        return Predicate.isString(value) && value.length > 0 ? value : yield* new Cause.UnknownError(MARKETING_VERSION, 'no MARKETING_VERSION');
+        const [settings, key] = VERSION_PATH;
+        const value = parsed[settings][key];
+        return Predicate.isString(value) && value.length > 0 ? value : yield* new Cause.UnknownError(key, `no ${key}`);
     }),
     writeVersion: Effect.fnUntraced(function* (text: string, version: string) {
         yield* decodeJson5('project.xcproj', text, decodeProjectFile);
-        const hasDuplicate = [...text.matchAll(/"build-settings"\s*:\s*\{/gv)].some((start) => {
+        const keyToken = Formatter.formatJson(VERSION_PATH[1]);
+        const hasDuplicate = Iterator.from(text.matchAll(VERSION_SETTINGS)).some((start) => {
             const body = text.slice(start.index + start[0].length);
             return (
-                Array.reduce([...body.matchAll(/"(?:\\.|[^"\\])*"|[\{\}]/gv)], { depth: 1, matches: 0 }, ({ depth, matches }, token) =>
-                    depth <= 0 ? { depth, matches } : { depth: depth + (BRACE_DELTA[token[0]] ?? 0), matches: matches + Number(depth === 1 && token[0] === `"${MARKETING_VERSION}"` && /^\s*:/v.test(body.slice(token.index + token[0].length))) },
-                ).matches > 1
+                Iterator.from(
+                    Iterable.scan(body.matchAll(/"(?:\\.|[^"\\])*"|[\{\}]/gv), { depth: 1, matches: 0 }, ({ depth, matches }, { 0: token, index }) => ({ depth: depth + (BRACE_DELTA[token] ?? 0), matches: matches + Number(depth === 1 && token === keyToken && /^\s*:/v.test(body.slice(index + token.length))) })),
+                ).find(({ depth, matches }) => depth === 0 || matches > 1)?.matches === 2
             );
         });
-        return hasDuplicate ? yield* new Cause.UnknownError(MARKETING_VERSION, 'standard input rewritten') : NxWorkspace.editJson(text, [[['build-settings', MARKETING_VERSION], version]]);
+        return hasDuplicate ? yield* new Cause.UnknownError(VERSION_PATH[1], 'standard input rewritten') : NxWorkspace.editJson(text, [[VERSION_PATH, version]]);
     }),
 } as const;
 

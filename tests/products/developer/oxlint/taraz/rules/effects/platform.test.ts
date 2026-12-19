@@ -18,11 +18,9 @@ testRule('no-ignored-exit-code', {
 
 testRule('no-joined-path', {
     valid: [
-        { name: 'accepts a path from fileURLToPath', code: `import { readFile } from 'node:fs/promises'; import { fileURLToPath } from 'node:url'; readFile(fileURLToPath(import.meta.url));` },
-        { name: 'accepts import.meta.filename', code: `import { readFile } from 'node:fs/promises'; readFile(import.meta.filename);` },
+        { name: 'accepts native paths and file URLs at a file read', code: `import { readFile } from 'node:fs/promises'; import { fileURLToPath, pathToFileURL } from 'node:url'; readFile(fileURLToPath(import.meta.url)); readFile(import.meta.filename); readFile(pathToFileURL(path));` },
         { name: 'accepts a stripped module URL that no file call reads', code: `import { readFile } from 'node:fs/promises'; const key = import.meta.url.slice(7); readFile(other);` },
         { name: 'accepts a slice of another string', code: `import { readFile } from 'node:fs/promises'; readFile(input.slice(7));` },
-        { name: 'accepts a file URL', code: `import { readFile } from 'node:fs/promises'; import { pathToFileURL } from 'node:url'; const file = pathToFileURL(path); readFile(file);` },
         { name: 'accepts a pathname that no file call reads', code: `import { readFile } from 'node:fs/promises'; import { pathToFileURL } from 'node:url'; const file = pathToFileURL(path); log(file.pathname, file.href);` },
         { name: 'accepts a glob below the module folder', code: `const a = \`\${import.meta.dirname}/**/*.ts\`;` },
         { name: 'accepts a join below the module folder', code: `const b = join(import.meta.dirname, "x");` },
@@ -32,8 +30,7 @@ testRule('no-joined-path', {
         { name: 'accepts the origin and pathname of a URL relative to the module', code: `const link = new URL('./page', import.meta.url); const b = link.origin + link.pathname;` },
         { name: 'accepts an origin and pathname of two URLs', code: `const file = new URL('file:///tmp/a'); const c = web.origin + file.pathname;` },
         { name: 'accepts a pathname written as file contents', code: `import { writeFile } from 'node:fs/promises'; const file = new URL('file:///tmp/a'); writeFile(file, file.pathname);` },
-        { name: 'accepts a pathname written as contents through the fs namespace', code: `import * as fs from 'node:fs'; const file = new URL('file:///tmp/data'); fs.writeFileSync(other, file.pathname);` },
-        { name: 'accepts a pathname passed to fs.glob as a pattern', code: `import * as fs from 'node:fs'; const file = new URL('file:///tmp/data'); fs.glob(file.pathname, onMatch);` },
+        { name: 'accepts using the same pathname as file contents and a glob pattern', code: `import * as fs from 'node:fs'; const file = new URL('file:///tmp/data%20file'); fs.writeFileSync(other, file.pathname); fs.glob(file.pathname, onMatch);` },
         { name: 'accepts the pathname of an untyped parameter', code: `import { readFile } from 'node:fs/promises'; const load = (url) => readFile(url.pathname);` },
         { name: 'ignores a shadowed URL and readFile', code: `const load = (URL, readFile) => { const file = new URL('file:///x'); readFile(file.pathname); return file.origin + file.pathname; };` },
         { name: 'ignores a shadowed rename', code: `import { rename } from 'node:fs'; const file = new URL('file:///x'); const move = (rename) => rename(path, file.pathname);` },
@@ -117,8 +114,8 @@ testRule('no-joined-path', {
         },
         { name: 'reports a stripped module URL held in a constant', code: `import { readFile } from 'node:fs/promises';\nconst url = import.meta.url;\nconst file = url.replace('file://', ''); readFile(file);`, errors: [{ messageId: 'pathname', line: 3, suggestions: null }] },
         {
-            name: 'reports a pathname as either path of a call that takes two',
-            code: `import { pathToFileURL } from 'node:url';\nimport * as fs from 'node:fs';\nconst native = fs;\nconst path = pathToFileURL(source).pathname;\nconst move = native.promises.rename;\nmove(path, new URL('child', 'file:///tmp/').pathname);\nfs.copyFileSync(from, path);\nnative.link(from, path, done);`,
+            name: 'reports pathnames as destinations while accepting the same text as file contents',
+            code: `import { pathToFileURL } from 'node:url';\nimport * as fs from 'node:fs';\nconst native = fs;\nconst path = pathToFileURL(source).pathname;\nconst move = native.promises.rename;\nmove(path, new URL('child', 'file:///tmp/').pathname);\nfs.copyFileSync(from, path);\nnative.link(from, path, done);\nnative.writeFile(from, path, done);`,
             errors: [
                 { messageId: 'pathname', line: 6, suggestions: null },
                 {
@@ -127,7 +124,7 @@ testRule('no-joined-path', {
                     suggestions: [
                         {
                             messageId: 'pathname',
-                            output: `import { pathToFileURL } from 'node:url';\nimport * as fs from 'node:fs';\nconst native = fs;\nconst path = pathToFileURL(source).pathname;\nconst move = native.promises.rename;\nmove(path, new URL('child', 'file:///tmp/'));\nfs.copyFileSync(from, path);\nnative.link(from, path, done);`,
+                            output: `import { pathToFileURL } from 'node:url';\nimport * as fs from 'node:fs';\nconst native = fs;\nconst path = pathToFileURL(source).pathname;\nconst move = native.promises.rename;\nmove(path, new URL('child', 'file:///tmp/'));\nfs.copyFileSync(from, path);\nnative.link(from, path, done);\nnative.writeFile(from, path, done);`,
                         },
                     ],
                 },

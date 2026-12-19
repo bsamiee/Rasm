@@ -5,17 +5,18 @@ import { encode } from 'fast-png';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const chunk = (tag: string, ...payload: readonly number[]) => Uint8Array.from([...new TextEncoder().encode(tag), ...[24, 16, 8, 0].map((shift) => (payload.length + 8) >>> shift), ...payload]);
+const chunk = (tag: string, ...payload: readonly number[]) => Uint8Array.from([...new TextEncoder().encode(tag), ...[24, 16, 8, 0].map((shift) => ((payload.length + 8) >>> shift) & 0xff), ...payload]);
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SMALL = encode({ width: 16, height: 16, channels: 4, data: new Uint8Array(4 * 16 ** 2).fill(0xff) });
 const IMAGE = chunk('icp4', ...SMALL);
-const INFO = chunk('info', 1, 2, 3, 4);
+const OPAQUE = Uint8Array.from({ length: 264 }, (_, index) => index);
+const INFO = chunk('info', ...OPAQUE);
 const VERSION = chunk('icnV', 0x41, 0x2c, 0, 0);
 const CONTENTS = chunk('TOC ', ...IMAGE.subarray(0, 8), ...INFO.subarray(0, 8));
 const FILE = chunk('icns', ...CONTENTS, ...IMAGE, ...INFO, ...VERSION);
-const ICON = Icns.make({ entries: [Icns.Entry.cases.Image.make({ type: 'icp4', png: SMALL }), Icns.Entry.cases.Opaque.make({ tag: 'info', bytes: Uint8Array.of(1, 2, 3, 4) })], version: 10.75 });
+const ICON = Icns.make({ entries: [Icns.Entry.cases.Image.make({ type: 'icp4', png: SMALL }), Icns.Entry.cases.Opaque.make({ tag: 'info', bytes: OPAQUE })], version: 10.75 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

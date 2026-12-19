@@ -123,17 +123,19 @@ describe('linked plugin', () => {
     it.effect('chooses between peers with the same tool name using the given destination', () =>
         SampleServer.supervised(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
+                const options = yield* Ref.make<readonly string[]>([]);
                 const { client, handle, peers, connect, calls } = yield* linked({
-                    route: (offered, given) => {
-                        assert.deepStrictEqual(offered.toSorted(), ['Host', 'Second']);
-                        return Schema.decodeUnknownEffect(Schema.Literals(['Host', 'Second']))(given['destination']).pipe(Effect.mapError(() => McpSchema.InvalidParams.make({ message: 'unknown destination' })));
-                    },
+                    route: (offered, given) =>
+                        Ref.set(options, offered).pipe(
+                            Effect.andThen(Schema.decodeUnknownEffect(Schema.Literals(['Host', 'Second']))(given['destination'])),
+                            Effect.mapError(() => McpSchema.InvalidParams.make({ message: 'unknown destination' })),
+                        ),
                 });
                 const own = yield* SubscriptionRef.get(peers);
                 yield* SubscriptionRef.set(peers, [...own, yield* connect('other', 'Second')]);
                 yield* settle;
                 const selected = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Second' } });
-                assert.deepStrictEqual([selected.isError, SampleServer.lines(selected), yield* Ref.get(calls)], [false, ['other', 'first block', 'second block'], ['other']]);
+                assert.deepStrictEqual([selected.isError, SampleServer.lines(selected), yield* Ref.get(calls), (yield* Ref.get(options)).toSorted()], [false, ['other', 'first block', 'second block'], ['other'], ['Host', 'Second']]);
             }),
         ),
     );

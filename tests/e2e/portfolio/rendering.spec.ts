@@ -154,39 +154,32 @@ Record.toEntries({
                 gecko: true,
             },
             {
-                shows: 'fills its container at full scale and puts a narrower composition at the left edge, the middle, or the right edge its alignment names',
-                width: DESKTOP,
-                read: () =>
-                    [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library compositions"] [data-carousel-slide] > [data-scale][data-align]')].slice(0, 9).map((composition) => {
-                        const frame = composition.getBoundingClientRect();
-                        const items = composition.firstElementChild?.getBoundingClientRect() ?? frame;
-                        const free = frame.width - items.width;
-                        return [`${composition.dataset['scale']} ${composition.dataset['align']}`, Math.round(free) === 0 ? 'fills' : Math.abs(Math.round(((items.left - frame.left) / free) * 100))];
-                    }),
-                expected: [
-                    ['full left', 'fills'],
-                    ['medium left', 0],
-                    ['small left', 0],
-                    ['full center', 'fills'],
-                    ['medium center', 50],
-                    ['small center', 50],
-                    ['full right', 'fills'],
-                    ['medium right', 100],
-                    ['small right', 100],
-                ],
-            },
-            {
-                shows: 'draws small narrower than medium and medium narrower than full at every alignment',
+                shows: 'fills at full scale, narrows at medium and again at small, and aligns each narrower composition',
                 width: DESKTOP,
                 read: () => {
-                    const measured = [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library compositions"] [data-carousel-slide] > [data-scale][data-align]')]
-                        .slice(0, 9)
-                        .map((composition) => ({ scale: composition.dataset['scale'], align: composition.dataset['align'], width: composition.firstElementChild?.getBoundingClientRect().width ?? 0 }));
-                    const narrowing = measured.toSorted((narrow, wide) => narrow.width - wide.width);
-                    const along = (edge: string) => narrowing.flatMap(({ align, scale }) => (align === edge ? [scale] : []));
-                    return { left: along('left'), center: along('center'), right: along('right') };
+                    const measured = [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library compositions"] [data-carousel-slide] > [data-scale][data-align]')].slice(0, 9).map((composition) => {
+                        const frame = composition.getBoundingClientRect();
+                        const items = composition.firstElementChild?.getBoundingClientRect();
+                        const width = items?.width ?? 0;
+                        const free = frame.width - width;
+                        return { align: composition.dataset['align'], scale: composition.dataset['scale'], width, at: Math.round(free) === 0 ? 'fills' : Math.round((((items?.left ?? Number.NaN) - frame.left) / free) * 100) };
+                    });
+                    return [...Map.groupBy(measured, ({ align }) => align)].map(([align, group]) => [align, group.toSorted((a, b) => a.width - b.width).map(({ scale, at }) => [scale, at])]);
                 },
-                expected: { left: ['small', 'medium', 'full'], center: ['small', 'medium', 'full'], right: ['small', 'medium', 'full'] },
+                expected: (
+                    [
+                        ['left', 0],
+                        ['center', 50],
+                        ['right', 100],
+                    ] as const
+                ).map(([align, at]) => [
+                    align,
+                    [
+                        ['small', at],
+                        ['medium', at],
+                        ['full', 'fills'],
+                    ],
+                ]),
             },
             { shows: 'sets the two items of a composition side by side at desktop width', width: DESKTOP, read: paired, expected: { beside: true, beneath: false } },
             { shows: 'stacks the two items of a composition at phone width', width: PHONE, read: paired, expected: { beside: false, beneath: true } },

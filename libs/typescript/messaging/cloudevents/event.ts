@@ -22,7 +22,6 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const MediaType = Schema.Literals(['Unspecified', 'Json', 'Text', 'Protobuf', 'Binary']);
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 const Text = Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]*$/v, { expected: 'CloudEvents String without control characters, surrogates, or noncharacters' }));
 const NonEmptyString = Text.check(Schema.isNonEmpty());
@@ -62,11 +61,17 @@ const attributes = {
     subject: Schema.optionalKey(NonEmptyString),
     time: Schema.optionalKey(Timestamp),
 };
-const AttributeName = Schema.String.check(Schema.isPattern(/^[\da-z]+$/v), Schema.makeFilter(Schema.Literals(['data', ...Struct.keys(attributes)]).pipe(Schema.is, Predicate.not), { expected: 'extension attribute name' }));
+const attributeKeys = Struct.keys(attributes);
+const AttributeName = Schema.String.check(Schema.isPattern(/^[\da-z]+$/v), Schema.makeFilter(Schema.Literals(['data', ...attributeKeys]).pipe(Schema.is, Predicate.not), { expected: 'extension attribute name' }));
 const decodeJson = Schema.decodeResult(JsonText);
 const encodeJson = Schema.encodeUnknownResult(JsonText);
+const malformedData = CloudEventError.from({ _tag: 'Malformed' }, 'data');
 const decodeString = Schema.decodeUnknownResult(Schema.String);
 const isNonEmptyString = Schema.is(NonEmptyString);
+const decodeText = (bytes: Uint8Array) => Result.try({ try: () => decoder.decode(bytes), catch: malformedData });
+const decodeJsonBytes = (bytes: Uint8Array) => Result.flatMap(decodeText(bytes), (text) => Result.mapError(decodeJson(text), malformedData));
+const decodeData = { Unspecified: (bytes: Uint8Array) => Result.orElse(decodeJsonBytes(bytes), () => Result.succeed(bytes)), Json: decodeJsonBytes, Text: decodeText, Protobuf: Result.succeed<Uint8Array>, Binary: Result.succeed<Uint8Array> };
+const MediaType = Schema.Literals(Struct.keys(decodeData));
 const wireSize = Match.type<unknown>().pipe(
     Match.when(Predicate.isUint8Array, (bytes) => bytes.byteLength),
     Match.when(Predicate.isString, (text) => encoder.encode(text).byteLength),
@@ -110,24 +115,17 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
             ),
     });
 
-    static readonly decodeData = (bytes: Uint8Array, mediaType: typeof MediaType.Type): Result.Result<unknown, CloudEventError> => {
-        const text = () => Result.try({ try: () => decoder.decode(bytes), catch: CloudEventError.from({ _tag: 'Malformed' }, 'data') });
-        const json = () => Result.flatMap(text(), (value) => Result.mapError(decodeJson(value), CloudEventError.from({ _tag: 'Malformed' }, 'data')));
-        return Match.value(mediaType).pipe(
-            Match.when('Unspecified', () => Result.orElse(json(), () => Result.succeed(bytes))),
-            Match.when('Json', json),
-            Match.when('Text', text),
-            Match.orElse(() => Result.succeed(bytes)),
-        );
-    };
+    static readonly decodeData = (bytes: Uint8Array, mediaType: typeof MediaType.Type): Result.Result<unknown, CloudEventError> => decodeData[mediaType](bytes);
 
     // --- [CONSTRUCTORS]
+
+    static readonly #decode = Schema.decodeUnknownResult(CloudEvent);
 
     static readonly of = <D>(fields: ConstructorParameters<typeof CloudEvent>[0] & { readonly data?: Option.Option<D> }): Result.Result<CloudEvent<D>, CloudEventError> => Result.try({ try: () => new CloudEvent<D>(fields), catch: CloudEventError.from({ _tag: 'Malformed' }, CloudEvent.identifier) });
 
     static readonly fromAttributes = (record: Record.ReadonlyRecord<string, unknown>, data: Option.Option<unknown>): Result.Result<CloudEvent, Schema.SchemaError> => {
         const present = Record.filter(record, Predicate.isNotNullish);
-        return Schema.decodeUnknownResult(CloudEvent)({ ...Struct.pick(present, Struct.keys(attributes)), extensions: Struct.omit(present, Struct.keys(attributes)), data });
+        return CloudEvent.#decode({ ...Struct.pick(present, attributeKeys), extensions: Struct.omit(present, attributeKeys), data });
     };
 
     static readonly create = Effect.fnUntraced(function* <D>(fields: Omit<ConstructorParameters<typeof CloudEvent>[0], 'id'> & { readonly id?: string | undefined; readonly data?: Option.Option<D> }) {
@@ -139,7 +137,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     // --- [ATTRIBUTES]
 
     get attributes(): Record.ReadonlyRecord<string, CloudEvent['extensions'][string]> {
-        return Function.pipe(this, (event: CloudEvent) => ({ ...Struct.pick(event, Struct.keys(attributes)), ...event.extensions }));
+        return Function.pipe(this, (event: CloudEvent) => ({ ...Struct.pick(event, attributeKeys), ...event.extensions }));
     }
 
     get mediaType(): typeof MediaType.Type {
@@ -153,7 +151,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
                 Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed({ bytes: data, contentType: datacontenttype ?? 'application/octet-stream' })),
                 Match.when({ mediaType: Match.is('Json', 'Unspecified') }, ({ data }) => Result.map(encodeJson(data), (json) => ({ bytes: encoder.encode(json), contentType: datacontenttype ?? 'application/json' }))),
                 Match.orElse(({ data }) => Result.map(decodeString(data), (text) => ({ bytes: encoder.encode(text), contentType: datacontenttype }))),
-                Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, 'data')),
+                Result.mapError(malformedData),
             ),
         );
     }
@@ -181,17 +179,13 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     }
 
     get traceContext() {
-        const extension = (name: string) =>
-            Record.get(this.extensions, name).pipe(
-                Option.filter(Predicate.isString),
-                Option.map((text) => text.trim()),
+        const { traceparent, tracestate, baggage } = this.extensions;
+        const text = (value: unknown) =>
+            Option.liftPredicate(value, Predicate.isString).pipe(
+                Option.map((content) => content.trim()),
                 Option.filter(Predicate.isTruthy),
             );
-        return {
-            parent: Option.flatMap(extension('traceparent'), (traceparent) => HttpTraceContext.w3c(Headers.fromInput({ traceparent }))),
-            traceState: extension('tracestate'),
-            baggage: Option.match(extension('baggage'), { onNone: HttpTraceContext.CurrentBaggage.defaultValue, onSome: HttpTraceContext.baggageFromHeader }),
-        };
+        return { parent: text(traceparent).pipe(Option.flatMap((header) => HttpTraceContext.w3c(Headers.fromInput({ traceparent: header })))), traceState: text(tracestate), baggage: text(baggage).pipe(Option.match({ onNone: HttpTraceContext.CurrentBaggage.defaultValue, onSome: HttpTraceContext.baggageFromHeader })) };
     }
 
     get spanLink(): Option.Option<Tracer.SpanLink> {
@@ -205,17 +199,16 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
                 Option.filter((current) => enabled && !disabled && !Context.get(current.annotations, Tracer.DisablePropagation)),
                 Option.map((current) => `00-${current.traceId.padStart(32, '0')}-${current.spanId.padStart(16, '0')}-${current.sampled ? '01' : '00'}`),
             );
-            const additions = Record.getSomes({
+            const extensions = Record.getSomes({
                 traceparent,
-                tracestate: Option.flatMap(traceparent, () =>
-                    traceState.pipe(
-                        Option.map((text) => text.trim()),
-                        Option.filter(isNonEmptyString),
-                    ),
+                tracestate: traceparent.pipe(
+                    Option.flatMap(() => traceState),
+                    Option.map((text) => text.trim()),
+                    Option.filter(isNonEmptyString),
                 ),
-                baggage: Option.filter(Option.some(HttpTraceContext.baggageToHeader(baggage)), (header) => !disabled && header.length > 0),
+                baggage: Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), (header) => !disabled && header.length > 0),
             });
-            return yield* this.with({ extensions: { ...this.extensions, ...additions } }).pipe(Effect.fromResult, Effect.orDie);
+            return yield* this.with({ extensions: { ...this.extensions, ...extensions } }).pipe(Effect.fromResult, Effect.orDie);
         });
     }
 

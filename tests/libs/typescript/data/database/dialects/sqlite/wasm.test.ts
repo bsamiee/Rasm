@@ -20,11 +20,14 @@ layer(SqliteWasm.memory.layer({}).pipe(Layer.provide(Layer.effectDiscard(Effect.
     excludeTestServices: true,
 })('SQLite in WebAssembly', (it) => {
     it.effect(
-        'refuses a row whose reference has no target',
+        'keeps the child with a matching parent when it refuses a child whose parent is missing',
         Effect.fnUntraced(function* () {
             yield* Catalog.reconcile(Catalog.make({ tables: [records, children] }));
+            const linked = { id: 'c2', recordId: 'held' };
+            yield* Table.insert(records, [{ id: 'held', label: 'Parent' }]);
             const orphan = yield* Effect.flip(Table.insert(children, [{ id: 'c1', recordId: 'missing' }]));
-            assert.deepStrictEqual({ orphan: orphan._tag, stored: yield* Table.select(children) }, { orphan: 'SqlError', stored: [] });
+            yield* Table.insert(children, [linked]);
+            assert.deepStrictEqual({ orphan: orphan._tag, stored: yield* Table.select(children) }, { orphan: 'SqlError', stored: [linked] });
         }),
     );
 

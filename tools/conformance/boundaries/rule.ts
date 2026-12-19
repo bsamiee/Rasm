@@ -14,7 +14,6 @@ type DepConstraint = NonNullable<Parameters<typeof boundaries.default.implementa
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EPHEMERAL_TAG = /^(?:layer|scope):/v;
-const UNCONSTRAINED_TAG = 'layer:';
 const PUBLIC_PRIVATE_CONSTRAINT: DepConstraint = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
 const isCompilerDependencies = Schema.is(Schema.Array(Schema.String));
 
@@ -37,6 +36,8 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
     description: 'Enforces folder-based layer, sub-layer deny, scoped project, visibility, compiler dependency existence, and workspace-wide circular dependency boundaries.',
     implementation: (context) => {
         const { nodes, dependencies } = context.projectGraph;
+        const layerTag = (root: string) => `layer:${root}`;
+        const unconstrained = { sourceTag: layerTag(''), onlyDependOnProjectsWithTags: ['*'] };
         const rows = Record.mapEntries(context.ruleOptions.layers, ({ dependsOn, notDependsOn = [], scoped = false, allowApps = false }, key) => {
             const folder = NxWorkspace.normalizeRoot(key);
             return [folder, { folder, dependsOn: dependsOn.map(NxWorkspace.normalizeRoot), notDependsOn: notDependsOn.map(NxWorkspace.normalizeRoot), scoped, allowApps }];
@@ -46,7 +47,7 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
             folders
                 .values()
                 .filter((folder) => NxWorkspace.isContained(posix.relative(target, folder)))
-                .map((folder) => `layer:${folder}`)
+                .map(layerTag)
                 .toArray();
         const projectRoots = new Set(Record.values(nodes).map(({ data }) => NxWorkspace.normalizeRoot(data.root)));
         const classified = Record.map(nodes, (node) => {
@@ -56,19 +57,22 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
             const entry = layer.pipe(
                 Option.flatMap((found) => Record.get(rows, found)),
                 Option.map(({ folder, dependsOn, notDependsOn, scoped, allowApps }) => {
-                    const sourceTag = scoped ? `scope:${chain.findLast((at) => projectRoots.has(at) && NxWorkspace.isContained(posix.relative(folder, at))) ?? root}` : `layer:${folder}`;
+                    const sourceTag = scoped ? `scope:${chain.findLast((at) => projectRoots.has(at) && NxWorkspace.isContained(posix.relative(folder, at))) ?? root}` : layerTag(folder);
                     const denied = Array.dedupe(notDependsOn.flatMap(expandLayer));
                     return { allowApps, constraint: { sourceTag, onlyDependOnProjectsWithTags: Array.dedupe([...dependsOn.flatMap(expandLayer), ...(scoped ? [sourceTag] : [])]), ...(denied.length > 0 && { notDependOnProjectsWithTags: denied }) } };
                 }),
             );
             const constraint = Option.map(entry, Struct.get('constraint'));
             const preservedTags = (node.data.tags ?? []).filter((tag) => !EPHEMERAL_TAG.test(tag));
-            const ephemeralTags = [...Option.toArray(layer).map((found) => `layer:${found}`), Option.match(constraint, { onNone: () => UNCONSTRAINED_TAG, onSome: Struct.get('sourceTag') })];
+            const ephemeralTags = [...Option.toArray(layer).map(layerTag), Option.match(constraint, { onNone: () => unconstrained.sourceTag, onSome: Struct.get('sourceTag') })];
             const tags = Array.dedupe([...preservedTags, ...ephemeralTags]);
             return { node: { ...node, data: { ...node.data, tags } }, constraint, allowApps: Option.match(entry, { onNone: Function.constTrue, onSome: Struct.get('allowApps') }) };
         });
-        const uniqueLayerConstraints = Record.values(Record.fromIterableWith(Record.values(Record.getSomes(Record.map(classified, Struct.get('constraint')))), (constraint) => [constraint.sourceTag, constraint] as const));
-        const depConstraints: DepConstraint[] = Array.dedupeWith([...uniqueLayerConstraints, { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])], sameDepConstraint);
+        const uniqueLayerConstraints = Record.fromIterableWith(
+            Record.values(classified).flatMap(({ constraint }) => Option.toArray(constraint)),
+            (constraint) => [constraint.sourceTag, constraint] as const,
+        );
+        const depConstraints: DepConstraint[] = Array.dedupeWith([...Record.values(uniqueLayerConstraints), unconstrained, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])], sameDepConstraint);
         const compilerRoots = Record.map(nodes, ({ data }) => {
             const raw: unknown = data.metadata?.['compilerDependencies'];
             return isCompilerDependencies(raw) ? raw.map(NxWorkspace.normalizeRoot) : [];

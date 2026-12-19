@@ -1,16 +1,15 @@
 import { assert, type Vitest } from '@effect/vitest';
-import { assertNone } from '@effect/vitest/utils';
 import { ObjectStorageError } from '@rasm/object-storage/errors';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Bytes, ByteSize, Effect, Predicate, Stream, Struct } from 'effect';
+import { Array, Bytes, ByteSize, Effect, Option, Predicate, Stream } from 'effect';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = (...request: Parameters<ObjectStorage['Service']['get']>) =>
-    ObjectStorage.use((storage) => storage.get(...request)).pipe(
+const read = (key: string, options?: Parameters<ObjectStorage['Service']['get']>[1]) =>
+    ObjectStorage.use(({ get }) => get(key, options)).pipe(
         Effect.flatMap(({ bytes }) => bytes),
-        Effect.map((bytes) => new TextDecoder().decode(bytes)),
+        Effect.map((body) => new TextDecoder().decode(body)),
     );
 const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) =>
     ObjectStorage.use((storage) =>
@@ -34,20 +33,19 @@ const serve = (key: string, init: RequestInit = {}) =>
 // --- [TESTS] ---------------------------------------------------------------------------
 
 const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = true, conditionalCopy = true, declaredType = true }: { readonly metadata?: boolean; readonly conditionalCopy?: boolean; readonly declaredType?: boolean } = {}) => {
-    const described = <A extends object>(info: A) => (declaredType ? info : { ...info, contentType: undefined });
     it.effect(
-        'reads back what it stored, described alike by put, head, and get',
+        'reports the byte length of a multibyte object consistently on put, head, and get',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
-            const stored = yield* storage.put('described/clip.mp4', 'hello world', { contentType: 'video/mp4' });
-            const held = yield* Effect.fromOption(yield* storage.head('described/clip.mp4'));
-            const { info, bytes } = yield* storage.get('described/clip.mp4');
+            const key = 'described/clip.mp4';
+            const contentType = 'video/mp4';
+            const expected = Uint8Array.of(0xe9, 0x9f, 0xb3, 0, 0xf0, 0x9f, 0x8e, 0x9e);
+            const stored = yield* storage.put(key, '音\0🎞', { contentType });
+            const held = yield* storage.head(key).pipe(Effect.flatMap(Effect.fromOption));
+            const { info, bytes } = yield* storage.get(key);
             const etag = yield* Effect.fromNullishOr(stored.etag);
-            assert.deepStrictEqual(
-                [stored, held, info].map((entry) => described(Struct.pick(entry, ['key', 'size', 'contentType', 'etag']))),
-                Array.makeBy(3, () => described({ key: 'described/clip.mp4', size: ByteSize.bytes(11), contentType: 'video/mp4', etag })),
-            );
-            assert.deepStrictEqual(yield* bytes, new TextEncoder().encode('hello world'));
+            const observed = [stored, held, info].map((entry) => ({ key: entry.key, size: entry.size, etag: entry.etag, contentType: declaredType ? entry.contentType : undefined }));
+            assert.deepStrictEqual({ observed, bytes: yield* bytes }, { observed: Array.replicate({ key, size: ByteSize.bytes(expected.byteLength), etag, contentType: declaredType ? contentType : undefined }, 3), bytes: expected });
         }),
     );
 
@@ -58,12 +56,12 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
             const original = { contentType: 'video/mp4', metadata: { title: 'first' } };
             const replacement = { contentType: 'video/webm', metadata: { title: 'second' } };
             yield* storage.put('tagged/source', 'clip', original);
-            const held = yield* Effect.fromOption(yield* storage.head('tagged/source'));
             const copied = yield* storage.copy('tagged/source', 'tagged/copy');
             const replaced = yield* storage.copy('tagged/source', 'tagged/replaced', replacement);
+            const held = yield* storage.head('tagged/source').pipe(Effect.flatMap(Effect.fromOption));
             assert.deepStrictEqual(
-                [held, copied, replaced].map((entry) => described({ contentType: entry.contentType, metadata: entry.metadata })),
-                [original, original, replacement].map((entry) => (metadata ? described(entry) : { contentType: undefined, metadata: undefined })),
+                [held, copied, replaced].map((entry) => ({ contentType: declaredType ? entry.contentType : undefined, metadata: entry.metadata })),
+                [original, original, replacement].map((entry) => ({ contentType: declaredType && metadata ? entry.contentType : undefined, metadata: metadata ? entry.metadata : undefined })),
             );
         }),
     );
@@ -73,10 +71,8 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* storage.put('empty', '');
-            assert.strictEqual(yield* read('empty'), '');
-            assertNone(yield* storage.head('absent'));
             const error = yield* Effect.flip(storage.get('absent'));
-            assert.strictEqual(error.reason._tag, 'NotFound');
+            assert.deepStrictEqual({ empty: yield* read('empty'), absent: yield* storage.head('absent'), failure: [error.operation, error.reason._tag] }, { empty: '', absent: Option.none(), failure: ['get', 'NotFound'] });
         }),
     );
 
@@ -104,8 +100,7 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
             yield* storage.put('kept', 'original');
             const cut = Stream.make(new TextEncoder().encode('repl')).pipe(Stream.concat(Stream.fail(ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', 'kept')())));
             const error = yield* Effect.flip(storage.put('kept', cut));
-            assert.strictEqual(error.operation, 'put');
-            assert.strictEqual(yield* read('kept'), 'original');
+            assert.deepStrictEqual([error.operation, error.reason._tag, yield* read('kept')], ['put', 'Unavailable', 'original']);
         }),
     );
 
@@ -160,15 +155,16 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
     );
 
     it.effect.each([
-        { name: 'starts after the last byte', range: { start: 11 } },
-        { name: 'ends before it starts', range: { start: 5, end: 3 } },
+        { name: 'starts at the first unavailable byte', range: { start: 10 } },
+        { name: 'ends one byte before it starts', range: { start: 5, end: 4 } },
     ])(
         'refuses a range that $name',
         Effect.fnUntraced(function* ({ range }) {
             const storage = yield* ObjectStorage;
-            yield* storage.put('ranged', 'abcdefghij');
-            const error = yield* Effect.flip(storage.get('ranged', { range }));
-            assert.strictEqual(error.reason._tag, 'RangeNotSatisfiable');
+            const key = 'ranged';
+            yield* storage.put(key, 'abcdefghij');
+            const error = yield* Effect.flip(storage.get(key, { range }));
+            assert.deepStrictEqual([error.operation, error.key, error.reason._tag], ['get', Option.some(key), 'RangeNotSatisfiable']);
         }),
     );
 
@@ -230,11 +226,12 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
         'lists and deletes more objects than one request carries',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
-            const keys = Array.makeBy(1002, (index) => `bulk/${`${index}`.padStart(4, '0')}`);
+            const options = { prefix: 'bulk/' };
+            const keys = Array.makeBy(1002, (index) => `${options.prefix}${String(index).padStart(4, '0')}`);
             yield* Effect.forEach(keys, (key) => storage.put(key, key), { concurrency: 32, discard: true });
-            assert.deepStrictEqual(yield* list({ prefix: 'bulk/' }), keys);
+            assert.deepStrictEqual(yield* list(options), keys);
             yield* storage.deleteMany(keys.slice(1));
-            assert.deepStrictEqual(yield* list({ prefix: 'bulk/' }), ['bulk/0000']);
+            assert.deepStrictEqual(yield* list(options), keys.slice(0, 1));
         }),
     );
 

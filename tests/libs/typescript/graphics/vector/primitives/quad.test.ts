@@ -12,7 +12,6 @@ describe(Quad, () => {
 
     it('centers on the mean of its corners, inside the box that bounds them', () => {
         const { center, bounds } = Quad.make({ upperLeft: Point.of(2, 0), upperRight: Point.of(10, 4), lowerLeft: Point.of(-2, 8), lowerRight: Point.of(6, 16) });
-        assert.deepStrictEqual(center, Point.of(4, 7));
-        assert.deepStrictEqual(bounds, Box.make({ x: -2, y: 0, width: 12, height: 16 }));
+        assert.deepStrictEqual({ center, bounds }, { center: { x: 4, y: 7 }, bounds: Box.make({ x: -2, y: 0, width: 12, height: 16 }) });
     });
 });

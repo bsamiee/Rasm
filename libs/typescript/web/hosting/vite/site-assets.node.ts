@@ -11,7 +11,6 @@ import { HostingError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WEB_MANIFEST = 'manifest.webmanifest';
 const SIZES = { favicon: [48], touch: 180, any: [64, 192, 512], maskable: [512], monochrome: [512] } as const;
 const BODIES: Record.ReadonlyRecord<string, (bytes: Uint8Array) => Uint8Array | undefined> = { GET: Function.identity, HEAD: Function.constUndefined };
 
@@ -61,9 +60,15 @@ const siteAssets = ({
             );
             const web = yield* WebIcons.build(family, { theme: hex.light.fill === hex.dark.fill ? themes.light : themes, background: colors.light.background, sizes: SIZES, base }).pipe(Effect.provide(ResvgRenderer.layer), Effect.mapError(invalid));
             const published = yield* Effect.forEach(Array.fromNullishOr(manifest), (declared) =>
-                Effect.all([encodeManifest({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifest }), Effect.fromOption(Mime.getType(WEB_MANIFEST))]).pipe(
+                encodeManifest({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifest }).pipe(
+                    Effect.map((json) => ({ name: 'manifest.webmanifest', bytes: new TextEncoder().encode(json) })),
+                    Effect.flatMap((asset) =>
+                        Mime.getType(asset.name).pipe(
+                            Effect.fromOption,
+                            Effect.map((type) => ({ ...asset, type })),
+                        ),
+                    ),
                     Effect.orDie,
-                    Effect.map(([json, type]) => ({ name: WEB_MANIFEST, bytes: new TextEncoder().encode(json), type })),
                 ),
             );
             const links = [...web.links.map(({ rel, href, type, sizes }) => ({ rel, href, ...Record.getSomes({ type, sizes }) })), ...published.map(({ name }) => ({ rel: 'manifest', href: `${base}${name}` }))];

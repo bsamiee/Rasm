@@ -1,5 +1,5 @@
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Data, Duration, Effect, Formatter, Option, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Data, Duration, Effect, Formatter, Option, Schema, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { ExtensionError } from '#/errors';
 
@@ -44,7 +44,10 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     static readonly Control = Control;
     static readonly pattern = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
     static readonly modal = '[aria-modal=true]';
-    static readonly invoke = (...words: readonly [string, ...string[]]) => Effect.flatMap(run(['chrome-devtools', ...words, '--output-format', 'json']), ({ stdout }) => decodeAnswer(stdout).pipe(Effect.mapError(ExtensionError.from({ _tag: 'Undecodable' }, `chrome-devtools ${words.join(' ')}`))));
+    static readonly invoke = (...words: readonly [string, ...string[]]) => {
+        const command = ['chrome-devtools', ...words] as const;
+        return Effect.flatMap(run([...command, '--output-format', 'json']), ({ stdout }) => decodeAnswer(stdout).pipe(Effect.mapError(ExtensionError.from({ _tag: 'Undecodable' }, command.join(' ')))));
+    };
     static readonly connect = Effect.flatMap(run(['chrome-devtools', 'status']), ({ stdout }) => (stdout.includes('--auto-connect') ? Effect.void : run(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'])));
     static readonly flatten = (control: Control): Array.NonEmptyReadonlyArray<Control> => [control, ...(control.children ?? []).flatMap(DevTools.flatten)];
     static readonly #header = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));
@@ -106,12 +109,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     }
 
     get item() {
-        return Effect.flatMap(this.read, (controls) =>
-            Effect.fromOption(
-                Option.flatMapNullishOr(Option.fromNullishOr(Array.headNonEmpty(controls).url), (url) => DevTools.pattern.exec(url)?.pathname.groups['item']),
-                () => new Cause.NoSuchElementError(`${this.url} shows no item page`),
-            ),
-        );
+        return this.#find((controls) => Option.flatMapNullishOr(Option.fromNullishOr(Array.headNonEmpty(controls).url), (url) => DevTools.pattern.exec(url)?.pathname.groups['item']), 'shows no item page');
     }
 
     navigate(url: string) {
@@ -119,24 +117,23 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     }
 
     named(role: string, name: string) {
-        return Effect.flatMap(this.read, (controls) =>
-            Effect.fromOption(
-                Array.findFirst(controls, (control) => control.role === role && control.name === name),
-                () => new Cause.NoSuchElementError(`${this.url} shows no ${role} "${name}"`),
-            ),
+        return this.#find(
+            Array.findFirst((control: Control) => control.role === role && control.name === name),
+            `shows no ${role} "${name}"`,
         );
     }
 
     act<A, E, R>(want: Want, trigger: Effect.Effect<A, E, R>) {
         const observed = Formatter.formatJson([want, 'web-extension:devtools:observed', '[role=alert], [aria-live=assertive], [role=dialog] h4']);
-        return DevTools.invoke('evaluate_script', `() => (${DevTools.#observe.toString()})(...${observed})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false').pipe(
-            Effect.andThen(trigger),
-            Effect.andThen(DevTools.invoke('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, key))(...${observed})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false')),
-        );
+        const evaluate = (body: string) => DevTools.invoke('evaluate_script', `() => (${body})(...${observed})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false');
+        return evaluate(DevTools.#observe.toString()).pipe(Effect.andThen(trigger), Effect.andThen(evaluate('(_, key) => Reflect.get(globalThis, key)')));
     }
 
     press(role: string, name: string, want?: Want) {
-        return Effect.flatMap(this.named(role, name), ({ id }) => UndefinedOr.match(want, { onUndefined: () => DevTools.invoke('click', `${this.id}`, id), onDefined: (settled) => this.act(settled, DevTools.invoke('click', `${this.id}`, id)) }));
+        return Effect.flatMap(this.named(role, name), ({ id }) => {
+            const click = DevTools.invoke('click', `${this.id}`, id);
+            return want === undefined ? click : this.act(want, click);
+        });
     }
 
     fill(name: string, value: string) {
@@ -152,12 +149,14 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     }
 
     upload(drop: string, file: string, alt: string) {
-        return Effect.flatMap(this.read, (controls) =>
-            Effect.fromOption(
-                Array.findFirst(controls, ({ role, name = '' }) => role === 'button' && name.startsWith(drop) && name.endsWith('Drop image here')),
-                () => new Cause.NoSuchElementError(`${this.url} offers no ${drop} drop target`),
-            ),
+        return this.#find(
+            Array.findFirst(({ role, name = '' }: Control) => role === 'button' && name.startsWith(drop) && name.endsWith('Drop image here')),
+            `offers no ${drop} drop target`,
         ).pipe(Effect.flatMap(({ id }) => this.act({ _tag: 'Present', value: `img[alt=${Formatter.formatJson(alt)}]` }, DevTools.invoke('upload_file', `${this.id}`, id, file))));
+    }
+
+    #find<A>(select: (controls: Array.NonEmptyReadonlyArray<Control>) => Option.Option<A>, missing: string) {
+        return Effect.flatMap(this.read, (controls) => Effect.fromOption(select(controls), () => new Cause.NoSuchElementError(`${this.url} ${missing}`)));
     }
 }
 

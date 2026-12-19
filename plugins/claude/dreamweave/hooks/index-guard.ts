@@ -17,8 +17,7 @@ const POINTER: readonly (readonly [RegExp, string])[] = [
     [/^Saving a memory is a two-step process:\n\n\*\*Step 1\*\* — write /mv, 'Write '],
     [new RegExp(`^- \`${RegExp.escape(Memories.indexName)}\` is always loaded into your conversation context.*\\n`, 'mv'), ''],
 ];
-const MARKER = '\n\n[... skill content truncated for compaction; use Read on the skill path if you need the full text]';
-const CUT = new RegExp(`(?<head>### Skill: (?<name>[^\\n]+)(?:(?!\\n\\n)[^])*?\\n\\n)(?<prefix>(?:(?!### Skill: )[^])*?)${RegExp.escape(MARKER)}`, 'gv');
+const CUT = /(?<head>### Skill: (?<name>[^\n]+)\n(?:[^\n]+\n)*\n)(?<prefix>(?:(?!### Skill: ).)*?)\n\n\[\.\.\. skill content truncated for compaction; use Read on the skill path if you need the full text\]/gsv;
 const RECALLED_FILE = /\b(?<stem>[0-9a-z]+(?:-[0-9a-z]+)*)\.md\b/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -28,10 +27,7 @@ const decodeFilePathInput = Schema.decodeUnknownOption(FilePathInput);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isDirectTopicFile = (path: Path.Path, folder: string, target: string): boolean => {
-    const base = path.basename(target);
-    return path.dirname(target) === folder && !base.startsWith('.') && base.endsWith('.md') && base !== Memories.indexName;
-};
+const isDirectTopicFile = (path: Path.Path, folder: string, target: string): boolean => path.dirname(target) === folder && Memories.isTopicFile(path.basename(target));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -112,13 +108,12 @@ const indexGuard = {
                                             const saved = yield* Array.isReadonlyArrayEmpty(names) ? Effect.succeed(Record.empty<string, string>()) : Memories.use((m) => m.getSkills(names));
                                             return {
                                                 ...answer,
-                                                text: text.replaceAll(
-                                                    CUT,
-                                                    (_, head: string, name: string, prefix: string) =>
-                                                        `${head}${Option.fromUndefinedOr(saved[name]).pipe(
-                                                            Option.filter((full) => full.length > prefix.length && full.startsWith(prefix)),
-                                                            Option.getOrElse(() => `${prefix}${MARKER}`),
-                                                        )}`,
+                                                text: text.replaceAll(CUT, (match, head: string, name: string, prefix: string) =>
+                                                    Option.fromUndefinedOr(saved[name]).pipe(
+                                                        Option.filter((full) => full.length > prefix.length && full.startsWith(prefix)),
+                                                        Option.map((full) => head + full),
+                                                        Option.getOrElse(() => match),
+                                                    ),
                                                 ),
                                             };
                                         }),

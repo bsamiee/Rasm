@@ -1,7 +1,7 @@
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { ThemeKey } from 'claude-code';
-import { Array, Cause, Context, Data, Effect, HashMap, Number, Option, Predicate, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Data, Effect, HashMap, Option, Predicate, Stream, Struct, SubscriptionRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,47 +27,32 @@ const plain = (line: Line): string => line.map((run) => (Predicate.isString(run)
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state/activity', {
-    make: Effect.all([Engine, Ui, SecureRandom.SecureRandom, SubscriptionRef.make({ running: HashMap.empty<Label, number>(), last: Option.none<Outcome>(), notices: HashMap.empty<string, Line>() })]).pipe(
-        Effect.map(
-            ([engine, ui, random, state]) =>
-                ({
-                    track: <A, E, R>(label: Label, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-                        Effect.uninterruptibleMask((restore) =>
-                            SubscriptionRef.update(state, (held) => ({ ...held, running: HashMap.modifyAt(held.running, label, (current) => Option.some(Option.getOrElse(current, () => 0) + 1)) })).pipe(
-                                Effect.andThen(
-                                    restore(effect).pipe(
-                                        Effect.ensuring(
-                                            SubscriptionRef.update(state, (held) => ({
-                                                ...held,
-                                                running: HashMap.modifyAt(held.running, label, (current) =>
-                                                    current.pipe(
-                                                        Option.map(Number.decrement),
-                                                        Option.filter((next) => next > 0),
-                                                    ),
-                                                ),
-                                            })),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    report: (last: Option.Option<Outcome>) => SubscriptionRef.update(state, (held) => ({ ...held, last })),
-                    notice: (line: Line) =>
-                        random.uuidV7().pipe(
-                            Effect.tap((id) => SubscriptionRef.update(state, (held) => ({ ...held, notices: HashMap.set(held.notices, id, line) }))),
-                            Effect.flatMap(ui.placed.place),
-                            Effect.map(Struct.get('isPlaced')),
-                            Effect.tapError((error) => Effect.logWarning('notice not placed', Cause.fail(error))),
-                            Effect.orElseSucceed(() => false),
-                            Effect.flatMap((isPlaced) => (isPlaced ? Effect.void : engine.deliver(Engine.Delivery.Transcript({ text: plain(line) })))),
-                        ),
-                    stream: SubscriptionRef.changes(state).pipe(
-                        Stream.map(({ running, last, notices }) => ({ marks: [...LABELS.filter((label) => HashMap.has(running, label)).map((text): Mark => ({ line: [text], color: 'remember' })), ...last.pipe(Option.map(markOf), Option.toArray)], notices })),
-                        Stream.changes,
-                    ),
-                }) as const,
-        ),
-    ),
+    make: Effect.gen(function* () {
+        const [engine, ui, random, state] = yield* Effect.all([Engine, Ui, SecureRandom.SecureRandom, SubscriptionRef.make({ running: HashMap.empty<Label, number>(), last: Option.none<Outcome>(), notices: HashMap.empty<string, Line>() })]);
+        const change = (label: Label, delta: number) => SubscriptionRef.update(state, (held) => ({ ...held, running: HashMap.modifyAt(held.running, label, (count) => Option.liftPredicate(Option.getOrElse(count, () => 0) + delta, (remaining) => remaining > 0)) }));
+        return {
+            track: <A, E, R>(label: Label, effect: Effect.Effect<A, E, R>) =>
+                Effect.acquireUseRelease(
+                    change(label, 1),
+                    () => effect,
+                    () => change(label, -1),
+                ),
+            report: (last: Option.Option<Outcome>) => SubscriptionRef.update(state, (held) => ({ ...held, last })),
+            notice: (line: Line) =>
+                random.uuidV7().pipe(
+                    Effect.tap((id) => SubscriptionRef.update(state, (held) => ({ ...held, notices: HashMap.set(held.notices, id, line) }))),
+                    Effect.flatMap(ui.placed.place),
+                    Effect.map(Struct.get('isPlaced')),
+                    Effect.tapError((error) => Effect.logWarning('notice not placed', Cause.fail(error))),
+                    Effect.orElseSucceed(() => false),
+                    Effect.flatMap((isPlaced) => (isPlaced ? Effect.void : engine.deliver(Engine.Delivery.Transcript({ text: plain(line) })))),
+                ),
+            stream: SubscriptionRef.changes(state).pipe(
+                Stream.map(({ running, last, notices }) => ({ marks: [...LABELS.filter((label) => HashMap.has(running, label)).map((text): Mark => ({ line: [text], color: 'remember' })), ...last.pipe(Option.map(markOf), Option.toArray)], notices })),
+                Stream.changes,
+            ),
+        };
+    }),
 }) {
     static readonly Outcome = Outcome;
     static readonly plain = plain;

@@ -6,13 +6,11 @@ import { ExtendScriptDebugSession } from '@rasm/extendscript/debug-adapter';
 import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import type { DebugProtocol } from '@vscode/debugprotocol';
-import { Array, Cause, Context, Deferred, Effect, FileSystem, Layer, Number, Option, Path, Predicate, Queue, Ref, Schema, Struct, Tuple } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, FileSystem, Layer, Number, Option, Path, Predicate, Queue, Ref, Result, Schema, Struct, Tuple } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SPECIFIER = 'indesign-20';
-const ENGINE = 'main';
 const REQUIRED = createRequire(import.meta.url);
 const DEBUGGER = fileURLToPath(new URL('./fake-extendscript-debugger.ts', import.meta.url));
 
@@ -28,9 +26,10 @@ const Control = Schema.Struct({
     closed: fn<() => Promise<void>>(),
     launched: fn<() => Promise<void>>(),
 });
-const Wire = Schema.fromJsonString(Schema.Unknown);
 const Response = Schema.Struct({ type: Schema.Literal('response'), request_seq: Schema.Int, command: Schema.String, success: Schema.Boolean, body: Schema.optionalKey(Schema.Unknown), message: Schema.optionalKey(Schema.String) });
 const Event = Schema.Struct({ type: Schema.Literal('event'), event: Schema.String, body: Schema.optionalKey(Schema.Unknown) });
+const writeWire = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const readWire = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Union([Response, Event])));
 const Breakpoints = Schema.Struct({ breakpoints: Schema.Array(Schema.Struct({ id: Schema.Int, verified: Schema.Boolean, line: Schema.Int })) });
 const HostBreakpoints = Schema.Tuple([
     Schema.Literal('setBreakpoints'),
@@ -61,7 +60,9 @@ class DebuggerCore extends Context.Service<DebuggerCore>()('@rasm/test-extendscr
 const makeSession = Effect.fnUntraced(function* () {
     const { fs, path, folder, control } = yield* DebuggerCore;
     vi.stubEnv('EXTENDSCRIPT_DEBUG', folder);
-    control.open({ specifier: SPECIFIER, engines: ['other', ENGINE] });
+    const target = { specifier: 'indesign', engine: 'main' };
+    const specifier = `${target.specifier}-20`;
+    control.open({ specifier, engines: ['other', target.engine] });
     const session = yield* Effect.acquireRelease(
         Effect.sync(() => {
             const client = new ExtendScriptDebugSession();
@@ -79,25 +80,25 @@ const makeSession = Effect.fnUntraced(function* () {
             }).pipe(Effect.orDie),
     );
     const next = yield* Ref.make(1);
-    const responses = new Map<number, Deferred.Deferred<unknown>>();
-    const events = yield* Queue.unbounded<unknown>();
+    const responses = new Map<number, Deferred.Deferred<typeof Response.Type>>();
+    const events = yield* Queue.unbounded<typeof Event.Type, Schema.SchemaError>();
     yield* Effect.acquireRelease(
         Effect.sync(() =>
             session.onDidSendMessage((message) => {
-                const wire = Schema.decodeSync(Wire)(Schema.encodeSync(Wire)(message));
-                Option.liftPredicate(wire, Schema.is(Response)).pipe(
-                    Option.match({
-                        onNone: () => {
-                            Queue.offerUnsafe(events, wire);
-                        },
-                        onSome: (reply) => {
-                            Array.fromNullishOr(responses.get(reply.request_seq)).forEach((pending) => {
-                                Deferred.doneUnsafe(pending, Effect.succeed(reply));
-                            });
-                            responses.delete(reply.request_seq);
-                        },
-                    }),
-                );
+                Result.match(readWire(writeWire(message)), {
+                    onFailure: (failed) => {
+                        Queue.failCauseUnsafe(events, Cause.fail(failed));
+                    },
+                    onSuccess: (frame) =>
+                        frame.type === 'event'
+                            ? Queue.offerUnsafe(events, frame)
+                            : Option.fromUndefinedOr(responses.get(frame.request_seq)).pipe(
+                                  Option.map((response) => {
+                                      responses.delete(frame.request_seq);
+                                      return Deferred.doneUnsafe(response, Effect.succeed(frame));
+                                  }),
+                              ),
+                });
             }),
         ),
         (subscription) =>
@@ -107,11 +108,11 @@ const makeSession = Effect.fnUntraced(function* () {
     );
     const send = Effect.fnUntraced(function* (command: string, args: unknown = {}) {
         const seq = yield* Ref.getAndUpdate(next, Number.increment);
-        const response = yield* Deferred.make<unknown>();
+        const response = yield* Deferred.make<typeof Response.Type>();
         responses.set(seq, response);
         const message: DebugProtocol.Request = { seq, type: 'request', command, arguments: args };
         session.handleMessage(message);
-        return { response: Deferred.await(response).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Response))) };
+        return { response: Deferred.await(response) };
     });
     const request = Effect.fnUntraced(function* (command: string, args?: unknown) {
         const { response } = yield* send(command, args);
@@ -120,13 +121,10 @@ const makeSession = Effect.fnUntraced(function* () {
         return answered.body;
     });
     const event = (name: string) =>
-        Queue.take(events).pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(Event)),
-            Effect.map((message) => {
-                assert.strictEqual(message.event, name);
-                return message.body;
-            }),
-        );
+        Effect.map(Queue.take(events), (frame) => {
+            assert.strictEqual(frame.event, name);
+            return frame.body;
+        });
     const open = Effect.fnUntraced(function* (command: 'attach' | 'launch', args: unknown, configure: Effect.Effect<unknown, Error> = Effect.void) {
         const { response } = yield* send(command, args);
         const configured = event('initialized').pipe(Effect.andThen(configure), Effect.andThen(request('configurationDone')), Effect.andThen(response));
@@ -138,6 +136,8 @@ const makeSession = Effect.fnUntraced(function* () {
         path,
         folder,
         control,
+        specifier,
+        target,
         request,
         refused: (command: string, args?: unknown) =>
             send(command, args).pipe(
@@ -149,10 +149,10 @@ const makeSession = Effect.fnUntraced(function* () {
         calls,
         commands: (...names: readonly string[]) => calls().filter(([name]) => Predicate.isString(name) && names.includes(name)),
         launched: Effect.tryPromise({ try: () => control.launched(), catch: (cause) => new Cause.UnknownError(cause) }),
-        attach: (linesStartAt1 = true) => Effect.andThen(request('initialize', { linesStartAt1 }), open('attach', { specifier: 'indesign', engine: ENGINE })),
+        attach: (linesStartAt1 = true) => Effect.andThen(request('initialize', { linesStartAt1 }), open('attach', target)),
         stopped: (body: object = {}) =>
             Effect.andThen(
-                Effect.sync(() => control.emit(SPECIFIER, 'OnESTKBreak', { '@engine': ENGINE, stack: { frameinfo: 'root' }, ...body })),
+                Effect.sync(() => control.emit(specifier, 'OnESTKBreak', { '@engine': target.engine, stack: { frameinfo: 'root' }, ...body })),
                 event('stopped'),
             ),
     };
@@ -166,24 +166,24 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
         Effect.fnUntraced(function* () {
             const session = yield* makeSession();
             assert.isTrue(yield* session.attach());
-            assert.deepStrictEqual(yield* session.request('threads'), { threads: [{ id: 1, name: ENGINE }] });
+            assert.deepStrictEqual(yield* session.request('threads'), { threads: [{ id: 1, name: session.target.engine }] });
             assert.deepStrictEqual(session.commands('resolve', 'running'), [
-                ['resolve', 'indesign'],
-                ['running', SPECIFIER],
+                ['resolve', session.target.specifier],
+                ['running', session.specifier],
             ]);
         }),
     );
 
     suite.effect.each([
-        { refusal: 'an application that is not running', settings: { running: false }, engine: ENGINE },
-        { refusal: 'an engine the application lacks', settings: {}, engine: 'absent' },
+        { refusal: 'an application that is not running', settings: { running: false }, request: {} },
+        { refusal: 'an engine the application lacks', settings: {}, request: { engine: 'absent' } },
     ])(
         'refuses to attach to $refusal',
-        Effect.fnUntraced(function* ({ settings, engine }) {
+        Effect.fnUntraced(function* ({ settings, request }) {
             const session = yield* makeSession();
             session.control.configure(settings);
             yield* session.request('initialize');
-            assert.isFalse(yield* session.open('attach', { specifier: 'indesign', engine }));
+            assert.isFalse(yield* session.open('attach', { ...session.target, ...request }));
         }),
     );
 
@@ -248,11 +248,11 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
             const session = yield* makeSession();
             session.control.configure({ frames: [{ '@type': 'script', '@file': 'art.jsx', '@line': 3 }] });
             yield* session.attach();
-            session.control.emit('foreign#main', 'OnESTKPrint', { '@engine': ENGINE, '#value': 'foreign' });
-            session.control.emit(SPECIFIER, 'OnESTKPrint', { '@engine': 'other', '#value': 'other' });
-            session.control.emit(SPECIFIER, 'OnESTKPrint', { '@engine': ENGINE, '#value': 'drawn' });
+            session.control.emit(`foreign#${session.target.engine}`, 'OnESTKPrint', { '@engine': session.target.engine, '#value': 'foreign' });
+            session.control.emit(session.specifier, 'OnESTKPrint', { '@engine': 'other', '#value': 'other' });
+            session.control.emit(session.specifier, 'OnESTKPrint', { '@engine': session.target.engine, '#value': 'drawn' });
             assert.deepStrictEqual(yield* session.event('output'), { category: 'console', output: 'drawn' });
-            session.control.emit(SPECIFIER, 'OnESTKBreak', { '@engine': 'other', stack: { frameinfo: 'root' } });
+            session.control.emit(session.specifier, 'OnESTKBreak', { '@engine': 'other', stack: { frameinfo: 'root' } });
             assert.deepStrictEqual(yield* session.stopped(), { reason: 'breakpoint', threadId: 1 });
         }),
     );
@@ -274,23 +274,18 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
         Effect.fnUntraced(function* () {
             const session = yield* makeSession();
             const file = session.path.join(session.folder, 'art.jsx');
+            const generatedFrame = { '@type': 'script', '@name': 'draw', '@file': 'generated.jsx', '@line': 7, source: 'var inner = 8;' };
             yield* session.fs.writeFileString(file, 'var width = 4;\nfunction draw() {}');
-            session.control.configure({
-                frames: [
-                    { '@type': 'script', '@file': file, '@line': 3 },
-                    { '@type': 'script', '@name': 'draw', '@file': 'generated.jsx', '@line': 7, source: 'var inner = 8;' },
-                    { '@type': 'native', '@name': 'host' },
-                ],
-            });
+            session.control.configure({ frames: [{ '@type': 'script', '@file': file, '@line': 3 }, generatedFrame, { '@type': 'native', '@name': 'host' }] });
             yield* session.attach(false);
             yield* session.stopped({ stack: { frameinfo: ['root', 'draw', 'native'] } });
             const page = yield* Schema.decodeUnknownEffect(Schema.Struct({ stackFrames: Schema.Tuple([Schema.Struct({ name: Schema.String, line: Schema.Int, source: Schema.Struct({ name: Schema.String, sourceReference: Schema.Int }) })]), totalFrames: Schema.Int }))(
                 yield* session.request('stackTrace', { startFrame: 1, levels: 1 }),
             );
             const [generated] = page.stackFrames;
-            assert.deepStrictEqual([generated.name, generated.line, generated.source.name, page.totalFrames], ['draw', 6, 'generated.jsx', 3]);
-            assert.deepStrictEqual(yield* session.request('source', { sourceReference: generated.source.sourceReference }), { content: 'var inner = 8;' });
-            assert.deepStrictEqual(yield* session.request('stackTrace', { startFrame: 0, levels: 1 }), { stackFrames: [{ id: 0, name: '[anonymous]', source: { name: 'art.jsx', path: file, sourceReference: 0 }, line: 2, column: 0 }], totalFrames: 3 });
+            assert.deepStrictEqual([generated.name, generated.line, generated.source.name, page.totalFrames], [generatedFrame['@name'], 6, generatedFrame['@file'], 3]);
+            assert.deepStrictEqual(yield* session.request('source', { sourceReference: generated.source.sourceReference }), { content: generatedFrame.source });
+            assert.deepStrictEqual(yield* session.request('stackTrace', { startFrame: 0, levels: 1 }), { stackFrames: [{ id: 0, name: '[anonymous]', source: { name: session.path.basename(file), path: file, sourceReference: 0 }, line: 2, column: 0 }], totalFrames: 3 });
         }),
     );
 
@@ -392,15 +387,16 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
         Effect.fnUntraced(function* () {
             const session = yield* makeSession();
             yield* session.attach();
-            session.control.emit(SPECIFIER, 'OnESTKEngineName', { '@old': ENGINE, '@new': 'art-engine' });
-            session.control.emit(SPECIFIER, 'OnESTKPrint', { '@engine': 'art-engine', '#value': 'renamed' });
+            const rename = { '@old': session.target.engine, '@new': 'art-engine' };
+            session.control.emit(session.specifier, 'OnESTKEngineName', rename);
+            session.control.emit(session.specifier, 'OnESTKPrint', { '@engine': rename['@new'], '#value': 'renamed' });
             assert.deepStrictEqual(yield* session.event('output'), { category: 'console', output: 'renamed' });
-            assert.deepStrictEqual(yield* session.request('threads'), { threads: [{ id: 1, name: 'art-engine' }] });
-            yield* session.stopped({ '@engine': 'art-engine' });
+            assert.deepStrictEqual(yield* session.request('threads'), { threads: [{ id: 1, name: rename['@new'] }] });
+            yield* session.stopped({ '@engine': rename['@new'] });
             yield* session.request('disconnect', { terminateDebuggee: false });
             assert.deepStrictEqual(session.commands('command', 'setBreakpoints'), [
-                ['setBreakpoints', SPECIFIER, { '@engine': 'art-engine', '@flags': 1024, breakpoint: [] }],
-                ['command', SPECIFIER, 'art-engine', 'continue', { shutdown: true }],
+                ['setBreakpoints', session.specifier, { '@engine': rename['@new'], '@flags': 1024, breakpoint: [] }],
+                ['command', session.specifier, rename['@new'], 'continue', { shutdown: true }],
             ]);
         }),
     );
@@ -411,7 +407,7 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
             const session = yield* makeSession();
             yield* session.attach();
             yield* session.request('disconnect', { terminateDebuggee: true });
-            assert.deepStrictEqual(session.commands('command', 'setBreakpoints'), [['command', SPECIFIER, ENGINE, 'halt', { shutdown: true }]]);
+            assert.deepStrictEqual(session.commands('command', 'setBreakpoints'), [['command', session.specifier, session.target.engine, 'halt', { shutdown: true }]]);
         }),
     );
 
@@ -420,7 +416,7 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
         Effect.fnUntraced(function* () {
             const session = yield* makeSession();
             yield* session.attach();
-            session.control.emit(SPECIFIER, 'OnESTKEngineName', { '@old': ENGINE, '@new': '' });
+            session.control.emit(session.specifier, 'OnESTKEngineName', { '@old': session.target.engine, '@new': '' });
             yield* session.event('terminated');
             assert.isTrue(yield* session.refused('threads'));
         }),
@@ -441,7 +437,7 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
                 scopes: [local],
             } = yield* Schema.decodeUnknownEffect(Scopes)(yield* session.request('scopes', { frameId: 0 }));
             yield* session.request(command);
-            assert.deepStrictEqual(session.commands('command'), [['command', SPECIFIER, ENGINE, hostCommand]]);
+            assert.deepStrictEqual(session.commands('command'), [['command', session.specifier, session.target.engine, hostCommand]]);
             assert.deepStrictEqual([yield* session.refused('exceptionInfo'), yield* session.refused('variables', { variablesReference: local.variablesReference })], [true, true]);
             assert.deepStrictEqual(yield* session.stopped(), { reason: stop, threadId: 1 });
         }),
@@ -461,7 +457,7 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
             assert.isTrue(
                 yield* session.open(
                     'launch',
-                    { specifier: 'indesign', program: file, engine: ENGINE, stopOnEntry },
+                    { ...session.target, program: file, stopOnEntry },
                     Effect.gen(function* () {
                         const { breakpoints } = yield* Schema.decodeUnknownEffect(Breakpoints)(yield* session.request('setBreakpoints', { source: { path: file }, breakpoints: [{ line: breakpoint }, { line: 500 }] }));
                         assert.deepStrictEqual(breakpoints.map(Struct.pick(['line', 'verified'])), [
@@ -473,7 +469,7 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
             );
             yield* session.launched;
             const launched = yield* Schema.decodeUnknownEffect(LaunchCall)(session.commands('eval')[0]).pipe(Effect.map(Tuple.get(3)));
-            assert.deepStrictEqual([launched.file, launched.debug, launched.breakpoints], [file, stopOnEntry ? 2 : 1, { '@engine': ENGINE, '@flags': 1024, breakpoint: [{ '@file': file, '@line': hostLine, '@enabled': true }] }]);
+            assert.deepStrictEqual([launched.file, launched.debug, launched.breakpoints], [file, stopOnEntry ? 2 : 1, { '@engine': session.target.engine, '@flags': 1024, breakpoint: [{ '@file': file, '@line': hostLine, '@enabled': true }] }]);
             assert.strictEqual(launched.source.split('\n').findIndex((line) => line.includes('marked')) + 1, hostLine);
             assert.throws(() => {
                 runEcmaScript(launched.source, 3);
@@ -493,7 +489,7 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
             const file = session.path.join(session.folder, 'print.jsx');
             yield* session.fs.writeFileString(file, '"proof";');
             yield* session.request('initialize');
-            yield* session.open('launch', { specifier: 'indesign', program: file, engine: ENGINE });
+            yield* session.open('launch', { ...session.target, program: file });
             yield* session.launched;
             session.control.finish({ value: { '@type': 'string', '#value': 'proof' } });
             assert.deepStrictEqual(yield* session.event('output'), { category: 'stdout', output: 'proof\n' });

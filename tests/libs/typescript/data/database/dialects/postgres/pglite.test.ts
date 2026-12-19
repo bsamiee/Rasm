@@ -86,7 +86,7 @@ const mapped = SqlSchema.findAll({
 layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
     shared.layer(Layer.effectDiscard(SqlClient.SqlClient.use((sql) => sql`DROP SCHEMA IF EXISTS public CASCADE`.pipe(Effect.andThen(sql`CREATE SCHEMA public`)))), { buildPerTest: true })('in a fresh schema', (it) => {
         reconciliationCases(it, postgres);
-        relationalCases(it, postgres);
+        relationalCases.register(it, postgres);
 
         it.effect(
             'refuses non-finite values in finite, decimal, and instant columns',

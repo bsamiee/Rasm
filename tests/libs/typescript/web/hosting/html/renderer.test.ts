@@ -30,18 +30,19 @@ const DrawingsPage = Html.component({ name: 'DrawingsPage', props: DrawingsProps
 
 const renderPage = Effect.fn('renderPage')(
     function* (props: DrawingsProps, options: Parameters<typeof Renderer.render>[2] = {}) {
-        const response = HttpServerResponse.toWeb(yield* Renderer.render(DrawingsPage, props, { includeProps: true, noncePlaceholder: NONCE_PLACEHOLDER, ...options }));
+        const response = HttpServerResponse.toWeb(yield* Renderer.render(DrawingsPage, props, { includeProps: true, ...options }));
         return { headers: response.headers, html: yield* Effect.promise(() => response.text()) };
     },
-    Effect.provide([Layer.effect(Renderer, Renderer.make({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html(SHELL))) })), SecureRandom.layerWebCrypto]),
+    Effect.provide([Layer.effect(Renderer, Renderer.make({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html(SHELL))) }, { noncePlaceholder: NONCE_PLACEHOLDER })), SecureRandom.layerWebCrypto]),
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'renders a valid HTML document with template tags, head metadata, and escaped title',
+    'renders valid HTML with escaped title text and preserves that text in hydration state',
     Effect.fnUntraced(function* () {
-        const { headers, html } = yield* renderPage({ title: '</script><script>alert(1)</script>', sheet: 'Sheet A-101' });
+        const input = { title: '</script><script>alert(1)</script>', sheet: 'Sheet A-101' };
+        const { headers, html } = yield* renderPage(input);
         const head = html.slice(html.indexOf('<head>'), html.indexOf('</head>'));
         yield* validateHtml(html);
         assert.deepStrictEqual(
@@ -57,19 +58,9 @@ it.effect(
             },
             { type: 'text/html; charset=utf-8', language: true, icon: true, titles: 1, title: true, description: true, body: true, placeholderLeft: false },
         );
-    }),
-);
-
-it.effect(
-    'serializes state safely so no payload breaks out of script and HtmlHydrate.decodeProps recovers props',
-    Effect.fnUntraced(function* () {
-        const input = { title: '</script><script>alert(1)</script>', sheet: 'Sheet A-101' };
-        const { html } = yield* renderPage(input);
-        const match = /<script type="application\/json" id="state"[^>]*>(?<json>[\s\S]*?)<\/script>/v.exec(html);
-        const rawJson = yield* Effect.fromNullishOr(match?.groups?.['json']);
-        const state = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(rawJson);
-        const decoded = yield* HtmlHydrate.decodeProps(DrawingsPage, state);
-        assert.deepStrictEqual({ injected: html.split('<script>alert(1)').length - 1, decoded }, { injected: 0, decoded: input });
+        const state = yield* Effect.fromNullishOr(/<script type="application\/json" id="state"[^>]*>(?<json>[\s\S]*?)<\/script>/v.exec(html)?.groups?.['json']).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))));
+        assert.deepStrictEqual(yield* HtmlHydrate.decodeProps(DrawingsPage, state), input);
+        assert.notInclude(html, '<script>alert(1)');
     }),
 );
 
@@ -107,8 +98,9 @@ it.effect(
 it.effect(
     'sets no content security policy for a page stating none',
     Effect.fnUntraced(function* () {
-        const { headers } = yield* renderPage({ title: 'Drawings', sheet: 'Sheet A-101' });
-        assert.isFalse(headers.has('content-security-policy'));
+        const { headers, html } = yield* renderPage({ title: 'Drawings', sheet: 'Sheet A-101' });
+        assert.isNull(headers.get('content-security-policy'));
+        assert.notMatch(html, /\bnonce\s*=/v);
     }),
 );
 
@@ -137,17 +129,18 @@ it.effect(
 );
 
 it.layer(layer)('shells read from a folder', (methods) => {
+    const files = { 'index.html': 'root index', 'plans/index.html': 'plans index', 'sheet.html': 'sheet' };
     methods.effect.each([
-        { template: '/', shell: 'root index' },
-        { template: '/plans/', shell: 'plans index' },
-        { template: '/sheet.html', shell: 'sheet' },
-    ])(
-        'resolves $template to the file holding "$shell"',
-        Effect.fnUntraced(function* ({ template, shell }) {
-            const [root, path, fileSystem] = yield* Effect.all([temporaryFolder({ 'index.html': 'root index', 'plans/index.html': 'plans index', 'sheet.html': 'sheet' }), Path.Path, FileSystem.FileSystem]);
+        { template: '/', file: 'index.html' },
+        { template: '/plans/', file: 'plans/index.html' },
+        { template: '/sheet.html', file: 'sheet.html' },
+    ] as const)(
+        'resolves $template to $file',
+        Effect.fnUntraced(function* ({ template, file }) {
+            const [root, path, fileSystem] = yield* Effect.all([temporaryFolder(files), Path.Path, FileSystem.FileSystem]);
             const renderer = yield* Renderer.make({ root, path, fileSystem });
 
-            assert.strictEqual(yield* renderer.shell(template), shell);
+            assert.strictEqual(yield* renderer.shell(template), files[file]);
         }),
     );
 

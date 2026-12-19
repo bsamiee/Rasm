@@ -29,16 +29,9 @@ describe(Lut, () => {
         const lines = HALF_GREEN.toCube({ title: 'Half Green' }).split('\n');
         const points = lines.filter((line) => /^\d/v.test(line)).map((line) => line.split(' ').map(Number));
         assert.includeMembers(lines, ['TITLE "Half Green"', `LUT_3D_SIZE ${SIZE}`]);
-        assert.strictEqual(points.length, SIZE ** 3);
         assert.deepStrictEqual(
-            [0, 1, SIZE, SIZE ** 2, SIZE ** 3 - 1].map((index) => points[index]),
-            [
-                [0, 0, 0],
-                [0.25, 0, 0],
-                [0, 0.125, 0],
-                [0, 0, 0.25],
-                [1, 0.5, 1],
-            ],
+            points,
+            Array.from({ length: SIZE ** 3 }, (_, index) => [(index % SIZE) / 4, (Math.floor(index / SIZE) % SIZE) / 8, Math.floor(index / SIZE ** 2) / 4]),
         );
     });
 

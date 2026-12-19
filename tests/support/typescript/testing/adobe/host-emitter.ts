@@ -1,31 +1,30 @@
 import { getEventListeners } from 'node:events';
-import { Deferred, Effect, Number } from 'effect';
+import { Effect, Number } from 'effect';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class HostEmitter extends EventTarget {
-    readonly #events: readonly string[];
-    readonly #heard = Deferred.makeUnsafe<void>();
-    readonly ready = Deferred.await(this.#heard);
+    readonly #events: ReadonlyMap<string, PromiseWithResolvers<void>>;
+    readonly ready = Effect.promise(async () => {
+        await Promise.all(this.#events.values().map(({ promise }) => promise));
+    });
 
     constructor(events: readonly string[]) {
         super();
-        this.#events = events;
+        this.#events = new Map(events.map((event) => [event, Promise.withResolvers<void>()]));
     }
 
     subscribeToEvent(event: string) {
-        return this.#events.includes(event);
+        return this.#events.has(event);
     }
 
     override addEventListener(...registration: Parameters<EventTarget['addEventListener']>) {
         super.addEventListener(...registration);
-        if (this.#events.every((event) => getEventListeners(this, event).length > 0)) {
-            Deferred.doneUnsafe(this.#heard, Effect.void);
-        }
+        this.#events.get(registration[0])?.resolve();
     }
 
     listenerCount() {
-        return Number.sumAll(this.#events.map((event) => getEventListeners(this, event).length));
+        return Number.sumAll(this.#events.keys().map((event) => getEventListeners(this, event).length));
     }
 }
 

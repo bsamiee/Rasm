@@ -4,6 +4,10 @@ import { Array, Option, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const POSITIONS = '0123456789';
+const Offset = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: POSITIONS.length }));
+const Bounds = Schema.Tuple([Offset, Offset]);
+
 it.each([
     { start: 3, end: 3, decoded: Option.some(Span.make({ start: 3, end: 3 })) },
     { start: 3, end: 2, decoded: Option.none() },
@@ -31,11 +35,15 @@ it.each([
     assert.deepStrictEqual(first.intersection(second), shared);
 });
 
-it.prop('holds an offset in the intersection of two spans exactly when both spans hold it', { first: Span, second: Span }, ({ first, second }) => {
-    const bounds = [first.start, first.end, second.start, second.end].flatMap((bound) => [bound - 1, bound]);
+it.prop('intersects the text positions shared by two spans', { first: Bounds, second: Bounds }, ({ first, second }) => {
+    const range = ([left, right]: readonly [number, number]) => Span.make({ start: Math.min(left, right), end: Math.max(left, right) });
+    const left = range(first);
+    const right = range(second);
+    const positions = ({ start, end }: Span) => new Set(POSITIONS.slice(start, end));
+    const shared = positions(left).intersection(positions(right));
     assert.deepStrictEqual(
-        bounds.map((offset) => Option.exists(first.intersection(second), (shared) => shared.contains(offset))),
-        bounds.map((offset) => first.contains(offset) && second.contains(offset)),
+        Option.map(left.intersection(right), (span) => span.slice(POSITIONS)),
+        shared.size === 0 ? Option.none() : Option.some([...shared].join('')),
     );
 });
 

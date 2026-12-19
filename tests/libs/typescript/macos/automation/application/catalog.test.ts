@@ -15,6 +15,9 @@ const installed = (name: string, identifier: string, options: Partial<Pick<Insta
 const application = (installation: Installation, product = installation.identifier) => ApplicationCatalog.Application.make({ ...Struct.pick(installation, Struct.keys(Installation.fields)), product, channel: Option.none(), drivenBy: Option.none() });
 
 const listing = (installations: readonly Installation[], unreadable: readonly AutomationError[] = []): typeof Installation.Listing.Type => ({ installations, unreadable });
+const lookupRpcs = RpcGroup.make(...Array.filter(AutomationClient.Rpcs.requests.values(), (rpc) => rpc._tag === 'installations' || rpc._tag === 'installation'));
+const location = Schema.decodeSync(ApplicationCatalog.Location);
+const readLocation = Schema.decodeUnknownResult(ApplicationCatalog.Location);
 
 const catalogService = Effect.fnUntraced(function* <E extends Error = never>(
     initial: typeof Installation.Listing.Type,
@@ -22,10 +25,9 @@ const catalogService = Effect.fnUntraced(function* <E extends Error = never>(
 ) {
     const additional = options.additional ?? [];
     const [offered, running, logs] = yield* Effect.all([SubscriptionRef.make(initial), SubscriptionRef.make<readonly Instance[]>(options.instances ?? []), Queue.unbounded<Logger.Options<unknown>>()]);
-    const lookup = RpcGroup.make(...Array.filter(AutomationClient.Rpcs.requests.values(), (rpc) => rpc._tag === 'installations' || rpc._tag === 'installation'));
-    const client = yield* RpcTest.makeClient(lookup).pipe(
+    const client = yield* RpcTest.makeClient(lookupRpcs).pipe(
         Effect.provide(
-            lookup.toLayer({
+            lookupRpcs.toLayer({
                 installations: ({ name }) => Effect.succeed(listing(additional.filter((row) => row.name === name))),
                 installation: ({ url }) =>
                     Effect.fromOption(
@@ -49,11 +51,11 @@ describe('ApplicationCatalog.Location', () => {
         { raw: '/Applications/Canvas & Ink.app', href: 'file:///Applications/Canvas%20&%20Ink.app' },
         { raw: 'file:///Applications/Canvas.app/', href: 'file:///Applications/Canvas.app/' },
     ])('decodes $raw to $href', ({ raw, href }) => {
-        assert.strictEqual(Schema.decodeSync(ApplicationCatalog.Location)(raw).href, href);
+        assert.strictEqual(location(raw).href, href);
     });
 
     it.each(['Canvas.app', ''])('rejects non-URL relative location %j', (raw) => {
-        assert.include(Schema.decodeResult(ApplicationCatalog.Location)(raw).pipe(Result.flip, Result.getOrThrow).message, 'expected URL or absolute path');
+        assert.include(readLocation(raw).pipe(Result.flip, Result.getOrThrow).message, 'expected URL or absolute path');
     });
 });
 
@@ -94,29 +96,24 @@ describe('ApplicationCatalog.lookup', () => {
         }),
     );
 
-    it.effect.each([
-        { query: 'Leaf Reader', prefer: HashSet.make(archive.url.href), expected: archive, more: [archive] },
-        { query: 'Canvas', prefer: HashSet.make(canvas.url.href), expected: preview, more: [] },
-    ])(
-        'prefers an attached copy only for an exact form: $query',
-        Effect.fnUntraced(function* ({ query, prefer, expected, more }) {
-            const found = yield* ApplicationCatalog.lookup({ rows, query, further: Effect.succeed(more), prefer });
-            assert.strictEqual(found.url.href, expected.url.href);
-        }),
-    );
+    const needNoSearch = Effect.die('unneeded application search');
 
-    it.effect(
-        'finds a listed preferred copy without searching further',
-        Effect.fnUntraced(function* () {
-            const found = yield* ApplicationCatalog.lookup({ rows: [...rows, archive], query: 'Leaf Reader', prefer: HashSet.make(archive.url.href), further: Effect.die('unneeded search') });
-            assert.strictEqual(found.url.href, archive.url.href);
+    it.effect.each([
+        { name: 'finds a preferred attachment through further search', listed: rows, query: 'Leaf Reader', prefer: HashSet.make(archive.url.href), expected: archive, further: Effect.succeed([archive]) },
+        { name: 'does not prefer an attachment by prefix', listed: rows, query: 'Canvas', prefer: HashSet.make(canvas.url.href), expected: preview, further: Effect.succeed([]) },
+        { name: 'returns a listed preferred attachment immediately', listed: [...rows, archive], query: 'Leaf Reader', prefer: HashSet.make(archive.url.href), expected: archive, further: needNoSearch },
+        { name: 'searches further when no listed application matches', listed: [canvas], query: 'LFR', prefer: HashSet.empty<string>(), expected: reader, further: Effect.succeed([reader]) },
+    ])(
+        '$name',
+        Effect.fnUntraced(function* ({ listed, query, prefer, expected, further }) {
+            assert.deepStrictEqual(yield* ApplicationCatalog.lookup({ rows: listed, query, further, prefer }), expected);
         }),
     );
 
     it.effect(
         'names the URLs of two preferred copies matching one form',
         Effect.fnUntraced(function* () {
-            const error = yield* Effect.flip(ApplicationCatalog.lookup({ rows: [...rows, archive], query: 'Leaf Reader', further: Effect.die('unneeded search'), prefer: HashSet.make(reader.url.href, archive.url.href) }));
+            const error = yield* Effect.flip(ApplicationCatalog.lookup({ rows: [...rows, archive], query: 'Leaf Reader', further: needNoSearch, prefer: HashSet.make(reader.url.href, archive.url.href) }));
             assert.deepStrictEqual({ reason: error.reason._tag, candidates: error.candidates }, { reason: 'Ambiguous', candidates: [reader.url.href, archive.url.href] });
         }),
     );
@@ -125,16 +122,8 @@ describe('ApplicationCatalog.lookup', () => {
         'names the URLs of two products sharing a display name',
         Effect.fnUntraced(function* () {
             const duplicate = application(installed('Leaf Reader', 'example.other', { folder: 'Other' }));
-            const error = yield* Effect.flip(ApplicationCatalog.lookup({ rows: [reader, duplicate], query: 'Leaf Reader', further: Effect.die('unneeded search') }));
+            const error = yield* Effect.flip(ApplicationCatalog.lookup({ rows: [reader, duplicate], query: 'Leaf Reader', further: needNoSearch }));
             assert.deepStrictEqual({ reason: error.reason._tag, candidates: error.candidates }, { reason: 'Ambiguous', candidates: ['Leaf Reader (file:///Applications/Leaf%20Reader.app/)', 'Leaf Reader (file:///Applications/Other/Leaf%20Reader.app/)'] });
-        }),
-    );
-
-    it.effect(
-        'searches further when no listed application matches',
-        Effect.fnUntraced(function* () {
-            const found = yield* ApplicationCatalog.lookup({ rows: [canvas], query: 'LFR', further: Effect.succeed([reader]) });
-            assert.strictEqual(found.url.href, reader.url.href);
         }),
     );
 });

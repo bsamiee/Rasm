@@ -8,10 +8,6 @@ import { Function, Match, Number, Option, Result, Schema, Struct } from 'effect'
 import type { Xml } from 'effect/encoding';
 import { Theme } from '#/rendition/theme';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CURRENT_COLOR = 'currentColor';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
@@ -92,12 +88,7 @@ const strokesMapped = (ink: Ink, f: (layer: typeof Layer.cases.Stroke.Type) => t
         ),
     });
 
-const painted = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> =>
-    Match.value(paint).pipe(
-        Match.tag('Part', ({ name }) => ({ [property]: CURRENT_COLOR, class: name })),
-        Match.tag('Fixed', ({ color }) => ({ [property]: Theme.paint(color) })),
-        Match.orElse(() => ({ [property]: CURRENT_COLOR })),
-    );
+const painted = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => ({ [property]: paint._tag === 'Fixed' ? Theme.paint(paint.color) : 'currentColor', ...(paint._tag === 'Part' && { class: paint.name }) });
 
 const element = (layer: typeof Layer.Type, precision: number | undefined): Xml.Element =>
     Match.value(layer).pipe(

@@ -5,10 +5,6 @@ import { DateTime, Option } from 'effect';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('conformance standards', () => {
-    it.for(Standard.literals)('reads %s back from its own claim', (standard) => {
-        assert.deepStrictEqual(Standard.of(Standard.claim(standard, DateTime.makeUnsafe('2026-05-01T12:00:00Z'))), Option.some(standard));
-    });
-
     it.for([
         { standard: '2u', designation: 'PDF/A-2u', namespace: 'http://www.aiim.org/pdfa/ns/id/', properties: { part: '2', conformance: 'U' } },
         { standard: '4f', designation: 'PDF/A-4f', namespace: 'http://www.aiim.org/pdfa/ns/id/', properties: { part: '4', conformance: 'F', rev: '2020' } },
@@ -18,7 +14,7 @@ describe('conformance standards', () => {
         { standard: 'ua2', designation: 'PDF/UA-2', namespace: 'http://www.aiim.org/pdfua/ns/id/', properties: { part: '2', rev: '2024' } },
     ] as const)('identifies $designation by the XMP properties of its standard', ({ standard, designation, namespace, properties }) => {
         const claim = Standard.claim(standard, DateTime.makeUnsafe('2026-05-01T12:00:00Z'));
-        assert.deepStrictEqual([Standard.designation(standard), claim.namespace, claim.properties], [designation, namespace, properties]);
+        assert.deepStrictEqual([Standard.of({ namespace, properties }), Standard.designation(standard), claim.namespace, claim.properties], [Option.some(standard), designation, namespace, properties]);
     });
 
     it('claims PDF/VT with a whole second modification date', () => {

@@ -8,9 +8,8 @@ import { DateTime, Option, Result } from 'effect';
 
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
 const binaryHeaders = { 'ce-id': attributes.id, 'ce-source': attributes.source, 'ce-type': attributes.type, 'ce-specversion': '1.0', 'content-type': 'application/json' };
-const data = { quantity: 12, sku: 'SKU-3' };
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const data = { quantity: -7, sku: 'é' };
+const payload = Uint8Array.fromHex('7b227175616e74697479223a2d372c22736b75223a22c3a9227d');
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,9 +23,9 @@ it.each([
 ])('maps binary event attributes to the binding header namespace $headers', ({ binding, headers }) => {
     const encoded = Result.getOrThrow(binding.encode(event));
     assert.deepStrictEqual(encoded.headers, headers);
-    assert.strictEqual(decoder.decode(Option.getOrThrow(encoded.body)), '{"quantity":12,"sku":"SKU-3"}');
+    assertSome(encoded.body, payload);
     assert.strictEqual(binding.mode(headers), 'Binary');
-    const incoming = Result.getOrThrow(binding.decode(headers, encoder.encode('{"quantity":12,"sku":"SKU-3"}')));
+    const incoming = Result.getOrThrow(binding.decode(headers, payload));
     assert.deepStrictEqual(incoming.attributes, { ...attributes, specversion: '1.0', datacontenttype: 'application/json' });
     assertSome(incoming.data, data);
 });

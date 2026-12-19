@@ -12,15 +12,10 @@ const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('copies the URL of the tab with its query, fragment, and non-ASCII characters as the URL standard serializes them', async ({ page, extension, toast }) => {
+it('copies the full serialized URL and replaces it on the first action after the service worker stops', async ({ page, extension, toast }) => {
     await toast.open({ url: 'https://page.test/café/naïve?q=ü&r=a b#ß' });
-
     await extension.act(page);
-
     await expect.poll(() => copied(page)).toBe('https://page.test/caf%C3%A9/na%C3%AFve?q=%C3%BC&r=a%20b#%C3%9F');
-});
-
-it('copies on the first action after its service worker stopped', async ({ page, extension, toast }) => {
     await toast.open({ url: 'https://page.test/after-idle' });
     await extension.stop();
 

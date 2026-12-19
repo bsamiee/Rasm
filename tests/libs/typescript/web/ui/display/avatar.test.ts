@@ -18,7 +18,7 @@ const LocalizedAvatar = Html.component({ name: 'LocalizedAvatar', props: Schema.
 
 it.effect.each([
     { name: 'ipek yılmaz', locale: 'tr', initials: 'İY', dir: 'ltr' },
-    { name: 'e\u0301mile de gaulle', locale: 'fr', initials: 'E\u0301G', dir: 'ltr' },
+    { name: '«e\u0301mile de gaulle»', locale: 'fr', initials: 'E\u0301G', dir: 'ltr' },
     { name: 'علی رضایی', locale: 'fa', initials: 'عر', dir: 'rtl' },
 ])(
     'renders grapheme initials and locale direction for $name',

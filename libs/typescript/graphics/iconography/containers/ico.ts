@@ -7,6 +7,9 @@ import { IconographyError } from '#/errors';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Byte = getU8Codec();
+const Word = getU16Codec();
+const Dword = getU32Codec();
+const Long = getI32Codec();
 const span = 2 ** (8 * Byte.fixedSize);
 const isDimension = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: span })));
 const DimensionByte = transformCodec(
@@ -19,25 +22,24 @@ const IcoEntry = getStructCodec([
     ['height', DimensionByte],
     ['colorCount', Byte],
     ['reserved', Byte],
-    ['planes', getU16Codec()],
-    ['bitCount', getU16Codec()],
-    ['size', getU32Codec()],
-    ['offset', getU32Codec()],
+    ['planes', Word],
+    ['bitCount', Word],
+    ['size', Dword],
+    ['offset', Dword],
 ]);
-const IcoDirectory = getHiddenPrefixCodec(getArrayCodec(IcoEntry, { size: getU16Codec(), requireSizePrefix: true }), [getConstantCodec(Uint8Array.fromHex('00000100'))]);
-const Dword = getU32Codec();
+const IcoDirectory = getHiddenPrefixCodec(getArrayCodec(IcoEntry, { size: Word, requireSizePrefix: true }), [getConstantCodec(Uint8Array.fromHex('00000100'))]);
 const DibHeader = getStructCodec([
-    ['headerSize', getU32Codec()],
-    ['width', getI32Codec()],
-    ['rawHeight', getI32Codec()],
-    ['planes', getU16Codec()],
-    ['bpp', getU16Codec()],
-    ['compression', getU32Codec()],
-    ['imageSize', getU32Codec()],
-    ['xPpm', getI32Codec()],
-    ['yPpm', getI32Codec()],
-    ['colorsUsed', getU32Codec()],
-    ['colorsImportant', getU32Codec()],
+    ['headerSize', Dword],
+    ['width', Long],
+    ['rawHeight', Long],
+    ['planes', Word],
+    ['bpp', Word],
+    ['compression', Dword],
+    ['imageSize', Dword],
+    ['xPpm', Long],
+    ['yPpm', Long],
+    ['colorsUsed', Dword],
+    ['colorsImportant', Dword],
 ]);
 const channelWidth = Match.type<number>().pipe(
     Match.when(16, () => 5),
@@ -47,11 +49,14 @@ const channelWidth = Match.type<number>().pipe(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const uniqueSizes = (subject: string) => (entries: readonly { readonly width: number; readonly height: number }[]) =>
-    Array.findFirst(entries, ({ width, height }, index) => entries.findIndex((other) => other.width === width && other.height === height) !== index).pipe(
+const uniqueSizes = (subject: string) => (entries: readonly { readonly width: number; readonly height: number }[]) => {
+    const packed = ({ width, height }: (typeof entries)[number]) => (width - 1) * span + height;
+    const first = new Map(entries.map((entry, index) => [packed(entry), index] as const).toReversed());
+    return Array.findFirst(entries, (entry, index) => first.get(packed(entry)) !== index).pipe(
         Option.map(({ width, height }) => IconographyError.of({ _tag: 'Conflict', key: `${width}x${height}` }, subject)),
         Effect.transposeOption,
     );
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -107,8 +112,9 @@ const Ico = {
                           const indexed = bpp <= 8;
                           const palette = colorsUsed > 0 || !indexed ? colorsUsed : 2 ** bpp;
                           const xorBase = headerSize + palette * Dword.fixedSize;
-                          const xorStride = Math.ceil((width * bpp) / (8 * Dword.fixedSize)) * Dword.fixedSize;
-                          const andStride = Math.ceil(width / (8 * Dword.fixedSize)) * Dword.fixedSize;
+                          const aligned = (bitsPerPixel: number) => Math.ceil((width * bitsPerPixel) / (8 * Dword.fixedSize)) * Dword.fixedSize;
+                          const xorStride = aligned(bpp);
+                          const andStride = aligned(1);
                           const andBase = xorBase + xorStride * height;
                           yield* andBase > data.byteLength ? malformedBmp() : Effect.void;
                           const rows = Array.makeBy(height, (y) => (rawHeight < 0 ? y : height - 1 - y));
@@ -122,12 +128,13 @@ const Ico = {
                           const colors = indexed ? yield* Effect.fromOption(Option.all(samples.map((index) => Array.get(swatches, index))), () => malformedBmp()) : samples;
                           const channel = (color: number, place: number) => Math.round((((color >>> (place * bits)) & (2 ** bits - 1)) * 255) / (2 ** bits - 1));
                           const straight = colors.map((color) => channel(color, 3));
+                          const andMask = getBitArrayDecoder(andStride);
                           const alphas =
                               bpp === 4 * bits && straight.some((value) => value > 0)
                                   ? straight
                                   : rows.flatMap((row) =>
                                         andBase + (row + 1) * andStride <= data.byteLength
-                                            ? getBitArrayDecoder(andStride)
+                                            ? andMask
                                                   .decode(data, andBase + row * andStride)
                                                   .slice(0, width)
                                                   .map((transparent) => (transparent ? 0 : 255))

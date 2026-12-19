@@ -35,13 +35,16 @@ const HintCase = OpenTui.component({ name: 'HintCase', model: Schema.Null, messa
 
 describe('KeyHints', () => {
     it.effect(
-        'shows the prefix and what it opens, then the idle hints again once the chord ends or Escape cancels it',
+        'distinguishes chord prefixes from actions and restores idle hints after cancellation or completion',
         Effect.fnUntraced(function* () {
             const { root, press } = yield* TuiHarness.play(HintCase, {}, STAGE);
             const texts = () => root.root.all(Locator.tag('text')).map(Locator.textOf);
             yield* root.expect(Locator.text('Cancel project')).toExist();
             const idle = ['ctrl+k Save project', 'ctrl+x Cancel project'];
             assert.deepStrictEqual(texts(), idle);
+            const [prefix, action] = root.root.all(Locator.tag('span')).map(({ props }) => props?.['fg']);
+            assertTrue(prefix instanceof RGBA && action instanceof RGBA);
+            assert.isFalse(prefix.equals(action));
             yield* press('ctrl+k');
             assert.deepStrictEqual(texts(), ['ctrl+k', 'ctrl+s Save project']);
             yield* press('escape');
@@ -50,18 +53,8 @@ describe('KeyHints', () => {
             yield* press('ctrl+k');
             yield* press('ctrl+s');
             assert.deepStrictEqual(texts(), idle);
-            assert.deepStrictEqual(root.root.emitted, [HintEvent.Saved()]);
-        }),
-    );
-
-    it.effect(
-        'colors a key that opens a chord apart from one that acts',
-        Effect.fnUntraced(function* () {
-            const { root } = yield* TuiHarness.play(HintCase, {}, STAGE);
-            yield* root.expect(Locator.text('Cancel project')).toExist();
-            const [prefix, action] = root.root.all(Locator.tag('span')).map(({ props }) => props?.['fg']);
-            assertTrue(prefix instanceof RGBA && action instanceof RGBA);
-            assert.isFalse(prefix.equals(action));
+            yield* press('ctrl+x');
+            assert.deepStrictEqual(root.root.emitted, [HintEvent.Saved(), HintEvent.Cancelled()]);
         }),
     );
 });

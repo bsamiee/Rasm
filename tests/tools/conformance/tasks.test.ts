@@ -23,8 +23,10 @@ const codegen = (...inputs: NonNullable<TargetConfiguration['inputs']>): TargetC
 
 describe('tasks', () => {
     it('accepts ignored outputs, sibling prefixes, hashed executors, store paths, and machine paths on unhashed projects', async ({ workspace }) => {
-        vi.stubEnv('TASK_MODE', 'ci');
-        vi.stubEnv('TASK_TOOL', STORE_TOOL);
+        const environment = { TASK_MODE: 'ci', TASK_TOOL: STORE_TOOL };
+        Object.entries(environment).forEach(([name, value]) => {
+            vi.stubEnv(name, value);
+        });
         const violations = await runRule(workspace, tasksRule, undefined, {
             files: { ...FILES, 'libs/tool/executor.ts': '' },
             projects: {
@@ -32,7 +34,7 @@ describe('tasks', () => {
                     targets: {
                         build: run({
                             cache: true,
-                            inputs: ['{projectRoot}/**/*', '{projectRoot}/../shared/**', { env: 'TASK_MODE' }, { env: 'TASK_TOOL' }],
+                            inputs: ['{projectRoot}/**/*', '{projectRoot}/../shared/**', ...Object.keys(environment).map((env) => ({ env }))],
                             outputs: ['{workspaceRoot}/.artifacts/tsc/{projectName}'],
                             options: { cwd: '{projectRoot}', scratch: `.cache${tmpdir()}` },
                             configurations: { release: { command: 'echo 2001-01-01T00:00:00Z' } },

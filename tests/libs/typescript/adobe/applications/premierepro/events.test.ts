@@ -1,7 +1,7 @@
 import { assert, layer } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { events } from '@rasm/premierepro/events';
-import { Effect, Fiber, Stream, Struct } from 'effect';
+import { Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
 import { FakePremierePro, premiereProTestLayer } from '#/fake-premiere-pro';
 
@@ -18,7 +18,10 @@ layer(premiereProTestLayer, { buildPerTest: true })('events', (it) => {
             names.forEach((name) => {
                 emitter.dispatchEvent(new Event(name));
             });
-            assert.sameMembers((yield* Fiber.join(reported)).map(Struct.get('name')), names);
+            assert.sameDeepMembers(
+                yield* Fiber.join(reported),
+                names.map((name) => ({ name, target: Option.none(), detail: Option.none() })),
+            );
             assert.strictEqual(emitter.listenerCount(), 0);
         }),
     );
@@ -26,14 +29,15 @@ layer(premiereProTestLayer, { buildPerTest: true })('events', (it) => {
     it.effect(
         'removes the listeners already added when the application refuses another',
         Effect.fnUntraced(function* () {
-            const { emitter, EventManager, Constants } = yield* FakePremierePro;
+            const { emitter, EventManager } = yield* FakePremierePro;
             const add = EventManager.addGlobalEventListener;
             const cause = new Error('closed host');
-            const refuse = vi.fn<typeof add>().mockThrow(cause);
-            vi.spyOn(EventManager, 'addGlobalEventListener').mockImplementation((name, listener) => (name === Constants.SequenceEvent.ACTIVATED ? refuse : add)(name, listener));
+            const refuse = vi.fn<(name: string | number, listener: EventListener) => void>().mockThrow(cause);
+            vi.spyOn(EventManager, 'addGlobalEventListener').mockImplementation((name, listener) => (name === 47 ? refuse : add)(name, listener));
             const failed = yield* events.pipe(Stream.runHead, Effect.flip);
             assert.instanceOf(failed, ObjectModelError);
             assert.deepStrictEqual([failed.reason._tag, failed.cause], ['Refused', cause]);
+            assert.include(failed.subject, '47');
             assert.strictEqual(emitter.listenerCount(), 0);
         }),
     );

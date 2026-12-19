@@ -10,17 +10,18 @@ import { FakeMediaEncoder, mediaEncoderTestLayer } from '#/fake-media-encoder';
 
 layer(mediaEncoderTestLayer, { buildPerTest: true })('events', (it) => {
     it.effect.each([
-        { event: 'ENCODE_COMPLETE_EVENT', payload: { jobId: 'j1', isOkToMoveFile: true }, target: Option.some('/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]'), detail: Option.some({ isOkToMoveFile: true }) },
-        { event: 'MEDIA_ITEM_CREATED_EVENT', payload: { jobId: 'removed', status: 5 }, target: Option.none(), detail: Option.some({ status: 5 }) },
-        { event: 'NEXT_JOB_ENCODING_EVENT', payload: {}, target: Option.none(), detail: Option.none() },
+        { channel: 'queue', name: 'RenderQueueEncodeCompleteEvent', payload: { jobId: 'j1', isOkToMoveFile: false }, target: Option.some('/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]'), detail: Option.some({ isOkToMoveFile: false }) },
+        { channel: 'queue', name: 'RenderMediaInfoCreatedEvent', payload: { jobId: 'removed', status: 0 }, target: Option.none(), detail: Option.some({ status: 0 }) },
+        { channel: 'queue', name: 'RenderNextJobEvent', payload: {}, target: Option.none(), detail: Option.none() },
+        { channel: 'folder', name: 'WatchFolderStatusEvent', payload: { status: 5 }, target: Option.none(), detail: Option.some({ status: 5 }) },
     ] as const)(
-        'reports $event with the job it names and the detail it carries, then stops listening',
-        Effect.fnUntraced(function* ({ event, payload, target, detail }) {
-            const { RenderQueue, queue, folder } = yield* FakeMediaEncoder;
+        'reports $name with the job it names and the detail it carries, then stops listening',
+        Effect.fnUntraced(function* ({ channel, name, payload, target, detail }) {
+            const { queue, folder } = yield* FakeMediaEncoder;
             const first = yield* events.pipe(Stream.runHead, Effect.forkScoped);
             yield* Effect.all([queue.ready, folder.ready]);
-            queue.dispatchEvent(Object.assign(new Event(RenderQueue[event]), payload));
-            assertSome(yield* Fiber.join(first), { name: RenderQueue[event], target, detail });
+            ({ queue, folder })[channel].dispatchEvent(Object.assign(new Event(name), payload));
+            assertSome(yield* Fiber.join(first), { name, target, detail });
             assert.strictEqual(queue.listenerCount() + folder.listenerCount(), 0);
         }),
     );

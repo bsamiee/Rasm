@@ -3,7 +3,7 @@ import { assert, it, layer } from '@effect/vitest';
 import { assertInstanceOf, assertNone, assertSome } from '@effect/vitest/utils';
 import { ChatDispatchError } from '@rasm/chat/errors';
 import { WhatsApp } from '@rasm/chat/platforms/whatsapp';
-import { Array, DateTime, Duration, Effect, ErrorReporter, Layer, Ref } from 'effect';
+import { Array, DateTime, Duration, Effect, ErrorReporter, Layer, Option, Ref } from 'effect';
 import { ChatError, ChatTest, ChatThread } from 'effect/chat';
 import { Persistence } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
@@ -134,16 +134,21 @@ layer(Layer.merge(Persistence.layerBackingMemory, ChatTest.layer({ platform: 'wh
 it.effect(
     'resolves a phone thread and each earlier user id to the newest user id of one account',
     Effect.fnUntraced(function* () {
-        const phone = '15551234567';
         const old = WhatsAppChat.thread({ phoneNumberId: '123', user: 'US.123' });
-        const oldPhone = WhatsAppChat.thread({ phoneNumberId: '123', user: phone });
-        const next = WhatsAppChat.thread({ phoneNumberId: '123', user: 'US.456' });
+        const before = Option.getOrThrow(WhatsAppChat.parts(old));
+        const oldPhone = WhatsAppChat.thread({ phoneNumberId: before.phoneNumberId, user: '15551234567' });
+        const phone = WhatsAppChat.parts(oldPhone).pipe(
+            Option.map(({ id }) => id),
+            Option.getOrThrow,
+        );
+        const next = WhatsAppChat.thread({ phoneNumberId: before.phoneNumberId, user: 'US.456' });
+        const after = Option.getOrThrow(WhatsAppChat.parts(next));
         const elsewhere = WhatsAppChat.thread({ phoneNumberId: '345', user: phone });
         const changes = yield* Ref.make<readonly WhatsAppUpdate.UserIdChanged[]>([]);
         const directory = yield* WhatsApp.IdentityDirectory.make({ storeId: 'directory', onUserIdChanged: (update) => Ref.update(changes, Array.append(update)) });
-        yield* directory.handleUpdate(WhatsAppUpdate.Alias.make({ thread: old, phone, userId: 'US.123', messageId: 'message', status: 'delivered', raw: {} }));
+        yield* directory.handleUpdate(WhatsAppUpdate.Alias.make({ thread: old, phone, userId: before.id, messageId: 'message', status: 'delivered', raw: {} }));
         assert.deepStrictEqual(yield* directory.resolveCanonical(oldPhone), old);
-        const changed = WhatsAppUpdate.UserIdChanged.make({ thread: next, id: 'change', change: 'user_changed_user_id', userId: 'US.456', previousUserId: 'US.123', previousPhone: phone, phone, raw: {} });
+        const changed = WhatsAppUpdate.UserIdChanged.make({ thread: next, id: 'change', change: 'user_changed_user_id', userId: after.id, previousUserId: before.id, previousPhone: phone, phone, raw: {} });
         yield* directory.handleUpdate(changed);
         assert.deepStrictEqual(yield* Effect.forEach([old, oldPhone, next, elsewhere], directory.resolveCanonical), [next, next, next, elsewhere]);
         assertSome(yield* directory.identity(oldPhone), { phone, userId: 'US.456', canonicalThread: next });

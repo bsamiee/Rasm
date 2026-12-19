@@ -10,7 +10,6 @@ import { findImports } from 'nx/src/native';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TSCONFIG = 'tsconfig.json';
 const JSON_MODULES = new Set<number | undefined>([tsEnums.ModuleKind.Node16, tsEnums.ModuleKind.Node18, tsEnums.ModuleKind.Node20, tsEnums.ModuleKind.NodeNext, tsEnums.ModuleKind.Preserve]);
 const GLOB_MAGIC = /[*?\[\{]/v;
 const DECLARATION = /\.d\.[cm]?ts$/v;
@@ -29,10 +28,11 @@ const isUnderAny = (target: string, folders: readonly string[]): boolean => fold
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Tsconfig = {
+    file: 'tsconfig.json',
     createReader: (workspaceRoot: string, owners: Map<string, string>, namedInputs: Record.ReadonlyRecord<string, unknown>, cacheRoot: string) => {
         const disk = new Map<string, { readonly text: string; readonly path: string }>();
         const relativize = (abs: string) => NxWorkspace.relativize(workspaceRoot, abs);
-        const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : '^{projectRoot}/package.json';
+        const manifestInput = 'manifest' in namedInputs ? 'manifest' : posix.join('{projectRoot}', NxWorkspace.MANIFESTS[0]);
         const resolveEntry = (file: string) =>
             Result.try({
                 try: () => {
@@ -59,7 +59,7 @@ const Tsconfig = {
                         files: paths(files ?? []),
                         include: paths(include ?? (files === undefined ? ['**/*'] : [])),
                         exclude: paths(exclude ?? []),
-                        references: (parsed.projectReferences ?? []).map(({ path }) => resolve(extname(path) === '.json' ? path : join(path, TSCONFIG))),
+                        references: (parsed.projectReferences ?? []).map(({ path }) => resolve(extname(path) === '.json' ? path : join(path, Tsconfig.file))),
                         isSolution: files?.length === 0 && (include?.length ?? 0) === 0,
                         options,
                         state,
@@ -175,21 +175,21 @@ const Tsconfig = {
                             ).topo();
                             const commands = (checked.length > 0 ? checked : ordered).map(({ file, state }): Array.NonEmptyReadonlyArray<string> => {
                                 const named = normalizePath(relative(home, file));
-                                return ['tsc', ...(named === TSCONFIG ? [] : ['-p', named]), ...(state === undefined ? [] : ['--tsBuildInfoFile', normalizePath(relative(home, state))])];
+                                return ['tsc', ...(named === Tsconfig.file ? [] : ['-p', named]), ...(state === undefined ? [] : ['--tsBuildInfoFile', normalizePath(relative(home, state))])];
                             });
                             return {
-                                sources: Array.dedupe([...workspaceConfigs, ...missing.values().map(relativize).filter(NxWorkspace.isWorkspacePath), ...trackedFiles.flatMap(Struct.get('tracedSources')), posix.join(owner, 'package.json')]).map(escapeGlob),
+                                sources: Array.dedupe([...workspaceConfigs, ...missing.values().map(relativize).filter(NxWorkspace.isWorkspacePath), ...trackedFiles.flatMap(Struct.get('tracedSources')), posix.join(owner, NxWorkspace.MANIFESTS[0])]).map(escapeGlob),
                                 commands,
                                 outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
                                 informed: Array.dedupe([...placed, ...checked].flatMap(Struct.get('informed'))),
                                 cleared: Array.dedupe(placed.flatMap(Struct.get('cleared'))),
                                 inputs: Plugin.joinInputs([
-                                    'manifest' in namedInputs ? 'manifest' : NxWorkspace.fileset(posix.join(owner, 'package.json')),
+                                    'manifest' in namedInputs ? manifestInput : NxWorkspace.fileset(posix.join(owner, NxWorkspace.MANIFESTS[0])),
                                     ...workspaceConfigs.map((at) => NxWorkspace.fileset(at)),
                                     ...trackedFiles.flatMap(Struct.get('inputs')),
                                     ...safeExcludes,
                                     ...Array.dedupe(placed.flatMap(Struct.get('outputExcludes'))),
-                                    upstreamManifest,
+                                    `^${manifestInput}`,
                                     { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true },
                                 ]),
                                 installed: installedConfigs,

@@ -5,6 +5,8 @@ import { Schema } from 'effect';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Drawing = Schema.Struct({ enabled: omitDefault(Schema.Boolean, true), labels: omitDefault.list(Schema.String), count: omitDefault(Schema.Int, 3), tags: omitDefault.optional(Schema.Array(Schema.String), []) });
+const decode = Schema.decodeSync(Drawing);
+const encode = Schema.encodeSync(Drawing);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -14,12 +16,11 @@ describe(omitDefault, () => {
         { name: 'writes no field holding its default', given: { enabled: true, labels: [], count: 3, tags: [] }, decoded: { enabled: true, labels: [], count: 3, tags: [] }, encoded: {} },
         { name: 'writes each field holding another value', given: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] }, decoded: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] }, encoded: { enabled: false, labels: ['circle'], count: 0, tags: ['ink'] } },
     ])('$name', ({ given, decoded, encoded }) => {
-        const drawing = Schema.decodeSync(Drawing)(given);
-        assert.deepStrictEqual<unknown>(drawing, decoded);
-        assert.deepStrictEqual<unknown>(Schema.encodeSync(Drawing)(drawing), encoded);
+        assert.deepStrictEqual<unknown>(decode(given), decoded);
+        assert.deepStrictEqual<unknown>(encode(decoded), encoded);
     });
 
-    it('constructs a value with its defaults', () => {
-        assert.deepStrictEqual(Drawing.make({}), { enabled: true, labels: [], count: 3 });
+    it('fills missing construction defaults and preserves explicit false and zero', () => {
+        assert.deepStrictEqual(Drawing.make({ enabled: false, count: 0 }), { enabled: false, labels: [], count: 0 });
     });
 });

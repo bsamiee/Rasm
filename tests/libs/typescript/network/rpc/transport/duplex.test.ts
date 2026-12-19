@@ -1,6 +1,6 @@
 import { layerNet } from '@effect/platform-node/NodeSocket';
 import { make } from '@effect/platform-node/NodeSocketServer';
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
 import { Duplex } from '@rasm/rpc/transport/duplex';
 import { Cause, Deferred, Effect, Fiber, Queue, Schedule, Schema, Stream } from 'effect';
@@ -102,13 +102,15 @@ it.effect.each(['not json', '[1]', '{}', '{"_tag":"Unknown"}', '{"_tag":"Exit","
         yield* display(near);
         const writer = far.writable.getWriter();
         const replies = far.readable.getReader();
+        const decode = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
         const exchange = (sent: string) =>
             Effect.promise(async () => {
                 const [, { value }] = await Promise.all([writer.write(new TextEncoder().encode(`${sent}\n`)), replies.read()]);
                 return new TextDecoder().decode(value);
-            });
-        assert.include(yield* exchange(frame), '"_tag":"Defect"');
-        assert.include(yield* exchange('{"_tag":"Request","id":"1","tag":"show","payload":{"text":"ready"},"headers":[]}'), 'shown ready');
+            }).pipe(Effect.flatMap(decode));
+
+        expect(yield* exchange(frame)).toMatchObject({ _tag: 'Defect' });
+        expect(yield* exchange('{"_tag":"Request","id":"153","tag":"show","payload":{"text":"ready"},"headers":[]}')).toStrictEqual({ _tag: 'Exit', requestId: '153', exit: { _tag: 'Success', value: 'shown ready' } });
     }, Effect.provide(RpcSerialization.layerNdjson)),
 );
 

@@ -10,12 +10,11 @@ import { test } from '#/import-closure';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
-const PROJECT = '{ "name": "infra", "runtime": "nodejs" }';
 const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
 const PROGRAM = {
     ...WORKSPACES,
     'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', ...HOSTING }),
-    'packages/infra/Pulumi.json': PROJECT,
+    'packages/infra/Pulumi.json': Formatter.formatJson({ name: 'infra', runtime: 'nodejs' }),
     'packages/infra/stacks.mjs': 'export {};\n',
     'packages/site/hosting.config.ts': 'export default {};\n',
     'shared/runtime.json': '{}',
@@ -49,13 +48,13 @@ test('hashes the program of a hosted package held in a folder with glob characte
         .write({
             ...WORKSPACES,
             'packages/[infra]/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', nx: { name: 'stacks', ...HOSTING.nx } }),
-            'packages/[infra]/Pulumi.json': PROJECT,
-            'packages/[infra]/stacks.mjs': 'export {};\n',
+            'packages/[infra]/Pulumi.json': PROGRAM['packages/infra/Pulumi.json'],
+            'packages/[infra]/stacks.mjs': PROGRAM['packages/infra/stacks.mjs'],
             'packages/i/package.json': Formatter.formatJson({ name: 'other', bin: './stacks.mjs' }),
-            'packages/i/Pulumi.json': PROJECT,
-            'packages/i/stacks.mjs': 'export {};\n',
+            'packages/i/Pulumi.json': PROGRAM['packages/infra/Pulumi.json'],
+            'packages/i/stacks.mjs': PROGRAM['packages/infra/stacks.mjs'],
             'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
-            'packages/site/hosting.config.ts': 'export default {};\n',
+            'packages/site/hosting.config.ts': PROGRAM['packages/site/hosting.config.ts'],
         })
         .graph(pulumi);
 
@@ -83,10 +82,11 @@ test.for([
             ...WORKSPACES,
             'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', devDependencies: { '@typescript/native': '*' } }),
             'packages/infra/Pulumi.json': Formatter.formatJson({ name: 'infra', runtime: 'nodejs', packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } }),
-            'packages/infra/stacks.mjs': 'export {};\n',
+            'packages/infra/stacks.mjs': PROGRAM['packages/infra/stacks.mjs'],
             'packages/infra/node_modules/@typescript/native/package.json': '{ "name": "typescript", "version": "7.0.0", "exports": "./index.js", "bin": { "tsc": "./bin/tsc" } }',
             'packages/infra/node_modules/@typescript/native/index.js': 'export {};\n',
         })
+        .install(import.meta.resolve('@types/node/package.json'))
         .graph(pulumi);
 
     const [held, moving] = await Promise.all([RELEASED, { ...RELEASED, [moved]: '8.0.0' }].map((versions) => workspace.hashed({ graph: released(graph, versions), project: 'infra', target: 'codegen' }, {})));

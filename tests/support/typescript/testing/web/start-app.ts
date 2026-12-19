@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { workspaceRoot } from '@nx/devkit';
 import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { Array, Cause, Deferred, Effect, Option, Ref, Result, Schema, Stream } from 'effect';
+import { Array, Cause, Deferred, Effect, Ref, Result, Schema, Stream } from 'effect';
 import { HttpClient, HttpClientRequest } from 'effect/http';
 import { ChildProcess } from 'effect/process';
 
@@ -26,16 +26,10 @@ const startApp = Effect.fnUntraced(function* ({ product, entry, readiness, env }
     yield* Stream.merge(server.stdout, server.stderr).pipe(
         Stream.decodeText,
         Stream.splitLines,
-        Stream.runForEach((line) =>
-            Ref.update(tail, (lines) => [...lines, line].slice(-40)).pipe(
-                Effect.andThen(
-                    Option.fromNullishOr(LISTENING.exec(line)?.groups?.['port']).pipe(
-                        Option.map((port) => Deferred.succeed(listening, `http://127.0.0.1:${port}`)),
-                        Effect.transposeOption,
-                    ),
-                ),
-            ),
-        ),
+        Stream.runForEach((line) => {
+            const port = LISTENING.exec(line)?.groups?.['port'];
+            return Ref.update(tail, (lines) => [...lines, line].slice(-40)).pipe(Effect.andThen(port === undefined ? Effect.void : Deferred.succeed(listening, `http://127.0.0.1:${port}`)));
+        }),
         Effect.ignore,
         Effect.forkScoped,
     );

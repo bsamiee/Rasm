@@ -4,14 +4,14 @@ import { it } from '#/unpacked-extension';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it('runs a script file in a tab and answers its zoom', async ({ page, website }) => {
-    const zoom = await page.evaluate(async (url) => {
-        const { Effect, Scripting, findTab, overlay } = globalThis.window.modules;
+    const injection = await page.evaluate(async (url) => {
+        const { findTab, injectOverlay } = globalThis.window.modules;
         const tabId = await findTab(url);
         await browser.tabs.setZoom(tabId, 1.5);
-        return Effect.runPromise(Effect.map(Scripting.inject({ tabId }, { kind: 'script', file: overlay }), (injected) => injected.zoom));
+        return injectOverlay(url);
     }, website.url());
 
-    expect(zoom).toBe(1.5);
+    expect(injection.zoom).toBe(1.5);
     await expect(website.evaluate(() => document.documentElement.dataset['overlay'])).resolves.toBe('open');
 });
 
@@ -48,21 +48,8 @@ it('carries a Blob over a port both ways and ends when the other side disconnect
     expect(received).toStrictEqual([{ type: 'image/webp', text: 'ink' }, 'done']);
 });
 
-it('keeps reading a port past messages its schema refuses', async ({ page }) => {
-    const received = await page.evaluate(() => {
-        const { Effect, Message, Scripting, Stream } = globalThis.window.modules;
-        return Effect.gen(function* () {
-            const { port, messages } = yield* Scripting.port(browser.runtime.connect(), Message);
-            [{ _tag: 'Page', number: 'one' }, null, { _tag: 'Page', number: 2 }, { _tag: 'Done' }].forEach((message) => port.postMessage(message));
-            return yield* Stream.runCollect(messages);
-        }).pipe(Effect.scoped, Effect.runPromise);
-    });
-
-    expect(received).toStrictEqual([{ _tag: 'Page', number: 2 }, { _tag: 'Done' }]);
-});
-
-it('reports each message its schema refuses to its caller', async ({ page }) => {
-    const refused = await page.evaluate(() => {
+it('reports malformed port messages between valid ones and keeps reading', async ({ page }) => {
+    const observed = await page.evaluate(() => {
         const { Effect, Message, Scripting, Stream } = globalThis.window.modules;
         const reported = new Set<unknown>();
         return Effect.gen(function* () {
@@ -71,13 +58,12 @@ it('reports each message its schema refuses to its caller', async ({ page }) => 
                     reported.add(message);
                 },
             });
-            [{ _tag: 'Page', number: 'one' }, null, { _tag: 'Done' }].forEach((message) => port.postMessage(message));
-            yield* Stream.runDrain(messages);
-            return [...reported];
+            [{ _tag: 'Page', number: 0 }, { _tag: 'Page', number: 'one' }, null, { _tag: 'Page', number: -3 }, { _tag: 'Done' }].forEach((message) => port.postMessage(message));
+            return { accepted: yield* Stream.runCollect(messages), refused: [...reported] };
         }).pipe(Effect.scoped, Effect.runPromise);
     });
 
-    expect(refused).toStrictEqual([{ _tag: 'Page', number: 'one' }, null]);
+    expect(observed).toStrictEqual({ accepted: [{ _tag: 'Page', number: 0 }, { _tag: 'Page', number: -3 }, { _tag: 'Done' }], refused: [{ _tag: 'Page', number: 'one' }, null] });
 });
 
 it('keeps every message that arrives before it reads a port', async ({ page }) => {

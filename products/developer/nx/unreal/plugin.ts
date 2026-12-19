@@ -16,8 +16,8 @@ type Descriptor = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DESCRIPTOR_GLOB = '**/*.{uproject,uplugin}';
-const PLUGIN_GLOB = '**/*.uplugin';
+const extensions = { project: 'uproject', plugin: 'uplugin' };
+const descriptorGlob = `**/*.{${Object.values(extensions).join(',')}}`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ const majorMinor = (version: string | undefined) => Array.fromNullishOr(/^(?:UE_
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: DESCRIPTOR_GLOB,
+    glob: descriptorGlob,
     options: Schema.Struct({ outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}/Saved'))) }),
     technology: 'unreal',
     versionActions: true,
@@ -44,12 +44,14 @@ const plugin = Plugin({
                 Array.sort(configFiles, Order.String),
                 Effect.fnUntraced(function* (file) {
                     const manifest = yield* NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot });
-                    const located = { file, root: posix.dirname(file), name: posix.parse(file).name, manifest };
-                    return manifest.Installed ? Option.none<Descriptor>() : Option.some(posix.extname(file) === '.uproject' ? Descriptor.Project({ ...located, probe: yield* Engine.probe(join(workspaceRoot, file), manifest.EngineAssociation) }) : Descriptor.Plugin(located));
+                    const { dir, name, ext } = posix.parse(file);
+                    const located = { file, root: dir || '.', name, manifest };
+                    return manifest.Installed ? Option.none<Descriptor>() : Option.some(ext === `.${extensions.project}` ? Descriptor.Project({ ...located, probe: yield* Engine.probe(join(workspaceRoot, file), manifest.EngineAssociation) }) : Descriptor.Plugin(located));
                 }),
                 { concurrency: 'unbounded' },
             ),
         );
+        const pluginGlob = `**/*.${extensions.plugin}`;
         const plugins = descriptors.filter(Descriptor.$is('Plugin'));
         const nestedByRoot = Record.fromEntries(
             yield* Effect.forEach(
@@ -111,8 +113,8 @@ const plugin = Plugin({
                                 platforms: supported,
                                 hostTypes: Array.empty<string>(),
                                 edges: Array.empty<RawProjectGraphDependency>(),
-                                sources: [escapeGlob(file), PLUGIN_GLOB],
-                                listings: [PLUGIN_GLOB],
+                                sources: [escapeGlob(file), pluginGlob],
+                                listings: [pluginGlob],
                                 targets: [
                                     row('build', `Runs build of ${base} through UnrealBuildTool`, {
                                         ...compiled,
@@ -146,7 +148,7 @@ const plugin = Plugin({
                                 edges: Array.dedupe(Record.values(manifest.nx.packages).map(Struct.get('project')))
                                     .toSorted()
                                     .map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
-                                sources: Array.dedupe([DESCRIPTOR_GLOB, ...(nested?.manifests.map(escapeGlob) ?? [])]),
+                                sources: Array.dedupe([descriptorGlob, ...(nested?.manifests.map(escapeGlob) ?? [])]),
                                 listings: nested === undefined ? [] : [nested.pattern],
                                 targets: [
                                     row('build', `Runs build of ${base} through AutomationTool BuildPlugin -StrictIncludes`, {

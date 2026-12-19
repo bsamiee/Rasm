@@ -11,7 +11,7 @@ import { test } from '#/xcode-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROJ = 'let package = Package(name: "Proj", targets: [.target(name: "Lib")])\n';
+const library = (name: string) => `let package = Package(name: "${name}", targets: [.target(name: "Lib")])\n`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -143,7 +143,7 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
         ]);
     });
 
-    it('links a workspace scheme to the package targets of an application it builds, and the application to its package product, with no edge back', async ({ workspace, swiftpm, scheme, application }) => {
+    it('links a workspace scheme to the package targets of an application it builds, and the application to its package product, with no edge back', async ({ workspace, swiftpm, scheme, application, plist }) => {
         workspace.write({
             ...swiftpm({
                 'Package.swift':
@@ -151,6 +151,7 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
             }),
             'libs/Core/Core.swift': 'public let core = 1\n',
             'apps/Studio/Studio.swift': 'import Core\npublic let studio = core\n',
+            'apps/Studio/Info.plist': plist({}),
             'tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n@Test func core() { #expect(core == 1) }\n',
             ...application('apps/Studio/Studio.xcodeproj', { project: { packages: [{ kind: 'local', path: '../..' }] }, target: { 'build-settings': { INFOPLIST_FILE: '$(SRCROOT)/Info.plist' }, 'package-product-members': [{ package: '..', 'product-name': 'Studio', 'build-phase': { 'build-phase': 'frameworks' } }] } }),
             ...scheme('Suite.xcworkspace', 'Suite', { builds: ['Core', 'Studio'], projects: ['apps/Studio/Studio.xcodeproj'] }),
@@ -176,6 +177,7 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
             ...Record.fromEntries(
                 ['layout', 'alternate'].flatMap((folder) => [
                     [`native/${folder}/project.json`, Formatter.formatJson({ name: `${folder}-native` })],
+                    [`native/${folder}/CMakeLists.txt`, `add_library(${folder}-native INTERFACE)\n`],
                     [`native/${folder}/module.modulemap`, 'module NativeHeaders { header "native.h" export * }\n'],
                     [`native/${folder}/native.h`, 'int layout_value(void);\n'],
                 ]),
@@ -207,7 +209,7 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
 describe('graphs over earlier graphs', () => {
     it('dumps each package once until its manifest or the swift toolchain changes, running neither swift package describe nor swift build', async ({ workspace, swiftpm, swift: { shim, calls } }) => {
         const dumps = () => calls().filter((call) => call.startsWith('package ') && call.includes(' dump-package')).length;
-        await workspace.write({ ...swiftpm({ 'proj/Package.swift': PROJ }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' }).graph(swiftPlugin);
+        await workspace.write({ ...swiftpm({ 'proj/Package.swift': library('Proj') }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' }).graph(swiftPlugin);
 
         expect(calls().filter((call) => call.includes(' dump-package'))).toStrictEqual([expect.stringContaining('--scratch-path .cache/swiftpm/proj/.build')]);
         expect(existsSync(join(workspace.root, 'proj', '.build'))).toBe(false);
@@ -215,7 +217,7 @@ describe('graphs over earlier graphs', () => {
         const cold = dumps();
         await workspace.graph(swiftPlugin);
         const warm = dumps();
-        await workspace.write(swiftpm({ 'proj/Package.swift': PROJ.replace('"Proj"', '"Renamed"') })).graph(swiftPlugin);
+        await workspace.write(swiftpm({ 'proj/Package.swift': library('Renamed') })).graph(swiftPlugin);
         const edited = dumps();
         shim('upgraded');
         const upgraded = await workspace.graph(swiftPlugin);
@@ -229,13 +231,15 @@ describe('graphs over earlier graphs', () => {
         const first = dumps();
         await workspace.write({ 'unrelated/Dummy.plist': plist({ CFBundleShortVersionString: '1.0.0' }) }).graph(swiftPlugin);
         const unrelated = dumps();
-        const fed = await workspace.write({ 'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/Viewer/appcast.xml\n', 'apps/Viewer/Support/Info.plist': plist({ SUFeedURL: '$(SPARKLE_FEED_URL)' }) }).graph(swiftPlugin);
+        const fed = await workspace
+            .write({ 'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/Viewer/appcast.xml\n', 'apps/Viewer/Support/Info.plist': plist({ SUFeedURL: '$(SPARKLE_FEED_URL)' }) })
+            .graph(swiftPlugin, { outputPath: 'dist' });
 
         expect({ dumps: [first, unrelated], release: fed.nodes['Viewer']?.data.release?.version?.versionActionsOptions }).toStrictEqual({ dumps: [2, 2], release: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' } });
     });
 
     it('drops the projects of a package whose manifest is deleted after a first graph', async ({ workspace, swiftpm }) => {
-        workspace.write({ ...swiftpm({ 'proj/Package.swift': PROJ, 'other/Package.swift': 'let package = Package(name: "Other", targets: [.target(name: "Kept")])\n' }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'other/Sources/Kept/Kept.swift': 'public let kept = 1\n' });
+        workspace.write({ ...swiftpm({ 'proj/Package.swift': library('Proj'), 'other/Package.swift': 'let package = Package(name: "Other", targets: [.target(name: "Kept")])\n' }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'other/Sources/Kept/Kept.swift': 'public let kept = 1\n' });
         const whole = await workspace.graph(swiftPlugin);
         const deleted = await workspace.write({ 'other/Package.swift': null }).graph(swiftPlugin);
 
@@ -246,7 +250,7 @@ describe('graphs over earlier graphs', () => {
     });
 
     it('moves a package into the workspace scheme that comes to build it', async ({ workspace, swiftpm, scheme }) => {
-        const standalone = await workspace.write({ ...swiftpm({ 'Package.swift': PROJ }), 'Sources/Lib/Lib.swift': 'public let lib = 1\n' }).graph(swiftPlugin);
+        const standalone = await workspace.write({ ...swiftpm({ 'Package.swift': library('Proj') }), 'Sources/Lib/Lib.swift': 'public let lib = 1\n' }).graph(swiftPlugin);
         const adopted = await workspace.write(scheme('Fixture.xcworkspace', 'Proj', { builds: ['Lib'] })).graph(swiftPlugin);
 
         expect([standalone, adopted].map(({ nodes }) => Record.keys(nodes).toSorted())).toStrictEqual([
@@ -288,7 +292,7 @@ describe('hosts lacking a tool the plugin reads', () => {
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         vi.stubEnv('npm_config_user_agent', undefined);
-        workspace.write(swiftpm({ 'proj/Package.swift': PROJ, 'other/Package.swift': PROJ.replace('"Proj"', '"Other"') })).commands({}, { folder: 'empty', path: '' });
+        workspace.write(swiftpm({ 'proj/Package.swift': library('Proj'), 'other/Package.swift': library('Other') })).commands({}, { folder: 'empty', path: '' });
 
         const graph = await workspace.graph(swiftPlugin);
 

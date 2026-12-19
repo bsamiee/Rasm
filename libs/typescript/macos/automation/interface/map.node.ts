@@ -98,7 +98,7 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
             );
         }),
         encode: SchemaGetter.transform(({ container, controls }) => {
-            const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Array.filterMap(Record.values(controls), ({ presence }) => Result.fromOption(presence, Function.constVoid)).flatMap(({ present, absent }) => [...present, ...absent])]);
+            const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Record.values(controls).flatMap(({ presence }) => Option.toArray(presence).flatMap(({ present, absent }) => [...present, ...absent]))]);
             const positions = HashMap.fromIterable(conditions.map((atom, at) => [atom, at] as const));
             const place = Array.map((atom: typeof Element.Condition.Type) => HashMap.getUnsafe(positions, atom));
             return { conditions, container: { ...container, scopes: container.scopes.map((scope) => ({ ...scope, atoms: place(scope.atoms) })) }, controls: Record.map(controls, (control) => ({ ...control, presence: Option.map(control.presence, Struct.evolve({ present: place, absent: place })) })) };
@@ -109,15 +109,20 @@ const applications = Table.make('applications', { bundle: Schema.String, languag
 const containers = Table.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: Element.Locator, body: Schema.fromJsonString(Interned) }, { key: ['bundle', 'language', 'locator'], documents: { body: [Schema.fromJsonString(Entry)] } });
 
 const Change = Data.taggedEnum<Change>();
+const controlAt = ({ container, control }: typeof Element.Opener.Type) => Optic.id<InterfaceMap['containers']>().at(container).key('controls').at(control);
 
 class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; readonly containers: Readonly<Record<string, Entry>> }> {
     // --- [LOOKUPS]
 
-    static readonly #known = Function.memoize(({ application, containers: held }: InterfaceMap) => {
+    static readonly #current = Function.memoize(({ application, containers: held }: InterfaceMap) => {
         const build = Array.head(application.builds);
-        const current = Record.filter(held, ({ container }) => Equal.equals(container.stats.verified, build));
-        const labels = Record.values(current)
-            .filter(({ container }) => container.kind === 'menu')
+        return { build, entries: Record.filter(held, ({ container }) => Equal.equals(container.stats.verified, build)) };
+    });
+    static readonly #menus = Function.memoize((map: InterfaceMap) => Record.filter(InterfaceMap.#current(map).entries, ({ container }) => container.kind === 'menu'));
+    static readonly #known = Function.memoize((map: InterfaceMap) => {
+        const { build, entries } = InterfaceMap.#current(map);
+        const labels = Record.values(InterfaceMap.#menus(map))
+            .values()
             .flatMap(({ controls }) => Record.values(controls))
             .flatMap(({ label, retired }) =>
                 label.pipe(
@@ -126,12 +131,12 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                 ),
             )
             .map(Struct.get('text'));
-        return Record.isEmptyRecord(held) ? Option.none() : Option.some({ build, containers: Record.keys(current), labels: Array.dedupe(labels) });
+        return Record.isEmptyRecord(map.containers) ? Option.none() : Option.some({ build, containers: Record.keys(entries), labels: Array.dedupe(labels) });
     });
-    static readonly #survey = Function.memoize(({ application, containers: held }: InterfaceMap) => {
-        const build = Array.head(application.builds);
-        const current = Record.filter(held, ({ container }) => Equal.equals(build, container.stats.verified));
-        const unopened = Record.toEntries(current).flatMap(([container, { controls }]) =>
+    static readonly #survey = Function.memoize((map: InterfaceMap) => {
+        const { containers: held } = map;
+        const { entries } = InterfaceMap.#current(map);
+        const unopened = Record.toEntries(entries).flatMap(([container, { controls }]) =>
             Record.keys(
                 Record.filter(
                     controls,
@@ -141,15 +146,15 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         );
         const coverage: typeof InterfaceMap.Coverage.Type = {
             containers: Record.map(
-                Array.groupBy(Record.values(current), ({ container }): string => container.kind),
+                Array.groupBy(Record.values(entries), ({ container }): string => container.kind),
                 Array.length,
             ),
-            earlier: Record.size(held) - Record.size(current),
+            earlier: Record.size(held) - Record.size(entries),
             unopened: unopened.length,
         };
         return { coverage, unopened };
     });
-    static readonly #byOpener = Function.memoize(({ containers: held }: InterfaceMap) => Record.fromEntries(Record.toEntries(held).flatMap(([locator, stored]) => (stored.container.kind === 'menu' ? stored.container.openers.map(({ control }) => [control, { locator, entry: stored }] as const) : []))));
+    static readonly #byOpener = Function.memoize((map: InterfaceMap) => Record.fromEntries(Record.toEntries(map.containers).flatMap(([locator, stored]) => (stored.container.kind === 'menu' ? stored.container.openers.map(({ control }) => [control, { locator, entry: stored }] as const) : []))));
 
     get known() {
         return InterfaceMap.#known(this);
@@ -164,7 +169,8 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
     }
 
     menu(opener: string) {
-        return Option.filter(Record.get(InterfaceMap.#byOpener(this), opener), ({ entry: { container } }) => Equal.equals(Array.head(this.application.builds), container.stats.verified));
+        const build = Array.head(this.application.builds);
+        return Record.get(InterfaceMap.#byOpener(this), opener).pipe(Option.filter((menu) => Equal.equals(build, menu.entry.container.stats.verified)));
     }
 
     route({ container, control }: typeof Element.Opener.Type) {
@@ -286,6 +292,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                         ),
                 );
                 const controls = { ...seen, ...lasting, ...(Option.isSome(build) && retiring) };
+                const retained = new Set(Record.values(controls).flatMap(({ presence, retired, stats }) => (Option.isNone(presence) && Option.isNone(retired) ? [DateTime.toEpochMillis(stats.last)] : [])));
                 const next: InterfaceMap['containers'] = {
                     ...this.containers,
                     [container]: {
@@ -304,13 +311,13 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                                 Option.map((prior) => prior.container.stats),
                                 record,
                             ),
-                            scopes: [{ at: read.at, atoms: scope }, ...last.scopes.filter(({ at }) => Record.some(controls, ({ presence, retired, stats }) => Option.isNone(presence) && Option.isNone(retired) && Equal.equals(stats.last, at)))],
+                            scopes: [{ at: read.at, atoms: scope }, ...last.scopes.filter(({ at }) => retained.has(DateTime.toEpochMillis(at)))],
                         },
                         controls,
                     },
                 };
                 const linked = Option.flatMap(cause, (by) => {
-                    const opens = Optic.id<InterfaceMap['containers']>().at(by.container).key('controls').at(by.control).key('opens');
+                    const opens = controlAt(by).key('opens');
                     return opens.getResult(next).pipe(
                         Option.getSuccess,
                         Option.filter((known) => by.container !== container && !Option.contains(known, container)),
@@ -355,7 +362,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
 
     prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Floor.Type; readonly outcome: (typeof Action.Outcome.Type)['outcomes'][number] }): InterfaceMap {
         const build = Array.head(this.application.builds);
-        const path = Optic.id<InterfaceMap['containers']>().at(at.container).key('controls').at(at.control).key('route');
+        const path = controlAt(at).key('route');
         return Option.match(
             Option.all({
                 attempt: Result.match(outcome, {

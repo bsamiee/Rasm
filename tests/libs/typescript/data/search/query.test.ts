@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Grammar } from '@rasm/search/grammar';
 import { Query } from '@rasm/search/query';
-import { Array, Option, Order, Schema } from 'effect';
+import { Array, Option, Order, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,6 +13,15 @@ const tabs = Query.default.fields(
         { id: 'review', title: 'cafe\u{301} review', host: 'gitlab.com', tags: ['docs'], pinned: false },
     ],
     { fields: { title: { value: ({ title }) => title, weight: 3 }, host: { value: ({ host }) => host, weight: 2 }, tags: { value: ({ tags }) => tags, weight: 1 } }, grammar: new Grammar({ scopes: { pinned: { prefixes: ['/p'] } }, fields: { host: { aliases: ['site'] } } }), matchesScope: ({ pinned }) => pinned },
+);
+const primary = Query.default.index(
+    [
+        { id: 'ligature', names: ['ﬁle manager', 'file tools'] },
+        { id: 'arabic', names: ['كِتَابٌ صفحه ۴۲'] },
+        { id: 'regex', names: ['price [USD]+(100)?'] },
+        { id: 'multi', names: ['alpha beta gamma delta'] },
+    ],
+    Struct.get('names'),
 );
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -43,25 +52,12 @@ it.each([
     { query: '[USD]+(100)?', ids: ['regex'] },
     { query: 'beta alpha', ids: ['multi'] },
 ])('ranks $ids for $query, each item once however many of its names match', ({ query, ids }) => {
-    const items = [
-        { id: 'ligature', names: ['ﬁle manager', 'file tools'] },
-        { id: 'arabic', names: ['كِتَابٌ صفحه ۴۲'] },
-        { id: 'regex', names: ['price [USD]+(100)?'] },
-        { id: 'multi', names: ['alpha beta gamma delta'] },
-    ];
-    assert.deepStrictEqual(
-        Query.default
-            .index(items, (item) => item.names)
-            .rank(query)
-            .map(({ id }) => id),
-        ids,
-    );
+    assert.deepStrictEqual(primary.rank(query).map(Struct.get('id')), ids);
 });
 
 it('ranks words in the order asked first and finds other orders of more words than it permutes', () => {
-    const ordered = 'alpha beta gamma delta';
-    const reversed = 'gamma delta beta alpha';
-    const candidates = [reversed, 'alpha beta gamma', ordered];
+    const candidates = ['gamma delta beta alpha', 'alpha beta gamma', 'alpha beta gamma delta'] as const;
+    const [reversed, , ordered] = candidates;
     assert.deepStrictEqual(Query.default.index(candidates, Array.of).rank(ordered), [ordered, reversed]);
     assert.deepStrictEqual(new Query({ outOfOrder: 0 }).index(candidates, Array.of).rank(ordered), [ordered]);
 });
@@ -141,10 +137,7 @@ it.prop('marks exactly the code units some range covers, in alternating segments
         segments.flatMap((segment) => segment.text.split('').map(() => segment.matched)),
         text.split('').map((_, at) => spans.some(([start, end]) => start <= at && at < end)),
     );
-    assert.deepStrictEqual(
-        segments.map(({ matched }) => matched),
-        Array.dedupeAdjacent(segments.map(({ matched }) => matched)),
-    );
+    assert.deepStrictEqual(segments.map(Struct.get('matched')), Array.dedupeAdjacent(segments.filter((segment) => segment.text.length > 0).map(Struct.get('matched'))));
 });
 
 it.each([
@@ -161,30 +154,26 @@ it.each([
         { id: 'adjacent', title: 'GitHub Issues', host: 'docs.example.com', path: '/guide' },
     ];
     const index = Query.default.fields(pages, { fields: { title: { value: ({ title }) => title, weight: 3 }, host: { value: ({ host }) => host, weight: 2 }, path: { value: ({ path }) => path, weight: 1 } } });
-    assert.deepStrictEqual(
-        index.rank(query).map(({ id }) => id),
-        ids,
-    );
+    assert.deepStrictEqual(Array.map(index(query).rank(), Struct.get('id')), ids);
 });
 
-it.each([
-    { order: 'the given order', prior: undefined, query: '', ids: ['zebra', 'alpha', 'middle'] },
-    { order: 'the given order', prior: undefined, query: 'docs', ids: ['zebra', 'alpha', 'middle'] },
-    { order: 'the larger prior', prior: ({ visits }: { readonly visits: number }) => visits, query: '', ids: ['middle', 'zebra', 'alpha'] },
-    { order: 'the larger prior', prior: ({ visits }: { readonly visits: number }) => visits, query: 'docs', ids: ['middle', 'zebra', 'alpha'] },
-])('breaks ties between equal scores for $query by $order', ({ prior, query, ids }) => {
+it.each(
+    Array.cartesianWith(
+        ['', 'docs'],
+        [
+            { order: 'the given order', prior: undefined, ids: ['zebra', 'alpha', 'middle'] },
+            { order: 'the larger prior', prior: ({ visits }: { readonly visits: number }) => visits, ids: ['middle', 'zebra', 'alpha'] },
+        ],
+        (query, tie) => ({ ...tie, query }),
+    ),
+)('breaks ties between equal scores for $query by $order', ({ prior, query, ids }) => {
     const pages = [
         { id: 'zebra', title: 'Zebra Docs', visits: 200 },
         { id: 'alpha', title: 'Alpha Docs', visits: 100 },
         { id: 'middle', title: 'Middle Docs', visits: 300 },
     ];
-    assert.deepStrictEqual(
-        Query.default
-            .fields(pages, { fields: { title: { value: ({ title }) => title, weight: 1 } }, prior })
-            .rank(query)
-            .map(({ id }) => id),
-        ids,
-    );
+    const index = Query.default.fields(pages, { fields: { title: { value: ({ title }) => title, weight: 1 } }, prior });
+    assert.deepStrictEqual(Array.map(index(query).rank(), Struct.get('id')), ids);
 });
 
 it.each([
@@ -194,22 +183,16 @@ it.each([
     { query: 'site:\u{301}', ids: [] },
     { query: '-site:\u{301}', ids: ['launch', 'review'] },
 ])('filters tabs by the scopes and field filters of $query', ({ query, ids }) => {
-    assert.deepStrictEqual(
-        tabs.rank(query).map(({ id }) => id),
-        ids,
-    );
+    assert.deepStrictEqual(Array.map(tabs(query).rank(), Struct.get('id')), ids);
 });
 
 it('highlights terms, phrases, and filter values in UTF-16 spans of each field and each element of a list', () => {
-    assert.deepStrictEqual(
-        tabs.matches('/p site:github "cafe" file 42').map(({ spans }) => spans),
-        [{ title: [[0, 5]], host: [[0, 6]], tags: [[[0, 3]], [], [[0, 2]]] }],
-    );
+    assert.deepStrictEqual(Array.map(tabs('/p site:github "cafe" file 42').matches(), Struct.get('spans')), [{ title: [[0, 5]], host: [[0, 6]], tags: [[[0, 3]], [], [[0, 2]]] }]);
 });
 
 it('keeps an empty span list for each element of a list no term matched', () => {
     assert.deepStrictEqual(
-        tabs.matches('').map(({ spans }) => spans.tags),
+        Array.map(tabs('').matches(), ({ spans }) => spans.tags),
         [[[], [], []], [[]]],
     );
 });
@@ -226,20 +209,18 @@ it.each([
         ],
         { fields: { id: { value: ({ id }) => id, weight: 1 } }, grammar, matchesFilter: ({ muted }, { negated }) => muted !== negated },
     );
-    assert.deepStrictEqual(
-        index.rank(query).map(({ id }) => id),
-        ids,
-    );
+    assert.deepStrictEqual(Array.map(index(query).rank(), Struct.get('id')), ids);
 });
 
 it.prop('finds every item holding the word, best score first, with the word inside its spans', { items: Schema.Array(Schema.Struct({ label: Words, tags: Schema.Array(Words) })), word: Word }, ({ items, word }) => {
     const index = Query.default.fields(items, { fields: { label: { value: ({ label }) => label.join(' '), weight: 3 }, tags: { value: ({ tags }) => tags.map((tag) => tag.join(' ')), weight: 1 } } });
-    const matches = index.matches(word);
+    const results = index(word);
+    const matches = results.matches();
     const scores = matches.map(({ score }) => score);
     const missed = matches.flatMap(({ item, spans }) =>
         [[item.label, spans.label] as const, ...Array.zip(item.tags, spans.tags)].filter(([words, found]) => {
             const highlighted = found.map(([start, end]) => words.join(' ').slice(start, end));
-            return words.includes(word) !== highlighted.length > 0 || !highlighted.every((text) => text === word);
+            return words.includes(word) !== highlighted.length > 0 || highlighted.some((text) => text !== word);
         }),
     );
     assert.sameMembers(
@@ -247,7 +228,7 @@ it.prop('finds every item holding the word, best score first, with the word insi
         items.filter(({ label, tags }) => [label, ...tags].some((words) => words.includes(word))),
     );
     assert.deepStrictEqual(
-        index.rank(word),
+        results.rank(),
         matches.map(({ item }) => item),
     );
     assert.deepStrictEqual(scores, Array.sort(scores, Order.flip(Order.Number)));

@@ -5,22 +5,22 @@ import { ExtensionError } from '@rasm/web-extension/errors';
 import { ExtensionEvents } from '@rasm/web-extension/events';
 import { Scripting } from '@rasm/web-extension/scripting';
 import { Storage } from '@rasm/web-extension/storage';
-import { Array, Data, Effect, FiberHandle, Function, MutableRef, Option, Record, Result, Schema, Semaphore, Stream, SynchronizedRef, UndefinedOr } from 'effect';
+import { Array, Effect, FiberHandle, Function, MutableRef, Option, Record, Result, Schema, Semaphore, Stream, Struct, SynchronizedRef, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Capture } from '#/capture';
 import { Defaults } from '#/defaults';
-import type manifest from '#/manifest.json';
+import manifest from '#/manifest.json' with { type: 'json' };
 import { Message } from '#/message';
 import { path } from '#/overlay/host?script';
 import { release } from '#/overlay/release?injection';
+import { Rank } from '#/rank';
 import { Tabs } from '#/tabs';
 import surfaceCss from '#/overlay/surface.css?inline';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DIRECTIONS = { 'cycle-forward': 1, 'cycle-backward': -1 } as const satisfies Record<keyof typeof manifest.commands, number>;
-const PORT_MODES: Record.ReadonlyRecord<string, typeof Message.Mode.Type> = { [Defaults.ports.switcher]: 'overlay', [Defaults.ports.popup]: 'popup' };
-const POPUP_PATH = 'popup.html';
+const PORT_MODES: Record.ReadonlyRecord<string, typeof Message.Mode.Type> = Record.mapEntries(Defaults.ports, (port, mode) => [port, mode]);
 const BACKDROPS = [Color.of(Color.gamuts.sRGB.space, [0, 0, 0]), Color.of(Color.gamuts.sRGB.space, [1, 1, 1])] as const;
 const SyncChanges = Schema.Record(Schema.String, Schema.Unknown);
 const decodeSubframeRelease = Schema.decodeUnknownOption(Message.SubframeRelease);
@@ -28,31 +28,29 @@ const UNBOUNDED = { concurrency: 'unbounded', discard: true } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Session extends Data.Class<{
+type Channel<A> = { readonly send: (message: A) => Effect.Effect<void>; readonly close: Effect.Effect<void> };
+
+type Session = {
     readonly key: string;
     readonly hostTabId: number;
     readonly hostWindowId: number;
     readonly by: number;
-    readonly phase: Data.TaggedEnum<{ Arming: object; Holding: object; Latched: object }>;
-    readonly host: Option.Option<{ readonly send: (message: typeof Message.HostIn.Type) => Effect.Effect<void>; readonly close: Effect.Effect<void> }>;
-    readonly view: Option.Option<{ readonly send: (message: typeof Message.ViewIn.Type) => Effect.Effect<void>; readonly close: Effect.Effect<void>; readonly port: chrome.runtime.Port }>;
-}> {
-    with(p: Partial<Pick<Session, 'by' | 'phase' | 'host' | 'view'>>): Session {
-        return new Session({ ...this, ...p });
-    }
-}
-
-const Phase = Data.taggedEnum<Session['phase']>();
+    readonly phase: typeof Message.Phase.Type;
+    readonly host: Option.Option<Channel<typeof Message.HostIn.Type>>;
+    readonly view: Option.Option<Channel<typeof Message.ViewIn.Type> & { readonly port: chrome.runtime.Port }>;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sendChannel = <A>(channel: Option.Option<{ readonly send: (message: A) => Effect.Effect<void> }>, payload: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send }) => send(payload) });
-const closeChannel = <A>(channel: Option.Option<{ readonly send: (message: A) => Effect.Effect<void>; readonly close: Effect.Effect<void> }>, farewell: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send, close }) => send(farewell).pipe(Effect.andThen(close)) });
-const tabIdOrNone = (tab: Option.Option<chrome.tabs.Tab>): number => Option.match(tab, { onNone: () => browser.tabs.TAB_ID_NONE, onSome: ({ id }) => id ?? browser.tabs.TAB_ID_NONE });
+const sendChannel = <A>(channel: Option.Option<Channel<A>>, payload: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send }) => send(payload) });
+const closeChannel = <A>(channel: Option.Option<Channel<A>>, farewell: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send, close }) => send(farewell).pipe(Effect.andThen(close)) });
+const tabIdOrNone = (tab: Option.Option<chrome.tabs.Tab>): number => Option.getOrUndefined(tab)?.id ?? browser.tabs.TAB_ID_NONE;
 const pair = (light: Color, dark: Color): string => `light-dark(${light.toCss()}, ${dark.toCss()})`;
 
-const closeSession = (s: Session): Effect.Effect<void> =>
-    Effect.all([closeChannel(s.host, Message.HostIn.cases.Close.make({ key: s.key })), closeChannel(s.view, Message.ViewIn.cases.Close.make({})), Effect.ignoreCause(ExtensionError.call('close subframe release', () => browser.tabs.sendMessage(s.hostTabId, { _tag: 'Close', key: s.key })))], UNBOUNDED);
+const closeSession = ({ key, host, view, hostTabId }: Session): Effect.Effect<void> => {
+    const close = Message.HostIn.cases.Close.make({ key });
+    return Effect.all([closeChannel(host, close), closeChannel(view, Message.ViewIn.cases.Close.make({})), Effect.ignoreCause(ExtensionError.call('close subframe release', () => browser.tabs.sendMessage(hostTabId, close)))], UNBOUNDED);
+};
 
 const openMissingShortcuts = ExtensionError.call('extension commands', () => browser.commands.getAll(), { _tag: 'Unreadable' }).pipe(
     Effect.flatMap((cmds) => (cmds.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(DIRECTIONS, name)) ? ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })) : Effect.void)),
@@ -82,7 +80,7 @@ const main = Effect.gen(function* () {
                 Option.match({ onNone: () => Effect.succeed([false, state] as const), onSome: (s) => onMatch(s).pipe(Effect.map((next) => [true, Option.some(next)] as const)) }),
             ),
         );
-    const sendVar = (name: '--page-zoom' | '--panel-block', value: string, owns: (session: Session) => boolean) =>
+    const sendVar = (name: (typeof Message.HostIn.cases.Var.Type)['name'], value: string, owns: (session: Session) => boolean) =>
         active.pipe(
             SynchronizedRef.get,
             Effect.flatMap((cur) => cur.pipe(Option.filter(owns), Option.match({ onNone: () => Effect.void, onSome: ({ host }) => sendChannel(host, Message.HostIn.cases.Var.make({ name, value })) }))),
@@ -120,18 +118,18 @@ const main = Effect.gen(function* () {
         yield* SynchronizedRef.set(materialRef, Option.some(css));
         yield* Option.match(yield* SynchronizedRef.get(active), { onNone: () => Effect.void, onSome: ({ host, view }) => Effect.all([sendChannel(host, Message.HostIn.cases.Theme.make({ css: `${surfaceCss}\n${css}` })), sendChannel(view, Message.ViewIn.cases.Theme.make({ css }))], UNBOUNDED) });
     });
-    const updatePopup = (tabId: number, url: string | undefined) => Effect.ignoreCause(ExtensionError.call('set action popup', () => browser.action.setPopup({ tabId, popup: Tabs.isInjectableUrl(url, MutableRef.get(fileAllowedRef)) ? '' : POPUP_PATH })));
+    const updatePopup = (tabId: number, url?: string) => Effect.ignoreCause(ExtensionError.call('set action popup', () => browser.action.setPopup({ tabId, popup: Tabs.isInjectableUrl(url, MutableRef.get(fileAllowedRef)) ? '' : manifest.action.default_popup })));
     const syncAllPopups = Effect.gen(function* () {
         MutableRef.set(fileAllowedRef, yield* ExtensionError.call('file scheme access', () => browser.extension.isAllowedFileSchemeAccess(), { _tag: 'Unreadable' }).pipe(Effect.orElseSucceed(Function.constFalse)));
         const tabs = yield* ExtensionError.call('query tabs for popup sync', () => browser.tabs.query({}), { _tag: 'Unreadable' }).pipe(Effect.orElseSucceed(Array.empty<chrome.tabs.Tab>));
         yield* Effect.forEach(tabs, (tab) => UndefinedOr.match(tab.id, { onUndefined: () => Effect.void, onDefined: (id) => updatePopup(id, tab.url) }), UNBOUNDED);
     });
-    const stepDirect = (hostTabId: number, by: number) => Tabs.snapshot(hostTabId).pipe(Effect.flatMap(({ tabs }) => Option.match(Tabs.stepTarget(tabs, hostTabId, by), { onNone: () => Effect.void, onSome: ({ id, windowId }) => Tabs.activate(id, windowId) })));
+    const stepDirect = (hostTabId: number, by: number) => Tabs.snapshot(hostTabId).pipe(Effect.flatMap(({ tabs }) => Option.match(Rank.step(tabs, hostTabId, by), { onNone: () => Effect.void, onSome: ({ id, windowId }) => Tabs.activate(id, windowId) })));
     const stepAndClose = (s: Session) => [closeSession(s).pipe(Effect.andThen(stepDirect(s.hostTabId, s.by))), Option.none()] as const;
     const handleRelease = (key: string) =>
         modifySession(
-            (s) => s.key === key && !Phase.$is('Latched')(s.phase),
-            (s) => Phase.$match(s.phase, { Arming: () => stepAndClose(s), Holding: () => Option.match(s.view, { onNone: () => stepAndClose(s), onSome: ({ send }) => [send(Message.ViewIn.cases.Released.make({})), Option.some(s)] as const }), Latched: () => [Effect.void, Option.some(s)] as const }),
+            (s) => s.key === key && s.phase !== 'Latched',
+            (s) => (s.phase === 'Arming' ? stepAndClose(s) : Option.match(s.view, { onNone: () => stepAndClose(s), onSome: ({ send }) => [send(Message.ViewIn.cases.Released.make({})), Option.some(s)] as const })),
         );
 
     const invokeOverlay = Effect.fnUntraced(function* (tab: chrome.tabs.Tab, by: number, held: boolean) {
@@ -143,26 +141,26 @@ const main = Effect.gen(function* () {
                 Option.filter((s) => s.hostTabId === hostTabId),
                 Option.match({
                     onSome: Effect.fnUntraced(function* (s) {
-                        const unlatched = held && Phase.$is('Latched')(s.phase);
+                        const unlatched = held && s.phase === 'Latched';
                         yield* Effect.all([sendChannel(s.view, Message.ViewIn.cases.Step.make({ by })), unlatched ? injectRelease(hostTabId, s.key) : Effect.void], UNBOUNDED);
-                        return [Option.none<{ readonly key: string; readonly previous: Option.Option<Session> }>(), Option.some(s.with({ by: s.by + by, phase: unlatched ? Phase.Holding() : s.phase }))] as const;
+                        return [Option.none<{ readonly key: string; readonly previous: Option.Option<Session> }>(), Option.some<Session>({ ...s, by: s.by + by, phase: unlatched ? 'Holding' : s.phase })] as const;
                     }),
                     onNone: () => {
                         const minted = SecureRandom.uuidV7Unsafe();
-                        return Effect.succeed([Option.some({ key: minted, previous: current }), Option.some(new Session({ key: minted, hostTabId, hostWindowId: tab.windowId, by, phase: held ? Phase.Arming() : Phase.Latched(), host: Option.none(), view: Option.none() }))] as const);
+                        return Effect.succeed([Option.some({ key: minted, previous: current }), Option.some<Session>({ key: minted, hostTabId, hostWindowId: tab.windowId, by, phase: held ? 'Arming' : 'Latched', host: Option.none(), view: Option.none() })] as const);
                     },
                 }),
             ),
         ).pipe(Effect.flatMap(Effect.fromOption));
         yield* Option.match(previous, { onNone: () => Effect.void, onSome: closeSession });
         const { zoom } = yield* Scripting.inject({ tabId: hostTabId, frameIds: [0] }, { kind: 'script', file: path }).pipe(
-            Effect.tapError(() => Effect.all([Effect.ignoreCause(ExtensionError.call('restore popup fallback', () => browser.action.setPopup({ tabId: hostTabId, popup: POPUP_PATH }))), dropSession((s) => s.key === key), stepDirect(hostTabId, by)], UNBOUNDED)),
+            Effect.tapError(() => Effect.all([updatePopup(hostTabId), dropSession((s) => s.key === key), stepDirect(hostTabId, by)], UNBOUNDED)),
             Effect.option,
             Effect.flatMap(Effect.fromOption),
         );
         yield* held ? injectRelease(hostTabId, key) : Effect.void;
         yield* Effect.gen(function* () {
-            const rawPort = yield* Effect.try({ try: () => browser.tabs.connect(hostTabId, { name: Defaults.ports.host, frameId: 0 }), catch: ExtensionError.from({ _tag: 'Unavailable' }, Defaults.ports.host) });
+            const rawPort = yield* Effect.try({ try: () => browser.tabs.connect(hostTabId, { name: Defaults.hostPort, frameId: 0 }), catch: ExtensionError.from({ _tag: 'Unavailable' }, Defaults.hostPort) });
             const host = yield* Scripting.port(rawPort, Message.HostOut, { outgoing: Message.HostIn });
             const channel = { send: (p: typeof Message.HostIn.Type) => Effect.ignoreCause(host.send(p)), close: Effect.sync(() => rawPort.disconnect()).pipe(Effect.ignoreCause) };
             const style = `--page-zoom:${zoom};--panel-block:${Defaults.panelBlock}px`;
@@ -171,7 +169,7 @@ const main = Effect.gen(function* () {
                 Effect.ignoreCause,
                 Effect.when(
                     attachToKey(key, (i) =>
-                        channel.send(Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`switcher/page.html#${key}`), title: browser.i18n.getMessage('switcher'), style, css: `${surfaceCss}\n${materialCss}`, reveal: !Phase.$is('Arming')(i.phase) })).pipe(Effect.as(i.with({ host: Option.some(channel) }))),
+                        channel.send(Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`switcher/page.html#${key}`), title: browser.i18n.getMessage('switcher'), style, css: `${surfaceCss}\n${materialCss}`, reveal: i.phase !== 'Arming' })).pipe(Effect.as({ ...i, host: Option.some(channel) })),
                     ),
                 ),
             );
@@ -209,10 +207,14 @@ const main = Effect.gen(function* () {
                 const closePort = Effect.sync(() => rawPort.disconnect()).pipe(Effect.ignoreCause);
                 const close = Effect.all([FiberHandle.clear(thumbs), FiberHandle.clear(live)], UNBOUNDED).pipe(Effect.andThen(closePort));
                 const owns = (s: Session) => Option.exists(s.view, ({ port }) => port === rawPort);
-                const streamThumbs = (urls: readonly string[]) => capture.stream(urls, (url, blob) => send(Message.ViewIn.cases.Thumb.make({ url, blob }))).pipe(Effect.ignoreCause);
                 const sendSnapshot = (hostTabId: number) => pushes.withPermit(Tabs.snapshot(hostTabId).pipe(Effect.flatMap((snapshot) => send(Message.ViewIn.cases.Updated.make(snapshot)))));
-                const follow = (hostTabId: number) => FiberHandle.run(live, Tabs.changes.pipe(Stream.runForEach(() => Effect.ignoreCause(sendSnapshot(hostTabId)))));
                 const closeActive = <E = never>(after: Effect.Effect<void, E> = Effect.void) => (mode === 'popup' ? close.pipe(Effect.andThen(after)) : dropSession(owns, after));
+                const initialize = Effect.fnUntraced(function* (init: typeof Message.ViewIn.cases.Init.Type) {
+                    yield* send(init);
+                    const previews = capture.stream(init.tabs.map(Struct.get('url')), (url, blob) => send(Message.ViewIn.cases.Thumb.make({ url, blob })));
+                    const updates = Tabs.changes.pipe(Stream.runForEach(() => Effect.ignoreCause(sendSnapshot(init.hostTabId))));
+                    yield* Effect.all([previews.pipe(Effect.ignoreCause, FiberHandle.run(thumbs)), FiberHandle.run(live, updates)], UNBOUNDED);
+                });
                 const onView = Message.ViewOut.match({
                     Ready:
                         mode === 'popup'
@@ -220,8 +222,7 @@ const main = Effect.gen(function* () {
                                   const [css, activeTab] = yield* Effect.all([readMaterial, Tabs.current], { concurrency: 'unbounded' });
                                   const hostTabId = tabIdOrNone(activeTab);
                                   const { tabs, closed } = yield* Tabs.snapshot(hostTabId);
-                                  yield* send(Message.ViewIn.cases.Init.make({ hostTabId, hostWindowId: Option.match(activeTab, { onNone: () => browser.windows.WINDOW_ID_NONE, onSome: ({ windowId }) => windowId }), by: 0, phase: 'Latched', css, tabs, closed }));
-                                  yield* Effect.all([FiberHandle.run(thumbs, streamThumbs(tabs.map(({ url }) => url))), follow(hostTabId)], UNBOUNDED);
+                                  yield* initialize(Message.ViewIn.cases.Init.make({ tabs, closed, hostTabId, hostWindowId: Option.getOrUndefined(activeTab)?.windowId ?? browser.windows.WINDOW_ID_NONE, by: 0, phase: 'Latched', css }));
                               })
                             : Effect.fnUntraced(function* ({ key }) {
                                   const [css, current] = yield* Effect.all([readMaterial, SynchronizedRef.get(active)], { concurrency: 'unbounded' });
@@ -235,24 +236,20 @@ const main = Effect.gen(function* () {
                                       closeChannel(
                                           Option.filter(i.view, ({ port }) => port !== rawPort),
                                           Message.ViewIn.cases.Close.make({}),
-                                      ).pipe(
-                                          Effect.andThen(send(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, phase: i.phase._tag, css, tabs, closed }))),
-                                          Effect.andThen(Effect.all([FiberHandle.run(thumbs, streamThumbs(tabs.map(({ url }) => url))), follow(i.hostTabId)], UNBOUNDED)),
-                                          Effect.as(i.with({ view: Option.some({ send, close, port: rawPort }) })),
-                                      ),
+                                      ).pipe(Effect.andThen(initialize(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, phase: i.phase, css, tabs, closed }))), Effect.as({ ...i, view: Option.some({ send, close, port: rawPort }) })),
                                   ).pipe(Effect.filterOrElse(Function.identity, () => closePort));
                               }, Effect.catchNoSuchElement),
                     Painted: () =>
                         modifySession(
-                            (s) => owns(s) && Phase.$is('Arming')(s.phase),
-                            (s) => [sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })).pipe(Effect.andThen(send(Message.ViewIn.cases.Reveal.make({})))), Option.some(s.with({ phase: Phase.Holding() }))],
+                            (s) => owns(s) && s.phase === 'Arming',
+                            (s) => [sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })).pipe(Effect.andThen(send(Message.ViewIn.cases.Reveal.make({})))), Option.some({ ...s, phase: 'Holding' })],
                         ),
                     Resize: ({ panelBlock }) => sendVar('--panel-block', `${panelBlock}px`, owns),
-                    Latched: () => modifySession(owns, (s) => [Phase.$is('Arming')(s.phase) ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void, Option.some(s.with({ phase: Phase.Latched() }))]),
+                    Latched: () => modifySession(owns, (s) => [s.phase === 'Arming' ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void, Option.some({ ...s, phase: 'Latched' })]),
                     Unlatched: () =>
                         modifySession(
-                            (s) => owns(s) && Phase.$is('Latched')(s.phase),
-                            (s) => [injectRelease(s.hostTabId, s.key), Option.some(s.with({ phase: Phase.Holding() }))],
+                            (s) => owns(s) && s.phase === 'Latched',
+                            (s) => [injectRelease(s.hostTabId, s.key), Option.some({ ...s, phase: 'Holding' })],
                         ),
                     Commit: ({ target }) => closeActive(Message.Target.match(target, { Tab: ({ tabId, windowId }) => Tabs.activate(tabId, windowId), Closed: ({ sessionId }) => Tabs.restoreClosed(sessionId) })),
                     Cancel: () => closeActive(),

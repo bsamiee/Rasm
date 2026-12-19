@@ -29,7 +29,10 @@ describe(Terminal, () => {
 
     it.each([4, 8, 24] as const)('keeps text readable over its background at %i bits', (depth) => {
         const background = Color.of(spaces.sRGB, [1, 1, 1]);
-        const { color } = Schema.decodeSync(Terminal)({ depth }).quantize(Color.of(spaces.sRGB, [0.9, 0.9, 0.9]), { background, level: { WCAG21: 4.5 } });
-        assert.isAtLeast(color.contrast(background), 4.5);
+        const source = Color.of(spaces.sRGB, [0.9, 0.88, 0.86], 0.6);
+        const terminal = Schema.decodeSync(Terminal)({ depth });
+        const level = { WCAG21: 4.5 };
+        assert.isBelow(terminal.quantize(source).color.contrast(background), level.WCAG21);
+        assert.isAtLeast(terminal.quantize(source, { background, level }).color.contrast(background), level.WCAG21);
     });
 });

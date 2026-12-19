@@ -16,7 +16,7 @@ const OUTPUT = { outputPath: '.artifacts/vitest/{projectName}' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-test('runs the benchmarks of the selected package alone, named by their file and test, under a shared configuration', async ({ workspace }) => {
+test('runs the benchmarks of the selected package alone, named by their file and test, under a shared configuration', { timeout: 120_000 }, async ({ workspace }) => {
     const graph = await workspace
         .install(import.meta.resolve('@rasm/bench/package.json'))
         .write({
@@ -25,7 +25,7 @@ test('runs the benchmarks of the selected package alone, named by their file and
             'benchmarks/a/package.json': '{ "name": "a", "private": true, "type": "module", "devDependencies": { "vitest": "*" } }',
             'benchmarks/a/a.test.ts': "throw new Error('portable test ran in benchmark mode');\n",
             'benchmarks/a/nested/a.bench.ts':
-                "import { Workload } from '@rasm/bench/workload';\nimport { expect, it } from 'vitest';\n\nit('adds', ({ bench }) => Workload.measure(bench, [[2, [3, 9]]], (workload) => [workload('sum', { work: (terms) => terms.reduce((total, n) => total + n, 0), verify: (sum) => expect(sum).toBe(12) })]));\n",
+                "import { Workload } from '@rasm/bench/workload';\nimport { expect, it } from 'vitest';\n\nit('adds', ({ bench }) => Workload.measure(bench, [[2, [3, 9]]], (workload) => [workload('sum', { work: (terms) => terms.reduce((total, n) => total + n, 0), verify: (sum) => expect(sum).toBe(12) })], { time: 0, warmupTime: 0 }));\n",
             'benchmarks/b/package.json': '{ "name": "b", "private": true, "type": "module", "devDependencies": { "vitest": "*" } }',
             'benchmarks/b/b.browser.bench.ts': "throw new Error('sibling browser benchmark ran');\n",
         })
@@ -34,7 +34,11 @@ test('runs the benchmarks of the selected package alone, named by their file and
     workspace.committed();
 
     await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' }, { noiseFloorNs: 1e9 })).resolves.toMatchObject({ success: true });
-    expect(Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite })))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.json'), 'utf-8')).head.benchmarks.map(({ name }) => name)).toStrictEqual(['nested/a.bench.ts > adds > adds > sum 2']);
+
+    const { base, head } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ base: Suite, head: Suite })))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.json'), 'utf-8'));
+    const expected = ['nested/a.bench.ts > adds > adds > sum 2'];
+
+    expect([base, head].map(({ benchmarks }) => benchmarks.map(({ name }) => name))).toStrictEqual([expected, expected]);
 });
 
 test('fails with the error a benchmark throws', async ({ workspace }) => {

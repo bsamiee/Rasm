@@ -52,22 +52,30 @@ describe('Google Benchmark report', () => {
     it.effect('uses timing from the plain process and allocations from the counting process', () =>
         Effect.gen(function* () {
             const classes = { 'metrics/measurement': '{"invalid":{"sampling":"context"},"alloc_count":{"budget":"zero-tolerance"}}' };
-            const timed = yield* read(
-                [
-                    { name: 'Settled', cpu_time: 100, real_time: 110 },
-                    { name: 'Interrupted', cpu_time: 200, real_time: 210, invalid: 1 },
-                ],
-                classes,
-            );
-            const counted = yield* read(
-                [
-                    { name: 'Settled', cpu_time: 1000, real_time: 1100, alloc_count: 0 },
-                    { name: 'Interrupted', cpu_time: 2000, real_time: 2100, alloc_count: 3 },
-                ],
-                classes,
-            );
+            const [timed, counted] = yield* Effect.all([
+                read(
+                    [
+                        { name: 'Settled', cpu_time: 100, real_time: 110 },
+                        { name: 'Interrupted', cpu_time: 200, real_time: 210, invalid: 1 },
+                    ],
+                    classes,
+                ),
+                read(
+                    [
+                        { name: 'Interrupted', cpu_time: 2000, real_time: 2100, alloc_count: 3 },
+                        { name: 'CountingOnly', alloc_count: 9 },
+                        { name: 'Settled', cpu_time: 1000, real_time: 1100, alloc_count: 0 },
+                    ],
+                    classes,
+                ),
+            ]);
 
-            expect(timed.beside(counted).suite.comparable().benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, ({ samples }) => samples)])).toStrictEqual([
+            expect(
+                timed
+                    .beside(counted)
+                    .suite.comparable()
+                    .benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, ({ samples }) => samples)]),
+            ).toStrictEqual([
                 ['Settled', { cpu_ns: [100], wall_ns: [110], alloc_count: [0] }],
                 ['Interrupted', { alloc_count: [3] }],
             ]);
@@ -76,7 +84,10 @@ describe('Google Benchmark report', () => {
 
     it.effect('refuses cases skipped independently by the counting process', () =>
         Effect.gen(function* () {
-            const timed = yield* read([{ name: 'OnlyTimed', real_time: 100 }, { name: 'Skipped', real_time: 3 }]);
+            const timed = yield* read([
+                { name: 'OnlyTimed', real_time: 100 },
+                { name: 'Skipped', real_time: 3 },
+            ]);
             const counted = yield* read([{ name: 'Skipped', skipped: true, skip_message: 'fixture unavailable' }]);
 
             expect(timed.beside(counted).suite.erroredEntries()).toStrictEqual([

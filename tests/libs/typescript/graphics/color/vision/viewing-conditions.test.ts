@@ -33,9 +33,17 @@ describe(ViewingConditions, () => {
         assert.closeTo(AVERAGE.correlates(SAMPLE).H, 397.23482, 1e-4);
     });
 
-    it.each(Array.cartesianWith(['Cam16', 'Hellwig2022'] as const, ['JCh', 'QMH', 'Jsh'] as const, (model, given) => ({ model, given })))('recovers a color from its $model $given', ({ model, given }) => {
-        const { J, C, h, s, Q, M, H } = AVERAGE.correlates(SAMPLE, { _tag: model });
-        const inputs = { JCh: { J, C, h }, QMH: { Q, M, H }, Jsh: { J, s, h } };
+    it.each(
+        Array.cartesianWith(
+            [
+                { model: 'Cam16', J: 65.42828, C: 49.67956, h: 17.48659, s: 52.94309, Q: 152.06985, M: 42.62473 },
+                { model: 'Hellwig2022', J: 65.42828, C: 31.33003, h: 17.48659, s: 47.20048, Q: 64.07694, M: 30.24462 },
+            ] as const,
+            ['JCh', 'QMH', 'Jsh'] as const,
+            (correlates, given) => ({ ...correlates, given }),
+        ),
+    )('recovers a color from the $model $given values of colour-science', ({ model, given, J, C, h, s, Q, M }) => {
+        const inputs = { JCh: { J, C, h }, QMH: { Q, M, H: 397.23482 }, Jsh: { J, s, h } };
         assert.deepStrictEqual(deviations(AVERAGE.toColor(inputs[given], { _tag: model }).coords, SAMPLE.coords, 1e-6), []);
     });
 

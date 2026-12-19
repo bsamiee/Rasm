@@ -11,14 +11,7 @@ import { ActionRow } from '#/widgets/action-row';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Field = {
-    readonly label: string;
-    readonly placeholder?: string | undefined;
-    readonly required?: string | ((values: Record.ReadonlyRecord<string, string>) => string | false) | undefined;
-    readonly rules?: readonly Validation.Rule<string, Record.ReadonlyRecord<string, string>>[] | undefined;
-    readonly schema?: Schema.Codec<unknown, string> | undefined;
-    readonly secret?: true | undefined;
-};
+type Field = Pick<Validation.FieldOptions<Schema.String, Record.ReadonlyRecord<string, string>>, 'required' | 'rules'> & { readonly label: string; readonly placeholder?: string | undefined; readonly schema?: Schema.Codec<unknown, string> | undefined; readonly secret?: true | undefined };
 
 type Text<F> = F extends { readonly schema: infer S extends Schema.Codec<unknown, string> } ? S : Schema.String;
 
@@ -48,6 +41,8 @@ const blank = Struct.lambda<Struct.Lambda & { (field: Field): Schema.optionalKey
 
 const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, options?: Validation.Options) => {
     const record = Schema.Struct(Struct.map(fields, column));
+    const decode = Schema.decodeUnknownOption(record);
+    const decoders = Record.map(fields, ({ schema = Schema.String }) => Schema.decodeResult(schema));
     const validation = Validation.make<Record.ReadonlyRecord<string, unknown>, string>(fields, options);
     const stops = Array.range(0, Record.size(fields));
     const labels = Record.collect(fields, (_, { label }) => label);
@@ -55,7 +50,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
     const validated = (form: (typeof validation.State)['Type']) =>
         validation.validate(
             form,
-            Record.intersection(form.values, fields, (text, { schema = Schema.String }) => AsyncResult.success(String.isEmpty(text) ? [] : Schema.decodeResult(schema)(text).pipe(Result.match({ onSuccess: () => [], onFailure: ({ issue }) => Array.map(issues(issue).issues, ({ message }) => message) })))),
+            Record.intersection(form.values, decoders, (text, decodeField) => AsyncResult.success(String.isEmpty(text) ? [] : decodeField(text).pipe(Result.match({ onSuccess: () => [], onFailure: ({ issue }) => Array.map(issues(issue).issues, ({ message }) => message) })))),
         );
     return OpenTui.component({
         name: 'Form',
@@ -74,7 +69,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
                 const tried = validation.submit($.model.form);
                 const checked = validated(tried);
                 return checked.value.pipe(
-                    Option.flatMap((values) => Schema.decodeUnknownOption(record)(Record.filter(values, String.isNonEmpty))),
+                    Option.flatMap((values) => decode(Record.filter(values, String.isNonEmpty))),
                     Option.match({
                         onNone: () =>
                             $.evolve({
@@ -102,41 +97,32 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
         view: (h, { focus, form }) => {
             const { theme } = h.reads;
             const { ground, submit } = h.props;
+            const dangerText = theme.text('danger', { ground });
+            const errorStyle = { ...dangerText, wrapMode: 'word' } as const;
             return h.box.style(theme.stack('column', 'item')).children(
                 pipe(
                     Record.intersection(fields, validated(form).fields, (spec, field) => ({ ...spec, field })),
                     Record.toEntries,
                     Array.map(([name, row], index) => {
                         const { label, placeholder, secret, field } = row;
+                        const invalid = Predicate.isTagged(field, 'Invalid');
+                        const danger = invalid ? theme.color('dangerSurface', ground) : undefined;
                         return h.box
                             .key(name)
                             .style({ flexDirection: 'column' })
                             .on('mousedown', Message.Focused({ index }))
                             .children(
-                                h.box.style(theme.stack('row', 'inset')).children(h.text.style(theme.text(index === focus ? 'accent' : 'secondary', { ground, emphasis: { bold: true } })).children(label), field.required && h.text.style(theme.text('danger', { ground })).children('*')),
+                                h.box.style(theme.stack('row', 'inset')).children(h.text.style(theme.text(index === focus ? 'accent' : 'secondary', { ground, emphasis: { bold: true } })).children(label), field.required && h.text.style(dangerText).children('*')),
                                 h.box.style({ flexDirection: 'row' }).children(
                                     h.input
-                                        .style({
-                                            ...theme.field(ground),
-                                            ...(Predicate.isTagged(field, 'Invalid') && { backgroundColor: theme.color('dangerSurface', ground), focusedBackgroundColor: theme.color('dangerSurface', ground) }),
-                                            ...(secret === true && { attributes: createTextAttributes({ hidden: true }), selectable: false }),
-                                            flexGrow: 1,
-                                            flexShrink: 1,
-                                            flexBasis: Theme.measure,
-                                        })
+                                        .style({ ...theme.field(ground), ...(invalid && { backgroundColor: danger, focusedBackgroundColor: danger }), ...(secret === true && { attributes: createTextAttributes({ hidden: true }), selectable: false }), flexGrow: 1, flexShrink: 1, flexBasis: Theme.measure })
                                         .value(field.value)
                                         .placeholder(placeholder ?? null)
                                         .focused(index === focus)
                                         .on('input', ({ value }) => Message.Edited({ name, value }))
                                         .on('blur', () => Message.Blurred({ name })),
                                 ),
-                                Predicate.isTagged(field, 'Invalid') &&
-                                    field.errors.map((error) =>
-                                        h.text
-                                            .key(error)
-                                            .style({ ...theme.text('danger', { ground }), wrapMode: 'word' })
-                                            .children(error),
-                                    ),
+                                invalid && field.errors.map((error) => h.text.key(error).style(errorStyle).children(error)),
                             );
                     }),
                 ),

@@ -48,19 +48,20 @@ class ToastPage {
         await expect(this.surface).toBeVisible();
     }
 
-    hold<R>(read: (animations: CSSAnimation[]) => R): Promise<R> {
-        return this.surface.evaluateHandle((element) => element.getAnimations().filter((animation) => animation instanceof CSSAnimation)).then((animations) => animations.evaluate(read));
+    async hold<R>(read: (animations: CSSAnimation[]) => R): Promise<R> {
+        await using animations = await this.surface.evaluateHandle((element) => element.getAnimations().filter((animation) => animation instanceof CSSAnimation));
+        return await animations.evaluate(read);
     }
 
     settled() {
-        return this.surface.evaluate((element) =>
-            Promise.allSettled(
+        return this.surface.evaluate(async (element) => {
+            await Promise.allSettled(
                 element
                     .getAnimations()
                     .filter((animation) => animation instanceof CSSTransition)
                     .map(({ finished }) => finished),
-            ).then(({ length }) => length),
-        );
+            );
+        });
     }
 
     // --- [WEB_SHARE]
@@ -68,11 +69,7 @@ class ToastPage {
     async installWebShare(install: () => void) {
         await this.show();
         await this.evaluate(install);
-        await this.surface.evaluate((element) => {
-            if (element instanceof HTMLElement) {
-                element.hidePopover();
-            }
-        });
+        await this.surface.evaluate((element: HTMLElement) => element.hidePopover());
         await expect(this.host).toHaveCount(0);
     }
 

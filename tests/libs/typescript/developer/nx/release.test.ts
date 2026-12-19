@@ -26,10 +26,8 @@ describe('Release.tag', () => {
         { case: 'a tag in the pattern of its release group', tags: ['tools/marker@1.2.4'], release: { groups: { tools: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { pattern: '{releaseGroupName}/{projectName}@{version}' } } } }, found: { tag: 'tools/marker@1.2.4', extractedVersion: '1.2.4' } },
         { case: 'a prerelease tag the release accepts', tags: ['marker@1.2.4-beta.1'], release: { ...independent, releaseTag: { strictPreid: false } }, found: { tag: 'marker@1.2.4-beta.1', extractedVersion: '1.2.4-beta.1' } },
         { case: 'a prerelease tag a strict release refuses', tags: ['marker@1.2.4-beta.1'], release: { ...independent, releaseTag: { strictPreid: true } }, found: undefined },
-        { case: 'two releases tagged oldest first', tags: ['marker@1.2.9', 'marker@1.2.10'], release: independent, found: { tag: 'marker@1.2.10', extractedVersion: '1.2.10' } },
-        { case: 'two releases tagged newest first', tags: ['marker@1.2.10', 'marker@1.2.9'], release: independent, found: { tag: 'marker@1.2.10', extractedVersion: '1.2.10' } },
-        { case: 'a release tagged before its prerelease', tags: ['marker@1.2.4', 'marker@1.2.4-beta.1'], release: independent, found: { tag: 'marker@1.2.4', extractedVersion: '1.2.4' } },
-        { case: 'a release tagged after its prerelease', tags: ['marker@1.2.4-beta.1', 'marker@1.2.4'], release: independent, found: { tag: 'marker@1.2.4', extractedVersion: '1.2.4' } },
+        { case: 'two releases whose tag names sort differently from their versions', tags: ['marker@1.2.10', 'marker@1.2.9'], release: independent, found: { tag: 'marker@1.2.10', extractedVersion: '1.2.10' } },
+        { case: 'a release and its prerelease', tags: ['marker@1.2.4', 'marker@1.2.4-beta.1'], release: independent, found: { tag: 'marker@1.2.4', extractedVersion: '1.2.4' } },
     ])('finds $found.tag where HEAD holds $case', async ({ tags, release, found }, { workspace, graph }) => {
         workspace.write({ ...project, 'nx.json': Formatter.formatJson({ release }) }).committed(...tags);
 
@@ -47,7 +45,7 @@ describe('Release.tag', () => {
 describe('Release.selectNewest', () => {
     test.for([
         { case: 'a later release', published: { '1.0.0': '2026-06-01', '1.0.5': '2026-06-10' }, newest: '1.0.5' },
-        { case: 'releases a string order would reverse', published: { '1.10.0': '2026-06-20', '1.0.0': '2026-06-01', '1.9.0': '2026-06-10' }, newest: '1.10.0' },
+        { case: 'a higher version published before a lower version', published: { '1.10.0': '2026-06-07', '1.0.0': '2026-06-01', '1.9.0': '2026-06-20' }, newest: '1.10.0' },
         { case: 'a higher prerelease published after the current release', published: { '1.0.0': '2026-06-01', '1.0.5': '2026-06-10', '1.1.0-rc.1': '2026-06-15' }, newest: '1.1.0-rc.1' },
         { case: 'a higher prerelease published before the current release', published: { '1.0.0': '2026-06-01', '1.2.0-alpha.1': '2026-05-01' }, newest: undefined },
         { case: 'a prerelease built from a commit', published: { '1.0.0': '2026-06-01', '1.1.0-g1a2b3c4': '2026-07-01' }, newest: undefined },

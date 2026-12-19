@@ -1,13 +1,12 @@
 import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
-import { Array } from 'effect';
+import { Array, Option, Record } from 'effect';
 import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
 import { MathConstant } from 'harfbuzzjs/constants';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENCODER = new TextEncoder();
-const SVG_DOCUMENT = '<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"/>';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,14 +14,24 @@ const openFace = (...font: Parameters<typeof syntheticFont>) => new Face(new Blo
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('splits a legacy kern table pair of -120 units between A and B as hb-shape does when GPOS is absent', () => {
-    const buffer = new Buffer();
-    buffer.addText('AB');
-    buffer.guessSegmentProperties();
-    shape(new Font(openFace({}, { tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -120] } })), buffer);
-    assert.deepStrictEqual(buffer.getGlyphPositions(), [
-        { xAdvance: 540, yAdvance: 0, xOffset: 0, yOffset: 0 },
-        { xAdvance: 540, yAdvance: 0, xOffset: -60, yOffset: 0 },
+it('splits the legacy kern adjustment of -120 units across A and B only in that order', () => {
+    const font = new Font(openFace({}, { tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -120] } }));
+    const positions = Array.map(['AB', 'BA'], (text) => {
+        const buffer = new Buffer();
+        buffer.addText(text);
+        buffer.guessSegmentProperties();
+        shape(font, buffer);
+        return buffer.getGlyphPositions();
+    });
+    assert.deepStrictEqual(positions, [
+        [
+            { xAdvance: 540, yAdvance: 0, xOffset: 0, yOffset: 0 },
+            { xAdvance: 540, yAdvance: 0, xOffset: -60, yOffset: 0 },
+        ],
+        [
+            { xAdvance: 600, yAdvance: 0, xOffset: 0, yOffset: 0 },
+            { xAdvance: 600, yAdvance: 0, xOffset: 0, yOffset: 0 },
+        ],
     ]);
 });
 
@@ -73,18 +82,18 @@ it.each([
     assert.deepStrictEqual([font.face.hasMath(), [MathConstant.SCRIPT_PERCENT_SCALE_DOWN, MathConstant.AXIS_HEIGHT].map((constant) => font.mathConstant(constant))], [math, constants]);
 });
 
-it.each([
-    { tables: { 'SVG ': [0, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0, SVG_DOCUMENT.length, SVG_DOCUMENT] }, svg: true, documents: [undefined, ENCODER.encode(SVG_DOCUMENT), undefined] },
-    { tables: {}, svg: false, documents: [undefined, undefined, undefined] },
-])('reads the SVG document of glyph 1 alone from an SVG table spanning glyphs 1 to 1', ({ tables, svg, documents }) => {
+it.each([ENCODER.encode('<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"/>'), undefined])('reads only the SVG document of glyph 1, case %#', (bytes) => {
+    const tables = Record.getSomes({ 'SVG ': Option.map(Option.fromUndefinedOr(bytes), (svg) => [0, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0, svg.byteLength, svg]) });
     const face = openFace({}, { tables });
-    assert.deepStrictEqual([face.hasColorSvg(), [0, 1, 2].map((glyph) => face.glyphSvg(glyph))], [svg, documents]);
+    assert.deepStrictEqual([face.hasColorSvg(), [0, 1, 2].map((glyph) => face.glyphSvg(glyph))], [bytes !== undefined, [undefined, bytes, undefined]]);
 });
 
 it('returns a copy of a table that edits to an earlier copy leave as written', () => {
     const face = openFace({}, { tables: { 'cvt ': [100, -100, 300] } });
-    face.referenceTable('cvt ')?.fill(0xff);
-    assert.deepStrictEqual(face.referenceTable('cvt '), Uint8Array.of(0x00, 0x64, 0xff, 0x9c, 0x01, 0x2c));
+    const earlier = face.referenceTable('cvt ');
+    assert.isDefined(earlier);
+    earlier.fill(0xff);
+    assert.deepStrictEqual([face.referenceTable('cvt '), face.referenceTable('GDEF')], [Uint8Array.of(0x00, 0x64, 0xff, 0x9c, 0x01, 0x2c), undefined]);
 });
 
 it('returns code points in a copy that a later read of another face leaves as it was', () => {

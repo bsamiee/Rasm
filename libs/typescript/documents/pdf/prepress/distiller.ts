@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Record, Schema, SchemaGetter } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Schema, SchemaGetter } from 'effect';
 import { Standard } from '#/conformance/standard';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
@@ -7,7 +7,6 @@ import { Ghostscript } from '#/prepress/ghostscript';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OUTPUT = 'distilled.pdf';
 const LEVELS = ['1b', '2b', '3b', 'x1a', 'x3', 'x4'] as const satisfies readonly Standard[];
 const FAMILIES: Partial<Record<(typeof Standard.facts)[Standard]['family'], { readonly device: string; readonly subtype: string; readonly info: typeof Metadata.Info.Type }>> = { A: { device: 'PDFA', subtype: 'GTS_PDFA1', info: {} }, X: { device: 'PDFX', subtype: 'GTS_PDFX', info: { Trapped: 'False' } } };
 
@@ -75,8 +74,8 @@ const Distiller = {
             }),
             Effect.transposeOption,
         );
-        const { files } = yield* Ghostscript.run({ device: 'pdfwrite', input: bytes, output: OUTPUT, parameters: { ...distiller, ...Option.match(target, { onNone: () => ({}), onSome: ({ device, part, wanted }) => ({ [device]: part, OutputICCProfile: { file: wanted.DestOutputProfile } }) }) } });
-        const written = yield* Effect.fromOption(Record.get(files, OUTPUT), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'distilled document'));
+        const { files } = yield* Ghostscript.run({ device: 'pdfwrite', input: bytes, output: 'distilled.pdf', parameters: { ...distiller, ...Option.match(target, { onNone: () => ({}), onSome: ({ device, part, wanted }) => ({ [device]: part, OutputICCProfile: { file: wanted.DestOutputProfile } }) }) } });
+        const written = yield* Effect.fromOption(Array.head(Record.values(files)), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'distilled document'));
         return yield* Option.match(target, {
             onNone: () => Effect.succeed(written),
             onSome: Effect.fnUntraced(function* ({ wanted: { standard, DestOutputProfile: profile, ...condition }, subtype, info }) {

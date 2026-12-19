@@ -1,16 +1,13 @@
+import { Buffer } from 'node:buffer';
 import { once } from 'node:events';
 import { mkdtempDisposableSync } from 'node:fs';
 import { Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readySignal } from '@rasm/vite/ready-signal';
-import { Effect, Option, Schema, Stream } from 'effect';
+import { Effect, Function, Option, Result, Schema, Stream } from 'effect';
 import { createServer } from 'vite';
 import { expect, it, vi } from 'vitest';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeSignal = Schema.decodeResult(Schema.fromJsonString(Schema.Struct({ message: Schema.Struct({ type: Schema.String, taskId: Schema.String, url: Schema.String }) })));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -24,7 +21,8 @@ it('tells Nx the task is ready at the address the development server listens on'
     nx.listen(path);
     await once(nx, 'listening');
     vi.stubEnv('NX_READY_SIGNAL_SOCKET', path);
-    vi.stubEnv('NX_READY_SIGNAL_TASK', 'page:serve');
+    const taskId = 'صفحه:serve:preview';
+    vi.stubEnv('NX_READY_SIGNAL_TASK', taskId);
     const server = await createServer({ configFile: false, root: folder, logLevel: 'silent', plugins: [readySignal()], server: { host: '127.0.0.1', port: 0 } });
     stack.defer(() => server.close());
     await server.listen();
@@ -35,10 +33,13 @@ it('tells Nx the task is ready at the address the development server listens on'
             () => '',
             (received, text: string) => received + text,
         ),
-        Stream.filterMap((received) => decodeSignal(received.slice(received.indexOf(':') + 1))),
+        Stream.filterMap((received) => {
+            const frame = /^NX_MSG_(?<length>\d+):(?<body>.*)$/sv.exec(received)?.groups;
+            return Result.fromNullishOr(frame?.['body'], Function.constVoid).pipe(Result.filterOrFail((body) => Buffer.byteLength(body) === Number(frame?.['length']), Function.constVoid));
+        }),
         Stream.runHead,
         Effect.runPromise,
     );
 
-    expect(Option.getOrThrow(signal).message).toStrictEqual({ type: 'nx-ready-signal:ready', taskId: 'page:serve', url: server.resolvedUrls?.local[0] });
+    expect(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(Option.getOrThrow(signal))).toStrictEqual({ type: 'TO_PARENT_FROM_CHILDREN', message: { type: 'nx-ready-signal:ready', taskId, url: server.resolvedUrls?.local[0] } });
 });

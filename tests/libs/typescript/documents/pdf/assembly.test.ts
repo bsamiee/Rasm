@@ -145,11 +145,13 @@ describe('PDF assembly', () => {
         Effect.fnUntraced(function* () {
             const bytes = yield* samplePdf({});
             const document = yield* Document.open(bytes);
-            const refusals = yield* Effect.all([Effect.flip(Assembly.merge([{ bytes, pages: [1] }])), Effect.flip(Assembly.split({ bytes }, [[0, 1]])), Effect.flip(Assembly.arrange(document, [1])), Effect.flip(Assembly.rotate(document, [1], 90)), Effect.flip(Assembly.setBoundaries(document, [1], {}))]);
+            document.findPage(0).put('Rotate', 180);
+            const refusals = yield* Effect.all([Effect.flip(Assembly.merge([{ bytes, pages: [1] }])), Effect.flip(Assembly.split({ bytes }, [[0, 1]])), Effect.flip(Assembly.arrange(document, [1])), Effect.flip(Assembly.rotate(document, [0, 1], 90)), Effect.flip(Assembly.setBoundaries(document, [1], {}))]);
             assert.deepStrictEqual(
                 refusals.map(({ _tag }) => _tag),
-                refusals.map(() => 'NoSuchElementError'),
+                ['NoSuchElementError', 'NoSuchElementError', 'NoSuchElementError', 'NoSuchElementError', 'NoSuchElementError'],
             );
+            assert.strictEqual((yield* qpdf(yield* Document.save(document)))('pages', 0, 'object', '/Rotate'), 180);
         }),
     );
 });

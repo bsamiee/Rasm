@@ -9,8 +9,6 @@ import { Load } from '#/view/media-load';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const high = '(dynamic-range: high)';
-
 const loads = {
     critical: { lazy: false, fetchpriority: 'high', decoding: undefined, preload: true },
     visible: { lazy: false, fetchpriority: undefined, decoding: 'async', preload: false },
@@ -37,22 +35,25 @@ class Still extends Schema.Opaque<Still>()(
 const sourced = ({ image, src, sources }: Still) => {
     const original = { width: image.width, mime: image.mime, src };
     const srcset = (renditions: readonly (typeof original)[]) => Rendition.srcset(renditions, Struct.get('src'));
-    const own = Option.liftPredicate(
-        Array.filter(sources, ({ mime }) => mime === image.mime),
-        Array.isReadonlyArrayNonEmpty,
-    ).pipe(Option.map((rungs) => [...rungs, original]));
-    const hdr = (Array.isReadonlyArrayNonEmpty(sources) ? Option.filter(Option.fromUndefinedOr(image.dynamicRange), MediaAsset.cases.image.fields.dynamicRange.schema.guards.High) : Option.none()).pipe(
-        Option.map(() => ({
-            media: high,
-            mime: image.mime,
-            srcset: own.pipe(
-                Option.getOrElse(() => [original]),
-                srcset,
-            ),
-        })),
+    const groups = Rendition.sources(sources).map(({ mime, renditions }) => ({ mime, srcset: srcset(mime === image.mime ? [...renditions, original] : renditions), media: undefined }));
+    const hdr = Option.fromUndefinedOr(image.dynamicRange).pipe(
+        Option.filter((range) => groups.length > 0 && MediaAsset.cases.image.fields.dynamicRange.schema.guards.High(range)),
+        Option.map(() => ({ media: '(dynamic-range: high)', mime: image.mime, srcset: groups.find(({ mime }) => mime === image.mime)?.srcset ?? srcset([original]) })),
     );
-    const groups = Rendition.sources(Option.match(own, { onNone: () => sources, onSome: () => [...sources, original] })).map(({ mime, renditions }) => ({ media: undefined, mime, srcset: srcset(renditions) }));
-    return { sources: [...Option.toArray(hdr), ...groups], preloads: [...Option.toArray(hdr), { ...Option.getOrElse(Array.head(groups), () => ({ mime: image.mime, srcset: undefined })), media: hdr.pipe(Option.as(`not all and ${high}`), Option.getOrUndefined) }] };
+    const hdrSources = Option.toArray(hdr);
+    return {
+        sources: [...hdrSources, ...groups],
+        preloads: [
+            ...hdrSources,
+            {
+                ...Option.getOrElse(Array.head(groups), () => ({ mime: image.mime, srcset: undefined })),
+                media: hdr.pipe(
+                    Option.map(({ media }) => `not all and ${media}`),
+                    Option.getOrUndefined,
+                ),
+            },
+        ],
+    };
 };
 
 const Ready = Mount.make('PictureReady', {}, (node: HTMLImageElement) =>

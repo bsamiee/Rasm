@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import plugin from '@rasm/nx-vitest';
 import { run } from '@rasm/nx-vitest/executors/run/executor';
-import { Record } from 'effect';
+import { Formatter, Record } from 'effect';
 import { expect, vi } from 'vitest';
 import { test as it } from '#/vitest-workspace';
 
@@ -11,6 +11,16 @@ import { test as it } from '#/vitest-workspace';
 const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
 const REFUSAL = 'Vitest received --browser flag, but no project had a browser configuration.';
 const PASSING = "import { expect, test } from 'vitest';\n\ntest('holds', () => expect(1 + 1).toBe(2));\n";
+const RECORDED = {
+    ...ROOT,
+    'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
+    ...Record.fromEntries(
+        ['a', 'b'].flatMap((name) => [
+            [`packages/${name}/package.json`, Formatter.formatJson({ name, type: 'module' })] as const,
+            [`packages/${name}/${name}.test.ts`, `import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('runs', () => writeFileSync(new URL('../../${name}-ran', import.meta.url), '${name}'));\n`] as const,
+        ]),
+    ),
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -39,20 +49,12 @@ it.for([
 });
 
 it('runs only Vitest project of package its task names when other project gets target from same config', async ({ workspace }) => {
-    const graph = await workspace
-        .write({
-            ...ROOT,
-            'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
-            'packages/a/package.json': '{"name":"a","type":"module"}',
-            'packages/a/a.test.ts': PASSING,
-            'packages/b/package.json': '{"name":"b","type":"module"}',
-            'packages/b/b.test.ts': "import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('records its run', () => writeFileSync('b-ran', ''));\n",
-        })
-        .graph(plugin);
+    const graph = await workspace.write(RECORDED).graph(plugin);
 
     const result = await workspace.execute(run, { graph, project: 'a', target: 'test' });
 
     expect(result).toMatchObject({ success: true });
+    expect(readFileSync(join(workspace.root, 'a-ran'), 'utf-8')).toBe('a');
     expect(existsSync(join(workspace.root, 'b-ran'))).toBe(false);
 });
 
@@ -144,21 +146,12 @@ it('fails a worker that emits passing results and exits unsuccessfully', async (
 });
 
 it('rejects a batch without project owners before either suite runs', async ({ workspace }) => {
-    const graph = await workspace
-        .write({
-            ...ROOT,
-            'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
-            'packages/a/package.json': '{"name":"a","type":"module"}',
-            'packages/a/a.test.ts': "import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('runs', () => writeFileSync('a-ran', ''));\n",
-            'packages/b/package.json': '{"name":"b","type":"module"}',
-            'packages/b/b.test.ts': "import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('runs', () => writeFileSync('b-ran', ''));\n",
-        })
-        .graph(plugin);
+    const graph = await workspace.write(RECORDED).graph(plugin);
 
     const results = await workspace.batch(run, { graph, projects: ['a', 'b'], target: 'test' }, { projects: [] });
-    const refusal = 'no Nx task owns Vitest projects a, b';
+    const unowned: unknown = expect.stringContaining('no Nx task owns Vitest projects a, b');
 
-    expect(Record.map(results, ({ success, terminalOutput }) => [success, terminalOutput.includes(refusal)])).toStrictEqual({ 'a:test': [false, true], 'b:test': [false, true] });
+    expect(Record.map(results, ({ success, terminalOutput }) => ({ success, terminalOutput }))).toStrictEqual({ 'a:test': { success: false, terminalOutput: unowned }, 'b:test': { success: false, terminalOutput: unowned } });
     expect([existsSync(join(workspace.root, 'a-ran')), existsSync(join(workspace.root, 'b-ran'))]).toStrictEqual([false, false]);
 });
 
@@ -206,9 +199,8 @@ it('reports the measured span of a test and the lifetime of a child with no test
 });
 
 it('fails every task of a run Vitest refuses to start, each with the reason Vitest gives', async ({ workspace }) => {
-    const holds = "import { expect, test } from 'vitest';\n\ntest('holds', () => expect(1).toBe(1));\n";
     const graph = await workspace
-        .write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n", 'packages/a/package.json': '{"name":"a","type":"module"}', 'packages/a/a.test.ts': holds, 'packages/b/package.json': '{"name":"b","type":"module"}', 'packages/b/b.test.ts': holds })
+        .write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n", 'packages/a/package.json': '{"name":"a","type":"module"}', 'packages/a/a.test.ts': PASSING, 'packages/b/package.json': '{"name":"b","type":"module"}', 'packages/b/b.test.ts': PASSING })
         .graph(plugin);
 
     const results = await workspace.batch(run, { graph, projects: ['a', 'b'], target: 'test' }, { __unparsed__: ['--browser'] });

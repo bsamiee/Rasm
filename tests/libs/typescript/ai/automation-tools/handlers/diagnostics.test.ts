@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Diagnostics } from '@rasm/automation-tools/handlers/diagnostics';
-import { DateTime, Effect, Ref, Result, SubscriptionRef } from 'effect';
+import { Array, DateTime, Effect, Ref, Result, SubscriptionRef } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,7 +18,7 @@ it.effect('parses structured diagnostic lines and preserves invalid JSON or inva
         const { run } = yield* open({
             client: {
                 diagnostics: (query) =>
-                    Ref.update(requests, (held) => [...held, query]).pipe(
+                    Ref.update(requests, Array.append(query)).pipe(
                         Effect.as({
                             reports: [],
                             samples: [],
@@ -47,13 +47,14 @@ it.effect('queries an application with its running instance and configured log f
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
         const appLogs = [{ url: new URL('file:///Users/artist/Library/Logs/Sketchbook'), glob: '*.txt' }] as const;
-        const { run, running } = yield* open({ client: { diagnostics: (query) => Ref.update(requests, (held) => [...held, query]).pipe(Effect.as({ reports: [], samples: [], logs: [], unified: Result.succeed([]), unreadable: [] })) } });
-        yield* run(Diagnostics.run({ application: 'Sketchbook', limit: 10 }).pipe(Effect.provideService(Diagnostics.Logs, () => Effect.succeed(appLogs))));
+        const { run, running } = yield* open({ client: { diagnostics: (query) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ reports: [], samples: [], logs: [], unified: Result.succeed([]), unreadable: [] })) } });
+        const read = run(Diagnostics.run({ application: 'Sketchbook', limit: 10, find: 'brush' }).pipe(Effect.provideService(Diagnostics.Logs, ({ url }) => Effect.succeed(url.href === installation.url.href ? appLogs : []))));
+        yield* read;
         yield* SubscriptionRef.set(running, []);
-        yield* run(Diagnostics.run({ application: 'Sketchbook', limit: 10 }).pipe(Effect.provideService(Diagnostics.Logs, () => Effect.succeed(appLogs))));
+        yield* read;
         assert.deepStrictEqual(yield* Ref.get(requests), [
-            { limit: 10, application: { url: installation.url, instance: instance.instance }, folders: appLogs },
-            { limit: 10, application: { url: installation.url }, folders: appLogs },
+            { limit: 10, find: 'brush', application: { url: installation.url, instance: instance.instance }, folders: appLogs },
+            { limit: 10, find: 'brush', application: { url: installation.url }, folders: appLogs },
         ]);
     }),
 );

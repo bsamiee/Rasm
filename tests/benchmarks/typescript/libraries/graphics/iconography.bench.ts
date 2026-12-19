@@ -11,8 +11,9 @@ import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
 import { Path } from '@rasm/vector/path';
 import { Region } from '@rasm/vector/region';
-import { Array, Effect, FileSystem, Layer, Number, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Layer, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
+import { Xml } from 'effect/encoding';
 import { decode } from 'fast-png';
 import { assert, describe, it } from 'vitest';
 
@@ -27,9 +28,8 @@ const APPLE_ICON_PIXELS = { ic07: 128, ic08: 256, ic09: 512, ic10: 1024 } as con
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const outline = (svg: string) => Option.getOrThrow(Option.fromUndefinedOr(OUTLINE.exec(svg)?.groups?.['data']));
-
-const coverage = ({ source, viewBox }: Master) => Region.of(Schema.decodeSync(Path.Svg)(outline(source))).area() / (viewBox.width * viewBox.height);
+const coverage = ({ source, viewBox }: Master) => Region.of(Option.fromUndefinedOr(OUTLINE.exec(source)?.groups?.['data']).pipe(Option.getOrThrow, Schema.decodeSync(Path.Svg))).area() / (viewBox.width * viewBox.height);
+const paths = (element: Xml.Element) => Master.descendants(element).flatMap(({ name, attributes }) => (name === 'path' ? [attributes['d']] : []));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,6 +38,7 @@ describe('@rasm/iconography', () => {
         Effect.gen(function* () {
             const context = yield* Layer.build(RENDER_LAYER);
             const run = Effect.runPromiseWith(context);
+            const runSync = Effect.runSyncWith(context);
             const fs = yield* Effect.provideContext(FileSystem.FileSystem, context);
             const files = (yield* fs.readDirectory(SYMBOLS_ROOT)).filter((file) => file.endsWith('.svg') && !file.endsWith('-fill.svg')).toSorted(Order.String);
             const theme = yield* Schema.decodeEffect(Theme)({ color: PAINT.color });
@@ -68,7 +69,11 @@ describe('@rasm/iconography', () => {
                                     { prefix: 'ic-' },
                                 ),
                             ),
-                        verify: ({ svg }, symbols) => assert.isTrue(symbols.every(({ name, master }) => svg.includes(`id="ic-${name}"`) && svg.includes(outline(master.source)))),
+                        verify: ({ svg }, symbols) =>
+                            assert.deepStrictEqual(
+                                runSync(Stream.make(svg).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['svg', 'symbol'])), Stream.runCollect)).map((symbol) => [symbol.attributes['id'], paths(symbol)]),
+                                Array.sortWith(symbols, Struct.get('name'), Order.String).map(({ name, master }) => [`ic-${name}`, paths(master.root)]),
+                            ),
                         digest: Struct.get('svg'),
                     }),
                     workload('renderer.png symbols', {
@@ -77,13 +82,12 @@ describe('@rasm/iconography', () => {
                             assert.strictEqual(images.length, symbols.length);
                             assert.isTrue(
                                 Array.zipWith(images, symbols, (image, { covered }) => {
-                                    const { width, height, channels, data } = decode(image, { checkCrc: true });
-                                    const samples = Uint8Array.from(data);
-                                    const opacity = samples.reduce((total, channel, index) => (index % channels === 3 ? total + channel : total), 0);
+                                    const { width, height, channels, data, depth } = decode(image, { checkCrc: true });
+                                    const opacity = data.values().reduce((total, channel, index) => (index % channels === 3 ? total + channel : total), 0);
                                     return (
-                                        [width, height, channels].every((value, index) => value === [FRAME.width, FRAME.height, PAINT.channels.length][index]) &&
+                                        [width, height, channels, depth].every((value, index) => value === [FRAME.width, FRAME.height, PAINT.channels.length, Uint8Array.BYTES_PER_ELEMENT * 8][index]) &&
                                         Math.abs(opacity / (0xff * width * height) - covered) < 0.02 &&
-                                        samples.every((channel, index) => samples[index - (index % channels) + 3] !== 0xff || channel === PAINT.channels[index % channels])
+                                        data.every((channel, index) => data[index - (index % channels) + 3] !== 0xff || channel === PAINT.channels[index % channels])
                                     );
                                 }).every(Boolean),
                             );

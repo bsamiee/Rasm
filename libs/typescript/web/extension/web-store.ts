@@ -7,6 +7,7 @@ import { Manifest } from '#/manifest';
 
 const Revision = Schema.optionalKey(Schema.Struct({ state: Schema.String, distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Manifest.fields.version })) }));
 const Flag = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
+const environmentName = (description: string, value: string) => Schema.String.annotate({ description, default: value }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
 
 class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('Status')({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, takenDown: Flag, warned: Flag, lastAsyncUploadState: Schema.optionalKey(Schema.String) }) {
     get revisions() {
@@ -31,10 +32,7 @@ class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('St
 class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ExtensionError>; readonly publisher: string }> {
     static readonly Status = Status;
     static readonly dashboard = 'https://chrome.google.com/webstore/devconsole';
-    static readonly Names = Schema.Struct({
-        credential: Schema.String.annotate({ description: 'Environment variable holding the Chrome Web Store OAuth access token', default: 'CHROME_WEB_STORE_TOKEN' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('CHROME_WEB_STORE_TOKEN'))),
-        publisher: Schema.String.annotate({ description: 'Environment variable holding the Chrome Web Store publisher ID', default: 'CHROME_WEB_STORE_PUBLISHER' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('CHROME_WEB_STORE_PUBLISHER'))),
-    });
+    static readonly Names = Schema.Struct({ credential: environmentName('Environment variable holding the Chrome Web Store OAuth access token', 'CHROME_WEB_STORE_TOKEN'), publisher: environmentName('Environment variable holding the Chrome Web Store publisher ID', 'CHROME_WEB_STORE_PUBLISHER') });
     static readonly connect = Effect.fnUntraced(function* (names: typeof WebStore.Names.Type) {
         const [stated, client] = yield* Effect.all([Config.option(Config.all({ token: Config.NonEmptyString(names.credential), publisher: Config.NonEmptyString(names.publisher) })), HttpClient.HttpClient]);
         return Option.map(

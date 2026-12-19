@@ -27,13 +27,14 @@ const SILHOUETTE = Grid.make({
 
 const stroked = (d: string, stroke: Parameters<typeof Stroke.make>[0] = ROUND) => Ink.Layer.cases.Stroke.make({ path: Schema.decodeSync(Path.Svg)(d), stroke: Stroke.make(stroke), paint: CURRENT, opacity: 1 });
 const surface = (d: string, opacity = 1) => ({ region: Region.of(Schema.decodeSync(Path.Svg)(d)), paint: CURRENT, opacity });
+const rail = stroked('M6 12H18');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Grid, () => {
     it.each([
-        { drawing: 'an outline that keeps every rule', canvas: CANVAS, layer: stroked('M6 12H18'), findings: [] },
-        { drawing: 'another canvas', canvas: Box.make({ x: 0, y: 0, width: 32, height: 32 }), layer: stroked('M6 12H18'), findings: [Grid.Finding.cases.Canvas.make({ received: { width: 32, height: 32 } })] },
+        { drawing: 'an outline that keeps every rule', canvas: CANVAS, layer: rail, findings: [] },
+        { drawing: 'another canvas', canvas: Box.make({ x: 0, y: 0, width: 24, height: 32 }), layer: rail, findings: [Grid.Finding.cases.Canvas.make({ received: { width: 24, height: 32 } })] },
         { drawing: 'another stroke width', canvas: CANVAS, layer: stroked('M6 12H18', { ...ROUND, width: 1.5 }), findings: [Grid.Finding.cases.StrokeWidth.make({ received: 1.5 })] },
         { drawing: 'other stroke ends', canvas: CANVAS, layer: stroked('M6 12H18', { width: 2, cap: 'butt', join: Path.Join.cases.Bevel.make({}) }), findings: [Grid.Finding.cases.StrokeEnds.make({ cap: 'butt', join: Path.Join.cases.Bevel.make({}) })] },
         { drawing: 'a point between subdivisions', canvas: CANVAS, layer: stroked('M6 12.25H18'), findings: [Grid.Finding.cases.OffSubdivision.make({ coordinate: 12.25 })] },

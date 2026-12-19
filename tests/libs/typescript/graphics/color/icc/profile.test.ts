@@ -6,9 +6,9 @@ import { Effect, ErrorReporter, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const synthesize = Effect.fnUntraced(function* () {
-    const { source } = yield* Effect.fromResult(IccProfile.synthesize(spaces.P3, { description: 'Display P3' }));
-    return (yield* Schema.decodeUnknownEffect(IccProfile.fields.source.cases.Bytes)(source)).bytes;
+const synthesize = Effect.suspend(() => {
+    const { source } = Result.getOrThrow(IccProfile.synthesize(spaces.P3, { description: 'Display P3' }));
+    return Schema.decodeUnknownEffect(IccProfile.fields.source.cases.Bytes)(source).pipe(Effect.map(({ bytes }) => bytes));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -17,7 +17,7 @@ describe(IccProfile, () => {
     it.effect(
         'writes a version 2.4 profile under the ICC signature',
         Effect.fnUntraced(function* () {
-            const bytes = yield* synthesize();
+            const bytes = yield* synthesize;
             const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
             assert.deepStrictEqual([header.getUint32(0), header.getUint32(8), header.getUint32(36)], [bytes.byteLength, 0x02_40_00_00, 0x61_63_73_70]);
         }),
@@ -26,7 +26,7 @@ describe(IccProfile, () => {
     it.effect(
         'describes decoded bytes and recognizes their color space',
         Effect.fnUntraced(function* () {
-            const decoded = yield* Effect.fromResult(IccProfile.decode(yield* synthesize()));
+            const decoded = yield* Effect.fromResult(IccProfile.decode(yield* synthesize));
             assertSome(decoded.description, 'Display P3');
             assertSome(decoded.space, spaces.P3);
             assert.deepStrictEqual([decoded.version.major, decoded.header], [2, { profileClass: 'mntr', dataSpace: 'RGB', pcs: 'XYZ' }]);
@@ -36,8 +36,9 @@ describe(IccProfile, () => {
     it.effect(
         'finds a profile inside other bytes',
         Effect.fnUntraced(function* () {
-            const extracted = yield* Effect.fromResult(IccProfile.extract(Uint8Array.from([...new Uint8Array(16), ...(yield* synthesize())])));
+            const extracted = yield* Effect.fromResult(IccProfile.extract(Uint8Array.from([0x41, 0x43, 0x53, 0x50, 0x61, 0x63, 0x73, 0x70, ...(yield* synthesize), 1, 2, 3])));
             assertSome(extracted.space, spaces.P3);
+            assertSome(extracted.description, 'Display P3');
         }),
     );
 

@@ -44,23 +44,8 @@ const COLORED = syntheticFont({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const opened = (data: Uint8Array) => Face.open(Face.Source.make({ data }));
-const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) =>
-    syntheticFont(
-        {},
-        {
-            tables: {
-                'OS/2': Array.makeBy(
-                    39,
-                    (word) =>
-                        new Map([
-                            [2, weight],
-                            [3, width],
-                            [31, italic],
-                        ]).get(word) ?? 0,
-                ),
-            },
-        },
-    );
+const TEXT_STACK = Effect.map(Effect.all([opened(CAPITALS), opened(MINUSCULES)]), ([capitals, minuscules]) => FontStack.of([capitals], [minuscules]));
+const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => syntheticFont({}, { tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
 const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<Parameters<typeof styled>[0]>, request: Parameters<typeof CharacterStyle.make>[0]) {
     const [{ face, synthesis }] = FontStack.of(yield* Effect.forEach(faces, (style) => opened(styled(style)))).match(CharacterStyle.make(request));
     return { face: Struct.pick(face, ['weight', 'width', 'italic']), synthesis };
@@ -155,7 +140,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     ] as const)(
         'splits "$text" into runs of the first family covering each grapheme, uncovered ones joining the first family',
         Effect.fnUntraced(function* ({ text, runs }) {
-            const stack = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]);
+            const stack = yield* TEXT_STACK;
             assert.deepStrictEqual(
                 stack.runs(text, CharacterStyle.make({})).map(({ span, face, scale }) => ({ start: span.start, end: span.end, family: face.family, scale })),
                 runs.map((run) => ({ ...run, family: Option.some(run.family), scale: 1 })),
@@ -165,11 +150,16 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
 
     methods.effect.prop(
         'tiles any text with runs from offset 0 to its length, adjacent runs taking different faces',
-        { text: Schema.String },
-        Effect.fnUntraced(function* ({ text }) {
-            const runs = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]).runs(text, CharacterStyle.make({}));
-            const ends = runs.map(({ span }) => span.end);
-            assert.deepStrictEqual({ starts: runs.map(({ span }) => span.start), end: ends.at(-1), changes: runs.slice(1).map(({ face }, index) => face !== runs[index]?.face) }, { starts: [0, ...ends.slice(0, -1)], end: text.length, changes: runs.slice(1).map(() => true) });
+        { letters: Schema.Array(Schema.Literals(['A', 'B', 'x', 'y', '0', '😀'])).check(Schema.isMaxLength(20)) },
+        Effect.fnUntraced(function* ({ letters }) {
+            const text = letters.join('');
+            const runs = (yield* TEXT_STACK).runs(text, CharacterStyle.make({}));
+            assert.deepStrictEqual(
+                runs.map(({ span }) => span.start),
+                [0, ...runs.slice(0, -1).map(({ span }) => span.end)],
+            );
+            assert.strictEqual(runs.at(-1)?.span.end, text.length);
+            assert.isTrue(runs.slice(1).every(({ face }, index) => face !== runs[index]?.face));
         }),
     );
 
@@ -180,8 +170,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     ] as const)(
         'scales the runs of "0x" to $scales by the font-size-adjust aspect over each face ch-width, from-font reading the first face',
         Effect.fnUntraced(function* ({ sizeAdjust, scales }, testContext) {
-            const stack = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]);
-
+            const stack = yield* TEXT_STACK;
             testContext.expect(stack.runs('0x', CharacterStyle.make({ sizeAdjust })).map(Struct.get('scale'))).toStrictEqual(scales);
         }),
     );
@@ -193,8 +182,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     ] as const)(
         'reports each code point of "$text" no family covers once',
         Effect.fnUntraced(function* ({ text, missing }, testContext) {
-            const stack = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]);
-
+            const stack = yield* TEXT_STACK;
             testContext.expect(stack.missing(text, CharacterStyle.make({}))).toStrictEqual(missing);
         }),
     );

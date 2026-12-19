@@ -1,17 +1,17 @@
-import { Effect, Schema } from 'effect';
+import { Effect, Record, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEED = '#9580FF';
-const ACCENT = '#9580FF';
+const colors = { seed: '#9580FF', accent: '#9580FF' } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Defaults = {
-    colors: { seed: SEED, accent: ACCENT },
-    Colors: Schema.Struct({ seed: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(SEED))), accent: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(ACCENT))) }),
+    colors,
+    Colors: Schema.Struct(Record.map(colors, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback))))),
     storage: { material: 'material', visits: 'visits' } as const,
-    ports: { host: 'varaq-host', switcher: 'varaq-switcher', popup: 'varaq-popup' } as const,
+    ports: { overlay: 'varaq-switcher', popup: 'varaq-popup' } as const,
+    hostPort: 'varaq-host',
     panelBlock: 209,
 } as const;
 

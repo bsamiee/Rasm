@@ -2,7 +2,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { run } from '@rasm/process/child/run';
-import { Cause, Chunk, Effect, ErrorReporter, MutableRef, Option, Record, Redacted, Ref, Schema, Stream, Tracer } from 'effect';
+import { Cause, Chunk, Effect, ErrorReporter, FileSystem, MutableRef, Option, Path, Record, Redacted, Ref, Schema, Stream, Tracer } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { scriptedSpawner } from '#/scripted-spawner';
@@ -34,19 +34,13 @@ describe(run, () => {
     );
 
     it.effect(
-        'names every stage of a pipeline in the subject',
+        'reports a failed pipeline under the redacted subject of all its stages',
         Effect.fnUntraced(function* () {
-            const pipeline = ChildProcess.make('producer', ['--secret', TOKEN]).pipe(ChildProcess.pipeTo(ChildProcess.make('filter')), ChildProcess.pipeTo(ChildProcess.make('consumer', ['--out'])));
-            assert.strictEqual((yield* runScripted(pipeline, {})).subject, 'producer --secret <redacted> | filter | consumer --out');
-        }),
-    );
-
-    it.effect(
-        'reports a failure under its redacted command line',
-        Effect.fnUntraced(function* () {
-            const error = yield* Effect.flip(runScripted(['tool', '--token', TOKEN], { stderr: 'refused', exitStatus: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(7) } }));
+            const pipeline = ChildProcess.make('producer', ['--token', TOKEN]).pipe(ChildProcess.pipeTo(ChildProcess.make('filter')), ChildProcess.pipeTo(ChildProcess.make('consumer', ['--out', 'two words'])));
+            const error = yield* Effect.flip(runScripted(pipeline, { stderr: 'refused', exitStatus: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(7) } }));
             assertTrue(error._tag === 'ExitError');
-            assert.deepStrictEqual({ message: error.message, severity: error[ErrorReporter.severity], attributes: error[ErrorReporter.attributes] }, { message: 'tool --token <redacted> exited 7: refused', severity: 'Warn', attributes: { 'process.command_line': 'tool --token <redacted>', 'process.exit.code': 7 } });
+            const subject = "producer --token <redacted> | filter | consumer --out 'two words'";
+            assert.deepStrictEqual({ message: error.message, severity: error[ErrorReporter.severity], attributes: error[ErrorReporter.attributes] }, { message: `${subject} exited 7: refused`, severity: 'Warn', attributes: { 'process.command_line': subject, 'process.exit.code': 7 } });
         }),
     );
 
@@ -111,17 +105,11 @@ describe(run, () => {
         );
 
         suite.effect(
-            'closes stdin, so a child reading it ends',
+            'copies only the named pipeline stream and starts the first stage at EOF',
             Effect.fnUntraced(function* () {
-                const { stdout } = yield* run([process.execPath, '-e', 'process.stdin.resume(); process.stdin.on("end", () => process.stdout.write("eof"))'], ISOLATED);
-                assert.strictEqual(stdout, 'eof');
-            }),
-        );
-
-        suite.effect(
-            'routes the stream a pipeline names into its next stage',
-            Effect.fnUntraced(function* () {
-                const pipeline = ChildProcess.make(process.execPath, ['-e', 'process.stdout.write("dropped"); process.stderr.write("piped")'], ISOLATED).pipe(ChildProcess.pipeTo(ChildProcess.make(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], ISOLATED), { from: 'stderr' }));
+                const pipeline = ChildProcess.make(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on("end", () => { process.stdout.write("dropped"); process.stderr.write("piped") })'], ISOLATED).pipe(
+                    ChildProcess.pipeTo(ChildProcess.make(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], ISOLATED), { from: 'stderr' }),
+                );
                 assert.strictEqual((yield* run(pipeline)).stdout, 'piped');
             }),
         );
@@ -131,9 +119,12 @@ describe(run, () => {
             Effect.fnUntraced(function* () {
                 const platform = yield* ChildProcessSpawner.ChildProcessSpawner;
                 const started = yield* Ref.make(Option.none<ChildProcessSpawner.ChildProcessHandle>());
-                const awaitingReady = ChildProcessSpawner.make((command) => platform.spawn(command).pipe(Effect.tap((handle) => handle.getOutputFd(3).pipe(Stream.runDrain, Effect.andThen(Ref.set(started, Option.some(handle)))))));
-                const stubborn = 'process.on("SIGTERM", () => {}); require("node:fs").closeSync(3); setTimeout(() => {}, 60_000)';
-                const error = yield* run([process.execPath, '-e', stubborn], { extendEnv: false, env: {}, within: '100 millis', additionalFds: { fd3: { type: 'output' } } }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, awaitingReady), Effect.flip);
+                const ready = 3;
+                const awaitingReady = ChildProcessSpawner.make((command) => platform.spawn(command).pipe(Effect.tap((handle) => handle.getOutputFd(ready).pipe(Stream.runDrain, Effect.andThen(Ref.set(started, Option.some(handle)))))));
+                const error = yield* run([process.execPath, '-e', `process.on("SIGTERM", () => {}); require("node:fs").closeSync(${ready}); setTimeout(() => {}, 60_000)`], { extendEnv: false, env: {}, within: '100 millis', additionalFds: { [ChildProcess.fdName(ready)]: { type: 'output' as const } } }).pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, awaitingReady),
+                    Effect.flip,
+                );
                 assertTrue(Cause.isTimeoutError(error));
                 const handle = yield* Effect.fromOption(yield* Ref.get(started));
                 assert.deepStrictEqual(yield* handle.exitStatus, { _tag: 'Signaled', signal: 'SIGKILL' });
@@ -143,7 +134,9 @@ describe(run, () => {
         suite.effect(
             'passes on the platform error of a missing executable',
             Effect.fnUntraced(function* () {
-                const error = yield* Effect.flip(run(['/nonexistent/process-binary-missing'], ISOLATED));
+                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+                const cwd = yield* fs.makeTempDirectoryScoped();
+                const error = yield* Effect.flip(run([path.join(cwd, 'missing')], ISOLATED));
                 assertTrue(error._tag === 'PlatformError');
                 assert.strictEqual(error.reason._tag, 'NotFound');
             }),

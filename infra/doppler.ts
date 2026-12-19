@@ -10,18 +10,17 @@ const decodeIntegrations = HttpClientResponse.schemaBodyJson(Schema.Struct({ int
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const connectDoppler = Effect.fnUntraced(function* ({ token, owner }: Readonly<Record<'token' | 'owner', string>>) {
-    const integration = yield* HttpClientRequest.get('https://api.doppler.com/v3/integrations').pipe(
+    const { integrations } = yield* HttpClientRequest.get('https://api.doppler.com/v3/integrations').pipe(
         HttpClientRequest.bearerToken(token),
-        HttpClient.execute,
+        (request) => HttpClient.HttpClient.use((client) => HttpClient.withScope(client).execute(request)),
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap(decodeIntegrations),
+        Effect.scoped,
         Effect.provide(FetchHttpClient.layer),
-        Effect.flatMap(({ integrations }) =>
-            Effect.fromOption(
-                Array.findFirst(integrations, ({ type, name }) => type === 'github-actions' && name === owner),
-                () => new Cause.NoSuchElementError(`Doppler GitHub integration of ${owner} is missing`),
-            ),
-        ),
+    );
+    const integration = yield* Effect.fromOption(
+        Array.findFirst(integrations, ({ type, name }) => type === 'github-actions' && name === owner),
+        () => new Cause.NoSuchElementError(`Doppler GitHub integration of ${owner} is missing`),
     );
     const sdk = yield* Effect.promise(() => import('@pulumi/doppler'));
     return {

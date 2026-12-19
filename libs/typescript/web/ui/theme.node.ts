@@ -1,3 +1,4 @@
+import manifest from '@rasm/web-ui/package.json' with { type: 'json' };
 import { Result } from 'effect';
 import { type Targets, transform } from 'lightningcss';
 import { parse } from 'postcss';
@@ -6,7 +7,9 @@ import type { Theme } from '#/theme';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MODULE = 'virtual:@rasm/web-ui/theme.css';
+const NAME = `${manifest.name}/theme`;
+
+const MODULE = `virtual:${NAME}.css`;
 
 const RESOLVED = `\0${MODULE}`;
 
@@ -36,7 +39,7 @@ const ThemePlugin = (theme: Theme, options?: { readonly targets?: Targets | unde
         .join('\n');
     const targets = options?.targets ?? DEFAULT_TARGETS;
     return {
-        name: '@rasm/web-ui/theme',
+        name: NAME,
         enforce: 'pre',
         resolveId: { filter: { id: MODULE_FILTER }, handler: () => RESOLVED },
         load: { filter: { id: RESOLVED_FILTER }, handler: () => Result.getOrThrow(css) },

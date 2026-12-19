@@ -13,14 +13,12 @@ import { Ini, Toml } from 'effect/encoding';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
-const LOCK = 'uv.lock';
 const SEPARATORS = /[\-._]+/gv;
 const PYTEST = { 'pytest.toml': [], '.pytest.toml': [], 'pytest.ini': [], '.pytest.ini': [], [MANIFEST]: ['tool', 'pytest'], 'tox.ini': ['pytest'], 'setup.cfg': ['tool:pytest'] } as const;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
 const STUBS = '*.pyi';
 const PYTHON: readonly string[] = ['*.py', STUBS];
 const TYPED_SOURCES = [...PYTHON, 'py.typed'];
-const BENCHMARKS = 'bench_*.py';
 const MAX_AUTO_WORKERS = 8;
 const MYPY_WORKERS = 'MYPY_NUM_WORKERS';
 const DISCOVERY_ENV = ['UV_CONFIG_FILE', 'UV_NO_CONFIG', 'UV_PREVIEW_FEATURES', 'UV_PYTHON', 'UV_PYTHON_PREFERENCE'];
@@ -133,7 +131,7 @@ const parseManyWith = (fs: FileSystem.FileSystem, workspaceRoot: string, fileLis
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: `**/${LOCK}`,
+    glob: '**/uv.lock',
     options: Options,
     technology: 'python',
     versionActions: true,
@@ -142,6 +140,7 @@ const plugin = Plugin({
         const configRoots = context.configFiles.map(posix.dirname);
         const [shallowest = '.'] = Array.sortWith(configRoots, (at) => NxWorkspace.ancestors(at).length, Order.Number);
         const toolchain = hashArray(UV_ENV.map((name) => Option.getOrElse(context.env(name), () => '')));
+        const workerOverride = context.env(MYPY_WORKERS).pipe(Option.flatMap(decodeMypyWorkers));
         const missedSet = new Set(missed);
         const hostedFiles = new Set(context.options.hostedManifests);
         const editableCache = new Map<string, ReturnType<typeof resolveEditableTargets>>();
@@ -285,7 +284,7 @@ const plugin = Plugin({
 
             return {
                 sources,
-                memberPatterns: [...memberPatterns, ...allEditables.map((d) => posix.join(escapeGlob(d), '**'))],
+                listings: [`**/${posix.basename(lock)}`, ...memberPatterns, ...allEditables.map((d) => posix.join(escapeGlob(d), '**'))],
                 environment: [MYPY_WORKERS, ...(context.options.environmentPath === undefined ? DISCOVERY_ENV : UV_ENV)],
                 warnings: stale ? [`no checker, test, or build target from ${lock}, uv lock rewrites it: ${staleReason}`] : [],
                 members: projects.map((member) => {
@@ -356,8 +355,7 @@ const plugin = Plugin({
                                 plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName),
                             };
                         });
-                    const mypyWorkers = context.env(MYPY_WORKERS).pipe(
-                        Option.flatMap(decodeMypyWorkers),
+                    const mypyWorkers = workerOverride.pipe(
                         Option.orElse(() => Array.findFirst(ancestors, (at) => Option.fromUndefinedOr(pyprojects.get(posix.join(at, MANIFEST))?.tool?.mypy?.num_workers))),
                         Option.match({ onNone: () => 1, onSome: (n) => (n === 'auto' ? Math.min(context.cores, MAX_AUTO_WORKERS) : Math.max(1, n)) }),
                     );
@@ -459,15 +457,16 @@ const plugin = Plugin({
                         check(['refurb'], { weight: mypyWorkers, list: (f) => [...flag('--config-file', configFor('refurb')), ...python, ...f], assignments: { MYPY_CACHE_DIR: posix.relative(base, cachePath('refurb')) } }),
                         check(['vulture'], { list: (f) => [...flag('--config', configFor('vulture')), ...f], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                     ]);
+                    const benchmark = { ...pytest, matches: ['bench_*.py'], select: (matches: readonly string[]) => environment('pytest-benchmark', matches, 'bench') };
                     const tasks = {
                         test: check(['pytest'], {
                             ...pytest,
-                            list: (f) => [...f, '-o', `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', cachePath('pytest'))}`, ...f.flatMap((at) => ['', '*'].map((n) => `--ignore-glob=${posix.join(at.replaceAll(/[*?\[]/gv, '[$&]'), n, BENCHMARKS)}`))],
+                            list: (f) => [...f, '-o', `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', cachePath('pytest'))}`, ...f.flatMap((at) => Array.cartesianWith(['', '*'], benchmark.matches, (n, pattern) => `--ignore-glob=${posix.join(at.replaceAll(/[*?\[]/gv, '[$&]'), n, pattern)}`))],
                             matches: patterns,
-                            ignore: [BENCHMARKS],
+                            ignore: benchmark.matches,
                             select: (g) => Option.orElse(environment('pytest', g, 'test'), () => environment('pytest', g)),
                         }),
-                        bench: check(['pytest'], { ...pytest, matches: [BENCHMARKS], select: (g) => environment('pytest-benchmark', g, 'bench') }),
+                        bench: check(['pytest'], benchmark),
                     };
                     const scriptLocks = posix.join(escapeGlob(root), '**', '*.py.lock');
                     return {
@@ -634,7 +633,7 @@ const plugin = Plugin({
         return (lock: string) =>
             UndefinedOr.map(byLock.get(lock), (result) =>
                 result.pipe(
-                    Result.map(({ sources, memberPatterns, environment, warnings, members }) => ({ projects: Record.fromEntries(members.map((m) => [m.root, m.define(everyone, hits)] as const)), sources, listings: [`**/${LOCK}`, ...memberPatterns, ...members.flatMap(Struct.get('globs'))], environment, warnings })),
+                    Result.map(({ members, listings, ...stamp }) => ({ ...stamp, projects: Record.fromIterableWith(members, ({ root, define }) => [root, define(everyone, hits)]), listings: [...listings, ...members.flatMap(Struct.get('globs'))] })),
                     Effect.fromResult,
                 ),
             );

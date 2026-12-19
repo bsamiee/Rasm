@@ -91,19 +91,14 @@ layer(Layer.mergeAll(Layer.effect(CoreFoundation, CoreFoundation.make), Layer.mo
         }),
     );
 
-    suite.effect(
-        'splits a process argument area into its executable, arguments, and first value of each variable',
-        Effect.fnUntraced(function* () {
-            const { processes } = yield* inspecting({ invocation: Buffer.concat([Buffer.from('020000002f62696e2f780000', 'hex'), Buffer.from('demo\0\0APP_ENV=hello=world\0MODE=first\0MODE=second\0\0')]) });
-            assert.deepStrictEqual(yield* processes.invocation(IDENTITY), { executable: '/bin/x', arguments: ['demo', ''], environment: Option.some({ APP_ENV: 'hello=world', MODE: 'first' }) });
-        }),
-    );
-
-    suite.effect(
-        'reads no environment when the kernel leaves it unterminated',
-        Effect.fnUntraced(function* () {
-            const { processes } = yield* inspecting({ invocation: Buffer.concat([Buffer.from('010000002f62696e2f780000', 'hex'), Buffer.from('demo\0ONLY=one\0')]) });
-            assert.deepStrictEqual(yield* processes.invocation(IDENTITY), { executable: '/bin/x', arguments: ['demo'], environment: Option.none() });
+    suite.effect.each([
+        { name: 'terminated environment with duplicate keys', header: '020000002f62696e2f780000', bytes: 'démo\0\0APP_ENV=hello=world\0MODE=first\0MODE=second\0\0', executable: '/bin/x', argv: ['démo', ''], environment: Option.some({ APP_ENV: 'hello=world', MODE: 'first' }) },
+        { name: 'unterminated environment with a trailing assignment', header: '010000002f62696e2f790000', bytes: 'other\0ONLY=one\0', executable: '/bin/y', argv: ['other'], environment: Option.none() },
+    ])(
+        'decodes a process argument area with $name',
+        Effect.fnUntraced(function* ({ header, bytes, executable, argv, environment }) {
+            const { processes } = yield* inspecting({ invocation: Buffer.concat([Buffer.from(header, 'hex'), Buffer.from(bytes)]) });
+            assert.deepStrictEqual(yield* processes.invocation(IDENTITY), { executable, arguments: argv, environment });
         }),
     );
 

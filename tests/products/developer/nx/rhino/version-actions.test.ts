@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-rhino';
@@ -10,16 +11,16 @@ import { rhinoPlugIn } from '#/rhino-plug-in';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { it } = Workspace;
-const MANIFEST = 'apps/Arches/Arches.csproj';
-const GRAPH: ProjectGraph = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: 'apps/Arches', release: { version: { versionActionsOptions: { manifests: ['Arches.csproj'] } } } } } }, dependencies: {} };
+const GRAPH = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: 'apps/Arches', release: { version: { versionActionsOptions: { manifests: ['Arches.csproj'] } } } } } }, dependencies: {} } satisfies ProjectGraph;
+const MANIFEST = posix.join(GRAPH.nodes.Arches.data.root, ...GRAPH.nodes.Arches.data.release.version.versionActionsOptions.manifests);
 const LISTED = Formatter.formatJson(['0.9.0', '0.10.0', '0.10.1-rc.1'].map((version) => ({ version, distributions: [{ filename: `arches-${version}-rh9_0-mac.yak` }] })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const actionsOf = async (text: string) => {
+const actionsOf = async (text: string, graph: ProjectGraph = GRAPH) => {
     const tree = createTreeWithEmptyWorkspace();
     tree.write(MANIFEST, text);
-    return { tree, actions: await Workspace.versionActions(RhinoVersionActions, { tree, graph: GRAPH, project: 'Arches' }) };
+    return { tree, actions: await Workspace.versionActions(RhinoVersionActions, { tree, graph, project: 'Arches' }) };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -60,9 +61,7 @@ describe('Yak registry', () => {
     it('asks the yakSource of the plugin, without its trailing slashes', async ({ workspace }) => {
         const requested = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(LISTED));
         const graph = await workspace.write({ [MANIFEST]: rhinoPlugIn({ Version: '0.1.0' }) }).graph(plugin, { yakSource: 'https://yak.example.test/rhino///' });
-        const tree = createTreeWithEmptyWorkspace();
-        tree.write(MANIFEST, rhinoPlugIn({ Version: '0.1.0' }));
-        const actions = await Workspace.versionActions(RhinoVersionActions, { tree, graph, project: 'Arches' });
+        const { tree, actions } = await actionsOf(rhinoPlugIn({ Version: '0.1.0' }), graph);
 
         await actions.readCurrentVersionFromRegistry(tree, {});
 

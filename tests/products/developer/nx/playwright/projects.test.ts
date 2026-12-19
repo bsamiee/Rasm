@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
+import { join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Formatter, Predicate, Record } from 'effect';
@@ -7,10 +8,10 @@ import { test } from '#/playwright-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const counter = (root: string) => {
-    const file = `${root}.loads`;
-    return { file, loads: () => (existsSync(file) ? readFileSync(file, 'utf-8').length : 0), counted: `require('node:fs').appendFileSync(${Formatter.formatJson(file)}, 'x');\n` };
-};
+const it = test.extend('counter', ({ scratch }) => {
+    const file = join(scratch('playwright-config-'), 'loads');
+    return { loads: () => (existsSync(file) ? readFileSync(file, 'utf-8').length : 0), source: `require('node:fs').appendFileSync(${Formatter.formatJson(file)}, 'x');\n` };
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -45,17 +46,13 @@ test.for([
 
     const graph = await workspace.write({ [file]: `${exported} { webServer: { command: 'nx run app1:dev', reuseExistingServer: true } };\n` }).graph(plugin, undefined, first);
 
-    expect(graph.nodes['e2e']?.data.targets?.['test']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([{ projects: ['app1'], target: 'dev', waitFor: 'ready' }]);
+    expect([first, graph].map(({ nodes }) => nodes['e2e']?.data.targets?.['test']?.dependsOn?.filter(Predicate.isObject))).toStrictEqual([[{ projects: ['app1'], target: 'serve', waitFor: 'ready' }], [{ projects: ['app1'], target: 'dev', waitFor: 'ready' }]]);
 });
 
-test('loads the config again once a variable it reads changes, and not when one it never reads does', async ({ workspace, onTestFinished }) => {
-    const { file, loads, counted } = counter(workspace.root);
-    onTestFinished(() => {
-        rmSync(file, { force: true });
-    });
+it('loads the config again once a variable it reads changes, and not when one it never reads does', async ({ workspace, counter: { loads, source } }) => {
     vi.stubEnv('PW_TARGET', 'serve');
     vi.stubEnv('NX_HEAD', 'one');
-    await workspace.write({ 'apps/e2e/package.json': '{ "name": "e2e" }', 'apps/e2e/playwright.config.js': `${counted}module.exports = { webServer: { command: 'nx run app1:' + process.env.PW_TARGET, reuseExistingServer: true } };\n` }).graph(plugin);
+    await workspace.write({ 'apps/e2e/package.json': '{ "name": "e2e" }', 'apps/e2e/playwright.config.js': `${source}module.exports = { webServer: { command: 'nx run app1:' + process.env.PW_TARGET, reuseExistingServer: true } };\n` }).graph(plugin);
     vi.stubEnv('NX_HEAD', 'two');
     await workspace.graph(plugin);
     const unread = loads();
@@ -66,12 +63,8 @@ test('loads the config again once a variable it reads changes, and not when one 
     expect([unread, loads(), graph.nodes['e2e']?.data.targets?.['test']?.dependsOn?.filter(Predicate.isObject)]).toStrictEqual([1, 2, [{ projects: ['app1'], target: 'dev', waitFor: 'ready' }]]);
 });
 
-test('reuses the config across edits to specs, docs, and sibling configs, and loads it again when a file the pack projects match appears or a module it requires changes', async ({ workspace, onTestFinished }) => {
-    const { file, loads, counted } = counter(workspace.root);
+it('reuses the config across edits to specs, docs, and sibling configs, and loads it again when a file the pack projects match appears or a module it requires changes', async ({ workspace, counter: { loads, source } }) => {
     const cache = NxWorkspace.dataDirectory(workspace.root, `${NxWorkspace.slug(plugin.name)}.hash`);
-    onTestFinished(() => {
-        rmSync(file, { force: true });
-    });
     const options = { outputPath: '.artifacts/playwright/{projectName}' };
     await workspace
         .write({
@@ -79,7 +72,7 @@ test('reuses the config across edits to specs, docs, and sibling configs, and lo
             'tools/pw/base.js': 'module.exports = {};\n',
             'apps/e2e/package.json': '{ "name": "e2e" }',
             'apps/e2e/home.spec.js': 'module.exports = {};\n',
-            'apps/e2e/playwright.config.js': `${counted}require('../../tools/pw/base.js');\nmodule.exports = { projects: [{ name: 'suite', testMatch: '**/*.spec.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n`,
+            'apps/e2e/playwright.config.js': `${source}require('../../tools/pw/base.js');\nmodule.exports = { projects: [{ name: 'suite', testMatch: '**/*.spec.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n`,
         })
         .graph(plugin, options);
     utimesSync(cache, 0, 0);

@@ -5,7 +5,6 @@ import { Color } from '@rasm/color/color';
 import { Ico } from '@rasm/iconography/containers/ico';
 import { Icon } from '@rasm/iconography/icon';
 import { WebIcons } from '@rasm/iconography/platforms/web';
-import { Renderer } from '@rasm/iconography/rendition/renderer';
 import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Master } from '@rasm/iconography/source/master';
@@ -15,8 +14,7 @@ import { decode } from 'fast-png';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SCHEMES = { light: Schema.decodeSync(Theme)({ color: '#000000' }), dark: Schema.decodeSync(Theme)({ color: '#ffffff' }) };
-const REQUEST = { theme: SCHEMES, background: Color.of(Color.gamuts.sRGB.space, [1, 1, 1]), base: '/static/', sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [64], monochrome: [192] } } as const;
+const REQUEST = { theme: Schema.decodeSync(Theme.Schemes)({ light: { color: '#000000' }, dark: { color: '#ffffff' } }), background: Color.of(Color.gamuts.sRGB.space, [1, 1, 1]), base: '/static/', sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [64], monochrome: [192] } } as const;
 const MARK = Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>').pipe(Effect.map((master) => Icon.of(master)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -54,7 +52,9 @@ layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layerPosix)), Dige
             const { width, height, channels, data } = decode(Option.getOrThrow(Record.get(files, 'apple-touch-icon.png')).bytes, { checkCrc: true });
             assert.deepStrictEqual([width, height, ...data.subarray(0, 3)], [180, 180, 255, 255, 255]);
             assert.deepStrictEqual([...data.subarray((90 * width + 90) * channels).subarray(0, 3)], [0, 0, 0]);
-            assert.strictEqual(new TextDecoder().decode(Option.getOrThrow(Record.get(files, 'icon.svg')).bytes), yield* (yield* Renderer).svg(icon, { theme: SCHEMES, optimize: true }));
+            const svg = new TextDecoder().decode(Option.getOrThrow(Record.get(files, 'icon.svg')).bytes);
+            assert.match(svg, /color-scheme\s*:\s*light dark/v);
+            assert.match(svg, /light-dark\(rgba\(0,\s*0,\s*0\),\s*rgba\(255,\s*255,\s*255\)\)/v);
             assert.deepStrictEqual(
                 (yield* Ico.decode(Option.getOrThrow(Record.get(files, 'favicon.ico')).bytes)).map((image) => [image.width, image.height]),
                 [

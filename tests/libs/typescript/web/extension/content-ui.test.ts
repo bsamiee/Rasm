@@ -1,11 +1,11 @@
+import { Record } from 'effect';
 import { expect } from 'vitest';
 import { it } from '#/unpacked-extension';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OPTIONS = { tag: 'drawing-overlay', surface: 'div', mode: 'closed', css: '', zoom: 1.25 } as const;
-const DARK = '@layer components { [popover] { color-scheme: dark; } }';
-const LIGHT = '@layer components { [popover] { color-scheme: light; } }';
+const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@layer components { [popover] { color-scheme: ${scheme}; } }`);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,10 +34,10 @@ it('opens a manual popover in a shadow root page scripts cannot read', async ({ 
 
 it('updates the open surface when opened again', async ({ page }) => {
     const reopened = await page.evaluate(
-        ({ options, dark, light }) => {
+        ({ options, initial, replacement }) => {
             const { ContentUi, Option } = globalThis.window.modules;
-            const first = Option.getOrThrow(ContentUi.open({ ...options, css: dark }));
-            const second = Option.getOrThrow(ContentUi.open({ ...options, css: light, zoom: 2, deferred: true }));
+            const first = Option.getOrThrow(ContentUi.open({ ...options, css: initial }));
+            const second = Option.getOrThrow(ContentUi.open({ ...options, css: replacement, zoom: 2, deferred: true }));
             return {
                 hosts: document.querySelectorAll(options.tag).length,
                 sameSurface: second.surface === first.surface,
@@ -48,7 +48,7 @@ it('updates the open surface when opened again', async ({ page }) => {
                 open: second.surface.matches(':popover-open'),
             };
         },
-        { options: OPTIONS, dark: DARK, light: LIGHT },
+        { options: OPTIONS, ...CSS },
     );
 
     expect(reopened).toStrictEqual({ hosts: 1, sameSurface: true, sameSignal: true, zoom: '2', scheme: 'light', inert: false, open: true });
@@ -101,14 +101,14 @@ it('refuses to reveal a surface removed from its page', async ({ page }) => {
 
 it('lets styles of its caller win over its reset, and replaces them', async ({ page }) => {
     const schemes = await page.evaluate(
-        ({ options, dark, light }) => {
+        ({ options, initial, replacement }) => {
             const { ContentUi, Option } = globalThis.window.modules;
-            const { surface, setCss } = Option.getOrThrow(ContentUi.open({ ...options, css: [dark] }));
+            const { surface, setCss } = Option.getOrThrow(ContentUi.open({ ...options, css: [initial] }));
             const opened = getComputedStyle(surface).colorScheme;
-            setCss(light);
+            setCss(replacement);
             return { opened, replaced: getComputedStyle(surface).colorScheme };
         },
-        { options: OPTIONS, dark: DARK, light: LIGHT },
+        { options: OPTIONS, ...CSS },
     );
 
     expect(schemes).toStrictEqual({ opened: 'dark', replaced: 'light' });
@@ -116,10 +116,7 @@ it('lets styles of its caller win over its reset, and replaces them', async ({ p
 
 it('opens nothing in an SVG document', async ({ page, website }) => {
     await website.goto('/drawing.svg');
-    await page.evaluate(async (url) => {
-        const { Effect, Scripting, findTab, overlay } = globalThis.window.modules;
-        await Effect.runPromise(Scripting.inject({ tabId: await findTab(url) }, { kind: 'script', file: overlay }));
-    }, website.url());
+    await page.evaluate((url) => globalThis.window.modules.injectOverlay(url), website.url());
 
     await expect(website.evaluate(() => document.documentElement.dataset['overlay'])).resolves.toBe('none');
 });
@@ -197,10 +194,7 @@ it('follows the zoom of its tab until it closes', async ({ page, website }) => {
             },
             { url: website.url(), factor: zoom },
         );
-    await page.evaluate(async (url) => {
-        const { Effect, Scripting, findTab, overlay } = globalThis.window.modules;
-        await Effect.runPromise(Scripting.inject({ tabId: await findTab(url) }, { kind: 'script', file: overlay }));
-    }, website.url());
+    await page.evaluate((url) => globalThis.window.modules.injectOverlay(url), website.url());
     await setZoom(1.5);
     await website.locator('html[data-tab-zoom="1.5"][data-surface-zoom="1.5"]').waitFor({ state: 'attached' });
     await website.getByRole('status').click();

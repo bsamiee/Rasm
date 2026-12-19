@@ -16,10 +16,6 @@ import { SiteNavigation } from '#/site/navigation';
 import { SiteState } from '#/site/state';
 import { WorkIndex } from '#/site/work-index';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const EDITOR_POPUP_ID = 'portfolio-editor';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const OpenerRef = Html.ref('EditorOpener', 'button');
@@ -36,8 +32,8 @@ const SiteMessage = UiSchema.TaggedEnum({
     OpenedEditor: {},
     ChangedReducedMotion: { reduced: Schema.Boolean },
     ReceivedNavigation: { event: SiteNavigation.Event },
-    JumpedToEntry: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) },
-    SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) },
+    JumpedToEntry: SiteNavigation.Position.fields,
+    SelectedComposition: SiteNavigation.Position.fields,
     RestedEntry: { project: Schema.Option(Portfolio.Entry.fields.id) },
     ReturnedToPublished: {},
     ContinuedEditing: {},
@@ -46,6 +42,8 @@ const SiteMessage = UiSchema.TaggedEnum({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const activeDocument = (model: SiteModel, props: typeof SiteState.Bootstrap.Type) => model.preview ?? model.revised ?? props.published;
+
+const select = ({ project, composition }: Omit<typeof SiteNavigation.Event.cases.HashChanged.Type, '_tag'>) => ({ activeEntry: project, ...(project !== null && composition !== undefined && { selections: (held: SiteModel['selections']) => ({ ...held, [project]: composition }) }) });
 
 const LazyEditor = Component.lazy('EditorPanel', () => import('#/editor/panel').then((module) => module.EditorPanel));
 
@@ -66,13 +64,9 @@ const Site = Html.component({ name: 'Site', props: SiteState.Bootstrap, model: S
         ClosedEditor: ($) => $.evolve({ editor: 'closed' as const }),
         OpenedEditor: ($) => $.evolve({ editor: 'open' as const }),
         ChangedReducedMotion: ($, { reduced }) => $.evolve({ reducedMotion: reduced }),
-        ReceivedNavigation: ($, { event }) =>
-            SiteNavigation.Event.match(event, {
-                EditRequested: () => ($.props.session === 'allowed' ? $.evolve({ editor: 'open' as const }).run(focusOpener) : $.model),
-                HashChanged: ({ project, composition }) => $.evolve({ activeEntry: project, ...(project !== null && composition !== undefined && { selections: { ...$.model.selections, [project]: composition } }) }),
-            }),
+        ReceivedNavigation: ($, { event }) => SiteNavigation.Event.match(event, { EditRequested: () => ($.props.session === 'allowed' ? $.evolve({ editor: 'open' as const }).run(focusOpener) : $.model), HashChanged: (position) => $.evolve(select(position)) }),
         JumpedToEntry: ($, { project, composition }) => $.run(SiteNavigation.Visit.make({ action: { _tag: 'Jump', project, composition } })),
-        SelectedComposition: ($, { project, composition }) => $.evolve({ activeEntry: project, ...(composition !== undefined && { selections: { ...$.model.selections, [project]: composition } }) }).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
+        SelectedComposition: ($, { project, composition }) => $.evolve(select({ project, composition })).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
         RestedEntry: ($, { project }) =>
             $.model.editor === 'open'
                 ? $.model
@@ -95,6 +89,7 @@ const Site = Html.component({ name: 'Site', props: SiteState.Bootstrap, model: S
         const { session } = h.props;
         const { portfolio } = activeDocument(model, h.props);
         const populated = portfolio.entries.length > 0;
+        const popupId = h.id('editor');
         return SiteState.Provider(h, {
             key: 'site-provider',
             props: { published: model.revised ?? h.props.published, session, reducedMotion: model.reducedMotion },
@@ -113,17 +108,17 @@ const Site = Html.component({ name: 'Site', props: SiteState.Bootstrap, model: S
                             (
                                 {
                                     allowed: () => [
-                                        DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID }, onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
+                                        DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: model.editor === 'open', popupId }, onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
                                         model.editor === 'idle'
                                             ? undefined
                                             : LazyEditor(h, {
-                                                  key: 'portfolio-editor',
-                                                  props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
+                                                  key: popupId,
+                                                  props: { open: model.editor === 'open', popupId },
                                                   fallback: (result) =>
                                                       result._tag === 'Failure'
                                                           ? OverlayDialog(h, {
                                                                 key: 'editor-error-dialog',
-                                                                props: { open: model.editor === 'open', id: EDITOR_POPUP_ID, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
+                                                                props: { open: model.editor === 'open', id: popupId, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
                                                                 onEmit: { RequestedClose: () => SiteMessage.ClosedEditor(), Settled: () => undefined },
                                                             })
                                                           : h.output.class('chapter-empty').attr('data-surface', 'canvas').children('Opening editor…'),
@@ -133,7 +128,7 @@ const Site = Html.component({ name: 'Site', props: SiteState.Bootstrap, model: S
                                     signedOut: () =>
                                         h.a
                                             .class('quiet-link')
-                                            .attrs({ href: Session.signIn(`/?${new URLSearchParams({ edit: 'true' } satisfies typeof SiteState.Editing.Type)}`), target: '_top' })
+                                            .attrs({ href: Session.signIn(`/?${Schema.encodeSync(SiteState.Editing)({ edit: SiteState.Editing.to.fields.edit.literal })}`), target: '_top' })
                                             .children('Owner sign-in'),
                                 } as const
                             )[session](),

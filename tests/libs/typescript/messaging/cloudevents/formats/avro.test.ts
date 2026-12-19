@@ -42,7 +42,9 @@ it('writes absent data under the Avro null branch', () => {
 });
 
 it('carries a primitive array, which the Avro data union lacks, as JSON bytes', () => {
-    const decoded = AvroFormat.encode(CloudEvent.make({ ...minimal, data: Option.some([1, 2, 3]) })).pipe(Result.flatMap(AvroFormat.decode), Result.getOrThrow);
+    const bytes = Result.getOrThrow(AvroFormat.encode(CloudEvent.make({ ...minimal, data: Option.some([1, 2, 3]) })));
+    assert.strictEqual(bytes.subarray(-9).toHex(), '000e5b312c322c335d');
+    const decoded = Result.getOrThrow(AvroFormat.decode(bytes));
     assert.strictEqual(decoded.datacontenttype, 'application/json');
     assertSome(decoded.data, [1, 2, 3]);
 });

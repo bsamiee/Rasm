@@ -48,7 +48,7 @@ const signer = Layer.unwrap(
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const account = path.join(yield* fs.makeTempDirectoryScoped(), 'account.json');
         const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { format: 'pem', type: 'spki' }, privateKeyEncoding: { format: 'pem', type: 'pkcs8' } });
-        yield* fs.writeFileString(account, Formatter.formatJson({ type: 'service_account', client_email: 'signer@test-project.iam.gserviceaccount.com', private_key: privateKey }));
+        yield* fs.writeFileString(account, Formatter.formatJson({ type: 'service_account', client_email: `signer@${PROJECT.projectId}.iam.gserviceaccount.com`, private_key: privateKey }));
         vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', account);
         return Gcs.layer({ bucket: BUCKET, options: PROJECT });
     }),

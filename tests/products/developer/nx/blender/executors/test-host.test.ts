@@ -17,7 +17,6 @@ const ARCHIVE = 'apps/marker/marker_tools-1.2.3.zip';
 const SUPPORT = 'tests/support/python/blender_host';
 const SCRIPT = 'rasm-blender-pytest';
 const CASE = 'tests/apps/marker/bench_render.py::test_render';
-const PASSED = '<testsuites><testsuite name="pytest" tests="2" skipped="0" failures="0" errors="0"/></testsuites>';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,11 +28,12 @@ const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\n${extra}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
 
-const completed = (pCoreRatio = 0.99) => ({ 'session/session-exit.json': Formatter.formatJson({ exit_code: 0, duration_seconds: 5, ru_maxrss_bytes: 900_000_000, blender_version: '5.4.0', blender_build_hash: 'e7f0c6a48a81', instructions: 500_000, pcore_ratio: pCoreRatio }), 'session/pytest.xml': PASSED });
+const report = ({ tests = 2, skipped = 0, failures = 0, errors = 0 } = {}) => `<testsuites><testsuite name="pytest" tests="${tests}" skipped="${skipped}" failures="${failures}" errors="${errors}"/></testsuites>`;
+const completed = (pCoreRatio = 0.99) => ({ 'session/session-exit.json': Formatter.formatJson({ exit_code: 0, duration_seconds: 5, ru_maxrss_bytes: 900_000_000, blender_version: '5.4.0', blender_build_hash: 'e7f0c6a48a81', instructions: 500_000, pcore_ratio: pCoreRatio }), 'session/pytest.xml': report() });
 
-const measured = (pCoreRatio: number) => ({
+const measured = (pCoreRatio: number, peakBytes = 134_742_016) => ({
     ...completed(pCoreRatio),
-    'session/metrics.json': Formatter.formatJson({ render: { [CASE]: [{ render_ns: 420_000_000, render_sample_ns: 10_000_000, render_peak_bytes: 134_742_016 }] } }),
+    'session/metrics.json': Formatter.formatJson({ render: { [CASE]: [{ render_ns: 420_000_000, render_sample_ns: 10_000_000, render_peak_bytes: peakBytes }] } }),
     'session/benchmark.json': Formatter.formatJson({ benchmarks: [{ name: 'test_render', fullname: CASE, stats: { data: globalThis.Array.from({ length: 15 }, (_, index) => 0.01 + index * 0.0001) } }] }),
 });
 
@@ -144,10 +144,10 @@ describe('verdict', () => {
         { case: 'no session verdict', files: { 'session/session-exit.json': null }, refusal: /^marker-suite:test-host: missing \(.*session-exit\.json\)$/v },
         { case: 'no pytest report', files: { 'session/pytest.xml': null }, refusal: /^marker-suite:test-host: missing \(.*pytest\.xml\)$/v },
         { case: 'a report cut short', files: { 'session/pytest.xml': '<testsuites><testsuite tests="2"' }, refusal: /pytest\.xml: undecodable/v },
-        { case: 'a skipped test', files: { 'session/pytest.xml': PASSED.replace('skipped="0"', 'skipped="1"') }, refusal: /refused \(tests=2 skipped=1 failures=0 errors=0\)$/v },
-        { case: 'a failed test', files: { 'session/pytest.xml': PASSED.replace('failures="0"', 'failures="1"') }, refusal: /refused \(tests=2 skipped=0 failures=1 errors=0\)$/v },
-        { case: 'a setup error', files: { 'session/pytest.xml': PASSED.replace('errors="0"', 'errors="1"') }, refusal: /refused \(tests=2 skipped=0 failures=0 errors=1\)$/v },
-        { case: 'no test run', files: { 'session/pytest.xml': PASSED.replace('tests="2"', 'tests="0"') }, refusal: /refused \(tests=0 skipped=0 failures=0 errors=0\)$/v },
+        { case: 'a skipped test', files: { 'session/pytest.xml': report({ skipped: 1 }) }, refusal: /refused \(tests=2 skipped=1 failures=0 errors=0\)$/v },
+        { case: 'a failed test', files: { 'session/pytest.xml': report({ failures: 1 }) }, refusal: /refused \(tests=2 skipped=0 failures=1 errors=0\)$/v },
+        { case: 'a setup error', files: { 'session/pytest.xml': report({ errors: 1 }) }, refusal: /refused \(tests=2 skipped=0 failures=0 errors=1\)$/v },
+        { case: 'no test run', files: { 'session/pytest.xml': report({ tests: 0 }) }, refusal: /refused \(tests=0 skipped=0 failures=0 errors=0\)$/v },
     ])('fails a session that exits 0 with $case', async ({ files, refusal }, { workspace, suites }) => {
         workspace.write(completed()).write(files);
 
@@ -164,13 +164,14 @@ describe('benchmark', () => {
 
     test('compares measured rounds with exactly 98% of their time on performance cores', async ({ workspace, suites }) => {
         workspace.write(measured(0.98)).committed();
+        workspace.write(measured(0.98, 67_108_864));
 
         await expect(suites.run('bench', undefined, { base: 'HEAD' })).resolves.toStrictEqual({ success: true });
 
         const { head, base } = decodeComparison(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
 
         expect(head.host?.pCoreRatio).toBe(0.98);
-        expect([base, head].map(({ benchmarks }) => benchmarks.find(({ name }) => name === CASE)?.metrics['render_peak_bytes']?.samples[0])).toStrictEqual([134_742_016, 134_742_016]);
+        expect([base, head].map(({ benchmarks }) => benchmarks.find(({ name }) => name === CASE)?.metrics['render_peak_bytes']?.samples[0])).toStrictEqual([134_742_016, 67_108_864]);
         expect(suites.received().pytest).toContain('--benchmark-min-rounds=10');
     });
 });

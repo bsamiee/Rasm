@@ -52,7 +52,7 @@ it.effect(
 );
 
 it.effect(
-    'shows the newest source and closes the decode it overtook',
+    'shows a replacement blob with the same subject and closes the decode it overtook',
     Effect.fnUntraced(function* () {
         const services = yield* Effect.context<never>();
         const container = yield* attachElement('main');
@@ -61,7 +61,7 @@ it.effect(
         using decode = vi.spyOn(globalThis, 'createImageBitmap').mockReturnValueOnce(held.promise);
         const root = yield* BrowserHost.mountEffect(BitmapCanvas, { source: new Blob(), subject: 'first', alt }, container, { head: false });
         yield* Effect.promise(() => expect.poll(() => decode.mock.calls.length).toBe(1));
-        root.setProps({ source: yield* solidImage(80, 120, 'blue'), subject: 'second', alt });
+        root.setProps({ source: yield* solidImage(80, 120, 'blue'), subject: 'first', alt });
         held.resolve(overtaken);
 
         yield* Effect.promise(() => expect.poll(() => Effect.runPromiseWith(services)(shownImage)).toStrictEqual({ width: 80, height: 120, rgba: [0, 0, 255, 255] }));

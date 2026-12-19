@@ -2,7 +2,7 @@ import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Function, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { fontdb, type usvg } from 'resvg-napi';
 import { nodeExtent, type Parsed, type ParseOptions, parse, parseAsync, renderPngAsync, renderRawAsync, systemFontsAsync } from 'resvg-napi/helpers';
@@ -23,7 +23,7 @@ import { Master } from '#/source/master';
 
 type Fonts = typeof Fonts.Type;
 type Inputs = { readonly theme: Theme | undefined; readonly fonts: NonNullable<ParseOptions['fonts']>; readonly dpi: number | undefined };
-type RenderOptions = { readonly theme?: Theme; readonly frame?: Frame; readonly dpi?: number; readonly fonts?: Fonts };
+type RenderOptions = NonNullable<Parameters<Renderer['Service']['png']>[1]> & { readonly fonts?: Fonts };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -80,19 +80,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                         const roles = new Map<number, typeof Ink.Paint.Type>([[current, Ink.Paint.cases.Current.make({})], ...parts.map(({ name, key }) => [key, Ink.Paint.cases.Part.make({ name })] as const)]);
                         const sentinel = Theme.make({ color: colorOf(current), parts: Record.fromIterableWith(parts, ({ name, key }) => [name, { color: colorOf(key) }]) });
                         const tree = yield* parseTree(master.source, optionsOf(master, { theme: sentinel, fonts, dpi: undefined }, path), Master.subject(master));
-                        return yield* Effect.fromResult(
-                            inkFromTree(
-                                tree,
-                                master,
-                                Match.type<usvg.Paint>().pipe(
-                                    Match.discriminator('type')('color', ({ value }) => {
-                                        const key = keyOf(value);
-                                        return roles.get(key) ?? Ink.Paint.cases.Fixed.make({ color: colorOf(key) });
-                                    }),
-                                    Match.orElse(({ type }) => Ink.Paint.cases.Server.make({ kind: type })),
-                                ),
-                            ),
-                        );
+                        return yield* Effect.fromResult(inkFromTree(tree, master, (paint) => (typeof paint === 'string' ? Ink.Paint.cases.Server.make({ kind: paint }) : (roles.get(keyOf(paint)) ?? Ink.Paint.cases.Fixed.make({ color: colorOf(keyOf(paint)) })))));
                     },
                     Effect.result,
                     Effect.tap((result) => Effect.sync(() => held.set(fonts, result))),
@@ -100,8 +88,14 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                 ),
             });
         });
-    const rendition = Effect.fnUntraced(function* (icon: Icon, { css, frame = INTRINSIC, fonts: given, dpi }: { readonly css: Option.Option<string>; readonly frame?: Frame; readonly fonts?: Fonts; readonly dpi?: number | undefined }) {
+    const rendition = Effect.fnUntraced(function* (icon: Icon, { css, frame = INTRINSIC, fonts: given, dpi: requested }: { readonly css: Option.Option<string>; readonly frame?: Frame; readonly fonts?: Fonts; readonly dpi?: number | undefined }) {
         const master = icon.select(Option.getOrUndefined(Frame.targetWidth(frame)));
+        const subject = Master.subject(master);
+        const dpi = yield* Option.fromUndefinedOr(requested).pipe(
+            Option.map((value) => decodeDpi(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'dpi', value: `${value}` }, subject)))),
+            Effect.transposeOption,
+            Effect.map(Option.getOrUndefined),
+        );
         const fonts = yield* fontsOf(given);
         const { canvas } = yield* extentsOf(master, { theme: undefined, fonts, dpi });
         const viewport = yield* Frame.viewport(
@@ -131,21 +125,14 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                 ],
             }),
         ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
-        return { master, document, optionsFor: (theme: Theme | undefined) => optionsOf(master, { theme, fonts, dpi }, path) };
+        return { subject, document, optionsFor: (theme: Theme | undefined) => optionsOf(master, { theme, fonts, dpi }, path) };
     });
-    const rasterize = Effect.fnUntraced(function* <A>(icon: Icon, { theme, dpi, ...options }: RenderOptions, encode: (tree: usvg.Tree, signal: AbortSignal) => Promise<A>) {
-        const subject = Master.subject(icon.select(Option.getOrUndefined(Frame.targetWidth(options.frame ?? INTRINSIC))));
-        const decoded = yield* Option.fromUndefinedOr(dpi).pipe(
-            Option.map((value) => decodeDpi(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'dpi', value: `${value}` }, subject)))),
-            Effect.transposeOption,
-        );
-        const { master, document, optionsFor } = yield* rendition(icon, { ...options, css: Option.none(), dpi: Option.getOrUndefined(decoded) });
-        const tree = yield* parseTree(document, optionsFor(theme), Master.subject(master));
-        return yield* Effect.tryPromise({ try: (signal) => encode(tree, signal), catch: IconographyError.from({ _tag: 'Render' }, Master.subject(master)) });
+    const rasterize = Effect.fnUntraced(function* <A>(icon: Icon, { theme, ...options }: RenderOptions, encode: (tree: usvg.Tree, options: { readonly signal: AbortSignal }) => Promise<A>) {
+        const { subject, document, optionsFor } = yield* rendition(icon, { ...options, css: Option.none() });
+        const tree = yield* parseTree(document, optionsFor(theme), subject);
+        return yield* Effect.tryPromise({ try: (signal) => encode(tree, { signal }), catch: IconographyError.from({ _tag: 'Render' }, subject) });
     }, Effect.scoped);
-    const png = Effect.fn('ResvgRenderer.png')(function* (icon: Icon, options: RenderOptions = {}) {
-        return bytesOf(yield* rasterize(icon, options, (tree, signal) => renderPngAsync(tree, { signal })));
-    });
+    const png = Effect.fn('ResvgRenderer.png')((icon: Icon, options: RenderOptions = {}) => Effect.map(rasterize(icon, options, renderPngAsync), bytesOf));
     return {
         measure: Effect.fn('ResvgRenderer.measure')(function* (icon: Icon, { theme, fonts: given }: Pick<RenderOptions, 'theme' | 'fonts'> = {}) {
             const fonts = yield* fontsOf(given);
@@ -158,8 +145,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                 Match.when(isTheme, (painted) => ({ paint: Option.some(painted), css: Option.none<string>() })),
                 Match.orElse((schemes) => ({ paint: Option.none<Theme>(), css: Option.some(Theme.adaptiveCss(schemes)) })),
             );
-            const { master, document, optionsFor } = yield* rendition(icon, { ...options, css: styling.css });
-            const subject = Master.subject(master);
+            const { subject, document, optionsFor } = yield* rendition(icon, { ...options, css: styling.css });
             const vector = yield* Option.match(styling.paint, {
                 onNone: () => Effect.succeed(document),
                 onSome: (painted) => parseTree(document, optionsFor(painted), subject).pipe(Effect.flatMap((tree) => Effect.tryPromise({ try: (signal) => tree.toStringAsync(undefined, signal), catch: IconographyError.from({ _tag: 'Render' }, subject) }))),
@@ -167,20 +153,20 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             return minified ? yield* Effect.try({ try: () => optimize(vector, { multipass: true, plugins: [{ name: 'preset-default', params: { overrides: { inlineStyles: false } } }, 'removeScripts'] }).data, catch: IconographyError.from({ _tag: 'Optimize' }, subject) }) : vector;
         }, Effect.scoped),
         png,
-        pixels: Effect.fn('ResvgRenderer.pixels')(function* (icon: Icon, { order, ...options }: RenderOptions & { readonly order?: typeof Raster.Channels.cases.Straight.Encoded.order } = {}) {
+        pixels: Effect.fn('ResvgRenderer.pixels')(function* (icon: Icon, { order, ...options }: Parameters<Renderer['Service']['pixels']>[1] & { readonly fonts?: Fonts } = {}) {
             const decoded = yield* Option.fromUndefinedOr(order).pipe(
                 Option.map((value) => decodeChannelOrder(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'order', value }, Master.subject(icon.select(Option.getOrUndefined(Frame.targetWidth(options.frame ?? INTRINSIC)))))))),
                 Effect.transposeOption,
             );
-            const { width, height, data } = yield* rasterize(icon, options, (tree, signal) => renderRawAsync(tree, { signal }));
+            const { width, height, data } = yield* rasterize(icon, options, renderRawAsync);
             const raster = Raster.make({ width, height, space: Color.gamuts.sRGB.space, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: bytesOf(data) });
             return Option.match(decoded, { onNone: () => raster, onSome: (reordered) => raster.reorder(reordered) });
         }),
-        ico: Effect.fn('ResvgRenderer.ico')(function* (icon: Icon, { sizes, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly sizes: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame }) {
+        ico: Effect.fn('ResvgRenderer.ico')(function* (icon: Icon, { sizes, frame = (size) => Frame.square(icon.select(size), size), ...options }: Parameters<Renderer['Service']['ico']>[1] & { readonly fonts?: Fonts }) {
             const images = yield* Effect.forEach(Array.dedupe(sizes), (size) => png(icon, { ...options, frame: frame(size) }), { concurrency: 'unbounded' });
             return yield* Ico.encode(images, Master.subject(icon.largest));
         }),
-        icns: Effect.fn('ResvgRenderer.icns')(function* (icon: Icon, { types, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<keyof typeof Icns.types>; readonly frame?: (size: number) => Frame } = {}) {
+        icns: Effect.fn('ResvgRenderer.icns')(function* (icon: Icon, { types, frame = (size) => Frame.square(icon.select(size), size), ...options }: Parameters<Renderer['Service']['icns']>[1] & { readonly fonts?: Fonts } = {}) {
             const entries = yield* Effect.forEach(Map.groupBy(Array.dedupe(types ?? Record.keys(Icns.types)), Icns.pixels), ([size, group]) => Effect.map(png(icon, { ...options, frame: frame(size) }), (image) => group.map((type) => Icns.Entry.cases.Image.make({ type, png: image }))), { concurrency: 'unbounded' });
             return yield* Icns.make({ entries: yield* Option.liftPredicate(entries.flat(), Array.isArrayNonEmpty).pipe(Effect.fromOption, Effect.orDie) }).encode(Master.subject(icon.largest));
         }),
@@ -224,19 +210,22 @@ const keyOf = ({ red, green, blue }: usvg.Color): number => (((red << BYTE) | gr
 
 const colorOf = (key: number): Color => Color.of(Color.gamuts.sRGB.space, [(key >>> (2 * BYTE)) / U8_MAX, ((key >>> BYTE) & U8_MAX) / U8_MAX, (key & U8_MAX) / U8_MAX]);
 
-const solids = (group: usvg.Group): readonly number[] =>
-    group
+const solidKeys = (group: usvg.Group): readonly number[] => {
+    using resources = new DisposableStack();
+    return group
         .children()
-        .flatMap((node) =>
-            Match.value(node).pipe(
+        .map((child) => resources.adopt(child, ({ value }) => value.dispose()))
+        .flatMap(
+            Match.type<usvg.Node>().pipe(
                 Match.discriminatorsExhaustive('kind')({
-                    group: ({ value }) => solids(value),
-                    image: () => [],
-                    path: ({ value }) => Array.filterMap([value.fill(), value.stroke()], (style) => Result.fromOption(Option.fromNullOr(style).pipe(Option.flatMap(({ paint }) => (paint.type === 'color' ? Option.some(keyOf(paint.value)) : Option.none()))), Function.constVoid)),
-                    text: ({ value }) => solids(value.flattened()),
+                    group: ({ value }) => solidKeys(value),
+                    text: ({ value }) => solidKeys(resources.use(value.flattened())),
+                    image: Array.empty,
+                    path: ({ value }) => [resources.use(value.fill()), resources.use(value.stroke())].filter((style) => style !== null).flatMap(({ paint }) => (paint.type === 'color' ? [keyOf(paint.value)] : resources.adopt([], () => paint.value.dispose()))),
                 }),
             ),
         );
+};
 
 const measure = (master: Master, options: ParseOptions) => {
     const subject = Master.subject(master);
@@ -253,7 +242,7 @@ const measure = (master: Master, options: ParseOptions) => {
                         Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, subject)),
                     ),
                 ),
-                Result.map((design) => ({ canvas: { viewBox: design.applyBox(Box.make({ x: 0, y: 0, ...size })), size }, ink: Option.map(Option.fromNullOr(nodeExtent({ kind: 'group', value: root })), (extent) => Box.make(extent)), colors: new Set(solids(root)) })),
+                Result.map((design) => ({ canvas: { viewBox: design.applyBox(Box.make({ x: 0, y: 0, ...size })), size }, ink: Option.map(Option.fromNullOr(nodeExtent({ kind: 'group', value: root })), (extent) => Box.make(extent)), colors: new Set(solidKeys(root)) })),
             );
         }),
     );

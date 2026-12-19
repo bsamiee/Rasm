@@ -14,15 +14,14 @@ import { TestClock } from 'effect/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TEAM_DOMAIN = 'https://team.cloudflareaccess.com';
-const CERTS = `${TEAM_DOMAIN}/cdn-cgi/access/certs`;
-const AUDIENCE = 'aud-rasm-hosting-test';
-const KEY_ID = 'cf-access-test-key-1';
+const ACCESS = { _tag: 'CloudflareAccess', teamDomain: 'https://team.cloudflareaccess.com', audience: 'aud-rasm-hosting-test' } as const;
+const CERTS = new URL('/cdn-cgi/access/certs', ACCESS.teamDomain).href;
 const NOW_SECONDS = 1_750_000_000;
 const JSON_UNKNOWN = Schema.fromJsonString(Schema.Unknown);
 const RSA_PRIMARY = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const RSA_OTHER = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const SIGNED_KEYS = Response.json({ keys: [{ ...RSA_PRIMARY.publicKey.export({ format: 'jwk' }), kid: KEY_ID, alg: 'RS256', use: 'sig' }] });
+const JWK = { ...RSA_PRIMARY.publicKey.export({ format: 'jwk' }), kid: 'cf-access-test-key-1', alg: 'RS256', use: 'sig' };
+const SIGNED_KEYS = Response.json({ keys: [JWK] });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,13 +38,13 @@ const ProbeHandlers = HttpApiBuilder.group(ProbeApi, 'access', (handlers) => han
 const toBase64Url = (value: unknown) => Buffer.from(Schema.encodeSync(JSON_UNKNOWN)(value)).toString('base64url');
 
 const signRs256 = (payload: Record<string, unknown>, options: { readonly key?: typeof RSA_PRIMARY.privateKey; readonly header?: Record<string, unknown> } = {}) => {
-    const header = toBase64Url({ alg: 'RS256', typ: 'JWT', kid: KEY_ID, ...options.header });
-    const body = toBase64Url(payload);
+    const header = toBase64Url({ alg: JWK.alg, typ: 'JWT', kid: JWK.kid, ...options.header });
+    const body = toBase64Url({ iss: ACCESS.teamDomain, aud: [ACCESS.audience], ...payload });
     return `${header}.${body}.${sign('RSA-SHA256', Buffer.from(`${header}.${body}`), options.key ?? RSA_PRIMARY.privateKey).toString('base64url')}`;
 };
 
 const signedToLength = (length: number) => {
-    const padded = (header: number, claim: number) => signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'sized', exp: NOW_SECONDS + 60, pad: 'p'.repeat(claim) }, { header: { pad: 'p'.repeat(header) } });
+    const padded = (header: number, claim: number) => signRs256({ sub: 'sized', exp: NOW_SECONDS + 60, pad: 'p'.repeat(claim) }, { header: { pad: 'p'.repeat(header) } });
     const estimate = Math.floor(((length - padded(0, 0).length) * 3) / 4);
     return Option.getOrThrow(Array.findFirst(Array.cartesian(Array.range(0, 3), Array.range(estimate - 3, estimate + 3)), ([header, claim]) => padded(header, claim).length === length).pipe(Option.map(([header, claim]) => padded(header, claim))));
 };
@@ -102,8 +101,8 @@ it.effect(
 );
 
 it.effect.each([
-    { label: 'an http teamDomain', provider: { _tag: 'CloudflareAccess' as const, teamDomain: 'http://team.cloudflareaccess.com', audience: AUDIENCE } },
-    { label: 'a teamDomain with a path', provider: { _tag: 'CloudflareAccess' as const, teamDomain: `${TEAM_DOMAIN}/extra`, audience: AUDIENCE } },
+    { label: 'an http teamDomain', provider: { ...ACCESS, teamDomain: `http://${new URL(ACCESS.teamDomain).host}` } },
+    { label: 'a teamDomain with a path', provider: { ...ACCESS, teamDomain: new URL('/extra', ACCESS.teamDomain).href } },
     { label: 'one header for id and email', provider: { _tag: 'ForwardAuth' as const, id: 'X-User', email: 'x-user', logout: '/out' } },
     { label: 'one header for name and id', provider: { _tag: 'ForwardAuth' as const, id: 'X-User', email: 'X-Email', name: 'x-user', logout: '/out' } },
     { label: 'one header for name and email', provider: { _tag: 'ForwardAuth' as const, id: 'X-User', email: 'X-Email', name: 'x-email', logout: '/out' } },
@@ -120,13 +119,10 @@ it.effect.each([
 it.effect(
     'encodeEnv normalizes a bare teamDomain host and ForwardAuth header casing',
     Effect.fnUntraced(function* () {
-        const cf = yield* Identity.encodeEnv({ _tag: 'CloudflareAccess', teamDomain: 'team.cloudflareaccess.com', audience: AUDIENCE }, ['Alice@Example.com']);
+        const cf = yield* Identity.encodeEnv({ ...ACCESS, teamDomain: new URL(ACCESS.teamDomain).host }, ['Alice@Example.com']);
         const forward = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'X-Auth-User', email: 'X-Auth-Email', name: 'X-Auth-Name', logout: '/logout' });
         const decoded = yield* Effect.forEach([cf.ACCESS, cf.ALLOWED ?? '[]', forward.ACCESS], (encoded) => Schema.decodeEffect(JSON_UNKNOWN)(encoded));
-        assert.deepStrictEqual(
-            { decoded, forwardAllowed: forward.ALLOWED },
-            { decoded: [{ _tag: 'CloudflareAccess', teamDomain: `${TEAM_DOMAIN}/`, audience: AUDIENCE }, ['Alice@Example.com'], { _tag: 'ForwardAuth', id: 'x-auth-user', email: 'x-auth-email', name: 'x-auth-name', logout: '/logout' }], forwardAllowed: undefined },
-        );
+        assert.deepStrictEqual({ decoded, forwardAllowed: forward.ALLOWED }, { decoded: [{ ...ACCESS, teamDomain: new URL(ACCESS.teamDomain).href }, ['Alice@Example.com'], { _tag: 'ForwardAuth', id: 'x-auth-user', email: 'x-auth-email', name: 'x-auth-name', logout: '/logout' }], forwardAllowed: undefined });
     }),
 );
 
@@ -190,27 +186,27 @@ it.effect.each([
 );
 
 it.effect.each([
-    { label: 'a header token', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'sub-1', email: 'Alice@Example.com', name: 'Alice', exp: NOW_SECONDS + 300 }) }), user: Option.some({ id: 'sub-1', email: Option.some('Alice@Example.com'), name: Option.some('Alice') }) },
-    { label: 'a cookie service token', headers: () => ({ cookie: `CF_Authorization=${signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], common_name: 'service-token-1', exp: NOW_SECONDS + 300 })}` }), user: Option.some({ id: 'service-token-1', email: Option.none(), name: Option.none() }) },
+    { label: 'a header token', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ sub: 'sub-1', email: 'Alice@Example.com', name: 'Alice', exp: NOW_SECONDS + 300 }) }), user: Option.some({ id: 'sub-1', email: Option.some('Alice@Example.com'), name: Option.some('Alice') }) },
+    { label: 'a cookie service token', headers: () => ({ cookie: `CF_Authorization=${signRs256({ common_name: 'service-token-1', exp: NOW_SECONDS + 300 })}` }), user: Option.some({ id: 'service-token-1', email: Option.none(), name: Option.none() }) },
     {
         label: 'a header token beside a cookie token',
-        headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'from-header', exp: NOW_SECONDS + 300 }), cookie: `CF_Authorization=${signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'from-cookie', exp: NOW_SECONDS + 300 })}` }),
+        headers: () => ({ 'cf-access-jwt-assertion': signRs256({ sub: 'from-header', exp: NOW_SECONDS + 300 }), cookie: `CF_Authorization=${signRs256({ sub: 'from-cookie', exp: NOW_SECONDS + 300 })}` }),
         user: Option.some({ id: 'from-header', email: Option.none(), name: Option.none() }),
     },
-    { label: 'a token expired 29 seconds ago', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'skewed', exp: NOW_SECONDS - 29 }) }), user: Option.some({ id: 'skewed', email: Option.none(), name: Option.none() }) },
-    { label: 'a token expired 30 seconds ago', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'u', exp: NOW_SECONDS - 30 }) }), user: Option.none() },
+    { label: 'a token expired 29 seconds ago', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ sub: 'skewed', exp: NOW_SECONDS - 29 }) }), user: Option.some({ id: 'skewed', email: Option.none(), name: Option.none() }) },
+    { label: 'a token expired 30 seconds ago', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ sub: 'u', exp: NOW_SECONDS - 30 }) }), user: Option.none() },
     { label: 'a token of 16384 characters', headers: () => ({ 'cf-access-jwt-assertion': signedToLength(16_384) }), user: Option.some({ id: 'sized', email: Option.none(), name: Option.none() }) },
     { label: 'a token of 16385 characters', headers: () => ({ 'cf-access-jwt-assertion': signedToLength(16_385) }), user: Option.none() },
-    { label: 'a token for another audience', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: TEAM_DOMAIN, aud: ['wrong-aud'], sub: 'u', exp: NOW_SECONDS + 60 }) }), user: Option.none() },
-    { label: 'a token from another issuer', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: 'https://other.cloudflareaccess.com', aud: [AUDIENCE], sub: 'u', exp: NOW_SECONDS + 60 }) }), user: Option.none() },
-    { label: 'a token without exp', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'u' }) }), user: Option.none() },
-    { label: 'a token signed by an untrusted key', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'u', exp: NOW_SECONDS + 60 }, { key: RSA_OTHER.privateKey }) }), user: Option.none() },
-    { label: 'an unsigned token with alg none', headers: () => ({ 'cf-access-jwt-assertion': `${toBase64Url({ alg: 'none', typ: 'JWT', kid: KEY_ID })}.${toBase64Url({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'u', exp: NOW_SECONDS + 60 })}.` }), user: Option.none() },
+    { label: 'a token for another audience', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ aud: ['wrong-aud'], sub: 'u', exp: NOW_SECONDS + 60 }) }), user: Option.none() },
+    { label: 'a token from another issuer', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ iss: 'https://other.cloudflareaccess.com', sub: 'u', exp: NOW_SECONDS + 60 }) }), user: Option.none() },
+    { label: 'a token without exp', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ sub: 'u' }) }), user: Option.none() },
+    { label: 'a token signed by an untrusted key', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ sub: 'u', exp: NOW_SECONDS + 60 }, { key: RSA_OTHER.privateKey }) }), user: Option.none() },
+    { label: 'an unsigned token with alg none', headers: () => ({ 'cf-access-jwt-assertion': `${toBase64Url({ alg: 'none', typ: 'JWT', kid: JWK.kid })}.${toBase64Url({ iss: ACCESS.teamDomain, aud: [ACCESS.audience], sub: 'u', exp: NOW_SECONDS + 60 })}.` }), user: Option.none() },
 ])(
     'CloudflareAccess reads $label against the team keys',
     Effect.fnUntraced(function* ({ headers, user }) {
         yield* TestClock.setTime(NOW_SECONDS * 1000);
-        const config = yield* Identity.encodeEnv({ _tag: 'CloudflareAccess', teamDomain: TEAM_DOMAIN, audience: AUDIENCE }, ['alice@example.com']);
+        const config = yield* Identity.encodeEnv(ACCESS, ['alice@example.com']);
         assert.deepStrictEqual(yield* requestWithIdentity(Identity.user, { request: new Request('https://app.example/', { headers: headers() }), allowedEmails: ['alice@example.com'], config }), user);
     }),
 );
@@ -222,8 +218,8 @@ it.effect.each([
     'CloudflareAccess answers ServiceUnavailable on $label',
     Effect.fnUntraced(function* ({ fetch }) {
         yield* TestClock.setTime(NOW_SECONDS * 1000);
-        const config = yield* Identity.encodeEnv({ _tag: 'CloudflareAccess', teamDomain: TEAM_DOMAIN, audience: AUDIENCE }, ['alice@example.com']);
-        const request = new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'sub-1', exp: NOW_SECONDS + 300 }) } });
+        const config = yield* Identity.encodeEnv(ACCESS, ['alice@example.com']);
+        const request = new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': signRs256({ sub: 'sub-1', exp: NOW_SECONDS + 300 }) } });
         assert.strictEqual((yield* requestWithIdentity(Effect.flip(Identity.user), { request, allowedEmails: ['alice@example.com'], config, fetch }))._tag, 'ServiceUnavailable');
     }),
 );

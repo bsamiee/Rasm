@@ -45,6 +45,7 @@ const composed =
     (...rows: readonly Row[]): Row =>
     (args, owner) =>
         rows.reduce<Answer>((found, row) => found ?? row(args, owner), undefined);
+const mail: Row = (args) => answer(at(args, 0, 'bUI') !== false);
 const paired = <A>({ from, to }: Seen<A>, target: A, source: unknown): A => {
     from.push(source);
     to.push(target);
@@ -67,7 +68,7 @@ const APPLICATION: Readonly<Record<string, Row>> = {
     popUpMenuEx: always(null),
     execDialog: always('cancel'),
     mailGetAddrs: always(undefined),
-    mailMsg: (args) => answer(at(args, 0, 'bUI') !== false),
+    mailMsg: mail,
     execMenuItem: (args) => {
         const item = String(at(args, 0, 'cMenuItem'));
         return refusal(Object.prototype.hasOwnProperty.call(DIALOG_ITEMS, item), `${item} opens a dialog`);
@@ -92,9 +93,9 @@ const OBJECTS: Readonly<Record<string, Row>> = {
     addAnnot: (args) => refusal(at(args, 0, 'type') === 'FileAttachment' && at(args, 0, 'cAttachmentPath') === undefined, 'opens a file picker for a FileAttachment without cAttachmentPath'),
     browseForFileToSubmit: (_args, owner) => answer(owner['fileSelect'] === true),
     buttonImportIcon: (args) => answer(at(args, 0, 'cPath') === undefined && at(args, 1, 'nPage') === undefined, 1),
-    mailDoc: (args) => answer(at(args, 0, 'bUI') !== false),
-    mailForm: (args) => answer(at(args, 0, 'bUI') !== false),
-    mail: (args) => answer(at(args, 0, 'bUI') !== false),
+    mailDoc: mail,
+    mailForm: mail,
+    mail,
     print: (args) => {
         const named = at(args, 8, 'printParams');
         const params = named === undefined && args.length === 1 ? args[0] : named;
@@ -170,14 +171,18 @@ const suppressDialogs = (root: Host) => {
         const row = owner !== undefined && Object.prototype.hasOwnProperty.call(table, member) ? table[member] : undefined;
         const made = function (this: unknown, ...args: readonly unknown[]): unknown {
             const answered = row === undefined || owner === undefined ? undefined : row(args, owner);
-            if (answered !== undefined && 'refused' in answered) {
-                throw { _tag: 'IllegalArgument', message: `${member} ${answered.refused}` };
-            }
-            const seen: Seen<Host> = { from: [], to: [] };
-            const hosted = args.map((arg) => toHost(arg, seen));
-            const constructed = this instanceof made;
-            const receiver = owner ?? toHost(this, seen);
-            return answered === undefined ? wrap(guarded(() => (constructed ? new (Function.prototype.bind.apply(real, [undefined, ...hosted]) as new () => unknown)() : real.apply(receiver, hosted)))) : answered.value;
+            return answered === undefined
+                ? (() => {
+                      const seen: Seen<Host> = { from: [], to: [] };
+                      const hosted = args.map((arg) => toHost(arg, seen));
+                      const receiver = owner ?? toHost(this, seen);
+                      return wrap(guarded(() => (this instanceof made ? new (Function.prototype.bind.apply(real, [undefined, ...hosted]) as new () => unknown)() : real.apply(receiver, hosted))));
+                  })()
+                : 'value' in answered
+                  ? answered.value
+                  : (() => {
+                        throw { _tag: 'IllegalArgument', message: `${member} ${answered.refused}` };
+                    })();
         };
         return made;
     };

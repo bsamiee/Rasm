@@ -15,30 +15,41 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Fraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const LineAlignment = Schema.Literals(['start', 'center', 'end', 'left', 'right', 'justified']);
-const Alignment = Schema.TaggedUnion({ Aligned: { side: LineAlignment.pick(['start', 'center', 'end', 'left', 'right']) }, Justified: { last: LineAlignment.pipe(initial(Effect.succeed('start'))), single: LineAlignment.pipe(initial(Effect.succeed('justified'))) } });
+const Alignment = Schema.TaggedUnion({
+    Aligned: { side: LineAlignment.pick(['start', 'center', 'end', 'left', 'right']).annotate({ description: 'CSS text-align side, with physical left and right' }) },
+    Justified: {
+        last: LineAlignment.pipe(initial(Effect.succeed('start')), Schema.annotateEncoded({ description: 'CSS text-align-last, where justified fills the measure' })),
+        single: LineAlignment.pipe(initial(Effect.succeed('justified')), Schema.annotateEncoded({ description: 'Alignment of a justified line containing one word' })),
+    },
+});
 const Spacing = Schema.Struct(
     Record.map({ word: { min: 0.8, desired: 1, max: 1.33 }, letter: { min: 0, desired: 0, max: 0 }, glyph: { min: 1, desired: 1, max: 1 } }, (range) =>
         Schema.Struct(Record.map(range, (value) => Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value)))))
             .check(Schema.makeFilter(({ min, desired, max }) => Number.between(desired, { minimum: min, maximum: max }), { expected: 'min <= desired <= max' }))
             .pipe(Schema.withConstructorDefault(Effect.succeed(range))),
     ),
-).check(Schema.makeFilter(({ glyph }) => glyph.min > 0, { expected: 'glyph.min > 0' }));
+)
+    .check(Schema.makeFilter(({ glyph }) => glyph.min > 0, { expected: 'glyph.min > 0' }))
+    .annotate({ description: 'Word and letter ratios of the space advance, letter added between letters, and glyph ratio of glyph width. Minimum and maximum bound justified paragraphs' });
 const Priority = Schema.Struct(Record.map({ word: 0, alternates: 1, ligatures: 2, letter: 9, glyph: 10 }, (rank) => Schema.Natural.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))));
-const Groups = Schema.Struct({ groups: Schema.Array(Schema.String), except: Schema.Boolean.pipe(initial(Effect.succeed(false))) });
+const Groups = Schema.Struct({
+    groups: Schema.Array(Schema.String).annotate({ description: 'ICU joining group or its Unicode alias (Beh, Farsi_Yeh), decoded during kashida placement' }),
+    except: Schema.Boolean.pipe(initial(Effect.succeed(false)), Schema.annotateEncoded({ description: 'Selects every joining group outside the listed groups' })),
+});
 const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
 const Next = Schema.TaggedUnion({ End: {}, Letter: { groups: Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone)) } });
 const Place = Schema.Struct({
-    rank: Schema.Natural,
-    stage: Schema.Literals(['text', 'line']).pipe(initial(Effect.succeed('line'))),
-    script: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    ...Struct.Record(['before', 'after'], Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
-    next: Schema.OptionFromOptionalKey(Next).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    half: Schema.OptionFromOptionalKey(Schema.Literals(['start', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    rank: Schema.Natural.annotate({ description: 'Lower ranks take slack first. Equal ranks share it by capacity' }),
+    stage: Schema.Literals(['text', 'line']).pipe(initial(Effect.succeed('line')), Schema.annotateEncoded({ description: 'Text elongates before line breaking. Line fits slack after line breaking' })),
+    script: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'ISO 15924 code for the run script (Syrc). Absent means any script' })),
+    ...Struct.Record(['before', 'after'], Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Letter beside the place. Absent means any letter' }))),
+    next: Schema.OptionFromOptionalKey(Next).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Letter following the pair in its join. End means the pair closes the join' })),
+    half: Schema.OptionFromOptionalKey(Schema.Literals(['start', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Half of the word containing the pair by letter count, nearest that edge first. Absent means any pair, nearest the word end first' })),
 });
 const Elongated = {
-    lower: Count,
-    upper: Count,
-    fractional: Schema.Boolean.pipe(initial(Effect.succeed(false))),
+    lower: Count.annotate({ description: 'Fewest extender advances per place. Target at the text stage' }),
+    upper: Count.annotate({ description: 'Most extender advances per place' }),
+    fractional: Schema.Boolean.pipe(initial(Effect.succeed(false)), Schema.annotateEncoded({ description: 'Extenders narrow to the exact length. False uses whole extender advances' })),
     places: Schema.Array(Place).pipe(
         initial(
             Effect.sync(() => {
@@ -60,14 +71,16 @@ const Elongated = {
                 ].map((row) => Place.make(row));
             }),
         ),
+        Schema.annotateEncoded({ description: 'By default each word elongates at its lowest-rank matching letter pair. Uses Uniscribe naskh priorities, then Syriac pairs from the word end to its midpoint, then from its start' }),
     ),
-    limit: Schema.OptionFromOptionalKey(Count).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    words: Schema.OptionFromOptionalKey(Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    limit: Schema.OptionFromOptionalKey(Count).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Maximum places per run at the text stage, or per run and rank at the line stage. Absent means every fitting place' })),
+    words: Schema.OptionFromOptionalKey(Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Word space rank inside cursive runs. Defaults to priority.word' })),
 };
 const Kashida = Schema.TaggedUnion({ None: {}, Tatweel: Elongated, Stretched: Elongated })
     .check(Schema.makeFilter((kashida) => kashida._tag === 'None' || kashida.lower <= kashida.upper, { expected: 'lower <= upper' }))
+    .annotate({ description: 'Tatweel elongates cursive runs by extender characters. Stretched uses jalt alternates, then extenders' })
     .pipe((schema) => Object.assign(schema, { elongated: schema.isAnyOf(['Tatweel', 'Stretched']) }));
-const Space = Schema.Struct(Struct.Record(['before', 'after'], NonNegative.pipe(Schema.withConstructorDefault(Effect.succeed(0)))));
+const Space = Schema.Struct(Struct.Record(['before', 'after'], NonNegative.pipe(Schema.withConstructorDefault(Effect.succeed(0))))).annotate({ description: 'Paragraph space in output units, dropped at a column edge' });
 const Indent = Schema.Struct(Struct.Record(['first', 'start', 'end'], Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0)))));
 const LineBreak = Schema.Struct({ strictness: Schema.Literals(['Loose', 'Normal', 'Strict', 'Anywhere']).pipe(Schema.withConstructorDefault(Effect.succeed('Normal'))), words: Schema.Literals(['Normal', 'BreakAll', 'KeepAll']).pipe(Schema.withConstructorDefault(Effect.succeed('Normal'))) });
 const Margins = Schema.TaggedUnion({ Flush: {}, Optical: { hanging: Schema.Literals(['none', 'line-end-only', 'first-line-and-line-ends', 'all-line-edges']).pipe(initial(Effect.succeed('none'))) } });

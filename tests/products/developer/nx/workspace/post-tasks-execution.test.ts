@@ -1,13 +1,15 @@
 import { once } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
-import type { TaskResult } from '@nx/devkit';
-import { nxVersion } from '@nx/devkit/internal';
+import { basename, join, relative } from 'node:path';
+import type { Task, TaskResult } from '@nx/devkit';
+import { createTaskId, nxVersion } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-workspace';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Bytes, MutableList, Option, Record, Result, Schema } from 'effect';
+import { Array, Bytes, MutableList, Option, Order, Record, Result, Schema } from 'effect';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
+import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -167,46 +169,19 @@ const decodeMetrics = (body: Uint8Array) => {
 
 const attributesOf = (items: readonly (typeof KeyValue.Type)[]): Record.ReadonlyRecord<string, string> => Record.fromEntries(items.map(({ key, value }) => [key, value?.stringValue ?? ''] as const));
 
-const makeTask = ({
-    project,
-    target,
-    configuration,
-    status,
-    cache = true,
-    continuous,
-    startTime,
-    endTime,
-}: {
-    readonly project: string;
-    readonly target: string;
-    readonly configuration?: string | undefined;
-    readonly status: TaskResult['status'];
-    readonly cache?: boolean | undefined;
-    readonly continuous?: boolean | undefined;
-    readonly startTime?: number | undefined;
-    readonly endTime?: number | undefined;
-}): TaskResult => ({
+const makeTask = (target: Task['target'], status: TaskResult['status'], details: Pick<Task, 'cache' | 'continuous' | 'startTime' | 'endTime'>): TaskResult => ({
     status,
     code: status === 'failure' ? 1 : 0,
-    task: {
-        id: configuration === undefined ? `${project}:${target}` : `${project}:${target}:${configuration}`,
-        target: { project, target, ...(configuration !== undefined && { configuration }) },
-        overrides: {},
-        outputs: [],
-        cache,
-        ...(continuous !== undefined && { continuous }),
-        ...(startTime !== undefined && { startTime }),
-        ...(endTime !== undefined && { endTime }),
-    },
+    task: { id: createTaskId(target.project, target.target, target.configuration), target, overrides: {}, outputs: [], ...details },
 });
 
 const startCollector = async () => {
-    const requests = MutableList.make<{ readonly method: string | undefined; readonly contentType: string | undefined; readonly body: Uint8Array }>();
+    const requests = MutableList.make<{ readonly method: string | undefined; readonly path: string | undefined; readonly contentType: string | undefined; readonly body: Uint8Array }>();
     const server = createServer((request, response) => {
         const chunks = MutableList.make<Uint8Array>();
         request.on('data', (chunk: Uint8Array) => MutableList.append(chunks, chunk));
         request.on('end', () => {
-            MutableList.append(requests, { method: request.method, contentType: request.headers['content-type'], body: Bytes.concat(MutableList.toArray(chunks)) });
+            MutableList.append(requests, { method: request.method, path: request.url, contentType: request.headers['content-type'], body: Bytes.concat(MutableList.toArray(chunks)) });
             response.writeHead(200);
             response.end();
         });
@@ -235,16 +210,15 @@ describe('postTasksExecution', () => {
         { case: 'root cache clean previews', configuration: 'cache', projectRoot: '.', status: 'success', overrides: { 'dry-run': true }, reset: false },
         { case: 'root cache clean disables cache cleanup', configuration: 'cache', projectRoot: '.', status: 'success', overrides: { cache: false }, reset: false },
     ] as const)('resets Nx ($reset) after $case', async ({ configuration, projectRoot, status, overrides, reset }, { workspace }) => {
-        const data = '.nx/workspace-data';
-        const marker = `${data}/project-graph.json`;
+        const marker = relative(workspace.root, NxWorkspace.dataDirectory(workspace.root, basename(nxProjectGraph)));
         workspace.install(import.meta.resolve('nx/package.json')).write({ 'package.json': '{ "name": "repo", "private": true }', 'nx.json': '{}', [marker]: '{}' });
-        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', data);
         vi.stubEnv('NX_NATIVE_FILE_CACHE_DIRECTORY', join(workspace.root, '.cache/nx/native'));
         vi.stubEnv('NX_DRY_RUN', 'false');
         stubOtelEnv({ OTEL_SDK_DISABLED: 'true', GITHUB_STEP_SUMMARY: '' });
 
-        const result: TaskResult = { status, code: status === 'success' ? 0 : 1, task: { id: 'repo:purge', target: { project: 'repo', target: 'purge', ...(configuration !== undefined && { configuration }) }, projectRoot, overrides, outputs: [], cache: false } };
-        await plugin.postTasksExecution?.({ cleanTargetName: 'purge' }, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'purge', 'repo'], startTime: 1000, endTime: 61_000, taskResults: { [result.task.id]: result } });
+        const target = { project: 'repo', target: 'purge', ...(configuration !== undefined && { configuration }) };
+        const result: TaskResult = { status, code: status === 'success' ? 0 : 1, task: { id: createTaskId(target.project, target.target, target.configuration), target, projectRoot, overrides, outputs: [], cache: false } };
+        await plugin.postTasksExecution?.({ cleanTargetName: target.target }, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', target.target, target.project], startTime: 1000, endTime: 61_000, taskResults: { [result.task.id]: result } });
 
         expect(workspace.files().has(marker)).toBe(!reset);
     });
@@ -264,18 +238,18 @@ describe('postTasksExecution', () => {
         await using collector = await startCollector();
         const expectedVersion = typeof nxVersion === 'string' ? nxVersion : '';
         const tasks = [
-            makeTask({ project: 'a', target: 'build', status: 'local-cache', cache: true, startTime: 1000, endTime: 1500 }),
-            makeTask({ project: 'b', target: 'build', status: 'local-cache-kept-existing', cache: true, startTime: 1000, endTime: 1200 }),
-            makeTask({ project: 'c', target: 'build', status: 'remote-cache', cache: true, startTime: 1000, endTime: 2000 }),
-            makeTask({ project: 'd', target: 'build', status: 'success', cache: true, startTime: 1000, endTime: 4000 }),
-            makeTask({ project: 'e', target: 'serve', status: 'success', cache: false, startTime: 1000, endTime: 2500 }),
-            makeTask({ project: 'f', target: 'test', status: 'failure', cache: true, startTime: 1000, endTime: 3000 }),
-            makeTask({ project: 'g', target: 'lint', status: 'skipped', cache: true }),
-            makeTask({ project: 'h', target: 'watch', status: 'stopped', cache: false, continuous: true, startTime: 1000, endTime: 5000 }),
-            makeTask({ project: 'i', target: 'check', status: 'success', cache: true, startTime: 5000, endTime: 4000 }),
-            makeTask({ project: 'j', target: 'typecheck', status: 'success', cache: true }),
-        ];
-        const taskResults = Record.fromEntries(tasks.map((entry) => [entry.task.id, entry] as const));
+            [makeTask({ project: 'a', target: 'build' }, 'local-cache', { cache: true, startTime: 1000, endTime: 1500 }), 'local_hit', 0.5],
+            [makeTask({ project: 'b', target: 'build' }, 'local-cache-kept-existing', { cache: true, startTime: 1000, endTime: 1200 }), 'local_hit', 0.2],
+            [makeTask({ project: 'c', target: 'build' }, 'remote-cache', { cache: true, startTime: 1000, endTime: 2000 }), 'remote_hit', 1],
+            [makeTask({ project: 'd', target: 'build' }, 'success', { cache: true, startTime: 1000, endTime: 4000 }), 'miss', 3],
+            [makeTask({ project: 'e', target: 'serve' }, 'success', { cache: false, startTime: 1000, endTime: 2500 }), 'uncacheable', 1.5],
+            [makeTask({ project: 'f', target: 'test' }, 'failure', { cache: true, startTime: 1000, endTime: 3000 }), 'failure', 2],
+            [makeTask({ project: 'g', target: 'lint' }, 'skipped', { cache: true }), 'skipped'],
+            [makeTask({ project: 'h', target: 'watch' }, 'stopped', { cache: false, continuous: true, startTime: 1000, endTime: 5000 }), 'stopped'],
+            [makeTask({ project: 'i', target: 'check' }, 'success', { cache: true, startTime: 5000, endTime: 4000 }), 'miss', 0],
+            [makeTask({ project: 'j', target: 'typecheck' }, 'success', { cache: true }), 'miss'],
+        ] as const;
+        const taskResults = Record.fromIterableWith(tasks, ([entry]) => [entry.task.id, entry]);
         stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=ci' });
 
         await plugin.postTasksExecution?.({}, { id: 'run-metrics', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults });
@@ -283,7 +257,7 @@ describe('postTasksExecution', () => {
         const firstRequests = MutableList.toArray(collector.requests);
 
         expect(firstRequests).toHaveLength(1);
-        expect({ method: firstRequests[0]?.method, contentType: firstRequests[0]?.contentType }).toStrictEqual({ method: 'POST', contentType: 'application/x-protobuf' });
+        expect(firstRequests[0]).toMatchObject({ method: 'POST', path: '/opentelemetry/v1/metrics', contentType: 'application/x-protobuf' });
 
         const firstPayload = decodeMetrics(firstRequests[0]?.body ?? new Uint8Array());
         const firstResource = attributesOf(firstPayload.resourceMetrics[0]?.resource?.attributes ?? []);
@@ -294,15 +268,12 @@ describe('postTasksExecution', () => {
         const taskPoints = firstMetrics['nx.tasks']?.sum?.dataPoints ?? [];
         const durationPoints = firstMetrics['nx.task.duration']?.histogram?.dataPoints ?? [];
         const runPoints = firstMetrics['nx.run.duration']?.histogram?.dataPoints ?? [];
-        const reversedPoint = durationPoints.find((point) => attributesOf(point.attributes)['nx.task.project'] === 'i');
+        const byProject = Order.mapInput(Order.String, ([project]: readonly [string | undefined, ...unknown[]]) => project ?? '');
 
-        expect(firstMetrics['nx.tasks']?.sum?.aggregationTemporality).toBe(1);
-        expect(new Set(taskPoints.map((point) => attributesOf(point.attributes)['nx.task.outcome']))).toStrictEqual(new Set(['local_hit', 'remote_hit', 'miss', 'uncacheable', 'failure', 'skipped', 'stopped']));
-        expect(firstMetrics['nx.tasks']?.unit).toBe('{task}');
-        expect(firstMetrics['nx.task.duration']?.histogram?.aggregationTemporality).toBe(1);
-        expect(new Set(durationPoints.map((point) => attributesOf(point.attributes)['nx.task.project']))).toStrictEqual(new Set(['a', 'b', 'c', 'd', 'e', 'f', 'i']));
-        expect(firstMetrics['nx.task.duration']?.unit).toBe('s');
-        expect({ count: reversedPoint?.count, sum: reversedPoint?.sum, min: reversedPoint?.min, max: reversedPoint?.max }).toStrictEqual({ count: 1n, sum: 0, min: 0, max: 0 });
+        expect(firstMetrics['nx.tasks']).toMatchObject({ unit: '{task}', sum: { aggregationTemporality: 1, isMonotonic: true } });
+        expect(firstMetrics['nx.task.duration']).toMatchObject({ unit: 's', histogram: { aggregationTemporality: 1 } });
+        expect(taskPoints.map(({ attributes }) => [attributesOf(attributes)['nx.task.project'], attributesOf(attributes)['nx.task.outcome']] as const).toSorted(byProject)).toStrictEqual(tasks.map(([{ task }, outcome]) => [task.target.project, outcome]));
+        expect(durationPoints.map(({ attributes, count, min, max, sum }) => [attributesOf(attributes)['nx.task.project'], count, min, max, sum] as const).toSorted(byProject)).toStrictEqual(tasks.flatMap(([{ task }, , seconds]) => (seconds === undefined ? [] : [[task.target.project, 1n, seconds, seconds, seconds]])));
         expect(runPoints).toHaveLength(1);
         expect({ temporality: firstMetrics['nx.run.duration']?.histogram?.aggregationTemporality, outcome: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.outcome'], count: runPoints[0]?.count, sum: runPoints[0]?.sum }).toStrictEqual({ temporality: 1, outcome: 'failure', count: 1n, sum: 60 });
 
@@ -326,7 +297,7 @@ describe('postTasksExecution', () => {
     it('resolves cleanly when the OTLP endpoint and step summary path fail', async ({ workspace }) => {
         stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'http://127.0.0.1:1/v1/metrics', OTEL_EXPORTER_OTLP_METRICS_TIMEOUT: '200', GITHUB_STEP_SUMMARY: workspace.root });
 
-        const task = makeTask({ project: 'app', target: 'build', status: 'success', cache: true, startTime: 1000, endTime: 2000 });
+        const task = makeTask({ project: 'app', target: 'build' }, 'success', { cache: true, startTime: 1000, endTime: 2000 });
         const outcome = await plugin.postTasksExecution?.({}, { id: 'run-resilient', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'build'], startTime: 1000, endTime: 2000, taskResults: { [task.task.id]: task } });
 
         expect(outcome).toBeUndefined();
@@ -338,13 +309,13 @@ describe('postTasksExecution', () => {
         stubOtelEnv({ OTEL_SDK_DISABLED: 'true', GITHUB_STEP_SUMMARY: summaryPath });
 
         const mixedTasks = [
-            makeTask({ project: 'alpha', target: 'build', status: 'local-cache', cache: true, startTime: 1000, endTime: 1500 }),
-            makeTask({ project: 'beta', target: 'build', configuration: 'production', status: 'remote-cache', cache: true, startTime: 1000, endTime: 3000 }),
-            makeTask({ project: 'gamma', target: 'test', status: 'success', cache: true, startTime: 1000, endTime: 13_000 }),
-            makeTask({ project: 'delta', target: 'serve', status: 'success', cache: false, continuous: true, startTime: 1000, endTime: 5000 }),
-            makeTask({ project: 'epsilon', target: 'lint', status: 'failure', cache: true }),
+            makeTask({ project: 'alpha', target: 'build' }, 'local-cache', { cache: true, startTime: 1000, endTime: 1500 }),
+            makeTask({ project: 'beta', target: 'build', configuration: 'production' }, 'remote-cache', { cache: true, startTime: 1000, endTime: 3000 }),
+            makeTask({ project: 'gamma', target: 'test' }, 'success', { cache: true, startTime: 1000, endTime: 13_000 }),
+            makeTask({ project: 'delta', target: 'serve' }, 'success', { cache: false, continuous: true, startTime: 1000, endTime: 5000 }),
+            makeTask({ project: 'epsilon', target: 'lint' }, 'failure', { cache: true }),
         ];
-        await plugin.postTasksExecution?.({}, { id: 'run-summary', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 0, endTime: 65_000, taskResults: Record.fromEntries(mixedTasks.map((entry) => [entry.task.id, entry] as const)) });
+        await plugin.postTasksExecution?.({}, { id: 'run-summary', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 0, endTime: 65_000, taskResults: Record.fromIterableWith(mixedTasks, (entry) => [entry.task.id, entry]) });
 
         expect(readFileSync(summaryPath, 'utf-8')).toBe(
             [
@@ -370,8 +341,8 @@ describe('postTasksExecution', () => {
 
         const collapsedPath = join(workspace.root, 'collapsed-summary.md');
         stubOtelEnv({ OTEL_SDK_DISABLED: 'true', GITHUB_STEP_SUMMARY: collapsedPath });
-        const passingMany = Array.makeBy(11, (index) => makeTask({ project: `pkg-${String(index + 1).padStart(2, '0')}`, target: 'build', status: 'local-cache', cache: true, startTime: 1000, endTime: 2000 }));
-        await plugin.postTasksExecution?.({}, { id: 'run-collapsed', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 0, endTime: 1000, taskResults: Record.fromEntries(passingMany.map((entry) => [entry.task.id, entry] as const)) });
+        const passingMany = Array.makeBy(11, (index) => makeTask({ project: `pkg-${String(index + 1).padStart(2, '0')}`, target: 'build' }, 'local-cache', { cache: true, startTime: 1000, endTime: 2000 }));
+        await plugin.postTasksExecution?.({}, { id: 'run-collapsed', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 0, endTime: 1000, taskResults: Record.fromIterableWith(passingMany, (entry) => [entry.task.id, entry]) });
 
         const collapsedSummary = readFileSync(collapsedPath, 'utf-8');
 
@@ -381,15 +352,12 @@ describe('postTasksExecution', () => {
 
         const failedLargePath = join(workspace.root, 'failed-large-summary.md');
         stubOtelEnv({ OTEL_SDK_DISABLED: 'true', GITHUB_STEP_SUMMARY: failedLargePath });
-        const failingMany = [
-            ...Array.makeBy(10, (index) => makeTask({ project: `pkg-${String(index + 1).padStart(2, '0')}`, target: 'build', status: 'local-cache', cache: true, startTime: 1000, endTime: 2000 })),
-            makeTask({ project: 'pkg-11', target: 'build', status: 'failure', cache: true, startTime: 1000, endTime: 2000 }),
-        ];
-        await plugin.postTasksExecution?.({}, { id: 'run-failed-large', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 0, endTime: 1000, taskResults: Record.fromEntries(failingMany.map((entry) => [entry.task.id, entry] as const)) });
+        const failingMany = Array.modifyLastNonEmpty(passingMany, ({ task }): TaskResult => ({ task, code: 1, status: 'failure' }));
+        await plugin.postTasksExecution?.({}, { id: 'run-failed-large', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 0, endTime: 1000, taskResults: Record.fromIterableWith(failingMany, (entry) => [entry.task.id, entry]) });
 
         const failedLargeSummary = readFileSync(failedLargePath, 'utf-8');
 
         expect(failedLargeSummary).toContain('\n<details open>\n');
-        expect(failedLargeSummary.indexOf('| `pkg-11` | `build` | Failure | 1s |')).toBeLessThan(failedLargeSummary.indexOf('| `pkg-01` | `build` | Local hit | 1s |'));
+        expect(failedLargeSummary.split('\n').filter((line) => line.startsWith('| `'))).toStrictEqual(Array.rotate(passingMany, 1).map(({ task }, index) => `| \`${task.target.project}\` | \`${task.target.target}\` | ${index === 0 ? 'Failure' : 'Local hit'} | 1s |`));
     });
 });

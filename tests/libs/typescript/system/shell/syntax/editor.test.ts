@@ -3,9 +3,9 @@ import { assertTrue } from '@effect/vitest/utils';
 import { Shell } from '@rasm/shell/shell';
 import type { Editor } from '@rasm/shell/syntax/editor';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Array, Effect, Layer, Option, Redacted, Struct } from 'effect';
+import { Array, Effect, Option, Redacted, Struct } from 'effect';
 import type { Node } from 'sh-syntax';
-import { InstalledDialects } from '#/installed-dialects';
+import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -17,7 +17,7 @@ const find =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true })('editor', (it) => {
+layer(installedDialects.layer, { excludeTestServices: true })('editor', (it) => {
     it.effect.each<{ readonly name: string; readonly source: string; readonly fragment?: string; readonly edits: (editor: Editor, at: ReturnType<typeof find>, fragment: Script) => readonly ReturnType<Editor['replace']>[]; readonly args: readonly (readonly string[])[]; readonly input?: string }>([
         { name: 'replaces adjacent words', source: 'rec a -o out b; rec c', edits: (editor, at) => [editor.replace([at('Word', '-o'), at('Word', 'out')], ['--x', "it's two words"])], args: [['a', '--x', "it's two words", 'b'], ['c']] },
         { name: 'inserts after a word', source: 'rec a b', edits: (editor, at) => [editor.after(at('Word', 'a'), ['{a,b}'])], args: [['a', '{a,b}', 'b']] },
@@ -45,7 +45,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     ])(
         '$name in bash and zsh as their real shells run it',
         Effect.fnUntraced(function* ({ source, fragment = ':', edits, args, input = '' }) {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
             const ran = yield* Effect.forEach(
                 [named.bash, named.zsh],
                 Effect.fnUntraced(function* (dialect) {
@@ -65,7 +65,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     ])(
         'requotes a nested replacement inside $word in bash and zsh',
         Effect.fnUntraced(function* ({ source, nested, word, target, expected }) {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
             const inner = yield* shell.read(nested, { dialect: named.sh });
             const ran = yield* Effect.forEach(
                 [named.bash, named.zsh],
@@ -91,7 +91,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     ])(
         'refuses $name as $kind at offset $offset',
         Effect.fnUntraced(function* ({ source, fragment = ':', edits, offset, kind }) {
-            const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+            const [shell, { named }] = yield* Effect.all([Shell, installedDialects.service]);
             const [script, replacement] = yield* Effect.all([shell.read(source, { dialect: named.bash }), shell.read(fragment, { dialect: named.bash })]);
             const { reason } = yield* Effect.flip(shell.edit(script, (editor) => edits(editor, find(script), replacement)));
             assert.deepStrictEqual<unknown>(reason, { _tag: 'Edit', offset, kind });
@@ -101,7 +101,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     it.effect(
         'requotes a word that becomes the command, so the shell runs it instead of assigning',
         Effect.fnUntraced(function* () {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
             const script = yield* shell.read('wrap x=1', { dialect: named.bash });
             const edited = yield* shell.edit(script, (editor) => [editor.remove(find(script)('Word', 'wrap'))]);
             const { exit } = yield* realShell.run(edited.argv());
@@ -112,7 +112,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     it.effect(
         'keeps tab stripping and redaction in a nested heredoc edit',
         Effect.fnUntraced(function* () {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
             const [script, inner] = yield* Effect.all([shell.read("rec <<-'EOF'\n\trec old\n\tEOF\n", { dialect: named.bash }), shell.read('rec old\n', { dialect: named.bash })]);
             const edited = yield* shell.edit(script, (editor, within) => [editor.nested(find(script)('Word', '\trec old\n\tEOF'), within(inner).replace(find(inner)('Word', 'old'), [Redacted.make('sample', { label: 'example' })]))]);
             const { records } = yield* realShell.run(edited.argv());
@@ -124,7 +124,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     it.effect(
         'keeps a redacted argument redacted when plain text replaces it',
         Effect.fnUntraced(function* () {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
             const script = yield* shell.script(named.bash)`rec ${Redacted.make('old', { label: 'example' })} visible`;
             const edited = yield* shell.edit(script, (editor) => [editor.replace(find(script)('Word', 'old'), ['new'])]);
             const { records } = yield* realShell.run(edited.argv());

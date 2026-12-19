@@ -19,6 +19,7 @@ it.each([
     { gesture: 'a press released within the delay', events: [invoked, released], state: Committed.make({ reason: 'tap' }), reveal: false },
     { gesture: 'a press held one millisecond short of the delay', events: [invoked, ArmElapsed.make({ at: 179 })], state: Arming.make({ startedAt: 100 }), reveal: false },
     { gesture: 'a press held for the delay', events: [invoked, held], state: Holding.make({ revealedAt: 180 }), reveal: true },
+    { gesture: 'repeated invocation at the delay', events: [invoked, Invoked.make({ at: 179 }), Invoked.make({ at: 180 })], state: Holding.make({ revealedAt: 180 }), reveal: true },
     { gesture: 'a hold released', events: [invoked, held, released], state: Committed.make({ reason: 'release' }), reveal: false },
     { gesture: 'typing before the delay ends', events: [invoked, Typed.make({ text: 'g' })], state: Latched.make({ query: 'g' }), reveal: true },
     { gesture: 'typing through a release', events: [invoked, held, Typed.make({ text: 'g' }), released, Typed.make({ text: 'o' })], state: Latched.make({ query: 'go' }), reveal: false },
@@ -38,6 +39,8 @@ it.each([
     { pressed: { altKey: true }, chord: undefined, isHeld: true },
     { pressed: { altKey: true, shiftKey: true }, chord: { alt: true, shift: true }, isHeld: true },
     { pressed: { altKey: true }, chord: { alt: true, shift: true }, isHeld: false },
+    { pressed: { shiftKey: true }, chord: { alt: true, shift: true }, isHeld: false },
+    { pressed: { shiftKey: true }, chord: undefined, isHeld: false },
     { pressed: { altKey: true }, chord: {}, isHeld: false },
 ])('finds chord $chord held by $pressed to be $isHeld', ({ pressed, chord, isHeld }) => {
     assert.strictEqual(KeyboardSession.modifiersHeld({ altKey: false, ctrlKey: false, metaKey: false, ...pressed }, chord), isHeld);
@@ -75,11 +78,11 @@ it.effect(
             getLayoutMap: vi
                 .fn<() => Promise<Map<string, string>>>()
                 .mockResolvedValue(new Map())
-                .mockResolvedValueOnce(new Map([['KeyQ', 'a']])),
+                .mockResolvedValueOnce(new Map([['KeyQ', 'a']]))
+                .mockRejectedValueOnce(new Error('Keyboard layout unavailable')),
         };
         const { character } = yield* KeyboardSession.layout(keyboard);
 
-        assert.deepStrictEqual(yield* character('KeyQ'), Option.some('a'));
-        assert.deepStrictEqual(yield* character('KeyQ'), Option.some('q'));
+        assert.deepStrictEqual(yield* Effect.all([character('KeyQ'), character('KeyQ'), character('KeyQ')]), [Option.some('a'), Option.some('q'), Option.some('q')]);
     }),
 );

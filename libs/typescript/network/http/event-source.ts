@@ -1,7 +1,12 @@
-import { Chunk, Duration, Effect, Match, MutableRef, Option, Record, Ref, Result, Schedule, Stream, String } from 'effect';
+import { Chunk, Duration, Effect, Match, MutableRef, Option, Ref, Result, Schedule, Stream } from 'effect';
 import { Sse } from 'effect/encoding';
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { HttpClient, HttpClientError, HttpClientRequest } from 'effect/http';
+import { HttpApiSchema } from 'effect/http-api';
 import { MIMEType } from 'whatwg-mimetype';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Events = HttpApiSchema.StreamSse({ events: Sse.Event });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,44 +25,38 @@ const EventSource = {
         }),
     stream: (request: HttpClientRequest.HttpClientRequest, schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError>, options?: Sse.DecodeOptions) =>
         Effect.gen(function* () {
-            const [lastEventId, reconnection] = yield* Effect.all([Ref.make<string | undefined>(undefined), Ref.make(Option.none<Duration.Duration>())]);
-            return Effect.gen(function* () {
-                const held = yield* Ref.get(lastEventId);
-                const response = yield* request.pipe(
-                    HttpClientRequest.accept('text/event-stream'),
-                    HttpClientRequest.setHeaders(Record.getSomes({ 'last-event-id': Option.filter(Option.fromUndefinedOr(held), String.isNonEmpty) })),
-                    HttpClient.execute,
-                    Effect.flatMap(HttpClientResponse.filterStatus((status) => status === 200 || status === 204)),
-                );
-                const closed = (cause?: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request: response.request, cause, description: 'event stream closed' }) });
-                return Match.value({
-                    status: response.status,
-                    eventStream: Option.fromNullishOr(response.headers['content-type']).pipe(
-                        Option.flatMapNullishOr((type) => MIMEType.parse(type)?.essence),
-                        Option.exists((essence) => essence === 'text/event-stream'),
-                    ),
-                }).pipe(
-                    Match.when({ status: 204 }, () => Stream.empty),
-                    Match.when({ eventStream: false }, () => Stream.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.DecodeError({ request: response.request, response, description: 'content type is not text/event-stream' }) }))),
-                    Match.orElse(() =>
-                        EventSource.parse(response.stream.pipe(Stream.mapError(closed), Stream.concat(Stream.fail(closed())), Stream.decodeText), options).pipe(
-                            Stream.filterMapEffect((event) =>
-                                Sse.Retry.is(event)
-                                    ? reconnection.pipe(Ref.set(Option.some(event.duration)), Effect.as(Result.failVoid))
-                                    : lastEventId.pipe(
-                                          Ref.updateAndGet((last) => event.id ?? last),
-                                          Effect.map((id) => Result.succeed({ ...event, id })),
-                                      ),
+            const client = HttpClient.withScope(yield* HttpClient.HttpClient).pipe(HttpClient.filterStatus((status) => status === 200 || status === 204));
+            const subscribe = HttpClientRequest.accept(request, Events.contentType);
+            const state = yield* Ref.make({ id: Option.none<string>(), delay: Duration.zero });
+            return Ref.get(state).pipe(
+                Effect.flatMap(({ id }) => client.execute(Option.match(id, { onNone: () => subscribe, onSome: (value) => (value === '' ? HttpClientRequest.removeHeader(subscribe, 'last-event-id') : HttpClientRequest.setHeader(subscribe, 'last-event-id', value)) }))),
+                Effect.map((response) => {
+                    const closed = (cause?: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request: response.request, cause, description: 'event stream closed' }) });
+                    return Match.value(response).pipe(
+                        Match.when({ status: 204 }, () => Stream.empty),
+                        Match.when(
+                            ({ headers }) => MIMEType.parse(headers['content-type'] ?? '')?.essence !== Events.contentType,
+                            () => Stream.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.DecodeError({ request: response.request, response, description: `content type is not ${Events.contentType}` }) })),
+                        ),
+                        Match.orElse(({ stream }) =>
+                            EventSource.parse(stream.pipe(Stream.mapError(closed), Stream.decodeText, Stream.onEnd(Effect.failSync(closed))), options).pipe(
+                                Stream.filterMapEffect((event) =>
+                                    Sse.Retry.is(event)
+                                        ? Ref.update(state, (held) => ({ ...held, delay: event.duration })).pipe(Effect.as(Result.failVoid))
+                                        : Ref.modify(state, (held) => {
+                                              const id = event.id === undefined ? held.id : Option.some(event.id);
+                                              return [Result.succeed({ ...event, id: Option.getOrUndefined(id) }), { ...held, id }];
+                                          }),
+                                ),
                             ),
                         ),
-                    ),
-                );
-            }).pipe(
+                    );
+                }),
                 Stream.unwrap,
                 Stream.retry(
                     schedule.pipe(
                         Schedule.while(({ input }) => HttpClientError.isHttpClientError(input) && input.reason._tag === 'TransportError'),
-                        Schedule.modifyDelay(({ duration }) => reconnection.pipe(Ref.get, Effect.map(Option.match({ onNone: () => duration, onSome: (floor) => Duration.max(duration, floor) })))),
+                        Schedule.modifyDelay(({ duration }) => Ref.get(state).pipe(Effect.map(({ delay }) => Duration.max(duration, delay)))),
                     ),
                 ),
             );

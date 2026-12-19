@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
@@ -12,6 +13,8 @@ import { Rule } from '#/rule';
 const OUTPUT = new Set(['lines', 'streamLines', 'streamString', 'string']);
 const LOCATIONS = new Set(['dirname', 'filename']);
 const FILE_SCHEME = /^file:\/*$/iv;
+const fileRoot = pathToFileURL('/', { windows: false });
+const filePrefix = fileRoot.href.slice(0, -fileRoot.pathname.length);
 const FS_ONLY = new Set([fs.createReadStream, fs.createWriteStream, fs.existsSync, fs.openAsBlob, fs.watchFile, fs.unwatchFile].map(({ name }) => name));
 const DESTINATIONS = new Set([fs.copyFile, fs.cp, fs.link, fs.rename, fs.symlink].map(({ name }) => name));
 const PATTERN = /[*\{\}]|:\/\//v;
@@ -86,7 +89,7 @@ const fileUrl = (sourceCode: SourceCode, projection: ESTree.Node | undefined, lo
     const callback = args?.[0] !== undefined && input === undefined ? Nodes.closest(args[0], Nodes.isCallable) : undefined;
     const owner = callback?.parent;
     const map = owner?.type === 'CallExpression' && owner.arguments.at(-1) === callback && Members.is(sourceCode, owner.callee, { Option: ['map', 'flatMap', 'tap'] }) ? Pipes.applied(sourceCode, owner.callee) : undefined;
-    const file = (local && isModuleUrl(sourceCode, Scopes.origin(sourceCode, args?.[0]))) || (call?.source === 'url' && call.name === 'pathToFileURL') || url?.protocol === 'file:' || (map !== undefined && sameInput(sourceCode, converted(sourceCode, map.subject), args?.[0]));
+    const file = (local && isModuleUrl(sourceCode, Scopes.origin(sourceCode, args?.[0]))) || (call?.source === 'url' && call.name === pathToFileURL.name) || url?.protocol === fileRoot.protocol || (map !== undefined && sameInput(sourceCode, converted(sourceCode, map.subject), args?.[0]));
     const stable = file && address !== undefined && member !== undefined && Scopes.uses(sourceCode, address).every((use) => use.range[0] >= member.range[0] || unchanged(use));
     return stable ? address : undefined;
 };
@@ -142,8 +145,7 @@ const platform = Rule.family(import.meta.url, {
                               const strip = path?.type === 'CallExpression' && (isModuleUrl(sourceCode, source) || fileUrl(sourceCode, source, true, 'href') !== undefined) ? path : undefined;
                               const method = Nodes.key(strip?.callee);
                               const offset = Scopes.value(sourceCode, strip?.arguments[0])?.value;
-                              const prefix = 'file://';
-                              return fileUrl(sourceCode, argument, true) !== undefined || ((method === 'slice' || method === 'substring') && offset === prefix.length) || (method === 'replace' && offset === prefix && Scopes.value(sourceCode, strip?.arguments[1])?.value === '');
+                              return fileUrl(sourceCode, argument, true) !== undefined || ((method === 'slice' || method === 'substring') && offset === filePrefix.length) || (method === 'replace' && offset === filePrefix && Scopes.value(sourceCode, strip?.arguments[1])?.value === '');
                           })
                           .map((argument) => ({ node: argument, messageId: 'pathname', to: argument.type === 'MemberExpression' && Nodes.key(argument) === 'pathname' ? (fixer: Fixer) => fixer.replaceText(argument, sourceCode.getText(argument.object)) : undefined }))
                     : [],

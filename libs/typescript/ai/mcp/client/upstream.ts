@@ -1,6 +1,6 @@
 import type { Peer } from '@rasm/rpc/transport/peer';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, MutableRef, Number, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schema, Stream, Struct, Tuple } from 'effect';
+import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Iterable, Match, MutableRef, Number, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type HttpClient, HttpStatus } from 'effect/http';
 import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
@@ -31,7 +31,7 @@ const URI_TEMPLATE_OPERATORS: Record.ReadonlyRecord<string, string> = { '+': '*'
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Listing extends Schema.Opaque<Listing>()(Schema.Struct({ tools: Schema.Array(McpSchema.Tool), resources: Schema.Array(McpSchema.Resource), templates: Schema.Array(McpSchema.ResourceTemplate), prompts: Schema.Array(McpSchema.Prompt) })) {}
+const Listing = Schema.Struct({ tools: Schema.Array(McpSchema.Tool), resources: Schema.Array(McpSchema.Resource), templates: Schema.Array(McpSchema.ResourceTemplate), prompts: Schema.Array(McpSchema.Prompt) });
 const equivalentResultListings = Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue);
 const equivalentTools = Schema.toEquivalence(Schema.Record(Schema.String, McpSchema.Tool));
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
@@ -39,7 +39,7 @@ const isMcpError = Schema.is(McpSchema.McpError);
 const isRpcError = Schema.is(RpcClientError.RpcClientError);
 
 class Upstream<P = unknown> extends Data.Class<
-    Listing & {
+    typeof Listing.Type & {
         readonly peer: P;
         readonly key: string;
         readonly label: string;
@@ -106,9 +106,8 @@ class Upstream<P = unknown> extends Data.Class<
                     { concurrency: 'unbounded' },
                 );
                 yield* Effect.forEach(failures, (cause) => Effect.logError('peer: tool listing failed', cause), { discard: true });
-                const current: ReadonlyMap<Session, Upstream<Session['identity']>> = new Map([...existing, ...active]);
-                const values: readonly Upstream<Session['identity']>[] = current.values().toArray();
-                return Tuple.make(current, [values]);
+                const current = new Map([...existing, ...active]);
+                return Tuple.make(current, [current.values().toArray()]);
             }),
         );
     static readonly fromHttp = <Target, E extends Error, R>(options: {
@@ -212,7 +211,7 @@ const list = ({ client, ...connection }: { readonly client: McpClient.McpClient;
         prompts: client.listPrompts(),
     });
 const allows = (key: string, { allow, deny = [] }: Filter = {}) => {
-    const hits = (pattern: string | RegExp) => (Predicate.isString(pattern) ? pattern === key : pattern.test(key));
+    const hits = (pattern: string | RegExp) => (Predicate.isString(pattern) ? pattern === key : key.search(pattern) >= 0);
     return (allow?.some(hits) ?? true) && !deny.some(hits);
 };
 const isSessionExpired = Match.type<McpClientError.McpClientErrorReason>().pipe(
@@ -226,21 +225,15 @@ const isDisconnected = Match.type<McpClientError.McpClientErrorReason>().pipe(
     Match.when({ _tag: 'HttpError', status: (status: number) => status === HttpStatus.fromLiteral('NotFound') || status >= HttpStatus.fromLiteral('InternalServerError') }, Function.constTrue),
     Match.orElse(Function.constFalse),
 );
-const refuse =
-    (fallback: string) =>
-    (error: { readonly message: string }): McpSchema.InvalidParams | McpSchema.InternalError =>
-        Match.value(error).pipe(
-            Match.when(isInvalidParams, (invalid) => invalid),
-            Match.when(isMcpError, ({ message }) => McpSchema.InternalError.make({ message })),
-            Match.when(McpClientError.isMcpClientError, ({ reason }) =>
-                Match.value(reason).pipe(
-                    Match.when({ code: McpSchema.INVALID_PARAMS_ERROR_CODE }, ({ description, message }) => McpSchema.InvalidParams.make({ message: description ?? message })),
-                    Match.when(isDisconnected, () => McpSchema.InternalError.make({ message: fallback })),
-                    Match.orElse(({ message }) => McpSchema.InternalError.make({ message })),
-                ),
-            ),
-            Match.orElse(() => McpSchema.InternalError.make({ message: fallback })),
-        );
+const refuse = (fallback: string) =>
+    Match.type<{ readonly message: string }>().pipe(
+        Match.when(isInvalidParams, Function.identity<McpSchema.InvalidParams>),
+        Match.when(isMcpError, ({ message }) => McpSchema.InternalError.make({ message })),
+        Match.when(McpClientError.isMcpClientError, ({ reason }) =>
+            'code' in reason && reason.code === McpSchema.INVALID_PARAMS_ERROR_CODE ? McpSchema.InvalidParams.make({ message: reason.description ?? reason.message }) : McpSchema.InternalError.make({ message: isDisconnected(reason) ? fallback : reason.message }),
+        ),
+        Match.orElse(() => McpSchema.InternalError.make({ message: fallback })),
+    );
 const request = Effect.fnUntraced(function* <S extends Schema.Top>({ transport, implementation, nextId }: { readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation; readonly nextId: Effect.Effect<number> }, rpc: { readonly _tag: string; readonly successSchema: S }, params: object) {
     const invalid = (cause: unknown) => McpClientError.McpClientError.make({ reason: McpClientError.ValidationError.make({ description: `Invalid MCP ${rpc._tag} payload or result`, cause }) });
     const rpcDef = yield* Effect.fromOption(Option.filter(Option.fromUndefinedOr(transport.protocol.clientRpcs.requests.get(rpc._tag)), Rpc.isRpc), () =>
@@ -268,26 +261,28 @@ const partitionUpstream = <A, P>(sources: readonly Upstream<P>[], items: (source
     );
     return Array.match(Record.keys(conflicts), { onEmpty: () => Effect.void, onNonEmpty: (held) => Effect.logError('unregistered, held by this server').pipe(Effect.annotateLogs({ conflicts: held })) }).pipe(Effect.as(byKey));
 };
-const completionHandler =
-    <P>(forward: Forward<P>, { at, given, ref, name }: { readonly at: string; readonly given: Record.ReadonlyRecord<string, unknown>; readonly ref: (typeof McpSchema.Complete.payloadSchema.Type)['ref']; readonly name: string }) =>
-    (value: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) =>
-        Server.orInternalError(forward(at, given, (source) => source.complete({ ref, argument: { name, value }, context })));
+const completions = <P>(forward: Forward<P>, ref: (typeof McpSchema.Complete.payloadSchema.Type)['ref'], names: Iterable<string>) => {
+    const at = 'uri' in ref ? ref.uri : ref.name;
+    const given = Struct.omit(ref, ['type']);
+    return Record.fromIterableWith(names, (name) => Tuple.make(name, (value: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) => Server.orInternalError(forward(at, given, (source) => source.complete({ ref, argument: { name, value }, context })))));
+};
 const register = Effect.fnUntraced(function* <A, P>(
     route: Route<P>,
     { items, key, current, add }: { readonly items: (source: Upstream<P>) => readonly A[]; readonly key: (item: A) => string; readonly current: () => readonly (readonly [string, Context.Context<never>])[]; readonly add: (forward: Forward<P>, item: A, annotations: Context.Context<never>) => Effect.Effect<void> },
 ) {
-    const [entries, routes] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, { readonly item: A; readonly annotations: Context.Context<never> }>>({}), Ref.make<Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Upstream<P>>>>({})]);
+    const state = yield* Ref.make({ entries: Record.empty<string, { readonly item: A; readonly annotations: Context.Context<never> }>(), routes: Record.empty<string, Array.NonEmptyReadonlyArray<Upstream<P>>>() });
+    const routes = state.pipe(Ref.get, Effect.map(Struct.get('routes')));
     const forward: Forward<P> = Effect.fnUntraced(function* (at, given, use) {
-        const rows = yield* Effect.fromOption(Record.get(yield* Ref.get(routes), at), () => McpSchema.InternalError.make({ message: `${at}: no upstream serving, call again after its application launches` }));
+        const rows = yield* Effect.fromOption(Record.get(yield* routes, at), () => McpSchema.InternalError.make({ message: `${at}: no upstream serving, call again after its application launches` }));
         return yield* use(yield* select(route, at, rows, given));
     });
     return Effect.fnUntraced(function* (sources: readonly Upstream<P>[]) {
-        const previous = yield* Ref.get(entries);
-        const byKey = yield* partitionUpstream(sources, items, key, new Set(Array.filterMap(current(), ([at, annotations]) => (previous[at]?.annotations === annotations ? Result.failVoid : Result.succeed(at)))));
+        const { entries } = yield* Ref.get(state);
+        const byKey = yield* partitionUpstream(sources, items, key, new Set(Array.filterMap(current(), ([at, annotations]) => (entries[at]?.annotations === annotations ? Result.failVoid : Result.succeed(at)))));
         const fresh = Record.filterMap(byKey, ([[source, item]], at) =>
-            Record.get(previous, at).pipe(Option.map(Struct.get('item')), Option.contains(item)) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, routes.pipe(Ref.get, Effect.map(Record.has(at))))) }),
+            Record.get(entries, at).pipe(Option.map(Struct.get('item')), Option.contains(item)) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, routes.pipe(Effect.map(Record.has(at))))) }),
         );
-        yield* Effect.all([Ref.set(routes, Record.map(byKey, Array.map(Tuple.get(0)))), Ref.update(entries, (kept) => ({ ...kept, ...fresh }))]);
+        yield* Ref.set(state, { routes: Record.map(byKey, Array.map(Tuple.get(0))), entries: { ...entries, ...fresh } });
         yield* Effect.forEach(Record.values(fresh), ({ item, annotations }) => add(forward, item, annotations), { discard: true });
     });
 });
@@ -333,7 +328,7 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
                     template,
                     annotations,
                     routerPath: Array.map(parts, Struct.get('path')).join(''),
-                    completions: Record.fromIterableWith(Array.flatMap(parts, Struct.get('names')), (name) => Tuple.make(name, completionHandler(forward, { at: template.uriTemplate, given: { uri: template.uriTemplate }, ref: { type: 'ref/resource', uri: template.uriTemplate }, name }))),
+                    completions: completions(forward, { type: 'ref/resource', uri: template.uriTemplate }, Iterable.flatMap(parts, Struct.get('names'))),
                     handle: (uri) => forward(template.uriTemplate, { uri }, (source) => source.read(uri)),
                 });
             },
@@ -343,12 +338,7 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
             key: Struct.get('name'),
             current: () => Array.map(server.prompts, ({ prompt, annotations }) => Tuple.make(prompt.name, annotations)),
             add: (forward, prompt, annotations) =>
-                server.addPrompt({
-                    prompt,
-                    annotations,
-                    completions: Record.fromIterableWith(prompt.arguments ?? [], ({ name }) => Tuple.make(name, completionHandler(forward, { at: prompt.name, given: { name: prompt.name }, ref: { type: 'ref/prompt', name: prompt.name }, name }))),
-                    handle: (given) => forward(prompt.name, given, (source) => source.get(prompt.name, given)),
-                }),
+                server.addPrompt({ prompt, annotations, completions: completions(forward, { type: 'ref/prompt', name: prompt.name }, Iterable.map(prompt.arguments ?? [], Struct.get('name'))), handle: (given) => forward(prompt.name, given, (source) => source.get(prompt.name, given)) }),
         }),
     ]);
     const [eventQueue, following, activeSources] = yield* Effect.all([Queue.unbounded<{ readonly label: string; readonly event: Result.Result<UpstreamEvent, Error> }>(), FiberMap.make<string>(), Ref.make<Record.ReadonlyRecord<string, Upstream<Target>>>({})]);
@@ -363,7 +353,11 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
                     yield* notifyListChanged;
                     const now = Record.fromIterableWith(current, (source) => Tuple.make(source.key, source));
                     const before = yield* Ref.getAndSet(activeSources, now);
-                    yield* Effect.forEach(Record.keys(Record.filter(before, (_, key) => !Record.has(now, key))), (key) => FiberMap.remove(following, key), { discard: true });
+                    yield* Effect.forEach(
+                        Record.keys(before).filter((key) => !Record.has(now, key)),
+                        (key) => FiberMap.remove(following, key),
+                        { discard: true },
+                    );
                     yield* Effect.forEach(
                         Record.toEntries(Record.filter(now, (source, key) => before[key] !== source)),
                         ([key, source]) =>

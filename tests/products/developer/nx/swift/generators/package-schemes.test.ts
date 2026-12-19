@@ -1,7 +1,7 @@
 import { readJson } from '@nx/devkit';
 import { flushChanges, FsTree } from '@nx/devkit/internal';
 import { generate } from '@rasm/nx-swift/generators/package-schemes/generator';
-import { Effect, Formatter, Predicate, Record, Stream } from 'effect';
+import { Effect, Formatter, Predicate, Record, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
 import { test } from '#/xcode-workspace';
@@ -32,18 +32,12 @@ const entries = (text: string) =>
     Stream.make(text).pipe(
         Stream.pipeThroughChannel(Xml.decodeString()),
         Stream.pipeThroughChannel(Xml.elements(['Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry'])),
-        Stream.map(({ attributes, children }) => ({ ...attributes, references: children.flatMap((child) => (Predicate.isString(child) ? [] : [{ ...child.attributes }])) })),
+        Stream.map(({ attributes, children }) => ({ attributes: { ...attributes }, references: children.flatMap((child) => (Predicate.isString(child) ? [] : [{ ...child.attributes }])) })),
         Stream.runCollect,
         Effect.runPromise,
     );
 
-const flagsByTarget = (list: readonly { readonly references: readonly Readonly<Record.ReadonlyRecord<string, string>>[] }[]) =>
-    Record.fromEntries(
-        list.map((entry) => {
-            const row = new Map<string, unknown>(Record.toEntries(entry));
-            return [entry.references[0]?.['BlueprintIdentifier'] ?? '', Record.fromEntries(FLAG_KEYS.map((key) => [key, row.get(key)]))] as const;
-        }),
-    );
+const flagsByTarget = (list: Awaited<ReturnType<typeof entries>>) => Record.fromIterableWith(list, ({ attributes, references }) => [references[0]?.['BlueprintIdentifier'] ?? '', Struct.pick(attributes, FLAG_KEYS)]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -68,7 +62,7 @@ describe('package-schemes sync generator', () => {
     it('lists a build entry for each library and executable target the package declares, in declaration order, with the flags of the entry the scheme holds, and none for a system or test target', async ({ tree }) => {
         await generate(tree);
 
-        await expect(entries(read(tree, SCHEME))).resolves.toStrictEqual(['Core', 'Middle', 'Tool'].map((name) => ({ ...FLAGS, references: [{ BuildableIdentifier: 'primary', BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: 'container:' }] })));
+        await expect(entries(read(tree, SCHEME))).resolves.toStrictEqual(['Core', 'Middle', 'Tool'].map((name) => ({ attributes: FLAGS, references: [{ BuildableIdentifier: 'primary', BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: 'container:' }] })));
     });
 
     it('lists in the default plan each test target of the package no other plan of the scheme lists, keeping the options it states for a target it already lists', async ({ tree }) => {

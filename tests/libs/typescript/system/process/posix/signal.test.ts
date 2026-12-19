@@ -4,19 +4,18 @@ import { assertSome } from '@effect/vitest/utils';
 import { Signal } from '@rasm/process/posix/signal';
 import { Option, Schema, Struct } from 'effect';
 
+const signals = Struct.keys(constants.signals);
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Signal', () => {
     it('knows every signal of the operating system', () => {
-        assert.deepStrictEqual(
-            Struct.keys(constants.signals).filter((name) => !Schema.is(Signal)(name)),
-            [],
-        );
+        assert.deepStrictEqual(signals.map(Signal.parse), signals.map(Option.some));
     });
 
     it.prop(
         'parses a signal with or without its prefix, in any casing, between blanks',
-        { signal: Schema.Literals(Struct.keys(constants.signals)), prefix: Schema.Literals(['', 'sig', 'SIG', 'Sig']), lead: Schema.Literals(['', ' ', '\t', '\n']), trail: Schema.Literals(['', ' ', '\r\n']), lower: Schema.Boolean },
+        { signal: Schema.Literals(signals), prefix: Schema.Literals(['', 'sig', 'SIG', 'Sig']), lead: Schema.Literals(['', ' ', '\t', '\n']), trail: Schema.Literals(['', ' ', '\r\n']), lower: Schema.Boolean },
         ({ signal, prefix, lead, trail, lower }) => {
             const stem = signal.slice('SIG'.length);
             assertSome(Signal.parse(`${lead}${prefix}${lower ? stem.toLowerCase() : stem}${trail}`), signal);

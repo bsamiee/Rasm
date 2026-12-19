@@ -2,7 +2,7 @@ import type { OpenTui, OpenTuiHost } from '@effect/ui-opentui';
 import { OpenTuiPlay, TestOpenTuiEvents } from '@effect/ui-opentui/testing';
 import { parseKeypress } from '@opentui/core';
 import { createTestRenderer, type TestRendererOptions } from '@opentui/core/testing';
-import type { KeyLike } from '@opentui/keymap';
+import type { KeyLike, Keymap } from '@opentui/keymap';
 import { createOpenTuiKeymapHost } from '@opentui/keymap/opentui';
 import { createTestKeymap } from '@opentui/keymap/testing';
 import { Terminal } from '@rasm/color/theme/terminal';
@@ -42,18 +42,15 @@ const keymap = Effect.acquireRelease(
     ({ cleanup }) => Effect.sync(cleanup),
 );
 
-const decoder = Effect.map(
-    keymap,
-    ({ keymap: parser }) =>
-        (key: KeyLike) =>
-            Effect.fromOption(Option.filter(Option.liftThrowable(() => parser.parseKeySequence(key))(), Array.isReadonlyArrayNonEmpty), () => new Cause.IllegalArgumentError(`${Formatter.format(key)} parses to no key stroke`)).pipe(
-                Effect.map((parts) => Array.map(parts, ({ stroke }) => stroke)),
-                Effect.orDie,
-            ),
-);
+const strokesOf = (parser: Pick<Keymap<object>, 'parseKeySequence'>, key: KeyLike) =>
+    Option.liftThrowable(() => parser.parseKeySequence(key))().pipe(
+        Option.filter(Array.isReadonlyArrayNonEmpty),
+        Effect.fromOption(() => new Cause.IllegalArgumentError(`${Formatter.format(key)} parses to no key stroke`)),
+        Effect.map(Array.map(Struct.get('stroke'))),
+        Effect.orDie,
+    );
 
 const stage = Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: Effect.Effect<OpenTuiPlay.OpenTuiPlay<Model, Msg, Events, Props>, Play.StepError, R>, { width, height, theme, depth, colors, actions, ...scheduler }: Stage) {
-    const decode = yield* decoder;
     const live = yield* keymap;
     const context = yield* Layer.build(
         Layer.mergeAll(
@@ -66,16 +63,17 @@ const stage = Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: 
     );
     const host = Context.get(context, TestOpenTuiEvents.TestOpenTuiHost);
     host.rect({ x: 0, y: 0, width, height });
-    const root = yield* start.pipe(Effect.provideContext(context));
-    const overlay = yield* OpenTuiPlay.make(Overlay.Host, {}).pipe(Effect.provideContext(context));
-    const settle = TestHost.settle.pipe(Effect.provideContext(context));
+    const provide = Effect.provideContext(context);
+    const root = yield* provide(start);
+    const overlay = yield* provide(OpenTuiPlay.make(Overlay.Host, {}));
+    const settle = provide(TestHost.settle);
     return {
         root,
         overlay,
         events: Context.get(context, TestOpenTuiEvents.TestOpenTuiEvents),
         host,
         type: root.type,
-        press: (key: KeyLike) => decode(key).pipe(Effect.flatMap((strokes) => Effect.forEach(strokes, (stroke) => Effect.suspend(() => (live.host.press(stroke.name, stroke).defaultPrevented ? settle : root.pressKey(stroke.name, Struct.pick(stroke, ['ctrl', 'shift', 'meta'])))), { discard: true }))),
+        press: (key: KeyLike) => strokesOf(live.keymap, key).pipe(Effect.flatMap((strokes) => Effect.forEach(strokes, (stroke) => Effect.suspend(() => (live.host.press(stroke.name, stroke).defaultPrevented ? settle : root.pressKey(stroke.name, Struct.pick(stroke, ['ctrl', 'shift', 'meta'])))), { discard: true }))),
     };
 });
 
@@ -88,31 +86,27 @@ const TuiHarness = {
         { theme, depth, colors, actions, renderables, clipboard, ...options }: TestRendererOptions & NonNullable<Parameters<typeof TuiHost.layer>[2]> & Session = {},
     ) {
         const contents = new Map<OpenTui.ClipboardSelection, string>();
-        const decode = yield* decoder;
+        const parser = yield* Effect.map(keymap, Struct.get('keymap'));
         const setup = yield* Effect.acquireRelease(
             Effect.promise(() => createTestRenderer(options)),
             (opened) => Effect.promise(() => opened.dispose()),
         );
         const settle = Effect.promise(() => setup.flush());
         const context = yield* Layer.build(TuiHost.layer(setup.renderer, themed({ theme, depth, colors }), { actions, renderables, clipboard: clipboard ?? (() => TestOpenTuiEvents.makeClipboard(contents)) }));
-        const root = yield* Renderer.mount(component, props, setup.renderer.root).pipe(Effect.provideContext(context));
-        yield* Renderer.mount(Overlay.Host, {}, setup.renderer.root).pipe(Effect.provideContext(context));
+        const provide = Effect.provideContext(context);
+        const root = yield* provide(Renderer.mount(component, props, setup.renderer.root));
+        yield* provide(Renderer.mount(Overlay.Host, {}, setup.renderer.root));
         yield* settle;
+        const redraw = Effect.andThen(settle);
         const command = createOpenTuiKeymapHost(setup.renderer).createCommandEvent();
         return {
             root,
             setup,
             clipboard: contents,
-            frame: Effect.andThen(
-                settle,
-                Effect.sync(() => setup.captureCharFrame()),
-            ),
-            spans: Effect.andThen(
-                settle,
-                Effect.sync(() => setup.captureSpans()),
-            ),
+            frame: Effect.map(settle, () => setup.captureCharFrame()),
+            spans: Effect.map(settle, () => setup.captureSpans()),
             press: (key: KeyLike) =>
-                decode(key).pipe(
+                strokesOf(parser, key).pipe(
                     Effect.flatMap((strokes) =>
                         Effect.forEach(
                             strokes,
@@ -129,28 +123,12 @@ const TuiHarness = {
                             { discard: true },
                         ),
                     ),
-                    Effect.andThen(settle),
+                    redraw,
                 ),
-            type: (text: string) =>
-                Effect.andThen(
-                    Effect.promise(() => setup.mockInput.pressKeys([...GRAPHEMES.segment(text)].map(({ segment }) => segment))),
-                    settle,
-                ),
-            paste: (text: string) =>
-                Effect.andThen(
-                    Effect.promise(() => setup.mockInput.pasteBracketedText(text)),
-                    settle,
-                ),
-            click: (x: number, y: number) =>
-                Effect.andThen(
-                    Effect.promise(() => setup.mockMouse.click(x, y)),
-                    settle,
-                ),
-            resize: (width: number, height: number) =>
-                Effect.andThen(
-                    Effect.sync(() => setup.resize(width, height)),
-                    settle,
-                ),
+            type: (text: string) => redraw(Effect.promise(() => setup.mockInput.pressKeys(Array.fromIterable(GRAPHEMES.segment(text)).map(Struct.get('segment'))))),
+            paste: (text: string) => redraw(Effect.promise(() => setup.mockInput.pasteBracketedText(text))),
+            click: (x: number, y: number) => redraw(Effect.promise(() => setup.mockMouse.click(x, y))),
+            resize: (width: number, height: number) => redraw(Effect.sync(() => setup.resize(width, height))),
         };
     }),
     play: <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never>(component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>, props: Component.PropsInput<Props, never, RP>, options: Stage) => stage(OpenTuiPlay.make(component, props), options),

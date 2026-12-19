@@ -104,10 +104,11 @@ describe('NxWorkspace.decodeFile', () => {
         await expect(Runtime(NxWorkspace.decodeFile(Manifest, 'pkg/manifest.json', { root: workspace.root }))).rejects.toMatchObject({ reason: { _tag: 'Undecodable', files: ['pkg/manifest.json'] } });
     });
 
-    test('reads an absent optional file as none and a present one as its value', async ({ workspace }) => {
-        workspace.write({ 'pkg/manifest.json': '{ "name": "pkg" }' });
+    test('distinguishes a missing optional file, a valid one, and an invalid one', async ({ workspace }) => {
+        workspace.write({ 'pkg/manifest.json': '{ "name": "pkg" }', 'pkg/malformed.json': '{ "name": 17 }' });
         const read = (file: string) => Runtime(NxWorkspace.decodeOptionalFile(Manifest, file, { root: workspace.root }));
 
         await expect(Promise.all([read('pkg/manifest.json'), read('pkg/absent.json')])).resolves.toStrictEqual([Option.some({ name: 'pkg' }), Option.none()]);
+        await expect(read('pkg/malformed.json')).rejects.toMatchObject({ reason: { _tag: 'Undecodable', files: ['pkg/malformed.json'] } });
     });
 });

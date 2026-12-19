@@ -19,7 +19,7 @@ describe('ZipArchive.read', () => {
         { member: 'missing.txt', read: undefined, reason: /missing\.txt in .+bundle\.zip$/v },
         { member: 'nested', read: undefined, reason: /nested in .+bundle\.zip$/v },
     ])('reads $member', async ({ member, read, reason }, { workspace }) => {
-        await workspace.zip('bundle.zip', { 'nested/info.txt': 'packed' });
+        await workspace.zip('bundle.zip', { 'info.txt': 'basename decoy', 'nested/info.txt': 'packed', 'nested/missing.txt.bak': 'suffix decoy' });
 
         const outcome = await Runtime(ZipArchive.read(join(workspace.root, 'bundle.zip'), member))
             .then((bytes) => ({ read: new TextDecoder().decode(bytes), failed: false }))
@@ -62,9 +62,13 @@ describe('ZipArchive.write', () => {
         await Runtime(ZipArchive.write(at('first.zip'), entries));
         utimesSync(at('src/run.sh'), 1000, 1000);
         await Runtime(ZipArchive.write(at('second.zip'), entries));
-        const zip = await ZipFile.open(at('first.zip'));
-        const written = await Promise.all([...zip.keys()].map(async (name) => zip.get(name).then(async (entry) => [name, entry.mode & 0o777, new TextDecoder().decode(await entry.content())] as const)));
-        await zip.close();
+        await using zip = await ZipFile.open(at('first.zip'));
+        const written = await Promise.all(
+            [...zip.keys()].map(async (name) => {
+                const entry = await zip.get(name);
+                return [name, entry.mode & 0o777, new TextDecoder().decode(await entry.content())];
+            }),
+        );
 
         expect(written).toStrictEqual([
             ['a/index.js', 0o640, 'export {};\n'],

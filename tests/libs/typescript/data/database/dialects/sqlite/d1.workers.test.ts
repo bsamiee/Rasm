@@ -34,7 +34,7 @@ const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('D1', (it) => {
-    relationalCases(it, { fault, unique: 'UNIQUE', reference: 'FOREIGN KEY', isolated: 1 });
+    relationalCases.register(it, { fault, unique: 'UNIQUE', reference: 'FOREIGN KEY', isolated: 1 });
 
     it.effect(
         'renames a table and its column keeping rows',

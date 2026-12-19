@@ -12,14 +12,13 @@ import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROUTES = ['/v1/artifacts', '/v1/artifacts/:id', '/v1/builds', '/v1/builds/:id/logs', '/v1/health'];
+const artifactApi = { resource: { serviceName: 'artifact-api' }, span: 'http.server.request', routes: ['/v1/artifacts', '/v1/artifacts/:id', '/v1/builds', '/v1/builds/:id/logs', '/v1/health'] };
 const PROTOCOLS = { 'http/protobuf': 'application/x-protobuf', 'http/json': 'application/json' };
-const SPAN = 'http.server.request';
 const ROTATION = { size: ByteSize.mebibytes(4), backups: 2 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spanCount = (requests: readonly { readonly body: Uint8Array }[]) => Number.sumAll(requests.map(({ body }) => Buffer.from(body).toString('latin1').split(SPAN).length - 1));
+const spanCount = (requests: readonly { readonly body: Uint8Array }[]) => Number.sumAll(requests.map(({ body }) => Buffer.from(body).toString('latin1').split(artifactApi.span).length - 1));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -28,7 +27,7 @@ describe('@rasm/telemetry', () => {
         Effect.gen(function* () {
             const sent = yield* Ref.make(Chunk.empty<{ readonly contentType: string; readonly body: Uint8Array }>());
             const context = yield* Layer.build(
-                OtlpTelemetry.layerFromConfig({ sinks: [], resource: { serviceName: 'artifact-api' } }).pipe(
+                OtlpTelemetry.layerFromConfig({ sinks: [], resource: artifactApi.resource }).pipe(
                     Layer.provide(
                         Layer.succeed(
                             HttpClient.HttpClient,
@@ -43,19 +42,13 @@ describe('@rasm/telemetry', () => {
             const run = Effect.runPromiseWith(context);
             const inputs = [1000, 10_000].map((count) => {
                 const draw = random.fork(`${protocol} spans ${count}`);
-                return [count, Array.makeBy(count, () => ({ 'http.route': draw.pick(ROUTES), 'http.response.status_code': draw.pick([200, 200, 200, 201, 304, 404, 500]) }))] as const;
+                return [count, Array.makeBy(count, () => ({ 'http.route': draw.pick(artifactApi.routes), 'http.response.status_code': draw.pick([200, 200, 200, 201, 304, 404, 500]) }))] as const;
             });
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
                     workload('OtlpTelemetry.export spans', {
                         work: (spans) =>
-                            run(
-                                Effect.gen(function* () {
-                                    yield* Effect.forEach(spans, (attributes) => Effect.withSpan(Effect.void, SPAN, { attributes }), { discard: true });
-                                    yield* OtlpExporter.Flusher.use(({ flush }) => flush);
-                                    return Chunk.toReadonlyArray(yield* Ref.getAndSet(sent, Chunk.empty()));
-                                }),
-                            ),
+                            Effect.forEach(spans, (attributes) => Effect.withSpan(Effect.void, artifactApi.span, { attributes }), { discard: true }).pipe(Effect.andThen(OtlpExporter.Flusher.use(({ flush }) => flush)), Effect.andThen(Ref.getAndSet(sent, Chunk.empty())), Effect.map(Chunk.toReadonlyArray), run),
                         verify: (requests, spans) => {
                             assert.isTrue(requests.every((request) => request.contentType === contentType));
                             assert.strictEqual(spanCount(requests), spans.length);
@@ -74,7 +67,7 @@ describe('@rasm/telemetry', () => {
             const inputs = yield* Effect.forEach([10_000, 100_000], (count) =>
                 Effect.map(fs.makeTempDirectoryScoped(), (folder) => {
                     const draw = random.fork(`records ${count}`);
-                    return [count, { folder, records: Array.makeBy(count, (index) => ({ request: `req-${index}`, route: draw.pick(ROUTES), status: draw.pick([200, 200, 201, 304, 404, 500]), millis: draw.int(1, 900) })) }] as const;
+                    return [count, { folder, records: Array.makeBy(count, (index) => ({ request: `req-${index}`, route: draw.pick(artifactApi.routes), status: draw.pick([200, 200, 201, 304, 404, 500]), millis: draw.int(1, 900) })) }] as const;
                 }),
             );
             yield* Effect.promise(() =>
@@ -83,7 +76,7 @@ describe('@rasm/telemetry', () => {
                         work: ({ folder, records }) =>
                             run(
                                 Effect.forEach(records, (annotations) => Effect.annotateLogs(Effect.logInfo('request served'), annotations), { discard: true }).pipe(
-                                    Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'artifact-api' }, metrics: false, file: { path: join(folder, 'requests.log'), rotation: ROTATION }, sdk: { spanProcessors: [], logRecordProcessors: [] } })),
+                                    Effect.provide(NodeTelemetry.layer({ resource: artifactApi.resource, metrics: false, file: { path: join(folder, 'requests.log'), rotation: ROTATION }, sdk: { spanProcessors: [], logRecordProcessors: [] } })),
                                 ),
                             ),
                         verify: (_, { folder, records }) => {

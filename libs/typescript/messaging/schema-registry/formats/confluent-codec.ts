@@ -41,6 +41,8 @@ const ConfluentCodec = {
         const { client, call } = yield* SchemaRegistry;
         const { registry, ruleConfig } = Option.getOrElse(yield* Effect.serviceOption(Rules), () => ({ registry: undefined, ruleConfig: {} }));
         const configuration = SchemaRegistryError.from({ _tag: 'Configuration' }, Serializer.name);
+        const encode = Schema.encodeEffect(message);
+        const decode = Schema.decodeUnknownEffect(message);
         const serdeType = options.serdeType ?? SerdeType.VALUE;
         const config = { ...options, ruleConfig: { ...ruleConfig, ...options.ruleConfig } };
         const { serializer, deserializer } = yield* Effect.try({ try: () => ({ serializer: new Serializer(client, serdeType, { ...config }, registry), deserializer: new Deserializer(client, serdeType, { ...config }, registry) }), catch: configuration });
@@ -51,7 +53,7 @@ const ConfluentCodec = {
         );
         return {
             encode: Effect.fnUntraced(function* (topic: string, value: A, headers: Record<string, unknown> = {}) {
-                const encoded = yield* Schema.encodeEffect(message)(value, options.parseOptions);
+                const encoded = yield* encode(value, options.parseOptions);
                 const selected = yield* UndefinedOr.match(schemaInfo, {
                     onUndefined: () => Effect.succeed(serializer),
                     onDefined: (info) =>
@@ -62,7 +64,7 @@ const ConfluentCodec = {
                 });
                 return { payload: yield* call(topic, () => selected.serialize(topic, encoded, headers)), headers };
             }),
-            decode: (topic: string, payload: Parameters<Deserializer['deserialize']>[1], headers?: Record<string, unknown>) => call(topic, () => deserializer.deserialize(topic, payload, headers)).pipe(Effect.flatMap((decoded) => Schema.decodeUnknownEffect(message)(decoded, options.parseOptions))),
+            decode: (topic: string, payload: Parameters<Deserializer['deserialize']>[1], headers?: Record<string, unknown>) => call(topic, () => deserializer.deserialize(topic, payload, headers)).pipe(Effect.flatMap((decoded) => decode(decoded, options.parseOptions))),
         };
     }),
 };

@@ -1,16 +1,18 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import process from 'node:process';
 import plugin from '@rasm/nx-vite';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
+import type { UserConfig } from 'vite';
 import { expect } from 'vitest';
 
 const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIB = "lib: { entry: 'index.ts', name: 'lib' }";
+const library = (options: UserConfig = {}) => Formatter.formatJson({ build: { lib: { entry: 'index.ts', name: 'lib' } }, ...options } satisfies UserConfig);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,11 +24,11 @@ it('makes a project of a config beside a project.json or a package.json the work
     const graph = await workspace
         .write({
             'apps/listed/package.json': '{ "name": "listed", "type": "module" }',
-            'apps/listed/vite.config.ts': `export default { build: { ${LIB} } };\n`,
+            'apps/listed/vite.config.ts': `export default ${library()};\n`,
             'tools/marked/project.json': '{ "name": "marked" }',
-            'tools/marked/vite.config.mts': `export default { build: { ${LIB} } };\n`,
+            'tools/marked/vite.config.mts': `export default ${library()};\n`,
             'tools/unlisted/package.json': '{ "name": "unlisted" }',
-            'tools/unlisted/vite.config.ts': `export default { build: { ${LIB} } };\n`,
+            'tools/unlisted/vite.config.ts': `export default ${library()};\n`,
         })
         .graph(plugin);
 
@@ -34,7 +36,7 @@ it('makes a project of a config beside a project.json or a package.json the work
 });
 
 it('makes a project of an unlisted config once a project.json appears beside it', async ({ workspace }) => {
-    workspace.write({ 'tools/unlisted/package.json': '{ "name": "unlisted", "type": "module" }', 'tools/unlisted/vite.config.ts': `export default { build: { ${LIB} } };\n` });
+    workspace.write({ 'tools/unlisted/package.json': '{ "name": "unlisted", "type": "module" }', 'tools/unlisted/vite.config.ts': `export default ${library()};\n` });
     const before = await workspace.graph(plugin);
 
     const after = await workspace.write({ 'tools/unlisted/project.json': '{ "name": "unlisted" }' }).graph(plugin, undefined, before);
@@ -50,11 +52,11 @@ it.for([
     { config: 'an entry page in the root folder it states', files: { 'apps/web/src/index.html': '<!doctype html>\n', 'apps/web/vite.config.ts': "export default { root: 'src' };\n" }, targets: ['build', 'preview', 'serve'], type: 'app' },
     { config: 'a buildApp builder alone', files: { 'apps/web/vite.config.ts': 'export default { builder: { buildApp: async () => {} } };\n' }, targets: ['build'], type: 'app' },
     { config: 'a Rolldown input and a ready signal', files: { 'apps/web/vite.config.ts': "export default { plugins: [{ name: 'nx-ready-signal', api: { nx: { readySignal: true } } }], build: { rolldownOptions: { input: 'index.ts' } } };\n" }, targets: ['build', 'preview', 'serve'], type: 'app' },
-    { config: 'a library and an entry page', files: { 'apps/web/index.html': '<!doctype html>\n', 'apps/web/vite.config.ts': `export default { build: { ${LIB} } };\n` }, targets: ['build'], type: 'lib' },
-    { config: 'a library and an empty server block', files: { 'apps/web/vite.config.ts': `export default { build: { ${LIB} }, server: {} };\n` }, targets: ['build', 'preview', 'serve'], type: 'lib' },
-    { config: 'a library and a preview block', files: { 'apps/web/vite.config.ts': `export default { build: { ${LIB} }, preview: { port: 4400 } };\n` }, targets: ['build', 'preview', 'serve'], type: 'lib' },
-    { config: 'a library whose serve-only plugin states a server', files: { 'apps/web/vite.config.ts': `export default { build: { ${LIB} }, plugins: [{ name: 'serves', apply: 'serve', config: () => ({ server: { port: 4300 } }) }] };\n` }, targets: ['build', 'preview', 'serve'], type: 'lib' },
-    { config: 'a library whose config refuses serve mode', files: { 'apps/web/vite.config.ts': `export default ({ command }) => {\n    if (command === 'serve') {\n        throw new Error('builds only');\n    }\n    return { build: { ${LIB} } };\n};\n` }, targets: ['build'], type: 'lib' },
+    { config: 'a library and an entry page', files: { 'apps/web/index.html': '<!doctype html>\n', 'apps/web/vite.config.ts': `export default ${library()};\n` }, targets: ['build'], type: 'lib' },
+    { config: 'a library and an empty server block', files: { 'apps/web/vite.config.ts': `export default ${library({ server: {} })};\n` }, targets: ['build', 'preview', 'serve'], type: 'lib' },
+    { config: 'a library and a preview block', files: { 'apps/web/vite.config.ts': `export default ${library({ preview: { port: 4400 } })};\n` }, targets: ['build', 'preview', 'serve'], type: 'lib' },
+    { config: 'a library whose serve-only plugin states a server', files: { 'apps/web/vite.config.ts': `export default { ...${library()}, plugins: [{ name: 'serves', apply: 'serve', config: () => ({ server: { port: 4300 } }) }] };\n` }, targets: ['build', 'preview', 'serve'], type: 'lib' },
+    { config: 'a library whose config refuses serve mode', files: { 'apps/web/vite.config.ts': `export default ({ command }) => {\n    if (command === 'serve') {\n        throw new Error('builds only');\n    }\n    return ${library()};\n};\n` }, targets: ['build'], type: 'lib' },
 ])('builds, serves, and previews as $targets a $type project of a config with $config', async ({ files, targets, type }, { workspace }) => {
     const graph = await workspace.write({ 'apps/web/project.json': '{ "name": "web" }', ...files }).graph(plugin);
 
@@ -83,11 +85,8 @@ it('keeps the environment writes of one config from another config and from the 
     expect([graph.nodes['late']?.data.targets?.['build']?.outputs, process.env['VITE_OUT'], process.env['NODE_ENV']]).toStrictEqual([['{workspaceRoot}/apps/late/dist'], undefined, mode]);
 });
 
-it('loads the config again only after an edit to a file it loads, reading the new value', async ({ workspace, onTestFinished }) => {
-    const counter = `${workspace.root}.loads`;
-    onTestFinished(() => {
-        rmSync(counter, { force: true });
-    });
+it('loads the config again only after an edit to a file it loads, reading the new value', async ({ workspace, scratch }) => {
+    const counter = join(scratch('vite-config-'), 'loads');
     const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
     const first = await workspace
         .write({
@@ -104,5 +103,6 @@ it('loads the config again only after an edit to a file it loads, reading the ne
     const counted = loads();
     const reloaded = await workspace.write({ 'tools/vite/base.ts': "export const outDir = 'out';\n" }).graph(plugin, undefined, reused);
 
-    expect([counted, loads(), reloaded.nodes['web']?.data.targets?.['build']?.outputs]).toStrictEqual([1, 2, ['{workspaceRoot}/apps/web/out']]);
+    expect([counted, loads()]).toStrictEqual([1, 2]);
+    expect([first, reused, reloaded].map(({ nodes }) => nodes['web']?.data.targets?.['build']?.outputs)).toStrictEqual([['{workspaceRoot}/apps/web/dist'], ['{workspaceRoot}/apps/web/dist'], ['{workspaceRoot}/apps/web/out']]);
 });

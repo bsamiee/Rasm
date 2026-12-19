@@ -1,5 +1,5 @@
 import { ATTR_PROCESS_COMMAND_LINE } from '@opentelemetry/semantic-conventions/incubating';
-import { Cause, Duration, Effect, Equal, Match, Stream, Struct } from 'effect';
+import { Cause, Duration, Effect, Match, Stream } from 'effect';
 import { ChildProcess, CommandLine } from 'effect/process';
 import { spawn } from '#/child/spawn';
 import { ExitError } from '#/errors';
@@ -15,19 +15,13 @@ const run = Effect.fn('run')(function* (target: readonly [program: string, ...ar
     const limit = Duration.fromInputUnsafe(within);
     yield* Effect.annotateCurrentSpan(ATTR_PROCESS_COMMAND_LINE, subject);
     const handle = yield* spawn(target, { stdin: 'ignore', forceKillAfter: Duration.millis(100), ...options });
-    return yield* Effect.all({ bytes: Stream.mkUint8Array(handle.stdout), stderr: handle.stderr.pipe(Stream.decodeText, Stream.mkString), reason: handle.exitStatus }, { concurrency: 'unbounded' }).pipe(
+    const { bytes, stderr, reason } = yield* Effect.all({ bytes: Stream.mkUint8Array(handle.stdout), stderr: handle.stderr.pipe(Stream.decodeText, Stream.mkString), reason: handle.exitStatus }, { concurrency: 'unbounded' }).pipe(
         Effect.timeoutOrElse({ duration: limit, orElse: () => new Cause.TimeoutError(`${subject} timed out after ${Duration.format(limit)}`) }),
-        Effect.tap(({ reason }) => Effect.annotateCurrentSpan(ExitError.attributes(reason))),
-        Effect.flatMap((exited) =>
-            Stream.make(exited.bytes).pipe(
-                Stream.decodeText,
-                Stream.mkString,
-                Effect.map((stdout) => ({ ...exited, subject, stdout })),
-            ),
-        ),
-        Effect.filterOrFail(({ reason }) => Equal.equals(reason, { _tag: 'Exited', code: 0 }), ExitError.of),
-        Effect.map(Struct.omit(['reason'])),
     );
+    yield* Effect.annotateCurrentSpan(ExitError.attributes(reason));
+    const stdout = yield* Stream.make(bytes).pipe(Stream.decodeText, Stream.mkString);
+    const output = { bytes, stderr, subject, stdout };
+    return yield* reason._tag === 'Exited' && reason.code === 0 ? Effect.succeed(output) : ExitError.of({ ...output, reason });
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

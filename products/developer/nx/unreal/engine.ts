@@ -21,7 +21,7 @@ const decodeBuildVersion = Schema.decodeEffect(Schema.fromJsonString(Schema.Stru
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const versionFile = (at: string) => join(at, 'Engine', 'Build', 'Build.version');
+const buildFile = (at: string, file = 'Build.version') => join(at, 'Engine', 'Build', file);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
         return join(this.root, 'Engine', 'Binaries', this.host);
     }
     get scripts() {
-        return join(this.root, 'Engine', 'Build', 'BatchFiles');
+        return buildFile(this.root, 'BatchFiles');
     }
 
     // --- [HOSTS]
@@ -86,24 +86,18 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
             { concurrency: 'unbounded' },
         ).pipe(Effect.map(([launched, installed]) => ({ ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed })));
         const { located, searched } = yield* Match.value(association).pipe(
-            Match.when('', () => Effect.findFirst(chain, (at) => fs.exists(versionFile(at))).pipe(Effect.map((found) => ({ located: found, searched: chain.map(versionFile) })))),
+            Match.when('', () => Effect.findFirst(chain, (at) => fs.exists(buildFile(at))).pipe(Effect.map((found) => ({ located: found, searched: chain.map((at) => buildFile(at)) })))),
             Match.when(Predicate.or(String.includes('/'), String.includes('\\')), (value) => Effect.succeed({ located: Option.some(resolve(dirname(project), value)), searched: [] })),
             Match.orElse((value) => Effect.map(registry, (installations) => ({ located: Array.findFirst([value, `UE_${value}`, value.replace(/^UE_/v, '')], (key) => Record.get(installations, key)), searched: [ini, launcher] }))),
         );
         const root = yield* Effect.fromOption(located, () => NxError.of({ _tag: 'Missing', searched }, project));
-        const missing = NxError.from({ _tag: 'Missing', searched: Array.dedupe([...searched, versionFile(root)]) }, project);
-        const [text, installed, identity] = yield* Effect.all([fs.readFileString(versionFile(root)).pipe(Effect.mapError(missing)), fs.exists(join(root, 'Engine', 'Build', 'InstalledBuild.txt')), host.compiler(root)], { concurrency: 'unbounded' });
+        const versionFile = buildFile(root);
+        const probes = Array.dedupe([...searched, versionFile]);
+        const missing = NxError.from({ _tag: 'Missing', searched: probes }, project);
+        const [text, installed, identity] = yield* Effect.all([fs.readFileString(versionFile).pipe(Effect.mapError(missing)), fs.exists(buildFile(root, 'InstalledBuild.txt')), host.compiler(root)], { concurrency: 'unbounded' });
         const { MajorVersion, MinorVersion } = yield* decodeBuildVersion(text).pipe(Effect.mapError(missing));
         const version = `${MajorVersion}.${MinorVersion}`;
-        return new Engine({
-            project,
-            root,
-            version,
-            identity: [association, text, Option.getOrElse(identity.text, () => '')].join('\n'),
-            host: host.name,
-            saved: join(installed ? join(epic, 'UnrealEngine', version) : join(root, 'Engine'), 'Saved'),
-            stampFiles: Array.dedupe([...searched, versionFile(root), ...identity.stampFiles]),
-        });
+        return new Engine({ project, root, version, identity: [association, text, Option.getOrElse(identity.text, () => '')].join('\n'), host: host.name, saved: join(installed ? join(epic, 'UnrealEngine', version) : join(root, 'Engine'), 'Saved'), stampFiles: Array.dedupe([...probes, ...identity.stampFiles]) });
     });
 
     static readonly probe = (project: string, association: string) =>

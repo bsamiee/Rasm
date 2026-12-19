@@ -209,6 +209,7 @@ test.for([
 
 test('removes the environments, bytecode, and tool caches of a member under clean -c cache alone, keeping those of its siblings', async ({ workspace, lock, root, member }) => {
     lock({ ...root({ dev: ['mypy', 'refurb'], test: ['pytest>=8'] }), ...member('proj/library', {}, ONE), ...member('proj/application', { project: { dependencies: ['library'] }, ...SOURCED }), ...TESTED });
+    workspace.committed();
     vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
     vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);
     const graph = await workspace.graph(python, { environmentPath: '.cache/uv/envs' });

@@ -10,14 +10,14 @@ import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { Array, Clock, Context, Duration, Effect, Function, Layer, Metric, Option, Record, Redacted, Ref, Schema, Struct } from 'effect';
-import { Headers, HttpClient, HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse, ProblemDetails } from 'effect/http';
+import { Headers, HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse, ProblemDetails } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { webHandlerClient } from '#/web-handler-client';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
-const url = 'https://hooks.test/in';
+const url = new URL('https://hooks.test/in');
 const primarySecret = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
 const secondarySecret = Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD');
 const thirdSecret = Redacted.make('whsec_plJ3nmyCDGBKInavdOK15jsl');
@@ -174,22 +174,18 @@ it.effect.each([
     }, Effect.provide(layer)),
 );
 
-it.effect(
-    'refuses a signed delivery of another media type with a 415 problem',
-    Effect.fnUntraced(function* () {
-        const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [tailscaleSecret] });
-        const response = yield* HttpClient.execute(yield* plainText).pipe(Effect.provide(webHandlerClient(receiver.receive(() => Effect.die('unsupported media reached the handler')))));
-        assert.deepStrictEqual([response.status, Headers.get(response.headers, 'content-type')], [415, Option.some(ProblemDetails.contentType)]);
-        assert.deepInclude(yield* response.json, { type: ProblemDetails.blankType, status: 415 });
-    }, Effect.provide(layer)),
-);
-
-it.effect(
-    'answers any media type with the response of its handler when content types are not required',
-    Effect.fnUntraced(function* () {
-        const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [tailscaleSecret], requireContentType: false });
-        const response = yield* HttpClient.execute(yield* plainText).pipe(Effect.provide(webHandlerClient(receiver.receive(() => Effect.succeed(HttpServerResponse.text('accepted', { status: 202 }))))));
-        assert.deepStrictEqual([response.status, yield* response.text], [202, 'accepted']);
+it.effect.each([
+    { requireContentType: true, status: 415, dispatched: [], mediaType: 'application/problem+json', content: { type: 'about:blank', status: 415, title: 'Unsupported Media Type' } },
+    { requireContentType: false, status: 202, dispatched: ['example.com'], mediaType: 'application/json', content: { accepted: true } },
+])(
+    'answers a signed text/plain delivery with $status when requireContentType=$requireContentType',
+    Effect.fnUntraced(function* ({ requireContentType, status, dispatched, mediaType, content }) {
+        const seen = yield* Ref.make(Array.empty<string>());
+        const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [tailscaleSecret], requireContentType });
+        const receive = receiver.receive(({ event }) => Ref.update(seen, Array.appendAll(event.map(({ tailnet }) => tailnet))).pipe(Effect.as(HttpServerResponse.jsonUnsafe({ accepted: true }, { status: 202 }))));
+        const response = yield* HttpClient.execute(yield* plainText).pipe(Effect.provide(webHandlerClient(receive)));
+        assert.deepStrictEqual([response.status, response.headers['content-type'], yield* Ref.get(seen)], [status, mediaType, dispatched]);
+        assert.deepInclude(yield* response.json, content);
     }, Effect.provide(layer)),
 );
 
@@ -212,13 +208,13 @@ it.effect.each([
     { required: false, originHeader: {}, status: 204 },
     { required: false, originHeader: { 'webhook-request-origin': 'unlisted.example' }, status: 403 },
     { required: true, originHeader: { 'webhook-request-origin': origin }, status: 204 },
-    { required: true, originHeader: { 'webhook-request-origin': 'EVENTS.SENDER.EXAMPLE.' }, status: 204 },
+    { required: true, originHeader: { 'webhook-request-origin': `${origin.toUpperCase()}.` }, status: 204 },
 ])(
     'applies required=$required origin policy to $originHeader',
     Effect.fnUntraced(function* ({ required, originHeader, status }) {
         const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token], abuseProtection: { allowedOrigins: [origin], requireOriginHeader: required } });
         const client = webHandlerClient(receiver.receive(() => Effect.void));
-        const request = HttpClientRequest.post(url, { headers: { authorization: `Bearer ${Redacted.value(token)}`, ...originHeader } }).pipe(HttpClientRequest.bodyUint8Array(cloudEventPayload, 'application/cloudevents+json'));
+        const request = HttpClientRequest.post(url, { headers: { authorization: `Bearer ${Redacted.value(token)}`, ...originHeader }, body: HttpBody.uint8Array(cloudEventPayload, CloudEvents.contentType) });
         assert.strictEqual((yield* request.pipe(HttpClient.execute, Effect.provide(client))).status, status);
     }, Effect.provide(layer)),
 );
@@ -255,7 +251,7 @@ it.effect.each([
     'answers $status to a query-authenticated delivery with Cache-Control $cacheControl',
     Effect.fnUntraced(function* ({ status, cacheControl }) {
         const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token] });
-        const request = HttpClientRequest.post(`${url}?access_token=${Redacted.value(token)}`).pipe(HttpClientRequest.bodyUint8Array(cloudEventPayload, 'application/cloudevents+json'));
+        const request = HttpClientRequest.post(url, { urlParams: { access_token: Redacted.value(token) }, body: HttpBody.uint8Array(cloudEventPayload, CloudEvents.contentType) });
         const response = yield* HttpClient.execute(request).pipe(Effect.provide(webHandlerClient(receiver.receive(() => Effect.succeed(HttpServerResponse.empty({ status }))))));
         assert.deepStrictEqual([response.status, Headers.get(response.headers, 'cache-control')], [status, cacheControl]);
     }, Effect.provide(layer)),
@@ -267,10 +263,13 @@ it.effect(
         const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
         const senders = yield* Effect.all({ first: Sender.make({ endpoint, secrets: [primarySecret], egress: Egress.permissive }), second: Sender.make({ endpoint, secrets: [secondarySecret], egress: Egress.permissive }) });
         const seen = yield* Ref.make(Array.empty<string>());
+        const path = '/events';
+        const prefix = '/webhooks';
+        const mounted = new URL(HttpRouter.prefixPath(path, prefix), url);
         const routes = Receiver.layerRouter(
             [
                 Receiver.mount(endpoint, {
-                    path: '/events',
+                    path,
                     resolveSecrets: (headers) =>
                         Headers.get(headers, 'x-tenant').pipe(
                             Option.flatMap((tenant) => Record.get(tenantSecrets, tenant)),
@@ -279,7 +278,7 @@ it.effect(
                     handle: ({ id }) => Ref.update(seen, Array.append(id)),
                 }),
             ],
-            { prefix: '/webhooks' },
+            { prefix },
         );
         const requestContext = Context.make(Clock.Clock, yield* Clock.Clock);
         const served = yield* Effect.acquireRelease(
@@ -293,7 +292,7 @@ it.effect(
                 { sender: senders.first, tenant: 't2', id: 'msg_3' },
             ],
             ({ sender, tenant, id }) =>
-                sender.buildRequest('https://hooks.test/webhooks/events', { id, event: null }).pipe(
+                sender.buildRequest(mounted, { id, event: null }).pipe(
                     Effect.map(HttpClientRequest.setHeader('x-tenant', tenant)),
                     Effect.flatMap(HttpClientRequest.toWeb),
                     Effect.flatMap((request) => Effect.promise(() => served.handler(request, requestContext))),

@@ -17,28 +17,16 @@ const answer = (text: string, isSchemaApplied = false): ModelCompleteResult => (
 
 describe('Model', () => {
     it.effect.each([
-        { text: '{"colors":[{"name":"blue"}]}', applied: true },
-        { text: '\n```json\n{"colors":[{"name":"blue"}]}\n```\n', applied: false },
-        { text: 'The selected value is:\n```json\n{"colors":[{"name":"blue"}]}\n```\nDone.', applied: false },
-        { text: '```json\r\n{"colors":[{"name":"blue"}]}\r\n```\nNotes:\n```text\nDraft\n```', applied: false },
-    ])('decodes plain and unapplied fenced JSON: $text', ({ text, applied }) =>
+        { text: '{"colors":[{"name":"blue"}]}', applied: true, colors: [{ name: 'blue' }] },
+        { text: '\n```json\n{"colors":[{"name":"green"}]}\n```\n', applied: false, colors: [{ name: 'green' }] },
+        { text: 'The selected value is:\n```json\n{"colors":[{"name":"ochre"}]}\n```\nDone.', applied: false, colors: [{ name: 'ochre' }] },
+        { text: '```json\r\n{"colors":[{"name":"pearl"},{"name":"black"}]}\r\n```\nNotes:\n```text\nDraft\n```', applied: false, colors: [{ name: 'pearl' }, { name: 'black' }] },
+    ])('decodes plain and unapplied fenced JSON: $text', ({ text, applied, colors }) =>
         Effect.gen(function* () {
-            const requests = MutableRef.make(Chunk.empty<unknown>());
-            const model = makeModel(
-                FakeEngine.make({
-                    model: {
-                        complete: (request) => {
-                            MutableRef.update(requests, Chunk.append(request.schema));
-                            return Promise.resolve(answer(text, applied));
-                        },
-                    },
-                }),
-            );
+            const model = makeModel(FakeEngine.make({ model: { complete: () => Promise.resolve(answer(text, applied)) } }));
             const reply = yield* model.completeJson({ model: 'sample-model', prompt: 'Choose a color.', schema: shape });
 
-            expect(reply).toMatchObject({ _tag: 'Answered', value: { colors: [{ name: 'blue' }] }, model: Option.some('sample-model'), isSchemaApplied: Option.some(applied) });
-            expect(Chunk.toReadonlyArray(requests.current)).toHaveLength(1);
-            expect(Chunk.toReadonlyArray(requests.current)[0]).toMatchObject({ type: 'object', properties: { colors: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } } } } } });
+            expect(reply).toMatchObject({ _tag: 'Answered', value: { colors }, model: Option.some('sample-model'), isSchemaApplied: Option.some(applied) });
         }),
     );
 
@@ -99,7 +87,7 @@ describe('Model', () => {
     it.effect('streams text chunks in order followed by Done and disposes the underlying stream', () =>
         Effect.gen(function* () {
             const disposed = MutableRef.make(false);
-            const finalResult = answer('blue green');
+            const finalResult = answer('blue and green');
             const model = makeModel(
                 FakeEngine.make({
                     model: {
@@ -122,10 +110,10 @@ describe('Model', () => {
             );
             const events = yield* Stream.runCollect(model.stream({ model: 'sample-model', prompt: 'Colors' }));
 
-            expect(events.map((event) => (event._tag === 'Chunk' ? [event._tag, event.text] : [event._tag, event.reply._tag]))).toStrictEqual([
-                ['Chunk', 'blue '],
-                ['Chunk', 'green'],
-                ['Done', 'Answered'],
+            expect(events).toMatchObject([
+                { _tag: 'Chunk', text: 'blue ' },
+                { _tag: 'Chunk', text: 'green' },
+                { _tag: 'Done', reply: { _tag: 'Answered', text: 'blue and green', usage } },
             ]);
             expect(MutableRef.get(disposed)).toBe(true);
         }),

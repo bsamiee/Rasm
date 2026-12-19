@@ -22,7 +22,7 @@ const answering = Effect.fnUntraced(function* ({ replies = [], streams = [], key
     return yield* withCircuitBreaker(Catalog, client, { key });
 });
 
-const retryAfter = Effect.match({ onFailure: ({ reason }: Effect.Error<ReturnType<Effect.Success<ReturnType<typeof answering>>['read']>>) => ('retryAfter' in reason ? reason.retryAfter : undefined), onSuccess: Function.constUndefined });
+const outcome = Effect.match({ onFailure: ({ reason }: Effect.Error<ReturnType<Effect.Success<ReturnType<typeof answering>>['read']>>) => ({ _tag: reason._tag, ...('retryAfter' in reason && { retryAfter: reason.retryAfter }) }), onSuccess: Function.identity });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDura
         Effect.fnUntraced(function* ({ reply, refusedFor }) {
             const client = yield* answering({ replies: [reply, Effect.succeed('served')] });
             yield* Effect.exit(client.read());
-            assert.deepStrictEqual(yield* retryAfter(client.read()), refusedFor);
+            assert.deepStrictEqual(yield* outcome(client.read()), refusedFor === undefined ? 'served' : { _tag: 'Unavailable', retryAfter: refusedFor });
         }),
     );
 
@@ -50,7 +50,7 @@ layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDura
             const client = yield* answering({ replies: [unavailable, Effect.succeed('served')] });
             yield* Effect.flip(client.read());
             yield* TestClock.adjust('4999 millis');
-            assert.deepStrictEqual(yield* retryAfter(client.read()), Duration.millis(1));
+            assert.deepStrictEqual(yield* outcome(client.read()), { _tag: 'Unavailable', retryAfter: Duration.millis(1) });
             yield* TestClock.adjust('1 millis');
             assert.strictEqual(yield* client.read(), 'served');
         }),
@@ -63,7 +63,7 @@ layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDura
             yield* Effect.flip(client.read());
             yield* TestClock.adjust('5 seconds');
             yield* Effect.flip(client.read());
-            assert.deepStrictEqual(yield* retryAfter(client.read()), Duration.seconds(20));
+            assert.deepStrictEqual(yield* outcome(client.read()), { _tag: 'Unavailable', retryAfter: Duration.seconds(20) });
         }),
     );
 
@@ -75,7 +75,7 @@ layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDura
         Effect.fnUntraced(function* ({ key, refusedFor }) {
             const client = yield* answering({ replies: [unavailable, Effect.succeed('served')], key });
             yield* Effect.flip(client.read());
-            assert.deepStrictEqual(yield* retryAfter(client.write()), refusedFor);
+            assert.deepStrictEqual(yield* outcome(client.write()), refusedFor === undefined ? 'served' : { _tag: 'Unavailable', retryAfter: refusedFor });
         }),
     );
 
@@ -88,7 +88,7 @@ layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDura
         Effect.fnUntraced(function* ({ first, refusedFor }) {
             const client = yield* answering({ streams: [first, Stream.make(2, 5)] });
             yield* client.watch().pipe(Stream.runDrain, Effect.exit);
-            assert.deepStrictEqual(yield* client.watch().pipe(Stream.runDrain, retryAfter), refusedFor);
+            assert.deepStrictEqual(yield* client.watch().pipe(Stream.runCollect, outcome), refusedFor === undefined ? [2, 5] : { _tag: 'Unavailable', retryAfter: refusedFor });
         }),
     );
 

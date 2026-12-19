@@ -14,13 +14,15 @@ import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
 import { daemonClient } from 'nx/src/daemon/client/client';
 import { formatProjectGraphError, isProjectConfigurationsError, LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
+import { InProcessTaskHasher } from 'nx/src/hasher/task-hasher';
 import { getFilesForOutputsBatch } from 'nx/src/native';
 import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
 import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
+import { createProjectRootMappings } from 'nx/src/project-graph/utils/find-project-for-path';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 import { type RunnerTestCase, test, TestRunner, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -254,8 +256,15 @@ class Workspace {
         return new Set(getFilesForOutputsBatch(this.root, [Workspace.outputs(task)]).flat());
     }
     hashed(task: Task, variables: NodeJS.ProcessEnv = process.env) {
+        const { graph } = task;
         const { tasks, task: found } = scheduled(task);
-        return this.#entered.pipe(Effect.andThen(Effect.promise(() => createTaskHasher(task.graph, readNxJsonFromDisk(this.root)).hashTask(found, tasks, variables, this.root))), Effect.map(Struct.get('value')), Effect.scoped, Effect.runPromise);
+        return this.#entered.pipe(
+            Effect.andThen(Effect.promise(() => getNxWorkspaceFilesFromContext(this.root, Object.fromEntries(createProjectRootMappings(graph.nodes)), false))),
+            Effect.flatMap(({ externalReferences }) => Effect.promise(() => new InProcessTaskHasher(graph, readNxJsonFromDisk(this.root), externalReferences ?? null, {}).hashTask(found, tasks, variables, this.root))),
+            Effect.map(Struct.get('value')),
+            Effect.scoped,
+            Effect.runPromise,
+        );
     }
     planned(task: Task) {
         const { target, id } = scheduled(task).task;

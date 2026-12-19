@@ -1,8 +1,8 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
+import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { SearchError } from '@rasm/search/errors';
-import { ErrorReporter, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { ErrorReporter, Result, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,16 +13,18 @@ const FOREIGN_JSON = Schema.toCodecJson(AutomationError.Foreign);
 const THROWN_JSON = Schema.toCodecJson(AutomationError.Thrown);
 const ABSENT_JSON = { _tag: 'AutomationError', reason: 'absent', values: [], message: 'window absent' } as const;
 const SEARCH_JSON = { _tag: 'SearchError', reason: { _tag: 'Ambiguous' }, subject: 'button', query: 'Save', candidates: ['Save', 'Save As'], message: 'Multiple button matching Save, nearest: Save and Save As' } as const;
+const formatIssue = SchemaIssue.makeFormatterDefault();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(AutomationError, () => {
-    it.prop('reads back each reason it writes', { tag: ACTIONABLE_TAG, values: Schema.Array(Schema.String).check(Schema.isMaxLength(4)), message: Schema.String, recoverySuggestion: Schema.UndefinedOr(Schema.String) }, ({ tag, values, message, recoverySuggestion }) => {
+    it.prop('translates the leading letter of each actionable reason on the wire', { tag: ACTIONABLE_TAG, values: Schema.Array(Schema.String).check(Schema.isMaxLength(4)), message: Schema.String, recoverySuggestion: Schema.UndefinedOr(Schema.String) }, ({ tag, values, message, recoverySuggestion }) => {
         const suggested = recoverySuggestion !== undefined && { recoverySuggestion };
-        const encoded = Schema.encodeSync(STATED_JSON)(AutomationError.make({ reason: { _tag: tag }, values, message, ...suggested }));
-        assert.deepStrictEqual<unknown>(encoded, { _tag: 'AutomationError', reason: String.uncapitalize(tag), values, message, ...suggested });
-        const decoded = Schema.decodeSync(STATED_JSON, STRICT)(encoded);
-        assert.deepStrictEqual({ reason: decoded.reason, values: decoded.values, message: decoded.message, recoverySuggestion: decoded.recoverySuggestion }, { reason: { _tag: tag }, values, message, recoverySuggestion });
+        const stated = { reason: { _tag: tag }, values, message, ...suggested };
+        const wire = { _tag: 'AutomationError', reason: tag.slice(0, 1).toLowerCase() + tag.slice(1), values, message, ...suggested };
+        assert.deepStrictEqual<unknown>(Schema.encodeSync(STATED_JSON)(AutomationError.make(stated)), wire);
+        const decoded = Schema.decodeSync(STATED_JSON, STRICT)(wire);
+        assert.deepStrictEqual({ reason: decoded.reason, values: decoded.values, message: decoded.message, recoverySuggestion: decoded.recoverySuggestion }, { ...stated, recoverySuggestion });
     });
 
     it.each([
@@ -35,7 +37,11 @@ describe(AutomationError, () => {
     });
 
     it.each([{ code: 'absent' }, { code: 'custom', module: 'AutomationError' }] as const)('refuses to report %o, which would read back as another reason', (reason) => {
-        assert.isTrue(Result.isFailure(Result.try(() => AutomationError.of({ _tag: 'Reported', ...reason }, 'window'))));
+        const failure = Result.try(() => AutomationError.of({ _tag: 'Reported', ...reason }, 'window')).pipe(Result.flip, Result.getOrThrow);
+        assertInstanceOf(failure, Error);
+        const cause: unknown = failure.cause;
+        assertTrue(SchemaIssue.isIssue(cause));
+        assert.include(formatIssue(cause), 'non-colliding AutomationError reason');
     });
 
     it('leaves its cause out of its own codec', () => {

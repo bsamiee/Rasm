@@ -119,7 +119,10 @@ const Agent = {
         { stopSignal, ...options }: ChatMarkdown.Options<RPart> & { readonly recipient?: string | undefined; readonly stopSignal?: Effect.Effect<void> | undefined } = {},
     ) {
         const recorded = yield* Ref.make(Chunk.empty<Response.StreamPart<Tools, Mode>>());
-        const deltas = Stream.filterMapEffect(parts, (part) => (part.type === 'text-delta' ? Effect.succeed(Result.succeed(part.delta)) : Ref.update(recorded, Chunk.append(part)).pipe(Effect.as(Result.failVoid))));
+        const deltas = Stream.filterMapEffect(parts, (part) => {
+            const capture = part.type === 'tool-approval-request' || part.type === 'tool-call' || part.type === 'finish' ? Ref.update(recorded, Chunk.append(part)) : Effect.void;
+            return Effect.as(capture, part.type === 'text-delta' ? Result.succeed(part.delta) : Result.failVoid);
+        });
         const markdown = yield* ChatMarkdown.stream(thread, UndefinedOr.match(stopSignal, { onUndefined: () => deltas, onDefined: (signal) => Stream.interruptWhen(deltas, signal) }), options);
         const seen = Chunk.toReadonlyArray(yield* Ref.get(recorded));
         return { markdown, approvalRequests: seen.filter((part) => part.type === 'tool-approval-request'), toolCalls: seen.filter((part) => part.type === 'tool-call'), finishReason: Array.findLast(seen, (part) => part.type === 'finish').pipe(Option.map(({ reason }) => reason)) };
