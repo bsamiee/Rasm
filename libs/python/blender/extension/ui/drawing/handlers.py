@@ -65,17 +65,13 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
 
         def callback(pointer: Option[tuple[int, int]]) -> None:
             context = bpy.context
-            match context.area, context.region:
-                case bpy.types.Area() as area, bpy.types.Region() as live if region.default_value(live.type) == live.type and self.area.matches(area):
-                    canvas = Canvas.of(area, live, "POST_PIXEL" if pointer.is_some() else self.draw_type, pointer)
-                    match reported(canvas.metrics):
-                        case Some(Some(state)):
-                            with canvas.drawn():
-                                self.drawn(state, canvas)
-                        case _:
-                            return
-                case _:
-                    pass
+            area, live = context.area, context.region
+            if area is None or live is None or region.default_value(live.type) != live.type or not self.area.matches(area):
+                return
+            canvas = Canvas.of(area, live, "POST_PIXEL" if pointer.is_some() else self.draw_type, pointer)
+            if (state := reported(canvas.metrics)).is_some() and (held := state.value).is_some():
+                with canvas.drawn():
+                    self.drawn(held.value, canvas)
 
         return (PROGRAMS, *refreshing(identity, self.refreshes, refreshed)), callback
 
@@ -123,10 +119,11 @@ class Signal:
     @contextmanager
     def followed(self, refresh: Callable[[], Outcome[None]]) -> Generator[Outcome[None]]:
         """Holds drawing refresh until release."""
-        with ExitStack() as stack:
-            self.refreshes.append(refresh)
-            stack.callback(self.refreshes.remove, refresh)
+        self.refreshes.append(refresh)
+        try:
             yield Ok(None)
+        finally:
+            self.refreshes.remove(refresh)
 
     def fired(self, *, changed: bool = True, refresh_popup: bool = False) -> Outcome[None]:
         """Tags only matching regions via `Region.tag_redraw()` (and active `region_popup.tag_refresh_ui()` when requested)."""

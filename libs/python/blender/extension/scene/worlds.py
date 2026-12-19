@@ -28,11 +28,11 @@ from ..data.rna.descriptors import Descriptor, Value, written
 from ..data.rna.enums import choices
 from ..data.rna.paths import RnaPath, rooted
 from ..data.rna.properties import reconciling
-from ..data.rna.snapshots import assigned
+from ..data.rna.snapshots import assigned, Snapshot
 from ..errors import HostReason
 from ..nodes.addressing import owned
 from ..nodes.expressions import lowered
-from ..nodes.graph import Graph, Members
+from ..nodes.graph import Graph
 from ..nodes.images import Loaded
 from ..nodes.interface import item_key
 from ..nodes.reconcile import reconciled
@@ -166,14 +166,15 @@ def shaders(lighting: Term, overrides: Iterable[tuple[Term, Term]] = ()) -> Outc
 
     def joined_ray(shader: Term, override: tuple[Term, Term]) -> Expr:
         mask, alternate = override
-        return Expr(kind=bpy.types.ShaderNodeMixShader, inputs=(("Fac", mask), ("Shader", shader), ("Shader_001", alternate)), socket="Shader")
+        return Expr.of(bpy.types.ShaderNodeMixShader, mask, shader, alternate, socket_type=bpy.types.NodeSocketShader)
 
     surface = reduce(joined_ray, overrides, lighting)
-    return lowered(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", surface),), members={"is_active_output": True}))
+    return lowered(bpy.types.ShaderNodeTree, Expr.of(bpy.types.ShaderNodeOutputWorld, surface, members={"is_active_output": True}))
 
 
 def world_graph(environment: Environment) -> Outcome[Graph]:
     """Builds world graph from switched-on ray slots, each source node under its slot key."""
+    window = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Window", socket_type=bpy.types.NodeSocketVector)
 
     def image(kind: type[bpy.types.Node], key: Key, path: str, inputs: tuple[tuple[str, Term], ...], members: Mapping[str | RnaPath, Value]) -> Expr:
         values: dict[str | RnaPath, Value] = {**members, **({} if path else {"image": None})}
@@ -195,23 +196,28 @@ def world_graph(environment: Environment) -> Outcome[Graph]:
                 rotated: dict[str | RnaPath, Value] = dict[str | RnaPath, Value]() if backdrop.use_sun else {("texture_mapping", "rotation"): (0.0, 0.0, backdrop.rotation)}
                 return image(bpy.types.ShaderNodeTexEnvironment, key, backdrop.path, (), {"projection": backdrop.projection, **rotated})
             case BackdropSource.GRADIENT:
-                window = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Window", socket_type=bpy.types.NodeSocketVector)
                 return mixed(window["Y"], (*backdrop.bottom[:], 1.0), (*backdrop.top[:], 1.0)).keyed(key)
             case BackdropSource.IMAGE:
-                return image(bpy.types.ShaderNodeTexImage, key, backdrop.path, (("Vector", Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Window", socket_type=bpy.types.NodeSocketVector)),), {})
+                return image(bpy.types.ShaderNodeTexImage, key, backdrop.path, (("Vector", window),), {})
             case None:
                 still = not backdrop.use_sun
-                values = {prop.identifier: Descriptor(root=Sky, prop=prop).read(backdrop.sky) for prop in SKY}
-                toward = SunPosition.toward(numpy.asarray(values["sun_rotation"], dtype=numpy.float64), numpy.asarray(values["sun_elevation"], dtype=numpy.float64))
-                scattering = dict[str | RnaPath, Value]((name, value) for name, value in values.items() if still or name not in FOLLOWED)
-                direction: dict[str | RnaPath, Value] = {"sun_direction": tuple(float(value) for value in toward)} if still else dict[str | RnaPath, Value]()
-                sky_type = backdrop.source or SKY_DEFAULT
-                members: Members = {"sky_type": sky_type, ("texture_mapping", "rotation"): (0.0, 0.0, 0.0), **scattering, "sun_disc": bool(scattering.get("sun_disc", True)) and still, **direction}
+                sky = backdrop.sky
+                scattering = {prop.identifier: Descriptor(root=Sky, prop=prop).read(sky) for prop in SKY if still or prop.identifier not in FOLLOWED}
+                sun: dict[str, Value] = (
+                    {
+                        "sun_direction": tuple(
+                            map(float, SunPosition.toward(numpy.asarray(scattering["sun_rotation"], dtype=numpy.float64), numpy.asarray(scattering["sun_elevation"], dtype=numpy.float64)))
+                        )
+                    }
+                    if still
+                    else {"sun_disc": False}
+                )
+                members: dict[str | RnaPath, Value] = {"sky_type": backdrop.source or SKY_DEFAULT, ("texture_mapping", "rotation"): (0.0, 0.0, 0.0), **scattering, **sun}
                 return Expr(kind=bpy.types.ShaderNodeTexSky, members=members, socket="Color", socket_type=bpy.types.NodeSocketColor, key=Some(key))
 
     def background(source: Key, backdrop: Backdrop) -> Expr:
         tinted = mixed(1.0, sourced(source, backdrop), (*backdrop.tint[:], 1.0), blend="MULTIPLY")
-        return Expr(kind=bpy.types.ShaderNodeBackground, inputs=(("Color", tinted), ("Strength", backdrop.strength)), socket="Background")
+        return Expr.of(bpy.types.ShaderNodeBackground, tinted, backdrop.strength, socket_type=bpy.types.NodeSocketShader)
 
     (first, lighting), *overrides = active_slots(environment)
     return shaders(background(first.source, lighting), ((Expr(kind=bpy.types.ShaderNodeLightPath, socket=slot.value), background(slot.source, backdrop)) for slot, backdrop in overrides))
@@ -230,31 +236,43 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
     """
     predecessor = option.of_optional(scene.world)
 
-    def displayed(attached: Attached[Environment], world: bpy.types.World) -> Outcome[bpy.types.World]:
-        def configured(tree: bpy.types.NodeTree) -> Outcome[None]:
-            environment = attached.struct(tree)
-            return assigned(environment, values).bind(lambda _: world_graph(environment)).bind(lambda graph: reconciled(graph, tree, identity)).map(lambda _: None)
-
-        return tree_of(world).bind(configured).bind(lambda _: written(scene, ("world",), world)).map(lambda _: world)
-
     def built() -> Outcome[bpy.types.World]:
         name = f"{scene.name} {label(row.key)}"
         return kept_block(catch(bpy.data.worlds.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)), emptied)
 
     with ExitStack() as rollback:
-        rollback.callback(written, scene, ("world",), predecessor.to_optional())
-        return retained(
-            WorldEnvironment.attachment.bound(identity).bind(
-                lambda attached: (
-                    predecessor
-                    .filter(lambda world: row.marked(identity, world).is_some())
-                    .map(partial(displayed, attached))
-                    .default_with(lambda: row.made(identity, built, of=predecessor, filled=partial(displayed, attached), scope=Some(rollback)))
+
+        def displayed(attached: Attached[Environment], world: bpy.types.World) -> Outcome[bpy.types.World]:
+            def configured(tree: bpy.types.NodeTree) -> Outcome[bool]:
+                environment = attached.struct(tree)
+                requested = Snapshot.of(Environment, values)
+                return (
+                    Snapshot
+                    .capture(environment, Some(requested.selection(environment)), inactive=True)
+                    .map(lambda before: rollback.callback(before.apply, environment))
+                    .bind(lambda _: assigned(environment, values))
+                    .bind(lambda _: world_graph(environment))
+                    .bind(lambda graph: reconciled(graph, tree, identity, scope=Some(rollback)))
                 )
-            ),
-            rollback,
-            scope,
-        )
+
+            return (
+                tree_of(world)
+                .bind(configured)
+                .bind(lambda _: written(scene, ("world",), world))
+                .map(lambda _: rollback.callback(written, scene, ("world",), predecessor.to_optional()))
+                .map(lambda _: world)
+            )
+
+        def acquired(attached: Attached[Environment]) -> Outcome[bpy.types.World]:
+            return (
+                predecessor
+                .filter(lambda world: row.marked(identity, world).is_some())
+                .map(Ok)
+                .default_with(lambda: row.made(identity, built, of=predecessor, scope=Some(rollback)))
+                .bind(partial(displayed, attached))
+            )
+
+        return retained(WorldEnvironment.attachment.bound(identity).bind(acquired), rollback, scope)
 
 
 def reverted(row: Ownership[bpy.types.World], scene: bpy.types.Scene, identity: Identity) -> Outcome[Option[int]]:
@@ -276,16 +294,18 @@ def followers(tree: bpy.types.NodeTree, identity: Identity) -> Outcome[tuple[tup
 
     def followed(backdrop: Backdrop, source: bpy.types.Node) -> tuple[tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float], ...]:
         match source:
-            case bpy.types.ShaderNodeTexSky() as sky if backdrop.source == sky.sky_type and backdrop.use_sun:
+            case bpy.types.ShaderNodeTexSky() as sky if (backdrop.source or SKY_DEFAULT) == sky.sky_type:
                 return ((sky, 0.0),)
-            case bpy.types.ShaderNodeTexEnvironment() as picture if backdrop.source == BackdropSource.HDRI.name and backdrop.use_sun:
+            case bpy.types.ShaderNodeTexEnvironment() as picture if backdrop.source == BackdropSource.HDRI.name:
                 return ((picture, backdrop.heading),)
             case _:
                 return ()
 
     def found(environment: Environment) -> tuple[tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float], ...]:
         marked = owned(tree, identity)
-        return tuple(follower for slot, backdrop in active_slots(environment) for source in option.of_optional(marked.get(slot.source)).to_list() for follower in followed(backdrop, source))
+        return tuple(
+            follower for slot, backdrop in active_slots(environment) if backdrop.use_sun for source in option.of_optional(marked.get(slot.source)).to_list() for follower in followed(backdrop, source)
+        )
 
     return WorldEnvironment.attachment.bound(identity).map(lambda attached: found(attached.struct(tree)) if attached.stored(tree) else ())
 

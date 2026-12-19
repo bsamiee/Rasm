@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from contextvars import Context
-import copy
 from functools import partial
 import math
 
@@ -77,14 +76,12 @@ def test_perceptual_difference_resolves_highlights_above_reference_white(ocio_co
     assert compared.measures[Metric.FLIP] > 0.0
 
 
-def test_untagged_view_uses_the_display_encoding_when_only_raw_is_active(ocio_config: PyOpenColorIO.Config) -> None:
+def test_untagged_view_uses_the_display_encoding_when_only_raw_is_active(raw_display_config: PyOpenColorIO.Config) -> None:
     """Raw is an OCIO data view even when the display has an encoding in its inactive views."""
-    config = copy.deepcopy(ocio_config)
-    config.setActiveViews("Raw")
     display = "sRGB - Display"
-    assert config.getDefaultView(display) == "Raw"
+    assert raw_display_config.getDefaultView(display) == "Raw"
     view = DisplayView(display=display, view="Raw")
-    (encoding,) = view.display_colorspace(config).to_list()
+    (encoding,) = view.display_colorspace(raw_display_config).to_list()
     assert encoding.getName() == display
 
 

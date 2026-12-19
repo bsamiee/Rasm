@@ -29,13 +29,11 @@ from rasm.records.faults import Fault, Faults, joined, Outcome, Reason
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 ACES_RGC_LOOK: Final = "ACES 2.0 - Reference Gamut Compression"
+WHITE_POINT_TYPE: Final = "White Point"
+WHITE_POINT_INPUTS: Final = tuple(tuple(StockInput(node=bpy.types.CompositorNodeColorBalance, input=f"{side} {field}") for field in ("Temperature", "Tint")) for side in ("Input", "Output"))
 WHITES: Final = tuple(
-    InterfacePanel.of(
-        key,
-        Interface(inputs=tuple(Socket(key=field.lower(), kind=StockInput(node=bpy.types.CompositorNodeColorBalance, input=f"{side} {field}")) for field in ("Temperature", "Tint"))),
-        description=description,
-    )
-    for key, side, description in (("source", "Input", "Frame white"), ("target", "Output", "Output white"))
+    InterfacePanel.of(key, Interface(inputs=tuple(Socket(key=stock.input.split()[-1].lower(), kind=stock) for stock in stocks)), description=description)
+    for (key, description), stocks in zip((("source", "Frame white"), ("target", "Output white")), WHITE_POINT_INPUTS)
 )
 TEMPERATURE: Final = WHITES[0].inputs[0]
 MIXER: Final = InterfacePanel.of(
@@ -84,7 +82,7 @@ class WhiteBalance(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Adapts straight scene-linear color between the white points through Blender 5.4 Color Balance white point sockets."""
-        return Ok(color_balance(shell.color, "White Point", inputs=shell.stock(*WHITES)))
+        return Ok(color_balance(shell.color, WHITE_POINT_TYPE, inputs=shell.stock(*WHITES)))
 
 
 class Primaries(CompositorRecord, frozen=True, kw_only=True):
@@ -144,24 +142,24 @@ def reference_gamut_compression(config: PyOpenColorIO.Config, space: str, enteri
             else bracketed(config, PyOpenColorIO.ROLE_INTERCHANGE_SCENE, PyOpenColorIO.BuiltinTransform(style="ACES-LMT - ACES 1.3 Reference Gamut Compression"), working=name)
         )
 
-    def stepped(current: Outcome[Expr], operation: PyOpenColorIO.Transform) -> Outcome[Expr]:
-        def applied(color: Expr) -> Outcome[Expr]:
-            match operation:
-                case PyOpenColorIO.MatrixTransform() as matrix_op:
-                    return Ok(matrix_step(color, matrix_op))
-                case PyOpenColorIO.FixedFunctionTransform() as fixed_op if fixed_op.getStyle() == PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13:
-                    lim_c, lim_m, lim_y, thr_c, thr_m, thr_y, pwr = fixed_op.getParams()
-                    return Ok(color_ops.gamut_compression(color, limits=(lim_c, lim_m, lim_y), thresholds=(thr_c, thr_m, thr_y), power=pwr))
-                case _:
-                    return Error(Fault.of(Reason.OUTSIDE, ACES_RGC_LOOK, type(operation).__name__, member="MatrixTransform or FIXED_FUNCTION_ACES_GAMUT_COMP_13"))
+    def applied(operation: PyOpenColorIO.Transform, color: Expr) -> Outcome[Expr]:
+        match operation:
+            case PyOpenColorIO.MatrixTransform():
+                return Ok(matrix_step(color, operation))
+            case PyOpenColorIO.FixedFunctionTransform() if operation.getStyle() == PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13:
+                lim_c, lim_m, lim_y, thr_c, thr_m, thr_y, power = operation.getParams()
+                return Ok(color_ops.gamut_compression(color, limits=(lim_c, lim_m, lim_y), thresholds=(thr_c, thr_m, thr_y), power=power))
+            case _:
+                return Error(Fault.of(Reason.OUTSIDE, ACES_RGC_LOOK, type(operation).__name__, member="MatrixTransform or FIXED_FUNCTION_ACES_GAMUT_COMP_13"))
 
-        return current.bind(applied)
-
-    def lowered(built: PyOpenColorIO.Processor) -> Outcome[Expr]:
-        operations = tuple(built.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform())
-        return reduce(stepped, operations, Ok(entering))
-
-    return color_space(config, space).map(PyOpenColorIO.ColorSpace.getName).bind(transform_for).bind(partial(processor, config)).bind(lowered)
+    return (
+        color_space(config, space)
+        .map(PyOpenColorIO.ColorSpace.getName)
+        .bind(transform_for)
+        .bind(partial(processor, config))
+        .map(lambda built: built.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform())
+        .bind(lambda operations: reduce(lambda current, operation: current.bind(partial(applied, operation)), operations, Ok(entering)))
+    )
 
 
 def unread(entry: bpy.types.SceneCompositorEffect) -> Faults:
@@ -211,4 +209,4 @@ gamut_compression: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ACES_RGC_LOOK", "MIXER", "REMAP", "TEMPERATURE", "Primaries", "gamut_compression", "primaries", "unread", "white_balance"]
+__all__ = ["ACES_RGC_LOOK", "MIXER", "REMAP", "TEMPERATURE", "WHITE_POINT_INPUTS", "WHITE_POINT_TYPE", "Primaries", "gamut_compression", "primaries", "unread", "white_balance"]

@@ -138,14 +138,11 @@ def test_modal_track_commit_undo_and_redo(addon: ModuleType, ui_pump: UiPump, sc
         assert held.applied == [pytest.approx(initial + commit)]
         assert held.released == [pytest.approx(initial)]
 
-        area, region = ui_pump.area()
-        with bpy.context.temp_override(window=held.window, area=area, region=region):
-            assert bpy.ops.ed.undo() == {"FINISHED"}
-        assert held.target.location.z == pytest.approx(initial)
-        area, region = ui_pump.area()
-        with bpy.context.temp_override(window=held.window, area=area, region=region):
-            assert bpy.ops.ed.redo() == {"FINISHED"}
-        assert held.target.location.z == pytest.approx(initial + commit)
+        for change, expected in ((bpy.ops.ed.undo, initial), (bpy.ops.ed.redo, initial + commit)):
+            area, region = ui_pump.area()
+            with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
+                assert change() == {"FINISHED"}
+            assert held.target.location.z == pytest.approx(expected)
 
 
 @pytest.mark.blender_ui

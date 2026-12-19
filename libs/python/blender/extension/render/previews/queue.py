@@ -330,7 +330,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
                 for handlers in (bpy.app.handlers.render_complete, bpy.app.handlers.render_cancel, bpy.app.handlers.render_post, bpy.app.handlers.frame_change_post)
             ),
             *(UnitHandler(handlers=handlers, body=on_global_event) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
-            *(Subscription(owner=editor, setting=editor.bl_rna.properties[name], body=on_view) for name in ("image", "render_scene", "render_slot", "render_stage", "render_display_compositor")),
+            *Subscription.on(editor, "image", "render_scene", "render_slot", "render_stage", "render_display_compositor", body=on_view),
         )
 
 

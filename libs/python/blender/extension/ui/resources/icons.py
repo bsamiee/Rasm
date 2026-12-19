@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import closing, contextmanager
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Literal, TYPE_CHECKING
@@ -39,62 +39,57 @@ type Widget = Callable[[bpy.types.ThemeUserInterface], bpy.types.ThemeWidgetColo
 class _IconSet:
     """Owns native preview IDs, lazily rasterized masters, and explicitly declared quarter-turns."""
 
-    __slots__ = ("collection", "coverage", "folder", "turned")
+    __slots__ = ("alpha", "collection", "folder", "turned")
 
     def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, folder: Path, /) -> None:
         self.collection, self.folder = collection, folder
-        self.coverage: dict[Path, NDArray[numpy.float32]] = {}
+        self.alpha: Callable[[Path], NDArray[numpy.float32]] = cache(partial(_rasterized, collection))
         self.turned: dict[Path, Path] = {}
 
     def master(self, source: Path, /) -> bool:
         return source.suffix == ".svg" and not source.is_absolute() and ".." not in source.parts and (self.folder / source).is_file()
 
-    def alpha(self, source: Path, /) -> NDArray[numpy.float32]:
-        """Returns bottom-first alpha from the native rasterizer."""
-        match self.coverage.get(source):
-            case numpy.ndarray() as held:
-                return held
-            case _:
-                held = self.coverage[source] = self.rasterized(source)
-                return held
-
-    def rasterized(self, source: Path, /) -> NDArray[numpy.float32]:
-        name = source.as_posix()
-        preview = self.collection.load(name, str(self.folder / source), "IMAGE")
-        try:
-            size = preview.image_size
-            pixels = numpy.empty((size[1], size[0], 4), dtype=numpy.float32)
-            preview.image_pixels_float.foreach_get(pixels.ravel())
-            return numpy.ascontiguousarray(pixels[..., 3])
-        finally:
-            del self.collection[name]
-
     def icon(self, source: Path, /) -> Outcome[IconValue]:
         """Resolves one packaged icon to its runtime color variants."""
         turned = self.turned.get(source)
-        master = source if turned is None else turned
-        match self.master(master):
-            case True:
-                try:
-                    pixels = self.alpha(master)
-                    return Ok(partial(self.tinted, (source, turned), numpy.rot90(pixels) if turned is not None else pixels))
-                except (OSError, RuntimeError, ValueError) as error:
-                    return Error(Fault.of(HostReason.REFUSED, self.folder / source, error))
-            case False:
-                return Error(Fault.of(Reason.ABSENT, self.folder, member=source))
+        master = turned or source
+        if not self.master(master):
+            return Error(Fault.of(Reason.ABSENT, self.folder, member=source))
+        try:
+            coverage = numpy.rot90(self.alpha(self.folder / master), k=int(turned is not None))
+            return Ok(partial(self.tinted, (source, turned), coverage))
+        except (OSError, RuntimeError, ValueError) as error:
+            return Error(Fault.of(HostReason.REFUSED, self.folder / source, error))
 
     def tinted(self, source: tuple[Path, Path | None], coverage: NDArray[numpy.float32], color: Color, /) -> int:
         """Reuses immutable premultiplied preview pixels across every draw of a color variant."""
         channels = tuple(round(min(1.0, max(0.0, value)) * 255.0) for value in color)
         name = repr((source, channels))
-        match self.collection.get(name):
-            case bpy.types.ImagePreview() as preview:
-                return preview.icon_id
-            case _:
-                tinted = numpy.rint(coverage[..., None] * (channels[3] / 255.0) * numpy.asarray((*channels[:3], 255), dtype=numpy.float32)).astype(numpy.uint8)
-                preview = self.collection.new(name)
+        preview: bpy.types.ImagePreview | None = self.collection.get(name)
+        if preview is None:
+            tinted = numpy.rint(coverage[..., None] * (channels[3] / 255.0) * numpy.asarray((*channels[:3], 255), dtype=numpy.float32)).astype(numpy.uint8)
+            preview = self.collection.new(name)
+            try:
                 filled_u8(preview, tinted)
-                return preview.icon_id
+            except BaseException:
+                del self.collection[name]
+                raise
+        return preview.icon_id
+
+
+def _rasterized(collection: bpy.utils.previews.ImagePreviewCollection, source: Path, /) -> NDArray[numpy.float32]:
+    """Returns bottom-first alpha from the native rasterizer."""
+    name = source.as_posix()
+    preview = collection.load(name, str(source), "IMAGE")
+    try:
+        dimensions = [0, 0]
+        preview.image_size.foreach_get(dimensions)
+        width, height = dimensions
+        pixels = numpy.empty((height, width, 4), dtype=numpy.float32)
+        preview.image_pixels_float.foreach_get(pixels.ravel())
+        return numpy.ascontiguousarray(pixels[..., 3])
+    finally:
+        del collection[name]
 
 
 @contextmanager
@@ -117,10 +112,12 @@ class Icons(msgspec.Struct, frozen=True, kw_only=True):
         @contextmanager
         def turning() -> Generator[Outcome[None]]:
             icons = _ICONS[identity]
-            with_variants = accumulated(Ok(None) if icons.master(master) else Error(Fault.of(Reason.ABSENT, icons.folder, member=master)) for master in self.turned.values())
-            prior = icons.turned.copy()
+            with_variants = accumulated(Ok(None) if icons.master(master) else Error(Fault.of(Reason.ABSENT, icons.folder, member=master)) for master in self.turned.values()).map(lambda _: None)
+            prior = icons.turned
             try:
-                yield with_variants.map(lambda _: icons.turned.update(self.turned))
+                if with_variants.is_ok():
+                    icons.turned = {**prior, **self.turned}
+                yield with_variants
             finally:
                 icons.turned = prior
 

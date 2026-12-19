@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Final, overload
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 
@@ -38,9 +38,6 @@ NATIVE_NODES: Final[Mapping[type[bpy.types.NodeTree], Mapping[type[bpy.types.Nod
         bpy.types.ShaderNodeGroup: bpy.types.GeometryNodeGroup,
     }),
 })
-
-
-GROUP_NODES: Final[tuple[type[bpy.types.Node], ...]] = tuple(dict.fromkeys(table.get(bpy.types.ShaderNodeGroup, bpy.types.ShaderNodeGroup) for table in NATIVE_NODES.values()))
 
 
 OUTPUT_NODES: Final[tuple[type[bpy.types.Node], ...]] = (bpy.types.ShaderNodeOutputMaterial, bpy.types.ShaderNodeOutputWorld, bpy.types.ShaderNodeOutputLight, bpy.types.NodeGroupOutput)
@@ -165,7 +162,7 @@ def endpoints(link: bpy.types.NodeLink, /) -> tuple[bpy.types.Node, bpy.types.No
 
 def group_tree(node: bpy.types.Node, /) -> Option[bpy.types.NodeTree]:
     """Returns the tree a group node points at, Nothing for any other node or an empty group node."""
-    return struct_at(node, ("node_tree",), bpy.types.NodeTree) if isinstance(node, GROUP_NODES) else NOTHING
+    return struct_at(node, ("node_tree",), bpy.types.NodeTree)
 
 
 def active_output(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeGroupOutput]:

@@ -88,12 +88,10 @@ def release(identity: Identity, scene: bpy.types.Scene, key: Key, /, *, scope: O
             for owner, receipt in sorted(remaining.items(), key=lambda item: 0 if isinstance(item[1], Snapshot) else item[1][2])
             if not isinstance(receipt, Snapshot) and receipt[2] > position
         )
-        successors = {path: next((owner for owner, _, held_before in later if path in held_before), None) for path in before}
+        successors = {path: owner for owner, _, held_before in reversed(later) for path in held_before if path in before}
         updated: dict[Key, Held] = remaining | {
             owner: (
-                Snapshot.of(
-                    bpy.types.Scene, held_before | {path: before[path] for path, successor in successors.items() if successor == owner and held_before[path] == after.get(path, held_before[path])}
-                ),
+                Snapshot.of(bpy.types.Scene, held_before | {path: before[path] for path in held_before if successors.get(path) == owner and held_before[path] == after.get(path, held_before[path])}),
                 receipt[1],
                 receipt[2],
             )
@@ -103,8 +101,7 @@ def release(identity: Identity, scene: bpy.types.Scene, key: Key, /, *, scope: O
         def restored(current: Snapshot) -> Outcome[None]:
             actual = values(current)
             change = Snapshot.of(
-                bpy.types.Scene,
-                {path: value for path, value in before.items() if successors[path] is None and (installed is None or (path in after and path in actual and actual[path] == after[path]))},
+                bpy.types.Scene, {path: value for path, value in before.items() if path not in successors and (installed is None or (path in after and path in actual and actual[path] == after[path]))}
             )
             with ExitStack() as rollback:
                 rollback.callback(lambda: identity.telemetry.faulted(current.apply(scene).outcome))

@@ -15,7 +15,7 @@ from rasm.records.fields import Case
 
 from .descriptors import converted_value, Descriptor, Value
 from .enums import case_choices
-from .paths import root_in, rooted, Struct
+from .paths import Native, root_in, rooted, Struct
 
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import WmJobTypeItems
@@ -160,13 +160,16 @@ class Count(Condition, frozen=True, kw_only=True):
 
     @override
     def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
-        return (
-            self.collection
-            .owner_of(context, item)
-            .map(lambda owner: sum(self.where.map(lambda where: where.holds(context, Some(each))).default_value(value=True) for each in getattr(owner, self.collection.prop.identifier)))
-            .filter(lambda size: self.least <= size and all(size <= bound for bound in self.most.to_list()))
-            .is_some()
-        )
+        def bounded(owner: Native, /) -> bool:
+            values = getattr(owner, self.collection.prop.identifier)
+            match self.where:
+                case Some(condition):
+                    size = sum(condition.holds(context, Some(value)) for value in values)
+                case _:
+                    size = sum(1 for _ in values)
+            return self.least <= size <= self.most.default_value(size)
+
+        return self.collection.owner_of(context, item).map(bounded).default_value(value=False)
 
     @property
     @override

@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from enum import StrEnum
+from functools import partial
 from typing import Annotated, ClassVar, Final, Self
 
 import bpy
@@ -26,7 +27,7 @@ from ...data.rna.enums import enum_choices
 from ...data.rna.paths import root_in
 from ...settings.attachments import Attached, Attachment
 from ...settings.storage import Stored
-from ...ui.drawing.canvas import Canvas, DrawType
+from ...ui.drawing.canvas import Canvas
 from ...ui.drawing.charts import Layer
 from ...ui.drawing.handlers import HandlerRefresh
 from ...ui.images.views import framed, image_type, overlaid, RESULT
@@ -79,7 +80,7 @@ class ChartImage(bpy.types.PropertyGroup):
 
 # --- [STATE] ----------------------------------------------------------------------------
 
-PATCHES: Final = Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, PublishedChart, Quad], tuple[Layer, Layer]]](
+PATCHES: Final = Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, ChartPlacement], tuple[Layer, Layer]]](
     made=lambda _identity: nullcontext(LRUCache(64)), renewed=Some(lambda held: LRUCache(held.maxsize))
 )
 
@@ -101,20 +102,22 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
     def shown(self, identity: Identity, context: bpy.types.Context) -> Option[tuple[bpy.types.Image, bpy.types.Image]]:
         """Returns the chart's image owner and actual shown image, resolving Blender 5.4 Render Viewer images cleanly."""
 
-        def owner(image: bpy.types.Image) -> bpy.types.Image:
-            return self.views.marked(identity, image).bind(lambda mark: mark.of).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block))).default_value(image)
+        def pair(image: bpy.types.Image) -> tuple[bpy.types.Image, bpy.types.Image]:
+            owner = self.views.marked(identity, image).bind(lambda mark: mark.of).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block)))
+            return owner.default_value(image), image
 
-        return editor_image(context).map(lambda image: (owner(image), image))
+        return editor_image(context).map(pair)
 
     def charted(self, identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]]]:
         """Returns the shown image's drawn chart, its panorama's chart for a chart view image, `Nothing` while the editor shows no charted image."""
 
-        def held(chart: Attached[ChartImage], image: bpy.types.Image, shown: bpy.types.Image) -> Outcome[Option[tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]]]:
+        def held(chart: Attached[ChartImage], pair: tuple[bpy.types.Image, bpy.types.Image]) -> Outcome[Option[tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]]]:
+            image, shown = pair
             return self.kept(chart, image).map(
                 lambda found: found.filter(lambda kept: chart.struct(image).shown and (kept.placement.panorama is not None) == (image != shown)).map(lambda kept: (image, kept, chart, shown))
             )
 
-        return self.charts.bound(identity).bind(lambda chart: self.shown(identity, context).starmap(lambda image, shown: held(chart, image, shown)).default_value(Ok(NOTHING)))
+        return self.charts.bound(identity).bind(lambda chart: self.shown(identity, context).map(lambda pair: held(chart, pair)).default_value(Ok(NOTHING)))
 
     def kept(self, chart: Attached[ChartImage], image: bpy.types.Image) -> Outcome[Option[PlacedChart]]:
         """Returns an image's stored chart, `Nothing` for an image no write left a chart on, its attachment group left uncreated."""
@@ -146,12 +149,42 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         return (
             self.views,
             overlaid(
-                Patches(charting=self, identity=identity).read,
-                Patches.drawn,
+                partial(self.patches, identity),
+                draw_patches,
                 self.imaged,
                 (RenderHistory.signal[identity], HandlerRefresh(handlers=bpy.app.handlers.depsgraph_update_post, ids=(bpy.types.Scene, bpy.types.Image))),
             ),
         )
+
+    def patches(self, identity: Identity, _metrics: Metrics, /) -> Outcome[Option[tuple[Layer, Layer]]]:
+        """Returns patch layers keyed by the effective view and complete aligned placement."""
+        context, config = bpy.context, PyOpenColorIO.GetCurrentConfig()
+        cache, revisions = PATCHES[identity], REVISIONS[identity]
+        scene_key = root_in(bpy.types.Scene, context).map(lambda scene: (scene.session_uid, revisions.revision(scene))).default_value((0, 0))
+
+        def computed(shown: bpy.types.Image, opacity: float, placement: ChartPlacement, view: DisplayView) -> Outcome[Option[tuple[Layer, Layer]]]:
+            key = (*scene_key, shown.session_uid, opacity, config.getCacheID(config.getCurrentContext()), view, placement)
+            if (layers := cache.get(key)) is not None:
+                return Ok(Some(layers))
+
+            def sampled(reference: NDArray[numpy.float32], pixels: NDArray[numpy.float32]) -> Outcome[Option[tuple[Layer, Layer]]]:
+                make = partial(patch_layers, placement, opacity, reference)
+                return placement.means(pixels).map(lambda samples: samples.starmap(make).map(lambda layers: cache.setdefault(key, layers)))
+
+            target = placement.chart.values(config).bind(lambda colors: view.form(config, numpy.asarray(colors, dtype=numpy.float32)))
+            plate = RenderHistory.image(identity, shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
+            return joined(sampled, target, plate)
+
+        def layered(charted: tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]) -> Outcome[Option[tuple[Layer, Layer]]]:
+            image, record, chart, shown = charted
+
+            def aligned(quad: Quad) -> Outcome[Option[tuple[Layer, Layer]]]:
+                placement = msgspec.structs.replace(record.placement, quad=quad, panorama=None)
+                return editor_view(context, shown, config).bind(partial(computed, shown, float(chart.struct(image).opacity), placement))
+
+            return record.placement.viewed.map(aligned).default_value(Ok(NOTHING))
+
+        return self.charted(identity, context).bind(lambda found: found.map(layered).default_value(Ok(NOTHING)))
 
 
 def patch_layers(placement: ChartPlacement, opacity: float, reference: NDArray[numpy.float32], homography: Homography, samples: Colors, /) -> tuple[Layer, Layer]:
@@ -169,49 +202,16 @@ def patch_layers(placement: ChartPlacement, opacity: float, reference: NDArray[n
     )
 
 
-class Patches(msgspec.Struct, frozen=True, kw_only=True):
-    """Part caching the current editor's chart patch fills and reference edges with its active OCIO view."""
+def draw_patches(state: tuple[Layer, Layer], canvas: Canvas, /) -> None:
+    """Draws the chart fills and edges in the native frame, clipped to the visible region."""
 
-    draw_type: ClassVar[DrawType] = "POST_PIXEL"
-    charting: Charting
-    identity: Identity
-
-    def read(self, _metrics: Metrics, /) -> Outcome[Option[tuple[Layer, Layer]]]:
-        """Returns cached patch layers, recomputing when scene revision, chart placement, opacity, or view changes."""
-        charting, identity, context, config = self.charting, self.identity, bpy.context, PyOpenColorIO.GetCurrentConfig()
-        cache = PATCHES[identity]
-        revisions = REVISIONS[identity]
-        scene_key = root_in(bpy.types.Scene, context).map(lambda scene: (scene.session_uid, revisions.revision(scene))).default_value((0, 0))
-
-        def layered(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], shown: bpy.types.Image) -> Outcome[Option[tuple[Layer, Layer]]]:
-            opacity = float(chart.struct(image).opacity)
-
-            def computed(quad: Quad, view: DisplayView) -> Outcome[Option[tuple[Layer, Layer]]]:
-                placement = msgspec.structs.replace(record.placement, quad=quad, panorama=None)
-                key = (*scene_key, shown.session_uid, opacity, config.getCacheID(), view, placement.chart, quad)
-
-                def build() -> Outcome[Option[tuple[Layer, Layer]]]:
-                    target = placement.chart.values(config).bind(lambda colors: view.form(config, numpy.asarray(colors, dtype=numpy.float32)))
-                    plate = RenderHistory.image(identity, shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
-                    return joined(
-                        lambda reference, pixels: placement.means(pixels).map(lambda samples: samples.map(lambda pair: cache.setdefault(key, patch_layers(placement, opacity, reference, *pair)))),
-                        target,
-                        plate,
-                    )
-
-                return option.of_optional(cache.get(key)).map(lambda layers: Ok(Some(layers))).default_with(build)
-
-            return record.placement.viewed.map(lambda quad: editor_view(context, shown, config).bind(lambda view: computed(quad, view))).default_value(Ok(NOTHING))
-
-        return charting.charted(identity, context).bind(lambda found: found.map(lambda held: layered(*held)).default_value(Ok(NOTHING)))
-
-    @staticmethod
-    def drawn(state: tuple[Layer, Layer], canvas: Canvas, /) -> None:
-        """Draws the cached chart fills then edges through the frame."""
+    def drawn() -> None:
         with Canvas.mapped(framed(canvas.region)):
             fill, edge = state
             fill.drawn(canvas)
             edge.drawn(canvas)
+
+    canvas.clipped(canvas.extent, drawn)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

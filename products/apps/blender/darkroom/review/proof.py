@@ -13,20 +13,20 @@ from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.paths import rooted
-from rasm.blender.nodes.interface import InterfacePanel, Socket
+from rasm.blender.nodes.interface import Socket
 from rasm.blender.render.compositor.effects import CompositorEffect, EffectScale
 from rasm.blender.render.compositor.inputs import entered, entry_value, snapshot
-from rasm.blender.render.outputs.results import active_render_slot
 from rasm.blender.render.previews.tiles import Tiled, TileEdit
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.drawing.handlers import Refresh
 from rasm.blender.ui.images.slices import SlicePicture, SliceView
 from rasm.blender.ui.resources.theme import Metrics
-from rasm.blender.ui.screens.areas import AreaRef, Located, render_viewer_image
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.blender.ui.screens.areas import AreaRef, Located
+from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.stores import content_hash, ContentHash
 
 from ..catalog import effect_chain
+from .viewer import displayed_slot
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ MAX_STRIPS: Final = 9
 MAX_SPREAD: Final = 1024.0
 
 type Candidate[K] = tuple[K, str, Tiled, EffectScale, bool]
-type Parameter = tuple[int, str, Key, Key, int | float]
+
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -46,6 +46,15 @@ class TestStrip(bpy.types.PropertyGroup):
     spread: Annotated[float, bpy.props.FloatProperty(name="Spread", description="Share of the usual range the whole strip spans", min=1.0 / MAX_SPREAD, max=MAX_SPREAD, default=1.0)]
 
 
+class Parameter(msgspec.Struct, frozen=True):
+    """Address of the exact compositor entry and input a candidate edits."""
+
+    pointer: int
+    name: str
+    effect: Key
+    socket: Key
+
+
 class Stepped(msgspec.Struct, frozen=True, kw_only=True):
     """Active entry with its effect, main socket, and current scalar value."""
 
@@ -53,6 +62,11 @@ class Stepped(msgspec.Struct, frozen=True, kw_only=True):
     effect: CompositorEffect
     socket: Socket
     current: int | float
+
+    @property
+    def parameter(self) -> Parameter:
+        """Identity of the input selected by the active entry and its interface."""
+        return Parameter(self.entry.as_pointer(), self.entry.name, self.effect.kind, self.socket.key)
 
     @property
     def usual(self) -> tuple[float, float]:
@@ -87,19 +101,13 @@ class Stepped(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def proof_revision(identity: Identity, context: bpy.types.Context) -> Option[ContentHash]:
-    """Captured source of the render slot the context's Image Editor shows."""
-    match context.scene, context.space_data:
-        case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as space if not space.is_render_viewer or (space.render_scene or scene) == scene:
-            match active_render_slot(scene, space):
-                case int(index), str(name):
-                    return (
-                        render_viewer_image(scene, space)
-                        .filter(lambda image: image == scene.render_image)
-                        .bind(lambda _: effect_chain.tiles.proxy_key(identity, scene, slot=index).map(lambda source: content_hash(bpy.types.SpaceImageEditor, scene.session_uid, index, name, source)))
-                    )
-                case _:
-                    return NOTHING
+def proof_capture(identity: Identity, context: bpy.types.Context) -> Option[tuple[bpy.types.Scene, ContentHash]]:
+    """Returns the source and editable scene of the render slot shown by the Image Editor."""
+    active, space = context.scene, context.space_data
+    selected = displayed_slot(active, space) if isinstance(space, bpy.types.SpaceImageEditor) else NOTHING
+    match selected:
+        case Some((scene, index, name)) if scene == active:
+            return effect_chain.tiles.proxy_key(identity, scene, slot=index).map(lambda source: (scene, content_hash(bpy.types.SpaceImageEditor, scene.session_uid, index, name, source)))
         case _:
             return NOTHING
 
@@ -108,8 +116,8 @@ def pictured[K: Hashable](
     proof: Key, title: str, candidates: Callable[[Identity, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]], identity: Identity, context: bpy.types.Context
 ) -> Outcome[tuple[SlicePicture[tuple[K, ContentHash]], ...]]:
     """Samples every candidate over the captured render at the editor's slice size, returning empty until every candidate is ready."""
-    match proof_revision(identity, context), context.scene, Located.current(context).to_option().bind(lambda at: at.ref), context.region:
-        case Some(captured_key), bpy.types.Scene() as scene, Some(area), bpy.types.Region() as region:
+    match proof_capture(identity, context), Located.current(context).to_option().bind(lambda at: at.ref), context.region:
+        case Some((scene, captured_key)), Some(area), bpy.types.Region() as region:
             side = max(1, round(min(region.width, Metrics.read().preview * 3)))
 
             demands = (area, proof)
@@ -142,13 +150,13 @@ def released(proof: Key, identity: Identity, scene: bpy.types.Scene, area: AreaR
     return Ok(None)
 
 
-def current(identity: Identity, context: bpy.types.Context, captured_key: ContentHash) -> Outcome[None]:
-    """Refuses a choice made after the captured render changed."""
+def current(identity: Identity, context: bpy.types.Context, captured_key: ContentHash) -> Outcome[bpy.types.Scene]:
+    """Resolves the scene of a choice while its captured render still matches."""
     return (
-        proof_revision(identity, context)
-        .filter(lambda held: held == captured_key)
+        proof_capture(identity, context)
+        .filter(lambda capture: capture[1] == captured_key)
+        .map(lambda capture: capture[0])
         .to_result_with(lambda: Fault.of(Reason.UNMET, "Proof", member="render changed during comparison"))
-        .map(lambda _: None)
     )
 
 
@@ -183,38 +191,32 @@ def scalar_value(held: Value, /) -> Option[int | float]:
 
 def stepped(identity: Identity, scene: bpy.types.Scene) -> Outcome[Stepped]:
     """Reads the active entry, its effect's main socket, and the scalar value it holds there."""
-    missing = Fault.of(Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry")
-
-    def selected(entry: bpy.types.SceneCompositorEffect, row: CompositorEffect) -> Outcome[Stepped]:
-        socket = next((item[0] for key, item, _, _ in row.interface.walked() if key == row.main and not isinstance(item, InterfacePanel)), None)
-        return (
-            option
-            .of_optional(socket)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, row.title, member="main property"))
-            .bind(
-                lambda held: entry_value(identity, entry, held).bind(
-                    lambda value: (
-                        scalar_value(value)
-                        .map(lambda number: Stepped(entry=entry, effect=row, socket=held, current=number))
-                        .to_result_with(lambda: Fault.of(Reason.OUTSIDE, entry.name, member=held.key))
+    entry = scene.compositor_effects.active
+    match entry, effect_chain.rows.row(identity, entry) if entry is not None else NOTHING:
+        case bpy.types.SceneCompositorEffect(), Some(effect):
+            match next((socket for socket in effect.interface.socket_items("INPUT") if socket.key == effect.main), None):
+                case Socket() as socket:
+                    return (
+                        entry_value(identity, entry, socket)
+                        .bind(lambda value: scalar_value(value).to_result_with(lambda: Fault.of(Reason.OUTSIDE, entry.name, member=socket.key)))
+                        .map(lambda number: Stepped(entry=entry, effect=effect, socket=socket, current=number))
                     )
-                )
-            )
-        )
+                case _:
+                    return Error(Fault.of(Reason.ABSENT, effect.title, member="main property"))
+        case _:
+            return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry"))
 
-    return option.of_optional(scene.compositor_effects.active).to_result(missing).bind(lambda entry: effect_chain.rows.row(identity, entry).to_result(missing).bind(partial(selected, entry)))
 
-
-def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[Parameter], ...]]:
+def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[tuple[Parameter, int | float]], ...]]:
     """Strip values of the active entry's main property at its native spatial scale (`BROAD` or 1:1 `FINE` crop)."""
 
-    def candidates(held: Stepped, strip: TestStrip) -> tuple[Candidate[Parameter], ...]:
-        pointer, name, effect, socket = held.entry.as_pointer(), held.entry.name, held.effect.kind, held.socket.key
+    def candidates(held: Stepped, strip: TestStrip) -> tuple[Candidate[tuple[Parameter, int | float]], ...]:
+        parameter = held.parameter
         return tuple(
             (
-                (pointer, name, effect, socket, value),
+                (parameter, value),
                 f"{held.socket.title} {value:.4g}" + (" · Current" if math.isclose(value, held.current, rel_tol=1e-6, abs_tol=1e-6) else ""),
-                TileEdit(name=name, values=snapshot({socket: value})),
+                TileEdit(name=parameter.name, values=snapshot({parameter.socket: value})),
                 held.effect.scale,
                 False,
             )
@@ -224,18 +226,18 @@ def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tupl
     return stepped(identity, scene).bind(lambda held: STRIP.read(identity, scene).map(lambda strip: candidates(held, strip)))
 
 
-def choose_value(identity: Identity, context: bpy.types.Context, key: tuple[Parameter, ContentHash]) -> Outcome[None]:
+def choose_value(identity: Identity, context: bpy.types.Context, key: tuple[tuple[Parameter, int | float], ContentHash]) -> Outcome[None]:
     """Applies a candidate while the captured render and active compositor entry still match."""
-    (pointer, name, effect, socket, choice), captured_key = key
+    (parameter, choice), captured_key = key
 
     def applied(held: Stepped) -> Outcome[None]:
-        match (held.entry.as_pointer(), held.entry.name, held.effect.kind, held.socket.key) == (pointer, name, effect, socket):
-            case True:
-                return entered(identity, held.entry, {socket: choice}).map(lambda _: None)
-            case _:
-                return Error(Fault.of(Reason.UNMET, held.entry.name, member="active effect changed during comparison"))
+        return (
+            entered(identity, held.entry, {held.socket.key: choice}).map(lambda _: None)
+            if held.parameter == parameter
+            else Error(Fault.of(Reason.UNMET, held.entry.name, member="active effect changed during comparison"))
+        )
 
-    return current(identity, context, captured_key).bind(lambda _: rooted(bpy.types.Scene, context).bind(partial(stepped, identity)).bind(applied))
+    return current(identity, context, captured_key).bind(partial(stepped, identity)).bind(applied)
 
 
 def respread(call: Call[Empty], factor: float, refusal: str) -> Outcome[Answer]:
@@ -250,7 +252,10 @@ def respread(call: Call[Empty], factor: float, refusal: str) -> Outcome[Answer]:
             case False:
                 return Error(Fault.of(Reason.OUTSIDE, held.socket.title, member=refusal))
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: stepped(call.identity, scene).bind(lambda held: STRIP.read(call.identity, scene).bind(lambda strip: scaled(held, strip))))
+    def resize(scene: bpy.types.Scene) -> Outcome[Answer]:
+        return joined(scaled, stepped(call.identity, scene), STRIP.read(call.identity, scene))
+
+    return rooted(bpy.types.Scene, call.context).bind(resize)
 
 
 @Operator.of(Empty, icon=Some("ZOOM_IN"), options=frozenset())
@@ -293,4 +298,4 @@ rows: Final = (STRIP, proof, strip_proof, finer_strip, wider_strip)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["STRIP", "finer_strip", "proof", "proof_revision", "rows", "stepped", "strip_proof", "wider_strip"]
+__all__ = ["STRIP", "finer_strip", "proof", "proof_capture", "rows", "stepped", "strip_proof", "wider_strip"]

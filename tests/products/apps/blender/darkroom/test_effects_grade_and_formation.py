@@ -166,7 +166,14 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
 
 
 def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
-    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
+    installed: Installed,
+    identity: Identity,
+    offered: OfferedEffects,
+    place_effect: EffectPlacement,
+    camera_scene: bpy.types.Scene,
+    sampler: PreviewSampler,
+    tmp_path: Path,
+    ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`CDL` matches OCIO's `CDLTransform` in `ROLE_COLOR_TIMING`, and `Lookup` applies a generated 3D `.cube` LUT accurately through the compositor."""
     color_luts = installed("rasm.imaging.color.luts")
@@ -192,9 +199,12 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
     settled(color_luts.LutOutput(format=lut_format, lattice=Some(lattice)).written({cube_path: lattice.transform(scaled)}))
 
     lookup_entry = place_effect(camera_scene, luts_mod.lookup, record=luts_mod.lookup.record(source=str(cube_path), space=PyOpenColorIO.ROLE_SCENE_LINEAR, lattice=17))
-    lookup_out = sampler((lookup_entry,), plane)
-    expected_lookup = numpy.stack((plane[0, :, 0] * 0.5, plane[0, :, 1] * 0.75, plane[0, :, 2] * 0.25), axis=-1)
-    assert_pixels_close(lookup_out[0, :, :3], expected_lookup, rtol=1e-3, atol=2e-3, label="lookup-cube")
+    try:
+        lookup_out = sampler((lookup_entry,), plane)
+        expected_lookup = numpy.stack((plane[0, :, 0] * 0.5, plane[0, :, 1] * 0.75, plane[0, :, 2] * 0.25), axis=-1)
+        assert_pixels_close(lookup_out[0, :, :3], expected_lookup, rtol=1e-3, atol=2e-3, label="lookup-cube")
+    finally:
+        settled(offered.removed(identity, camera_scene, lookup_entry.name))
 
 
 # --- [CURVES_AND_HUE_CURVES]

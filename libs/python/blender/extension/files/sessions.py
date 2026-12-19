@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 import os
 from pathlib import Path
 from typing import Self
@@ -58,6 +58,14 @@ class Rebased(msgspec.Struct, frozen=True, kw_only=True):
     target: Path
 
 
+class ExternalPath(msgspec.Struct, frozen=True, kw_only=True):
+    """A resolved external occurrence and its metadata, borrowed from one BlendData."""
+
+    owner: bpy.types.ID
+    path: Path
+    metadata: bpy.types.BlendDataPathMeta
+
+
 @dataclass(slots=True, kw_only=True, eq=False)
 class Pending[T]:
     """A file operation advanced by the main-thread scheduler."""
@@ -85,14 +93,18 @@ class Pending[T]:
 
     def close(self) -> None:
         """Cancels outstanding work and reports cancellation."""
-        if self.finished is not None:
+        if self.finished is None:
+            return
+        cancelled = Fault.of(HostReason.CANCELLED, self.target)
+        try:
             self.cancel()
-            cancelled = Fault.of(HostReason.CANCELLED, self.target)
-            match self._finish(Error(cancelled)):
-                case Error(faults) if faults == cancelled:
-                    return
-                case result:
-                    restored(result)
+        finally:
+            answer = self._finish(Error(cancelled))
+        match answer:
+            case Error(faults) if faults == cancelled:
+                return
+            case result:
+                restored(result)
 
     def _finish(self, result: Outcome[T], /) -> Outcome[object]:
         callback, self.finished = self.finished, None
@@ -130,6 +142,27 @@ def values_of(owner: Struct, names: Iterable[str], /) -> dict[RnaPath, Value]:
 # --- [PATHS]
 
 
+def absolute_path(owner: bpy.types.ID, path: str, /, *, data: bpy.types.BlendData | None = None) -> Path:
+    """Resolves a path in its owning blend, including indirect libraries stored relative to Main."""
+    start = Path((bpy.data if data is None else data).filepath).parent
+    library = owner.library
+    base = start if library is None else Path(bpy.path.abspath(library.filepath, start=str(start))).parent
+    return Path(os.path.abspath(bpy.path.abspath(path, start=str(base))))
+
+
+def external_paths(*, subset: set[bpy.types.ID] | None = None, data: bpy.types.BlendData | None = None, caches: bool = False) -> tuple[ExternalPath, ...]:
+    """Reads concrete external references, omitting embedded libraries and optional generated caches."""
+    database = bpy.data if data is None else data
+    paths: list[ExternalPath] = []
+
+    def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> None:
+        if not (isinstance(owner, bpy.types.Library) and (owner.is_archive or (not owner.users_id and owner.archive_libraries))):
+            paths.append(ExternalPath(owner=owner, path=absolute_path(owner, path, data=database), metadata=meta))
+
+    database.file_path_foreach(visited, subset=subset, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES", *({"EXPAND_CACHES"} if caches else ())})
+    return tuple(paths)
+
+
 def relinked(
     relink: Rebased | Mapping[tuple[Handle[bpy.types.ID], str, int], str], /, *, subset: set[bpy.types.ID] | None = None, data: bpy.types.BlendData | None = None
 ) -> dict[tuple[Handle[bpy.types.ID], str, int], str]:
@@ -137,27 +170,34 @@ def relinked(
     originals: dict[tuple[Handle[bpy.types.ID], str, int], str] = {}
     slots: Counter[bpy.types.ID] = Counter()
     database = bpy.data if data is None else data
-    start = str(Path(database.filepath).parent) if database.filepath else None
-    change = Rebased(source=Path(os.path.abspath(relink.source)), target=Path(os.path.abspath(relink.target))) if isinstance(relink, Rebased) else relink
+    start = str(Path(database.filepath).parent)
 
     @cache
     def identified(owner: bpy.types.ID, /) -> Handle[bpy.types.ID]:
         return Handle.of(owner, data=database)
 
-    def moved(source: Path, target: Path, path: str) -> str | None:
-        absolute = Path(os.path.abspath(bpy.path.abspath(path, start=start)))
-        if absolute.is_relative_to(source):
-            location = target / absolute.relative_to(source)
-            return bpy.path.relpath(str(location), start=start) if path.startswith("//") and location.anchor == absolute.anchor else str(location)
-        return None
+    def moved(source: Path, target: Path, owner: bpy.types.ID, path: str, _slot: int) -> str | None:
+        absolute = absolute_path(owner, path, data=database)
+        if not absolute.is_relative_to(source):
+            return None
+        location = target / absolute.relative_to(source)
+        return bpy.path.relpath(str(location), start=start) if path.startswith("//") and location.anchor == absolute.anchor else str(location)
 
-    def destination(owner: bpy.types.ID, path: str, slot: int) -> str | None:
-        return moved(change.source, change.target, path) if isinstance(change, Rebased) else change.get((identified(owner), path, slot))
+    destination: Callable[[bpy.types.ID, str, int], str | None]
+    if isinstance(relink, Rebased):
+        source, target = (Path(os.path.abspath(path)) for path in (relink.source, relink.target))
+        destination = partial(moved, source, target)
+    else:
+
+        def restore(owner: bpy.types.ID, path: str, slot: int) -> str | None:
+            return relink.get((identified(owner), path, slot))
+
+        destination = restore
 
     def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> str | None:
         slot = slots[owner]
         slots[owner] += 1
-        match None if meta.is_readonly or not path else destination(owner, path, slot):
+        match None if meta.is_readonly else destination(owner, path, slot):
             case str(new) if new != path:
                 originals[identified(owner), new, slot] = path
                 return new
@@ -170,4 +210,4 @@ def relinked(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BlendFile", "Pending", "Rebased", "relinked", "saved"]
+__all__ = ["BlendFile", "ExternalPath", "Pending", "Rebased", "absolute_path", "external_paths", "relinked", "saved"]

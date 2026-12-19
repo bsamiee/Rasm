@@ -1,5 +1,6 @@
 """Inspection of Photoshop layer names in TIFF files."""
 
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Final
 
@@ -45,28 +46,34 @@ TIFF_INSPECTION: Final = Attachment(key="tiff_inspector", form=TiffInspection, o
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def settings(call: Call[Empty], /) -> Outcome[TiffInspection]:
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: TIFF_INSPECTION.read(call.identity, scene))
-
-
 def included(layout: bpy.types.UILayout, item: Struct, _context: bpy.types.Context) -> None:
     layout.prop(item, "included", text="")
 
 
-def inspected(held: TiffInspection, path: Path, /) -> Outcome[Answer]:
-    """Reads layer headers off the draw callback, replacing the inspection after a successful read."""
+def replaced(held: TiffInspection, path: Path, names: tuple[str, ...], /) -> Answer:
+    """Replaces the displayed TIFF and layer names after a successful read."""
+    held.filepath = str(path)
+    held.layers.clear()
 
-    def loaded(names: tuple[str, ...]) -> Answer:
-        held.filepath = str(path)
-        held.layers.clear()
+    def added(name: str) -> None:
+        held.layers.add().name = name
 
-        def added(name: str) -> None:
-            held.layers.add().name = name
+    seq.iter(added)(names)
+    return Done(notes=(("INFO", f"Read {len(names)} TIFF layer(s)"),))
 
-        seq.iter(added)(names)
-        return Done(notes=(("INFO", f"Read {len(names)} TIFF layer(s)"),))
 
-    return Document.layer_names(path).map(loaded)
+def inspected(call: Call[Empty], selected: Path | None = None, /) -> Outcome[Answer]:
+    """Reads layer headers from the selected TIFF or the scene's current path."""
+
+    def read(held: TiffInspection) -> Outcome[Answer]:
+        raw = held.filepath.strip()
+        match selected or (Path(bpy.path.abspath(raw)) if raw else None):
+            case None:
+                return Error(Fault.of(Reason.ABSENT, "Layered TIFF", member="Select a layered TIFF path"))
+            case path:
+                return Document.layer_names(path).map(partial(replaced, held, path))
+
+    return rooted(bpy.types.Scene, call.context).bind(lambda scene: TIFF_INSPECTION.read(call.identity, scene)).bind(read)
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------
@@ -77,7 +84,7 @@ def open_layered_tiff(call: Call[Empty]) -> Outcome[Answer]:
     """Browse for a layered TIFF and read its layer names."""
     match call.paths:
         case (chosen, *_):
-            return settings(call).bind(lambda held: inspected(held, chosen))
+            return inspected(call, chosen)
         case _:
             return Ok(Unchanged(reason="No TIFF file selected"))
 
@@ -85,23 +92,17 @@ def open_layered_tiff(call: Call[Empty]) -> Outcome[Answer]:
 @Operator.of(Empty, icon=Some("FILE_REFRESH"), options=frozenset())
 def inspect_layered_tiff(call: Call[Empty]) -> Outcome[Answer]:
     """Read layer names from the configured TIFF path."""
-
-    def read_path(held: TiffInspection) -> Outcome[Answer]:
-        match held.filepath.strip():
-            case "":
-                return Error(Fault.of(Reason.ABSENT, "Layered TIFF", member="Select a layered TIFF path"))
-            case path:
-                return inspected(held, Path(bpy.path.abspath(path)))
-
-    return settings(call).bind(read_path)
+    return inspected(call)
 
 
 @Operator.of(Empty, condition=Some(IMAGE_SPACE), icon=Some("IMAGE_DATA"), options=frozenset())
 def inspect_active_tiff(call: Call[Empty]) -> Outcome[Answer]:
     """Read layer names from the TIFF open in the Image Editor."""
     match call.context.space_data:
-        case bpy.types.SpaceImageEditor(image=bpy.types.Image(filepath=raw)) if raw.strip() and (path := Path(bpy.path.abspath(raw.strip()))).suffix.lower() in TIFF_EXTENSIONS:
-            return settings(call).bind(lambda held: inspected(held, path))
+        case bpy.types.SpaceImageEditor(image=bpy.types.Image(filepath=raw, library=library)) if (source := raw.strip()) and (
+            path := Path(bpy.path.abspath(source, library=library))
+        ).suffix.lower() in TIFF_EXTENSIONS:
+            return inspected(call, path)
         case _:
             return Error(Fault.of(Reason.UNMET, "Active Image", member="Open a layered TIFF in the Image Editor"))
 

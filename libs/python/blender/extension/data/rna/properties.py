@@ -3,7 +3,7 @@
 from base64 import b32encode
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
-from functools import cache, partial, reduce
+from functools import cache, partial
 import graphlib
 from inspect import get_annotations
 from types import FunctionType, MappingProxyType, prepare_class
@@ -198,6 +198,11 @@ def group_target(definition: bpy.props._PropertyDeferred, /) -> type[bpy.types.P
             return None
 
 
+def group_targets(group: type[bpy.types.PropertyGroup], /) -> Iterator[type[bpy.types.PropertyGroup]]:
+    """Follows pointer and collection definitions on the actual, possibly scoped, form."""
+    return (target for definition in annotated(group).values() if (target := group_target(definition)) is not None)
+
+
 def scoped_group_name(identity: Identity, cls: type[bpy.types.PropertyGroup], /, *, scope: str = "") -> str:
     """Returns a collision-free Blender RNA class name for a property group under `identity`, staying within 63 bytes."""
     stem = f"{scope}_{cls.__name__}" if scope else cls.__name__
@@ -230,22 +235,20 @@ def declaring[G: bpy.types.PropertyGroup](
     """
     definitions = cache(annotated)
 
-    def targets(group: type[bpy.types.PropertyGroup], /) -> Iterator[type[bpy.types.PropertyGroup]]:
-        return (target for definition in definitions(group).values() if (target := group_target(definition)) is not None)
+    dependencies = {group: tuple(group_targets(group)) for group in reached((form,), group_targets)}
+    ordered = graphlib.TopologicalSorter(dependencies).static_order()
 
-    ordered = graphlib.TopologicalSorter({group: tuple(targets(group)) for group in reached((form,), targets)}).static_order()
+    @cache
+    def rebuilt(group: type[bpy.types.PropertyGroup]) -> type[bpy.types.PropertyGroup]:
+        remap = {target: rebuilt(target) for target in dependencies[group]}
+        bindings = callbacks if group is form else {}
+        fresh = {name: hosted(definition, remap=remap, callbacks=bindings.get(name, Callbacks[Never]()), change=change) for name, definition in definitions(group).items()}
+        return subclass(group, scoped_group_name(identity, group, scope=scope), fresh)
 
-    def step(built: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], group: type[bpy.types.PropertyGroup]) -> dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]]:
-        fresh = {
-            name: hosted(definition, remap=built, callbacks=callbacks.get(name, Callbacks[Never]()) if group is form else Callbacks[Never](), change=change)
-            for name, definition in definitions(group).items()
-        }
-        return built | {group: subclass(group, scoped_group_name(identity, group, scope=scope), fresh)}
-
-    rebuilt = reduce(step, ordered, {})
-    match rebuilt[form]:
+    groups = tuple(map(rebuilt, ordered))
+    match rebuilt(form):
         case type() as derived_form if issubclass(derived_form, form):
-            return tuple(rebuilt.values()), derived_form
+            return groups, derived_form
         case other:
             raise TypeError(other)
 

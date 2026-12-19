@@ -8,7 +8,7 @@ import math
 from typing import Annotated, Final, override, Self
 
 from expression import Error, fst, NOTHING, Ok, Option, option, Some, try_downcast
-from expression.collections import Block, Seq
+from expression.collections import Seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -17,7 +17,7 @@ import PyOpenColorIO
 from scipy.interpolate import make_interp_spline
 from scipy.linalg import block_diag
 
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import combined, Fault, joined, Outcome, paired, Reason
 from rasm.records.fields import Name, NonNegative
 
 from ..errors import ImagingReason
@@ -106,28 +106,39 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         cls, config: PyOpenColorIO.Config, display: str, view: Option[str] = NOTHING, *, working: WorkingSpace | str | None = None
     ) -> Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]]:
         """Returns first lookless matrix-only scene view with its processor, absent when none qualifies."""
-        target_working = Ok(working) if working is not None else WorkingSpace.of(config)
-        return target_working.bind(
-            lambda resolved_working: accumulated(
-                paired(
-                    processor(config, request).map(lambda built: built.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform()),
-                    Ok(candidate),
-                    candidate.processor(config, resolved_working),
-                )
+        absent: Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]] = Ok(NOTHING)
+
+        def selected(source: PyOpenColorIO.ColorSpace) -> Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]]:
+            candidates = (
+                (candidate, operation, direction)
                 for candidate in (cls(display=display, view=name) for name in view.to_list() or config.getViews(display))
                 for native in option.of_optional(config.getViewTransform(config.getDisplayViewTransformName(display, candidate.view))).to_list()
                 if native.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE and not config.getDisplayViewLooks(display, candidate.view)
                 for space in candidate.colorspace(config).to_list()
                 if space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY and not space.isData()
-                for request in Seq
+                for operation, direction in Seq
                 .of_iterable((
                     (PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE, PyOpenColorIO.TRANSFORM_DIR_FORWARD),
                     (PyOpenColorIO.VIEWTRANSFORM_DIR_TO_REFERENCE, PyOpenColorIO.TRANSFORM_DIR_INVERSE),
                 ))
-                .try_pick(lambda side: option.of_optional(native.getTransform(side[0])).map(lambda source: PyOpenColorIO.GroupTransform([source], direction=side[1])))
+                .try_pick(lambda side: option.of_optional(native.getTransform(side[0])).map(lambda stage: (stage, side[1])))
                 .to_list()
-            ).map(lambda found: Block.of_seq((candidate, built) for operations, candidate, built in found if all(isinstance(op, PyOpenColorIO.MatrixTransform) for op in operations)).try_head())
-        )
+            )
+
+            def encoding(candidate: Self, operation: PyOpenColorIO.Transform, direction: PyOpenColorIO.TransformDirection) -> Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]]:
+                return (
+                    processor(config, operation, direction=direction)
+                    .map(optimized_group)
+                    .bind(
+                        lambda group: (
+                            candidate._processor(config, source).map(lambda built: Some((candidate, built))) if all(isinstance(stage, PyOpenColorIO.MatrixTransform) for stage in group) else absent
+                        )
+                    )
+                )
+
+            return next((result for candidate in candidates if (result := encoding(*candidate)) != absent), absent)
+
+        return color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR if working is None else working).bind(selected)
 
     @classmethod
     def encoding(cls, config: PyOpenColorIO.Config, display: str) -> Outcome[str]:
@@ -185,62 +196,82 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Compiles the curve and its input levels without applying display color management."""
         return self._curves().bind(lambda stages: processor(PyOpenColorIO.Config.CreateRaw(), PyOpenColorIO.GroupTransform(list(stages))))
 
-    def processor(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[PyOpenColorIO.Processor]:
-        """Returns the viewing pipeline processor from explicit `working` space, applying curves before Bradford white balance, exposure, look, view, and gamma."""
+    def _processor(self, config: PyOpenColorIO.Config, source: PyOpenColorIO.ColorSpace, *, curves: bool = True) -> Outcome[PyOpenColorIO.Processor]:
+        if source.isData():
+            return processor(config, PyOpenColorIO.GroupTransform())
+
         scale = math.exp2(self.exposure)
+        scene = PyOpenColorIO.ROLE_SCENE_LINEAR
+        name = source.getName()
 
-        def linear_stage() -> Outcome[tuple[PyOpenColorIO.Transform, ...]]:
-            def balanced(wb: WhitePoint, space_basis: NDArray[numpy.float64]) -> Outcome[tuple[PyOpenColorIO.Transform, ...]]:
-                adapted = bradford_matrix(wb.xyz, space_basis.sum(axis=1)) @ space_basis
-                return (
-                    catch(numpy.linalg.solve, exception=numpy.linalg.LinAlgError)(space_basis, adapted)
-                    .map_error(partial(Fault.of, Reason.FAILED, self))
-                    .map(lambda wb_matrix: (matrix(numpy.asarray(wb_matrix, dtype=numpy.float64) * scale),))
-                )
+        def balanced(white: NDArray[numpy.float64], space_basis: NDArray[numpy.float64]) -> Outcome[PyOpenColorIO.MatrixTransform]:
+            adapted = bradford_matrix(white, space_basis.sum(axis=1)) @ space_basis
+            return (
+                catch(numpy.linalg.solve, exception=numpy.linalg.LinAlgError)(space_basis, adapted)
+                .map_error(partial(Fault.of, Reason.FAILED, self))
+                .map(lambda balance: matrix(numpy.asarray(balance, dtype=numpy.float64) * scale))
+            )
 
-            match self.white_balance, self.exposure:
-                case WhitePoint() as white_point, _:
-                    return basis(config, working).bind(partial(balanced, white_point))
-                case None, 0.0:
-                    return Ok(())
-                case _:
-                    return Ok((PyOpenColorIO.MatrixTransform.Scale([scale, scale, scale, 1.0]),))
+        def assembled(linear: PyOpenColorIO.MatrixTransform | None) -> Outcome[PyOpenColorIO.Processor]:
+            prefix = () if linear is None else (PyOpenColorIO.ColorSpaceTransform(src=name, dst=scene), linear)
+            gamma = () if self.gamma == 1.0 else (PyOpenColorIO.ExponentTransform([self.inverse_gamma] * 3 + [1.0]),)
+            view = PyOpenColorIO.DisplayViewTransform(src=scene if prefix else name, display=self.display, view=self.view, looksBypass=self.looks_override is not None)
 
-        def assembled(space_name: str, linear: tuple[PyOpenColorIO.Transform, ...], curve: tuple[PyOpenColorIO.Transform, ...]) -> Outcome[PyOpenColorIO.Processor]:
-            """Composes resolved transforms in a fresh config because OCIO cache keys omit in-memory LUT samples."""
-            built = PyOpenColorIO.LegacyViewingPipeline()
-            built.setDisplayViewTransform(PyOpenColorIO.DisplayViewTransform(src=space_name, display=self.display, view=self.view))
-            built.setLooksOverrideEnabled(self.looks_override is not None)
-            built.setLooksOverride(self.looks_override or "")
-            built.setDisplayCC(PyOpenColorIO.ExponentTransform([self.inverse_gamma] * 3 + [1.0]) if self.gamma != 1.0 else PyOpenColorIO.GroupTransform())
-            pre_stages: tuple[PyOpenColorIO.Transform, ...] = (*curve, *linear)
-            viewing = called(built.getProcessor, self, config)
-            match pre_stages:
-                case ():
-                    return viewing
-                case _:
-                    compiler = PyOpenColorIO.Config.CreateRaw() if curve else config
-                    return viewing.bind(lambda proc: called(compiler.getProcessor, self, PyOpenColorIO.GroupTransform([*pre_stages, proc.createGroupTransform()])))
+            def compiled(display: PyOpenColorIO.Transform) -> Outcome[PyOpenColorIO.Processor]:
+                return processor(config, PyOpenColorIO.GroupTransform([*prefix, display, *gamma]))
 
-        return joined(assembled, color_space(config, working).map(PyOpenColorIO.ColorSpace.getName), linear_stage(), self._curves())
+            match self.looks_override:
+                case None | "":
+                    return compiled(view)
+                case looks:
+                    pipeline = PyOpenColorIO.LegacyViewingPipeline()
+                    pipeline.setDisplayViewTransform(view)
+                    pipeline.setLooksOverrideEnabled(True)
+                    pipeline.setLooksOverride(looks)
+                    viewing = called(pipeline.getProcessor, self, config)
+                    return viewing.map(PyOpenColorIO.Processor.createGroupTransform).bind(compiled) if prefix or gamma else viewing
+
+        correction: Outcome[PyOpenColorIO.MatrixTransform | None] = (
+            basis(config, scene).bind(partial(balanced, white.xyz))
+            if (white := self.white_balance) is not None
+            else Ok(None if scale == 1.0 else PyOpenColorIO.MatrixTransform.Scale([scale, scale, scale, 1.0]))
+        )
+        viewing = correction.bind(assembled)
+        if not curves or self.curve_lut is None:
+            return viewing
+        return joined(lambda stages, native: processor(PyOpenColorIO.Config.CreateRaw(), PyOpenColorIO.GroupTransform([*stages, native.createGroupTransform()])), self._curves(), viewing)
+
+    def processor(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[PyOpenColorIO.Processor]:
+        """Compiles the configured view with white balance and exposure in scene-linear space. Data spaces pass through."""
+        return color_space(config, working).bind(partial(self._processor, config))
 
     def form(self, config: PyOpenColorIO.Config, values: NDArray[numpy.float32], working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float32]]:
-        """Returns associated display colors of associated `values` in explicit `working` space."""
+        """Returns associated display colors from `working`, preserving numeric data samples."""
+        return color_space(config, working).bind(partial(self._form, config, values))
+
+    def _form(self, config: PyOpenColorIO.Config, values: NDArray[numpy.float32], source: PyOpenColorIO.ColorSpace) -> Outcome[NDArray[numpy.float32]]:
+        if source.isData():
+            return Ok(numpy.array(values, dtype=numpy.float32, copy=True, order="C"))
         if self.curve_lut is not None and values.shape[-1] >= 4:
             return combined(
                 lambda curve, view: applied(view.getDefaultCPUProcessor(), applied(curve.getDefaultCPUProcessor(), values, straight=True)),
                 self.curve_processor(),
-                msgspec.structs.replace(self, curve_lut=None).processor(config, working),
+                self._processor(config, source, curves=False),
             )
-        return self.processor(config, working).map(lambda built: applied(built.getDefaultCPUProcessor(), values))
+        return self._processor(config, source).map(lambda built: applied(built.getDefaultCPUProcessor(), values))
 
     def image(self, config: PyOpenColorIO.Config, values: NDArray[numpy.float32], working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[ImageFile]:
-        """Returns associated `values` in `working` formed into an image tagged with the view colorspace."""
-        return combined(
-            lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace),
-            self.form(config, values, working),
-            self.colorspace(config).map(PyOpenColorIO.ColorSpace.getName).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{self.display}/{self.view}")),
-        )
+        """Forms and tags color images with the view space, retaining the original tag for data images."""
+
+        def tagged(source: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
+            target = Some(source) if source.isData() else self.colorspace(config)
+            return combined(
+                lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()),
+                self._form(config, values, source),
+                target.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{self.display}/{self.view}")),
+            )
+
+        return color_space(config, working).bind(tagged)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -297,17 +328,17 @@ def bracketed(
 
 def xyz(config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[PyOpenColorIO.Transform]:
     """Returns `working` conversion to CIE XYZ D65 through OCIO interchange roles, or `INVALID_SPACE` fault."""
+    return color_space(config, working).map(xyz_transform)
 
-    def built(space: PyOpenColorIO.ColorSpace) -> PyOpenColorIO.Transform:
-        name = space.getName()
-        if space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY:
-            return PyOpenColorIO.ColorSpaceTransform(src=name, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY)
-        return PyOpenColorIO.GroupTransform([
-            PyOpenColorIO.ColorSpaceTransform(src=name, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
-            PyOpenColorIO.BuiltinTransform(style="UTILITY - ACES-AP0_to_CIE-XYZ-D65_BFD"),
-        ])
 
-    return color_space(config, working).map(built)
+def xyz_transform(space: PyOpenColorIO.ColorSpace) -> PyOpenColorIO.Transform:
+    name = space.getName()
+    if space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY:
+        return PyOpenColorIO.ColorSpaceTransform(src=name, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY)
+    return PyOpenColorIO.GroupTransform([
+        PyOpenColorIO.ColorSpaceTransform(src=name, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
+        PyOpenColorIO.BuiltinTransform(style="UTILITY - ACES-AP0_to_CIE-XYZ-D65_BFD"),
+    ])
 
 
 def matrix(values: NDArray[numpy.float64]) -> PyOpenColorIO.MatrixTransform:
@@ -353,9 +384,11 @@ def called[**P, T](call: Callable[P, T], subject: object, *args: P.args, **kwarg
         return Error(Fault.of(Reason.FAILED, subject, error))
 
 
-def processor(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform) -> Outcome[PyOpenColorIO.Processor]:
+def processor(
+    config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, *, direction: PyOpenColorIO.TransformDirection = PyOpenColorIO.TRANSFORM_DIR_FORWARD
+) -> Outcome[PyOpenColorIO.Processor]:
     """Returns processor, or `FAILED` fault."""
-    return called(config.getProcessor, type(transform), transform)
+    return called(config.getProcessor, type(transform), transform, direction)
 
 
 def converted(
@@ -414,7 +447,10 @@ def converted_image(config: PyOpenColorIO.Config, target: str, file: ImageFile, 
 
 def basis(config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float64]]:
     """Returns linear RGB-to-XYZ D65 matrix of explicit `working`, or `INVALID_SPACE`, `FAILED`, and `INVALID` faults."""
+    return xyz(config, working).bind(partial(linear_basis, config, working))
 
+
+def linear_basis(config: PyOpenColorIO.Config, working: WorkingSpace | str, transform: PyOpenColorIO.Transform) -> Outcome[NDArray[numpy.float64]]:
     def held(group: PyOpenColorIO.GroupTransform) -> Outcome[NDArray[numpy.float64]]:
         match tuple(group):
             case ():
@@ -424,7 +460,11 @@ def basis(config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColo
             case _:
                 return Error(Fault.of(Reason.INVALID, working, group, member="linear RGB geometry"))
 
-    return xyz(config, working).bind(lambda tx: processor(config, tx)).map(lambda built: built.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform()).bind(held)
+    return processor(config, transform).map(optimized_group).bind(held)
+
+
+def optimized_group(built: PyOpenColorIO.Processor) -> PyOpenColorIO.GroupTransform:
+    return built.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform()
 
 
 def rendering_basis(config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float64]]:
@@ -456,7 +496,7 @@ def rgb(config: PyOpenColorIO.Config, working: WorkingSpace | str, tristimulus: 
 
     @catch(exception=numpy.linalg.LinAlgError)
     def solved(values: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        return numpy.asarray(numpy.linalg.solve(values, tristimulus.T).T, dtype=numpy.float64)
+        return numpy.asarray(numpy.linalg.solve(values, tristimulus.reshape(-1, 3).T).T.reshape(tristimulus.shape), dtype=numpy.float64)
 
     return basis(config, working).bind(lambda values: solved(values).map_error(partial(Fault.of, Reason.FAILED, working)))
 

@@ -5,6 +5,7 @@ from contextlib import nullcontext
 
 from cachetools import LRUCache
 from expression import Ok, option
+from expression.extra.result import catch
 import numpy
 from numpy.typing import NDArray
 
@@ -26,7 +27,7 @@ def sampled_plane(identity: Identity, key: ContentHash, build: Callable[[], Outc
     def cached(cache: LRUCache[ContentHash, NDArray[numpy.float64]]) -> Outcome[NDArray[numpy.float64]]:
         def stored(plane: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
             plane.setflags(write=False)
-            return cache.setdefault(key, plane) if plane.nbytes <= cache.maxsize else plane
+            return catch(cache.setdefault, exception=ValueError)(key, plane).default_value(plane)
 
         return option.of_optional(cache.get(key)).map(Ok).default_with(lambda: build().map(stored))
 

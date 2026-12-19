@@ -3,7 +3,6 @@
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import numpy
-from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -28,46 +27,37 @@ def read(image: bpy.types.Image, colorspace: str, /) -> Outcome[ImageFile]:
 
 def normalized(image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, working: WorkingSpace | str | None = None) -> Outcome[ImageFile]:
     """Reads a single-layer Blender image into working space, preserving data images and reading clean files when their pixels are unloaded."""
-    match image:
-        case bpy.types.Image(source="VIEWER") | bpy.types.Image(type="MULTILAYER"):
-            return Error(Fault.of(Reason.UNMET, image, member="render encoding colorspace"))
-        case _:
-            pass
 
-    def convert(tag: ImageTag) -> Outcome[ImageFile]:
+    def acquire(tag: ImageTag) -> Outcome[ImageFile]:
         declared = named_space(config, tag.colorspace, interop_id=tag.interop_id).map(PyOpenColorIO.ColorSpace.getName).default_value(tag.colorspace)
         host = WorkingSpace(name=tag.working_space, interop_id=tag.working_space_interop_id or None)
         unassociated = tag.is_data or tag.alpha_mode in {"CHANNEL_PACKED", "NONE"}
+        disk = NOTHING if image.has_data else disk_path(image)
+        associate = disk.is_none() and straight_alpha(image)
 
-        def working_name() -> Outcome[str]:
-            return (
+        match disk:
+            case Some(path):
+                options = OpenImageIO.ImageSpec()
+                options.attribute("oiio:UnassociatedAlpha", int(unassociated))
+                acquired = read_file(path, config, colorspace=Some(declared), options=Some(options))
+            case _:
+                acquired = pixels(image).bind(
+                    lambda plane: (host.space_name(config) if image.is_float and not tag.is_data else Ok(declared)).map(
+                        lambda space: ImageFile(pixels=numpy.ascontiguousarray(plane[::-1]) if tag.is_data else plane[::-1], colorspace=space)
+                    )
+                )
+
+        def transformed(file: ImageFile) -> Outcome[ImageFile]:
+            target = (
                 color_space(config, working).map(PyOpenColorIO.ColorSpace.getName)
                 if working is not None
                 else host.space_name(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(PyOpenColorIO.ColorSpace.getName))
             )
+            return target.bind(lambda space: space_processor(config, file.colorspace, space).map(lambda cpu: file.transformed(cpu, space, straight=unassociated or associate, associate=associate)))
 
-        def transformed(file: ImageFile, *, straight: bool, associate: bool = False) -> Outcome[ImageFile]:
-            return (
-                Ok(file)
-                if tag.is_data
-                else working_name().bind(lambda space: space_processor(config, file.colorspace, space).map(lambda cpu: file.transformed(cpu, space, straight=straight, associate=associate)))
-            )
+        return acquired if tag.is_data else acquired.bind(transformed)
 
-        def memory(plane: NDArray[numpy.float32]) -> Outcome[ImageFile]:
-            straight = straight_alpha(image)
-            source = host.space_name(config) if image.is_float and not tag.is_data else Ok(declared)
-            top = numpy.ascontiguousarray(plane[::-1]) if tag.is_data else plane[::-1]
-            return source.bind(lambda space: transformed(ImageFile(pixels=top, colorspace=space), straight=straight or unassociated, associate=straight))
-
-        match disk_path(image) if not image.has_data else NOTHING:
-            case Some(path):
-                options = OpenImageIO.ImageSpec()
-                options.attribute("oiio:UnassociatedAlpha", int(unassociated))
-                return read_file(path, config, colorspace=Some(declared), options=Some(options)).bind(lambda file: transformed(file, straight=unassociated))
-            case _:
-                return pixels(image).bind(memory)
-
-    return ImageTag.of(image).bind(convert)
+    return Error(Fault.of(Reason.UNMET, image, member="render encoding colorspace")) if image.source == "VIEWER" or image.type == "MULTILAYER" else ImageTag.of(image).bind(acquire)
 
 
 def lighting(image: bpy.types.Image | None, config: PyOpenColorIO.Config, /, *, working: WorkingSpace | str | None = None) -> Outcome[Option[LightingReading]]:
@@ -87,7 +77,10 @@ def editor_view(context: bpy.types.Context, image: bpy.types.Image, config: PyOp
         match space.display_channels, image.source, image.use_view_as_render:
             case ("ALPHA" | "Z_BUFFER", _, _) | (_, "GENERATED", _) | (_, _, False):
                 display = scene.display_settings.display_device
-                return DisplayView(display=display, view=config.getDefaultView(display))
+                views = tuple(config.getViews(display))
+                untonemapped = next((view for view in views if view in {"Un-tone-mapped", "Standard"}), None)
+                default = config.getDefaultViewTransformName()
+                return DisplayView(display=display, view=untonemapped or (default if default in views else config.getDefaultView(display)), looks_override="")
             case _:
                 return viewed(scene)
 

@@ -105,7 +105,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     @contextmanager
     def commanded(self, command: str, /) -> Generator[None]:
         """Instruments a native CLI invocation under its own service name."""
-        previous, service = self._configuration, self._service
+        previous, service, tracer = self._configuration, self._service, self.tracer
         online = bpy.app.online_access
         collector = previous[1] if previous is not None and online else NOTHING
         disabled = os.environ.get(OTEL_SDK_DISABLED)
@@ -129,7 +129,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
                 os.environ.pop(OTEL_SDK_DISABLED, None)
             else:
                 os.environ[OTEL_SDK_DISABLED] = disabled
-            self._service = service
+            self._service, self.tracer = service, tracer
             if previous is not None:
                 self._opened(previous)
 
@@ -161,7 +161,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     def logged(self, faults: tuple[Fault, ...], /) -> None:
         """Logs one occurrence of each fault per loaded file."""
         with self._lock:
-            fresh = {fault.message: fault for fault in faults if fault.message not in self._logged}
+            fresh = {message: fault for fault in faults if (message := fault.message) not in self._logged}
             self._logged.update(fresh)
 
         for message, fault in fresh.items():
@@ -176,7 +176,8 @@ class Telemetry(AbstractContextManager["Telemetry"]):
 
     def settled[T](self, result: Outcome[T], /) -> Option[T]:
         """Returns an optional result and logs any faults."""
-        return result.map_error(self.logged).to_option()
+        self.faulted(result)
+        return result.to_option()
 
     def faulted[T](self, result: Outcome[T], /) -> None:
         """Logs any faults of a result."""

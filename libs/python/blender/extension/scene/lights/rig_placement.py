@@ -7,6 +7,8 @@ import bpy
 from bpy_extras.io_utils import axis_conversion
 from expression import Error, Ok, option
 from mathutils import Matrix, Quaternion, Vector
+import numpy
+from numpy.typing import NDArray
 
 from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.fields import Positive
@@ -16,7 +18,7 @@ from ...data.rna.descriptors import converted_value
 from ...data.rna.enums import choices
 from ...data.rna.paths import rooted
 from ...ui.screens.areas import AreaQuery, Located
-from ..objects import bound_corners
+from ..objects import bound_corners, frame_delta
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -65,23 +67,24 @@ def rig_frame(
     view: Quaternion | None = None,
 ) -> Outcome[tuple[Matrix, float]]:
     """Resolves center and size from evaluated bounds with optional caller-supplied viewport orientation."""
+    focus, reference = RigFocus[setup.focus], RigAxes[setup.axes]
 
-    def centered(low: Vector, high: Vector, evaluated: bpy.types.Object, /) -> Outcome[Vector]:
-        match RigFocus[setup.focus]:
+    def centered(bounds: NDArray[numpy.float64], evaluated: bpy.types.Object, world: Matrix, /) -> Outcome[Vector]:
+        match focus:
             case RigFocus.ORIGIN:
-                return Ok(evaluated.matrix_world.translation.copy())
+                return Ok(world.to_translation())
             case RigFocus.BONE:
                 return (
                     option
                     .of_optional(evaluated.pose)
                     .bind(lambda pose: option.of_optional(pose.bones.get(setup.bone)))
-                    .map(lambda bone: evaluated.matrix_world @ bone.head)
+                    .map(lambda bone: world @ bone.head)
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, target, member=setup.bone))
                 )
             case RigFocus.CURSOR:
                 return Ok(scene.cursor.location.copy())
             case RigFocus.BOUNDS:
-                return Ok((low + high) / 2.0)
+                return Ok(Vector(bounds.mean(axis=0).tolist()))
 
     def oriented(found: Located, /) -> Outcome[Matrix]:
         match found.area.spaces.active:
@@ -90,8 +93,8 @@ def rig_frame(
             case space:
                 return Error(Fault.of(Reason.OUTSIDE, f"{found.area!r}.spaces.active.region_3d", type(space).__name__, member=bpy.types.SpaceView3D))
 
-    def axes(evaluated: bpy.types.Object, depsgraph: bpy.types.Depsgraph, /) -> Outcome[Matrix]:
-        match RigAxes[setup.axes]:
+    def axes(world: Matrix, depsgraph: bpy.types.Depsgraph, /) -> Outcome[Matrix]:
+        match reference:
             case RigAxes.CAMERA:
                 return (
                     option
@@ -99,34 +102,40 @@ def rig_frame(
                     .map(lambda camera: camera.evaluated_get(depsgraph).matrix_world.to_quaternion().to_matrix())
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
                 )
-            case RigAxes.VIEW if view is not None:
-                return Ok(view.to_matrix())
-            case RigAxes.VIEW if context.view_layer == layer and isinstance(context.region_data, bpy.types.RegionView3D):
-                return Ok(context.region_data.view_rotation.to_matrix())
             case RigAxes.VIEW:
+                region = context.region_data if context.view_layer == layer else None
+                invoking = region.view_rotation if isinstance(region, bpy.types.RegionView3D) else None
                 return (
-                    rooted(bpy.types.WindowManager, context)
-                    .bind(lambda manager: AreaQuery(space=bpy.types.SpaceView3D).first(window for window in manager.windows if window.view_layer == layer))
-                    .bind(oriented)
+                    option
+                    .of_optional(view or invoking)
+                    .map(lambda rotation: Ok(rotation.to_matrix()))
+                    .default_with(
+                        lambda: (
+                            rooted(bpy.types.WindowManager, context)
+                            .bind(lambda manager: AreaQuery(space=bpy.types.SpaceView3D).first(window for window in manager.windows if window.view_layer == layer))
+                            .bind(oriented)
+                        )
+                    )
                 )
-            case RigAxes.TARGET:
-                return Ok(evaluated.matrix_world.to_quaternion().to_matrix() @ axis_conversion(from_forward="-Z", from_up="Y"))
-            case RigAxes.WORLD:
-                return Ok(axis_conversion(from_forward="-Z", from_up="Y"))
-
-    def placed(low: Vector, high: Vector, center: Vector, orientation: Matrix, /) -> Outcome[tuple[Matrix, float]]:
-        radius = Vector(tuple(max(abs(a), abs(b)) for a, b in zip((low - center)[:], (high - center)[:], strict=True))).length
-        return converted_value(radius, Positive, f"{target!r}.bound_box {low[:]} to {high[:]}").map(lambda held: (Matrix.LocRotScale(center[:], orientation, None).freeze(), held))
+            case RigAxes.TARGET | RigAxes.WORLD:
+                return frame_delta(
+                    axis_conversion(to_forward="-Z", to_up="Y"),
+                    world.to_quaternion().to_matrix() if reference is RigAxes.TARGET else Matrix.Identity(3),
+                )
 
     def ready(depsgraph: bpy.types.Depsgraph, /) -> Outcome[tuple[Matrix, float]]:
         corners = bound_corners(members, depsgraph)
-        match corners.size:
-            case 0:
-                return Error(Fault.of(Reason.ABSENT, target, member="bound_box"))
-            case _:
-                low, high = (Vector(extent(axis=0).tolist()) for extent in (corners.min, corners.max))
-                evaluated = target.evaluated_get(depsgraph)
-                return joined(lambda center, orientation: placed(low, high, center, orientation), centered(low, high, evaluated), axes(evaluated, depsgraph))
+        if not corners.size:
+            return Error(Fault.of(Reason.ABSENT, target, member="bound_box"))
+        bounds = numpy.stack((corners.min(axis=0), corners.max(axis=0)))
+        evaluated = target.evaluated_get(depsgraph)
+        world = evaluated.matrix_world.copy()
+
+        def placed(center: Vector, orientation: Matrix, /) -> Outcome[tuple[Matrix, float]]:
+            radius = float(numpy.linalg.norm(numpy.abs(bounds - center[:]).max(axis=0)))
+            return converted_value(radius, Positive, f"{target!r}.bound_box {bounds.tolist()}").map(lambda held: (Matrix.LocRotScale(center[:], orientation, None).freeze(), held))
+
+        return joined(placed, centered(bounds, evaluated, world), axes(world, depsgraph))
 
     return evaluated_depsgraph(layer).bind(ready)
 

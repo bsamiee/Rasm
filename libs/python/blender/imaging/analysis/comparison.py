@@ -3,12 +3,11 @@
 from collections.abc import Iterable, Mapping
 from enum import auto, IntEnum
 from functools import partial
-from itertools import starmap
 import math
 from types import MappingProxyType
 from typing import ClassVar, Self
 
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -65,13 +64,11 @@ class Threshold(msgspec.Struct, frozen=True, kw_only=True):
 
     def graded(self, measures: Mapping[Metric, float]) -> Severity:
         """Grades axis measure, unmeasured when absent."""
-        holds = self.metric.holds
-        return (
-            option
-            .of_optional(measures.get(self.metric))
-            .map(lambda value: Severity.REFUSE if not holds(value, self.refuse) else Severity.ADVISORY if not holds(value, self.advisory) else Severity.PASS)
-            .default_value(Severity.UNMEASURED)
-        )
+        match measures.get(self.metric):
+            case None:
+                return Severity.UNMEASURED
+            case value:
+                return next((severity for severity, threshold in ((Severity.REFUSE, self.refuse), (Severity.ADVISORY, self.advisory)) if not self.metric.holds(value, threshold)), Severity.PASS)
 
 
 class DifferencePlate(Frozen, frozen=True, kw_only=True, eq=False):
@@ -194,7 +191,12 @@ def box_ssim(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], *,
         covariance = cov_norm * (uniform_filter(x * y, size=win_size) - product)
         return ((2.0 * product + c1) * (2.0 * covariance + c2)) / ((square_x + square_y + c1) * (variance + c2))
 
-    ssim_map = numpy.stack(tuple(starmap(measured, zip(numpy.moveaxis(reference, -1, 0), numpy.moveaxis(test, -1, 0), strict=True))), axis=-1) if reference.ndim == 3 else measured(reference, test)
+    if reference.ndim == 3:
+        ssim_map = numpy.empty(reference.shape, dtype=numpy.float64)
+        for first, second, destination in zip(numpy.moveaxis(reference, -1, 0), numpy.moveaxis(test, -1, 0), numpy.moveaxis(ssim_map, -1, 0), strict=True):
+            destination[...] = measured(first, second)
+    else:
+        ssim_map = measured(reference, test)
     cropped = ssim_map[pad:-pad, pad:-pad] if pad > 0 else ssim_map
     return float(cropped.mean()), ssim_map
 

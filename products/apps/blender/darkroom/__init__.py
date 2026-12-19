@@ -11,7 +11,11 @@ from .review import calibration, metering, proof, results
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-registration = Registration(
+_registration = Registration(
     __name__, (PreferencesPage(), media_importer, *catalog.effect_chain.declarations, *workflow.rows, *looks.rows, *metering.rows, *calibration.rows, *proof.rows, *results.rows, *sidebar.rows)
 )
-register, unregister = registration.register, registration.unregister
+register, unregister = _registration.register, _registration.unregister
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["register", "unregister"]

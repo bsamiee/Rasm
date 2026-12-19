@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Final
 
 import bpy
+from expression import Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -99,30 +100,36 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
             case _:
                 raise TypeError(f"Unsupported expression value for structural hashing: {type(obj).__name__}")
 
-    def term_form(term: Term) -> tuple[object, ...]:
-        match term:
-            case Expr():
-                return ("key", keyed(term), term.socket)
-            case End(node=node, socket=socket):
-                return ("end", node, socket)
-            case _:
-                return ("value", term)
+    def collected(order: tuple[Expr, ...]) -> Outcome[Graph]:
+        regions = dict.fromkeys(expr.region for expr in order if expr.region is not None and expr.key.is_none())
+        ordinal = {region: index for index, region in enumerate(regions)}
 
-    @cache
-    def keyed(expr: Expr) -> Key:
-        def structural_key() -> Key:
+        def term_form(term: Term) -> tuple[object, ...]:
+            match term:
+                case Expr():
+                    return ("key", keyed(term), term.socket)
+                case End(node=node, socket=socket):
+                    return ("end", node, socket)
+                case _:
+                    return ("value", term)
+
+        @cache
+        def keyed(expr: Expr) -> Key:
+            match expr.key:
+                case Some(key):
+                    return key
+                case _:
+                    pass
             parts = (
                 expr.kind.__name__,
                 tuple(sorted(expr.paths.items(), key=lambda row: msgspec.msgpack.encode(row[0]))),
                 tuple((address, term_form(term)) for address, term in expr.inputs),
                 expr.content.map(lambda content: content.digest_form).to_optional(),
                 expr.paired.map(keyed).to_optional(),
+                *(() if expr.region is None else (ordinal[expr.region],)),
             )
             return f"n{content_hash(Expr, msgspec.msgpack.encode(parts, order='deterministic', enc_hook=encode_term)).hex()}"
 
-        return expr.key.default_with(structural_key)
-
-    def collected(order: tuple[Expr, ...]) -> Outcome[Graph]:
         keys = {expr: keyed(expr) for expr in order}
         first = {keys[expr]: expr for expr in reversed(order)}
         emitted = tuple(expr for expr in order if expr.key.is_some() or first[keys[expr]] is expr)

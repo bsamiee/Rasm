@@ -25,7 +25,7 @@ from ...settings.presets import Preset
 from ...settings.storage import Host
 from .members import Member
 from .presets import Listing, Offset, snapshot_matches, steps, StoreCommand
-from .rows import ConditionalRow, Keywords, operator_button, OperatorButton, realized, RowContent, RowDraw
+from .rows import aligned, ConditionalRow, Keywords, Layout, operator_button, OperatorButton, realized, RowContent, RowDraw
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -68,7 +68,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         def match_presets(attached: Attached[bpy.types.PropertyGroup], context: bpy.types.Context, values: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
             def checked(host: Host) -> Outcome[tuple[bool, ...]]:
                 group = attached.struct(host)
-                return attached.excluded(host).bind(lambda kept: accumulated(snapshot_matches(group, value, kept) for value in values))
+                return attached.excluded(host, incoming=values).bind(lambda kept: accumulated(snapshot_matches(group, value, kept) for value in values))
 
             return hosted(attached, context).bind(checked)
 
@@ -181,16 +181,17 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Realizes the preset catalog, member locks, clipboard and history steps, and one restore and forget row per history entry."""
         commands = self.commands
-        lines = accumulated(
-            realized(buttons, identity)
-            for buttons in (tuple(OperatorButton(target=commands[command]) for command in (StoreCommand.COPY, StoreCommand.PASTE)), steps(commands[StoreCommand.RESTORE], 1))
+        lines = realized(
+            (
+                Layout(container=Some(aligned), rows=tuple(OperatorButton(target=commands[command]) for command in (StoreCommand.COPY, StoreCommand.PASTE))),
+                Layout(container=Some(aligned), rows=steps(commands[StoreCommand.RESTORE], 1)),
+            ),
+            identity,
         )
         listing = self.listing(identity).bind(lambda found: realized(found.to_list(), identity))
         return combined(partial(partial, self.shown, identity), self.attachment.bound(identity), listing, lines)
 
-    def shown(
-        self, identity: Identity, attached: Attached[bpy.types.PropertyGroup], listing: RowDraw, lines: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context
-    ) -> None:
+    def shown(self, identity: Identity, attached: Attached[bpy.types.PropertyGroup], listing: RowDraw, lines: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws cached preset catalog, cached locks, clipboard/history buttons, and cached history entries without per-redraw MsgPack decode."""
         commands, found = self.commands, hosted(attached, context)
         listing(layout, holder, context)
@@ -207,7 +208,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
 
         seq.iter(lambda draw: draw())(partial(drawn_locks, host, lock) for host in found.to_option().to_list() if (lock := commands.get(StoreCommand.LOCK)) is not None)
         layout.separator()
-        seq.iter(lambda draw: draw(layout.row(align=True), holder, context))(lines)
+        lines(layout, holder, context)
         entries = (
             identity.telemetry
             .settled(found.bind(attached.history))

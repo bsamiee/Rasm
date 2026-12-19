@@ -1,13 +1,11 @@
 """Scoped modal gestures, timers and native status feedback."""
 
 from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
-from itertools import chain
-from time import monotonic_ns
-from typing import ClassVar, TYPE_CHECKING
+from typing import ClassVar, Final, TYPE_CHECKING
 
 from bl_ui.space_statusbar import STATUSBAR_HT_header
 import bpy
@@ -18,7 +16,7 @@ import msgspec
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ..data.lifecycle.acquisitions import hook_draw, Tier
-from ..data.lifecycle.registration import Acquisitions
+from ..data.lifecycle.registration import Acquisitions, Resource
 from ..errors import attempt
 from .operators import Body
 
@@ -108,7 +106,7 @@ class _Run[S]:
     area: bpy.types.Area | None
     region: bpy.types.Region | None
     press: Press
-    timer: bpy.types.Timer | None = None
+    timer: tuple[Tick[S], bpy.types.Timer] | None = None
     text: Option[str] = NOTHING
     elapsed: float = 0.0
     snapped: bool = False
@@ -118,7 +116,8 @@ class _Run[S]:
         return (
             self.window == context.window
             and self.workspace == context.workspace
-            and all(origin is None or origin == live for origin, live in ((self.area, context.area), (None if cursor_region else self.region, context.region)))
+            and (self.area is None or self.area == context.area)
+            and (cursor_region or self.region is None or self.region == context.region)
         )
 
     def restore(self, context: bpy.types.Context, restore: Callable[[bpy.types.Context, S], Outcome[None]], /) -> Outcome[None]:
@@ -130,13 +129,6 @@ class _Run[S]:
                 region = next((region for region in area.regions if region == self.region), None) if area is not None else None
                 with context.temp_override(window=window, area=area, region=region):
                     return restore(context, self.initial)
-
-
-class _ModalOperator(bpy.types.Operator):
-    if TYPE_CHECKING:
-        feedback: tuple[int, rna_enums.WindowCursorItems | None] | None
-    else:
-        feedback = None
 
 
 class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
@@ -156,157 +148,152 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
 
     def classed[T: bpy.types.PropertyGroup](self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Binds the native callbacks and owns live runs until unregistration."""
-        runs: dict[_ModalOperator, _Run[S]] = {}
+        runs: dict[bpy.types.Operator, _Run[S]] = {}
         cursor = self.cursor.to_optional() or self.gesture.cursor
-        actions = {"CANCEL"} if self.gesture is Gesture.TIMED else {"CANCEL", "APPLY", "SNAP", "SNAP_OFF"}
+        tracks = self.gesture is not Gesture.TIMED
+        actions = {"CANCEL", "APPLY", "SNAP", "SNAP_OFF"} if tracks else {"CANCEL"}
+        motion = {"TIMER", "MOUSEMOVE", "INBETWEEN_MOUSEMOVE"} if tracks else {"TIMER"}
+        progress = self.tick.bind(lambda tick: tick.progress)
 
-        def bindings(context: bpy.types.Context) -> Iterator[bpy.types.KeyMapItem]:
-            return (item for item in _items(context, "Standard Modal Map") if item.propvalue in actions)
+        def bindings(context: bpy.types.Context) -> Iterator[tuple[str, bpy.types.KeyMapItem]]:
+            return ((action, item) for item in _items(context, "Standard Modal Map") if (action := str(item.propvalue)) in actions)
 
-        def hinted(header: object, context: bpy.types.Context) -> None:
-            newest = max(_owners(context.window), key=lambda owner: owner[0], default=None)
-            match header, runs.get(newest[1]) if newest is not None else None:
-                case bpy.types.Header(layout=bpy.types.UILayout() as layout), _Run() as run if run.workspace == context.workspace:
-                    shortcuts = {str(item.propvalue): item for item in reversed(tuple(bindings(context))) if str(item.propvalue) != "SNAP_OFF"} if self.event.is_none() else {}
+        def hinted(run: _Run[S], header: bpy.types.Header, context: bpy.types.Context) -> None:
+            match header.layout:
+                case bpy.types.UILayout() as layout if run.workspace == context.workspace:
+                    shortcuts = {action: item for action, item in reversed(tuple(bindings(context))) if action != "SNAP_OFF"} if self.event.is_none() else {}
+                    precision = next(_precision_keys(context), None) if self.gesture.flags else None
                     seq.iter(lambda item: layout.template_event_from_keymap_item(item, text=bpy.types.UILayout.enum_item_name(item, "propvalue", item.propvalue)))((
                         *shortcuts.values(),
-                        *option.of_optional(next(_precision_keys(context), None) if self.gesture.flags else None).to_list(),
+                        *option.of_optional(precision).to_list(),
                     ))
                     seq.iter(lambda text: layout.label(text=text))(run.text.to_list())
                     seq.iter(lambda draw: draw(layout, run.state))(self.status.to_list())
-                    seq.iter(lambda progress: layout.progress(factor=progress(run.state)))(self.tick.bind(lambda tick: tick.progress).to_list())
+                    seq.iter(lambda factor: layout.progress(factor=factor(run.state)))(progress.to_list())
 
-        def ended(operator: _ModalOperator, rollback: Option[bpy.types.Context] = NOTHING) -> Outcome[None]:
+        def ended(operator: bpy.types.Operator, rollback: Option[bpy.types.Context]) -> Outcome[None]:
             match runs.pop(operator, None):
                 case None:
                     return Ok(None)
                 case run:
-                    callbacks = (*(partial(run.restore, context, self.restore) for context in rollback.to_list()), *(partial(release, run.state) for release in self.release.to_list()))
-                    effects = (
-                        partial(_released, run.window, operator),
-                        *(partial(run.manager.event_timer_remove, timer) for timer in option.of_optional(run.timer).to_list()),
-                        partial(_redraw, run.window),
-                    )
-                    return accumulated(
-                        chain((attempt(operator.bl_idname, action).bind(lambda result: result) for action in callbacks), (attempt(operator.bl_idname, action) for action in effects))
-                    ).map(lambda _: None)
+                    subject = operator.bl_idname
+                    return accumulated((
+                        *(attempt(subject, run.restore, context, self.restore).bind(lambda result: result) for context in rollback.to_list()),
+                        *(attempt(subject, release, run.state).bind(lambda result: result) for release in self.release.to_list()),
+                        attempt(subject, _FEEDBACK[body.identity].release, operator),
+                        *(attempt(subject, run.manager.event_timer_remove, timer) for _, timer in option.of_optional(run.timer).to_list()),
+                        attempt(subject, _redraw, run.window),
+                    )).map(lambda _: None)
 
-        def began(operator: _ModalOperator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+        def guarded[**P, R](operator: bpy.types.Operator, context: bpy.types.Context, action: Callable[P, Outcome[R]], /, *args: P.args, **kwargs: P.kwargs) -> Outcome[R]:
+            attempted: Outcome[Outcome[R]] = attempt(operator.bl_idname, action, *args, **kwargs)
+            return attempted.bind(lambda result: result).map_error(lambda faults: (faults[0], *faults[1:], *ended(operator, Some(context)).swap().default_value(())))
+
+        def began(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             match context.window_manager, context.window, context.preferences:
                 case bpy.types.WindowManager() as manager, bpy.types.Window(workspace=workspace) as window, bpy.types.Preferences(inputs=inputs, system=system):
                     threshold = inputs.drag_threshold_tablet if event.is_tablet else inputs.drag_threshold_mouse if event.type.endswith("MOUSE") else inputs.drag_threshold
-                    press = Press.at(event, threshold=int(threshold * system.ui_scale))
                 case _:
                     return Error(Fault.of(Reason.ABSENT, context, member="window"))
+            press = Press.at(event, threshold=int(threshold * system.ui_scale))
             pressed = _pressed(frozenset(), event)
             operator.options.use_cursor_region = self.use_cursor_region
 
             def attach(state: S) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
                 run = runs[operator] = _Run(initial=state, state=state, manager=manager, window=window, workspace=workspace, area=context.area, region=context.region, press=press, pressed=pressed)
-                run.timer = self.tick.map(lambda tick: manager.event_timer_add(tick.interval, window=window)).to_optional()
-                seq.iter(window.cursor_modal_set)(option.of_optional(cursor).to_list())
-                operator.feedback = monotonic_ns(), cursor
+                run.timer = self.tick.map(lambda tick: (tick, manager.event_timer_add(tick.interval, window=window))).to_optional()
+                _FEEDBACK[body.identity].attach(operator, window, cursor, partial(hinted, run))
                 _redraw(window)
                 return Ok({"RUNNING_MODAL"}) if manager.modal_handler_add(operator) else Error(Fault.of(Reason.FAILED, "WindowManager.modal_handler_add"))
 
-            return owning(operator, context, lambda: self.begin(context, press.travel(event, snapped=False, precise=_precise(context, event, pressed))).bind(attach))
+            return guarded(operator, context, lambda: self.begin(context, press.travel(event, snapped=False, precise=_precise(context, event, pressed))).bind(attach))
+
+        def standard(run: _Run[S], context: bpy.types.Context, event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+            previous, run.pressed = run.pressed, _pressed(run.pressed, event)
+            keys = tuple(bindings(context)) if event.type != "TIMER" else ()
+            action = next((name for name, item in keys if _matches(item, event, previous)), None)
+            outcome: rna_enums.OperatorReturnItems = "RUNNING_MODAL"
+            match action:
+                case "CANCEL":
+                    return Ok("CANCELLED")
+                case "APPLY":
+                    outcome = "FINISHED"
+                case "SNAP" | "SNAP_OFF":
+                    run.snapped = action == "SNAP" or any(item.type in run.pressed for name, item in keys if name == "SNAP")
+                case _:
+                    if event.type not in motion:
+                        return Ok("PASS_THROUGH")
+            travel = run.press.travel(event, snapped=run.snapped, precise=_precise(context, event, run.pressed))
+            match self.preview(context, run.state, travel):
+                case Error(faults):
+                    return Error(faults)
+                case Ok(text):
+                    if text != run.text:
+                        run.text = text
+                        _redraw(run.window)
+                    return Ok(outcome)
+
+        def custom(
+            handler: Callable[[bpy.types.Context, S, bpy.types.Event], Outcome[tuple[S, "rna_enums.OperatorReturnItems"]]], run: _Run[S], context: bpy.types.Context, event: bpy.types.Event
+        ) -> Outcome["rna_enums.OperatorReturnItems"]:
+            match handler(context, run.state, event):
+                case Error(faults):
+                    return Error(faults)
+                case Ok((state, outcome)):
+                    run.state = state
+                    if self.status.is_some():
+                        _redraw(run.window)
+                    return Ok(outcome)
+
+        consume = self.event.map(lambda handler: partial(custom, handler)).default_value(standard)
+
+        def advanced(run: _Run[S], context: bpy.types.Context, event: bpy.types.Event, state: Option[S]) -> Outcome["rna_enums.OperatorReturnItems"]:
+            match state:
+                case Some(value):
+                    run.state = value
+                    _redraw(run.window)
+                    return consume(run, context, event)
+                case _:
+                    return Ok("FINISHED")
 
         def handled(run: _Run[S], context: bpy.types.Context, event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
-            previous = run.pressed
-            run.pressed = _pressed(previous, event)
-
-            def previewed(outcome: "rna_enums.OperatorReturnItems") -> Outcome["rna_enums.OperatorReturnItems"]:
-                travel = run.press.travel(event, snapped=run.snapped, precise=_precise(context, event, run.pressed))
-
-                def updated(text: Option[str]) -> None:
-                    run.text = text
-                    _redraw(run.window)
-
-                return self.preview(context, run.state, travel).map(lambda text: updated(text) if text != run.text else None).map(lambda _: outcome)
-
-            def consume() -> Outcome["rna_enums.OperatorReturnItems"]:
-                def stored(answer: tuple[S, "rna_enums.OperatorReturnItems"]) -> "rna_enums.OperatorReturnItems":
-                    run.state, outcome = answer
-                    seq.iter(lambda _: _redraw(run.window))(self.status.to_list())
-                    return outcome
-
-                return self.event.map(lambda handler: handler(context, run.state, event).map(stored)).default_with(standard)
-
-            def standard() -> Outcome["rna_enums.OperatorReturnItems"]:
-                action = next((str(item.propvalue) for item in bindings(context) if _matches(item, event, previous)), None)
-                match action, event.type:
-                    case _, "TIMER":
-                        return previewed("RUNNING_MODAL")
-                    case "CANCEL", _:
-                        return Ok("CANCELLED")
-                    case _ if self.gesture is Gesture.TIMED:
-                        return Ok("PASS_THROUGH")
-                    case "APPLY", _:
-                        return previewed("FINISHED")
-                    case ("SNAP" | "SNAP_OFF") as snap, _:
-                        run.snapped = snap == "SNAP" or any(item.type in run.pressed for item in bindings(context) if str(item.propvalue) == "SNAP")
-                        return previewed("RUNNING_MODAL")
-                    case None, "MOUSEMOVE" | "INBETWEEN_MOUSEMOVE":
-                        return previewed("RUNNING_MODAL")
-                    case _:
-                        return Ok("PASS_THROUGH")
-
-            def advanced(state: Option[S]) -> Outcome["rna_enums.OperatorReturnItems"]:
-                match state:
-                    case Some(value):
-                        run.state = value
-                        _redraw(run.window)
-                        return consume()
-                    case _:
-                        return Ok("FINISHED")
-
-            match event.type, self.tick, run.timer:
-                case "TIMER", Some(tick), bpy.types.Timer() as timer if (elapsed := timer.time_duration) != run.elapsed:
+            match event.type, run.timer:
+                case "TIMER", (tick, timer) if (elapsed := timer.time_duration) != run.elapsed:
                     run.elapsed = elapsed
-                    return tick.body(context, run.state, elapsed).bind(advanced)
-                case "TIMER", _, _:
+                    return tick.body(context, run.state, elapsed).bind(partial(advanced, run, context, event))
+                case "TIMER", _:
                     return Ok("PASS_THROUGH")
                 case _:
-                    return consume()
+                    return consume(run, context, event)
 
-        def cancel(operator: _ModalOperator, context: bpy.types.Context) -> None:
+        def cancel(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
             body.reported(operator, ended(operator, Some(context)).map(lambda _: {"CANCELLED"}))
 
-        def owning[R](operator: _ModalOperator, context: bpy.types.Context, action: Callable[[], Outcome[R]], /) -> Outcome[R]:
-            return attempt(operator.bl_idname, action).bind(lambda result: result).map_error(lambda faults: (faults[0], *faults[1:], *ended(operator, Some(context)).swap().default_value(())))
+        def stepped(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+            run = runs.get(operator)
+            result = handled(run, context, event) if run is not None and event.type != "WINDOW_DEACTIVATE" and run.presented(context, cursor_region=self.use_cursor_region) else Ok("CANCELLED")
+            match result:
+                case Error(faults):
+                    return Error(faults)
+                case Ok("FINISHED"):
+                    return Ok(body.modal_finished(operator, context, partial(ended, operator)))
+                case Ok("CANCELLED"):
+                    return ended(operator, Some(context)).map(lambda _: {"CANCELLED"})
+                case Ok(outcome):
+                    return Ok({outcome})
 
-        def modal(operator: _ModalOperator, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-            def finished(outcome: "rna_enums.OperatorReturnItems") -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-                match outcome:
-                    case "FINISHED":
-                        return Ok(body.modal_finished(operator, context, lambda rollback: ended(operator, rollback)))
-                    case "CANCELLED":
-                        return ended(operator, Some(context)).map(lambda _: {outcome})
-                    case _:
-                        return Ok({outcome})
-
-            def stepped() -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-                match runs.get(operator):
-                    case _Run() as run if event.type != "WINDOW_DEACTIVATE" and run.presented(context, cursor_region=self.use_cursor_region):
-                        return handled(run, context, event).bind(finished)
-                    case _:
-                        return finished("CANCELLED")
-
-            return body.reported(operator, owning(operator, context, stepped))
+        def modal(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
+            return body.reported(operator, guarded(operator, context, stepped, operator, context, event))
 
         @contextmanager
         def scoped() -> Generator[Outcome[None]]:
-            remove = hook_draw(STATUSBAR_HT_header, hinted, prepend=True)
             try:
                 yield Ok(None)
             finally:
-                try:
-                    seq.iter(lambda operator: body.identity.telemetry.faulted(ended(operator, Some(bpy.context))))(reversed(tuple(runs)))
-                finally:
-                    remove()
+                seq.iter(lambda operator: body.identity.telemetry.faulted(ended(operator, Some(bpy.context))))(reversed(tuple(runs)))
 
         namespace = {"bl_options": base.bl_options | self.gesture.flags, "modal": modal, "cancel": cancel, "invoke": body.invoking(began)}
-        return body.derived(base, namespace, _ModalOperator), (Tier.OPERATORS, scoped())
+        return body.derived(base, namespace), _FEEDBACK, (Tier.OPERATORS, scoped())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -353,23 +340,56 @@ def _redraw(window: bpy.types.Window, /) -> None:
     seq.iter(lambda area: area.tag_redraw())(area for area in window.global_areas if area.type == "STATUSBAR")
 
 
-def _owners(window: bpy.types.Window | None, /) -> Iterator[tuple[int, _ModalOperator, "rna_enums.WindowCursorItems | None"]]:
-    return (
-        (feedback[0], operator, feedback[1])
-        for live in option.of_optional(window).to_list()
-        for operator in live.modal_operators
-        if isinstance(operator, _ModalOperator) and (feedback := operator.feedback) is not None
-    )
+# --- [PRESENTATION] ---------------------------------------------------------------------
 
 
-def _released(window: bpy.types.Window, operator: _ModalOperator, /) -> None:
-    match operator.feedback:
-        case (started, cursor) if cursor is not None:
-            operator.feedback = None
-            match max(((time, shown) for time, _, shown in _owners(window) if shown is not None), default=None):
-                case None:
-                    window.cursor_modal_restore()
-                case (earlier, shown) if earlier < started:
-                    window.cursor_modal_set(shown)
-        case _:
-            operator.feedback = None
+@dataclass(slots=True, kw_only=True)
+class _Feedback:
+    """Window presentation shared by the active operators of one registration."""
+
+    scope: ExitStack
+    active: dict[bpy.types.Operator, tuple[bpy.types.Window, "rna_enums.WindowCursorItems | None", Callable[[bpy.types.Header, bpy.types.Context], None]]] = field(default_factory=dict, init=False)
+
+    def draw(self, header: object, context: bpy.types.Context, /) -> None:
+        match header, next((draw for window, _, draw in reversed(self.active.values()) if window == context.window), None):
+            case bpy.types.Header() as held, draw if draw is not None:
+                draw(held, context)
+            case _:
+                return
+
+    def attach(self, operator: bpy.types.Operator, window: bpy.types.Window, cursor: "rna_enums.WindowCursorItems | None", draw: Callable[[bpy.types.Header, bpy.types.Context], None], /) -> None:
+        if not self.active:
+            self.scope.callback(hook_draw(STATUSBAR_HT_header, self.draw, prepend=True))
+        self.active[operator] = window, cursor, draw
+        if cursor is not None:
+            window.cursor_modal_set(cursor)
+
+    def release(self, operator: bpy.types.Operator, /) -> None:
+        match self.active.get(operator):
+            case None:
+                return
+            case window, _, _:
+                cursors = ((active, cursor) for active, (owner, cursor, _) in reversed(self.active.items()) if owner == window and cursor is not None)
+                newest = next(cursors, None)
+                owns_cursor = newest is not None and newest[0] == operator
+                previous = next(cursors, None) if owns_cursor else None
+                del self.active[operator]
+        try:
+            if owns_cursor:
+                match previous:
+                    case None:
+                        window.cursor_modal_restore()
+                    case _, cursor:
+                        window.cursor_modal_set(cursor)
+        finally:
+            if not self.active:
+                self.scope.close()
+
+
+@contextmanager
+def _feedback(_identity: object, /) -> Generator[_Feedback]:
+    with ExitStack() as stack:
+        yield _Feedback(scope=stack)
+
+
+_FEEDBACK: Final = Resource(made=_feedback)

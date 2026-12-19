@@ -172,6 +172,7 @@ def applied_restriction(scene: bpy.types.Scene, *, layer: str, collection: int, 
     """Writes a restriction value onto the collection with session identifier in the named layer, returning changed layer collection count."""
 
     def wrote(held: bpy.types.ViewLayer, target: bpy.types.LayerCollection, ancestors: tuple[bpy.types.LayerCollection, ...]) -> Outcome[int]:
+        root = held.layer_collection
         writes: tuple[tuple[bpy.types.LayerCollection, bool], ...]
         match extent:
             case Extent.ONE:
@@ -179,9 +180,9 @@ def applied_restriction(scene: bpy.types.Scene, *, layer: str, collection: int, 
             case Extent.CHILDREN:
                 writes = tuple((node, value) for node, _ in walked(target))
             case Extent.ISOLATE:
-                kept = frozenset(node for node, _ in walked(target)) | frozenset(ancestors)
-                writes = tuple((node, value == (node in kept)) for node, parents in walked(held.layer_collection) if parents)
-        return accumulated(flag.write(node, state) for node, state in writes if node != held.layer_collection).map(lambda prior: sum(each.is_some() for each in prior))
+                lineage = frozenset((*ancestors, target))
+                writes = tuple((node, value == (node in lineage or target in parents)) for node, parents in walked(root) if parents)
+        return accumulated(flag.write(node, state) for node, state in writes if node != root).map(lambda prior: sum(each.is_some() for each in prior))
 
     def located(held: bpy.types.ViewLayer) -> Outcome[int]:
         return (

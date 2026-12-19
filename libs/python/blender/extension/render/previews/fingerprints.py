@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Iterator
 from contextlib import nullcontext
 from functools import cache, partial
-from itertools import count, product, takewhile
+from itertools import chain, count, product, takewhile
 import math
 from typing import Final, overload
 
@@ -156,19 +156,17 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
         needs: Iterable[Subject | tuple[Subject]] = (),
     ) -> Outcome[Option[ContentHash]]:
         """Hashes captured records, then folds in the hash of each referenced block and need, Nothing once one has none."""
-        held = accumulated(captures)
 
         def combined_parts(parts: tuple[tuple[object, Iterable[bpy.types.ID | None]], ...]) -> Outcome[Option[ContentHash]]:
             references = dict.fromkeys(reference for _, linked in parts for reference in linked)
-            return accumulated((*(hashed(reference) if reference is not None else Ok(NOTHING) for reference in references), *map(hashed, needs))).map(
-                lambda keys: (
-                    Some(content_hash(type(subject), *(record for record, _ in parts), *records, *(digest for key in keys for digest in key.to_list()), arrays=arrays))
-                    if all(key.is_some() for key in keys)
-                    else NOTHING
-                )
-            )
 
-        return held.bind(combined_parts)
+            def digested(keys: tuple[Option[ContentHash], ...]) -> Option[ContentHash]:
+                digests = tuple(digest for key in keys for digest in key.to_list())
+                return Some(content_hash(type(subject), *(record for record, _ in parts), *records, *digests, arrays=arrays)) if len(digests) == len(keys) else NOTHING
+
+            return accumulated(chain((hashed(reference) if reference is not None else Ok(NOTHING) for reference in references), map(hashed, needs))).map(digested)
+
+        return accumulated(captures).bind(combined_parts)
 
     def references[T](struct: Native, tree: Tree[T, RnaPath, RnaPath]) -> Iterable[bpy.types.ID | None]:
         """Returns each block the captured values reference once, in first-seen order, `None` standing for an external file."""
@@ -192,6 +190,12 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
 
     def capture(struct: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
         return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, references(struct, snapshot.tree)))
+
+    capture_node = cache(capture)
+
+    @cache
+    def tree_members(tree: bpy.types.NodeTree) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
+        return capture(tree, Some(Descriptor.saved(tree, lambda prop: not isinstance(prop, bpy.types.CollectionProperty))))
 
     def buffers[T](members: Iterable[bpy.types.Property], *collections: Elements[T]) -> Iterator[NDArray[numpy.bool | numpy.int32 | numpy.float32]]:
         fields = tuple((member.identifier, math.prod(Descriptor.dimensions(member)), DTYPES[type(member)]) for member in members if type(member) in DTYPES)
@@ -221,23 +225,16 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
                 packed = tuple(numpy.frombuffer(file.data, numpy.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
                 return combined(lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed))), pixels(block), Snapshot.capture(block, Some(members)))
 
+    @cache
+    def linked(link: bpy.types.NodeLink) -> Outcome[tuple[ContentHash, tuple[()]]]:
+        source, outlet, target, inlet = endpoints(link)
+        connection = msgspec.msgpack.encode((source.name, outlet.identifier, target.name, inlet.identifier, link.multi_input_sort_id))
+        return Snapshot.capture(link, Some(Descriptor.saved(link, lambda prop: not prop.is_readonly))).map(lambda snapshot: (content_hash(bpy.types.NodeLink, connection, snapshot), ()))
+
     def graph(owner: bpy.types.NodeTree | bpy.types.Node, tree: bpy.types.NodeTree, nodes: Iterable[bpy.types.Node]) -> Outcome[Option[ContentHash]]:
         ordered = sorted(nodes, key=lambda node: node.name)
         kept = frozenset(ordered)
-
-        def linked(link: bpy.types.NodeLink) -> Outcome[tuple[ContentHash, tuple[()]]]:
-            source, outlet, target, inlet = endpoints(link)
-            connection = msgspec.msgpack.encode((source.name, outlet.identifier, target.name, inlet.identifier, link.multi_input_sort_id))
-            return Snapshot.capture(link, Some(Descriptor.saved(link, lambda prop: not prop.is_readonly))).map(lambda snapshot: (content_hash(bpy.types.NodeLink, connection, snapshot), ()))
-
-        return sealed(
-            owner,
-            (
-                capture(tree, Some(Descriptor.saved(tree, lambda prop: not isinstance(prop, bpy.types.CollectionProperty)))),
-                *map(capture, ordered),
-                *(linked(link) for link in tree.links if link.to_node in kept),
-            ),
-        )
+        return sealed(owner, chain((tree_members(tree),), map(capture_node, ordered), (linked(link) for link in tree.links if link.to_node in kept)))
 
     def elements(
         block: bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil | bpy.types.Lattice | bpy.types.MetaBall | bpy.types.Volume,

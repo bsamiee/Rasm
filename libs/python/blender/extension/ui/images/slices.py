@@ -7,10 +7,10 @@ from itertools import accumulate, batched, pairwise
 from math import fsum
 from time import monotonic
 from types import MappingProxyType
-from typing import ClassVar, Final, Literal
+from typing import ClassVar, Final, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import gpu
 import msgspec
@@ -24,17 +24,16 @@ from ...commands.operators import Answer, Body, Call, Done, Empty, Operator, Unc
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions
 from ...errors import HostReason
-from ..drawing.canvas import Align, Canvas, ColorTransfer, FontStyle, Rect, RoundedRect
+from ..drawing.canvas import Align, Canvas, Control, FontStyle, Rect, RoundedRect
 from ..drawing.handlers import Overlay, Refresh, refreshing
 from ..resources.previews import uploaded
-from ..resources.theme import CLEAR, Color, display_color, Metrics, widget_colors
+from ..resources.theme import CLEAR, display_color, Metrics
 from ..screens.areas import AreaQuery, AreaRef, Located
 from ..screens.projection import camera_frame
 from .views import framed
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type EventOutcome = Literal["RUNNING_MODAL", "PASS_THROUGH", "FINISHED", "CANCELLED"]
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -82,6 +81,9 @@ class Presentation[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=Fa
     pages: tuple[Rect, ...] = ()
 
     def hit(self, x: float, y: float, /) -> int | None:
+        """Returns the drawn candidate at a point outside the controls."""
+        if any(rect.contains(x, y) for rect in (self.exit_pill, *self.pages)):
+            return None
         return next((index for index, clip in enumerate(self.clips) if clip.contains(x, y)), None)
 
 
@@ -91,11 +93,12 @@ class Presentation[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=Fa
 class Session[K: Hashable]:
     """One modal slice comparison over an area's main region."""
 
-    __slots__ = ("at", "chosen", "focus", "motion", "page", "pages", "pointed", "pointer", "presentation", "scene", "selection", "space", "target", "textures", "tokens", "view")
+    __slots__ = ("at", "chosen", "focus", "motion", "page", "pages", "pointed", "pointer", "presentation", "region_address", "scene", "selection", "space", "target", "textures", "tokens", "view")
 
     def __init__(self, at: Located, target: AreaRef, view: "SliceView[K]", /) -> None:
         self.at = at
         self.target = target
+        self.region_address = at.region.map(bpy.types.Region.as_pointer).to_optional()
         self.scene = at.window.scene
         self.space = at.area.spaces.active
         self.selection = selected_image(self.space)
@@ -128,11 +131,16 @@ class Session[K: Hashable]:
 
     def live(self) -> Option[Located]:
         """Finds the retained window region, including the originating quadrant of a 3D View."""
-        return Located.resolve(self.target).bind(lambda at: self.at.region.filter(lambda region: region in tuple(at.area.regions)).map(lambda region: msgspec.structs.replace(at, region=Some(region))))
+        return Located.resolve(self.target, region_address=self.region_address)
 
     @property
     def visible(self) -> tuple[SlicePicture[K], ...]:
         return self.pages[self.page]
+
+    @property
+    def highlighted(self) -> int | None:
+        """Keyboard selection or pointed slice when focus is absent."""
+        return self.focus if self.focus is not None else self.pointed
 
     def set_page(self, page: int) -> None:
         self.page = page % len(self.pages)
@@ -144,15 +152,9 @@ class Session[K: Hashable]:
 
     def loaded(self, pictures: tuple[SlicePicture[K], ...]) -> Outcome[None]:
         """Retains focus and GPU textures across candidate revisions with unchanged identities and content."""
+        if pictures and (len(size := pictures[0].pixels.shape) != 3 or size[-1] != 4 or not all(size) or any(picture.pixels.shape != size for picture in pictures)):
+            return Error(Fault.of(Reason.INVALID, "Comparison pictures", member="matching non-empty RGBA frames"))
         incoming = {picture.key: (picture_token(picture), picture.label, picture.pinned) for picture in pictures}
-        size = pictures[0].pixels.shape if pictures else ()
-        match size:
-            case () if not pictures:
-                pass
-            case (height, width, 4) if height and width and all(picture.pixels.shape == size for picture in pictures):
-                pass
-            case _:
-                return Error(Fault.of(Reason.INVALID, "Comparison pictures", member="matching non-empty RGBA frames"))
         if len(incoming) != len(pictures):
             return Error(Fault.of(Reason.INVALID, "Comparison pictures", member="distinct candidate identities"))
         if tuple(incoming.items()) == tuple(self.tokens.items()):
@@ -178,7 +180,7 @@ class Session[K: Hashable]:
         preferences = context.preferences
         duration = 0.0 if preferences is None or preferences.view.use_reduce_motion else max(0.0, self.view.duration)
         weights = tuple(max(1.0, self.view.hover_weight) if index == hovered else 1.0 for index in range(len(self.visible)))
-        if weights != self.motion.target or duration == 0.0:
+        if weights != self.motion.target or (duration == 0.0 and self.motion.duration > 0.0):
             self.motion = Emphasis(start=self.motion.sample(now) or (1.0,) * len(weights), target=weights, began=now, duration=duration)
 
     def frame_rect(self, canvas: Canvas) -> Rect:
@@ -191,7 +193,7 @@ class Session[K: Hashable]:
             case _:
                 return canvas.extent
 
-    def step(self, context: bpy.types.Context, event: bpy.types.Event) -> EventOutcome:
+    def step(self, context: bpy.types.Context, event: bpy.types.Event) -> "rna_enums.OperatorReturnItems":
         """Processes modal input and `Modal.tick` timer events."""
         match self.at.region.to_optional(), context.area:
             case bpy.types.Region() as region, bpy.types.Area(regions=regions) if self.current(context) and region in tuple(regions):
@@ -214,38 +216,38 @@ class Session[K: Hashable]:
             case key, "PRESS" if key in DIGIT_KEYS and (digit := DIGIT_KEYS[key]) < len(visible):
                 return self.pick(visible[digit])
             case "LEFT_ARROW" | "RIGHT_ARROW" | "TAB", "PRESS" if visible:
-                current = self.focus if self.focus is not None else self.pointed
+                current = self.highlighted
                 backwards = event.type == "LEFT_ARROW" or (event.type == "TAB" and event.shift)
                 index = ((current if current is not None else 0 if backwards else -1) + (-1 if backwards else 1)) % len(visible)
                 self.focus = index
                 self.redraw()
                 return "RUNNING_MODAL"
             case "RET" | "NUMPAD_ENTER", "PRESS":
-                selected = self.focus if self.focus is not None else self.pointed
+                selected = self.highlighted
                 return self.pick(visible[selected] if selected is not None and 0 <= selected < len(visible) else None)
             case "MOUSEMOVE" | "INBETWEEN_MOUSEMOVE" | "LEFTMOUSE", _:
                 x, y = event.mouse_x - region.x, event.mouse_y - region.y
                 self.pointer = x, y
                 match self.presentation, event.type, event.value:
-                    case Presentation(exit_pill=closed, pages=pages) as drawn, "MOUSEMOVE" | "INBETWEEN_MOUSEMOVE", _:
-                        self.pointed = None if any(rect.contains(x, y) for rect in (closed, *pages)) else drawn.hit(x, y)
+                    case Presentation() as drawn, "MOUSEMOVE" | "INBETWEEN_MOUSEMOVE", _:
+                        self.pointed = drawn.hit(x, y)
                         self.emphasized(context, self.pointed, now)
                         self.redraw()
                         return "PASS_THROUGH"
-                    case Presentation(exit_pill=closed), "LEFTMOUSE", "PRESS" if closed.contains(x, y):
-                        return "CANCELLED"
-                    case Presentation(pages=(previous, following)), "LEFTMOUSE", "PRESS" if previous.contains(x, y) or following.contains(x, y):
-                        shift = -1 if previous.contains(x, y) else 1
-                        self.set_page(self.page + shift)
-                        return "RUNNING_MODAL"
-                    case Presentation(visible=shown) as drawn, "LEFTMOUSE", "PRESS" if (hit := drawn.hit(x, y)) is not None:
-                        return self.pick(shown[hit])
+                    case Presentation() as drawn, "LEFTMOUSE", "PRESS":
+                        if drawn.exit_pill.contains(x, y):
+                            return "CANCELLED"
+                        if (page := next((offset for offset, rect in zip((-1, 1), drawn.pages, strict=False) if rect.contains(x, y)), None)) is not None:
+                            self.set_page(self.page + page)
+                            return "RUNNING_MODAL"
+                        hit = drawn.hit(x, y)
+                        return self.pick(drawn.visible[hit] if hit is not None else None)
                     case _:
                         return "PASS_THROUGH"
             case _:
                 return "PASS_THROUGH"
 
-    def pick(self, picture: SlicePicture[K] | None) -> EventOutcome:
+    def pick(self, picture: SlicePicture[K] | None) -> "rna_enums.OperatorReturnItems":
         """Commits `picture` if its key and content token still match both the drawn presentation and loaded candidates."""
         match picture, self.presentation:
             case SlicePicture(), Presentation(visible=shown, clips=clips) if any(candidate is picture and clip.width > 0.0 and clip.height > 0.0 for candidate, clip in zip(shown, clips, strict=True)):
@@ -259,9 +261,10 @@ class Session[K: Hashable]:
         visible = self.visible
 
         def retained(rows: tuple[tuple[K, gpu.types.GPUTexture], ...]) -> tuple[gpu.types.GPUTexture, ...]:
-            held = self.textures | dict(rows)
-            self.textures = {picture.key: held[picture.key] for picture in visible}
-            return tuple(self.textures.values())
+            self.textures.update(rows)
+            if len(self.textures) != len(visible):
+                self.textures = {picture.key: self.textures[picture.key] for picture in visible}
+            return tuple(self.textures[picture.key] for picture in visible)
 
         def upload(picture: SlicePicture[K]) -> Outcome[tuple[K, gpu.types.GPUTexture]]:
             return uploaded(picture.pixels).map(lambda texture: (picture.key, texture))
@@ -272,22 +275,23 @@ class Session[K: Hashable]:
         """Draws the slice strip, selection border/badges, pinned reference badge, and theme-adaptive exit/pagination pills."""
         visible = self.visible
         frame = self.frame_rect(canvas)
+        bounds = frame.intersection(canvas.extent)
         weights = self.motion.sample(monotonic()) or (1.0,) * len(visible)
-        clips = partition(frame.intersection(canvas.extent), weights)
+        clips = partition(bounds, weights)
         metrics, theme = canvas.metrics, canvas.theme
         ui = metrics.ui
         style = FontStyle(size=metrics.styles.widget, align=Align.CENTER)
         unit = float(metrics.unit)
         margin = metrics.margin
         accent = display_color(ui.gizmo_hi)
-        caption_fill, _, ink = widget_colors(ui.wcol_tooltip)
+        tooltip, tool = ui.wcol_tooltip, ui.wcol_tool
+        caption_fill, ink = display_color(tooltip.inner), display_color(tooltip.text)
 
-        frames: list[RoundedRect] = []
-        overlay_labels: list[tuple[str, tuple[float, float], Color]] = []
+        frames: list[RoundedRect | Control] = []
 
         def plated(row: tuple[gpu.types.GPUTexture, Rect]) -> None:
             texture, clip = row
-            canvas.clipped(clip, partial(Canvas.picture, texture, frame, blend="ALPHA_PREMULT", transfer=ColorTransfer.RAW))
+            canvas.clipped(clip, partial(Canvas.picture, texture, frame, blend="ALPHA_PREMULT"))
 
         def captioned(row: tuple[int, tuple[SlicePicture[K], Rect]]) -> None:
             index, (picture, clip) = row
@@ -295,31 +299,21 @@ class Session[K: Hashable]:
             caption = canvas.elided(picture.label, style, width)
             canvas.clipped(clip, partial(canvas.label, caption, (clip.center[0], clip.y + margin), ink, style))
             if index in {self.focus, self.pointed}:
-                frames.append(
-                    RoundedRect(
-                        rect=clip, fill=CLEAR, edge=accent if self.focus == index else display_color(ui.gizmo_primary), radius=0.0, edge_width=metrics.line(2.0 if self.focus == index else 1.0)
-                    )
-                )
+                frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent if self.focus == index else display_color(ui.gizmo_primary), radius=0.0, edge_width=2.0 if self.focus == index else 1.0))
             badge_text = bpy.app.translations.pgettext_iface("Pinned") if picture.pinned else str(index + 1)
             badge_w = max(unit, canvas.measured(badge_text, style)[0] + 1.5 * margin)
             badge_h = unit * 0.85
             if clip.width >= badge_w + margin and clip.height >= badge_h + 2.0 * margin:
                 badge = Rect(x=clip.x + margin, y=clip.top - margin - badge_h, width=badge_w, height=badge_h)
-                styled(badge, badge_text, ui.wcol_tooltip, selected=self.focus == index, hovered=self.pointed == index)
-
-        def styled(rect: Rect, label: str, role: bpy.types.ThemeWidgetColors, *, selected: bool = False, hovered: bool = False) -> None:
-            fill, edge, text = widget_colors(role, selected=selected, hovered=hovered)
-            radius = min(role.roundness * unit, rect.width / 2.0, rect.height / 2.0)
-            frames.append(RoundedRect(rect=rect, fill=fill, edge=edge, radius=radius, edge_width=metrics.line(1.0)))
-            overlay_labels.append((label, (rect.center[0], rect.center[1] - canvas.measured(label, style)[1] / 2.0), text))
+                frames.append(Control(rect=badge, text=badge_text, role=tooltip, selected=self.focus == index, hovered=self.pointed == index))
 
         def control(rect: Rect, label: str) -> None:
-            styled(rect, label, ui.wcol_tool, hovered=self.pointer is not None and rect.contains(*self.pointer))
+            frames.append(Control(rect=rect, text=label, role=tool, hovered=self.pointer is not None and rect.contains(*self.pointer)))
 
         if clips:
             first, last = clips[0], clips[-1]
             band = Rect(x=first.x, y=first.y, width=last.right - first.x, height=min(first.height, 2.0 * unit))
-            Canvas.checkered(frame.intersection(canvas.extent), metrics.checker())
+            canvas.checkered(bounds)
             seq.iter(plated)(zip(plates, clips, strict=True))
             canvas.gradient(band, caption_fill, CLEAR)
             seq.iter(captioned)(enumerate(zip(visible, clips, strict=True)))
@@ -333,20 +327,18 @@ class Session[K: Hashable]:
         total_pages = len(self.pages)
         if total_pages > 1:
             next_text, prev_text = map(bpy.app.translations.pgettext_iface, ("Next", "Previous"))
-            next_w, prev_w = (max(unit, canvas.measured(label, style)[0] + 2.0 * margin) for label in (next_text, prev_text))
             counter_text = f"{self.page + 1} / {total_pages}"
-            counter_w = max(2.0 * unit, canvas.measured(counter_text, style)[0] + 1.5 * margin)
             gap = margin * 0.5
-            next_rect = Rect(x=closed.x - gap - next_w, y=closed.y, width=next_w, height=unit)
-            counter_rect = Rect(x=next_rect.x - gap - counter_w, y=closed.y, width=counter_w, height=unit)
-            prev_rect = Rect(x=counter_rect.x - gap - prev_w, y=closed.y, width=prev_w, height=unit)
+            slots = ((next_text, unit, 2.0 * margin), (counter_text, 2.0 * unit, 1.5 * margin), (prev_text, unit, 2.0 * margin))
+            widths = tuple(max(minimum, canvas.measured(text, style)[0] + padding) for text, minimum, padding in slots)
+            offsets = accumulate(width + gap for width in widths)
+            next_rect, counter_rect, prev_rect = (closed.located(closed.x - offset, closed.y, width, unit) for offset, width in zip(offsets, widths, strict=True))
             pages = prev_rect, next_rect
             control(prev_rect, prev_text)
-            styled(counter_rect, counter_text, ui.wcol_tooltip)
+            frames.append(Control(rect=counter_rect, text=counter_text, role=tooltip))
             control(next_rect, next_text)
 
         canvas.frames(frames)
-        seq.iter(lambda item: canvas.label(item[0], item[1], item[2], style))(overlay_labels)
         self.presentation = Presentation(clips=clips, visible=visible, exit_pill=closed, pages=pages)
 
 
@@ -386,7 +378,14 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
     def classed(self, body: Body[Empty], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Scopes session resources and connects modal tick animation and draw callbacks keyed by stable AreaRef."""
         identity = body.identity
-        sessions: dict[AreaRef, Session[K]] = {}
+        sessions: dict[int, Session[K]] = {}
+
+        def active(context: bpy.types.Context) -> Option[Session[K]]:
+            match context.area:
+                case bpy.types.Area() as area:
+                    return option.of_optional(sessions.get(area.as_pointer())).filter(lambda session: session.current(context))
+                case _:
+                    return NOTHING
 
         def refreshed() -> Outcome[None]:
             def reload(session: Session[K]) -> Outcome[None]:
@@ -404,59 +403,52 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
             return accumulated(map(reload, tuple(sessions.values()))).map(lambda _: None)
 
         def began(context: bpy.types.Context, _travel: Travel) -> Outcome[Session[K]]:
-            def opened(at: Located) -> Outcome[Session[K]]:
-                key = at.ref.to_optional()
-                match key, sessions.get(key) if key is not None else None:
-                    case None, _:
-                        return Error(Fault.of(Reason.ABSENT, "Comparison", member="window and area"))
-                    case _, Session():
-                        return Error(Fault.of(HostReason.TAKEN, "Comparison", member="editor region"))
-                    case target, None:
-                        with at.override:
-                            session = Session[K](at, target, self)
-                            loaded = self.read(identity, bpy.context).bind(session.loaded)
-                        match loaded:
-                            case Ok():
-                                sessions[target] = session
-                                session.redraw()
-                                return Ok(session)
-                            case Error(faults):
-                                return Error((*faults, *released(session).swap().default_value(())))
+            def opened(at: Located, target: AreaRef) -> Outcome[Session[K]]:
+                if target.address in sessions:
+                    return Error(Fault.of(HostReason.TAKEN, "Comparison", member="editor region"))
+                with at.override:
+                    session = Session[K](at, target, self)
+                    loaded = self.read(identity, bpy.context).bind(session.loaded)
+                match loaded:
+                    case Ok():
+                        sessions[target.address] = session
+                        session.redraw()
+                        return Ok(session)
+                    case Error(faults):
+                        return Error((*faults, *released(session).swap().default_value(())))
 
             return (
                 Located
                 .current(context)
                 .filter_with(lambda at: isinstance(at.area.spaces.active, self.spaces), lambda at: Fault.of(Reason.OUTSIDE, at.area, member="comparison editor"))
-                .bind(lambda at: Ok(at) if at.region.filter(lambda region: region.type == "WINDOW").is_some() else at.within())
-                .bind(opened)
+                .bind(Located.within)
+                .bind(lambda at: at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, "Comparison", member="window and area")).bind(partial(opened, at)))
             )
 
         def accepted(call: Call[Empty]) -> Outcome[Answer]:
-            where = session_key(call.context)
-            match sessions.get(where) if where is not None else None:
-                case Session(chosen=SlicePicture() as choice) as session if session.current(call.context):
+            match active(call.context):
+                case Some(Session(chosen=SlicePicture() as choice) as session):
                     with session.at.override:
                         return self.choose(identity, bpy.context, choice.key).map(lambda _: Done())
                 case _:
                     return self.deferred(call)
 
         def released(session: Session[K]) -> Outcome[None]:
-            sessions.pop(session.target, None)
+            sessions.pop(session.target.address, None)
             session.textures.clear()
             session.redraw()
             return self.release.map(lambda release: release(identity, session.scene, session.target)).default_value(Ok(None))
 
         def reading(_metrics: Metrics) -> Outcome[Option[tuple[Session[K], tuple[gpu.types.GPUTexture, ...]]]]:
-            where = session_key(bpy.context)
-            match sessions.get(where) if where is not None else None:
-                case Session() as session if session.at.region.to_optional() == bpy.context.region and session.current(bpy.context):
+            match active(bpy.context):
+                case Some(session) if session.at.region.to_optional() == bpy.context.region:
                     return session.plates().map(lambda plates: Some((session, plates)))
                 case _:
                     return Ok(NOTHING)
 
         def status(layout: bpy.types.UILayout, session: Session[K]) -> None:
             visible = session.visible
-            index = session.focus if session.focus is not None else session.pointed
+            index = session.highlighted
             if index is not None and 0 <= index < len(visible):
                 layout.label(text=visible[index].label, translate=False)
             digits = min(len(visible), max(DIGIT_KEYS.values()) + 1)
@@ -484,22 +476,11 @@ def partition(visible: Rect, weights: tuple[float, ...], /) -> tuple[Rect, ...]:
     return tuple(Rect(x=float(left), y=float(y), width=float(right - left), height=float(height)) for left, right in pairwise(edges))
 
 
-def session_key(context: bpy.types.Context) -> AreaRef | None:
-    """Returns the live editor address shared by its header, sidebar, and canvas."""
-    match context.window, context.area:
-        case bpy.types.Window() as window, bpy.types.Area() as area:
-            return AreaRef.of(window, area).to_optional()
-        case _:
-            return None
-
-
 def picture_token[K: Hashable](picture: SlicePicture[K]) -> Hashable:
-    """Returns explicit content token when provided, else a blake2b content digest (never numpy `is` identity)."""
-    if picture.token is not NOTHING:
-        return picture.token
-    contiguous = numpy.ascontiguousarray(picture.pixels)
-    digest = blake2b(memoryview(contiguous).cast("B"), digest_size=16).digest()
-    return (contiguous.shape, contiguous.dtype.str, digest)
+    """Identifies a texture revision at its raster size and encoding."""
+    pixels = picture.pixels
+    revision = blake2b(memoryview(numpy.ascontiguousarray(pixels)).cast("B"), digest_size=16).digest() if picture.token is NOTHING else picture.token
+    return pixels.shape, pixels.dtype.str, revision
 
 
 def selected_image(space: bpy.types.Space | None, /) -> tuple[Hashable, ...]:

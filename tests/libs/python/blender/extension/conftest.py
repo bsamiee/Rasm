@@ -1,8 +1,11 @@
-"""Native compositor graph inputs shared by the pixel cases."""
+"""Native library and compositor fixtures for extension cases."""
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import override
 
+import bpy
+from expression import Ok
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -10,20 +13,34 @@ import pytest
 from rasm.blender.nodes.terms import Expr
 from rasm.blender.render.compositor.effects import CompositorRecord, Mix
 from rasm.blender.render.compositor.inputs import GraphInputs
+from rasm.blender_host.plugin import BlendFile
 from rasm.records.faults import Outcome
+
+
+@pytest.fixture
+def detached_library(blend_file: BlendFile) -> Callable[[], Path]:
+    """Save the source library and start a fresh Main database for importing it."""
+
+    def detach() -> Path:
+        blend_file.save()
+        bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+        return blend_file.path
+
+    return detach
 
 
 @pytest.fixture
 def eval_graph(
     eval_effect: Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]],
-) -> Callable[[Callable[[GraphInputs], Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]:
+) -> Callable[[Callable[[GraphInputs], Expr | Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]:
     """Evaluate an authored graph without declaring unrelated effect settings."""
 
-    def evaluate(graph: Callable[[GraphInputs], Outcome[Expr]], plane: NDArray[numpy.float32], mix: Mix, /) -> NDArray[numpy.float32]:
+    def evaluate(graph: Callable[[GraphInputs], Expr | Outcome[Expr]], plane: NDArray[numpy.float32], mix: Mix, /) -> NDArray[numpy.float32]:
         class GraphSample(CompositorRecord, frozen=True, kw_only=True):
             @override
             def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-                return graph(shell)
+                term = graph(shell)
+                return Ok(term) if isinstance(term, Expr) else term
 
         return eval_effect(GraphSample(), plane, mix)
 

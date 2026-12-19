@@ -99,26 +99,23 @@ def stock_group(tree_kind: type[bpy.types.NodeTree], batch: tuple[StockInput, ..
                 group_input: bpy.types.NodeGroupInput, nodes: Mapping[tuple[type[bpy.types.Node], tuple[tuple[RnaPath, Value], ...]], bpy.types.Node]
             ) -> Outcome[tuple[tuple[StockInput, StockSpec], ...]]:
                 def read(stock: StockInput) -> Outcome[tuple[StockInput, StockSpec]]:
-                    def linked(target: bpy.types.NodeSocket) -> Outcome[tuple[StockInput, StockSpec]]:
-                        def described(link: bpy.types.NodeLink | None) -> Outcome[tuple[StockInput, StockSpec]]:
-                            match link:
-                                case bpy.types.NodeLink(from_socket=bpy.types.NodeSocket(identifier=identifier)):
-                                    item = catch(interface.items_tree.__getitem__, exception=KeyError)(identifier).to_option()
-                                    match item.to_optional():
-                                        case bpy.types.NodeTreeInterfaceSocket() as socket:
-                                            return subclass(bpy.types.NodeSocket, socket.bl_socket_idname).map(lambda kind: (stock, read_spec(socket, kind)))
-                                        case _:
-                                            return Error(Fault.of(Reason.ABSENT, stock.node, member=stock.input))
-                                case _:
-                                    return Error(Fault.of(Reason.ABSENT, stock.node, member=stock.input))
+                    def described(link: bpy.types.NodeLink | None) -> Outcome[tuple[StockInput, StockSpec]]:
+                        source = option.of_optional(link).bind(lambda held: option.of_optional(held.from_socket))
+                        match source.map(lambda socket: interface.items_tree.get(socket.identifier)).to_optional():
+                            case bpy.types.NodeTreeInterfaceSocket() as socket:
+                                return subclass(bpy.types.NodeSocket, socket.bl_socket_idname).map(lambda kind: (stock, read_spec(socket, kind)))
+                            case _:
+                                return Error(Fault.of(Reason.ABSENT, stock.node, member=stock.input))
 
-                        return (
-                            catch(tree.links.new, exception=RuntimeError)(group_input.outputs[-1], target, handle_dynamic_sockets=True)
-                            .map_error(lambda error: Fault.of(HostReason.REFUSED, stock.node, error, member=stock.input))
-                            .bind(described)
+                    return (
+                        socket_at(nodes[stock.node, stock.members].inputs, stock.input)
+                        .bind(
+                            lambda target: catch(tree.links.new, exception=RuntimeError)(group_input.outputs[-1], target, handle_dynamic_sockets=True).map_error(
+                                partial(Fault.of, HostReason.REFUSED, stock.node, member=stock.input)
+                            )
                         )
-
-                    return socket_at(nodes[stock.node, stock.members].inputs, stock.input).bind(linked)
+                        .bind(described)
+                    )
 
                 return accumulated(map(read, batch))
 

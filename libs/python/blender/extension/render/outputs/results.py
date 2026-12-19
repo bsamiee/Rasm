@@ -24,6 +24,7 @@ from rasm.imaging.files.buffers import Depth
 from rasm.imaging.files.images import read_codes
 from rasm.imaging.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.stores import ContentHash
 from rasm.rendering.outputs import Output
 
 from ...data.ids.references import Handle
@@ -45,6 +46,7 @@ class _Request:
     animation: bool
     review: bool
     posted: bool = False
+    routed: tuple[Written, ...] = ()
 
 
 class ResultRead(msgspec.Struct, frozen=True, kw_only=True):
@@ -146,19 +148,15 @@ class _Origins:
 INTERMEDIATES: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
 
 
-def active_render_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor | None = None) -> tuple[int | None, str | None]:
-    """Reads the displayed native slot, using the caller's scene outside the Render Viewer."""
+def active_render_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor | None = None) -> Option[tuple[int, str]]:
+    """Reads the slot selected in the native render viewer or the scene's active slot."""
     match space:
         case bpy.types.SpaceImageEditor(is_render_viewer=True, render_scene=bpy.types.Scene(render_image=bpy.types.Image() as image), render_slot=name):
-            return next(((index, slot.name) for index, slot in enumerate(image.render_slots) if slot.name == name), (None, None))
+            return next((Some((index, name)) for index, slot in enumerate(image.render_slots) if slot.name == name), NOTHING)
         case bpy.types.SpaceImageEditor(is_render_viewer=True):
-            return None, None
+            return NOTHING
         case _:
-            match scene.render_image:
-                case bpy.types.Image(render_slots=slots) if (active := slots.active) is not None:
-                    return slots.active_index, active.name
-                case _:
-                    return None, None
+            return option.of_optional(scene.render_image).map(lambda image: image.render_slots).bind(lambda slots: option.of_optional(slots.active).map(lambda active: (slots.active_index, active.name)))
 
 
 def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.Config, consumers: tuple[Outcome[Consume], ...]) -> FrameCapture:
@@ -205,6 +203,73 @@ def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.
     )
 
 
+def _saved(scene: bpy.types.Scene, slot: Option[tuple[int, str]], path: Path) -> Outcome[Path]:
+    match scene.render_image, slot:
+        case bpy.types.Image() as image, Some(_):
+            return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: path)
+        case _:
+            return Error(Fault.of(Reason.UNMET, scene, member="render target slot"))
+
+
+def _copied(file: Written, path: Path) -> Outcome[Path]:
+    return catch(copyfile, exception=OSError)(file.path, path).map_error(partial(Fault.of, Reason.UNREADABLE, file.path)).map(lambda _: path)
+
+
+def _codes_file(
+    scene: bpy.types.Scene, folder: Path, save: Callable[[Path], Outcome[Path]], finish: Callable[[tuple[Written, ...]], Outcome[None]], files: tuple[Written, ...]
+) -> Outcome[Option[Path]]:
+    render = scene.render
+    match files:
+        case (file,):
+            return _copied(file, folder / f"codes{Path(file.path).suffix}").map(Some)
+        case (_, _, *_):
+            return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one native camera-view code receipt"))
+        case _ if render.is_movie_format:
+            return Ok(NOTHING)
+        case _ if render.use_multiview and render.image_settings.views_format == "INDIVIDUAL":
+            return Error(Fault.of(Reason.UNMET, scene, member="explicit individual camera-view preview receipt"))
+        case _:
+            return save(folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, NOTHING),))).map(lambda _: Some(path)))
+
+
+def _canonical(settings: bpy.types.ImageFormatSettings, save: Callable[[Path], Outcome[Path]], path: Path, files: tuple[Written, ...]) -> Outcome[Path]:
+    match files:
+        case (file,) if (
+            file.format.layered
+            and file.depth is Depth.FLOAT
+            and file.format.exr_codec == "ZIP"
+            and file.format.use_exr_interleave is False
+            and file.format.color_management == "FOLLOW_SCENE"
+            and file.view.is_none()
+            and Path(file.path).is_file()
+        ):
+            return _copied(file, path)
+        case _:
+            capture = OutputFormat(
+                media_type="MULTI_LAYER_IMAGE",
+                file_format="OPEN_EXR_MULTILAYER",
+                color_depth="32",
+                exr_codec="ZIP",
+                use_exr_interleave=False,
+                views_format="MULTIVIEW",
+                color_management="FOLLOW_SCENE",
+            )
+            with capture.held(settings) as formatted:
+                return formatted.bind(lambda _: save(path))
+
+
+def _consume(frame: FrameCapture, slot: Option[tuple[int, str]], codes: Outcome[Option[Path]], written: tuple[Written, ...], exr: Outcome[Path]) -> Outcome[Option[str]]:
+    def ready(file: Multilayer) -> Outcome[Option[str]]:
+        def delivered(digest: ContentHash) -> Outcome[Option[str]]:
+            capture = CanonicalCapture(path=file.path, digest=digest, metadata=header_metadata(file), ephemeral=True)
+            held = frame.completed(file, codes.bind(lambda path: path.map(read_codes).default_value(Ok(NOTHING))), *slot.default_value((None, None)), Some(capture), written)
+            return accumulated(consumer.bind(lambda run: run(held)) for consumer in frame.consumers).map(lambda notes: Some(", ".join(note for item in notes for note in item.to_list())).filter(bool))
+
+        return file.fingerprint(stable_metadata_key).bind(delivered)
+
+    return exr.bind(Multilayer.read).bind(ready)
+
+
 @contextmanager
 def _origins(identity: Identity) -> Generator[_Origins]:
     service, intermediates = _Origins(), INTERMEDIATES[identity]
@@ -216,73 +281,19 @@ def _origins(identity: Identity) -> Generator[_Origins]:
         config = PyOpenColorIO.GetCurrentConfig()
         prepared = tuple((row.codes, row.capture(scene, config)) for row in service.consumers)
         frame = _metadata(scene, job.layer, config, tuple(consumer for _, consumer in prepared))
-        render, image, slot = scene.render, scene.render_image, active_render_slot(scene)
-        settings = render.image_settings
+        settings, slot = scene.render.image_settings, active_render_slot(scene)
         wants_codes = any(codes and consumer.is_ok() for codes, consumer in prepared) and storage_depth(settings).to_optional() in {Depth.UINT8, Depth.UINT16}
         preview = receipts.map(lambda files: tuple(file for file in files if file.output is Output.PREVIEW))
+        written = (*job.routed, *receipts.to_option().default_value(()))
 
         def saved(temporary: TemporaryDirectory[str]) -> Outcome[None]:
             with ExitStack() as scope:
                 folder = Path(scope.enter_context(temporary))
-
-                def save(path: Path) -> Outcome[Path]:
-                    match image:
-                        case bpy.types.Image() if slot[0] is not None:
-                            return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: path)
-                        case _:
-                            return Error(Fault.of(Reason.UNMET, scene, member="render target slot"))
-
-                def copied(file: Written, path: Path) -> Outcome[Path]:
-                    return catch(copyfile, exception=OSError)(file.path, path).map_error(partial(Fault.of, Reason.UNREADABLE, file.path)).map(lambda _: path)
-
-                def retained_codes(files: tuple[Written, ...]) -> Outcome[Option[Path]]:
-                    match files:
-                        case (file,):
-                            return copied(file, folder / f"codes{Path(file.path).suffix}").map(Some)
-                        case (_, _, *_):
-                            return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one native camera-view code receipt"))
-                        case _ if render.is_movie_format:
-                            return Ok(NOTHING)
-                        case _ if render.use_multiview and settings.views_format == "INDIVIDUAL":
-                            return Error(Fault.of(Reason.UNMET, scene, member="explicit individual camera-view preview receipt"))
-                        case _:
-                            return save(folder / f"preview{render.file_extension}").bind(
-                                lambda path: service.finished(scene, Written.scene(scene, ((path, NOTHING),)), identity).map(lambda _: Some(path))
-                            )
-
-                def canonical(path: Path) -> Outcome[Path]:
-                    match preview.to_option().default_value(()):
-                        case (file,) if file.format.layered and Path(file.path).is_file():
-                            return copied(file, path)
-                        case _:
-                            with OutputFormat(
-                                media_type="MULTI_LAYER_IMAGE",
-                                file_format="OPEN_EXR_MULTILAYER",
-                                color_depth="32",
-                                exr_codec="ZIP",
-                                use_exr_interleave=False,
-                                views_format="MULTIVIEW",
-                                color_management="FOLLOW_SCENE",
-                            ).held(settings) as formatted:
-                                return formatted.bind(lambda _: save(path))
-
-                codes = finished.bind(lambda _: preview.bind(retained_codes)) if wants_codes else Ok(NOTHING)
-                exr = canonical(folder / "render.exr")
-                owned = scope.pop_all()
-
-                def consumed() -> Outcome[Option[str]]:
-                    def ready(file: Multilayer) -> Outcome[Option[str]]:
-                        def delivered(capture: CanonicalCapture) -> Outcome[Option[str]]:
-                            held = frame.completed(file, codes.bind(lambda path: path.map(read_codes).default_value(Ok(NOTHING))), *slot, Some(capture))
-                            return accumulated(consumer.bind(lambda run: run(held)) for consumer in frame.consumers).map(
-                                lambda notes: Some(", ".join(note for item in notes for note in item.to_list())).filter(bool)
-                            )
-
-                        return file.fingerprint(stable_metadata_key).bind(lambda digest: delivered(CanonicalCapture(path=file.path, digest=digest, metadata=header_metadata(file), ephemeral=True)))
-
-                    return exr.bind(Multilayer.read).bind(ready)
-
-                defer(consumed, owned)
+                save = partial(_saved, scene, slot)
+                finish = partial(service.finished, scene, identity=identity)
+                codes = finished.bind(lambda _: preview.bind(partial(_codes_file, scene, folder, save, finish))) if wants_codes else Ok(NOTHING)
+                exr = _canonical(settings, save, folder / "render.exr", preview.to_option().default_value(()))
+                defer(partial(_consume, frame, slot, codes, written, exr), scope.pop_all())
                 return Ok(None)
 
         return catch(lambda: TemporaryDirectory(dir=bpy.app.tempdir), exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, bpy.app.tempdir)).bind(saved)
@@ -291,9 +302,10 @@ def _origins(identity: Identity) -> Generator[_Origins]:
         return None if scene.session_uid in intermediates else service.requests.get(scene.session_uid)
 
     def routed(scene: bpy.types.Scene, job: _Request) -> Outcome[None]:
-        return accumulated(row.files(scene, scene.frame_current, identity, Some(job.animation)).bind(lambda files: row.windowed(scene, files, identity)) for row in service.finishers).map(
-            lambda _: None
-        )
+        routes = tuple((row, row.files(scene, scene.frame_current, identity, Some(job.animation))) for row in service.finishers)
+        by_path = {file.path: file for _, result in routes for files in result.to_option().to_list() for file in files}
+        job.routed = tuple(by_path.values())
+        return accumulated(files.bind(partial(row.windowed, scene, identity=identity)) for row, files in routes).map(lambda _: None)
 
     def completed(scene: bpy.types.Scene, job: _Request, *, written: bool = False) -> Outcome[None]:
         receipts = job.files.map(lambda provider: provider(scene)).default_value(Ok(())) if written else Ok(())

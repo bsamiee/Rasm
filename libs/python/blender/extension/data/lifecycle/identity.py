@@ -12,7 +12,7 @@ from typing import Annotated, Final, Self
 from uuid import NAMESPACE_URL, uuid5
 
 import bpy
-from expression import NOTHING, Option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
 
@@ -125,11 +125,11 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Identity, or unreadable manifest fault, unregistered package fault, or unwritable folder fault.
         """
         path = importlib.resources.files(package) / "blender_manifest.toml"
-        manifest = (
-            catch(path.read_bytes, exception=OSError)()
-            .bind(lambda data: catch(lambda: msgspec.toml.decode(data, type=Manifest), exception=msgspec.DecodeError)())
-            .map_error(partial(Fault.of, Reason.UNREADABLE, path))
-        )
+        manifest: Outcome[Manifest]
+        try:
+            manifest = Ok(msgspec.toml.decode(path.read_bytes(), type=Manifest))
+        except (OSError, msgspec.DecodeError) as error:
+            manifest = Error(Fault.of(Reason.UNREADABLE, path, error))
         folder = (
             catch(bpy.utils.extension_path_user, exception=ValueError)(package, create=True)
             .map_error(partial(Fault.of, HostReason.UNREGISTERED, package))

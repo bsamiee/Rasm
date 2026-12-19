@@ -30,8 +30,8 @@ class TemporalDenoise(FollowUpSettings):
 
 def reconstructed(settings: TemporalDenoise, center: temporal.TemporalFrame, previous: temporal.TemporalFrame | None, following: temporal.TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
     """Reconstructs the center frame with the selected scene settings."""
-    parameters = temporal.TemporalDenoise(hue=settings.hue, saturation=settings.saturation, value=settings.value, max_weight=settings.max_weight, tolerance=settings.tolerance)
-    return temporal.reconstruct(parameters, center, previous=previous, following=following)
+    parameters = temporal.TemporalDenoise(**{field: getattr(settings, field) for field in temporal.TemporalDenoise.__struct_fields__})
+    return temporal.reconstruct(parameters, center, previous, following)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

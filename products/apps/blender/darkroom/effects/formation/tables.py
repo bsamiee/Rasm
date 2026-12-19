@@ -10,7 +10,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.nodes.terms import Expr, math, xyz
+from rasm.blender.nodes.terms import Expr, math, vector, xyz
 from rasm.blender.render.compositor.color_ops import AXES
 from rasm.blender.render.compositor.luts import tabled
 from rasm.imaging.color.luts import cube_split, Lattice, Logarithmic
@@ -38,39 +38,39 @@ def neutral_lut(config_file: Path) -> Outcome[tuple[tuple[float, ...], Lattice, 
     view_name = "Khronos PBR Neutral sRGB"
 
     def extracted(config: PyOpenColorIO.Config) -> Outcome[tuple[tuple[float, ...], Lattice, NDArray[numpy.float32]]]:
-        def split_lut(allocation: PyOpenColorIO.AllocationTransform, file_tx: PyOpenColorIO.FileTransform) -> Outcome[tuple[tuple[float, ...], Lattice, NDArray[numpy.float32]]]:
-            return (
-                cube_split(config, file_tx)
-                .bind(lambda parts: parts[1].to_result_with(partial(Fault.of, Reason.ABSENT, file_tx.getSrc(), member="3D LUT")))
-                .map(lambda held: (tuple(allocation.getVars()), held[0], held[1]))
-            )
-
-        return (
-            option
-            .of_optional(config.getViewTransform(view_name))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, config_file, member=view_name))
-            .map(lambda view: view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE))
-            .bind(lambda stated: joined(split_lut, required_stage(view_name, PyOpenColorIO.AllocationTransform, stated), required_stage(view_name, PyOpenColorIO.FileTransform, stated)))
-        )
+        return option.of_optional(config.getViewTransform(view_name)).to_result_with(partial(Fault.of, Reason.ABSENT, config_file, member=view_name)).bind(partial(neutral_data, config))
 
     return called(PyOpenColorIO.Config.CreateFromFile, config_file, str(config_file)).bind(extracted)
 
 
-def allocated(color: Expr, variables: tuple[float, ...]) -> Expr:
+def neutral_data(config: PyOpenColorIO.Config, view: PyOpenColorIO.ViewTransform, /) -> Outcome[tuple[tuple[float, ...], Lattice, NDArray[numpy.float32]]]:
+    transform = view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE)
+    name = view.getName()
+
+    def split(allocation: PyOpenColorIO.AllocationTransform, file: PyOpenColorIO.FileTransform) -> Outcome[tuple[tuple[float, ...], Lattice, NDArray[numpy.float32]]]:
+        return (
+            cube_split(config, file)
+            .bind(lambda parts: parts[1].to_result_with(partial(Fault.of, Reason.ABSENT, file.getSrc(), member="3D LUT")))
+            .map(lambda table: (tuple(allocation.getVars()), *table))
+        )
+
+    return joined(split, required_stage(name, PyOpenColorIO.AllocationTransform, transform), required_stage(name, PyOpenColorIO.FileTransform, transform))
+
+
+def allocated(color: Expr, variables: tuple[float, ...], /) -> Expr:
     """Encodes straight RGB through an OCIO base-2 logarithmic allocation transform."""
     match variables:
         case (low, high):
-            return encoded(color, low, high, 0.0, 2.0**low)
+            shifted, floor = color, 2.0**low
         case (low, high, offset):
-            return encoded(color, low, high, offset, float(numpy.finfo(numpy.float32).tiny))
+            shifted, floor = vector("ADD", color, (offset,) * 3), float(numpy.finfo(numpy.float32).tiny)
         case _:
             return color
 
-
-def encoded(color: Expr, low: float, high: float, offset: float, floor: float) -> Expr:
     span = high - low
-    channels = (color[axis] for axis in AXES)
-    return xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", term if offset == 0.0 else term + offset, floor), 2.0), 1.0 / span, -low / span) for term in channels))
+    positive = vector("MAXIMUM", shifted, (floor,) * 3)
+    logged = xyz(*(math("LOGARITHM", positive[axis], 2.0) for axis in AXES))
+    return vector("MULTIPLY_ADD", logged, (1.0 / span,) * 3, (-low / span,) * 3)
 
 
 def neutral_table(key: str, color: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
@@ -86,34 +86,30 @@ def neutral_table(key: str, color: Expr, config: PyOpenColorIO.Config) -> Outcom
 @cache
 def tony_lut() -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
     """Bakes the bundled Tony McMapface config into a linear Rec.709 lattice."""
-    name = "TonyMcMapface Base"
-
-    def sampled(config: PyOpenColorIO.Config) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
-        linear = config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR)
-
-        def baked(allocation: PyOpenColorIO.AllocationTransform, encoding: PyOpenColorIO.ColorSpaceTransform) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
-            low, high = allocation.getVars()
-            transform = PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=linear, dst=name), PyOpenColorIO.ColorSpaceTransform(src=encoding.getDst(), dst=linear)])
-
-            def read(built: PyOpenColorIO.Processor) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
-                def samples(table: PyOpenColorIO.Lut3DTransform) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
-                    lattice = Lattice(size=table.getGridSize(), shaper=Logarithmic(low=low, span=high - low))
-                    cpu = built.getDefaultCPUProcessor()
-                    return lattice.samples().map(lambda plane: (lattice, applied(cpu, plane)))
-
-                return required_stage(name, PyOpenColorIO.Lut3DTransform, built.createGroupTransform()).bind(samples)
-
-            return processor(config, transform).bind(read)
-
-        return (
-            color_space(config, name)
-            .map(lambda space: space.getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE))
-            .bind(lambda transform: joined(baked, required_stage(name, PyOpenColorIO.AllocationTransform, transform), required_stage(name, PyOpenColorIO.ColorSpaceTransform, transform)))
-        )
-
     with resources.as_file(resources.files(__name__).joinpath("tony")) as folder:
         path = folder / "config.ocio"
-        return called(PyOpenColorIO.Config.CreateFromFile, path, str(path)).bind(sampled)
+        return called(PyOpenColorIO.Config.CreateFromFile, path, str(path)).bind(lambda config: color_space(config, "TonyMcMapface Base").bind(partial(baked_tony, config)))
+
+
+def baked_tony(config: PyOpenColorIO.Config, space: PyOpenColorIO.ColorSpace, /) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
+    linear = config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR)
+    name = space.getName()
+    authored = space.getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)
+
+    def baked(allocation: PyOpenColorIO.AllocationTransform, encoding: PyOpenColorIO.ColorSpaceTransform) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
+        low, high = allocation.getVars()
+        transform = PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=linear, dst=name), PyOpenColorIO.GroupTransform([encoding], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)])
+        return processor(config, transform).bind(partial(sampled_tony, name, Logarithmic(low=low, span=high - low)))
+
+    return joined(baked, required_stage(name, PyOpenColorIO.AllocationTransform, authored), required_stage(name, PyOpenColorIO.ColorSpaceTransform, authored))
+
+
+def sampled_tony(name: str, shaper: Logarithmic, built: PyOpenColorIO.Processor, /) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
+    def baked(lattice: Lattice) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
+        cpu = built.getDefaultCPUProcessor()
+        return lattice.samples().map(lambda plane: (lattice, applied(cpu, plane)))
+
+    return required_stage(name, PyOpenColorIO.Lut3DTransform, built.createGroupTransform()).map(lambda table: Lattice(size=table.getGridSize(), shaper=shaper)).bind(baked)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

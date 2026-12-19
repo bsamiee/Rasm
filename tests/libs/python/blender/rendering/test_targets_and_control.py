@@ -13,7 +13,6 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-from threading import Event
 from uuid import uuid4
 
 from expression import NOTHING, Ok, Some
@@ -103,7 +102,7 @@ def test_render_queue_refuses_out_of_range_cyclic_and_orphan_raw_prerequisites(m
 
 
 def test_render_queue_key_changes_with_temporal_fields(make_job: partial[Job]) -> None:
-    """Adding raw_frames or raw_source alters the queue key while empty defaults match the legacy hash."""
+    """Adding raw frames changes the queue key, whose hexadecimal form is the filename stem."""
     plain = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
     with_raw = RenderQueue(jobs=(make_job(raw_frames=(1, 2, 3)),), blender="5.0", extension="0.1")
     assert plain.key != with_raw.key
@@ -270,19 +269,19 @@ def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both
     assert not host.path(queue.stem, RunFile.RENDERON).exists()
 
 
-def _captured_submission(render_worker: Callable[[str], tuple[HostCommands, Event]], target: LocalMachine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
+def _captured_submission(render_worker: Callable[[str], HostCommands], target: LocalMachine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(5.0)
         port = listener.getsockname()[1]
-        host, _ = render_worker(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[1].encode())\n")
+        host = render_worker(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[-1].encode())\n")
         written = settled(target.sent(queue, host))
         connection, _ = listener.accept()
-        with connection:
-            return host, written, connection.recv(4096).decode("utf-8")
+        with connection, connection.makefile(encoding="utf-8") as payload:
+            return host, written, payload.read()
 
 
 @pytest.mark.enable_socket
-def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render_worker: Callable[[str], tuple[HostCommands, Event]], make_job: partial[Job]) -> None:
+def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render_worker: Callable[[str], HostCommands], make_job: partial[Job]) -> None:
     """A local submission persists its queue and sends a Run to its detached supervisor."""
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
     target = LocalMachine(retries=2, sampled=False)
@@ -294,7 +293,7 @@ def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render
 
 
 @pytest.mark.enable_socket
-def test_renderon_launches_detached_supervisor_when_executable_is_set(render_worker: Callable[[str], tuple[HostCommands, Event]], make_job: partial[Job]) -> None:
+def test_renderon_launches_detached_supervisor_when_executable_is_set(render_worker: Callable[[str], HostCommands], make_job: partial[Job]) -> None:
     """A configured executable receives a Program pointing to the written Renderon queue."""
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
     host, written, payload = _captured_submission(render_worker, Renderon(executable="/opt/b-renderon"), queue)
@@ -332,13 +331,13 @@ def test_worked_refuses_absent_and_dead_control(make_job: partial[Job], host: Ho
     """`supervision.worked` refuses runs without a control address or targeting a closed port."""
     queue = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
     run_without_control = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=LocalMachine())
-    assert len(refused(supervision.worked(run_without_control, queue.key, host, lambda: Ok(None)), Reason.UNMET)) == 1
+    assert len(refused(supervision.worked(run_without_control, queue, host, lambda _: Ok(None)), Reason.UNMET)) == 1
 
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         closed_port = unused.getsockname()[1]
     dead_run = msgspec.json.decode(msgspec.json.encode({"queue": run_without_control.queue, "target": {"kind": "LocalMachine"}, "control": {"port": closed_port, "attempt": str(uuid4())}}), type=Run)
-    assert len(refused(supervision.worked(dead_run, queue.key, host, lambda: Ok(None)), RenderReason.UNREACHABLE)) == 1
+    assert len(refused(supervision.worked(dead_run, queue, host, lambda _: Ok(None)), RenderReason.UNREACHABLE)) == 1
 
 
 def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(host: HostCommands, tmp_path: Path) -> None:

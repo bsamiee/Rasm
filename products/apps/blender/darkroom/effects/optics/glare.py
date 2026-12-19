@@ -195,27 +195,24 @@ def pupil_kernel(ownership: Ownership[bpy.types.Image], name: str, pupil: Pupil,
 # --- [GIZMO]
 
 
-def read_bloom_ring(identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.SceneCompositorEffect, float, Rect]]]:
+def read_bloom_ring(identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]]]:
     """Reads the active Bloom entry's size and the displayed Image Editor frame rectangle."""
     match root_in(bpy.types.Scene, context), root_in(bpy.types.Region, context):
-        case Some(scene), Some(region):
-            frame = framed(region)
+        case Some(scene), Some(region) if (frame := framed(region)).width > 0.0 and frame.height > 0.0:
             return (
                 option
                 .of_optional(scene.compositor_effects.active)
                 .bind(lambda active: bloom.named(identity, scene, active.name).to_option())
-                .map(lambda entry: entry_value(identity, entry, SIZE).bind(lambda raw: typed(float, SIZE.key, raw)).map(lambda size: Some((entry, size, frame))))
+                .map(lambda entry: entry_value(identity, entry, SIZE).bind(partial(typed, float, SIZE.key)).map(lambda size: Some((scene, entry, size, frame))))
                 .default_value(Ok(NOTHING))
-                if frame.width > 0.0 and frame.height > 0.0
-                else Ok(NOTHING)
             )
         case _:
             return Ok(NOTHING)
 
 
-def place_bloom_ring(state: tuple[bpy.types.SceneCompositorEffect, float, Rect]) -> Outcome[Option[Matrix]]:
+def place_bloom_ring(state: tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]) -> Outcome[Option[Matrix]]:
     """Centers and scales the unit circle onto the active Bloom radius in region pixels."""
-    _, size, frame = state
+    _, _, size, frame = state
     radius = max(size * max(frame.width, frame.height), 4.0)
     return Ok(Some(Matrix.Translation((*frame.center, 0.0)) @ Matrix.Diagonal((radius, radius, 1.0, 1.0))))
 
@@ -247,7 +244,7 @@ def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.ty
 
         return Drag(move=move, cancel=lambda: write(initial))
 
-    return read_bloom_ring(identity, context).map(lambda snapshot: root_in(bpy.types.Scene, context).map2(lambda scene, held: bound(scene, *held), snapshot))
+    return read_bloom_ring(identity, context).map(lambda snapshot: snapshot.starmap(bound))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

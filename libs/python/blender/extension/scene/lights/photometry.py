@@ -9,20 +9,17 @@ from rasm.records.faults import Outcome
 from rasm.rendering.lighting.rigs import Disk, PlacedLight, Point, Spot, Sun
 
 from ...data.lifecycle.identity import Identity
-from ...data.rna.descriptors import Value
+from ...data.rna.definitions import redeclared
+from ...data.rna.descriptors import Descriptor, Value
 from ...data.rna.paths import RnaPath
 from ...nodes import reconcile
 from ...nodes.addressing import owned
 from ...nodes.expressions import lowered
-from ...nodes.terms import Expr
+from ...nodes.terms import Expr, Term
 from ...nodes.trees import tree_of
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
-
-from ...data.rna.definitions import redeclared
-from ...data.rna.descriptors import Descriptor
-from ...nodes.terms import Term
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -62,14 +59,11 @@ def ies_reconciled(light: bpy.types.Light, profile: str | None, identity: Identi
         output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
         return lowered(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile.reconciled(graph, tree, identity)).map(lambda _: None)
 
-    match profile, light.node_tree:
-        case str(path), _ if path:
-            ies = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": path}, socket="Fac")
-            return tree_of(light).bind(lambda tree: configured(tree, ies))
-        case _, bpy.types.NodeTree() as tree if owned(tree, identity):
-            return configured(tree, 1.0)
-        case _:
-            return Ok(None)
+    if profile is not None and profile:
+        ies = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")
+        return tree_of(light).bind(lambda tree: configured(tree, ies))
+    tree = light.node_tree
+    return configured(tree, 1.0) if tree is not None and owned(tree, identity) else Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

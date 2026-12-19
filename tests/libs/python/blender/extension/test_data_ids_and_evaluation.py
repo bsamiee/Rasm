@@ -1,5 +1,7 @@
 """Host identity across undo, evaluated geometry, and Blender image access."""
 
+from collections.abc import Callable
+from itertools import product
 from pathlib import Path
 
 import bpy
@@ -17,7 +19,7 @@ from rasm.blender.data.rna.descriptors import written
 from rasm.blender.errors import HostReason
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import digest_scene_geometry
-from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.blender_host.plugin import Registered
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -28,7 +30,7 @@ from rasm.testing.outcomes import refused, settled
 def cube(scene: bpy.types.Scene) -> tuple[bpy.types.Object, bpy.types.Mesh]:
     """Link a cube and return its original mesh for edit and evaluation cases."""
     mesh = bpy.data.meshes.new("UnitCube")
-    verts = [(x, y, z) for x in (-1.0, 1.0) for y in (-1.0, 1.0) for z in (-1.0, 1.0)]
+    verts = tuple(product((-1.0, 1.0), repeat=3))
     faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     mesh.from_pydata(verts, [], faces)
     mesh.update()
@@ -141,7 +143,7 @@ def test_handle_survives_undo_and_resolves_embedded_node_trees(cube: tuple[bpy.t
     refused(tree_handle.resolve(), Reason.ABSENT)
 
 
-def test_idname_distinguishes_local_and_linked_blocks(blend_file: BlendFile) -> None:
+def test_idname_distinguishes_local_and_linked_blocks(detached_library: Callable[[], Path]) -> None:
     """`IdName.resolve` separates local `(name, None)` from linked `(name, filepath)` and returns `NOTHING` on wrong kind or missing name."""
     local = bpy.data.worlds.new("SharedName")
     local_id = IdName.of(local)
@@ -151,12 +153,10 @@ def test_idname_distinguishes_local_and_linked_blocks(blend_file: BlendFile) -> 
     assert IdName(name="Missing").resolve(bpy.types.World) == NOTHING
 
     local.use_fake_user = True
-    blend_file.save()
-
-    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+    library = detached_library()
     fresh_local = bpy.data.worlds.new(local_id.name)
-    assert bpy.ops.wm.link(directory=f"{blend_file.path}/World/", filename=local_id.name) == {"FINISHED"}
-    linked = bpy.data.worlds[local_id.name, str(blend_file.path)]
+    assert bpy.ops.wm.link(directory=f"{library}/World/", filename=local_id.name) == {"FINISHED"}
+    linked = bpy.data.worlds[local_id.name, str(library)]
 
     assert local_id.resolve(bpy.types.World) == Some(fresh_local)
     assert IdName.of(linked).resolve(bpy.types.World) == Some(linked)

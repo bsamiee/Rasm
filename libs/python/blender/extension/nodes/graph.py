@@ -1,6 +1,6 @@
 """Declarative nodes, links, and graph composition."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Hashable, Iterable, Mapping
 from types import MappingProxyType
 from typing import Final
 
@@ -90,18 +90,19 @@ class Graph(Membered, frozen=True, kw_only=True):
         """Joins graph parts of one tree class purely via comprehensions, keeping one node per key, each link once, and conflict-free zone pairs."""
         held = tuple(parts)
         entries = (*(item for part in held for item in part.nodes.items()), *nodes)
-        by_key = dict(entries)
         paired = tuple(dict.fromkeys((*(pair for part in held for pair in part.zones), *zones)))
-        zone_targets = {zone.input_key: zone.output_key for zone in paired}
-        zone_sources = {zone.output_key: zone.input_key for zone in paired}
-        collisions = tuple(dict.fromkeys(key for key, node in entries if node != by_key[key]))
-        conflicts = tuple(dict.fromkeys(zone.input_key for zone in paired if zone_targets[zone.input_key] != zone.output_key))
-        conflicting_outputs = tuple(dict.fromkeys(zone.output_key for zone in paired if zone_sources[zone.output_key] != zone.input_key))
+
+        def competing[K: Hashable, T](rows: tuple[tuple[K, T], ...], index: Mapping[K, T], member: str, /) -> Iterable[Fault]:
+            return (fault for key in dict.fromkeys(key for key, value in rows if value != index[key]) for fault in Fault.of(Reason.OUTSIDE, kind, key, member=member))
+
+        by_key = dict(entries)
+        zone_inputs = tuple((zone.input_key, zone.output_key) for zone in paired)
+        zone_outputs = tuple((output, entry) for entry, output in zone_inputs)
         faults = (
             *(fault for part in held if part.kind is not kind for fault in Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")),
-            *(fault for key in collisions for fault in Fault.of(Reason.OUTSIDE, kind, key, member="distinct node keys")),
-            *(fault for key in conflicts for fault in Fault.of(Reason.OUTSIDE, kind, key, member="one output per zone input")),
-            *(fault for key in conflicting_outputs for fault in Fault.of(Reason.OUTSIDE, kind, key, member="one input per zone output")),
+            *competing(entries, by_key, "distinct node keys"),
+            *competing(zone_inputs, dict(zone_inputs), "one output per zone input"),
+            *competing(zone_outputs, dict(zone_outputs), "one input per zone output"),
         )
         match faults:
             case (first, *rest):

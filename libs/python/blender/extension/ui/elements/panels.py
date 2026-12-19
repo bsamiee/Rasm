@@ -77,7 +77,7 @@ class Beside(msgspec.Struct, frozen=True):
         return {
             "bl_space_type": self.panel.bl_space_type,
             "bl_region_type": self.panel.bl_region_type,
-            **{member: getattr(self.panel, member) for member in ("bl_context", "bl_category", "bl_order") if hasattr(self.panel, member)},
+            **{member: value for member in ("bl_context", "bl_category", "bl_order") if (value := getattr(self.panel, member, None)) is not None},
         }
 
 
@@ -162,7 +162,9 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
         return (*sections, *_store_popovers(sections), (Tier.INTERFACE, Classes(build=partial(self._classes, identity, sections))))
 
     def _classes(self, identity: Identity, sections: tuple[Section, ...]) -> Outcome[tuple[type, ...]]:
-        def placed(draws: tuple[SectionDraws, ...], at: FixedPlacement, condition: Option[Condition], target: PopupTarget) -> tuple[type[bpy.types.Panel], ...]:
+        def placed(draws: tuple[SectionDraws, ...], copy: PanelCopy | None) -> tuple[type[bpy.types.Panel], ...]:
+            at, condition = (self.at, self.condition) if copy is None else (copy.at, copy.condition)
+            target = self.target(copy)
             name = idname(identity, target)
             location = {**at.members(), "bl_owner_id": identity.package, **({"bl_order": self.order} if self.order is not None else {})}
             icon = at.icon if isinstance(at, Sidebar) and self.icon is None else self.icon
@@ -179,9 +181,7 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
                 *(_panel_class(child, draw, identity.name(bpy.types.Panel, f"{target.target}_{child.key}"), {**location, "bl_parent_id": name}) for child, draw in zip(self.children, draws[1:])),
             )
 
-        return accumulated(section.realized(identity) for section in sections).map(
-            lambda draws: (*placed(draws, self.at, self.condition, self.target()), *(cls for copy in self.copies for cls in placed(draws, copy.at, copy.condition, self.target(copy))))
-        )
+        return accumulated(section.realized(identity) for section in sections).map(lambda draws: tuple(cls for copy in (None, *self.copies) for cls in placed(draws, copy)))
 
 
 class Preference(msgspec.Struct, Generic[G_co], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
@@ -237,13 +237,17 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
                 .to_optional()
             )
 
+        def configured() -> Outcome[None]:
+            nonlocal logging
+            current = LOGS.read(identity).map(lambda held: (held.settings, held.collector))
+            prior, logging = logging, current
+            return current.bind(lambda held: identity.telemetry.configured(*held)) if current != prior else Ok(None)
+
         def changed(_owner: Struct, _context: bpy.types.Context) -> None:
-            nonlocal previous, logging
+            nonlocal previous
             if (current := snapshot()) != previous:
-                current_log = LOGS.read(identity).map(lambda held: (held.settings, held.collector))
-                configured = current_log.bind(lambda held: identity.telemetry.configured(*held)) if current_log != logging else Ok(None)
-                previous, logging = current, current_log
-                identity.telemetry.faulted(paired(configured, self.changed.fired()))
+                previous = current
+                identity.telemetry.faulted(paired(configured(), self.changed.fired()))
 
         flags = {
             Suppressible.flag(row.key): bpy.props.BoolProperty(name=row.title, description=row.description, default=True, update=changed)
@@ -275,17 +279,15 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
             nonlocal body
 
             def seeded(draw: RowDraw) -> Outcome[None]:
-                nonlocal body, previous, logging
+                nonlocal body, previous
                 body, previous = Some(draw), snapshot()
-                levels = LOGS.read(identity).map(lambda held: (held.settings, held.collector))
-                logging = levels
-                return levels.bind(lambda held: identity.telemetry.configured(*held))
+                return configured()
 
-            try:
-                with ExitStack() as stack:
+            with ExitStack() as stack:
+                try:
                     yield entered(identity, stack, (kind,)).bind(lambda _: realized(sections, identity)).bind(seeded)
-            finally:
-                body = NOTHING
+                finally:
+                    body = NOTHING
 
         groups = tuple(group for _, (scoped, _) in forms for group in scoped)
         return (*groups, show_preferences, *sections, *_store_popovers(sections), (Tier.PREFERENCES, prepared()))
@@ -335,15 +337,14 @@ def _panel_class(
 def _values(struct: Struct) -> tuple[tuple[str, object], ...]:
     def read(prop: bpy.types.Property) -> object:
         name = prop.identifier
-        match prop, getattr(struct, name):
-            case bpy.types.PointerProperty(), bpy.types.PropertyGroup() as held:
-                return _values(held)
-            case bpy.types.PointerProperty(), held:
-                return held
-            case bpy.types.CollectionProperty(), items:
-                return tuple(_values(item) if isinstance(item, bpy.types.bpy_struct) else item for item in items)
+        match prop:
+            case bpy.types.PointerProperty():
+                held = getattr(struct, name)
+                return _values(held) if isinstance(held, bpy.types.PropertyGroup) else held
+            case bpy.types.CollectionProperty():
+                return tuple(_values(item) if isinstance(item, bpy.types.bpy_struct) else item for item in getattr(struct, name))
             case _:
-                return Descriptor.located(struct, (name,)).map(lambda found: found[1].read(found[0])).default_value(None)
+                return Descriptor(root=type(struct), prop=prop).read(struct)
 
     return tuple((prop.identifier, read(prop)) for prop in rna_definition(struct).properties if prop.identifier != "rna_type")
 

@@ -12,7 +12,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import accumulated, Fault, Outcome
+from rasm.records.faults import accumulated, Fault, Outcome, paired
 
 from ...commands.native import called
 from ...data.ids.ownership import Mark, Ownership, Saved, tracked
@@ -39,6 +39,11 @@ class Enabled(StrEnum):
     def descriptor(self) -> Descriptor:
         """Owning RNA property for reads and writes."""
         return Descriptor(root=bpy.types.SceneCompositorEffect, prop=bpy.types.SceneCompositorEffect.bl_rna.properties[self.value])
+
+    @classmethod
+    def applied(cls, entry: bpy.types.SceneCompositorEffect, enables: frozenset["Enabled"], /) -> Outcome[None]:
+        """Writes the entry's evaluation mask to its native flags."""
+        return accumulated(flag.descriptor.write(entry, flag in enables) for flag in cls).map(lambda _: None)
 
 
 class StackEnd(Enum):
@@ -105,7 +110,7 @@ def added_entry(
     created = catch(scene.compositor_effects.new, exception=RuntimeError)(name.default_value(group.name)).map_error(partial(Fault.of, HostReason.REFUSED, scene.compositor_effects))
     return tracked(scope, scene.compositor_effects.remove, created).bind(
         lambda entry: (
-            accumulated((written(entry, ("node_group",), group), *(enabled.descriptor.write(entry, enabled in enables) for enabled in Enabled)))
+            paired(written(entry, ("node_group",), group), Enabled.applied(entry, enables))
             .bind(lambda _: at.map(lambda index: relocated(scene, entry, index)).default_value(Ok(False)))
             .map(lambda _: entry)
         )

@@ -2,11 +2,11 @@
 
 from collections.abc import Callable
 from functools import partial
-import math
+from math import isfinite
 from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, Some
 import gpu
 import msgspec
 import numpy
@@ -19,9 +19,9 @@ from ...commands.operators import Answer, Call, Done, Empty, Operator
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.conditions import Condition, Setting
-from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import rna_definition, rooted
-from ..drawing.canvas import Canvas, ColorTransfer, DrawType, Rect
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.paths import rna_definition, RnaPath, rooted
+from ..drawing.canvas import Canvas, DrawType, Rect
 from ..drawing.handlers import Overlay, Refresh
 from ..elements.panels import Beside, Sidebar
 from ..resources.previews import Texture, uploaded
@@ -54,14 +54,10 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
 
     def show_render_view(self, call: Call[Empty]) -> Outcome[Answer]:
         """Shows the 5.4 Render Viewer with its Sidebar open at the placement's tab and optional stage/compositor/slot settings."""
-        category = option.of_optional(self.at.members().get("bl_category")).bind(lambda tab: option.of_optional(try_downcast(str, tab)))
-        tabbed = category.map(lambda tab: EditorState.of(bpy.types.Region, {("active_panel_category",): tab}, Some("UI")).map(lambda state: (state,))).default_value(Ok(()))
-        space_settings = {
-            ("show_region_ui",): True,
-            **self.stage.map(lambda value: {("render_stage",): value}).default_value({}),
-            **self.compositor.map(lambda value: {("render_display_compositor",): value}).default_value({}),
-            **self.slot.map(lambda value: {("render_slot",): value}).default_value({}),
-        }
+        category = self.at.members().get("bl_category")
+        tabbed = EditorState.of(bpy.types.Region, {("active_panel_category",): category}, Some("UI")).map(lambda state: (state,)) if isinstance(category, str) else Ok(())
+        settings = (("render_stage", self.stage), ("render_display_compositor", self.compositor), ("render_slot", self.slot))
+        space_settings: dict[RnaPath, Value] = {("show_region_ui",): True, **{(name,): value for name, optional in settings for value in optional.to_list()}}
 
         def queued(at: Located, sidebar: EditorState, tab: tuple[EditorState, ...]) -> Outcome[None]:
             return call.identity.scheduler.queued(Arrangement(at=at, steps=(sidebar, *tab)))
@@ -84,7 +80,7 @@ def draw_masks(state: tuple[Texture[Color], ...], canvas: Canvas, /) -> None:
             frame = Rect(x=0.0, y=0.0, width=1.0, height=1.0)
             for texture, (red, green, blue, alpha) in state:
                 texture.filter_mode(filtered)
-                canvas.picture(texture, frame, blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha), transfer=ColorTransfer.RAW)
+                canvas.picture(texture, frame, blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha))
         case _:
             return
 
@@ -116,13 +112,12 @@ def framed(region: bpy.types.Region) -> Rect:
     """Returns the displayed frame's rectangle in region pixels without NumPy wrapping."""
     view = region.view2d
     low, high = view.region_to_view(0.0, 0.0), view.region_to_view(float(region.width), float(region.height))
-    left, bottom, right, top = float(low[0]), float(low[1]), float(high[0]), float(high[1])
-    match all(map(math.isfinite, (left, bottom, right, top))) and right > left and top > bottom and region.width > 0 and region.height > 0:
-        case True:
-            width, height = region.width / (right - left), region.height / (top - bottom)
-            return Rect(x=-left * width, y=-bottom * height, width=width, height=height)
-        case False:
-            return Rect(x=0.0, y=0.0, width=0.0, height=0.0)
+    left, bottom = low[0], low[1]
+    dx, dy = high[0] - left, high[1] - bottom
+    if min(dx, dy, region.width, region.height) > 0.0 and all(map(isfinite, (left, bottom, dx, dy))):
+        width, height = region.width / dx, region.height / dy
+        return Rect(x=-left * width, y=-bottom * height, width=width, height=height)
+    return Rect(x=0.0, y=0.0, width=0.0, height=0.0)
 
 
 def displayed_aspect(context: bpy.types.Context) -> Outcome[float]:

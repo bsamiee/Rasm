@@ -3,12 +3,13 @@
 from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
-from itertools import starmap
+from itertools import count, islice, starmap
+from math import prod
 from types import MappingProxyType
-from typing import Final, Literal, overload, TYPE_CHECKING, TypeIs
+from typing import Final, Literal, overload, TYPE_CHECKING
 
 import bpy
-from expression import Error, option, Some, try_downcast
+from expression import option, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -16,15 +17,17 @@ from numpy.typing import ArrayLike, NDArray
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 
-from ..data.ids.evaluation import evaluated_depsgraph
+from ..data.ids.evaluation import attribute_values, evaluated_depsgraph
 from ..data.ids.ownership import Saved
 from ..data.lifecycle.identity import Identity
 from ..data.rna.descriptors import written
+from ..data.rna.paths import Struct, struct_at
 from ..errors import HostReason
 from .graph import RESULT
 from .groups import built
 from .interface import Interface, Socket
 from .reconcile import made
+from .sockets import base_socket
 from .terms import Expr, group_input
 
 if TYPE_CHECKING:
@@ -33,20 +36,21 @@ if TYPE_CHECKING:
 # --- [TYPES] --------------------------------------------------------------------------------
 
 type Samples = NDArray[numpy.float32 | numpy.int32 | numpy.bool_]
-type PointAttribute = bpy.types.FloatAttribute | bpy.types.IntAttribute | bpy.types.BoolAttribute | bpy.types.FloatVectorAttribute | bpy.types.FloatColorAttribute
 
 # --- [CONSTANTS] ----------------------------------------------------------------------------
 
-STORED_ATTRIBUTES: Final[Mapping[type[bpy.types.NodeSocket], tuple["rna_enums.AttributeTypeItems", str, int, type[numpy.float32 | numpy.int32 | numpy.bool_]]]] = MappingProxyType({
-    bpy.types.NodeSocketFloat: ("FLOAT", "value", 1, numpy.float32),
-    bpy.types.NodeSocketInt: ("INT", "value", 1, numpy.int32),
-    bpy.types.NodeSocketBool: ("BOOLEAN", "value", 1, numpy.bool_),
-    bpy.types.NodeSocketVector: ("FLOAT_VECTOR", "vector", 3, numpy.float32),
-    bpy.types.NodeSocketColor: ("FLOAT_COLOR", "color", 4, numpy.float32),
+STORED_ATTRIBUTES: Final[Mapping[type[bpy.types.NodeSocket], tuple["rna_enums.AttributeTypeItems", str, tuple[int, ...], type[numpy.float32 | numpy.int32 | numpy.bool_]]]] = MappingProxyType({
+    bpy.types.NodeSocketFloat: ("FLOAT", "value", (), numpy.float32),
+    bpy.types.NodeSocketInt: ("INT", "value", (), numpy.int32),
+    bpy.types.NodeSocketBool: ("BOOLEAN", "value", (), numpy.bool_),
+    bpy.types.NodeSocketVector: ("FLOAT_VECTOR", "vector", (3,), numpy.float32),
+    bpy.types.NodeSocketRotation: ("QUATERNION", "value", (4,), numpy.float32),
+    bpy.types.NodeSocketColor: ("FLOAT_COLOR", "color", (4,), numpy.float32),
+    bpy.types.NodeSocketMatrix: ("FLOAT4X4", "value", (4, 4), numpy.float32),
 })
 
 
-COLUMN_SOCKETS: Final = {(width, numpy.dtype(dtype).kind): socket for socket, (_, _, width, dtype) in STORED_ATTRIBUTES.items()}
+COLUMN_SOCKETS: Final = {(shape, numpy.dtype(dtype).kind): socket for socket, (_, _, shape, dtype) in STORED_ATTRIBUTES.items()}
 
 
 GEOMETRY_SOCKET: Final = Socket(key="geometry", kind=bpy.types.NodeSocketGeometry)
@@ -56,27 +60,32 @@ GEOMETRY_SOCKET: Final = Socket(key="geometry", kind=bpy.types.NodeSocketGeometr
 
 def column(name: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat) -> Expr:
     """Reads one named per-point column `sampled` writes, as `socket_type`."""
-    return Expr(kind=bpy.types.GeometryNodeInputNamedAttribute, inputs=(("Name", name),), members={"data_type": STORED_ATTRIBUTES[socket_type][0]}, socket="Attribute", socket_type=socket_type)
-
-
-def _point_attribute(attribute: bpy.types.Attribute, /) -> TypeIs[PointAttribute]:
-    return isinstance(attribute, bpy.types.FloatAttribute | bpy.types.IntAttribute | bpy.types.BoolAttribute | bpy.types.FloatVectorAttribute | bpy.types.FloatColorAttribute)
-
-
-@overload
-def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, native: Literal[False] = False) -> Outcome[tuple[NDArray[numpy.float32], ...]]: ...
+    return Expr(
+        kind=bpy.types.GeometryNodeInputNamedAttribute, inputs=(("Name", name),), members={"data_type": STORED_ATTRIBUTES[base_socket(socket_type)][0]}, socket="Attribute", socket_type=socket_type
+    )
 
 
 @overload
-def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, native: bool) -> Outcome[tuple[Samples, ...]]: ...
+def sampled(
+    identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, native: Literal[False] = False, column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({})
+) -> Outcome[tuple[NDArray[numpy.float32], ...]]: ...
 
 
-def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, native: bool = False) -> Outcome[tuple[Samples, ...]]:
-    """Evaluates per-point expressions, with optional native float32, int32, and boolean results."""
+@overload
+def sampled(
+    identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, native: bool, column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({})
+) -> Outcome[tuple[Samples, ...]]: ...
+
+
+def sampled(
+    identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, native: bool = False, column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({})
+) -> Outcome[tuple[Samples, ...]]:
+    """Evaluates point fields into arrays, with explicit column socket types and optional native result dtypes."""
     label = ".sampled"
     held = {name: numpy.asarray(values) for name, values in columns.items()}
-    count = len(next(iter(held.values()), numpy.zeros(0)))
-    names = tuple(f"{label}_{index}" for index in range(len(roots)))
+    size = next((len(values) for values in held.values()), 0)
+    names = (f"{label}_{index}" for index in count())
+    outputs = tuple(zip(islice((name for name in names if name not in held), len(roots)), roots, strict=True))
     stored = reduce(
         lambda geometry, pair: Expr(
             kind=bpy.types.GeometryNodeStoreNamedAttribute,
@@ -85,9 +94,12 @@ def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, 
             socket="Geometry",
             socket_type=bpy.types.NodeSocketGeometry,
         ),
-        zip(names, roots),
+        outputs,
         group_input(GEOMETRY_SOCKET.key, bpy.types.NodeSocketGeometry),
     )
+
+    def elements(attribute: bpy.types.Attribute, /) -> Outcome["bpy.types.bpy_prop_collection[Struct]"]:
+        return struct_at(attribute, ("data",), bpy.types.bpy_prop_collection).to_result_with(partial(Fault.of, Reason.ABSENT, attribute, member="data"))
 
     def scratched(scratch: ExitStack) -> Outcome[tuple[Samples, ...]]:
         scene = bpy.data.scenes.new(label)
@@ -97,36 +109,31 @@ def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, 
         holder = bpy.data.objects.new(label, cloud)
         scratch.callback(bpy.data.objects.remove, holder, do_unlink=True)
         scene.collection.objects.link(holder)
-        cloud.resize(count)
+        cloud.resize(size)
         attributes = cloud.attributes
 
         def attributed(name: str, values: "NDArray[numpy.generic[object]]") -> Outcome[None]:
-            width = 1 if values.ndim == 1 else values.shape[1]
+            trailing = values.shape[1:]
+            width = prod(trailing)
             family = "i" if values.dtype.kind == "u" else values.dtype.kind
-            socket = COLUMN_SOCKETS.get((width, family), COLUMN_SOCKETS[width, "f"])
-            kind, member, _, dtype = STORED_ATTRIBUTES[socket]
+
+            def inferred() -> type[bpy.types.NodeSocket]:
+                scalar_or_vector = (width,) if width != 1 else ()
+                return COLUMN_SOCKETS.get((trailing, family)) or COLUMN_SOCKETS.get((trailing, "f")) or COLUMN_SOCKETS.get((scalar_or_vector, family)) or COLUMN_SOCKETS[scalar_or_vector, "f"]
+
+            socket = option.of_optional(column_types.get(name)).map(base_socket).default_with(inferred)
+            kind, member, dimensions, dtype = STORED_ATTRIBUTES[socket]
             found = option.of_optional(attributes.get(name)).default_with(lambda: attributes.new(name, kind, "POINT"))
-            return (
-                catch(found.data.foreach_set, exception=TypeError)(member, numpy.ascontiguousarray(values, dtype=dtype).ravel()).map_error(partial(Fault.of, HostReason.REFUSED, found))
-                if _point_attribute(found)
-                else Error(Fault.of(HostReason.REFUSED, found, found.data_type))
-            )
+            plane = values.reshape((-1, *dimensions)).swapaxes(-1, -2) if len(dimensions) == 2 else values
+            buffer = numpy.ascontiguousarray(plane, dtype=dtype).ravel()
+            return elements(found).bind(lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, HostReason.REFUSED, found)))
 
-        def column_read(points: bpy.types.PointCloud, name: str, socket_type: type[bpy.types.NodeSocket]) -> Outcome[Samples]:
-            _, member, width, dtype = STORED_ATTRIBUTES[socket_type]
-            values = numpy.empty((count,) if width == 1 else (count, width), dtype=dtype)
-
-            def read(attribute: PointAttribute) -> Outcome[Samples]:
-                return (
-                    catch(attribute.data.foreach_get, exception=TypeError)(member, values.ravel())
-                    .map_error(partial(Fault.of, HostReason.REFUSED, attribute))
-                    .map(lambda _: values if native else values.astype(numpy.float32, copy=False))
-                )
-
+        def column_read(points: bpy.types.PointCloud, name: str, /) -> Outcome[Samples]:
             return (
                 catch(lambda: points.attributes[name], exception=KeyError)()
                 .map_error(partial(Fault.of, Reason.ABSENT, points.attributes, member=name))
-                .bind(lambda found: read(found) if _point_attribute(found) else Error(Fault.of(HostReason.REFUSED, found, found.data_type)))
+                .bind(lambda attribute: catch(attribute_values, exception=TypeError)(attribute).map_error(partial(Fault.of, HostReason.REFUSED, points, member=name)))
+                .map(lambda values: values if native else values.astype(numpy.float32, copy=False))
             )
 
         def geometry_read(tree: bpy.types.NodeTree) -> Outcome[tuple[Samples, ...]]:
@@ -138,9 +145,9 @@ def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr, 
                 .bind(
                     lambda geometry: (
                         option
-                        .of_optional(try_downcast(bpy.types.PointCloud, geometry.pointcloud))
+                        .of_optional(geometry.pointcloud)
                         .to_result_with(lambda: Fault.of(Reason.ABSENT, geometry, member="pointcloud"))
-                        .bind(lambda points: accumulated(column_read(points, name, root.socket_type) for name, root in zip(names, roots)))
+                        .bind(lambda points: accumulated(column_read(points, name) for name, _ in outputs))
                     )
                 )
             )

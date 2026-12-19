@@ -49,11 +49,11 @@ from rasm.imaging.analysis.metering import ClippedCounts, Clipping, Samples, Sto
 from rasm.imaging.color.processors import converted_image, DisplayView
 from rasm.imaging.files.buffers import rgba
 from rasm.imaging.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, Outcome, paired
+from rasm.records.faults import accumulated, combined, joined, Outcome
 
 from ..catalog import effect_chain
 from ..effects.grade.exposure import gain
-from .viewer import CHROME_STATE, hold_original, IMAGE_SPACE, loupe_program, LoupeState, LoupeZoom, toggle_chrome
+from .viewer import CHROME_STATE, displayed_slot, hold_original, IMAGE_SPACE, loupe_program, LoupeState, LoupeZoom, toggle_chrome
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -95,23 +95,23 @@ class CapturedFrame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     contour_mask: Outcome[NDArray[numpy.float32]]
 
     @cached_property
-    def clip_textures(self) -> Outcome[tuple[Callable[[], Outcome[gpu.types.GPUTexture]], ...]]:
-        """Uploads each precomputed clipping coverage mask once on first draw."""
+    def clip_textures(self) -> tuple[Callable[[], Outcome[Option[gpu.types.GPUTexture]]], ...]:
+        """Stores lazy GPU uploads for the two clipping masks."""
 
-        def uploaded_mask(mask: NDArray[numpy.float32]) -> Callable[[], Outcome[gpu.types.GPUTexture]]:
-            return cache(partial(coverage, mask))
+        def uploaded_mask(index: int) -> Outcome[Option[gpu.types.GPUTexture]]:
+            return self.clip_masks.bind(lambda masks: masks.map(lambda pair: coverage(pair[index]).map(Some)).default_value(Ok(NOTHING)))
 
-        return self.clip_masks.map(lambda held: tuple(uploaded_mask(mask) for pair in held.to_list() for mask in pair))
+        return tuple(cache(partial(uploaded_mask, index)) for index in range(2))
 
     @cached_property
-    def contour_texture(self) -> Callable[[], Outcome[gpu.types.GPUTexture]]:
+    def contour_texture(self) -> Outcome[gpu.types.GPUTexture]:
         """Uploads the precomputed whole-stop contour mask once on first draw."""
-        return cache(lambda: self.contour_mask.bind(coverage))
+        return self.contour_mask.bind(coverage)
 
     @cached_property
-    def display_texture(self) -> Callable[[], Outcome[gpu.types.GPUTexture]]:
-        """Uploads display-formed RGBA16F texture once when the cursor loupe falls back to the captured frame."""
-        return cache(lambda: self.view.form(self.config, rgba(self.linear), self.working).bind(uploaded))
+    def display_texture(self) -> Outcome[gpu.types.GPUTexture]:
+        """Uploads the captured frame in its display encoding for the fallback loupe."""
+        return self.view.form(self.config, rgba(self.linear), self.working).bind(uploaded)
 
 
 # --- [STATE] ----------------------------------------------------------------------------
@@ -129,12 +129,7 @@ def working_space_name(config: PyOpenColorIO.Config) -> str:
 
 def shown_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> SlotKey | None:
     """The scene-owned Render Result and slot displayed by the editor."""
-    displayed = (space.render_scene or scene) if space.is_render_viewer else scene
-    match render_viewer_image(displayed, space).to_optional(), active_render_slot(displayed, space):
-        case bpy.types.Image(type="RENDER_RESULT") as image, (_, str(name)) if image == displayed.render_image:
-            return (Handle.of(displayed), name)
-        case _:
-            return None
+    return displayed_slot(scene, space).map(lambda slot: (Handle.of(slot[0]), slot[2])).to_optional()
 
 
 def captured_slot(scene: bpy.types.Scene, completed: CompletedRender) -> Option[SlotKey]:
@@ -158,7 +153,7 @@ def active_slot_key(scene: bpy.types.Scene, space: bpy.types.Space | None, /) ->
         case bpy.types.SpaceImageEditor():
             return option.of_optional(shown_slot(scene, space))
         case _:
-            return option.of_optional(active_render_slot(scene)[1]).map(lambda name: (Handle.of(scene), name))
+            return active_render_slot(scene).map(lambda slot: (Handle.of(scene), slot[1]))
 
 
 def stop_contour_mask(samples: Samples, covered: NDArray[numpy.bool], /) -> NDArray[numpy.float32]:
@@ -229,52 +224,54 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
         """Captures view, working-space linear pixels, optional ungraded source, clipping masks, and stop-contour mask off-draw."""
         working = working_space_name(config)
 
-        def kept(view: DisplayView, completed: CompletedRender) -> Outcome[Option[str]]:
-            def linear(file: Outcome[ImageFile], encoding: Outcome[Option[PyOpenColorIO.Processor]]) -> Outcome[ImageFile]:
-                return combined(lambda source, proc: (source, proc), file, encoding).bind(lambda held: converted_image(config, working, held[0], source=held[1]))
+        def decode(file: ImageFile, encoding: Option[PyOpenColorIO.Processor]) -> Outcome[ImageFile]:
+            return converted_image(config, working, file, source=encoding)
 
-            def published(slot_key: SlotKey, file: ImageFile, held: ImageFile) -> Outcome[Option[str]]:
-                frames = FRAMES[identity]
-                scenes = frozenset(Handle.of(item) for item in bpy.data.scenes)
-                names = frozenset(slot.name for slot in scene.render_image.render_slots) if scene.render_image is not None else frozenset()
-                owner = slot_key[0]
-                seq.iter(frames.__delitem__)(tuple(key for key in frames if key[0] not in scenes or (key[0] == owner and key[1] not in names)))
-                ungraded = linear(completed.source(), completed.source_encoding).map(lambda raw: raw.pixels).to_option() if completed.raw.is_some() else NOTHING
-                measured = Samples.of(config, held.pixels, working=working)
-                frames[slot_key] = CapturedFrame(
-                    source=file,
-                    working=working,
-                    linear=held.pixels,
-                    ungraded=ungraded,
-                    view=view,
-                    config=config,
-                    clip_masks=completed.codes.map(lambda codes: codes.map(clipping_masks)),
-                    clipped=measured.map(lambda sample: ClippedCounts.of(sample.color[sample.finite], 0.0, 1.0)),
-                    contour_mask=measured.map(lambda sample: stop_contour_mask(sample, sample.finite)),
-                )
-                PreviewQueue.invalidate(identity, scene=scene)
-                return SIGNAL[identity].fired().map(lambda _: NOTHING)
+        def store(view: DisplayView, completed: CompletedRender, slot_key: SlotKey, file: ImageFile, linear: ImageFile) -> Outcome[Option[str]]:
+            frames = FRAMES[identity]
+            scenes = {Handle.of(item) for item in bpy.data.scenes}
+            names = {slot.name for slot in scene.render_image.render_slots} if scene.render_image is not None else set()
+            owner = slot_key[0]
+            seq.iter(frames.__delitem__)(tuple(key for key in frames if key[0] not in scenes or (key[0] == owner and key[1] not in names)))
 
-            return (
-                captured_slot(scene, completed)
-                .map(lambda slot: completed.read().bind(lambda file: linear(Ok(file), completed.encoding).bind(partial(published, slot, file))))
-                .default_value(Ok(NOTHING))
+            raw = joined(decode, completed.source(), completed.source_encoding).to_option().map(lambda image: image.pixels) if completed.raw.is_some() else NOTHING
+            measured = Samples.of(config, linear.pixels, working=working)
+            frames[slot_key] = CapturedFrame(
+                source=file,
+                working=working,
+                linear=linear.pixels,
+                ungraded=raw,
+                view=view,
+                config=config,
+                clip_masks=completed.codes.map(lambda codes: codes.map(clipping_masks)),
+                clipped=measured.map(lambda sample: ClippedCounts.of(sample.color[sample.finite], 0.0, 1.0)),
+                contour_mask=measured.map(lambda sample: stop_contour_mask(sample, sample.finite)),
             )
+            PreviewQueue.invalidate(identity, scene=scene)
+            return SIGNAL[identity].fired().map(lambda _: NOTHING)
+
+        def kept(view: DisplayView, completed: CompletedRender) -> Outcome[Option[str]]:
+            match captured_slot(scene, completed):
+                case Some(slot):
+                    return joined(lambda file, encoding: decode(file, encoding).bind(partial(store, view, completed, slot, file)), completed.read(), completed.encoding)
+                case _:
+                    return Ok(NOTHING)
 
         return current_view(identity, scene, reader=effect_chain.stacks.view).map(lambda view: partial(kept, view))
 
     @staticmethod
     def read[S](identity: Identity, on: Callable[[Charted], bool], drawn: Callable[[Charted, CapturedFrame], Outcome[Option[S]]]) -> Outcome[Option[S]]:
-        """Reads the shown render slot's captured frame through `drawn` while the context screen holds `on`, `Nothing` before capture."""
+        """Reads the active editor slot through the selected overlay."""
         match bpy.context.screen, bpy.context.scene, bpy.context.space_data:
             case bpy.types.Screen() as screen, bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as space:
-                return (
-                    captured_frame(identity, option.of_optional(shown_slot(scene, space)))
-                    .map(lambda frame: FrameCharts.switches.read(identity, screen).bind(lambda switches: drawn(switches, frame) if on(switches) else Ok(NOTHING)))
-                    .default_value(Ok(NOTHING))
-                )
+                frame = captured_frame(identity, active_slot_key(scene, space))
             case _:
                 return Ok(NOTHING)
+
+        def paint(held: CapturedFrame, switches: Charted) -> Outcome[Option[S]]:
+            return drawn(switches, held) if on(switches) else Ok(NOTHING)
+
+        return frame.map(lambda held: FrameCharts.switches.read(identity, screen).bind(partial(paint, held))).default_value(Ok(NOTHING))
 
     @staticmethod
     def scope_sample(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[ScopeSample]]:
@@ -295,44 +292,40 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     def tinted(self, switches: Charted, frame: CapturedFrame) -> Outcome[Option[tuple[Texture[Color], ...]]]:
         """Returns active clipping and whole-stop contour masks as cached textures over Render Result."""
         clips = (
-            frame.clip_textures.bind(lambda builders: accumulated(paired(builder(), Ok(color)) for builder, color, on in zip(builders, (self.under, self.over), (switches.low, switches.high)) if on))
-            if switches.low or switches.high
-            else Ok(())
+            build().map(lambda image: image.map(lambda texture: (texture, color)))
+            for build, color, enabled in zip(frame.clip_textures, (self.under, self.over), (switches.low, switches.high), strict=True)
+            if enabled
         )
-        contours = frame.contour_texture().map(lambda texture: ((texture, self.contour),)) if switches.contours else Ok(())
-        return combined(lambda clip_rows, contour_rows: Some((*clip_rows, *contour_rows)).filter(bool), clips, contours)
+        contours = (frame.contour_texture.map(lambda texture: Some((texture, self.contour))),) if switches.contours else ()
+        return accumulated((*clips, *contours)).map(lambda masks: Some(tuple(texture for mask in masks for texture in mask.to_list())).filter(bool))
 
     @staticmethod
     def loupe_read(identity: Identity, _metrics: Metrics) -> Outcome[Option[LoupeState]]:
         """Resolves cached full-resolution `viewer_image` / Render Result / captured frame texture for the cursor loupe."""
 
         def resolved(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor, held: Charted) -> Outcome[Option[LoupeState]]:
-            match held.loupe:
-                case False:
-                    return Ok(NOTHING)
-                case True:
-                    zoom = LoupeZoom.__members__.get(held.loupe_zoom, LoupeZoom.X1)
+            if not held.loupe:
+                return Ok(NOTHING)
 
-                    def loaded(image: bpy.types.Image) -> Option[LoupeState]:
-                        transfer = image_transfer(image)
-                        match transfer:
-                            case ColorTransfer.CUSTOM_OCIO:
-                                return NOTHING
-                            case _:
-                                return image_texture(image).map(lambda texture: LoupeState(texture=texture, zoom=zoom, transfer=transfer))
+            zoom = LoupeZoom.__members__.get(held.loupe_zoom, LoupeZoom.X1)
 
-                    live = render_viewer_image(scene, space).bind(loaded)
-                    return live.map(lambda loupe: Ok(Some(loupe))).default_with(
-                        lambda: (
-                            captured_frame(identity, option.of_optional(shown_slot(scene, space)))
-                            .map(lambda frame: frame.display_texture().map(lambda texture: Some(LoupeState(texture=texture, zoom=zoom, transfer=ColorTransfer.RAW))))
-                            .default_value(Ok(NOTHING))
-                        )
-                    )
+            def loaded(image: bpy.types.Image) -> Option[LoupeState]:
+                transfer = image_transfer(image)
+                return NOTHING if transfer is ColorTransfer.CUSTOM_OCIO else image_texture(image).map(lambda texture: LoupeState(texture=texture, zoom=zoom, transfer=transfer))
+
+            def captured() -> Outcome[Option[LoupeState]]:
+                return (
+                    captured_frame(identity, active_slot_key(scene, space))
+                    .map(lambda frame: frame.display_texture.map(lambda texture: Some(LoupeState(texture=texture, zoom=zoom, transfer=ColorTransfer.RAW))))
+                    .default_value(Ok(NOTHING))
+                )
+
+            return render_viewer_image(scene, space).bind(loaded).map(lambda loupe: Ok(Some(loupe))).default_with(captured)
 
         match bpy.context.screen, bpy.context.scene, bpy.context.space_data:
             case bpy.types.Screen() as screen, bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as space:
-                return FrameCharts.switches.read(identity, screen).bind(partial(resolved, (space.render_scene or scene) if space.is_render_viewer else scene, space))
+                displayed = (space.render_scene or scene) if space.is_render_viewer else scene
+                return FrameCharts.switches.read(identity, screen).bind(partial(resolved, displayed, space))
             case _:
                 return Ok(NOTHING)
 
@@ -375,8 +368,8 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
                 *(ScopeOverlay(kind=kind, source=self.scope_sample, enabled=partial(self.switch_enabled, name), shown=RESULT, corner=corner) for name, kind, corner in SCOPE_SWITCHES),
                 overlaid(lambda _metrics: self.read(identity, lambda held: held.low or held.high or held.contours, self.tinted), draw_masks, RESULT, refreshes, draw_type="POST_VIEW"),
                 Overlay[LoupeState](area=IMAGE_AREA, read=partial(self.loupe_read, identity), drawn=LoupeState.drawn, refreshes=refreshes, cursor=Some("IMAGE_EDITOR"), respect_overlays=False),
-                *(Subscription(owner=attached.form, setting=attached.form.bl_rna.properties[name], body=invalidated) for name, _, _ in SCOPE_SWITCHES),
-                Subscription(owner=bpy.types.SpaceImageEditor, setting=bpy.types.SpaceImageEditor.bl_rna.properties["render_slot"], body=invalidated),
+                *Subscription.on(attached.form, *(name for name, _, _ in SCOPE_SWITCHES), body=invalidated),
+                *Subscription.on(bpy.types.SpaceImageEditor, "render_slot", body=invalidated),
                 Keymap(
                     keymap="Image",
                     bindings=tuple((chord, Placement.context(bpy.ops.wm.context_toggle, ("screen", attached.name, name))) for chord, name in ((Chord(type="O"), "high"), (Chord(type="U"), "low"))),

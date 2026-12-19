@@ -7,6 +7,7 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.blender.data.ids.evaluation import meshed
+from rasm.blender.data.ids.images import pixels
 from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.snapshots import assigned
@@ -17,7 +18,11 @@ from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.reconcile import made, NodeGroup
-from rasm.blender_host.bench.scenes import digest_node_tree
+from rasm.blender.nodes.trees import tree_of
+from rasm.blender.scene.baking import baked, Field
+from rasm.blender.scene.materials import surface, uv_frame
+from rasm.blender.scene.surfaces import relief, SurfaceFields
+from rasm.blender_host.bench.scenes import digest_node_tree, emission_plane
 from rasm.records.stores import content_hash
 from rasm.testing.outcomes import settled
 
@@ -67,7 +72,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
 
     original = Socket(key="first", kind=bpy.types.NodeSocketVector, default_value=(1.0, 2.0, 3.0))
     alternate = Socket(key="second", kind=bpy.types.NodeSocketVector, default_value=(9.0, 8.0, 7.0))
-    tree = settled(made(_translate_group((original, alternate), "first"), identity))
+    tree = settled(made(_translate_group((original, alternate), original.key), identity))
 
     bystander = tree.nodes.new(bpy.types.NodeFrame.__name__)
     bystander.label = "User's node"
@@ -82,7 +87,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
 
     assert _triangle_vertices(moving, bpy.context.evaluated_depsgraph_get()) == {(4, -2, 8), (6, -2, 8), (4, 2, 8)}
 
-    assert settled(made(_translate_group((alternate, original), "second"), identity)) == tree
+    assert settled(made(_translate_group((alternate, original), alternate.key), identity)) == tree
     reconciled_inputs = _inputs_of(tree)
     assert list(reconciled_inputs) == ["Geometry", "Second", "First"]
     assert reconciled_inputs == initial_inputs
@@ -153,11 +158,11 @@ def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity
 
     def link_order(tree: bpy.types.NodeTree) -> tuple[str, ...]:
         nodes = owned(tree, identity)
-        by_node = {node: key for key, node in nodes.items()}
+        by_node: dict[bpy.types.Node | None, str] = {node: key for key, node in nodes.items()}
         socket = nodes["join"].inputs["Geometry"]
         assert socket.links is not None
         links = sorted(socket.links, key=lambda link: link.multi_input_sort_id, reverse=True)
-        return tuple(by_node[node] for link in links if (node := link.from_node) is not None and node in by_node)
+        return tuple(by_node[link.from_node] for link in links)
 
     tree = settled(made(join_group(("a", "b", "c")), identity))
     assert link_order(tree) == ("a", "b", "c")
@@ -257,3 +262,52 @@ def test_generated_image_reuses_same_datablock_across_reconciles(identity: Ident
     assert isinstance(reconciled_node, bpy.types.CompositorNodeImage)
     assert reconciled_node.image == first_img
     assert calls == 1
+
+
+def test_unlit_fields_keep_per_material_images_and_native_openpbr(identity: Identity, scene: bpy.types.Scene) -> None:
+    """Rebuilding one material must preserve another material's texture bindings and the independent film and relief controls."""
+    base, properties, direction, film, replacement = (bpy.data.images.new(label, 2, 2, float_buffer=True) for label in ("Color", "Surface", "Axis", "Film", "Alternate"))
+
+    def authored(material: bpy.types.Material, color: bpy.types.Image) -> bpy.types.ShaderNodeTree:
+        fields = SurfaceFields.sampled(color, properties, direction=direction, film=film, uv_map="Weave")
+        normal, _ = relief(scene.unit_settings.scale_length, bump_m=fields.height_m)
+        return settled(tree_of(settled(surface(material, fields.shader(normal=normal), identity))))
+
+    first = bpy.data.materials.new("First")
+    second = bpy.data.materials.new("Second")
+    authored(first, base)
+    untouched = authored(second, base)
+    edited = authored(first, replacement)
+    for tree, color in ((untouched, base), (edited, replacement)):
+        assert {node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage)} == {color, properties, direction, film}
+        assert {node.uv_map for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeUVMap | bpy.types.ShaderNodeNormalMap)} == {"Weave"}
+        output = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeOutputMaterial) and node.is_active_output)
+        shader = next(link.from_node for link in tree.links if link.to_node == output)
+        assert isinstance(shader, bpy.types.ShaderNodeBsdfOpenPBR)
+        assert any(isinstance(link.from_node, bpy.types.ShaderNodeBump) and link.to_node == shader for link in tree.links)
+
+
+def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, scene: bpy.types.Scene) -> None:
+    """A bake on a nonactive UV must leave the artist's shared mesh, material and render engine intact."""
+    receiver, _ = emission_plane(scene, size=2.0, name="Receiver")
+    mesh = receiver.data
+    assert isinstance(mesh, bpy.types.Mesh)
+    original = mesh.uv_layers.new(do_init=False)
+    uv = mesh.uv_layers.new(do_init=False)
+    assert uv is not None
+    assert original is not None
+    uv.uv.foreach_set("vector", (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0))
+    mesh.uv_layers.active = original
+    material = receiver.active_material
+    assert material is not None
+    before = digest_node_tree(settled(tree_of(material))), scene.render.engine
+    target = bpy.data.images.new("Coordinates", 16, 16, float_buffer=True, is_data=True)
+    coordinates, _ = uv_frame(uv.name)
+    result = settled(baked(bpy.context, receiver, target, uv_map=uv.name, source=Field(identity=identity, value=coordinates)))
+    plane = settled(pixels(result))
+    extent = numpy.asarray(target.size)
+    numpy.testing.assert_array_equal(numpy.floor(plane[..., :2] * extent), numpy.indices(plane.shape[:2])[::-1].transpose(1, 2, 0))
+    assert receiver.material_slots[0].link == "DATA"
+    assert receiver.active_material == material
+    assert mesh.uv_layers.active == original
+    assert (digest_node_tree(settled(tree_of(material))), scene.render.engine) == before

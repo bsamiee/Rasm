@@ -20,6 +20,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Case
 from rasm.records.stores import committed
 
+from ..files.buffers import applied
 from ..files.images import emitted, ImageFile, read_file, Subimage
 from .processors import called, converted, processor
 
@@ -147,7 +148,7 @@ class Lattice(msgspec.Struct, frozen=True, kw_only=True):
 
     def samples(self) -> Outcome[NDArray[numpy.float32]]:
         """Returns RGB node inputs in packed `(size, size * size, 3)` `(blue, green * size + red)` layout decoded through the inverse shaper."""
-        codes = numpy.repeat(numpy.linspace(0.0, 1.0, self.size, dtype=numpy.float64).astype(numpy.float32)[:, None], 3, axis=1)
+        codes = numpy.repeat(numpy.linspace(0.0, 1.0, self.size, dtype=numpy.float32)[:, None], 3, axis=1)
 
         def planed(decoded: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
             grid = decoded[:, 0]
@@ -156,7 +157,7 @@ class Lattice(msgspec.Struct, frozen=True, kw_only=True):
 
         return (
             self.shaper.shaper
-            .map(lambda shaper: converted(PyOpenColorIO.Config(), PyOpenColorIO.GroupTransform([shaper], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE), codes))
+            .map(lambda shaper: processor(PyOpenColorIO.Config(), shaper, direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE).map(lambda built: applied(built.getDefaultCPUProcessor(), codes)))
             .default_value(Ok(codes))
             .map(planed)
         )
@@ -225,24 +226,23 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
 
     def written(self, sources: Mapping[pathlib.Path, PyOpenColorIO.GroupTransform], /, *, config: PyOpenColorIO.Config | None = None) -> Outcome[tuple[pathlib.Path, ...]]:
         """Encodes every source under OCIO 2.5 before publishing each path atomically in mapping order."""
+        context = PyOpenColorIO.Config() if config is None else config
 
         def baked(source: PyOpenColorIO.GroupTransform, lattice: Lattice) -> str:
-            config = PyOpenColorIO.Config()
+            baking = PyOpenColorIO.Config()
             entry = PyOpenColorIO.ColorSpace(name="source")
-            target = PyOpenColorIO.ColorSpace(name="target", fromReference=source)
-            shapers = [PyOpenColorIO.ColorSpace(name="shaper", fromReference=shaper) for shaper in lattice.shaper.shaper.to_list()]
-            seq.iter(config.addColorSpace)((entry, target, *shapers))
+            target = PyOpenColorIO.ColorSpace(name="target", fromReference=context.getProcessor(source).createGroupTransform())
+            shapers = lattice.shaper.shaper.map(lambda transform: PyOpenColorIO.ColorSpace(name="shaper", fromReference=transform))
+            seq.iter(baking.addColorSpace)((entry, target, *shapers.to_list()))
             return PyOpenColorIO.Baker(
-                config=config,
+                config=baking,
                 format=self.format.name,
                 inputSpace=entry.getName(),
                 targetSpace=target.getName(),
                 cubeSize=lattice.size,
                 shaperSize=65536,
-                shaperSpace=shapers[0].getName() if shapers else "",
+                shaperSpace=shapers.map(PyOpenColorIO.ColorSpace.getName).default_value(""),
             ).bake()
-
-        context = PyOpenColorIO.Config() if config is None else config
 
         def encoded(path: pathlib.Path, source: PyOpenColorIO.GroupTransform) -> Outcome[tuple[pathlib.Path, str]]:
             return (

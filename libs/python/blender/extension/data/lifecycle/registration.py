@@ -8,19 +8,21 @@ from functools import partial
 import graphlib
 from inspect import getattr_static
 from itertools import chain
-from typing import ClassVar, NoReturn, override, Protocol, runtime_checkable, TypeIs
+from typing import ClassVar, override, Protocol, runtime_checkable, Self, TypeIs
 
 import bpy
+import expression
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.trees import reached
 
 from ...commands.native import operator_type
 from ...errors import attempt, HostReason, rendered
 from ..rna.paths import root_in, Struct
-from ..rna.properties import annotated, group_target, hosted_annotations, needs_hosting, scoped_group_name, subclass
+from ..rna.properties import annotated, group_target, group_targets, hosted_annotations, needs_hosting, scoped_group_name, subclass
 from .acquisitions import Acquisition, Classes, FILE_CHANGED, FILE_CHANGING, Handlers, scoped, Tier, timed
 from .events import runtime
 from .identity import Identity
@@ -47,7 +49,7 @@ type _RegistrableClass = type[
     | bpy.types.Gizmo
     | bpy.types.GizmoGroup
 ]
-type Declaration = Registrable | AppHandler | Subscription | Timer
+type Declaration = Registrable | _Held
 type Acquisitions = tuple[Declaration | type | tuple[Tier, Acquisition], ...]
 type RegistrationRow = Declaration | Gathering | type | tuple[Tier, Acquisition]
 type _Answer = Acquisitions | Outcome[Acquisitions] | AbstractContextManager[Acquisitions | Outcome[Acquisitions]]
@@ -78,6 +80,14 @@ class Gathering(Protocol):
         """Builds acquisitions over the declarations of every other row, in build order."""
 
 
+@runtime_checkable
+class _Held(Protocol):
+    @property
+    def tier(self) -> Tier: ...
+
+    def held(self, identity: Identity, /) -> AbstractContextManager[Outcome[None]]: ...
+
+
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _EAGER = (Tier.GROUPS, Tier.ATTACHMENTS, Tier.RESOURCES)
@@ -100,7 +110,7 @@ class AppHandler(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     handlers: Handlers
 
     @abstractmethod
-    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None] | None:
+    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
         """Invokes the typed handler callback over host arguments."""
 
     @contextmanager
@@ -118,12 +128,8 @@ class SceneHandler(AppHandler, frozen=True, kw_only=True, eq=False):
     scenes: Callable[[Identity, bpy.types.Scene], bool] = lambda identity, scene: not runtime(identity, scene)
 
     @override
-    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None] | None:
-        match arguments:
-            case (bpy.types.Scene() as scene, *_) if self.scenes(identity, scene):
-                return self.body(scene)
-            case _:
-                return None
+    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
+        return _first(bpy.types.Scene, arguments).filter(partial(self.scenes, identity)).map(self.body).default_value(Ok(None))
 
 
 class DepsgraphHandler(AppHandler, frozen=True, kw_only=True, eq=False):
@@ -133,12 +139,12 @@ class DepsgraphHandler(AppHandler, frozen=True, kw_only=True, eq=False):
     scenes: Callable[[Identity, bpy.types.Scene], bool] = lambda identity, scene: not runtime(identity, scene)
 
     @override
-    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None] | None:
+    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
         match arguments:
             case (bpy.types.Scene() as scene, bpy.types.Depsgraph() as depsgraph, *_) if self.scenes(identity, scene):
                 return self.body(scene, depsgraph)
             case _:
-                return None
+                return Ok(None)
 
 
 class FileHandlerHook(AppHandler, frozen=True, kw_only=True, eq=False):
@@ -147,12 +153,8 @@ class FileHandlerHook(AppHandler, frozen=True, kw_only=True, eq=False):
     body: Callable[[str], Outcome[None]]
 
     @override
-    def _called(self, _identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None] | None:
-        match arguments:
-            case (str(path), *_):
-                return self.body(path)
-            case _:
-                return self.body("")
+    def _called(self, _identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
+        return self.body(_first(str, arguments).default_value(""))
 
 
 class ImportHandler(AppHandler, frozen=True, kw_only=True, eq=False):
@@ -161,12 +163,8 @@ class ImportHandler(AppHandler, frozen=True, kw_only=True, eq=False):
     body: Callable[[bpy.types.BlendImportContext], Outcome[None]]
 
     @override
-    def _called(self, _identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None] | None:
-        match arguments:
-            case (bpy.types.BlendImportContext() as context, *_):
-                return self.body(context)
-            case _:
-                return None
+    def _called(self, _identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
+        return _first(bpy.types.BlendImportContext, arguments).map(self.body).default_value(Ok(None))
 
 
 class UnitHandler(AppHandler, frozen=True, kw_only=True, eq=False):
@@ -176,12 +174,9 @@ class UnitHandler(AppHandler, frozen=True, kw_only=True, eq=False):
     scenes: Callable[[Identity, bpy.types.Scene], bool] = lambda identity, scene: not runtime(identity, scene)
 
     @override
-    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None] | None:
-        match arguments:
-            case (bpy.types.Scene() as scene, *_) if not self.scenes(identity, scene):
-                return None
-            case _:
-                return self.body()
+    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
+        allowed = _first(bpy.types.Scene, arguments).map(partial(self.scenes, identity)).default_value(value=True)
+        return self.body() if allowed else Ok(None)
 
 
 class ExitHandler(AppHandler, frozen=True, kw_only=True, eq=False):
@@ -191,12 +186,8 @@ class ExitHandler(AppHandler, frozen=True, kw_only=True, eq=False):
     body: Callable[[bool], Outcome[None]]
 
     @override
-    def _called(self, _identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None] | None:
-        match arguments:
-            case (bool(save), *_):
-                return self.body(save)
-            case _:
-                return None
+    def _called(self, _identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
+        return _first(bool, arguments).map(self.body).default_value(Ok(None))
 
 
 class Subscription(msgspec.Struct, frozen=True, kw_only=True):
@@ -207,21 +198,33 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
     setting: bpy.types.Property
     body: Callable[[], Outcome[None]]
 
+    @classmethod
+    def on(cls, owner: type[Struct], *names: str, body: Callable[[], Outcome[None]]) -> tuple[Self, ...]:
+        """Binds the named settings to one callback on the registered RNA owner."""
+        properties = owner.bl_rna.properties
+        return tuple(cls(owner=owner, setting=properties[name], body=body) for name in names)
+
+    @classmethod
+    def group(cls, form: type[bpy.types.PropertyGroup], body: Callable[[], Outcome[None]], /) -> tuple[Self, ...]:
+        """Observes each declared setting of the registered form and its nested groups once."""
+        return tuple(subscription for group in reached((form,), group_targets) for subscription in cls.on(group, *annotated(group), body=body))
+
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
         """Holds the subscription under its own msgbus owner until scope exit."""
         owner = object()
         notified = _listener(identity, self, self.body)
 
-        def subscribed() -> None:
+        def subscribed() -> object:
             bpy.msgbus.subscribe_rna(key=(self.owner, self.setting.identifier), owner=owner, args=(), notify=notified)  # ty: ignore[invalid-argument-type]
+            return owner
 
         def renewed(*_: object) -> None:
             bpy.msgbus.clear_by_owner(owner)
             subscribed()
 
         with ExitStack() as stack:
-            held = stack.enter_context(scoped(self.setting.identifier, subscribed, lambda _: bpy.msgbus.clear_by_owner(owner), exception=TypeError))
+            held = stack.enter_context(scoped(self.setting.identifier, subscribed, bpy.msgbus.clear_by_owner, exception=TypeError))
             yield held.map(lambda _: identity.listeners.attached(stack, _listener(identity, self, renewed), bpy.app.handlers.load_post))
 
 
@@ -236,7 +239,7 @@ class Timer(msgspec.Struct, frozen=True, kw_only=True):
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
         """Holds the persistent timer until it stops or scope exits."""
         with ExitStack() as stack:
-            timed(stack, lambda: identity.telemetry.settled(attempt(type(self).__name__, self.body).bind(lambda result: result)).bind(lambda interval: interval).to_optional(), self.first_interval)
+            timed(stack, lambda: identity.telemetry.settled(attempt(type(self).__name__, self.body).bind(expression.identity)).bind(expression.identity).to_optional(), self.first_interval)
             yield Ok(None)
 
 
@@ -247,14 +250,16 @@ class Startup(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def acquisitions(self, _identity: Identity, /) -> tuple[AppHandler | Timer, ...]:
         """Builds the `load_post` handler and the one-shot timer sharing this registration's load mark."""
-        loaded = False
+        pending = iter((self.body,))
 
         def reloaded() -> Outcome[None]:
-            nonlocal loaded
-            loaded = True
+            next(pending, None)
             return self.body()
 
-        return UnitHandler(handlers=bpy.app.handlers.load_post, body=reloaded), Timer(body=lambda: (Ok(None) if loaded else self.body()).map(lambda _: NOTHING))
+        def started() -> Outcome[Option[float]]:
+            return next((body() for body in pending), Ok(None)).map(lambda _: NOTHING)
+
+        return UnitHandler(handlers=bpy.app.handlers.load_post, body=reloaded), Timer(body=started)
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -292,32 +297,31 @@ class Resource[T]:
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
         """Owns acquisition and release through disable or a native file transition."""
         value: Option[T] = NOTHING
-        suspended = False
-
-        def opened() -> None:
-            nonlocal value
-            if value.is_none() and (not self.file_scoped or (not suspended and hasattr(bpy.data, "filepath"))):
-                value = Some(content.enter_context(self.made(identity)))
 
         def read() -> Option[T]:
-            opened()
+            if value.is_none():
+                reopening()
             return value
 
         def releasing(*_: object) -> None:
-            nonlocal value, suspended
-            suspended, value = True, NOTHING
+            nonlocal value
+            self._readers.pop(identity, None)
+            value = NOTHING
             content.close()
 
         def reopening(*_: object) -> None:
-            nonlocal suspended
-            suspended = False
-            opened()
+            nonlocal value
+            self._readers.pop(identity, None)
+            try:
+                if value.is_none() and (not self.file_scoped or hasattr(bpy.data, "filepath")):
+                    value = Some(content.enter_context(self.made(identity)))
+            finally:
+                self._readers[identity] = read
 
         with ExitStack() as stack:
             content = stack.enter_context(ExitStack())
-            opened()
-            self._readers[identity] = read
-            stack.callback(self._readers.pop, identity)
+            stack.callback(self._readers.pop, identity, None)
+            reopening()
             if self.file_scoped:
                 identity.listeners.attached(stack, _listener(identity, self, releasing), *FILE_CHANGING)
                 identity.listeners.attached(stack, _listener(identity, self, reopening), *FILE_CHANGED)
@@ -387,9 +391,11 @@ class Registration:
         building: set[int] = set()
 
         def acquired(band: Tier) -> Outcome[None]:
-            items = pending[band]
-            limit = len(items)
-            return entered(identity, scopes[band], tuple(items[installed[band] :]), scoped_groups=groups).map(lambda _: installed.update({band: limit}))
+            items, mark = pending[band], installed[band]
+            return Ok(None) if mark == len(items) else entered(identity, scopes[band], tuple(items[mark:]), scoped_groups=groups).map(lambda _: installed.update({band: len(items)}))
+
+        def prepared(rows: Iterable[RegistrationRow]) -> Outcome[None]:
+            return each(built, rows).bind(lambda _: each(acquired, _EAGER))
 
         def queued(band: Tier, item: Acquisition) -> Outcome[None]:
             items = pending[band]
@@ -403,7 +409,7 @@ class Registration:
             match row:
                 case type() as cls:
                     band = next((_BANDS[base] for base in cls.__mro__ if base in _BANDS), None)
-                    return queued(band, cls) if band is not None else Error(Fault.of(Reason.ABSENT, cls, member="registrable host base"))
+                    return option.of_optional(band).to_result_with(lambda: Fault.of(Reason.ABSENT, cls, member="registrable host base")).bind(lambda tier: queued(tier, cls))
                 case _ if row in declared:
                     return Ok(None)
                 case _ if id(row) in building:
@@ -411,13 +417,13 @@ class Registration:
                 case _:
                     building.add(id(row))
                     try:
-                        return each(built, prerequisites_of(row)).bind(lambda _: each(acquired, _EAGER)).bind(lambda _: expanded(row))
+                        return prepared(prerequisites_of(row)).bind(lambda _: expanded(row))
                     finally:
                         building.remove(id(row))
 
         def expanded(row: Declaration | Gathering) -> Outcome[None]:
             match row:
-                case AppHandler() | Subscription() | Timer() as event:
+                case _Held() as event:
                     answer: _Answer = ((event.tier, event.held(identity)),)
                 case Gathering() as gathering:
                     answer = gathering.gathered(identity, tuple(declared))
@@ -427,7 +433,7 @@ class Registration:
             declared.append(row)
             held = stack.enter_context(answer) if _managed(answer) else answer
             rows: Outcome[Acquisitions] = Ok(held) if isinstance(held, tuple) else held
-            return rows.bind(lambda items: each(built, items)).bind(lambda _: each(acquired, _EAGER))
+            return rows.bind(prepared)
 
         manual = option.of_optional(identity.manifest.website).map(lambda url: ManualMap(hook=partial(mapped, identity, url), subject=url))
         classes = tuple(row for row in self.rows if isinstance(row, type))
@@ -437,12 +443,12 @@ class Registration:
 
     def register(self) -> None:
         """Holds the acquired scope until unregister, raising rendered registration faults after cleanup."""
-
-        def refused(faults: Faults) -> NoReturn:
-            raise RuntimeError("\n".join(text for _, text in rendered(faults)))
-
         with ExitStack() as stack:
-            stack.enter_context(self.opened()).map(lambda _: self._held.push(stack.pop_all())).default_with(refused)
+            match stack.enter_context(self.opened()):
+                case Error(faults):
+                    raise RuntimeError("\n".join(text for _, text in rendered(faults)))
+                case Ok():
+                    self._held.push(stack.pop_all())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -484,8 +490,8 @@ def entered(
 ) -> Outcome[None]:
     """Registers a band's classes after the pointer targets and parent panels they name, then its managers and deferred builds."""
     groups = {} if scoped_groups is None else scoped_groups
-    classes = frozenset(item for item in acquisitions if isinstance(item, type))
-    panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in acquisitions if isinstance(panel, type) and issubclass(panel, bpy.types.Panel)}
+    classes = dict.fromkeys(item for item in acquisitions if isinstance(item, type))
+    panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
 
     def needs(cls: type) -> tuple[type, ...]:
         parent = panels.get(getattr_static(cls, "bl_parent_id", None))
@@ -500,11 +506,11 @@ def entered(
             case manager:
                 return stack.enter_context(manager)
 
-    graph = graphlib.TopologicalSorter({cls: needs(cls) for cls in acquisitions if isinstance(cls, type)})
+    graph = graphlib.TopologicalSorter({cls: needs(cls) for cls in classes})
     return (
         catch(tuple, exception=graphlib.CycleError)(graph.static_order())
-        .map_error(lambda error: Fault.of(HostReason.UNREGISTERED, ", ".join(cls.__name__ for cls in acquisitions if isinstance(cls, type)), error))
-        .bind(lambda order: each(installed, (*order, *(item for item in acquisitions if not isinstance(item, type)))))
+        .map_error(lambda error: Fault.of(HostReason.UNREGISTERED, ", ".join(cls.__name__ for cls in classes), error))
+        .bind(lambda order: each(installed, chain(order, (item for item in acquisitions if not isinstance(item, type)))))
     )
 
 
@@ -538,10 +544,14 @@ def _registered_class(identity: Identity, stack: ExitStack, groups: dict[type[bp
 
 def _listener[**P](identity: Identity, subject: object, body: Callable[P, Outcome[None] | None], /) -> Callable[P, None]:
     def called(*args: P.args, **kwargs: P.kwargs) -> None:
-        result = attempt(type(subject).__name__, partial(body, *args, **kwargs))
-        identity.telemetry.faulted(result.bind(lambda answer: Ok(None) if answer is None else answer))
+        identity.telemetry.faulted(attempt(type(subject).__name__, body, *args, **kwargs).bind(lambda answer: Ok(None) if answer is None else answer))
 
     return called
+
+
+def _first[T](kind: type[T], arguments: tuple[object, ...], /) -> Option[T]:
+    argument = next(iter(arguments), None)
+    return Some(argument) if isinstance(argument, kind) else NOTHING
 
 
 def each[T](step: Callable[[T], Outcome[None]], items: Iterable[T], /) -> Outcome[None]:

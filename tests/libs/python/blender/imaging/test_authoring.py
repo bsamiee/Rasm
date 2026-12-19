@@ -1,6 +1,5 @@
 """OCIO configuration authoring: CLF table extraction, inactive families, view retention, archives, and atomic installs."""
 
-import copy
 import pathlib
 
 from expression import option
@@ -28,7 +27,7 @@ def test_staged_extracts_inline_luts_to_clf_filters_inactive_families_and_evalua
 
     stage = tmp_path / "stage"
     stage.mkdir()
-    merged = settled(build.staged(copy.deepcopy(ocio_config), stage))
+    merged = settled(build.staged(ocio_config, stage))
     assert (merged.getMajorVersion(), merged.getMinorVersion()) == (2, 5)
 
     clf_files = tuple(stage.glob("*.clf"))
@@ -49,16 +48,16 @@ def test_keeping_retains_prior_custom_views_without_overwriting_new_ones(ocio_co
     prior_stage = tmp_path / "prior"
     prior_stage.mkdir()
     prior_build = ConfigBuild(view_transforms=(_lut_view("LegacyView", 0.7), _lut_view("SharedView", 0.6)))
-    prior = settled(prior_build.staged(copy.deepcopy(ocio_config), prior_stage))
+    prior = settled(prior_build.staged(ocio_config, prior_stage))
 
     replacement = _lut_view("SharedView", 0.9)
     added = _lut_view("FreshView", 0.8)
-    kept_build = settled(ConfigBuild(view_transforms=(replacement, added)).keeping(copy.deepcopy(ocio_config), prior))
+    kept_build = settled(ConfigBuild(view_transforms=(replacement, added)).keeping(ocio_config, prior))
     assert tuple(vt.getName() for vt in kept_build.view_transforms) == ("LegacyView", "SharedView", "FreshView")
 
     next_stage = tmp_path / "next"
     next_stage.mkdir()
-    merged = settled(kept_build.staged(copy.deepcopy(ocio_config), next_stage))
+    merged = settled(kept_build.staged(ocio_config, next_stage))
     assert len(tuple(next_stage.glob("*.clf"))) == 3
     probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
     direction = PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE
@@ -84,14 +83,14 @@ def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config:
 
     build = ConfigBuild(view_transforms=(_lut_view("PackView", 0.8),), sources=(src_file,))
     archive_path = tmp_path / "pack.ocioz"
-    assert settled(build.archived(copy.deepcopy(ocio_config), archive_path)) == archive_path
+    assert settled(build.archived(ocio_config, archive_path)) == archive_path
     from_archive = PyOpenColorIO.Config.CreateFromFile(str(archive_path))
 
     install_dir = tmp_path / "installed"
     install_dir.mkdir()
     stale = install_dir / "stale.txt"
     stale.write_text("remove me", encoding="utf-8")
-    installed_ocio = settled(build.installed(copy.deepcopy(ocio_config), install_dir))
+    installed_ocio = settled(build.installed(ocio_config, install_dir))
     assert installed_ocio == install_dir / "config.ocio"
     assert not stale.exists()
     from_disk = PyOpenColorIO.Config.CreateFromFile(str(installed_ocio))

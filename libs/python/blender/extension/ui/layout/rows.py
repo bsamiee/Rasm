@@ -3,7 +3,7 @@
 from abc import abstractmethod
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
-from functools import partial
+from functools import partial, reduce
 from types import MappingProxyType
 from typing import Concatenate, Final, Literal, override, Protocol, runtime_checkable, TYPE_CHECKING, TypeIs
 
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 type RowDraw = Callable[[bpy.types.UILayout, Struct, bpy.types.Context], None]
 type Keywords = Mapping[str, Scalar]
 type LayoutOwner = bpy.types.Panel | bpy.types.Menu | bpy.types.Header | bpy.types.AddonPreferences
+type LayoutContainer = Callable[[bpy.types.UILayout], bpy.types.UILayout]
 type RowContent = Row | RowDraw
 type ContextMember = Callable[[Struct, bpy.types.Context], Option[Struct | str]]
 
@@ -87,7 +88,7 @@ class Layout(ConditionalRow, frozen=True, kw_only=True):
 
     rows: tuple[RowContent, ...] = ()
     builder: Option[Callable[[Identity], Outcome[tuple[RowContent, ...]]]] = NOTHING
-    container: Option[Callable[[bpy.types.UILayout], bpy.types.UILayout]] = NOTHING
+    container: Option[LayoutContainer] = NOTHING
     published: Mapping[str, ContextMember] = MappingProxyType({})
     visible: Option[Condition] = NOTHING
     prerequisites: tuple[Declaration, ...] = ()
@@ -104,22 +105,18 @@ class Layout(ConditionalRow, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Realizes the rows once into the container draw."""
-        return self.builder.map(lambda build: build(identity)).default_value(Ok(())).bind(lambda rows: realized((*self.rows, *rows), identity)).map(lambda draw: partial(self.opened, draw))
+        dynamic = self.builder.map(lambda build: build(identity)).default_value(Ok(()))
+        container = nested(*self.container.to_list())
+        style = tuple((self.style or {}).items())
+        return dynamic.bind(lambda rows: realized((*self.rows, *rows), identity)).map(lambda draw: partial(self.opened, draw, container, style))
 
-    def opened(self, draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-        """Opens the container with its style modifiers and context members, drawing the rows into it while `visible` holds."""
-        match satisfied(self.visible, context, Some(holder)):
-            case True:
-                inner = self.container.map(lambda container: container(layout)).default_value(layout)
-
-                def apply_style(entry: tuple[str, object]) -> None:
-                    setattr(inner, *entry)
-
-                seq.iter(apply_style)(self.style.items() if self.style is not None else ())
-                publish_context(self.published, inner, holder, context)
-                draw(inner, holder, context)
-            case False:
-                return
+    def opened(self, draw: RowDraw, container: LayoutContainer, style: tuple[tuple[str, object], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        """Opens the native containers in order and draws in the innermost layout while visible."""
+        if satisfied(self.visible, context, Some(holder)):
+            inner = container(layout)
+            seq.iter(lambda entry: setattr(inner, entry[0], entry[1]))(style)
+            publish_context(self.published, inner, holder, context)
+            draw(inner, holder, context)
 
 
 class Iconed(ConditionalRow, frozen=True, kw_only=True):
@@ -228,19 +225,29 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Resolves the button placement and appearance once."""
         placement = self.placement
-        operator, icon = placement.resolved(identity), self.icon.or_else(placement.operator.icon if isinstance(placement.operator, Command) else NOTHING)
+        target = placement.operator
+        operator, icon = placement.resolved(identity), self.icon.or_else(target.icon if isinstance(target, Command) else NOTHING)
         widget: Widget = (lambda ui: ui.wcol_toolbar_item) if operator[0] == idname(identity, bpy.ops.wm.tool_set_by_id) else (lambda ui: ui.wcol_tool)
-        return Icons.value(identity, icon).map(lambda value: partial(self.shown, identity, operator, (icon, value, widget)))
+        invoked = self.invoke.default_with(lambda: is_invoked(target))
+        return Icons.value(identity, icon).map(lambda value: partial(self.shown, identity, operator, (icon, value, widget), invoked=invoked))
 
     def shown(
-        self, identity: Identity, operator: tuple[str, Pairs], appearance: tuple[Option[Icon], Option[IconValue], Widget], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context
+        self,
+        identity: Identity,
+        operator: tuple[str, Pairs],
+        appearance: tuple[Option[Icon], Option[IconValue], Widget],
+        layout: bpy.types.UILayout,
+        holder: Struct,
+        context: bpy.types.Context,
+        *,
+        invoked: bool,
     ) -> None:
         """Draws the button in a row holding the context members it publishes, its icon tinted for its widget, selected while depressed."""
         line = layout.row(align=True) if self.published else layout
         publish_context(self.published, line, holder, context)
         source, icon, widget = appearance
         iconed = icon_keywords(self.function, source, icon, line, context, lambda: (Some(widget), self.keywords.get("depress") is True))
-        identity.telemetry.faulted(draw_button(line, self.function, operator, {**self.keywords, **iconed}, invoked=self.invoke.default_with(lambda: is_invoked(self.placement.operator))))
+        identity.telemetry.faulted(draw_button(line, self.function, operator, {**self.keywords, **iconed}, invoked=invoked))
 
 
 class Opens(Iconed, frozen=True, kw_only=True):
@@ -285,25 +292,26 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
             case Some(member), _:
                 return draws.bind(lambda drawn: bound(identity, (member,), partial(self.shown_prop, drawn)))
             case _, Some(panel_key):
-                return draws.map(lambda drawn: partial(self.shown_region, identity.identifier(panel_key), self.title.default_with(lambda: label(panel_key)), drawn))
+                panel_id = identity.identifier(panel_key)
+                title = partial(panel_label, self.title.default_with(lambda: label(panel_key)))
+
+                def opened(drawn: tuple[RowDraw, RowDraw]) -> RowDraw:
+                    return partial(self.shown_region, panel_id, (drawn[0] if self.header else title, drawn[1]))
+
+                return draws.map(opened)
             case _:
                 return Error(Fault.of(Reason.INVALID, Collapsible.__name__, member="key or prop"))
 
-    def shown_region(self, panel_id: str, heading: str, draws: tuple[RowDraw, RowDraw], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    def shown_region(self, panel_id: str, draws: tuple[RowDraw, RowDraw], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws region-keyed `layout.panel(panel_id, default_closed=...)`."""
-        self.shown(heading, draws, layout.panel(panel_id, default_closed=self.default_closed), holder, context)
+        draw_panel(draws, layout.panel(panel_id, default_closed=self.default_closed), holder, context)
 
     def shown_prop(self, draws: tuple[RowDraw, RowDraw], held: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws property-backed `layout.panel_prop(owner, prop_name)`."""
         (member, (owner, prop_name)) = held[0]
-        self.shown(self.title.default_value(member.prop.name), draws, layout.panel_prop(owner, prop_name), holder, context)
-
-    def shown(self, heading: str, draws: tuple[RowDraw, RowDraw], layouts: tuple[bpy.types.UILayout | None, bpy.types.UILayout | None], holder: Struct, context: bpy.types.Context) -> None:
-        """Draws the header of the panel and its body while open."""
-        header, body = layouts
-        title, content = draws
-        seq.iter(lambda part: title(part, holder, context) if self.header else part.label(text=heading))(option.of_optional(header).to_list())
-        seq.iter(lambda part: content(part, holder, context))(option.of_optional(body).to_list())
+        title, body = draws
+        heading = self.title.default_value(member.prop.name)
+        draw_panel((title if self.header else partial(panel_label, heading), body), layout.panel_prop(owner, prop_name), holder, context)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -323,6 +331,21 @@ def operator_context(layout: bpy.types.UILayout, context: "rna_enums.OperatorCon
 
 
 # --- [DRAWING]
+
+
+def nested(*containers: LayoutContainer) -> LayoutContainer:
+    """Composes native sub-layouts from outermost to innermost."""
+    return lambda layout: reduce(lambda parent, child: child(parent), containers, layout)
+
+
+def draw_panel(draws: tuple[RowDraw, RowDraw], layouts: tuple[bpy.types.UILayout | None, bpy.types.UILayout | None], holder: Struct, context: bpy.types.Context, /) -> None:
+    """Draws the header and open body of a native layout panel."""
+    seq.iter(lambda part: part[0](part[1], holder, context))((draw, layout) for draw, layout in zip(draws, layouts) if layout is not None)
+
+
+def panel_label(text: str, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context, /) -> None:
+    """Places a title in the live panel header."""
+    layout.label(text=text)
 
 
 def operator_button(layout: bpy.types.UILayout, identity: Identity, placement: Placement, keywords: Keywords = MappingProxyType({}), /) -> Outcome[None]:
@@ -487,6 +510,7 @@ __all__ = [
     "icon_keywords",
     "layout_method",
     "native_row",
+    "nested",
     "operator_button",
     "operator_context",
     "realized",

@@ -94,7 +94,7 @@ def test_chromaticities_match_published_cie_primaries_and_d65_white(ocio_config:
     numpy.testing.assert_allclose(xy, expected_xy, atol=2e-4)
 
 
-def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis(ocio_config: PyOpenColorIO.Config) -> None:
+def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis(ocio_config: PyOpenColorIO.Config, display_interchange_config: PyOpenColorIO.Config) -> None:
     """Spectral matching columns integrate to one; singular bases fail and zero spectra refuse INVALID."""
     obs = colorimetry.observer()[:, 1:]
     weights = settled(processors.matching(ocio_config, "lin_rec709_scene", obs))
@@ -106,14 +106,9 @@ def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis(ocio
 
     assert len(refused(processors.matching(ocio_config, "lin_rec709_scene", numpy.zeros((5, 3), dtype=numpy.float64)), Reason.INVALID)) == 1
 
-    singular_config = PyOpenColorIO.Config()
-    singular_config.setVersion(2, 0)
-    interchange = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="CIE-XYZ-D65")
     singular = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="Singular", toReference=PyOpenColorIO.MatrixTransform(matrix=[1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
-    singular_config.addColorSpace(interchange)
-    singular_config.addColorSpace(singular)
-    singular_config.setRole(PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, "CIE-XYZ-D65")
-    assert len(refused(processors.rgb(singular_config, "Singular", d65), Reason.FAILED)) == 1
+    display_interchange_config.addColorSpace(singular)
+    assert len(refused(processors.rgb(display_interchange_config, singular.getName(), d65), Reason.FAILED)) == 1
 
 
 def test_bradford_adaptation_satisfies_identity_white_mapping_inverse_and_scale_invariance() -> None:

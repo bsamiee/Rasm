@@ -1,6 +1,6 @@
 """Layered TIFF documents with Photoshop layer data and Linear Raw DNG frames through tifffile."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 import fractions
 import functools
 import io
@@ -29,7 +29,6 @@ from .images import profile, written
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type DocumentLayers = tuple[PixelLayer | LayerGroup, ...]
-type LayerStack = tuple[DocumentLayers, ...]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -318,20 +317,14 @@ def read_layer_headers(data: bytes) -> tuple[psdtags.PsdLayer, ...]:
         psdformat = psdtags.PsdFormat(marker)
         stream.seek(-4, io.SEEK_CUR)
 
-        def scan() -> tuple[psdtags.PsdLayer, ...]:
-            if stream.read(4) != psdformat:
-                return ()
+        while stream.read(4) == psdformat:
             key = psdtags.PsdKey(psdformat.read_signature(stream))
             size = psdformat.read_size(stream, key)
-            start = stream.tell()
             if size > 0 and key in psdtags.PsdLayers.TYPES:
                 count = abs(int(psdformat.read(stream, "h")))
                 return tuple(psdtags.PsdLayer.read(stream, psdformat) for _ in range(count))
-            padded = size + (-size % 4)
-            stream.seek(start + padded)
-            return scan()
-
-        return scan()
+            stream.seek(size + (-size % 4), io.SEEK_CUR)
+        return ()
 
 
 def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle, canvas: tuple[int, int], dtype: numpy.dtype[Coded], *, fill: float = 0.0) -> NDArray[Coded]:
@@ -352,7 +345,8 @@ def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle,
 
 def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, int], dtype: numpy.dtype[Coded]) -> DocumentLayers:
     """Reconstructs bottom-first `PixelLayer` and nested `LayerGroup` nodes from flat Photoshop layer records."""
-    opaque = 1.0 if dtype.type is numpy.float32 else float(numpy.iinfo(numpy.uint8 if dtype.type is numpy.uint8 else numpy.uint16).max)
+    sample, remaining = dtype.type, reversed(records)
+    opaque = float(numpy.iinfo(sample).max) if issubclass(sample, numpy.unsignedinteger) else 1.0
 
     def placed(layer: psdtags.PsdLayer, name: str, opacity: float, *, visible: bool) -> PixelLayer:
         by_id = {channel.channelid: typed_plane(numpy.asarray(channel.data)) for channel in layer.channels if channel.data is not None}
@@ -362,24 +356,24 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, i
         mask: Option[NDArray[Coded]] = Some(place_channel(mask_plane, rectangle, canvas, dtype)) if mask_plane is not None and (rectangle := layer.mask.rectangle) is not None else NOTHING
         return PixelLayer(name=name, color=rgb, alpha=alpha, mask=mask, mode=layer.blendmode, opacity=opacity, visible=visible)
 
-    def step(stack: LayerStack, layer: psdtags.PsdLayer) -> LayerStack:
-        name, opacity, visible = unicode_name(layer), layer.opacity / 255.0, not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)
-        match section_divider(layer), stack:
-            case psdtags.PsdSectionDividerSetting(kind=psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER), _:
-                return (*stack, ())
-            case psdtags.PsdSectionDividerSetting(kind=psdtags.PsdSectionDividerType.OPEN_FOLDER | psdtags.PsdSectionDividerType.CLOSED_FOLDER, blendmode=mode), (*outer, parent, children):
-                group = LayerGroup(name=name, layers=children, mode=layer.blendmode if mode is None else mode, opacity=opacity, visible=visible)
-                return (*outer, (*parent, group))
-            case psdtags.PsdSectionDividerSetting(kind=psdtags.PsdSectionDividerType.OPEN_FOLDER | psdtags.PsdSectionDividerType.CLOSED_FOLDER), _:
-                raise ValueError(f"Unmatched layer group section divider for {name!r}")
-            case _:
-                return (*stack[:-1], (*stack[-1], placed(layer, name, opacity, visible=visible)))
-
-    match functools.reduce(step, records, tuple[DocumentLayers, ...](((),))):
-        case (layers,):
-            return layers
-        case _:
+    def children(group: str | None = None) -> Iterator[PixelLayer | LayerGroup]:
+        for layer in remaining:
+            name, opacity, visible = unicode_name(layer), layer.opacity / 255.0, not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)
+            match section_divider(layer):
+                case psdtags.PsdSectionDividerSetting(kind=psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER):
+                    break
+                case psdtags.PsdSectionDividerSetting(kind=psdtags.PsdSectionDividerType.OPEN_FOLDER | psdtags.PsdSectionDividerType.CLOSED_FOLDER, blendmode=mode):
+                    yield LayerGroup(name=name, layers=tuple(children(name))[::-1], mode=layer.blendmode if mode is None else mode, opacity=opacity, visible=visible)
+                case _:
+                    yield placed(layer, name, opacity, visible=visible)
+        else:
+            if group is not None:
+                raise ValueError(f"Unmatched layer group section divider for {group!r}")
+            return
+        if group is None:
             raise ValueError("Unclosed ImageSourceData layer group")
+
+    return tuple(children())[::-1]
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

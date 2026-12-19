@@ -60,49 +60,46 @@ class Shelf(msgspec.Struct, frozen=True, kw_only=True):
         """Acquire click and drag commands and context rows before registering the shelf."""
         actions = {member: action for member, action in (("bl_activate_operator", self.activate), ("bl_drag_operator", self.drag)) if action is not None and not isinstance(action, bool)}
 
-        def built() -> Outcome[tuple[type, ...]]:
-            name = idname(identity, self.target)
-            accepts, active = self.assets, self.active
+        def asset_poll(_cls: type[bpy.types.AssetShelf], asset: bpy.types.AssetRepresentation) -> bool:
+            match self.assets:
+                case frozenset(keys):
+                    return AssetMark.key_of(identity, asset).filter(keys.__contains__).is_some()
+                case Callable() as accepts:
+                    return accepts(asset)
+                case _:
+                    return True
 
-            def asset_poll(_cls: type[bpy.types.AssetShelf], asset: bpy.types.AssetRepresentation) -> bool:
-                match accepts:
-                    case frozenset(keys):
-                        return AssetMark.key_of(identity, asset).filter(keys.__contains__).is_some()
-                    case Callable():
-                        return accepts(asset)
-                    case _:
-                        return True
+        def classed(menu: RowDraw | None) -> tuple[type, ...]:
+            name = idname(identity, self.target)
+            active = self.active
 
             def active_asset(_cls: type[bpy.types.AssetShelf]) -> bpy.types.AssetWeakReference | None:
                 return active(bpy.context) if active is not None else None
 
-            def classed(menu: RowDraw | None) -> tuple[type, ...]:
-                def context_menu(_cls: type[bpy.types.AssetShelf], context: bpy.types.Context, asset: bpy.types.AssetRepresentation, layout: bpy.types.UILayout) -> None:
-                    if menu is not None:
-                        menu(layout, asset, context)
+            def context_menu(_cls: type[bpy.types.AssetShelf], context: bpy.types.Context, asset: bpy.types.AssetRepresentation, layout: bpy.types.UILayout) -> None:
+                if menu is not None:
+                    menu(layout, asset, context)
 
-                return (
-                    type(
-                        name,
-                        (bpy.types.AssetShelf,),
-                        {
-                            "bl_idname": name,
-                            "bl_space_type": self.space,
-                            "bl_options": {*self.options, "NO_ASSET_DRAG"} if self.drag is False else set(self.options),
-                            **dict.fromkeys((prop.identifier for prop in self.filters), True),
-                            **{member: idname(identity, action) for member, action in actions.items()},
-                            **polled(self.condition),
-                            **({"asset_poll": classmethod(asset_poll)} if accepts is not None else {}),
-                            **({"get_active_asset": classmethod(active_asset)} if active is not None else {}),
-                            **({"draw_context_menu": classmethod(context_menu)} if menu is not None else {}),
-                            **({"bl_default_preview_size": self.preview} if self.preview is not None else {}),
-                        },
-                    ),
-                )
+            return (
+                type(
+                    name,
+                    (bpy.types.AssetShelf,),
+                    {
+                        "bl_idname": name,
+                        "bl_space_type": self.space,
+                        "bl_options": {*self.options, "NO_ASSET_DRAG"} if self.drag is False else set(self.options),
+                        **dict.fromkeys((prop.identifier for prop in self.filters), True),
+                        **{member: idname(identity, action) for member, action in actions.items()},
+                        **polled(self.condition),
+                        **({"asset_poll": classmethod(asset_poll)} if self.assets is not None else {}),
+                        **({"get_active_asset": classmethod(active_asset)} if active is not None else {}),
+                        **({"draw_context_menu": classmethod(context_menu)} if menu is not None else {}),
+                        **({"bl_default_preview_size": self.preview} if self.preview is not None else {}),
+                    },
+                ),
+            )
 
-            return realized(self.menu, identity).map(classed) if self.menu else Ok(classed(None))
-
-        return (*acquired_rows((*actions.values(), *self.menu)), (Tier.INTERFACE, Classes(build=built)))
+        return (*acquired_rows((*actions.values(), *self.menu)), (Tier.INTERFACE, Classes(build=lambda: realized(self.menu, identity).map(classed) if self.menu else Ok(classed(None)))))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

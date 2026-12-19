@@ -1,19 +1,20 @@
 """Soft points in depth layers covering the frame or emitting light, integrated over pixels, the iris, and the scene shutter with ordered occlusion and content-hashed scatter plane caching."""
 
 from collections.abc import Callable
-from functools import cache, partial
+from functools import partial
+from itertools import chain, pairwise
 from math import cos, exp2, floor, pi, sin, tau
 from typing import Annotated, Final, override
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
-from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 import PyOpenColorIO
 import scipy
+from scipy.sparse import csr_array
 from scipy.spatial import cKDTree
 
 from rasm.blender.data.lifecycle.identity import Identity
@@ -29,9 +30,9 @@ from rasm.blender.render.compositor.procedural import based, bases, Basis, drawn
 from rasm.imaging.files.buffers import located, pixels
 from rasm.imaging.geometry.frames import Region
 from rasm.imaging.geometry.lenses import Aperture, fringed
-from rasm.imaging.sampling.integration import Estimate, Population, Precision, transmitted
+from rasm.imaging.sampling.integration import Estimate, Population, Precision
 from rasm.imaging.sampling.tiles import Seed, stream, uniforms
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
 
@@ -95,6 +96,8 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             Lattice keys, depth scales, centers, radii, gains, and tones of the occupied cells.
         """
         velocity, focal = self.heading * (self.clock.speed / rate), self.focal
+        crop = numpy.array(((bounds.left, bounds.bottom), (bounds.right, bounds.top)))
+        times = held + numpy.asarray(shutter)
 
         def layer(
             index: int,
@@ -103,11 +106,10 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             near, far = (self.depth ** (-(midpoint + side * self.depth_variation / (2.0 * self.layers))) for side in (-1.0, 1.0))
             spacing = self.population.spacing * self.depth ** (-midpoint)
             extent = self.population.spacing * near * self.population.size / 2.0 + self.defocus * max(abs(near - focal), abs(far - focal))
-            support = numpy.array((extent / self.squeeze, extent))
-            travel = numpy.outer((near, far), held + numpy.asarray(shutter)).reshape(-1, 1) * velocity
-            low, high = travel.min(axis=0) - self.turbulence * near * reach - support, travel.max(axis=0) + self.turbulence * near * reach + support
-            columns = numpy.arange(floor((bounds.left - high[0]) / spacing) - 1, floor((bounds.right - low[0]) / spacing) + 1, dtype=numpy.int64)
-            rows = numpy.arange(floor((bounds.bottom - high[1]) / spacing) - 1, floor((bounds.top - low[1]) / spacing) + 1, dtype=numpy.int64)
+            support, sway = numpy.array((extent / self.squeeze, extent)), self.turbulence * near * reach
+            travel = numpy.outer((near, far), times).reshape(-1, 1) * velocity
+            limits = (crop - (travel.max(axis=0) + sway + support, travel.min(axis=0) - sway - support)) / spacing
+            columns, rows = (numpy.arange(floor(start) - 1, floor(stop) + 1, dtype=numpy.int64) for start, stop in limits.T)
             cells = numpy.stack(numpy.meshgrid(columns, rows), axis=-1).reshape(-1, 2)
             keys = numpy.column_stack((cells, numpy.full(len(cells), index, dtype=numpy.int64)))
             draws = uniforms(keys, stream(Particles), 7, seed=self.seed)
@@ -120,7 +122,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             return keys[kept], depths, scales, numpy.column_stack((x, y)), radii, gains, occupied[:, 3]
 
         keys, depths, scales, centers, radii, gains, tones = map(numpy.concatenate, zip(*map(layer, range(self.layers)), strict=True))
-        order = numpy.lexsort((keys[:, 0], keys[:, 1], keys[:, 2], depths))
+        order = numpy.argsort(depths, stable=True)
         return keys[order], scales[order], centers[order], radii[order], gains[order], tones[order]
 
     @property
@@ -164,162 +166,169 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             Estimated plane with replicate error, or image, color, and node evaluation faults. The image aliases the unchanged input when the population cannot contribute.
         """
         held = self.clock.held(frame)
-        opening, closing = shutter if self.motion_blur else (0.0, 0.0)
-        scintillation_time = self.scintillation.clock(frame, rate) if self.emission is not None and self.twinkle > 0.0 else 0.0
-        channel = numpy.array(fringed(numpy.asarray(self.fringe), numpy))
-        config = linear_rgb if isinstance(linear_rgb, PyOpenColorIO.Config) else None
-        evaluate = partial(spectrum, identity, config=linear_rgb) if isinstance(linear_rgb, PyOpenColorIO.Config) else linear_rgb
+        twinkle = self.twinkle if self.emission is not None else 0.0
+        timing = (held, rate, shutter if self.motion_blur else (0.0, 0.0), self.scintillation.clock(frame, rate) if twinkle else 0.0)
 
-        def scatter_planes(shape: tuple[int, int]) -> Outcome[NDArray[numpy.float64]]:
-            height, width = shape
-            dx, dy = (bounds.right - bounds.left) / width, (bounds.top - bounds.bottom) / height
-            timing = (held, rate, (opening, closing), scintillation_time)
+        def composited(values: NDArray[numpy.float32]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
+            source = values.astype(numpy.float64)
+            if not self.shown:
+                return Ok(Estimate.of(numpy.broadcast_to(source, (precision.replicates, *source.shape)), precision).holding(plane))
 
-            def cached(build: Callable[[], Outcome[NDArray[numpy.float64]]], colors: tuple[NDArray[numpy.float64], ...] = ()) -> Outcome[NDArray[numpy.float64]]:
-                key = content_hash(Particles, self, bounds, shape, timing, precision, config.getCacheID() if config is not None else None, arrays=colors, providers=(numpy, scipy, PyOpenColorIO))
-                return sampled_plane(identity, key, build)
-
-            def baked(
-                reach: float,
-                keys: NDArray[numpy.int64],
-                scales: NDArray[numpy.float64],
-                rest_centers: NDArray[numpy.float64],
-                radii: NDArray[numpy.float64],
-                gains: NDArray[numpy.float64],
-                coating: NDArray[numpy.float64],
-                light: NDArray[numpy.float64],
-                thermal: NDArray[numpy.float64],
-            ) -> Outcome[NDArray[numpy.float64]]:
-                count = len(keys)
-                optical = radii + self.defocus * numpy.abs(scales - self.focal)
-                speed, heading = self.clock.speed / rate, self.heading
-                centers = rest_centers + held * heading * speed * scales[:, None]
-                sway = self.turbulence * scales * reach
-                extent = optical * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + 2.0**0.5 * sway
-                tree = cKDTree(centers)
-                largest_extent = extent.max(initial=0.0)
-                unit_area, _ = self.iris.integral(self.population.softness, epsabs=precision.absolute, epsrel=precision.relative) if count and self.emission is not None else (1.0, 0.0)
-                weight = pi * optical**2 / self.squeeze / (dx * dy)
-                coating_rgba = gains[:, None] * numpy.pad(coating, ((0, 0), (0, 1)), constant_values=1.0)
-                radiance = exp2(self.emission.intensity) if self.emission is not None else 0.0
-                scaled = radiance * gains[:, None] * numpy.square(radii[:, None]) * (pi * self.squeeze / unit_area) * light * (1.0 - self.incandescence + self.incandescence * thermal)
-                emitted = numpy.divide(scaled, numpy.square(optical[:, None] * channel), out=numpy.zeros_like(scaled), where=channel > 0.0)
-
-                @cache
-                def neighbors(index: numpy.intp) -> NDArray[numpy.intp]:
-                    near = numpy.asarray(tree.query_ball_point(centers[index], extent[index] + largest_extent, return_sorted=True), dtype=numpy.intp)
-                    return numpy.extract((near < index) & (numpy.linalg.norm(centers[near] - centers[index], axis=-1) <= extent[near] + extent[index]), near)
-
-                def moved(selected: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
-                    rest: NDArray[numpy.float64] = rest_centers[selected] + times[:, None] * heading * speed * scales[selected, None]
-                    return (
-                        sampled(
-                            identity,
-                            {"position": numpy.column_stack((rest / scales[selected, None], numpy.zeros(len(selected)))), "w": self.evolution * times / rate},
-                            *(drawn(self.wind, POSITION, W, origin(float(self.seed), float(stream(Particles.wind, axis))), NOTHING)[0] for axis in range(2)),
-                        )
-                        .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
-                        .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
-                        .map(lambda fields: rest - (bounds.left, bounds.bottom) + self.turbulence * scales[selected, None] * (2.0 * fields - 1.0))
-                        if self.turbulence != 0.0 and len(selected)
-                        else Ok(rest - (bounds.left, bounds.bottom))
-                    )
-
-                def profiles(selected: NDArray[numpy.intp], offsets: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-                    scaled = (offsets * (self.squeeze, 1.0))[..., None, :] / (optical[selected, None, None, None] * numpy.where(channel > 0.0, channel, 1.0)[:, None])
-                    profile: NDArray[numpy.float64] = self.iris.profile(scaled[..., 0], scaled[..., 1], self.population.softness, numpy)
-                    return numpy.where(channel > 0.0, profile, 0.0)
-
-                def modulated(selected: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
-                    return (
-                        sampled(
-                            identity,
-                            {"position": keys[selected].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)},
-                            Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, W),
-                        ).map(lambda fields: 1.0 - self.twinkle * fields[0].astype(numpy.float64))
-                        if self.emission is not None and self.twinkle > 0.0
-                        else Ok(numpy.ones(len(times), dtype=numpy.float64))
-                    )
-
-                def deposited(observation: NDArray[numpy.float64], replicate: int) -> Outcome[None]:
-                    net = (precision.points(3, replicate)[None] + uniforms(keys, stream(Precision, replicate), 3, seed=precision.seed)[:, None, :]) % 1.0
-                    samples = net.shape[1]
-                    times = held + opening + (closing - opening) * net[..., 2]
-                    radius, angle = optical[:, None] * numpy.sqrt(net[..., 0]), tau * net[..., 1]
-                    offsets = numpy.stack((radius * numpy.cos(angle) / self.squeeze, radius * numpy.sin(angle)), axis=-1)
-
-                    def placed(rest: NDArray[numpy.float64]) -> Outcome[None]:
-                        positions = rest.reshape(count, samples, 2) + offsets
-                        inside = (positions[..., 0] >= 0.0) & (positions[..., 0] < width * dx) & (positions[..., 1] >= 0.0) & (positions[..., 1] < height * dy)
-                        active = numpy.flatnonzero(inside.any(axis=1))
-                        kept = [times[index][inside[index]] for index in active]
-                        sizes = [len(held_times) for held_times in kept]
-                        nearer = [neighbors(index) for index in active]
-                        pairs = [len(near) * size for near, size in zip(nearer, sizes)]
-
-                        def scatter(occluders: list[NDArray[numpy.float64]], twinkles: list[NDArray[numpy.float64]], entry: tuple[int, numpy.intp]) -> None:
-                            slot, index = entry
-                            selected, arrived, near = inside[index], positions[index][inside[index]], nearer[slot]
-                            columns = numpy.floor(arrived[:, 0] / dx).astype(numpy.intp)
-                            rows = height - 1 - numpy.floor(arrived[:, 1] / dy).astype(numpy.intp)
-                            profile = profiles(numpy.array((index,)), offsets[index][None, selected])[0]
-                            temporal = (1.0 - self.fade + self.fade * net[index, selected, 2]) / (1.0 - self.fade / 2.0) if opening != closing else numpy.ones(len(arrived), dtype=numpy.float64)
-                            occluded = occluders[slot].reshape(len(near), len(kept[slot]), 2)
-                            transmittance = transmitted(gains[near], numpy.mean(profiles(near, arrived[None] - occluded), axis=-1))
-                            covered = numpy.mean(profile, axis=-1)[:, None] * coating_rgba[index] if self.coverage is not None else 0.0
-                            glowing = numpy.pad(profile * emitted[index] * twinkles[slot][:, None], ((0, 0), (0, 1))) if self.emission is not None else 0.0
-                            numpy.add.at(observation, (rows, columns), (covered + glowing) * (weight[index] / samples * temporal * transmittance)[:, None])
-
-                        def spread(occluding: NDArray[numpy.float64], twinkling: NDArray[numpy.float64]) -> None:
-                            seq.iter(partial(scatter, numpy.split(occluding, numpy.cumsum(pairs)[:-1]), numpy.split(twinkling, numpy.cumsum(sizes)[:-1])))(enumerate(active))
-
-                        return (
-                            combined(
-                                spread,
-                                moved(numpy.concatenate(list(map(numpy.repeat, nearer, sizes))), numpy.concatenate([numpy.tile(held_times, len(near)) for near, held_times in zip(nearer, kept)])),
-                                modulated(numpy.repeat(active, sizes), numpy.concatenate(kept)),
-                            )
-                            if len(active)
-                            else Ok(None)
-                        )
-
-                    return moved(numpy.repeat(numpy.arange(count), samples), times.reshape(-1)).bind(placed)
-
-                planes = numpy.zeros((precision.replicates, height, width, 4), dtype=numpy.float64)
-                return accumulated(deposited(planes[replicate], replicate) for replicate in range(precision.replicates)).map(lambda _: planes)
-
-            def evaluated(reach: float) -> Outcome[NDArray[numpy.float64]]:
-                keys, scales, rest_centers, radii, gains, tones = self.layered(bounds, held, (opening, closing), reach, rate)
-                count = len(keys)
-                zeros, ones = numpy.zeros((count, 3), dtype=numpy.float64), numpy.ones((count, 3), dtype=numpy.float64)
-                colors = accumulated((
-                    evaluate(self.coverage, tones) if count and self.coverage is not None else Ok(zeros),
-                    evaluate(self.emission.spectrum, tones) if count and self.emission is not None else Ok(zeros),
-                    evaluate(self.temperature, tones) if count and self.emission is not None and self.incandescence > 0.0 else Ok(ones),
-                ))
-
-                def resolved(parts: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
-                    coating, light, thermal = parts
-                    build = partial(baked, reach, keys, scales, rest_centers, radii, gains, coating, light, thermal)
-                    return build() if config is not None else cached(build, parts)
-
-                return colors.bind(resolved)
-
-            return cached(lambda: self.reach.bind(evaluated)) if config is not None else self.reach.bind(evaluated)
-
-        def composited(source: NDArray[numpy.float64]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
-            def applied_planes(planes: NDArray[numpy.float64]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
-                observations = source[None] * (1.0 - planes[..., 3:4]) + planes
-                estimate = Estimate.of(observations, precision)
+            def rendered(scatter: NDArray[numpy.float64]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
+                observations = source[None] * (1.0 - scatter[..., 3:4])
+                estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
                 return located(estimate.value.astype(numpy.float32), plane).map(lambda image: estimate.holding(value=image))
 
-            return scatter_planes((source.shape[0], source.shape[1])).bind(applied_planes)
+            return self._scattered(identity, bounds, (source.shape[0], source.shape[1]), timing, precision, linear_rgb).bind(rendered)
 
-        return (
-            pixels(plane).map(lambda values: values.astype(numpy.float64)).bind(composited)
-            if self.shown
-            else pixels(plane).map(lambda values: Estimate.of(numpy.broadcast_to(values.astype(numpy.float64), (precision.replicates, *values.shape)), precision).holding(plane))
-        )
+        return pixels(plane).bind(composited)
+
+    def _scattered(
+        self,
+        identity: Identity,
+        bounds: Region,
+        shape: tuple[int, int],
+        timing: tuple[float, float, tuple[float, float], float],
+        precision: Precision,
+        linear_rgb: PyOpenColorIO.Config | Callable[[Spectrum, NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
+    ) -> Outcome[NDArray[numpy.float64]]:
+        config: str | None
+        match linear_rgb:
+            case PyOpenColorIO.Config():
+                config, evaluate = linear_rgb.getCacheID(), partial(spectrum, identity, config=linear_rgb)
+            case _:
+                config, evaluate = None, linear_rgb
+        address = partial(content_hash, Particles, self, bounds, shape, timing, precision, config, providers=(numpy, scipy, PyOpenColorIO))
+
+        def evaluated(reach: float) -> Outcome[NDArray[numpy.float64]]:
+            held, rate, shutter, _ = timing
+            keys, scales, centers, radii, gains, tones = self.layered(bounds, held, shutter, reach, rate)
+            emission = self.emission
+            paint = (self.coverage, emission.spectrum if emission is not None else None, self.temperature if emission is not None and self.incandescence else None)
+            colors = accumulated(
+                evaluate(request, tones) if request is not None and len(tones) else Ok(numpy.full((len(tones), 3), default, dtype=numpy.float64)) for request, default in zip(paint, (0.0, 0.0, 1.0))
+            )
+
+            def baked(parts: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
+                coating, light, thermal = parts
+                integrate = partial(self._integrated, identity, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, coating, light, thermal)
+                return sampled_plane(identity, address(arrays=parts), integrate) if config is None else integrate()
+
+            return colors.bind(baked)
+
+        return sampled_plane(identity, address(), lambda: self.reach.bind(evaluated)) if config is not None else self.reach.bind(evaluated)
+
+    def _integrated(
+        self,
+        identity: Identity,
+        bounds: Region,
+        shape: tuple[int, int],
+        timing: tuple[float, float, tuple[float, float], float],
+        precision: Precision,
+        reach: float,
+        keys: NDArray[numpy.int64],
+        scales: NDArray[numpy.float64],
+        rest: NDArray[numpy.float64],
+        radii: NDArray[numpy.float64],
+        gains: NDArray[numpy.float64],
+        coating: NDArray[numpy.float64],
+        light: NDArray[numpy.float64],
+        thermal: NDArray[numpy.float64],
+    ) -> Outcome[NDArray[numpy.float64]]:
+        held, rate, (opening, closing), scintillation_time = timing
+        height, width = shape
+        corner = (bounds.left, bounds.bottom)
+        step = ((bounds.right - bounds.left) / width, (bounds.top - bounds.bottom) / height)
+        speed, heading = self.clock.speed / rate, self.heading
+        aperture = radii + self.defocus * numpy.abs(scales - self.focal)
+        centers = rest + held * heading * speed * scales[:, None]
+        extent = aperture * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + 2.0**0.5 * (self.turbulence * scales * reach)
+        nearer = overlapping_supports(centers, extent)
+        squeeze = (self.squeeze, 1.0)
+        channels = numpy.array(fringed(numpy.asarray(self.fringe), numpy))
+        profile_scale = aperture[:, None] * numpy.where(channels > 0.0, channels, 1.0)
+        weight = pi * aperture**2 / self.squeeze / (step[0] * step[1])
+        covered = gains[:, None] * numpy.pad(coating, ((0, 0), (0, 1)), constant_values=float(self.coverage is not None))
+        emitted = numpy.zeros_like(light)
+        twinkle = 0.0 if self.emission is None else self.twinkle
+        if self.emission is not None and len(keys):
+            unit_area, _ = self.iris.integral(self.population.softness, epsabs=precision.absolute, epsrel=precision.relative)
+            flux = exp2(self.emission.intensity) * gains[:, None] * numpy.square(radii[:, None]) * (pi * self.squeeze / unit_area)
+            numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(aperture[:, None] * channels), out=emitted, where=channels > 0.0)
+
+        fade = self.fade * (opening != closing)
+        wind = tuple(drawn(self.wind, POSITION, W, origin(float(self.seed), float(stream(Particles.wind, axis))), NOTHING)[0] for axis in range(2)) if self.turbulence else ()
+        flicker = Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, W) if twinkle else None
+
+        def moved(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
+            depths = scales[indices, None]
+            global_positions = rest[indices] + times[:, None] * heading * speed * depths
+            positions = global_positions - corner
+            if not wind or not len(indices):
+                return Ok(positions)
+            return (
+                sampled(identity, {"position": numpy.pad(global_positions / depths, ((0, 0), (0, 1))), "w": self.evolution * times / rate}, *wind)
+                .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
+                .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
+                .map(lambda fields: positions + self.turbulence * depths * (2.0 * fields - 1.0))
+            )
+
+        def profile(indices: NDArray[numpy.int32 | numpy.intp], offsets: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+            x, y = numpy.moveaxis((offsets * squeeze)[:, None, :] / profile_scale[indices, :, None], -1, 0)
+            return numpy.where(channels > 0.0, self.iris.profile(x, y, self.population.softness, numpy), 0.0)
+
+        def modulated(indices: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
+            if flicker is None or not len(indices):
+                return Ok(numpy.ones(len(indices), dtype=numpy.float64))
+            return sampled(identity, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)}, flicker).map(
+                lambda fields: 1.0 - twinkle * fields[0].astype(numpy.float64)
+            )
+
+        def placed(
+            observation: NDArray[numpy.float64], phases: NDArray[numpy.float64], times: NDArray[numpy.float64], offsets: NDArray[numpy.float64], moved_centers: NDArray[numpy.float64]
+        ) -> Outcome[None]:
+            positions = moved_centers.reshape(offsets.shape) + offsets
+            owners, samples = numpy.nonzero(numpy.all((positions >= 0.0) & (positions < (width * step[0], height * step[1])), axis=-1))
+            arrived, instants = positions[owners, samples], times[owners, samples]
+            batch = width * phases.shape[1]
+            edges = numpy.cumulative_sum(numpy.diff(nearer.indptr)[owners], dtype=numpy.intp, include_initial=True)
+            cuts = numpy.union1d(numpy.arange(0, len(owners), batch), numpy.searchsorted(edges[1:], numpy.arange(batch, edges[-1], batch), side="right"))
+
+            def spread(modulation: NDArray[numpy.float64], bounds: tuple[int, int]) -> Outcome[None]:
+                start, stop = bounds
+                span = slice(start, stop)
+                indices, sample = owners[span], samples[span]
+                point, near = nearer[indices, :].tocoo(copy=False).coords
+                paths = start + point
+
+                def deposited(occluding: NDArray[numpy.float64]) -> None:
+                    transmittance = numpy.ones(stop - start, dtype=numpy.float64)
+                    opacity = gains[near] * profile(near, arrived[paths] - occluding).mean(axis=-1)
+                    numpy.multiply.at(transmittance, point, 1.0 - opacity)
+                    response = profile(indices, offsets[indices, sample])
+                    glow = numpy.pad(response * emitted[indices] * modulation[span, None], ((0, 0), (0, 1)))
+                    contribution = response.mean(axis=-1, keepdims=True) * covered[indices] + glow
+                    exposure = (1.0 - fade + fade * phases[indices, sample]) / (1.0 - fade / 2.0)
+                    mass = weight[indices] / phases.shape[1] * exposure * transmittance
+                    columns, rows = numpy.floor(arrived[span] / step).astype(numpy.intp).T
+                    numpy.add.at(observation, (height - 1 - rows, columns), contribution * mass[:, None])
+
+                return moved(near, instants[paths]).map(deposited)
+
+            spans = pairwise(chain(map(int, cuts), (len(owners),)))
+            return modulated(owners, instants).bind(lambda modulation: accumulated(map(partial(spread, modulation), spans))).map(lambda _: None)
+
+        def replicate(observation: NDArray[numpy.float64], index: int) -> Outcome[None]:
+            net = (precision.points(3, index) + uniforms(keys, stream(Precision, index), 3, seed=precision.seed)[:, None]) % 1.0
+            phase = net[..., 2]
+            times = held + opening + (closing - opening) * phase
+            radius, angle = aperture[:, None] * numpy.sqrt(net[..., 0]), tau * net[..., 1]
+            offsets = numpy.stack((radius * numpy.cos(angle) / self.squeeze, radius * numpy.sin(angle)), axis=-1)
+            owners = numpy.repeat(numpy.arange(len(keys), dtype=numpy.intp), net.shape[1])
+            return moved(owners, times.ravel()).bind(partial(placed, observation, phase, times, offsets))
+
+        planes = numpy.zeros((precision.replicates, height, width, 4), dtype=numpy.float64)
+        return accumulated(map(replicate, planes, range(precision.replicates))).map(lambda _: planes)
 
     # --- [RENDERING]
 
@@ -336,28 +345,36 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             EMISSION,
         )
 
-        def assembled(record: Particles, coverage: Option[Spectrum], light: Option[Emission], wind: Basis) -> Particles:
-            return msgspec.structs.replace(record, coverage=coverage.to_optional(), emission=light.to_optional(), wind=wind)
-
-        return (
-            combined(assembled, decoded(self, stage.values), covered, lit, based(stage.values, self.wind, WIND))
-            .bind(
-                lambda particles: particles.applied(
-                    stage.identity,
-                    stage.image,
-                    stage.rasters[0].bounds,
-                    frame=stage.scene.frame_current_final,
-                    rate=rate(stage.scene),
-                    shutter=(timing.opening * timing.length, (timing.opening + 1.0) * timing.length),
-                    precision=stage.precision,
-                    linear_rgb=stage.config,
-                )
+        def rendered(record: Particles, coverage: Option[Spectrum], emission: Option[Emission], wind: Basis) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
+            return msgspec.structs.replace(record, coverage=coverage.to_optional(), emission=emission.to_optional(), wind=wind).applied(
+                stage.identity,
+                stage.image,
+                stage.rasters[0].bounds,
+                frame=stage.scene.frame_current_final,
+                rate=rate(stage.scene),
+                shutter=(timing.opening * timing.length, (timing.opening + 1.0) * timing.length),
+                precision=stage.precision,
+                linear_rgb=stage.config,
             )
-            .map(Some)
-        )
+
+        return joined(rendered, decoded(self, stage.values), covered, lit, based(stage.values, self.wind, WIND)).map(Some)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def overlapping_supports(centers: NDArray[numpy.float64], radii: NDArray[numpy.float64]) -> "csr_array[numpy.bool_, tuple[int, int]]":
+    """Returns the nearer supports intersecting each farther support, in depth order."""
+    candidates = cKDTree(centers).query_ball_point(centers, 2.0 * radii, return_sorted=False)
+    count = len(centers)
+    rows = numpy.repeat(numpy.arange(count), numpy.fromiter(map(len, candidates), dtype=numpy.intp, count=count))
+    columns = numpy.fromiter(chain.from_iterable(candidates), dtype=numpy.intp, count=len(rows))
+    difference = radii[rows] - radii[columns]
+    larger = (difference > 0.0) | ((difference == 0.0) & (rows > columns))
+    first, second = rows[larger], columns[larger]
+    touching = numpy.linalg.vector_norm(centers[first] - centers[second], axis=1) <= radii[first] + radii[second]
+    far, near = numpy.maximum(first[touching], second[touching]), numpy.minimum(first[touching], second[touching])
+    return csr_array((numpy.ones(len(far), dtype=numpy.bool_), (far, near)), shape=(count, count))
 
 
 def swing(values: ArrayLike) -> float:

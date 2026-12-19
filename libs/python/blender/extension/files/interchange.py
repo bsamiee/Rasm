@@ -2,10 +2,12 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from enum import auto, Enum
 from functools import partial
+from importlib import import_module
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, TYPE_CHECKING
+from typing import Literal, Self, TYPE_CHECKING
 
 import bpy
 from bpy_extras.io_utils import path_reference, poll_file_object_drop
@@ -22,11 +24,11 @@ from ..commands.native import called, Operation, Setting
 from ..commands.operators import Operator
 from ..data.ids.ownership import retained
 from ..data.lifecycle.identity import Identity, Key
-from ..data.lifecycle.registration import Acquisitions
+from ..data.lifecycle.registration import Acquisitions, entered
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import rna_definition, Struct, subclass
 from ..data.rna.properties import length_scale
-from ..errors import HostReason
+from ..errors import attempt, HostReason
 from .sessions import edited, restored
 
 if TYPE_CHECKING:
@@ -66,12 +68,36 @@ class Interchange[I: bpy.types.PropertyGroup, E: bpy.types.PropertyGroup](msgspe
         return (*self.importing.to_list(), *self.exporting.to_list(), kind)
 
 
+class UsdShading(Enum):
+    """Native USD material networks. MaterialX also requests Preview Surface for compatible graphs."""
+
+    NONE = auto()
+    VIEWPORT = auto()
+    PREVIEW = auto()
+    MATERIALX = auto()
+
+    @property
+    def settings(self) -> dict[str, bool]:
+        """Retains named UV maps for shader primvar bindings and selects the native material writers."""
+        return {
+            "export_materials": self is not UsdShading.NONE,
+            "generate_preview_surface": self in {UsdShading.PREVIEW, UsdShading.MATERIALX},
+            "generate_materialx_network": self is UsdShading.MATERIALX,
+            "rename_uvmaps": False,
+        }
+
+
 class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
     """File and operator settings for a collection import or export through its file handler."""
 
     handler: str
     path: str
     values: Mapping[str, Value] = MappingProxyType({})
+
+    @classmethod
+    def usd_export(cls, path: str | Path, /, *, shading: UsdShading = UsdShading.MATERIALX, **params: Value) -> Self:
+        """Configures Blender's collection USD exporter with the selected material networks and native options."""
+        return cls(handler="IO_FH_usd", path=str(path), values={**shading.settings, **params})
 
     def applied(self, item: bpy.types.CollectionImport | bpy.types.CollectionExport, /, *, rollback: ExitStack | None = None) -> Outcome[None]:
         """Writes the file path and operator settings together."""
@@ -122,7 +148,7 @@ def exporters_configured(collection: bpy.types.Collection, exporters: Mapping[st
     existing = dict(held.items())
     name_field = Descriptor.of(bpy.types.CollectionExport, ("name",), bpy.types.StringProperty).prop
 
-    def configure() -> Outcome[None]:
+    try:
         with ExitStack() as rollback:
             active = collection.active_exporter_index
             rollback.callback(setattr, collection, "active_exporter_index", active)
@@ -146,8 +172,6 @@ def exporters_configured(collection: bpy.types.Collection, exporters: Mapping[st
 
             return accumulated(Descriptor.validated(name_field, name).bind(lambda _: prepared(name, exporter)) for name, exporter in exporters.items()).bind(commit)
 
-    try:
-        return configure()
     except (ReferenceError, RuntimeError, TypeError) as error:
         return Error(Fault.of(HostReason.REFUSED, collection, error, member="exporters"))
 
@@ -196,6 +220,25 @@ def exported(operator: Operation, collection: bpy.types.Collection, path: Path, 
     return called(operator, {"filepath": str(path), "collection": collection.name, **params}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))).map(lambda _: path)
 
 
+def usd_exported(
+    collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, shading: UsdShading = UsdShading.MATERIALX, **params: Setting
+) -> Outcome[Path]:
+    """Exports USD through Blender, including native OpenPBR in the MaterialX context for supported graphs."""
+    return exported(bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, **{**shading.settings, **params})
+
+
+def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, materialx: bool = True, **params: Setting) -> Outcome[Path]:
+    """Imports USD and rebuilds supported OpenPBR networks as editable Blender nodes."""
+    with ExitStack() as scope:
+        copy_textures = params.get("import_textures_mode") != "IMPORT_NONE"
+        hook = (
+            attempt(path, lambda: import_module(".materialx", __package__).import_hook(identity, copy_textures=copy_textures)).bind(lambda kind: entered(identity, scope, (kind,)))
+            if materialx and params.get("import_materials", True)
+            else Ok(None)
+        )
+        return hook.bind(lambda _: called(bpy.ops.wm.usd_import, {"filepath": str(path), **params}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer)))).map(lambda _: path)
+
+
 def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, exporter: Option[str] = NOTHING) -> Outcome[None]:
     """Runs the collection's configured exporters through `collection.export_all`, or one named exporter."""
     override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
@@ -215,4 +258,17 @@ def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, v
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CollectionFile", "Interchange", "dropped_in", "exported", "exporters_configured", "exporters_run", "importer_configured", "length", "referenced"]
+__all__ = [
+    "CollectionFile",
+    "Interchange",
+    "UsdShading",
+    "dropped_in",
+    "exported",
+    "exporters_configured",
+    "exporters_run",
+    "importer_configured",
+    "length",
+    "referenced",
+    "usd_exported",
+    "usd_imported",
+]

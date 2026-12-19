@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Callable, Hashable
 from contextlib import ExitStack, nullcontext
-from functools import cache, cached_property, partial, reduce
+from functools import cache, cached_property, partial
 import itertools
 from typing import Self
 
@@ -20,7 +20,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import captured_scene_source, converted_image, DisplayView
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records.faults import accumulated, Fault, Faults, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Faults, joined, Outcome, Reason
 from rasm.records.stores import content_hash, ContentHash
 
 from ...data.ids.references import Handle, retained
@@ -36,7 +36,7 @@ from ...ui.resources.previews import PreviewKey, PREVIEWS
 from ...ui.resources.theme import Metrics
 from ..color.spaces import viewed
 from ..compositor.catalog import OfferedEffects
-from ..compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Entry
+from ..compositor.effects import CompositorEffect, EffectScale, Entry
 from ..compositor.entries import Enabled
 from ..compositor.inputs import captured, restored, snapshot, valued
 from ..compositor.layers import LayerStack
@@ -189,25 +189,20 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
     def planned_tile(self, identity: Identity, scene: bpy.types.Scene, record: Tiled, routed: tuple[RoutedEntry, ...]) -> Outcome[TilePlan]:
         """Builds a tiled record's preview stack."""
 
-        def offered(entries: tuple[Valued[Entry], ...], kept: tuple[RoutedEntry, ...], stack: Valued[LayerStack] | None = None) -> Outcome[TilePlan]:
-            def opened(closing: CompositorEffect) -> Outcome[tuple[Valued[Entry], ...]]:
-                closed = any(self.closes(identity, item) for item in kept) or any(type(entry.structure.record) is closing.record for entry in entries)
-                if closed:
-                    return Ok(())
-                match next((item.entry for item in routed if self.closes(identity, item)), None):
-                    case bpy.types.SceneCompositorEffect() as live:
-                        return joined(lambda structure, values: Ok((Valued(structure, values=values),)), closing.read(identity, live), captured(identity, live))
-                    case None:
-                        return closing.seeded(scene).map(lambda seed: (Valued(Entry(seed)),))
+        def opened(closing: CompositorEffect, entries: tuple[Valued[Entry], ...], kept: tuple[RoutedEntry, ...]) -> Outcome[tuple[Valued[Entry], ...]]:
+            if any(self.closes(identity, item) for item in kept) or any(type(entry.structure.record) is closing.record for entry in entries):
+                return Ok(())
+            match next((item.entry for item in routed if self.closes(identity, item)), None):
+                case bpy.types.SceneCompositorEffect() as live:
+                    return joined(lambda structure, values: Ok((Valued(structure, values=values),)), closing.read(identity, live), captured(identity, live))
+                case None:
+                    return closing.seeded(scene).map(lambda seed: (Valued(Entry(seed)),))
 
-            opening: Outcome[tuple[Valued[Entry], ...]] = self.closing.map(opened).default_value(Ok(()))
+        def offered(entries: tuple[Valued[Entry], ...], kept: tuple[RoutedEntry, ...], stack: Valued[LayerStack] | None = None) -> Outcome[TilePlan]:
+            opening = self.closing.map(partial(opened, entries=entries, kept=kept)).default_value(Ok(()))
             return opening.bind(lambda first: accumulated(self.rows.offering(type(entry.structure.record)).map(lambda row: (row, entry)) for entry in (*first, *entries))).map(
                 lambda found: TilePlan(routed=kept, offered=found, stack=stack)
             )
-
-        def rival(effect: CompositorRecord, item: RoutedEntry) -> bool:
-            chosen = self.rows.offering(type(effect)).to_option()
-            return self.rows.row(identity, item.entry).filter(lambda row: chosen.filter(lambda own: row == own or self.rows.rivals(own, row)).is_some()).is_some()
 
         match record:
             case TileEdit(name=name, values=values):
@@ -229,20 +224,14 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                     case position:
                         through = frozenset(itertools.islice(scene.compositor_effects, position + 1))
                         return offered((), tuple(item for item in routed if item.entry in through))
-            case Valued():
-                match record.structure:
-                    case Entry() as entry:
-                        replaced = next((item for item in routed if rival(entry.record, item)), None)
-                        kept = tuple(item for item in routed if item is not replaced)
-                        return offered((Valued(entry, values=record.values, prefix=record.prefix, enables=record.enables),), kept)
-                    case structure:
-                        return typed(LayerStack, record, structure).bind(
-                            lambda stack: offered(
-                                (),
-                                tuple(item for item in routed if stacked_by(identity, item.entry.node_group).is_none()),
-                                Valued(stack, values=record.values, prefix=record.prefix, enables=record.enables),
-                            )
-                        )
+            case Valued(structure=Entry() as entry):
+                chosen = self.rows.offering(type(entry.record)).to_option()
+                replaced = next((item for own in chosen.to_list() for item in routed for row in self.rows.row(identity, item.entry).to_list() if row == own or self.rows.rivals(own, row)), None)
+                return offered((Valued(entry, record.values, record.prefix, record.enables),), tuple(item for item in routed if item is not replaced))
+            case Valued(structure=LayerStack() as stack):
+                return offered((), tuple(item for item in routed if stacked_by(identity, item.entry.node_group).is_none()), Valued(stack, record.values, record.prefix, record.enables))
+            case Valued(structure=structure):
+                return Error(Fault.of(Reason.OUTSIDE, record, type(structure), member=LayerStack))
             case entries:
                 return offered(entries, ())
 
@@ -280,9 +269,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         """Converts proxy to scene-linear and fits (`BROAD`) or crops 1:1 (`FINE`) to `side`."""
 
         def converted(held: Proxy) -> Outcome[Proxy]:
-            return converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, held.file, source=held.encoding).bind(
-                lambda linear: msgspec.structs.replace(held, file=linear).cropped(side, crop=crop) if scale is EffectScale.FINE else msgspec.structs.replace(held, file=linear).fitted(side)
-            )
+            resize = partial(Proxy.cropped, side=side, crop=crop) if scale is EffectScale.FINE else partial(Proxy.fitted, side=side)
+            return converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, held.file, source=held.encoding).map(lambda linear: msgspec.structs.replace(held, file=linear)).bind(resize)
 
         return proxy.map(lambda held: converted(held).map(Some)).default_value(Ok(NOTHING))
 
@@ -461,30 +449,36 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                     return (Job(place=(source, rank, slot), key=shown, rank=rank, run=run),)
 
         def keyed(plans: tuple[RequestedTile, ...], entries: tuple[bpy.types.SceneCompositorEffect, ...], world: Graph, read: tuple[Option[ContentHash], ...]) -> tuple[Job, ...]:
-            hashes = dict(zip(entries, read[: len(entries)]))
-            environment = reduce(
-                lambda own, key: own.map2(lambda previous, digest: content_hash(PreviewLighting, previous, digest), key), read[len(entries) :], Some(content_hash(PreviewLighting, lighting))
-            )
-            return tuple(
-                itertools.chain.from_iterable(
-                    job(
-                        request,
-                        reduce(
-                            lambda own, item: own.map2(lambda previous, digest: content_hash(EffectTiles, previous, digest, item.values), hashes[item.entry]),
-                            plan.routed,
-                            environment.map(
-                                lambda light: content_hash(
-                                    EffectTiles, tuple(entry for _row, entry in plan.offered), plan.stack, engine, view.content_key, fields, side, scale, crop, config_key, working_space, light
-                                )
-                            ),
-                        ).default_value(token),
-                        world,
+            hashes = dict(zip(entries, read[: len(entries)], strict=True))
+            images = read[len(entries) :]
+
+            def requested(plan_request: RequestedTile) -> tuple[Job, ...]:
+                _, side, scale, crop, token, plan, (engine, view, *fields) = plan_request
+                routes = tuple((key, item.values) for item in plan.routed for key in hashes[item.entry].to_list())
+                environment = tuple(key for image in images for key in image.to_list())
+                demand = (
+                    content_hash(
+                        EffectTiles,
+                        tuple(entry for _, entry in plan.offered),
+                        plan.stack,
+                        engine,
+                        view.content_key,
+                        fields,
+                        side,
+                        scale,
+                        crop,
+                        config_key,
+                        working_space,
+                        lighting,
+                        environment,
+                        routes,
                     )
-                    for request in plans
-                    for _slot, side, scale, crop, token, plan, captured_ctx in (request,)
-                    for engine, view, *fields in (captured_ctx,)
+                    if len(routes) == len(plan.routed) and len(environment) == len(images)
+                    else token
                 )
-            )
+                return job(plan_request, demand, world)
+
+            return tuple(itertools.chain.from_iterable(map(requested, plans)))
 
         def scheduled(plans: tuple[RequestedTile, ...], prepared: tuple[Graph, tuple[bpy.types.Image, ...]]) -> Outcome[tuple[Job, ...]]:
             entries = tuple(dict.fromkeys(item.entry for _slot, _side, _scale, _crop, _token, plan, _context in plans for item in plan.routed))
@@ -538,24 +532,19 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                 outcome = Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
                 return joined(lambda _cleared, answer: Ok(answer), cleared, outcome)
 
-            def downscaled(file: ImageFile) -> Outcome[Option[str]]:
-                def linear(encoding: Option[PyOpenColorIO.Processor]) -> Outcome[Proxy]:
-                    return converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, file, source=encoding).bind(
-                        lambda held: captured_scene_source(config, held.colorspace).map(
-                            lambda processor: Proxy(
-                                file=held,
-                                encoding=processor,
-                                data=msgspec.structs.replace(rasters[0], shape=(held.pixels.shape[0], held.pixels.shape[1])),
-                                camera=rasters[1],
-                                slot=completed.slot,
-                                time=time,
-                            )
-                        )
-                    )
+            def proxy(file: ImageFile) -> Outcome[Proxy]:
+                return captured_scene_source(config, file.colorspace).map(
+                    lambda processor: Proxy(file=file, encoding=processor, data=msgspec.structs.replace(rasters[0], shape=file.pixels.shape[:2]), camera=rasters[1], slot=completed.slot, time=time)
+                )
 
-                return completed.source_encoding.bind(linear).bind(stored)
-
-            return completed.source().bind(downscaled).or_else_with(unrendered)
+            return (
+                completed
+                .source()
+                .bind(lambda file: completed.source_encoding.bind(lambda encoding: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, file, source=encoding)))
+                .bind(proxy)
+                .bind(stored)
+                .or_else_with(unrendered)
+            )
 
         def invalidated(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
             seq.iter(lambda state: state.invalidated())(option.of_optional(self.states[identity].get(Handle.of(scene))).filter(lambda _: scene.session_uid not in INTERMEDIATES[identity]).to_list())

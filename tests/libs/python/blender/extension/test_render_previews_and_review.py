@@ -6,7 +6,6 @@ from pathlib import Path
 import bpy
 from expression import Error, NOTHING, Ok, Some
 import numpy
-from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -31,14 +30,6 @@ from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _write_multilayer_exr(path: Path, rgb: NDArray[numpy.float32]) -> Multilayer:
-    height, width = rgb.shape[:2]
-    spec = OpenImageIO.ImageSpec(width, height, 4, OpenImageIO.FLOAT)
-    spec.channelnames = ("ViewLayer.Combined.R", "ViewLayer.Combined.G", "ViewLayer.Combined.B", "ViewLayer.Combined.A")
-    settled(emitted(path, lambda _out: (Subimage(spec=spec, attributes=(), pixels=lambda: Ok(rgb)),)))
-    return settled(Multilayer.read(path))
 
 
 def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothing(scene: bpy.types.Scene, tmp_path: Path) -> None:
@@ -102,20 +93,25 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
     linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
     view = DisplayView(display=ocio_config.getDefaultDisplay(), view=ocio_config.getDefaultView(ocio_config.getDefaultDisplay()))
 
-    plane = uniform_rgba((0.4, 0.4, 0.4))
-    exr_a = _write_multilayer_exr(tmp_path / "a.exr", plane)
-
     snap = Snapshot.of(bpy.types.Scene, {("frame_current",): 1})
-    comp_a = CompletedRender.stored(exr_a, ocio_config, space=Some(linear))
-
     t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
-    settled(history.recorded(active, snap, t0, view, comp_a))
-    settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=5), view, comp_a))
 
+    def record(seconds: int, shade: float) -> None:
+        time = t0 + datetime.timedelta(seconds=seconds)
+        rgba = uniform_rgba((shade, shade, shade))
+        height, width, channels = rgba.shape
+        spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)
+        spec.channelnames = tuple(f"ViewLayer.Combined.{channel}" for channel in "RGBA")
+        spec.attribute("DateTime", time.strftime("%Y:%m:%d %H:%M:%S"))
+        path = settled(emitted(tmp_path / f"{seconds}.exr", lambda _out: (Subimage(spec=spec, pixels=lambda: Ok(rgba)),)))
+        rendered = settled(Multilayer.read(path))
+        settled(history.recorded(active, snap, time, view, CompletedRender.stored(rendered, ocio_config, space=Some(linear))))
+
+    record(0, 0.4)
+    record(5, 0.4)
     assert len(settled(history.held(active)).history.past) == 1
 
-    exr_c = _write_multilayer_exr(tmp_path / "c.exr", uniform_rgba((0.8, 0.8, 0.8)))
-    settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=10), view, CompletedRender.stored(exr_c, ocio_config, space=Some(linear))))
+    record(10, 0.8)
     assert len(settled(history.held(active)).history.past) == 2
 
     plain_img = bpy.data.images.new("PlainImage", width=2, height=2)

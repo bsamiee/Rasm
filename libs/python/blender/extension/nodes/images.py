@@ -19,11 +19,11 @@ from rasm.imaging.color.processors import called, color_space
 from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.records.stores import content_hash, ContentHash
 
-from ..data.ids.images import filled, loaded, Tag
+from ..data.ids.images import acquired, filled, loaded, Tag
 from ..data.ids.ownership import Mark, Ownership, retained
 from ..data.lifecycle.identity import Identity
 from ..data.rna.descriptors import differing, Value, written
-from ..data.rna.paths import RnaPath, struct_at
+from ..data.rna.paths import RnaPath, Struct, struct_at
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
 from .content import Content, stamped_mark
@@ -54,17 +54,20 @@ def image_tag(tag: Tag, config: PyOpenColorIO.Config | None = None) -> Outcome[T
 
 
 class Loaded(Content, frozen=True, kw_only=True):
-    """Image file or sequence a node shows."""
+    """File, movie, sequence, or tiled image a node shows."""
 
-    path: Path
+    path: Path | str
     tag: Tag = Tag()
     frames: Option[ImageFrames] = NOTHING
+    packed: bool = False
 
     @override
     def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
         def shown(image: bpy.types.Image) -> Outcome[bool]:
-            path = Path(bpy.path.abspath(image.filepath, library=image.library)).resolve()
-            return image_tag(self.tag).map(lambda tag: path == Path(bpy.path.abspath(str(self.path))).resolve() and not differing(image, tag.members()))
+            def matches(tag: Tag) -> bool:
+                return tag.matches(image, str(self.path)) and (not self.packed or image.packed_file is not None)
+
+            return image_tag(self.tag).map(matches)
 
         return paired(
             self.frames.map(lambda want: framed_holder(live).map(lambda user: not differing(user, want.members))).default_value(Ok(True)),
@@ -73,12 +76,20 @@ class Loaded(Content, frozen=True, kw_only=True):
 
     @override
     def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
-        return (
-            image_tag(self.tag)
-            .bind(partial(loaded, str(self.path)))
-            .bind(lambda image: written(live, ("image",), image))
-            .bind(lambda _: self.frames.map(lambda want: framed_holder(live).bind(lambda user: assigned(user, want.members))).default_value(Ok(None)))
-        )
+        def framed(prior: Option[Value | Struct]) -> Outcome[None]:
+            result = self.frames.map(lambda want: framed_holder(live).bind(lambda user: assigned(user, want.members))).default_value(Ok(None))
+            return result if result.is_ok() else paired(result, prior.map(partial(written, live, ("image",))).default_value(Ok(NOTHING))).map(lambda _: None)
+
+        def assigned_image(image: bpy.types.Image) -> Outcome[None]:
+            return written(live, ("image",), image).bind(framed)
+
+        def packed(image: bpy.types.Image) -> Outcome[None]:
+            return catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, image)).bind(lambda _: assigned_image(image))
+
+        def read(tag: Tag) -> Outcome[None]:
+            return acquired(str(self.path), tag, packed, scope=scope) if self.packed else loaded(str(self.path), tag, use=assigned_image, scope=scope)
+
+        return image_tag(self.tag).bind(read)
 
 
 class Generated(Content, frozen=True, kw_only=True, eq=False):

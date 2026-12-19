@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from enum import Enum
 from functools import partial
 import inspect
-from itertools import chain, islice
+from itertools import chain, islice, starmap
 from typing import ClassVar, get_args, override, Self, TypeAliasType
 
 import bpy
@@ -96,37 +96,37 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
     def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         def written_switch(switch: bpy.types.GeometryNodeMenuSwitch) -> Outcome[None]:
             bindings, inventory, inputs, outputs = self.bound(switch, identity)
-            matched = matched_items(((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), (item.name for item in self.items))
-            retained_ids = frozenset(matched)
-            names = {identifier: item.name for identifier, item in inventory.items()}
-            selected = next((index for index, item in enumerate(self.items) if item == self.selected), None)
+            entries = tuple((identifier, item.name) for identifier, item in inventory.items())
+            matched = matched_items(((bindings[identifier]["request"], index) for index, (identifier, _) in enumerate(entries) if identifier in bindings), (item.name for item in self.items))
             refused = partial(Fault.of, HostReason.REFUSED, switch)
 
-            def retain(wanted: MenuItem, retained: str | None, /) -> tuple[str, dict[str, str], Outcome[object]]:
-                item = switch.enum_items[names[retained]] if retained is not None else switch.enum_items.new(wanted.name)
+            def place(index: int, retained: int | None, /) -> tuple[str, dict[str, str], Outcome[object]]:
+                wanted = self.items[index]
                 match retained:
-                    case str(held) if item.name != bindings[held]["name"]:
-                        item.name = wanted.name
-                    case _:
-                        pass
-                identifier = retained if retained is not None else outputs[len(switch.enum_items)].identifier
+                    case None:
+                        item = switch.enum_items.new(wanted.name)
+                        identifier = outputs[len(switch.enum_items)].identifier
+                    case position:
+                        identifier, name = entries[position]
+                        item = switch.enum_items[name]
+                        if name != bindings[identifier]["name"]:
+                            item.name = wanted.name
                 return identifier, {"request": wanted.name, "name": item.name}, written(item, ("description",), wanted.description)
 
             def reordered() -> Outcome[tuple[dict[str, dict[str, str]], tuple[Outcome[object], ...]]]:
                 try:
-                    removed = tuple(index for index, identifier in enumerate(inventory) if identifier not in retained_ids)
-                    seq.iter(lambda index: switch.enum_items.remove(switch.enum_items[index]))(reversed(removed))
-                    rows = tuple(map(retain, self.items, matched))
+                    items = switch.enum_items
+                    rows = reconciled_items(len(entries), matched, lambda index: items.remove(items[index]), place, items.move)
                     kept = {identifier: row for identifier, row, _ in rows}
-                    current = (*(identifier for identifier in inventory if identifier in kept), *(identifier for (identifier, _, _), retained in zip(rows, matched) if retained is None))
-                    ordered_items(current, kept, switch.enum_items.move)
-                    chosen = rows[selected][1]["name"] if selected is not None else self.selected.name if self.selected is not None else None
-                    final_choice = (
-                        next((item.name for item in switch.enum_items), None)
-                        if chosen is None and all(differing(inputs["Menu"], {("default_value",): item.name}) for item in switch.enum_items)
-                        else chosen
-                    )
-                    writes = (*(status for _, _, status in rows), *(written(inputs["Menu"], ("default_value",), name) for name in option.of_optional(final_choice).to_list()))
+                    target = inputs["Menu"]
+                    match self.selected:
+                        case MenuItem() as selected:
+                            chosen = next((row["name"] for (_, row, _), wanted in zip(rows, self.items, strict=True) if wanted == selected), selected.name)
+                        case None if all(differing(target, {("default_value",): item.name}) for item in items):
+                            chosen = next((item.name for item in items), None)
+                        case None:
+                            chosen = None
+                    writes = (*(status for _, _, status in rows), *(written(target, ("default_value",), name) for name in option.of_optional(chosen).to_list()))
                     return Ok((kept, writes))
                 except (RuntimeError, TypeError, ValueError) as error:
                     return Error(refused(error))
@@ -180,7 +180,17 @@ def ordered_items[K](live: Iterable[K], desired: Iterable[K], moved: Callable[[i
         moved(position, index)
         current.insert(index, current.pop(position))
 
-    seq.iter(move)((position, index) for index, identifier in enumerate(desired) if (position := current.index(identifier)) != index)
+    seq.iter(move)((current.index(identifier), index) for index, identifier in enumerate(desired) if current[index] != identifier)
+
+
+def reconciled_items[T](size: int, matched: tuple[int | None, ...], removed: Callable[[int], None], placed: Callable[[int, int | None], T], moved: Callable[[int, int], None], /) -> tuple[T, ...]:
+    """Removes unmatched native items, appends new items, then orders retained and appended items without replacing their native sockets."""
+    kept = frozenset(index for index in matched if index is not None)
+    desired = tuple(~index if held is None else held for index, held in enumerate(matched))
+    seq.iter(removed)(index for index in reversed(range(size)) if index not in kept)
+    rows = tuple(starmap(placed, enumerate(matched)))
+    ordered_items((*sorted(kept), *(index for index in desired if index < 0)), desired, moved)
+    return rows
 
 
 def menu_switch(live: bpy.types.Node) -> Outcome[bpy.types.GeometryNodeMenuSwitch]:

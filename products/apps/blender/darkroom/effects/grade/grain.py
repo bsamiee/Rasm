@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Final, override
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -16,7 +16,7 @@ from rasm.blender.nodes.expressions import EXPRESSIONS
 from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.terms import equal, Expr, math, mixed, vector, where, xyz
+from rasm.blender.nodes.terms import equal, Expr, math, mixed, Term, vector, where, xyz
 from rasm.blender.nodes.textures import MapRange, WhiteNoise
 from rasm.blender.render.color.buffers import normalized
 from rasm.blender.render.compositor.color_ops import space_item
@@ -90,42 +90,32 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
         deviation = shell.input(granularity)
         pattern = math("FLOOR", clocked(shell.input, GRAIN_CLOCK))
 
-        def developed(content: Generated, texels: int, extent: Expr, correlation: NDArray[numpy.float64]) -> Expr:
-            image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(content), socket="Image", socket_type=bpy.types.NodeSocketColor)
-            shift = vector("SCALE", vector("FRACTION", origin(shell.input(SEED), float(stream(Grain, FILM.key)), pattern)), extent)
-            scores = tiled(image, vector("MULTIPLY_ADD", shift, (1.0, 1.0, 0.0), shell.space.point), texels / extent, correlation)
-            normal = vector("MULTIPLY_ADD", scores, own, scores["Alpha"] * shared)
-            return vector("POWER", (numpy.e,) * 3, vector("MULTIPLY_ADD", normal, deviation, deviation * deviation * -0.5))
-
         def fielded(space: str) -> Outcome[Expr]:
             tag = Tag(space=Some(space), alpha=Some("CHANNEL_PACKED"))
+            phase = vector("FRACTION", origin(shell.input(SEED), float(stream(Grain, FILM.key)), pattern))
+
+            def developed(plane: NDArray[numpy.float32], key: ContentHash, name: str, extent: Expr, correlation: NDArray[numpy.float64]) -> Expr:
+                content = Generated(ownership=TILES, content=key, name=name, plane=lambda: Ok(Some(plane)), tag=tag)
+                image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(content), socket="Image", socket_type=bpy.types.NodeSocketColor)
+                shift = vector("SCALE", phase, extent)
+                scores = tiled(image, vector("MULTIPLY_ADD", shift, (1.0, 1.0, 0.0), shell.space.point), plane.shape[1] / extent, correlation)
+                normal = vector("MULTIPLY_ADD", scores, own, scores["Alpha"] * shared)
+                return vector("POWER", (numpy.e,) * 3, vector("MULTIPLY_ADD", normal, deviation, deviation * deviation * -0.5))
+
             tile, key, correlation = procedural_tile()
-            side = tile.shape[1]
-            generated = Generated(ownership=TILES, content=key, name="Grain Procedural", plane=lambda: Ok(Some(tile)), tag=tag)
+            procedural = developed(tile, key, "Grain Procedural", shell.input(size) * (tile.shape[1] / 2.0), correlation)
 
-            def scanned(path: str) -> Outcome[Expr]:
+            def scanned(path: str) -> Outcome[Term]:
                 held = content_hash(Grain, path.encode())
-
-                def scores(found: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-                    color = found[..., (0, 1, 2) if found.shape[2] >= 3 else (0, 0, 0)]
-                    return normal_scores(numpy.dstack((color, color.mean(axis=2, dtype=numpy.float64))))
-
-                plane = (
+                return (
                     TILES
                     .found(shell.identity, content=Some(held))
                     .map(lambda image: normalized(image, shell.config).map(lambda file: file.pixels))
-                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), shell.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: scores(image.pixels)))
-                )
-                return plane.map(
-                    lambda values: developed(
-                        Generated(ownership=TILES, content=held, name=f"Grain {Path(path).name}", plane=lambda: Ok(Some(values)), tag=tag), values.shape[1], shell.input(span), correlated(values)
-                    )
+                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), shell.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: _scanned_scores(image.pixels)))
+                    .map(lambda values: developed(values, held, f"Grain {Path(path).name}", shell.input(span), correlated(values)))
                 )
 
-            scan: Outcome[Option[Expr]] = option.of_optional(self.scan).map(lambda path: scanned(path).map(Some)).default_value(Ok(NOTHING))
-            return scan.map(
-                lambda held: shell.menu(field, cases={PROCEDURAL: developed(generated, side, shell.input(size) * (side / 2.0), correlation), SCAN: held.default_value((1.0, 1.0, 1.0))}).keyed("field")
-            )
+            return option.of_optional(self.scan).map(scanned).default_value(Ok((1.0, 1.0, 1.0))).map(lambda scan: shell.menu(field, cases={PROCEDURAL: procedural, SCAN: scan}).keyed("field"))
 
         def filmed(factor: Expr, level: Expr) -> Expr:
             def band(distance: Expr, width: Expr) -> Expr:
@@ -155,6 +145,12 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _scanned_scores(plane: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+    """Standardizes scan color and shared grain into four packed channels."""
+    color = plane[..., (0, 1, 2) if plane.shape[2] >= 3 else (0, 0, 0)]
+    return normal_scores(numpy.dstack((color, color.mean(axis=2, dtype=numpy.float64))))
 
 
 @functools.cache

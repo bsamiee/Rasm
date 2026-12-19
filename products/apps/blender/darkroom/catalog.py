@@ -70,8 +70,9 @@ def composed(rows: OfferedEffects, closing: CompositorEffect, /) -> EffectChain:
     def bound(identity: Identity) -> Outcome[LayerStackService]:
         return stacks.bound(identity)
 
-    render = StagedRender(rows=rows, stacks=Some(bound))
-    tiles = EffectTiles(rows=rows, closing=Some(closing), preview=PreviewScene(render=render), stacks=Some(bound))
+    stack_service = Some(bound)
+    render = StagedRender(rows=rows, stacks=stack_service)
+    tiles = EffectTiles(rows=rows, closing=Some(closing), preview=PreviewScene(render=render), stacks=stack_service)
     stacks = LayerStackExtension(rows=rows, before=Some(closing), looks=looks, filtering=Some(filtering), view=formed_view, tile=Some(tiles.icon))
     editor = EntryEditor(rows=rows, header=(ENTRY_LOCKS.row(WHOLE),), leading=(EntryTile(tiles=tiles),), trailing=(EntryLocks(),))
     nodes = NodePreview()

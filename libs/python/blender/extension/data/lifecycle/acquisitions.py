@@ -8,8 +8,8 @@ from functools import partial
 from typing import Protocol
 
 import bpy
+from expression import Error, Ok
 from expression.collections import seq
-from expression.extra.result import catch
 
 from rasm.records.faults import Fault, Outcome
 
@@ -100,11 +100,13 @@ FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handle
 FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
 
-def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, "bpy.types.Context"], None], /, *, prepend: bool = False) -> Callable[[], None]:
+def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, bpy.types.Context], None], /, *, prepend: bool = False) -> Callable[[], None]:
     """Binds Blender's draw callback and returns its native removal."""
-    methods: tuple[Callable[[Callable[[Owner, bpy.types.Context], None]], None], ...] = tuple(getattr(kind, method) for method in ("prepend" if prepend else "append", "remove"))
-    attach, remove = methods
-    attach(draw)
+    panel = bpy.types.Panel
+    method = panel.prepend if prepend else panel.append
+    install: Callable[[Callable[[Owner, bpy.types.Context], None]], None] = getattr(kind, method.__name__)
+    remove: Callable[[Callable[[Owner, bpy.types.Context], None]], None] = getattr(kind, panel.remove.__name__)
+    install(draw)
     return partial(remove, draw)
 
 
@@ -119,5 +121,12 @@ def timed(stack: ExitStack, tick: Callable[[], float | None], first_interval: fl
 @contextmanager
 def scoped[H](subject: str, acquired: Callable[[], H], released: Callable[[H], object], /, *, exception: type[Exception] = ValueError) -> Generator[Outcome[None]]:
     """Acquires a host handle and releases it at scope exit."""
-    with ExitStack() as stack:
-        yield catch(acquired, exception=exception)().map(lambda handle: stack.callback(released, handle)).map(lambda _: None).map_error(partial(Fault.of, HostReason.UNREGISTERED, subject))
+    try:
+        handle = acquired()
+    except exception as error:
+        yield Error(Fault.of(HostReason.UNREGISTERED, subject, error))
+    else:
+        try:
+            yield Ok(None)
+        finally:
+            released(handle)

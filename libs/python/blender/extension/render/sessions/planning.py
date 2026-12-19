@@ -1,12 +1,12 @@
 """Render plans, temporal follow-up jobs, and queue observations."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 import copy
 import datetime
 from enum import auto, Enum
 from functools import cached_property, partial
-from itertools import chain, product
+from itertools import chain, product, starmap
 from pathlib import Path
 from shutil import rmtree
 import subprocess
@@ -43,6 +43,7 @@ from ...data.rna.paths import rooted
 from ...data.rna.snapshots import Snapshot, SNAPSHOT_DECODER
 from ...errors import HostReason
 from ...nodes.trees import nested
+from ...scene.cameras import camera_cuts, view_cameras
 from ...settings.attachments import Attached, Attachment
 from ...settings.presets import Preset
 from ...ui.elements.panels import Preference
@@ -120,6 +121,12 @@ class Refused(msgspec.Struct, frozen=True, kw_only=True):
 
     messages: tuple[str, ...]
 
+    @classmethod
+    def preparation(cls, code: int | None, /) -> Self:
+        """Describes a preparation process that ended without a receipt."""
+        message = "Preparation stopped" if code is None else Fault.of(Reason.FAILED, RunCommand.PREPARE, code, member="process exited before recording a result")[0].message
+        return cls(messages=(message,))
+
 
 class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
     """Plan key and target `prepare` command reads."""
@@ -140,25 +147,16 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
     def released(self) -> Outcome[None]:
         """Removes the captured blend and its temporary directory."""
 
-        def release(directory: Path) -> Outcome[None]:
-            match catch(directory.rmdir, exception=OSError)():
+        def discard(operation: Callable[[Path], None], path: Path) -> Outcome[None]:
+            match catch(operation, exception=OSError)(path):
                 case Ok() | Error(error=FileNotFoundError()):
                     return Ok(None)
                 case Error(error):
-                    return Error(Fault.of(Reason.UNWRITABLE, directory, error))
+                    return Error(Fault.of(Reason.UNWRITABLE, path, error))
 
-        def discarded(source: str) -> Outcome[None]:
-            stage = self.staging(Path(source))
-            return (
-                catch(rmtree, exception=OSError)(stage, ignore_errors=False)
-                .map_error(partial(Fault.of, Reason.UNWRITABLE, stage))
-                .or_else_with(lambda faults: Ok(None) if isinstance(faults[0].cause, FileNotFoundError) else Error(faults))
-            )
-
-        return accumulated((
-            self.capture.map(lambda file: removed(file).bind(lambda _: release(file.parent))).default_value(Ok(None)),
-            option.of_optional(self.source).map(discarded).default_value(Ok(None)),
-        )).map(lambda _: None)
+        files = self.capture.to_list()
+        directories = (*((Path.rmdir, file.parent) for file in files), *((rmtree, self.staging(Path(source))) for source in option.of_optional(self.source).to_list()))
+        return accumulated(chain(map(removed, files), starmap(discard, directories))).map(lambda _: None)
 
 
 class Sent(msgspec.Struct, frozen=True, kw_only=True):
@@ -304,79 +302,27 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
         """Declares producer and delivery scopes without writing authored scene data."""
         day = plan.moment.astimezone().date()
 
-        def validated(scene: bpy.types.Scene, scope: JobScope) -> Outcome[tuple[bpy.types.PointCache, ...]]:
-            frames = ranged(scene)
-            names = cameras_of(scope.camera)
-            unfit = tuple(
-                name
-                for name in names
-                if name not in scene.objects or not isinstance(optics := scene.objects[name].data, bpy.types.Camera) or optics.type not in {"PERSP", "ORTHO"} or optics.stereo.use_spherical_stereo
-            )
-            strips = (strip for editor in option.of_optional(scene.sequence_editor).to_list() for strip in editor.strips if not strip.mute and not isinstance(strip, bpy.types.SoundStrip))
-
-            def baked(cache_item: bpy.types.PointCache) -> bool:
-                return cache_item.is_baked and cache_item.frame_start <= frames.start <= frames.end <= cache_item.frame_end
-
-            def simulated(owner: str, modifier: bpy.types.Modifier) -> tuple[Outcome[bpy.types.PointCache], ...]:
-                match modifier:
-                    case bpy.types.ClothModifier(point_cache=cache_item) | bpy.types.SoftBodyModifier(point_cache=cache_item):
-                        return (Ok(cache_item),)
-                    case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
-                        return tuple(Ok(surface.point_cache) for surface in surfaces)
-                    case bpy.types.NodesModifier(node_group=bpy.types.NodeTree() as group) if not any(
-                        isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested((group,)) for node in tree.nodes
-                    ):
-                        return ()
-                    case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings()) | bpy.types.NodesModifier(node_group=bpy.types.NodeTree()):
-                        return (Error(Fault.of(Reason.OUTSIDE, owner, modifier.name, member="temporal simulation with reproducible random access")),)
-                    case _:
-                        return ()
-
-            return (
-                Ok(unfit)
-                .filter_with(lambda refused: bool(names) and not refused, partial(Fault.of, Reason.OUTSIDE, scene, member="temporal perspective or orthographic camera"))
-                .map(lambda _: scene.render)
-                .filter_with(
-                    lambda render: render.engine in {"CYCLES", "BLENDER_EEVEE"}, lambda render: Fault.of(Reason.OUTSIDE, scene, render.engine, member="temporal renderer with a native Vector pass")
-                )
-                .filter_with(lambda render: not render.use_motion_blur, lambda _: Fault.of(Reason.UNMET, scene, member="Motion Blur off for the temporal Vector pass"))
-                .filter_with(
-                    lambda _: not scene.render.use_sequencer or all(strip.left_handle > frames.end or strip.right_handle <= frames.start for strip in strips),
-                    lambda _: Fault.of(Reason.UNMET, scene, member="temporal render without active video sequencer output"),
-                )
-                .bind(lambda _: Ok(used(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,)))
-                .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member="temporal view layer"))
-                .map(lambda layers: dict.fromkeys(obj for layer in layers for obj in layer.objects if not obj.hide_render))
-                .bind(
-                    lambda objects: accumulated(
-                        outcome.filter_with(baked, lambda _: Fault.of(Reason.UNMET, owner, member="temporal simulation cache baked over the scene range"))
-                        for owner, outcome in (
-                            *((scene.name, Ok(world.point_cache)) for world in option.of_optional(scene.rigidbody_world).to_list() if world.enabled),
-                            *((obj.name, Ok(particle.point_cache)) for obj in objects for particle in obj.particle_systems),
-                            *((obj.name, held) for obj in objects for modifier in obj.modifiers if modifier.show_render for held in simulated(obj.name, modifier)),
-                        )
-                    )
-                )
-            )
-
         def scoped(index: int, scope: JobScope, scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
-            match self.settings.read(identity, scene).map(lambda settings: settings.enabled):
-                case Ok(True):
-                    frames = ranged(scene)
-                    return (
-                        validated(scene, scope)
-                        .bind(lambda _: ScenePaths().bound(identity))
-                        .bind(lambda pathed: pathed.path(scene, day))
-                        .filter_with(lambda path: NumberKey.VERSION in path.name.keys, lambda _: Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
-                        .map(
-                            lambda _: (
-                                copy.replace(scope, raw_frames=tuple(sorted({held for frame in frames.numbers for held in (frame, *neighbors(frames, scope.camera, frame)) if held is not None}))),
-                                copy.replace(scope, raw_source=index, prerequisites=(index,)),
-                            )
-                        )
-                    )
-                case outcome:
-                    return outcome.map(lambda _: (scope,))
+            def enabled(settings: G) -> Outcome[tuple[JobScope, ...]]:
+                if not settings.enabled:
+                    return Ok((scope,))
+                frames = ranged(scene)
+                nearby = neighbors(frames, scope.camera)
+
+                def split(_: OutputPath) -> tuple[JobScope, ...]:
+                    sources = {held for frame in frames.numbers for held in (frame, *nearby(frame)) if held is not None}
+                    return copy.replace(scope, raw_frames=tuple(sorted(sources))), copy.replace(scope, raw_source=index, prerequisites=(index,))
+
+                return (
+                    temporal_layers(scene, scope, frames)
+                    .bind(lambda layers: simulation_caches(scene, layers, frames))
+                    .bind(lambda _: ScenePaths().bound(identity))
+                    .bind(lambda pathed: pathed.path(scene, day))
+                    .filter_with(lambda path: NumberKey.VERSION in path.name.keys, lambda _: Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
+                    .map(split)
+                )
+
+            return self.settings.read(identity, scene).bind(enabled)
 
         return accumulated(scene_of(scope.scene).bind(partial(scoped, index, scope)) for index, scope in enumerate(plan.scopes)).map(
             lambda groups: copy.replace(plan, scopes=(*(group[0] for group in groups), *chain.from_iterable(group[1:] for group in groups)))
@@ -402,23 +348,26 @@ class QueueState:
     def started(self, arguments: PrepareArguments, process: subprocess.Popen[bytes]) -> None:
         self.preparing = arguments, process
 
+    def released(self, arguments: PrepareArguments) -> None:
+        self.preparing = None
+        self.identity.telemetry.faulted(arguments.released())
+
     def cancel(self) -> Outcome[Option[Refused]]:
         match self.preparing:
             case arguments, process:
-                running = process.poll() is None
-                if running and not terminate_child(process, owned=True):
+                code = process.poll()
+                if code is None and not terminate_child(process, owned=True):
                     return Error(Fault.of(Reason.FAILED, RunCommand.PREPARE, process.pid, member="process still running"))
-                self.preparing = None
-                self.identity.telemetry.faulted(arguments.released())
-                if not running:
-                    return Ok(NOTHING)
+                self.released(arguments)
 
                 def recorded(sent: Option[Sent]) -> Outcome[Option[Refused]]:
-                    match sent:
-                        case Some():
-                            return Ok(NOTHING)
-                        case _:
-                            return self.refused(arguments.plan, Refused(messages=("Preparation stopped",))).map(Some)
+                    if sent.is_some():
+                        return Ok(NOTHING)
+                    return (
+                        RecordFile(path=self.host.path(arguments.plan, RunFile.REFUSED), decoder=REFUSED_DECODER)
+                        .found()
+                        .bind(lambda refused: Ok(refused) if refused.is_some() else self.refused(arguments.plan, Refused.preparation(code)).map(Some))
+                    )
 
                 return RecordFile(path=self.host.path(arguments.plan, RunFile.SENT), decoder=SENT_DECODER).found().bind(recorded)
             case None:
@@ -430,8 +379,7 @@ class QueueState:
     def exited(self) -> Option[tuple[str, int]]:
         match self.preparing:
             case arguments, process if (code := process.poll()) is not None:
-                self.preparing = None
-                self.identity.telemetry.faulted(arguments.released())
+                self.released(arguments)
                 return Some((arguments.plan, code))
             case _:
                 return NOTHING
@@ -500,15 +448,8 @@ class Dispatcher(msgspec.Struct, frozen=True):
         """Plans scene scopes through the supplied declaration or preparation phase."""
 
         def marked(scene: bpy.types.Scene) -> MarkedCamera:
-            return MarkedCamera(
-                camera=option.of_optional(scene.camera).map(lambda camera: camera.name).to_optional(),
-                markers=tuple(
-                    Marker(frame=marker.frame, camera=camera.name)
-                    for marker in sorted(scene.timeline_markers, key=lambda marker: marker.frame)
-                    for camera in option.of_optional(marker.camera).to_list()
-                    if not camera.hide_render
-                ),
-            )
+            cuts = tuple(Marker(frame=frame, camera=camera.name) for frame, camera in camera_cuts(scene))
+            return MarkedCamera(camera=None if cuts or scene.camera is None else scene.camera.name, markers=cuts)
 
         def reached(scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
             match RenderScope[dispatch.scope]:
@@ -537,17 +478,16 @@ class Dispatcher(msgspec.Struct, frozen=True):
         host = self.state.host
 
         def progress(sent: Sent) -> Outcome[tuple[Option[tuple[Progress, datetime.datetime]], bool]]:
-            match sent.target, sent.issued:
-                case JobFile(), (file,):
-                    path = Path(file).with_suffix(RunFile.PROGRESS)
-                    return observed(path).map(lambda found: (found.filter(lambda pair: pair[0].queue.hex() == Path(file).stem), False))
+            match sent.local(host), sent.target, sent.issued:
+                case Some(run), _, _:
+                    owned = True
+                case _, JobFile(), (file,):
+                    run, owned = Run(queue=file, target=LocalMachine()), False
                 case _:
-                    return (
-                        sent
-                        .local(host)
-                        .map(lambda run: observed(host.progress(run.stem).path).map(lambda found: (found.filter(lambda pair: pair[0].queue.hex() == run.stem), host.active(run.stem))))
-                        .default_value(Ok((NOTHING, False)))
-                    )
+                    return Ok((NOTHING, False))
+            target = run.located(host)
+            key = run.key_for(sent.queue, target)
+            return observed(run.progress(sent.queue, target).path).map(lambda receipt: (receipt.filter(lambda pair: pair[0].queue == key), owned and target.active(key.hex())))
 
         def read(plan: str) -> Outcome[Observed]:
             return joined(
@@ -586,9 +526,9 @@ class Dispatcher(msgspec.Struct, frozen=True):
             state = self.state
             match fresh, exited:
                 case Some(held), Some((plan, code)) if held.plan == plan and held.sent.is_none() and not held.refused:
-                    fault = Fault.of(Reason.FAILED, RunCommand.PREPARE, code, member="process exited before recording a result")[0]
-                    state.observed = Some(msgspec.structs.replace(held, refused=(fault.message,)))
-                    return state.refused(plan, Refused(messages=(fault.message,))).map(lambda _: False)
+                    refusal = Refused.preparation(code)
+                    state.observed = Some(msgspec.structs.replace(held, refused=refusal.messages))
+                    return state.refused(plan, refusal).map(lambda _: False)
                 case _:
                     state.observed = fresh
                     now = datetime.datetime.now(datetime.UTC)
@@ -678,10 +618,78 @@ def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> O
     )
 
 
-def neighbors(frames: Frames, camera: JobCamera, frame: int) -> tuple[int | None, int | None]:
-    """Returns immediate scene-frame neighbors on the same side of every camera cut."""
-    before, current, after = (camera.at(held) if isinstance(camera, MarkedCamera) else NOTHING for held in (frame - 1, frame, frame + 1))
-    return frame - 1 if frame > frames.start and before == current else None, frame + 1 if frame < frames.end and after == current else None
+def temporal_layers(scene: bpy.types.Scene, scope: JobScope, frames: Frames, /) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
+    """Resolves the layers that can provide temporal vector passes for the requested cameras."""
+    names = cameras_of(scope.camera)
+    cameras = tuple(camera for name in names if (camera := scene.objects.get(name)) is not None)
+    render = scene.render
+    spherical = render.use_multiview and render.views_format == "STEREO_3D" and render.use_spherical_stereo
+    strips = (strip for editor in option.of_optional(scene.sequence_editor).to_list() for strip in editor.strips if not strip.mute and not isinstance(strip, bpy.types.SoundStrip))
+
+    def supported(camera: bpy.types.Object) -> bool:
+        optics = camera.data
+        return isinstance(optics, bpy.types.Camera) and (optics.type == "ORTHO" or (optics.type == "PERSP" and not (spherical and optics.stereo.use_spherical_stereo)))
+
+    return (
+        view_cameras(scene, cameras)
+        .filter_with(
+            lambda views: bool(names) and len(names) == len(cameras) and all(map(supported, dict.fromkeys(views.values() if views else cameras))),
+            partial(Fault.of, Reason.OUTSIDE, scene, member="temporal perspective or orthographic camera"),
+        )
+        .filter_with(lambda _: render.engine in {"CYCLES", "BLENDER_EEVEE"}, lambda _: Fault.of(Reason.OUTSIDE, scene, render.engine, member="temporal renderer with a native Vector pass"))
+        .filter_with(lambda _: not render.use_motion_blur, lambda _: Fault.of(Reason.UNMET, scene, member="Motion Blur off for the temporal Vector pass"))
+        .filter_with(
+            lambda _: not render.use_sequencer or not any(strip.left_handle <= frames.end and strip.right_handle > frames.start for strip in strips),
+            lambda _: Fault.of(Reason.UNMET, scene, member="temporal render without active video sequencer output"),
+        )
+        .bind(lambda _: Ok(used(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,)))
+        .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member="temporal view layer"))
+    )
+
+
+def simulation_caches(scene: bpy.types.Scene, layers: Iterable[bpy.types.ViewLayer], frames: Frames, /) -> Outcome[tuple[bpy.types.PointCache, ...]]:
+    """Resolves baked point caches for simulations participating in the temporal render."""
+
+    def baked(owner: bpy.types.ID, cache_item: bpy.types.PointCache) -> Outcome[bpy.types.PointCache]:
+        return Ok(cache_item).filter_with(
+            lambda cache: cache.is_baked and cache.frame_start <= frames.start <= frames.end <= cache.frame_end,
+            lambda _: Fault.of(Reason.UNMET, owner.name, member="temporal simulation cache baked over the scene range"),
+        )
+
+    def simulated(owner: bpy.types.Object, modifier: bpy.types.Modifier) -> Iterable[Outcome[bpy.types.PointCache]]:
+        match modifier:
+            case bpy.types.ClothModifier(point_cache=cache_item) | bpy.types.SoftBodyModifier(point_cache=cache_item):
+                return (baked(owner, cache_item),)
+            case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
+                return (baked(owner, surface.point_cache) for surface in surfaces)
+            case bpy.types.NodesModifier(node_group=bpy.types.NodeTree() as group) if not any(
+                isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested((group,)) for node in tree.nodes
+            ):
+                return ()
+            case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings()) | bpy.types.NodesModifier(node_group=bpy.types.NodeTree()):
+                return (Error(Fault.of(Reason.OUTSIDE, owner.name, modifier.name, member="temporal simulation with reproducible random access")),)
+            case _:
+                return ()
+
+    objects = dict.fromkeys(obj for layer in layers for obj in layer.objects if not obj.hide_render)
+    return accumulated(
+        chain(
+            (baked(scene, world.point_cache) for world in option.of_optional(scene.rigidbody_world).to_list() if world.enabled),
+            (baked(obj, particle.point_cache) for obj in objects for particle in obj.particle_systems),
+            (outcome for obj in objects for modifier in obj.modifiers if modifier.show_render for outcome in simulated(obj, modifier)),
+        )
+    )
+
+
+def neighbors(frames: Frames, camera: JobCamera) -> Callable[[int], tuple[int | None, int | None]]:
+    """Binds a job's range and camera cuts to a lookup of its immediate temporal neighbors."""
+    starts = frozenset(marker.frame for marker in camera.markers) if isinstance(camera, MarkedCamera) else frozenset()
+    cuts = starts - {min(starts, default=frames.start)}
+
+    def nearby(frame: int) -> tuple[int | None, int | None]:
+        return frame - 1 if frame > frames.start and frame not in cuts else None, frame + 1 if frame < frames.end and frame + 1 not in cuts else None
+
+    return nearby
 
 
 def cameras_of(bound: JobCamera) -> tuple[str, ...]:

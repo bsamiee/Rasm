@@ -1,6 +1,7 @@
 """Display structures: mosaic blocks and Voronoi cells resampling the frame, palette posterization with HSY hue retention under an ordered Bayer threshold and a luminance gradient map, then halftone screens, tone-ranked glyphs, and pixel sort streaks replacing it."""
 
 from collections.abc import Mapping
+from math import prod
 from types import MappingProxyType
 from typing import Annotated, Final, override
 
@@ -25,6 +26,7 @@ from rasm.blender.render.compositor.effects import CompositorEffect, CompositorR
 from rasm.blender.render.compositor.filters import block_mean, blurred
 from rasm.blender.render.compositor.inputs import GraphInputs, path_key
 from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
+from rasm.blender.render.compositor.shapes import rotated
 from rasm.imaging.sampling.tiles import stream
 from rasm.records.faults import joined, Outcome
 
@@ -154,7 +156,7 @@ class Palette(CompositorRecord, frozen=True, kw_only=True):
         periods = tuple(2.0 * span for span in spans)
         rank = vector("MULTIPLY_ADD", vector("MODULO", x_bits + y_bits, periods), (2.0,) * 3, vector("MODULO", y_bits, periods))
         weights = tuple(4.0 ** (len(spans) - 1 - bit) / (span * ranks) for bit, span in enumerate(spans))
-        offset = (vector("DOT_PRODUCT", rank, weights) + (0.5 / ranks - 0.5)) * (shell.input(POSTERIZE, DITHER) * shell.input(POSTERIZE, DITHER, STRENGTH))
+        offset = switched(shell.input(POSTERIZE, DITHER), 0.0, (vector("DOT_PRODUCT", rank, weights) + (0.5 / ranks - 0.5)) * shell.input(POSTERIZE, DITHER, STRENGTH))
         steps = shell.input(POSTERIZE, LEVELS) - 1.0
         rounded = Expr(
             kind=bpy.types.ShaderNodeMapRange,
@@ -215,15 +217,13 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
             SCREENS,
             cases={
                 MONO.item: with_alpha(mixed(mono, paper, mixed(lift, shell.input(HALFTONE, MONO, DOT_COLOR), paper)), mono),
-                PROCESS.item: with_alpha(mixed(lift, vector("MULTIPLY", paper, vector("SCALE", xyz(*clear[:3]), clear[3])), paper), 1.0 - clear[0] * clear[1] * clear[2] * clear[3]),
+                PROCESS.item: with_alpha(mixed(lift, vector("MULTIPLY", paper, vector("SCALE", xyz(*clear[:3]), clear[3])), paper), 1.0 - prod(clear[1:], start=clear[0])),
             },
         )
         glyphs = self.glyphs
         levels = len(glyphs)
         height = shorter(frame.extent) / shell.input(GLYPHS, ROWS)
-        strip = Expr(
-            kind=bpy.types.CompositorNodeStringToImage, inputs=(("String", "\n".join(glyphs)), ("Size", height * frame.greater), ("Wrap", False)), socket="Image", socket_type=bpy.types.NodeSocketColor
-        )
+        strip = Expr(kind=bpy.types.CompositorNodeStringToImage, inputs=(("String", "\n".join(glyphs)), ("Size", height * frame.greater), ("Wrap", False)), socket="Image")
         sides = dimensions(strip)
         cell = xyz(height * (sides["X"] / sides["Y"] * levels), height, 1.0)
         indices, within = vector("FLOOR", frame.point / cell), vector("FRACTION", frame.point / cell)
@@ -231,7 +231,7 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
         draw = WhiteNoise().node(indices + drawn(type(self), shell, GLYPHS))
         tone = math("MULTIPLY_ADD", draw - 0.5, shell.input(GLYPHS, TONE_JITTER), toned(center), clamp=True)
         rank = (levels - 1) - math("MINIMUM", math("FLOOR", tone * levels), levels - 1)
-        mask = uv_mapped(strip, xyz(within["X"], (rank + within["Y"]) / levels, 1.0), extension=("Extend", "Extend"))
+        mask = uv_mapped(strip, xyz(within["X"], (rank + within["Y"]) / levels, 1.0), extension=("Extend", "Extend"))["Red"]
         random = Expr(
             kind=bpy.types.CompositorNodeCombineColor,
             inputs=(("Red", draw.at("Color", bpy.types.NodeSocketColor)["Red"]), ("Green", shell.input(GLYPHS, RANDOM_COLOR, SATURATION)), ("Blue", 1.0), ("Alpha", 1.0)),
@@ -316,14 +316,12 @@ def halftone_screen(
     Returns:
         Coverage output.
     """
-    cosine, sine = math("COSINE", angle), math("SINE", angle)
-    x, y = coordinate["X"], coordinate["Y"]
-    lattice = vector("DIVIDE", xyz(math("MULTIPLY_ADD", x, cosine, y * sine), math("MULTIPLY_ADD", y, cosine, -(x * sine))), pitch) + offset
+    lattice = rotated(coordinate, angle, inverted=True) / pitch + offset
     sites = Voronoi(voronoi_dimensions="2D", scale=1.0).node(lattice, socket="Distance", linked={Voronoi.randomness: jitter}.get)
     disc = sites * sites * numpy.pi
     radius = math("MAXIMUM", sites, 0.5)
     segment = math("MULTIPLY_ADD", radius * radius, math("ARCCOSINE", 0.5 / radius), math("SQRT", radius * radius - 0.25) * -0.5)
-    area = where(sites < float(numpy.sqrt(0.5)), where(math("GREATER_THAN", sites, 0.5), disc - segment * 4.0, disc), 1.0)
+    area = where(sites < float(numpy.sqrt(0.5)), disc - segment * 4.0, 1.0)
     grid = PixelGrid.of(area)
 
     def slope(step: tuple[float, float, float]) -> Expr:

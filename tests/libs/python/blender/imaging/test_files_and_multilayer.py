@@ -7,9 +7,9 @@ import struct
 import zlib
 
 from expression import NOTHING, Ok, option, Some
-from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
+import OpenEXR
 import OpenImageIO
 import psdtags
 import PyOpenColorIO
@@ -56,6 +56,8 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
     assert (settled(png.stored(Depth.UINT8)), settled(exr.stored(Depth.HALF))) == (Depth.UINT8, Depth.HALF)
     assert any(isinstance(c, Deflate) for c in png.compressions)
     assert any(isinstance(c, formats.Dwa) for c in exr.compressions)
+    for codec, lossy in ((Codec.HTJ2K256, False), (Codec.ZSTD, False), (Codec.PIZ, False), (Codec.PXR24, True)):
+        assert Plain(codec=codec).lossy is lossy
 
     refused(png.stored(Depth.FLOAT), Reason.OUTSIDE)
     refused(Format.of(tmp_path / "shot.not_a_real_format"), Reason.OUTSIDE)
@@ -94,11 +96,11 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
     numpy.testing.assert_allclose(reloaded_exr.pixels, hdr_plane, atol=1e-6)
     assert settled(read_codes(exr_path)) is NOTHING
     assert settled(ImageFile.layers(exr_path)) == ("",)
-    assert (Plain(codec=Codec.HTJ2K256).lossy, Plain(codec=Codec.ZSTD).lossy) == (False, False)
 
     untagged_cfg = PyOpenColorIO.Config()
     untagged_cfg.setVersion(2, 0)
-    seq.iter(lambda name: untagged_cfg.addColorSpace(PyOpenColorIO.ColorSpace(name=name)))(("ByteSpace", "FloatSpace", "Fallback"))
+    for name in ("ByteSpace", "FloatSpace", "Fallback"):
+        untagged_cfg.addColorSpace(PyOpenColorIO.ColorSpace(name=name))
     untagged_cfg.setRole("default_byte", "ByteSpace")
     untagged_cfg.setRole("default_float", "FloatSpace")
     rules = PyOpenColorIO.FileRules()
@@ -106,6 +108,16 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
     untagged_cfg.setFileRules(rules)
     assert settled(read_file(png_path, untagged_cfg)).colorspace == "ByteSpace"
     assert settled(read_file(exr_path, untagged_cfg)).colorspace == "FloatSpace"
+
+    rec2020_cfg = PyOpenColorIO.Config()
+    rec2020_cfg.setVersion(2, 5)
+    rec2020_disp = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="Rec.2020", interopID="blender:g24_rec2020_display")
+    rec2020_cfg.addColorSpace(rec2020_disp)
+    rec2020_png = tmp_path / "rec2020.png"
+    rec2020 = ImageFile(pixels=numpy.full((2, 2, 3), 0.5, dtype=numpy.float32), colorspace=rec2020_disp.getName())
+    settled(rec2020.written(rec2020_png, Storage(depth=Depth.UINT8), {}, rec2020_cfg))
+    cicp = settled(images.opened(rec2020_png, lambda image: Ok(tuple(image.spec().getattribute("CICP")))))
+    assert cicp == (9, 14, 0, 1)
 
 
 def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> None:
@@ -158,22 +170,20 @@ def test_document_writes_layered_tiff_with_masks_groups_and_unicode_names(ocio_c
     numpy.testing.assert_array_equal(reread.composite, composite)
     assert len(reread.layers) == 2
 
-    def roundtrip(values: tuple[type[numpy.uint16] | type[numpy.float32], float, float, float]) -> None:
-        dtype, fill, opacity, mask_val = values
-        c = numpy.full((h, w, 3), fill, dtype=dtype)
-        a = numpy.full((h, w), opacity, dtype=dtype)
-        m = numpy.full((h, w), mask_val, dtype=dtype)
-        comp = numpy.concatenate((c, a[..., None]), axis=-1)
+    for dtype, fill, opaque, mask_value in ((numpy.uint16, 42000, numpy.iinfo(numpy.uint16).max, 32768), (numpy.float32, 0.75, 1.0, 0.25)):
+        rgb = numpy.full((h, w, 3), fill, dtype=dtype)
+        layer_alpha = numpy.full((h, w), opaque, dtype=dtype)
+        expected_mask = numpy.full((h, w), mask_value, dtype=dtype)
+        layer = PixelLayer(name="Layer", color=rgb, alpha=layer_alpha, mask=Some(expected_mask))
         doc_path = tmp_path / f"layered_{dtype.__name__}.tif"
-        settled(Document(layers=(PixelLayer(name="Layer", color=c, alpha=a, mask=Some(m)),), composite=comp, colorspace="sRGB - Display", density=72.0 / 0.0254).written(doc_path, ocio_config))
-        decoded = settled(Document.read(doc_path, colorspace="sRGB - Display"))
+        layer_composite = numpy.concatenate((rgb, layer_alpha[..., None]), axis=-1)
+        settled(Document(layers=(layer,), composite=layer_composite, colorspace=doc.colorspace, density=doc.density).written(doc_path, ocio_config))
+        decoded = settled(Document.read(doc_path, colorspace=doc.colorspace))
         layer0 = decoded.layers[0]
         assert isinstance(layer0, PixelLayer)
-        numpy.testing.assert_allclose(layer0.color, c, atol=1e-6)
+        numpy.testing.assert_allclose(layer0.color, rgb, atol=1e-6)
         (decoded_mask,) = layer0.mask.to_list()
-        numpy.testing.assert_allclose(decoded_mask, m, atol=1e-6)
-
-    seq.iter(roundtrip)(((numpy.uint16, 42000, numpy.iinfo(numpy.uint16).max, 32768), (numpy.float32, 0.75, 1.0, 0.25)))
+        numpy.testing.assert_allclose(decoded_mask, expected_mask, atol=1e-6)
 
 
 def test_linear_raw_writes_dng_tags_and_refuses_singular_basis(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
@@ -247,6 +257,21 @@ def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_a
     rewritten = settled(Multilayer.read(path))
     assert any(layer.name == "Main" for layer in rewritten.layers)
     assert (rewritten.parts[0].full_width, rewritten.parts[0].full_height) == (6, 4)
+
+
+def test_rebasing_mixed_exr_keeps_exact_integer_ids_and_native_pixel_types(tmp_path: pathlib.Path) -> None:
+    """Channel renames and a display-window rebase preserve UINT, HALF, and FLOAT samples exactly."""
+    path = tmp_path / "overscan.exr"
+    ids = numpy.array([[0, 1, 2**24 + 1, 2**32 - 1]], dtype=numpy.uint32)
+    depth = numpy.nextafter(numpy.ones_like(ids, dtype=numpy.float32), numpy.float32(2))
+    red = numpy.full_like(ids, 0.5, dtype=numpy.float16)
+    OpenEXR.File({}, {"Object.ID": ids, "Depth.V": depth, "Beauty.R": red}).write(str(path))
+    settled(Multilayer.rewritten(path, Some(OpenImageIO.ROI(1, 3, 0, 1)), lambda names: tuple(name.replace("Depth.V", "Depth.Z") for name in names)))
+    with OpenEXR.File(str(path), separate_channels=True) as delivered:
+        planes = delivered.channels()
+        numpy.testing.assert_array_equal(planes["Object.ID"].pixels, ids, strict=True)
+        numpy.testing.assert_array_equal(planes["Depth.Z"].pixels, depth, strict=True)
+        numpy.testing.assert_array_equal(planes["Beauty.R"].pixels, red, strict=True)
 
 
 def test_multilayer_fingerprint_filters_metadata_without_excluding_pixels(tmp_path: pathlib.Path, beauty_depth_parts: tuple[tuple[Pass, ...], ...]) -> None:
@@ -329,9 +354,6 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
     mv_multi = Multilayer(path=crypto_path, parts={0: mv_spec})
     assert len(refused(Matte.found(mv_multi, header=multi.parts[0]), Reason.OUTSIDE)) == 1
 
-    assert Plain(codec=Codec.PIZ).lossy is False
-    assert Plain(codec=Codec.PXR24).lossy is True
-
     groups = ((b"Crypto64", 0, struct.pack("<QBQ", 0x100000001, 0, 1)), (b"Crypto32", 1, struct.pack("<IBI", 0x12345678, 0, 1)), (b"CryptoVar", 2, bytes((0x85, 0x02, 0, 1))))
     payload = struct.pack("<IiBB10sB7siiii", 0, 2, 10, 8, b"asset/hero", 6, b"villain", 1, 0, 1, len(groups)) + b"".join(
         struct.pack("<iB", 1, len(channel)) + channel + struct.pack("<iB4sBI14sI6sBi", 1, 4, b"name", lifetime, 14, b"murmurhash3_32", 6, b"uint32", scheme, 2) + entries + b"\x01"
@@ -351,14 +373,3 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
     assert decoded_manifest.groups[2].lifetime is IdLifetime.STABLE
     assert decoded_manifest.groups[2].entries[261] == ("asset/hero",)
     assert decoded_manifest.groups[2].entries[262] == ("asset/villain",)
-
-    # Blender 5.4 namespace-prefixed display interop ID CICP resolution
-    rec2020_cfg = PyOpenColorIO.Config()
-    rec2020_cfg.setVersion(2, 5)
-    rec2020_disp = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="Rec.2020")
-    rec2020_disp.setInteropID("blender:g24_rec2020_display")
-    rec2020_cfg.addColorSpace(rec2020_disp)
-    rec2020_png = tmp_path / "rec2020.png"
-    settled(ImageFile(pixels=numpy.full((2, 2, 3), 0.5, dtype=numpy.float32), colorspace="Rec.2020").written(rec2020_png, Storage(depth=Depth.UINT8), {}, rec2020_cfg))
-    cicp = settled(images.opened(rec2020_png, lambda image: Ok(tuple(image.spec().getattribute("CICP")))))
-    assert cicp == (9, 14, 0, 1)

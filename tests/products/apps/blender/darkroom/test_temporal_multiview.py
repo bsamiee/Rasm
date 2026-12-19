@@ -1,6 +1,6 @@
 """Sparse-vs-dense temporal parity across two active view layers and two native stereo views."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from itertools import product, starmap
 from pathlib import Path
 import subprocess
@@ -9,12 +9,13 @@ import bpy
 import numpy
 import pytest
 
-from rasm.blender.render.sessions.planning import RenderScope, Sent
+from rasm.blender.render.sessions.planning import RenderScope
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
-from rasm.rendering.batch.host import HostCommands, RunCommand
-from rasm.rendering.batch.queue import Ending
-from rasm.rendering.batch.supervision import LocalMachine, Run
+from rasm.blender_host.plugin import Installed
+from rasm.records.stores import RecordFile
+from rasm.rendering.batch.queue import Progress, RenderQueue
+from rasm.rendering.batch.supervision import LocalMachine
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -23,14 +24,18 @@ from rasm.testing.outcomes import settled
 @pytest.mark.blender_replay
 @pytest.mark.timeout(180)
 def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_views(
+    installed: Installed,
     camera_scene: bpy.types.Scene,
-    motion_scene: tuple[bpy.types.Object, tuple[tuple[int, int, float], ...]],
+    motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     blender_artifacts: Path,
-    prepare_queue: Callable[[Path, RenderScope], tuple[HostCommands, Sent]],
+    prepare_queue: Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, tuple[str, ...], RecordFile[Progress]]],
 ) -> None:
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
     assert layer is not None
+    succeeded = installed("rasm.rendering.batch.queue").Ending.SUCCEEDED
+    scope = installed("rasm.blender.render.sessions.planning").RenderScope.SCENE
+    machine = installed("rasm.rendering.batch.supervision").LocalMachine(retries=0, sampled=False)
 
     configure_cycles_cpu(camera_scene, threads=2)
     quad, _ = motion_scene
@@ -65,17 +70,14 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         source = output / "Motion_001.blend"
         camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (frames.start, frames[-1], frames.step)
         camera_scene.frame_set(frames.start)
-        assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
-        host, sent = prepare_queue(output, RenderScope.SCENE)
-        job = Run(queue=sent.issued[0], target=LocalMachine(retries=0, sampled=False))
-        command = host.argv(RunCommand.SUPERVISE, job)
+        _, command, receipt = prepare_queue(source, scope, machine)
         log = blender_artifacts / f"{mode}.stdout"
         with log.open("wb") as output_stream:
-            rendered = subprocess.run((command[0], "--offline-mode", *command[1:]), stdout=output_stream, stderr=subprocess.STDOUT, timeout=90)
+            rendered = subprocess.run(command, stdout=output_stream, stderr=subprocess.STDOUT, timeout=90)
         assert rendered.returncode == 0, log.read_text(encoding="utf-8", errors="replace")
 
-        progress = settled(host.progress(job.key_for(sent.queue, host).hex()).read())
-        assert progress.ending is Ending.SUCCEEDED, progress
+        progress = settled(receipt.read())
+        assert progress.ending is succeeded, progress
 
         root = output / source.stem
         expected = {Path(f"v{version:03}", name, "beauty", f"{frame:04}{suffix}.exr") for version in (1, 2) for name in layers for suffix in suffixes for frame in frames}

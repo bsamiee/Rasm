@@ -7,7 +7,7 @@ from math import sqrt, tau
 from typing import Annotated, Final, override
 
 import bpy
-from expression import NOTHING, Some
+from expression import Some
 import msgspec
 
 from rasm.blender.nodes.content import Ramp
@@ -327,7 +327,7 @@ class Shapes(CompositorRecord, frozen=True, kw_only=True):
         regions: dict[MenuItem, Term] = {
             FRAME: (0.0, 0.0, 0.0),
             FIGURE.item: figured(shell, frame, FIGURE).packed,
-            BOOLEAN.item: Bounded.of(shell.menu(BOOLEAN, OPERATION, cases={MenuItem.of(join): base.joined(cutter, seam, join).packed for join in Join})).packed,
+            BOOLEAN.item: shell.menu(BOOLEAN, OPERATION, cases={MenuItem.of(join): base.joined(cutter, seam, join).packed for join in Join}),
             MORPH.item: figured(shell, frame, MORPH, START).morphed(figured(shell, frame, MORPH, END), shell.input(MORPH, PROGRESS)).packed,
             LIGHTNING.item: reduce(Bounded.nearer, (fork(index) for index in range(self.branches)), subdivided(start, end, xyz(radius, radius), 0)).packed,
             WINDOW.item: box(frame.point - extent * 0.5, width - margin, height - margin, shell.input(WINDOW, ROUNDNESS)).packed,
@@ -338,11 +338,9 @@ class Shapes(CompositorRecord, frozen=True, kw_only=True):
         ((noise, _),) = textured(shell, EDGE_NOISE, self.edge_noise, frame.point, 0.0, shell.input(SEED), streams=(stream(Shapes.edge_noise),))
         displaced = region.distance - (noise * 2.0 - 1.0) * shell.input(ROUGHNESS)
         signed = switched(invert, displaced, -displaced)
+        width = Some(switched(invert, region.width, softness + pixel))
         whole = selection.at(FRAME.name)
-        grown, inner, outer = (
-            switched(whole, switched(invert, coverage(signed, Some(region.width), softness, pixel, growth), coverage(signed, NOTHING, softness, pixel, growth)), 1.0 - invert)
-            for growth in (0.0, ring(GAP), ring(GAP) + ring(RING_WIDTH))
-        )
+        grown, inner, outer = (switched(whole, coverage(signed, width, softness, pixel, growth), 1.0 - invert) for growth in (0.0, ring(GAP), ring(GAP) + ring(RING_WIDTH)))
 
         def read(*path: Step) -> Expr:
             return shell.input(FILL, *path)
@@ -358,7 +356,9 @@ class Shapes(CompositorRecord, frozen=True, kw_only=True):
         ramp = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", extended),), content=Some(self.ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
         graded = ramp.keyed(item_key(FILL.key, GRADIENT.key, Shapes.ramp))
         across, up = (MapRange(interpolation_type="SMOOTHERSTEP").node(frame.fraction[axis]) for axis in ("X", "Y"))
-        distance, cell, thickness = gridded(partial(read, CELLS, LATTICE), frame.point)
+        lattice_input = partial(read, CELLS, LATTICE)
+        thickness = lattice_input(LINE)
+        distance, cell = lattice(frame.point, lattice_input(CELL_WIDTH), lattice_input(CELL_HEIGHT), lattice_input(COURSE), thickness)
         weight = shell.menu(
             FILL,
             CELLS,
@@ -397,13 +397,6 @@ def figure(key: str, primitive: InterfacePanel, description: str, position: tupl
 
 
 # --- [FIELDS]
-
-
-def gridded(read: Callable[[Socket], Expr], point: Expr) -> tuple[Expr, Expr, Expr]:
-    """Returns the lattice distance, cell index, and line width of a `GRID` panel at a point, every second course shifted."""
-    thickness = read(LINE)
-    distance, cell = lattice(point, read(CELL_WIDTH), read(CELL_HEIGHT), read(COURSE), thickness)
-    return distance, cell, thickness
 
 
 def figured(shell: GraphInputs, frame: FrameSpace, *path: Step) -> Bounded:

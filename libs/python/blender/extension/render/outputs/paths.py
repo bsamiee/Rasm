@@ -213,42 +213,13 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 
     def path(self, scene: bpy.types.Scene, day: datetime.date, saving: Option[Path] = NOTHING) -> Outcome[OutputPath]:
         """Returns stored render path, else composes scene settings at day for the file being saved or the session file."""
-        blend = saving.or_else_with(lambda: BlendFile.read().path)
 
-        def resolved(native: str, folder: str) -> Outcome[tuple[str, Path]]:
-            base = Path(bpy.path.abspath(folder, start=blend.map(lambda file: str(file.parent)).to_optional()))
-            return Ok((native, base)) if base.is_absolute() else Error(Fault.of(HostReason.REQUIRED, f"saved file or absolute output folder, {folder} resolving against the working directory"))
+        def composed() -> Outcome[OutputPath]:
+            blend = saving.or_else_with(lambda: BlendFile.read().path)
+            outputs = self.attached.struct(scene)
+            return _root(outputs, blend).bind(lambda root: OutputPath.of(outputs, scene, root, blend, day))
 
-        def root(outputs: Outputs) -> Outcome[tuple[str, Path]]:
-            def directory(project: bpy.types.BlenderProject) -> Option[str]:
-                return (
-                    Some(project.root_path)
-                    if outputs.variable == PROJECT_ROOT
-                    else next(
-                        (
-                            Some(item.value)
-                            for item in project.variables
-                            if item.name == outputs.variable
-                            and (isinstance(item, bpy.types.ProjectVariableFilepath) or (isinstance(item, bpy.types.ProjectVariableString) and item.subtype == "FILEPATH"))
-                        ),
-                        NOTHING,
-                    )
-                )
-
-            return (
-                option
-                .of_optional(bpy.data.project)
-                .bind(directory)
-                .map(lambda folder: resolved(f"{{{outputs.variable}}}", folder))
-                .default_with(lambda: Error(Fault.of(Reason.ABSENT, "Blender project path variable", member=outputs.variable)))
-                if outputs.use_variable
-                else rooted(bpy.types.Preferences, bpy.context)
-                .map(lambda preferences: preferences.filepaths.render_output_directory)
-                .bind(lambda folder: resolved(os.fsdecode(bpy.path.template_escape(folder)), folder))
-            )
-
-        outputs = self.attached.struct(scene)
-        return self.stored.read(scene).bind(lambda held: held.map(Ok).default_with(lambda: root(outputs).bind(lambda found: OutputPath.of(outputs, scene, found, blend, day))))
+        return self.stored.read(scene).bind(lambda held: held.map(Ok).default_with(composed))
 
     @staticmethod
     def node(path: OutputPath, layer: str, output: Output, passes: tuple[str, ...], *, layered: bool) -> Outcome[NodePaths]:
@@ -286,6 +257,44 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [PATHS]
+
+
+def _project_directory(project: bpy.types.BlenderProject, name: str) -> Option[str]:
+    match name:
+        case value if value == PROJECT_ROOT:
+            return Some(project.root_path)
+        case _:
+            return next(
+                (
+                    Some(item.value)
+                    for item in project.variables
+                    if item.name == name and (isinstance(item, bpy.types.ProjectVariableFilepath) or (isinstance(item, bpy.types.ProjectVariableString) and item.subtype == "FILEPATH"))
+                ),
+                NOTHING,
+            )
+
+
+def _root(outputs: Outputs, blend: Option[Path]) -> Outcome[tuple[str, Path]]:
+    def resolved(paths: tuple[str, str]) -> Outcome[tuple[str, Path]]:
+        native, folder = paths
+        base = Path(bpy.path.abspath(folder, start=blend.map(lambda file: str(file.parent)).to_optional()))
+        return Ok((native, base)) if base.is_absolute() else Error(Fault.of(HostReason.REQUIRED, f"saved file or absolute output folder, {folder} resolving against the working directory"))
+
+    match outputs.use_variable:
+        case True:
+            return (
+                option
+                .of_optional(bpy.data.project)
+                .bind(lambda project: _project_directory(project, outputs.variable))
+                .to_result_with(lambda: Fault.of(Reason.ABSENT, "Blender project path variable", member=outputs.variable))
+                .bind(lambda folder: resolved((f"{{{outputs.variable}}}", folder)))
+            )
+        case False:
+            return (
+                rooted(bpy.types.Preferences, bpy.context)
+                .map(lambda preferences: preferences.filepaths.render_output_directory)
+                .bind(lambda folder: resolved((os.fsdecode(bpy.path.template_escape(folder)), folder)))
+            )
 
 
 def today() -> datetime.date:
@@ -483,29 +492,25 @@ def file_output_path(
 ) -> Outcome[Path]:
     """Resolves the producing node's native paths for the requested render mode and view."""
     directory = node.directory
-    separator = "" if directory.endswith((os.sep, os.altsep or os.sep)) else os.sep
+    separator = os.sep if directory and not directory.endswith(("/", "\\")) else ""
     base = _path_bytes(f"{directory}{separator}{node.file_name}{item.map(lambda held: held.name).default_value('')}")
 
-    def chosen(paths: tuple[Path, ...]) -> Outcome[Path]:
-        match tuple(dict.fromkeys(paths)):
-            case (path,):
-                return Ok(path)
-            case candidates:
-                return Error(Fault.of(Reason.UNMET, node, candidates, member="render mode for distinct still and animation paths"))
+    def predicted(suffix: str, *, animated: bool) -> Outcome[Path]:
+        text, number = (base, frame) if animated else (_path_frame(base, frame, 0), None)
+        return image_path(scene, text, suffix, view, use_extension=node.use_file_extension, animation_frame=number, node=node).map(Path)
 
-    return (
-        extension(settings)
-        .to_result_with(lambda: Fault.of(Reason.OUTSIDE, settings, settings.file_format, member="still image extension"))
-        .bind(
-            lambda suffix: accumulated(
-                image_path(scene, base if animated else _path_frame(base, frame, 0), suffix, view, use_extension=node.use_file_extension, animation_frame=frame if animated else None, node=node).map(
-                    Path
+    def chosen(suffix: str) -> Outcome[Path]:
+        match animation:
+            case Some(mode):
+                return predicted(suffix, animated=mode)
+            case _:
+                return joined(
+                    lambda still, animated: Ok(still) if still == animated else Error(Fault.of(Reason.UNMET, node, (still, animated), member="render mode for distinct still and animation paths")),
+                    predicted(suffix, animated=False),
+                    predicted(suffix, animated=True),
                 )
-                for animated in animation.map(lambda mode: (mode,)).default_value((False, True))
-            )
-        )
-        .bind(chosen)
-    )
+
+    return extension(settings).to_result_with(lambda: Fault.of(Reason.OUTSIDE, settings, settings.file_format, member="still image extension")).bind(chosen)
 
 
 # --- [RENAMES]

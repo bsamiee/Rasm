@@ -13,7 +13,7 @@ from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetSampling, AddPresetViewportSampling
 from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
-from expression import Some
+from expression import snd, Some
 
 from rasm.blender.commands.placements import Placement, PopupKind, PopupTarget
 from rasm.blender.render.layers.freestyle import FREESTYLE
@@ -25,6 +25,7 @@ from rasm.blender.render.outputs.formats import format_listing
 from rasm.blender.render.outputs.framing import camera_border, FrameSize, Framing, selection_border
 from rasm.blender.render.outputs.paths import output_replace, output_version, ScenePaths
 from rasm.blender.render.outputs.results import Finishing, rewrite
+from rasm.blender.render.review.history import RenderHistory
 from rasm.blender.render.sessions.dispatch import QueueRun
 from rasm.blender.render.sessions.execution import RenderSlots
 from rasm.blender.render.sessions.members import Category
@@ -39,13 +40,12 @@ from rasm.blender.ui.layout.sections import Section
 
 from ..catalog import effect_chain
 from ..effects.finish.dither import diffuse
-from ..review.results import history
 from .temporal import temporal_denoise
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _passes: Final = RoutingRow()
-_export: Final = Export(selected=lambda identity, context: history.history.selected(identity, context).map(lambda held: held[1]), layering=(effect_chain.stacks.layering, RoutingRow.layering))
+_export: Final = Export(selected=lambda identity, context: RenderHistory.selected(identity, context).map(snd), layering=(effect_chain.stacks.layering, _passes.layering))
 _render_sets: Final = RenderSet(
     capture=EffectSetups(effects=effect_chain.rows, tile=Some(effect_chain.tiles.icon)),
     categories=(
@@ -94,6 +94,7 @@ _render_sets: Final = RenderSet(
                 *AddPresetPerformance.preset_values,
                 ("cycles", "use_auto_tile"),
                 ("render", "compositor_device"),
+                ("render", "compositor_precision"),
                 ("render", "compositor_denoise_device"),
                 ("render", "compositor_denoise_preview_quality"),
                 ("render", "compositor_denoise_final_quality"),
@@ -104,12 +105,15 @@ _render_sets: Final = RenderSet(
         Category(key="output_format", settings=(("render", "image_settings"),)),
     ),
 )
-_checks: Final = Preflight()
-_batch: Final = QueueRun(sets=_render_sets, render=effect_chain.render.rendered, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
 _slots: Final = RenderSlots(render=effect_chain.render.rendered)
+_batch: Final = QueueRun(sets=_render_sets, render=_slots.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
+_production_panels: Final = (
+    Panel(section=_render_sets.section, at=Beside(RENDER_PT_color_management)),
+    Panel(section=_batch.section, at=Beside(RENDER_PT_color_management), children=(Preflight().section, temporal_denoise.section)),
+)
 _exports: Final = tuple(OperatorButton(target=command) for command in (_export.still, _export.linear, *_export.layered))
 render_picture: Final = OperatorButton(target=_slots.rendering, keywords={"text": "Render Picture"}, icon=Some("RENDER_STILL"))
-production: Final = (_render_sets.section, _batch.section, _checks.section, temporal_denoise.section)
+production: Final = tuple(section for panel in _production_panels for section in (panel.section, *panel.children))
 delivery: Final = Section(
     key="deliver_files",
     title=Some("Deliver"),
@@ -127,7 +131,6 @@ rows: Final = (
     _export,
     PresetMenu(source=format_listing),
     _render_sets,
-    _checks,
     _batch,
     temporal_denoise,
     _slots,
@@ -144,8 +147,7 @@ rows: Final = (
     Panel(section=_passes.section(), at=Child(parent=VIEWLAYER_PT_layer_passes), copies=(PanelCopy(at=Child(parent=CYCLES_RENDER_PT_passes)),)),
     Panel(section=LAYERS, at=Child(parent=VIEWLAYER_PT_layer), children=(OVERRIDES, COLLECTIONS)),
     Panel(section=FREESTYLE, at=Child(parent=VIEWLAYER_PT_freestyle)),
-    Panel(section=_render_sets.section, at=Beside(RENDER_PT_color_management)),
-    Panel(section=_batch.section, at=Beside(RENDER_PT_color_management), children=(_checks.section, temporal_denoise.section)),
+    *_production_panels,
     Panel(section=_slots.section, at=Beside(IMAGE_PT_render_slots)),
 )
 

@@ -7,7 +7,7 @@ from enum import auto, StrEnum
 from pathlib import Path
 import socket
 import socketserver
-from threading import Event, Lock, Thread
+from threading import Condition, Thread
 from typing import Annotated, Final, override
 from uuid import UUID, uuid4
 
@@ -74,54 +74,47 @@ class QueueControl:
 
     def __init__(self) -> None:
         """Starts in the rendering phase without a worker."""
-        self._lock = Lock()
-        self._cancelled = Event()
+        self._changed = Condition()
+        self._cancelled = False
         self._phase: Request | None = Request.STOP
-        self._worker: Callable[[], object] | None = None
 
     @property
     def stopped(self) -> bool:
         """Reports whether the request cancelling the current phase was accepted."""
-        return self._cancelled.is_set()
+        return self._cancelled
 
     def request(self, request: Request) -> bool:
         """Applies a request if its phase is current."""
-        with self._lock:
+        with self._changed:
             match request:
                 case Request.PROBE:
                     return self._phase is Request.STOP and not self.stopped
                 case self._phase if not self.stopped:
-                    self._cancelled.set()
-                    cancel = self._worker
+                    self._cancelled = True
+                    self._changed.notify_all()
+                    return True
                 case _:
                     return False
-        match cancel:
-            case None:
-                pass
-            case _:
-                cancel()
-        return True
 
-    @contextmanager
-    def worker(self, cancel: Callable[[], object]) -> Generator[None]:
-        """Registers the worker's cancellation action for the duration of its wait."""
-        with self._lock:
-            self._worker = cancel
-        try:
-            yield
-        finally:
-            with self._lock:
-                self._worker = None
+    def wait(self, delay: timedelta, ready: Callable[[], bool] = lambda: False) -> bool:
+        """Wakes on cancellation, a ready worker, or timeout."""
+        with self._changed:
+            return self._changed.wait_for(lambda: self.stopped or ready(), delay.total_seconds())
+
+    def wake(self) -> None:
+        """Notifies the supervisor when its worker exits."""
+        with self._changed:
+            self._changed.notify_all()
 
     def finish(self, phase: Request | None) -> bool:
         """Closes the current phase, opens the next one unless stopped, and reports whether the closed phase completed."""
-        with self._lock:
+        with self._changed:
             self._phase = None if self.stopped else phase
             return not self.stopped
 
     def power(self, delay: timedelta) -> bool:
         """Claims the power action if cancellation loses to the deadline."""
-        self._cancelled.wait(delay.total_seconds())
+        self.wait(delay)
         return self.finish(None)
 
 

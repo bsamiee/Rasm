@@ -12,33 +12,18 @@ from rasm.blender.nodes.groups import placed
 from rasm.blender.nodes.images import Loaded
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.reconcile import NodeGroup
 from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
 from rasm.blender.render.compositor.color_ops import COLOR_INPUT, with_alpha
 from rasm.blender.render.compositor.coordinates import PixelGrid, uv_mapped
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.inputs import FRAME_ASPECT, FRAME_SCALE, GraphInputs, path_key, toggled, value
-from rasm.blender.render.compositor.masks import (
-    ASPECT_SOCKET,
-    centered_stroke,
-    KEY,
-    luminance,
-    outlined,
-    QUALIFIED_ITEM,
-    QUALIFIER,
-    qualifier,
-    relayed,
-    SCALE_SOCKET,
-    SHAPE,
-    SHAPED_ITEM,
-    TRANSITION,
-    TRANSITIONED_ITEM,
-    wipe,
-)
+from rasm.blender.render.compositor.masks import ASPECT_SOCKET, centered_stroke, KEY, KEYING, luminance, relayed, SCALE_SOCKET
 from rasm.imaging.analysis.metering import Reach, Samples
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.files.buffers import fitted, pixels, rgba
 from rasm.imaging.files.images import read_file
-from rasm.records.faults import combined, joined, Outcome
+from rasm.records.faults import accumulated, joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -55,9 +40,7 @@ BURN: Final = InterfacePanel.of(
 )
 
 ALPHA_SOURCE: Final = MenuItem(name="Alpha", description="Isolate pixels by entering alpha")
-MASK_SOURCE: Final = Socket(
-    key="source", kind=bpy.types.NodeSocketMenu, description="Mask driving isolation", default_value=ALPHA_SOURCE.name, items=(ALPHA_SOURCE, SHAPED_ITEM, QUALIFIED_ITEM, TRANSITIONED_ITEM)
-)
+MASK_SOURCE: Final = Socket(key="source", kind=bpy.types.NodeSocketMenu, description="Mask driving isolation", default_value=ALPHA_SOURCE.name, items=(ALPHA_SOURCE, *(item for item, _, _ in KEYING)))
 INVERT: Final = Socket(key="invert", kind=bpy.types.NodeSocketBool, description="Isolate mask complement")
 THRESHOLD: Final = Socket(key="threshold", kind=bpy.types.NodeSocketFloatFactor, description="Mask cutoff separating isolated interior from exterior", default_value=0.5)
 OUTLINE_WIDTH: Final = Socket(key="outline_width", kind=bpy.types.NodeSocketFloat, description="Boundary SDF outline width in pixels", min_value=0.0, default_value=2.0)
@@ -68,9 +51,7 @@ EXTERIOR_HATCH_OPACITY: Final = Socket(key="opacity", kind=bpy.types.NodeSocketF
 HATCH: Final = InterfacePanel.of(
     "hatch", Interface(inputs=(HATCH_SPACING, HATCH_DUTY, EXTERIOR_HATCH_OPACITY, EXTERIOR_HATCH_COLOR)), description="Diagonal hatch across exterior pixels", toggle=Some(True)
 )
-SHAPE_PANEL: Final = InterfacePanel.of("shape", SHAPE, name=SHAPED_ITEM.name, description=SHAPED_ITEM.description)
-QUALIFIER_PANEL: Final = InterfacePanel.of("qualifier", QUALIFIER, name=QUALIFIED_ITEM.name, description=QUALIFIED_ITEM.description)
-TRANSITION_PANEL: Final = InterfacePanel.of("transition", TRANSITION, name=TRANSITIONED_ITEM.name, description=TRANSITIONED_ITEM.description)
+KEY_PANELS: Final = tuple(InterfacePanel.of(item.name.lower(), interface, name=item.name, description=item.description) for item, interface, _ in KEYING)
 
 AUTO_GAIN: Final = Socket(key="auto_gain", kind=bpy.types.NodeSocketBool, description="Scale differences automatically from the 96th-percentile Reach", default_value=True)
 GAIN: Final = Socket(key="gain", kind=bpy.types.NodeSocketFloat, description="Manual gain scaling (after - before) around 0.5 gray", min_value=0.0, default_value=1.0)
@@ -102,9 +83,8 @@ class Contours(CompositorRecord, frozen=True, kw_only=True):
             positive = math("MAXIMUM", level, Samples.floor)
             zone = math("FLOOR", math("LOGARITHM", positive / GRAY, 2.0) / shell.input(STEP))
             grid = PixelGrid.of(zone)
-            right = uv_mapped(zone, grid.at((1.0, 0.0, 0.0), grid.inverse), interpolation="Nearest", extension=("Extend", "Extend"))["Red"]
-            up = uv_mapped(zone, grid.at((0.0, 1.0, 0.0), grid.inverse), interpolation="Nearest", extension=("Extend", "Extend"))["Red"]
-            core = math("MAXIMUM", abs(zone - right) > 0.5, abs(zone - up) > 0.5)
+            adjacent = (uv_mapped(zone, grid.at(step, grid.inverse), interpolation="Nearest", extension=("Extend", "Extend"))["Red"] for step in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+            core = math("MAXIMUM", *(abs(zone - neighbor) > 0.5 for neighbor in adjacent))
             smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", centered_stroke(core, shell.input(CONTOUR_WIDTH))),), socket="Image", socket_type=bpy.types.NodeSocketColor)[
                 "Red"
             ]
@@ -125,17 +105,16 @@ class Isolation(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Leaves the isolated mask interior intact, dims and hatches the exterior, and draws an SDF outline on the boundary."""
         source = shell.color
-        aspect, scale = shell.input(FRAME_ASPECT), shell.input(FRAME_SCALE)
+        frame = {COLOR_INPUT.key: source, ASPECT_SOCKET.key: shell.input(FRAME_ASPECT), SCALE_SOCKET.key: shell.input(FRAME_SCALE)}
 
-        def built(shaped_key: Expr, qualified_key: Expr, wiped_key: Expr) -> Expr:
-            selected = shell.menu(MASK_SOURCE, cases={ALPHA_SOURCE: source["Alpha"], SHAPED_ITEM: shaped_key, QUALIFIED_ITEM: qualified_key, TRANSITIONED_ITEM: wiped_key})
+        def built(keys: tuple[Expr, ...]) -> Expr:
+            selected = shell.menu(MASK_SOURCE, cases={ALPHA_SOURCE: source["Alpha"], **dict(zip(MASK_SOURCE.items[1:], keys, strict=True))})
             key = switched(shell.input(INVERT), selected, math("SUBTRACT", 1.0, selected, clamp=True))
             inside = 1.0 - (key < shell.input(THRESHOLD))
             outside = 1.0 - inside
             signed = Expr(kind=bpy.types.CompositorNodeMaskToSDF, inputs=(("Mask", inside),), socket="SDF")
             peak = Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", inside), ("Channel", "Red")), socket="Maximum")
-            floor = Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", inside), ("Channel", "Red")), socket="Minimum")
-            has_boundary = (peak > 0.5) * (floor < 0.5)
+            has_boundary = (peak > 0.5) * (peak.at("Minimum") < 0.5)
             raw_outline = has_boundary * math("MULTIPLY_ADD", abs(signed), -1.0, shell.input(OUTLINE_WIDTH) * 0.5, clamp=True)
             outline = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", raw_outline),), socket="Image", socket_type=bpy.types.NodeSocketColor)["Red"]
             dimmed = vector("SCALE", source, 1.0 - shell.input(DIM))
@@ -143,13 +122,10 @@ class Isolation(CompositorRecord, frozen=True, kw_only=True):
             exterior = switched(shell.input(HATCH), dimmed, mixed(stripes * shell.input(HATCH, EXTERIOR_HATCH_OPACITY), dimmed, shell.input(HATCH, EXTERIOR_HATCH_COLOR)))
             return with_alpha(mixed(outline, mixed(outside, source, exterior), shell.input(OUTLINE_COLOR)), 1.0)
 
-        qualified = qualifier(shell.config).map(lambda group: placed(group, relayed(lambda key: source if key == COLOR_INPUT.key else shell.input(QUALIFIER_PANEL, key), group.interface), KEY.key))
-        wiped = wipe().map(
-            lambda group: placed(
-                group, {COLOR_INPUT.key: source, ASPECT_SOCKET.key: aspect, SCALE_SOCKET.key: scale, **{socket.key: shell.input(TRANSITION_PANEL, socket) for socket in TRANSITION.inputs}}, KEY.key
-            )
-        )
-        return combined(built, outlined(source, aspect, scale, partial(shell.input, SHAPE_PANEL)), qualified, wiped)
+        def placed_key(panel: InterfacePanel, group: NodeGroup) -> Expr:
+            return placed(group, relayed(lambda key: frame[key] if key in frame else shell.input(panel, key), group.interface), KEY.key)
+
+        return accumulated(build(shell.config).map(partial(placed_key, panel)) for panel, (_, _, build) in zip(KEY_PANELS, KEYING, strict=True)).map(built)
 
     requested = staticmethod(precise)
 
@@ -219,7 +195,7 @@ contours: Final = CompositorEffect(
 )
 isolation: Final = CompositorEffect(
     Isolation,
-    interface=Interface(inputs=(MASK_SOURCE, INVERT, THRESHOLD, OUTLINE_WIDTH, OUTLINE_COLOR, DIM), panels=(HATCH, SHAPE_PANEL, QUALIFIER_PANEL, TRANSITION_PANEL)),
+    interface=Interface(inputs=(MASK_SOURCE, INVERT, THRESHOLD, OUTLINE_WIDTH, OUTLINE_COLOR, DIM), panels=(HATCH, *KEY_PANELS)),
     mix=Mix.RESULT,
     synonyms=("mask", "matte", "outline", "sdf", "selection", "solo", "isolate", "hatch", "diagnostic"),
     main=path_key(DIM),

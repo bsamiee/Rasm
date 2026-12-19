@@ -45,8 +45,9 @@ def test_chart_placement_findings_detect_reversed_skewed_wide_and_clipped_geomet
         (((0.45, 0.6), (0.55, 0.6), (0.95, 0.2), (0.05, 0.2)), lambda item: isinstance(item, Skewed) and (item.narrowest < math.radians(60.0) or item.widest > math.radians(120.0))),
         (((-0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (-0.2, 0.2)), lambda item: isinstance(item, Clipped) and bool(item.patches)),
     )
-    missing = [corners for corners, predicate in cases for rows in (settled(ChartPlacement(quad=Quad(corners=corners)).findings(1.0)).to_list(),) if len(rows) != 1 or not any(map(predicate, rows[0]))]
-    assert not missing
+    for corners, describes in cases:
+        (findings,) = settled(ChartPlacement(quad=Quad(corners=corners)).findings(1.0)).to_list()
+        assert any(map(describes, findings)), corners
 
     wide_view = PanoramaView(source=Equirectangular(), view=Rectilinear(aspect=1.5, field_of_view=math.radians(135.0)))
     pano_quad = Quad.of(wide_view.to_panorama(clean.quad.samples))
@@ -95,10 +96,11 @@ def test_calibration_fit_recovers_exact_matrix_inverts_normalizes_and_refuses_si
 
     fit = settled(Calibration.fit(pairs))
     numpy.testing.assert_allclose(fit.color_matrix, truth, atol=1e-9)
-    report = settled(fit.evaluate(pairs, ocio_config, WorkingSpace(name="Linear Rec.709 (sRGB)", interop_id="lin_rec709_scene")))
+    working = WorkingSpace(name="Linear Rec.709 (sRGB)", interop_id="lin_rec709_scene")
+    report = settled(fit.evaluate(pairs, ocio_config, working))
     assert report.max_delta_e == pytest.approx(0.0, abs=1e-7)
     poly14 = settled(PolynomialCalibration.fit(pairs, terms=14))
-    poly_report = settled(poly14.evaluate(pairs, ocio_config, WorkingSpace(name="Linear Rec.709 (sRGB)", interop_id="lin_rec709_scene")))
+    poly_report = settled(poly14.evaluate(pairs, ocio_config, working))
     assert poly_report.terms == 14
     assert poly_report.max_delta_e == pytest.approx(0.0, abs=1e-6)
     numpy.testing.assert_allclose(numpy.array(fit.inverted.color_matrix) @ numpy.array(fit.color_matrix), numpy.eye(3), atol=1e-11)

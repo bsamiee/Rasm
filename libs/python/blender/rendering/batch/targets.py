@@ -1,5 +1,6 @@
 """B-Renderon queues and job files."""
 
+from collections.abc import Iterable
 from functools import partial
 from pathlib import Path, PurePath
 from typing import Final
@@ -13,7 +14,7 @@ from rasm.records.stores import committed, RecordFile
 
 from .host import HostCommands, Program, RunCommand, RunFile
 from .processes import reaped
-from .queue import RENDER_QUEUE_DECODER, RenderQueue
+from .queue import Job, RENDER_QUEUE_DECODER, RenderQueue
 from .supervision import LocalMachine
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -34,9 +35,14 @@ class Renderon(Case, frozen=True, kw_only=True):
     blender: str = "Default"
 
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
-        """Writes one queue line per frame range, then starts a detached supervisor running B-Renderon on the lines when executable is set, returning the queue path."""
+        """Writes animation jobs and optionally starts B-Renderon under a detached supervisor."""
         stem = queue.stem
-        path = host.path(stem, RunFile.RENDERON)
+        path = host.path(stem, RunFile.RENDERON).absolute()
+
+        def ranges(job: Job) -> Iterable[tuple[int, int]]:
+            frames = job.frames
+            return ((frames.start, frames.end),) if frames.step == 1 or (job.whole_output and frames.step > 0) else ((frame, frame) for frame in frames.numbers)
+
         items = (
             {
                 **dict.fromkeys(("view_layer", "camara", "step", "args_extra", "frames", "script"), ""),
@@ -51,8 +57,22 @@ class Renderon(Case, frozen=True, kw_only=True):
             }
             for job in queue.jobs
             for file in (PurePath(job.file),)
-            for start, end in (((job.frames.start, job.frames.end),) if job.frames.step == 1 else ((frame, frame) for frame in job.frames.numbers))
+            for start, end in ranges(job)
         )
+
+        def write(stage: Path) -> Outcome[None]:
+            with stage.open("wb") as stream:
+                stream.writelines(LINES.encode(item) + b"\n" for item in items)
+            return Ok(None)
+
+        def launch(written: Path) -> Outcome[str]:
+            file = str(written)
+            match self.executable:
+                case None:
+                    return Ok(file)
+                case program:
+                    return host.launch(host.argv(RunCommand.SUPERVISE, Program(key=stem, argv=(program, "-sq", file))), detached=True).map(partial(reaped, file))
+
         return (
             accumulated(
                 Error(Fault.of(Reason.OUTSIDE, type(self), cause, member=member))
@@ -62,15 +82,8 @@ class Renderon(Case, frozen=True, kw_only=True):
                 )
                 if cause
             )
-            .bind(lambda _: committed(path, LINES.encode_lines(items)))
-            .bind(
-                lambda written: (
-                    option
-                    .of_optional(self.executable)
-                    .map(lambda program: host.launch(host.argv(RunCommand.SUPERVISE, Program(key=stem, argv=(program, "-sq", str(written)))), detached=True).map(partial(reaped, str(written))))
-                    .default_value(Ok(str(written)))
-                )
-            )
+            .bind(lambda _: committed(path, write))
+            .bind(launch)
         )
 
 

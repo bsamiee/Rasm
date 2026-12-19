@@ -63,14 +63,13 @@ def _resolved_operator(operator: Operation | str, /) -> Outcome[_Handle]:
     """Resolves either a `category.name` `bl_idname` string or a live `bpy.ops` callable handle."""
     match operator:
         case str(bl_idname):
-            match bl_idname.split(".", 1):
-                case [category, name] if category and name:
-                    try:
-                        return Ok(getattr(getattr(bpy.ops, category), name))
-                    except AttributeError as error:
-                        return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=bl_idname))
-                case _:
-                    return Error(Fault.of(Reason.INVALID, bl_idname, "expected 'category.name' bl_idname"))
+            category, _, name = bl_idname.partition(".")
+            if not (category and name):
+                return Error(Fault.of(Reason.INVALID, bl_idname, "expected 'category.name' bl_idname"))
+            try:
+                return Ok(getattr(getattr(bpy.ops, category), name))
+            except AttributeError as error:
+                return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=bl_idname))
         case _Handle() as handle:
             return Ok(handle)
         case _:

@@ -11,7 +11,6 @@ import PyOpenColorIO
 
 from rasm.imaging.color.luts import cube_split, Lattice, Logarithmic, Rational, Uniform
 from rasm.imaging.color.processors import converted, processor
-from rasm.imaging.files.buffers import applied
 from rasm.records.faults import Outcome
 from rasm.records.stores import content_hash
 
@@ -105,17 +104,18 @@ def suffixed(key: Key, name: str, config: PyOpenColorIO.Config, transform_op: Py
 
 
 def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, domain: tuple[float, float], count: int = 257) -> Outcome[tuple[Points, Points, Points]]:
-    """Samples a channel-separable transform's unoptimized processor on a grey ramp over `domain` into one curve table per RGB channel."""
+    """Evaluates an unoptimized OCIO transform on a grey ramp over `domain`, including diagnostic curve values of identity grades."""
     ramp = numpy.linspace(*domain, count, dtype=numpy.float32)
 
-    def tables(plane: NDArray[numpy.float32]) -> tuple[Points, Points, Points]:
+    def tables(built: PyOpenColorIO.Processor) -> tuple[Points, Points, Points]:
+        plane = numpy.repeat(ramp[:, None], 3, axis=1)
+        if plane.size:
+            built.getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_NONE).applyRGB(plane)
         inputs = tuple(map(float, ramp))
-        red, green, blue = (tuple(zip(inputs, map(float, channel))) for channel in plane[0].T)
+        red, green, blue = (tuple(zip(inputs, map(float, channel))) for channel in plane.T)
         return red, green, blue
 
-    return (
-        processor(config, transform_op).map(lambda built_proc: applied(built_proc.getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_NONE), numpy.repeat(ramp[None, :, None], 3, axis=2))).map(tables)
-    )
+    return processor(config, transform_op).map(tables)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

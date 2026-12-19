@@ -4,7 +4,6 @@ from typing import Final, override
 
 import bpy
 from expression import Ok, Option, option, Some
-from expression.collections import seq
 import msgspec
 import PyOpenColorIO
 
@@ -23,14 +22,15 @@ from rasm.blender.ui.layout.rows import RowDraw
 from rasm.imaging.color.processors import luma
 from rasm.records.faults import Outcome
 
-from .colorimetry import TEMPERATURE, white_balance
+from .colorimetry import TEMPERATURE, white_balance, WHITE_POINT_INPUTS, WHITE_POINT_TYPE
 from .exposure import exposure, STOPS
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 LINEAR_MODE: Final = MenuItem(name="Linear", description="OCIO linear primary grade: offset, exposure in stops, and contrast about gray pivot")
-ASC_CDL_MODE: Final = MenuItem(name="Offset/Power/Slope (ASC-CDL)", description="Blender 5.4 Color Balance ASC-CDL grade through Offset, Power, and Slope")
-WHITE_POINT_MODE: Final = MenuItem(name="White Point", description="Blender 5.4 Color Balance Bradford chromatic adaptation between white points")
+ASC_CDL_TYPE: Final = "Offset/Power/Slope (ASC-CDL)"
+ASC_CDL_MODE: Final = MenuItem(name=ASC_CDL_TYPE, description="Blender 5.4 Color Balance ASC-CDL grade through Offset, Power, and Slope")
+WHITE_POINT_MODE: Final = MenuItem(name=WHITE_POINT_TYPE, description="Blender 5.4 Color Balance Bradford chromatic adaptation between white points")
 BALANCE_TYPE: Final = Socket(
     key="type",
     kind=bpy.types.NodeSocketMenu,
@@ -79,13 +79,7 @@ ASC_CDL: Final = InterfacePanel.of(
 )
 WHITE_POINT: Final = InterfacePanel.of(
     "white_point",
-    Interface(
-        inputs=tuple(
-            Socket(key=f"{side.lower()}_{field.lower()}", kind=StockInput(node=bpy.types.CompositorNodeColorBalance, input=f"{side} {field}"))
-            for side in ("Input", "Output")
-            for field in ("Temperature", "Tint")
-        )
-    ),
+    Interface(inputs=tuple(Socket(key=stock.input.lower().replace(" ", "_"), kind=stock) for stocks in WHITE_POINT_INPUTS for stock in stocks)),
     description="Blender 5.4 Color Balance White Point temperature and tint inputs",
     closed=True,
 )
@@ -143,8 +137,8 @@ class Primary(CompositorRecord, frozen=True, kw_only=True):
             contrast=xyz(slope, slope, slope),
             pivot=Some(pivot),
         )
-        asc_cdl = color_balance(shell.color, "Offset/Power/Slope (ASC-CDL)", inputs=shell.stock(ASC_CDL))
-        white_point = color_balance(shell.color, "White Point", inputs=shell.stock(WHITE_POINT))
+        asc_cdl = color_balance(shell.color, ASC_CDL_TYPE, inputs=shell.stock(ASC_CDL))
+        white_point = color_balance(shell.color, WHITE_POINT_TYPE, inputs=shell.stock(WHITE_POINT))
         return Ok(shell.menu(BALANCE_TYPE, cases={LINEAR_MODE: linear, ASC_CDL_MODE: asc_cdl, WHITE_POINT_MODE: white_point}))
 
 
@@ -157,9 +151,9 @@ class Saturation(CompositorRecord, frozen=True, kw_only=True):
         scale, vibrance = shell.input(SCALE), shell.input(VIBRANCE)
         color = shell.color
         red, green, blue = (color[axis] for axis in AXES)
-        sigma = 1.0 - math("MAXIMUM", math("MINIMUM", math("MINIMUM", red, green), blue), 0.0) / math("MAXIMUM", math("MAXIMUM", red, green), blue)
-        inverse = 1.0 - sigma
-        factor = scale * math("MULTIPLY_ADD", vibrance, switched(vibrance > 0.0, sigma * sigma * 0.5, inverse * inverse), 1.0)
+        muted = math("MAXIMUM", math("MINIMUM", math("MINIMUM", red, green), blue), 0.0) / math("MAXIMUM", math("MAXIMUM", red, green), blue)
+        saturation = 1.0 - muted
+        factor = scale * math("MULTIPLY_ADD", vibrance, switched(vibrance > 0.0, saturation * saturation * 0.5, muted * muted), 1.0)
 
         def built(weights: tuple[float, ...]) -> Expr:
             luminance = vector("DOT_PRODUCT", color, weights)
@@ -211,30 +205,23 @@ class ToneDeck(msgspec.Struct, frozen=True, kw_only=True):
         """Realizes the tone deck draw over the scene's earliest matching entries."""
 
         def draw(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-            match context.scene:
-                case bpy.types.Scene() as scene:
-                    bound = tuple((control, control.target(identity, scene)) for control in self.controls)
-                    match any(target.is_some() for _, target in bound):
-                        case False:
-                            return
-                        case True:
-                            column = layout.column(align=True)
-                            column.use_property_split = True
-                            column.use_property_decorate = False
-
-                            def draw_control(pair: tuple[ToneControl, Option[Struct]]) -> None:
-                                control, target = pair
-                                match target:
-                                    case Some(held):
-                                        column.prop(held, "value", text=control.label, slider=True)
-                                    case _:
-                                        row = column.row()
-                                        row.enabled = False
-                                        row.label(text=control.label)
-
-                            seq.iter(draw_control)(bound)
-                case _:
-                    return
+            scene = context.scene
+            if scene is None:
+                return
+            bound = tuple((control.label, control.target(identity, scene).to_optional()) for control in self.controls)
+            if not any(target is not None for _, target in bound):
+                return
+            column = layout.column(align=True)
+            column.use_property_split = True
+            column.use_property_decorate = False
+            for label, target in bound:
+                match target:
+                    case None:
+                        row = column.row()
+                        row.enabled = False
+                        row.label(text=label)
+                    case _:
+                        column.prop(target, "value", text=label, slider=True)
 
         return Ok(draw)
 

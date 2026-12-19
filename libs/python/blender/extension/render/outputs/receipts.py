@@ -15,6 +15,7 @@ from rasm.imaging.files.buffers import Depth
 from rasm.records.faults import accumulated, Outcome
 from rasm.rendering.outputs import Output
 
+from ...scene.cameras import render_views
 from .formats import OutputFormat, storage_depth
 from .paths import frame_file, frame_views, image_path, path_suffix
 
@@ -31,18 +32,50 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
     passes: Map[str, str] = Map.empty()
     display: Option[OpenImageIO.ROI] = NOTHING
     view: Option[str] = NOTHING
+    views: tuple[str, ...] = ()
+    save_as_render: bool | None = None
 
     @classmethod
     def of(
-        cls, path: str, settings: bpy.types.ImageFormatSettings, output: Output, channels: Mapping[str, str], layer: Option[str], passes: Map[str, str], *, view: Option[str] = NOTHING
+        cls,
+        path: str,
+        settings: bpy.types.ImageFormatSettings,
+        output: Output,
+        channels: Mapping[str, str],
+        layer: Option[str],
+        passes: Map[str, str],
+        *,
+        view: Option[str] = NOTHING,
+        views: tuple[str, ...] = (),
+        save_as_render: bool | None = None,
     ) -> Option[Self]:
         """Returns written file when native depth maps to a storage depth, `channels` renaming one-channel source passes for a downstream reader."""
-        return storage_depth(settings).map(lambda held: cls(path=path, output=output, format=OutputFormat.stored(settings), depth=held, layer=layer, channels=channels, passes=passes, view=view))
+        return storage_depth(settings).map(
+            lambda depth: cls(
+                path=path,
+                output=output,
+                format=OutputFormat.stored(settings),
+                depth=depth,
+                layer=layer,
+                channels=channels,
+                passes=passes,
+                view=view,
+                views=tuple(view.to_list()) or views,
+                save_as_render=save_as_render,
+            )
+        )
 
     @classmethod
     def scene(cls, scene: bpy.types.Scene, paths: tuple[tuple[Path, Option[str]], ...]) -> tuple[Self, ...]:
         """Records caller-owned scene output paths with the native format and camera-view ownership."""
-        return tuple(file for path, view in paths for file in cls.of(str(path), scene.render.image_settings, Output.PREVIEW, MappingProxyType({}), NOTHING, Map.empty(), view=view).to_list())
+        views = tuple(camera.name for camera in render_views(scene.render))
+        settings = scene.render.image_settings
+        return tuple(
+            cls(path=str(path), output=Output.PREVIEW, format=form, depth=depth, layer=NOTHING, view=view, views=tuple(view.to_list()) or views, save_as_render=True)
+            for depth in storage_depth(settings).to_list()
+            for form in (OutputFormat.stored(settings),)
+            for path, view in paths
+        )
 
 
 def animation_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:

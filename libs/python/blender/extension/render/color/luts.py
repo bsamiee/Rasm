@@ -1,9 +1,8 @@
 """LUT formats, compositor and sequencer bakes, and file reloads through OCIO."""
 
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import cached_property, partial
-import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -24,6 +23,7 @@ from rasm.imaging.color.processors import converted, DisplayView
 from rasm.imaging.files.formats import Storage
 from rasm.imaging.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.stores import content_hash
 
 from ...commands.invocations import Save
 from ...commands.native import called
@@ -38,10 +38,10 @@ from ...data.rna.paths import rna, RnaPath, rooted
 from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes.graph import member_paths
 from ..compositor.catalog import OfferedEffects
-from ..outputs.formats import OutputFormat
 from ..outputs.results import intermediate, INTERMEDIATES
 from ..previews.runtime import PreviewScene
-from .spaces import viewed
+from ..sessions.capture import capture_format
+from .spaces import viewed, working_space
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -70,6 +70,11 @@ class Baking(LatticeFields):
         """Returns a writer sampling at the supplied or selected lattice where the native format needs one."""
         form = FORMATS[self.format]
         return LutOutput(format=form, lattice=NOTHING if form in LutFormat.writable() else Some(LatticeFields.lattice(self) if lattice is None else lattice))
+
+    def baked(self, path: Path, sample: Callable[[NDArray[numpy.float32]], Outcome[NDArray[numpy.float32]]], /) -> Outcome[tuple[Path, ...]]:
+        """Writes the selected LUT from an operation sampled over the form's lattice."""
+        lattice = Baking.lattice(self)
+        return lattice.samples().bind(sample).bind(lambda values: Baking.writer(self, lattice).written({path: lattice.transform(values)}))
 
 
 class Writing(bpy.types.PropertyGroup):
@@ -117,23 +122,24 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Done]:
         """Samples strip modifiers in one sequencer render over their native space."""
-        lattice = Baking.lattice(call.properties)
+        config = PyOpenColorIO.GetCurrentConfig()
+        output = capture_format(config)
 
-        def arranged(scene: bpy.types.Scene, nodes: Path, look: Path) -> Outcome[None]:
-            match scene.sequence_editor_create().strips.new_image(name="Lattice", filepath=str(nodes), channel=1, frame_start=1), scene.sequencer_colorspace_settings:
+        def arranged(scene: bpy.types.Scene, look: Path, size: tuple[int, int], nodes: Path) -> Outcome[None]:
+            frame = scene.frame_start
+            match scene.sequence_editor_create().strips.new_image(name=nodes.stem, filepath=str(nodes), channel=1, frame_start=frame), scene.sequencer_colorspace_settings:
                 case bpy.types.ImageStrip(
                     colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings() as strip_space
                 ) as strip, bpy.types.ColorManagedSequencerColorspaceSettings() as sequencer:
                     settings: dict[RnaPath, Value] = {
-                        ("render", "resolution_x"): lattice.size**2,
-                        ("render", "resolution_y"): lattice.size,
+                        ("render", "resolution_x"): size[0],
+                        ("render", "resolution_y"): size[1],
                         ("render", "resolution_percentage"): 100,
                         ("render", "use_sequencer"): True,
                         ("render", "use_compositing"): False,
                         ("render", "filepath"): str(look),
-                        **member_paths(OutputFormat(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32").members(("render", "image_settings"))),
-                        ("frame_start",): 1,
-                        ("frame_end",): 1,
+                        **member_paths(output.members(("render", "image_settings"))),
+                        ("frame_end",): frame,
                     }
                     return paired(assigned(scene, settings), assigned(sequencer, {("name",): space}), assigned(strip_space, {("name",): space})).bind(
                         lambda _: accumulated(
@@ -143,28 +149,19 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case strip, _:
                     return Error(Fault.of(Reason.ABSENT, strip, member="colorspace_settings"))
 
-        def rendered(scene: bpy.types.Scene, config: PyOpenColorIO.Config, folder: Path) -> Outcome[ImageFile]:
+        def rendered(folder: Path, scene: bpy.types.Scene, plane: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
+            height, width = plane.shape[:2]
             return (
-                lattice
-                .samples()
-                .bind(lambda plane: ImageFile(pixels=plane, colorspace=space).written(folder / "nodes.exr", Storage(), {}, config))
-                .bind(lambda nodes: arranged(scene, nodes, folder / "look"))
+                ImageFile(pixels=plane, colorspace=space)
+                .written(folder / "nodes.exr", Storage(), {}, config)
+                .bind(partial(arranged, scene, folder / "look", (width, height)))
                 .bind(lambda _: called(bpy.ops.render.render, {"scene": scene.name, "animation": True}))
-                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=1)), config))
+                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=scene.frame_start)), config, channels=Some((0, 1, 2))))
+                .bind(lambda look: converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), look.pixels))
             )
 
-        def tabled(config: PyOpenColorIO.Config, look: ImageFile) -> Outcome[PyOpenColorIO.GroupTransform]:
-            return converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), numpy.ascontiguousarray(look.pixels[..., :3])).map(lattice.transform)
-
-        config = PyOpenColorIO.GetCurrentConfig()
-        with self.staged(call.identity) as built, TemporaryDirectory(dir=bpy.app.tempdir) as folder:
-            return (
-                built
-                .bind(lambda scene: rendered(scene, config, Path(folder)))
-                .bind(lambda look: tabled(config, look))
-                .bind(lambda transform: Baking.writer(call.properties, lattice).written({call.paths[0]: transform}))
-                .map(Done.wrote)
-            )
+        with self.staged(call.identity) as built, TemporaryDirectory(dir=bpy.app.tempdir or None) as folder:
+            return built.bind(lambda scene: Baking.baked(call.properties, call.paths[0], partial(rendered, Path(folder), scene))).map(Done.wrote)
 
     def bake_strip(self, call: Call[Baking]) -> Outcome[Done]:
         """Bake active strip modifiers in sequencer space."""
@@ -189,7 +186,7 @@ class LutSession:
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self.files: dict[str, tuple[tuple[int, int], str]] = {}
+        self.files: dict[str, tuple[tuple[int, int, int, int, int], str]] = {}
 
 
 @contextmanager
@@ -230,23 +227,18 @@ def closing(rows: OfferedEffects, identity: Identity, scene: bpy.types.Scene, en
 
 def bake_chain_lut(rows: OfferedEffects, call: Call[Baking], *, formation_kind: Key | None = None, kinds: Option[frozenset[Key]] = NOTHING, preview: PreviewScene | None = None) -> Outcome[Done]:
     """Samples render-enabled pointwise compositor entries onto a tetrahedral lattice and writes the requested LUT file."""
-    lattice = Baking.lattice(call.properties)
     sampler = preview if preview is not None else PreviewScene()
 
     def baked(scene: bpy.types.Scene) -> Outcome[Done]:
         entries, left = selected(rows, call.identity, scene, kinds)
         view = closing(rows, call.identity, scene, entries, formation_kind=formation_kind)
+        config, working = PyOpenColorIO.GetCurrentConfig(), working_space()
 
         def form_values(values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-            return view.map(lambda held: held.form(PyOpenColorIO.GetCurrentConfig(), values)).default_value(Ok(values))
+            return view.map(lambda held: held.form(config, values, working)).default_value(Ok(values))
 
-        return (
-            lattice
-            .samples()
-            .bind(lambda plane: sampler.sampled(call.identity, scene, entries, plane))
-            .bind(form_values)
-            .bind(lambda values: Baking.writer(call.properties, lattice).written({call.paths[0]: lattice.transform(values)}))
-            .map(lambda paths: Done(notes=Done.wrote(paths).notes, skipped=left))
+        return Baking.baked(call.properties, call.paths[0], lambda plane: sampler.sampled(call.identity, scene, entries, plane).bind(form_values)).map(
+            lambda paths: msgspec.structs.replace(Done.wrote(paths), skipped=left)
         )
 
     return rooted(bpy.types.Scene, call.context).bind(baked)
@@ -269,7 +261,7 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
         )
 
     def held(status: os.stat_result) -> Outcome[str]:
-        stamp = (status.st_mtime_ns, status.st_size)
+        stamp = (status.st_dev, status.st_ino, status.st_mtime_ns, status.st_ctime_ns, status.st_size)
         match session.files.get(name):
             case None:
                 session.files[name] = stamp, name
@@ -279,8 +271,7 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
             case _, prior_alias:
                 pass
         config.clearProcessorCache()
-        digest = hashlib.blake2b(f"{name}\0{stamp[0]}\0{stamp[1]}".encode(), digest_size=12).hexdigest()
-        alias = session.folder / f"{digest}{resolved.suffix}"
+        alias = session.folder / f"{content_hash(LutSession, name, stamp).hex()}{resolved.suffix}"
 
         def record(active: str) -> str:
             match prior_alias:
@@ -289,7 +280,7 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
             session.files[name] = stamp, active
             return active
 
-        return link_alias(alias).map(record)
+        return link_alias(alias).bind(lambda active: catch(record, exception=OSError)(active).map_error(partial(Fault.of, Reason.UNWRITABLE, alias)))
 
     return catch(resolved.stat, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, resolved)).bind(held)
 

@@ -10,7 +10,6 @@ from itertools import groupby
 from pathlib import Path
 import posixpath
 from string import Formatter
-import subprocess
 import time
 from types import ModuleType
 from typing import ClassVar, TYPE_CHECKING
@@ -38,9 +37,10 @@ from rasm.rendering.outputs import NumberKey, Output
 from ...commands.invocations import Popup
 from ...commands.native import called
 from ...commands.operators import BoundBody, Call, confirmed, Done, Empty, Operator
+from ...data.ids.ownership import retained
 from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import Acquisitions, Declaration, ExitHandler, Startup
+from ...data.lifecycle.registration import Acquisitions, Declaration, each, ExitHandler, Startup
 from ...data.lifecycle.registries import CliCommand
 from ...data.rna.paths import rna, rooted, struct_at
 from ...data.rna.snapshots import assigned
@@ -72,7 +72,6 @@ from .planning import (
     QUEUES,
     ranged,
     Refused,
-    REFUSED_DECODER,
     reserved,
     scene_of,
     Sent,
@@ -111,18 +110,19 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         """Dispatch command binding its dispatcher on call, its dialog summarizing the plan above the scope."""
 
         def summary(dispatcher: Dispatcher, context: bpy.types.Context, properties: Dispatch) -> Outcome[tuple[str, ...]]:
-            def counted(plan: Plan, preferences: QueuePreferences) -> Outcome[tuple[str, ...]]:
-                def counted_frames(frames: tuple[range, ...]) -> tuple[str, ...]:
-                    extra = sum(len(set(scope.raw_frames).difference(numbers)) for scope, numbers in zip(plan.scopes, frames))
-                    return (
-                        type(preferences.target).__name__,
-                        f"{len(plan.scopes)} jobs, {sum(map(len, frames))} delivery frames",
-                        *((f"{extra} additional temporal source renders",) if extra else ()),
-                    )
+            def counts(scope: JobScope) -> Outcome[tuple[int, int]]:
+                return scene_of(scope.scene).map(lambda scene: (len(numbers := ranged(scene).numbers), len(set(scope.raw_frames).difference(numbers))))
 
-                return accumulated(scene_of(scope.scene).map(lambda scene: ranged(scene).numbers) for scope in plan.scopes).map(counted_frames)
+            def described(preferences: QueuePreferences, frames: tuple[tuple[int, int], ...]) -> tuple[str, ...]:
+                delivery = sum(count for count, _ in frames)
+                extra = sum(count for _, count in frames)
+                return (type(preferences.target).__name__, f"{len(frames)} jobs, {delivery} delivery frames", *((f"{extra} additional temporal source renders",) if extra else ()))
 
-            return joined(counted, dispatcher.planned(context, properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning), dispatcher.preference.read(dispatcher.identity))
+            return combined(
+                described,
+                dispatcher.preference.read(dispatcher.identity),
+                dispatcher.planned(context, properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning).bind(lambda plan: accumulated(map(counts, plan.scopes))),
+            )
 
         return Operator.of(
             Dispatch,
@@ -190,24 +190,19 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             status = bpy.app.translations.pgettext_iface("Exported") if exported else bpy.app.translations.pgettext_iface("Submitted")
             return " · ".join((label(type(sent.target).__name__), status, *sent.issued)), 0.0
 
-        def work(held: Observed, stale: datetime.timedelta) -> tuple[tuple[str, float], ...]:
+        def work(held: Observed, stale: datetime.timedelta) -> tuple[str, float]:
             match held.sent, held.refused:
                 case Some(sent), _:
-                    return (
-                        held.progress.map(lambda pair: local(sent, pair[0], pair[1], stale, active=held.active or (isinstance(sent.target, JobFile) and now - pair[1] < stale))).default_with(
-                            partial(issued, sent)
-                        ),
+                    return held.progress.map(lambda pair: local(sent, pair[0], pair[1], stale, active=held.active or (isinstance(sent.target, JobFile) and now - pair[1] < stale))).default_with(
+                        partial(issued, sent)
                     )
                 case _, (message, *_):
-                    return ((message, 0.0),)
+                    return message, 0.0
                 case _:
-                    return ((bpy.app.translations.pgettext_iface("Preparing"), 0.0),)
+                    return bpy.app.translations.pgettext_iface("Preparing"), 0.0
 
         runs = (
-            identity.telemetry
-            .settled(self.preference.read(identity))
-            .map(lambda preferences: tuple(row for held in QUEUES[identity].observed.to_list() for row in work(held, preferences.stale)))
-            .default_value(())
+            identity.telemetry.settled(self.preference.read(identity)).map(lambda preferences: tuple(work(held, preferences.stale) for held in QUEUES[identity].observed.to_list())).default_value(())
         )
         return tuple({"text": text, "factor": done} for text, done in runs)
 
@@ -306,165 +301,75 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
             preflight_scene(scene, framing=dispatcher.framed.read(scene)),
         ).map(lambda _: None)
 
-    def written(plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager) -> Outcome[Done]:
-        stem = content_hash(Plan, plan).hex()
-        host = dispatcher.state.host
-        arguments = PrepareArguments(plan=stem, target=preferences.target, source=bpy.data.filepath)
-        queued = dispatcher.queued.struct(manager)
+    def planned(plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager) -> Outcome[Done]:
+        return paired(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in plan.scopes)).bind(lambda _: launched(dispatcher, plan, preferences, manager))
 
-        def captured(capture: Path) -> Outcome[Done]:
-            with ExitStack() as cleanup:
-                cleanup.callback(lambda: identity.telemetry.faulted(arguments.released()))
-                prior = queued.plan
+    return joined(planned, dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing), dispatcher.preference.read(identity), rooted(bpy.types.WindowManager, context)).bind(
+        lambda done: dispatcher.watched().map(lambda _: done)
+    )
 
-                def launch(_: Path) -> Outcome[Done]:
-                    cleanup.callback(lambda: identity.telemetry.faulted(assigned(queued, {("plan",): prior})))
-                    return (
-                        dispatcher.state
-                        .cancel()
-                        .bind(lambda _: assigned(queued, {("plan",): stem}))
-                        .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, Some(str(capture))), detached=True))
-                        .map(started)
-                    )
 
-                def started(child: subprocess.Popen[bytes]) -> Done:
-                    dispatcher.state.started(arguments, child)
-                    cleanup.pop_all()
-                    identity.telemetry.logger.info("Plan sent", plan=stem, jobs=len(plan.scopes))
-                    return Done(notes=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {identity.telemetry.logs}"),))
+def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager) -> Outcome[Done]:
+    identity, state = dispatcher.identity, dispatcher.state
+    host, queued = state.host, dispatcher.queued.struct(manager)
+    stem = content_hash(Plan, plan).hex()
+    arguments = PrepareArguments(plan=stem, target=preferences.target, source=bpy.data.filepath)
 
-                return (
-                    saved(capture, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True)
-                    .bind(lambda _: RecordFile(path=host.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).written(plan))
-                    .bind(lambda record: host.pruned(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])).map(lambda _: record))
-                    .bind(launch)
-                )
+    def captured(capture: Path) -> Outcome[Done]:
+        with ExitStack() as rollback:
+            rollback.callback(identity.telemetry.reported(arguments.released))
+            rollback.callback(identity.telemetry.reported(assigned), queued, {("plan",): queued.plan})
+            child = (
+                saved(capture, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True)
+                .bind(lambda _: RecordFile(path=host.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).written(plan))
+                .bind(lambda _: host.pruned(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])))
+                .bind(lambda _: assigned(queued, {("plan",): stem}))
+                .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, Some(str(capture))), detached=True))
+            )
+            return retained(child, rollback).map(partial(state.started, arguments)).map(reported)
 
-        return arguments.capture.to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.data, member="source blend")).bind(captured)
+    def reported(_: None) -> Done:
+        identity.telemetry.logger.info("Plan sent", plan=stem, jobs=len(plan.scopes))
+        return Done(notes=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {identity.telemetry.logs}"),))
 
-    return joined(
-        lambda planned, preference, window_manager: paired(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in planned.scopes)).bind(
-            lambda _: written(planned, preference, window_manager)
-        ),
-        dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing),
-        dispatcher.preference.read(identity),
-        rooted(bpy.types.WindowManager, context),
-    ).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return arguments.capture.to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.data, member="source blend")).bind(lambda capture: state.cancel().bind(lambda _: captured(capture)))
 
 
 # --- [PREPARATION]
 
 
 def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tuple[str, ...]) -> Outcome[int]:
-    """Writes each scope's job file, sends the queue, and stores the `Sent` record beside the plan, a `Refused` record on a fault."""
+    """Writes each scope's job file and records its submission or refusal."""
     capture = arguments.capture.default_with(lambda: Path(bpy.data.filepath))
-    arguments = msgspec.structs.replace(arguments, source=arguments.source or bpy.data.filepath)
     source = Path(arguments.source or bpy.data.filepath).absolute()
+    arguments = msgspec.structs.replace(arguments, source=str(source))
     staging = arguments.staging(source)
-    folder = staging.with_name(arguments.plan)
     host = dispatcher.state.host
-    descriptors = PassFlags.of().every
-
-    def job(scope: JobScope, day: datetime.date, part: int) -> Outcome[Job]:
-        def opened(scene: bpy.types.Scene) -> Outcome[Job]:
-            with bpy.context.temp_override(scene=scene):
-
-                def camera(_: object) -> Outcome[None]:
-                    match scope.camera:
-                        case FixedCamera(camera=name):
-                            return assigned(scene, {("camera",): IdName(name=name), **{("timeline_markers", index, "camera"): None for index in range(len(scene.timeline_markers))}})
-                        case _:
-                            return Ok(None)
-
-                def located(active: bpy.types.ViewLayer) -> Outcome[Job]:
-                    if scope.layer is not None:
-                        seq.iter(assign_use)(solo_uses(active))
-                    with bpy.context.temp_override(view_layer=active):
-                        return dispatcher.framed.grown(scene).bind(lambda framed: dispatcher.routing.pathed.path(scene, day, Some(source)).bind(lambda path: written(scene, active, path, framed[1])))
-
-                return (
-                    option
-                    .of_optional(scope.values)
-                    .map(lambda snapshot: snapshot.apply(scene).outcome)
-                    .default_value(Ok(None))
-                    .bind(camera)
-                    .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else rooted(bpy.types.ViewLayer, bpy.context))
-                    .bind(located)
-                )
-
-        def written(scene: bpy.types.Scene, active: bpy.types.ViewLayer, path: OutputPath, pixels: tuple[int, int]) -> Outcome[Job]:
-            version = scope.version
-            fields = msgspec.structs.replace(path.fields, numbers={**path.fields.numbers, NumberKey.VERSION: version}) if version is not None else path.fields
-            selected = msgspec.structs.replace(path, fields=fields).copied
-
-            def routed(placed: OutputPath) -> Outcome[Job]:
-                if scope.raw_source is not None:
-                    scope_effect_outputs(dispatcher, scene)
-                camera = (scope.camera.camera,) if isinstance(scope.camera, FixedCamera) else ()
-                name = " ".join(bpy.path.clean_name(held) for held in (scope.scene, *option.of_optional(scope.layer).to_list(), *camera))
-                take = f" v{version}" if scope.raw_frames or scope.raw_source is not None else ""
-                file = staging / f"{part}_{name}{take}.blend"
-                layers = used(scene)
-                counts = tuple(count for held in layers for count in samples(scene, held).to_list())
-
-                def inventoried(texts: tuple[str, ...], digest: bytes) -> Job:
-                    return Job(
-                        file=str(folder / file.name),
-                        digest=digest,
-                        scene=scene.name,
-                        layer=scope.layer,
-                        engine=scene.render.engine,
-                        frames=ranged(scene),
-                        camera=scope.camera,
-                        pixels=pixels,
-                        samples=sum(counts) if counts and len(counts) == len(layers) else None,
-                        output_root=str(placed.base),
-                        outputs=dict(zip(Output, (posixpath.join(placed.root, text) for text in texts))),
-                        passes=tuple(
-                            sorted({
-                                rna(descriptor.path) for held in layers for _, descriptor in descriptors for owner in struct_at(held, descriptor.owner).to_list() if descriptor.read(owner) is True
-                            })
-                        ),
-                        prerequisites=scope.prerequisites,
-                        raw_frames=scope.raw_frames,
-                        raw_source=scope.raw_source,
-                        snapshot_root=str(source.parent) if source.parent != placed.base else None,
-                    )
-
-                return saved(file, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True).bind(
-                    lambda written: combined(
-                        inventoried,
-                        accumulated(placed.text(active.name, output) for output in Output),
-                        catch(blend_digest, exception=OSError)(written).map_error(partial(Fault.of, Reason.UNREADABLE, written)),
-                    )
-                )
-
-            return dispatcher.routing.placed(scene, selected).bind(routed)
-
-        return called(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
-
-    def sent(jobs: tuple[Job, ...]) -> Outcome[Path]:
-        queue = RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension=dispatcher.identity.manifest.version)
-        return (
-            catch(staging.rename, exception=OSError)(folder)
-            .map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
-            .bind(lambda _: arguments.target.sent(queue, host))
-            .bind(lambda issued: RecordFile(path=host.path(arguments.plan, RunFile.SENT), decoder=SENT_DECODER).written(Sent(queue=queue, target=arguments.target, issued=(issued,))))
-        )
 
     def planned(plan: Plan) -> Outcome[tuple[Job, ...]]:
         if dispatcher.temporal.is_some() and any(scope.prerequisites and scope.raw_source is None for scope in plan.scopes):
             return Error(Fault.of(Reason.OUTSIDE, capture, member="dispatch a new temporal queue from the source blend file"))
         return reserved(plan, dispatcher.routing.pathed, source=Some(source)).bind(
-            lambda held: accumulated(job(scope, held.moment.astimezone().date(), part) for part, scope in enumerate(held.scopes))
+            lambda held: accumulated(snapshot_job(dispatcher, capture, source, staging, held.moment.astimezone().date(), part, scope) for part, scope in enumerate(held.scopes))
+        )
+
+    def sent(jobs: tuple[Job, ...]) -> Outcome[Path]:
+        queue = RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension=dispatcher.identity.manifest.version)
+        folder = staging.with_name(arguments.plan)
+        receipt = RecordFile(path=host.path(arguments.plan, RunFile.SENT), decoder=SENT_DECODER)
+        return (
+            catch(staging.rename, exception=OSError)(folder)
+            .map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
+            .bind(lambda _: arguments.target.sent(queue, host))
+            .bind(lambda issued: receipt.written(Sent(queue=queue, target=arguments.target, issued=(issued,))))
         )
 
     def refused(faults: Faults) -> Outcome[Path]:
-        record = Refused(messages=tuple(fault.message for fault in faults))
-        return RecordFile(path=host.path(arguments.plan, RunFile.REFUSED), decoder=REFUSED_DECODER).written(record).bind(lambda _: Error(faults))
+        return dispatcher.state.refused(arguments.plan, Refused(messages=tuple(fault.message for fault in faults))).bind(lambda _: Error(faults))
 
     def held() -> Outcome[int]:
-        try:
+        with ExitStack() as cleanup:
+            cleanup.callback(dispatcher.identity.telemetry.reported(arguments.released))
             return (
                 no_trailing(RunCommand.PREPARE, trailing)
                 .bind(lambda _: RecordFile(path=host.path(arguments.plan, RunFile.PLAN), decoder=PLAN_DECODER).read())
@@ -473,10 +378,89 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
                 .or_else_with(refused)
                 .map(lambda _: 0)
             )
-        finally:
-            dispatcher.identity.telemetry.faulted(arguments.released())
 
     return leased(host.lease(arguments.plan), held)
+
+
+def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: Path, day: datetime.date, part: int, scope: JobScope, /) -> Outcome[Job]:
+    def opened(scene: bpy.types.Scene) -> Outcome[Job]:
+        def located(active: bpy.types.ViewLayer) -> Outcome[Job]:
+            seq.iter(assign_use)(solo_uses(active) if scope.layer is not None else ())
+            with bpy.context.temp_override(view_layer=active):
+                return dispatcher.framed.grown(scene).bind(
+                    lambda framing: dispatcher.routing.pathed.path(scene, day, Some(source)).bind(lambda path: write_job(dispatcher, scene, active, source, staging, part, scope, path, framing[1]))
+                )
+
+        with bpy.context.temp_override(scene=scene):
+            camera = scope.camera
+            return (
+                option
+                .of_optional(scope.values)
+                .map(lambda snapshot: snapshot.apply(scene).outcome)
+                .default_value(Ok(None))
+                .bind(
+                    lambda _: (
+                        assigned(scene, {("camera",): IdName(name=camera.camera), **{("timeline_markers", index, "camera"): None for index in range(len(scene.timeline_markers))}})
+                        if isinstance(camera, FixedCamera)
+                        else Ok(None)
+                    )
+                )
+                .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else rooted(bpy.types.ViewLayer, bpy.context))
+                .bind(located)
+            )
+
+    return called(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
+
+
+def write_job(
+    dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.ViewLayer, source: Path, staging: Path, part: int, scope: JobScope, path: OutputPath, pixels: tuple[int, int], /
+) -> Outcome[Job]:
+    version = scope.version
+    numbers = {**path.fields.numbers, NumberKey.VERSION: version} if version is not None else path.fields.numbers
+    selected = msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, numbers=numbers)).copied
+    camera = scope.camera.camera if isinstance(scope.camera, FixedCamera) else None
+    name = " ".join(bpy.path.clean_name(held) for held in (scope.scene, scope.layer, camera) if held is not None)
+    take = f" v{version}" if scope.raw_frames or scope.raw_source is not None else ""
+    file = staging / f"{part}_{name}{take}.blend"
+
+    def routed(placed: OutputPath) -> Outcome[Job]:
+        if scope.raw_source is not None:
+            scope_effect_outputs(dispatcher, scene)
+        layers = used(scene)
+        counts = tuple(count for held in layers for count in samples(scene, held).to_list())
+        descriptors = PassFlags.of().every
+        passes = tuple(sorted({rna(descriptor.path) for held in layers for _, descriptor in descriptors for owner in struct_at(held, descriptor.owner).to_list() if descriptor.read(owner) is True}))
+
+        def inventoried(texts: tuple[str, ...], digest: bytes) -> Job:
+            return Job(
+                file=str(staging.with_name(staging.name.removeprefix(".")) / file.name),
+                digest=digest,
+                scene=scene.name,
+                layer=scope.layer,
+                engine=scene.render.engine,
+                frames=ranged(scene),
+                camera=scope.camera,
+                pixels=pixels,
+                samples=sum(counts) if counts and len(counts) == len(layers) else None,
+                output_root=str(placed.base),
+                outputs={output: posixpath.join(placed.root, template) for output, template in zip(Output, texts, strict=True)},
+                passes=passes,
+                whole_output=scene.render.is_movie_format and scene.render.save_output,
+                prerequisites=scope.prerequisites,
+                raw_frames=scope.raw_frames,
+                raw_source=scope.raw_source,
+                snapshot_root=str(source.parent) if source.parent != placed.base else None,
+            )
+
+        return saved(file, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True).bind(
+            lambda written: combined(
+                inventoried,
+                accumulated(placed.text(active.name, output) for output in Output),
+                catch(blend_digest, exception=OSError)(written).map_error(partial(Fault.of, Reason.UNREADABLE, written)),
+            )
+        )
+
+    return dispatcher.routing.placed(scene, selected).bind(routed)
 
 
 def scope_effect_outputs(dispatcher: Dispatcher, scene: bpy.types.Scene, /) -> None:
@@ -499,100 +483,109 @@ def render_frames(
     dispatcher: Dispatcher,
     scene: bpy.types.Scene,
     numbers: tuple[int, ...],
-    consumed: Callable[[int, datetime.timedelta], Outcome[None]] = lambda _frame, _elapsed: Ok(None),
+    consumed: Callable[[tuple[int, ...], datetime.timedelta], Outcome[None]] = lambda _frames, _elapsed: Ok(None),
     *,
     base: Path | None = None,
     layer: Option[str] = NOTHING,
     raw: Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None = None,
 ) -> Outcome[None]:
-    """Renders and consumes successive frames, preserving the first failure."""
+    """Renders a movie as one output or delivers an image sequence frame by frame."""
+    call = RenderCall(animation=True, layer=layer, review=False, raw=raw)
 
-    def frame(number: int) -> Outcome[None]:
+    def render(request: RenderCall, batch: tuple[int, ...]) -> Outcome[None]:
         started = time.monotonic()
-        call = RenderCall(animation=True, layer=layer, frame_start=Some(number), frame_end=Some(number), review=False, raw=raw)
-        return dispatcher.render(dispatcher.identity, scene, call).bind(lambda _: consumed(number, datetime.timedelta(seconds=time.monotonic() - started)))
+        return (
+            dispatcher
+            .render(dispatcher.identity, scene, request)
+            .filter_with(lambda status: "FINISHED" in status, lambda status: Fault.of(Reason.FAILED, scene, sorted(status), member="animation render"))
+            .bind(lambda _: consumed(batch, datetime.timedelta(seconds=time.monotonic() - started)))
+        )
 
-    return (
-        job_path(dispatcher, scene)
-        .bind(lambda path: dispatcher.routing.placed(scene, path.rerooted(base)).map(lambda _: None) if base is not None else Ok(None))
-        .bind(lambda _: next((answer for number in numbers if (answer := frame(number)).is_error()), Ok(None)))
-    )
+    match scene.render.is_movie_format and scene.render.save_output:
+        case True if numbers != tuple(ranged(scene).numbers):
+            return Error(Fault.of(Reason.OUTSIDE, scene, numbers, member="the complete movie frame range"))
+        case True:
+            batches = iter(((call, numbers),))
+        case False:
+            batches = ((msgspec.structs.replace(call, frame_start=Some(number), frame_end=Some(number)), (number,)) for number in numbers)
+
+    placed = job_path(dispatcher, scene).bind(lambda path: dispatcher.routing.placed(scene, path.rerooted(base))) if base is not None else Ok(None)
+    return placed.bind(lambda _: each(lambda batch: render(*batch), batches))
 
 
 def commanded(dispatcher: Dispatcher, arguments: Run | RenderFrames, trailing: tuple[str, ...]) -> Outcome[int]:
     """Renders pending queue frames or the requested scene frames under an output root."""
+    match arguments, trailing:
+        case Run() as run, _:
+            return (
+                no_trailing(RunCommand.RENDER, trailing)
+                .bind(lambda _: joined(partial(render_queue, dispatcher, run), RecordFile(path=Path(run.queue), decoder=RENDER_QUEUE_DECODER).read(), dispatcher.preference.read(dispatcher.identity)))
+                .map(lambda _: 0)
+            )
+        case RenderFrames(scene=name, frames=numbers), (output_root,):
+            return scene_of(name).bind(lambda scene: render_frames(dispatcher, scene, numbers, base=Path(output_root))).map(lambda _: 0)
+        case _:
+            return Error(Fault.of(Reason.OUTSIDE, RunCommand.RENDER, trailing, member="<output root>"))
 
-    def rendered(run: Run) -> Outcome[None]:
-        identity = dispatcher.identity
 
-        def ran(queue: RenderQueue, preferences: QueuePreferences) -> Outcome[None]:
-            host = run.located(dispatcher.state.host)
-            key = run.key_for(queue, host)
-            records = host.progress(key.hex())
+def render_queue(dispatcher: Dispatcher, run: Run, queue: RenderQueue, preferences: QueuePreferences, /) -> Outcome[None]:
+    identity = dispatcher.identity
+    host = dispatcher.state.host
+    records = run.progress(queue, host)
 
-            def finished(progress: Progress, mark: FrameTime) -> Outcome[None]:
-                before = frozenset(held.job for held in progress.marks[:-1])
-                job = queue.jobs[mark.job]
+    def append(part: int, frames: tuple[int, ...], elapsed: datetime.timedelta) -> Outcome[None]:
+        per_frame = elapsed / len(frames)
+        job = queue.jobs[part]
 
-                def cleared(scene: bpy.types.Scene) -> Outcome[None]:
-                    return (
-                        Ok(None)
-                        if not scene.render.use_compositing and (job.raw_frames or job.raw_source is not None)
-                        else job_path(dispatcher, scene).bind(lambda path: path.removed(scene, job.frames.numbers))
-                    )
+        def store(prior: Progress) -> Outcome[None]:
+            progress = msgspec.structs.replace(prior, marks=(*prior.marks, *(FrameTime(job=part, frame=frame, elapsed=per_frame) for frame in frames)))
+            completed = not progress.unfinished(job, part)
+            cleaned = scene_of(job.scene).bind(partial(clear_render, dispatcher, job)) if completed else Ok(None)
+            return cleaned.bind(lambda _: records.written(progress)).map(lambda _: forecast(prior, progress))
 
-                def posted(_: Path) -> None:
-                    seq.iter(lambda forecast: identity.telemetry.faulted(dispatcher.posted(preferences.listener, Estimated(forecast=forecast))))(
-                        progress.forecast(queue, datetime.datetime.now(datetime.UTC)).to_list() if mark.job not in before and len(before) + 1 == len(queue.jobs) else ()
-                    )
+        def forecast(prior: Progress, progress: Progress) -> None:
+            seen = {held.job for held in prior.marks}
+            if part not in seen and len(seen) + 1 == len(queue.jobs):
+                seq.iter(lambda held: identity.telemetry.faulted(dispatcher.posted(preferences.listener, Estimated(forecast=held))))(
+                    progress.forecast(queue, datetime.datetime.now(datetime.UTC)).to_list()
+                )
 
-                cleanup = Ok(None) if progress.unfinished(job, mark.job) else scene_of(job.scene).bind(cleared)
-                return cleanup.bind(lambda _: records.written(progress)).map(posted)
+        return records.read().bind(store)
 
-            def appended(mark: FrameTime) -> Outcome[None]:
-                return records.read().bind(lambda held: finished(msgspec.structs.replace(held, marks=(*held.marks, mark)), mark))
+    def execute(progress: Progress) -> Outcome[None]:
+        steps = progress.awaiting(queue)
+        match steps:
+            case ((part, _), *_):
+                job = queue.jobs[part]
+                return joined(
+                    lambda scene, raw: render_frames(dispatcher, scene, tuple(frame for _, frame in steps), partial(append, part), layer=option.of_optional(job.layer), raw=raw),
+                    scene_of(job.scene),
+                    replay_source(dispatcher, queue, job),
+                )
+            case _:
+                return Ok(None)
 
-            def runs(progress: Progress) -> Outcome[None]:
-                match progress.awaiting(queue):
-                    case ((part, _), *_) as steps:
-                        job = queue.jobs[part]
-                        match job.raw_source:
-                            case None if job.prerequisites and dispatcher.temporal.is_some():
-                                return Error(Fault.of(Reason.OUTSIDE, job.file, member="dispatch a new temporal queue from the source blend file"))
-                            case None:
-                                raw = Ok(RawStore(job=job, identity=identity).available if job.raw_frames else None)
-                            case producer:
-                                raw = dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, job.file, member="temporal reconstruction")).map(
-                                    lambda held: RawStore(job=queue.jobs[producer], identity=identity).following(held)
-                                )
-                        return joined(
-                            lambda scene, raw_source: render_frames(
-                                dispatcher,
-                                scene,
-                                tuple(frame for _, frame in steps),
-                                lambda frame, elapsed: appended(FrameTime(job=part, frame=frame, elapsed=elapsed)),
-                                layer=option.of_optional(job.layer),
-                                raw=raw_source,
-                            ),
-                            scene_of(job.scene),
-                            raw,
-                        )
-                    case _:
-                        return Ok(None)
+    return supervision.worked(run, queue, host, execute)
 
-            return supervision.worked(run, key, host, lambda: records.read().bind(runs))
 
-        return joined(ran, RecordFile(path=Path(run.queue), decoder=RENDER_QUEUE_DECODER).read(), dispatcher.preference.read(identity))
+def clear_render(dispatcher: Dispatcher, job: Job, scene: bpy.types.Scene, /) -> Outcome[None]:
+    return (
+        Ok(None)
+        if scene.render.is_movie_format or (not scene.render.use_compositing and (job.raw_frames or job.raw_source is not None))
+        else job_path(dispatcher, scene).bind(lambda path: path.removed(scene, job.frames.numbers))
+    )
 
-    match arguments:
-        case Run():
-            return no_trailing(RunCommand.RENDER, trailing).bind(lambda _: rendered(arguments)).map(lambda _: 0)
-        case RenderFrames(scene=name, frames=numbers):
-            match trailing:
-                case (output_root,):
-                    return scene_of(name).bind(lambda scene: render_frames(dispatcher, scene, numbers, base=Path(output_root))).map(lambda _: 0)
-                case _:
-                    return Error(Fault.of(Reason.OUTSIDE, RunCommand.RENDER, trailing, member="<output root>"))
+
+def replay_source(dispatcher: Dispatcher, queue: RenderQueue, job: Job, /) -> Outcome[Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None]:
+    match job.raw_source:
+        case None if job.prerequisites and dispatcher.temporal.is_some():
+            return Error(Fault.of(Reason.OUTSIDE, job.file, member="dispatch a new temporal queue from the source blend file"))
+        case None:
+            return Ok(RawStore(job=job, identity=dispatcher.identity).available if job.raw_frames else None)
+        case producer:
+            return dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, job.file, member="temporal reconstruction")).map(
+                RawStore(job=queue.jobs[producer], identity=dispatcher.identity).following
+            )
 
 
 # --- [SUPERVISION]
@@ -673,11 +666,21 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
 
 def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Stops the queue, terminates any in-flight preparation subprocess, and cancels active renders."""
+    state = dispatcher.state
 
-    def preparing(faults: Faults) -> Outcome[Done]:
-        return dispatcher.state.cancel().bind(lambda cancelled: cancelled.map(lambda record: Ok(Done(notes=tuple(("INFO", message) for message in record.messages)))).default_value(Error(faults)))
+    def requested() -> Outcome[Done]:
+        return dispatcher.local_run(call.context).bind(lambda held: held[2].requested(Request.STOP).map(lambda _: Done(notes=(("INFO", f"Stop requested for {held[0].stem}"),))))
 
-    return dispatcher.local_run(call.context).bind(lambda held: held[2].requested(Request.STOP).map(lambda _: Done(notes=(("INFO", f"Stop requested for {held[0].stem}"),)))).or_else_with(preparing)
+    match state.preparing:
+        case arguments, _:
+            def selected(manager: bpy.types.WindowManager) -> Outcome[Done]:
+                if dispatcher.queued.struct(manager).plan != arguments.plan:
+                    return requested()
+                return state.cancel().bind(lambda stopped: stopped.map(lambda record: Ok(Done(notes=tuple(("INFO", message) for message in record.messages)))).default_with(requested))
+
+            return rooted(bpy.types.WindowManager, call.context).bind(selected)
+        case None:
+            return requested()
 
 
 def open_log(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
@@ -713,12 +716,16 @@ def pack(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     moment = datetime.datetime.now(datetime.UTC).astimezone()
 
     def started(module: ModuleType, target: Path) -> Outcome[Done]:
-        packing: Callable[[Path, Path, Callable[[Outcome[Pack]], Outcome[None]]], Outcome[Pending[Pack]]] = module.packing
+        packing: Callable[[Path, Callable[[Outcome[Pack]], Outcome[None]]], Outcome[Pending[Pack]]] = module.packing
 
         def finished(packed: Outcome["Pack"]) -> Outcome[None]:
-            return packed.bind(lambda held: accumulated(Error((found,)) for found in held.skipped).map(lambda _: None))
+            def recorded(held: "Pack") -> Outcome[None]:
+                call.identity.telemetry.logger.info("Asset pack written", blend=str(held.blend), files=held.transferred)
+                return accumulated(Error((found,)) for found in held.skipped).map(lambda _: None)
 
-        return packing(target, Path(bpy.data.filepath).parent, finished).bind(call.identity.scheduler.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
+            return packed.bind(recorded)
+
+        return packing(target, finished).bind(call.identity.scheduler.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
 
     return (
         catch(importlib.import_module, exception=ImportError)("...files.packing", __package__)

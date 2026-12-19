@@ -1,7 +1,6 @@
 """Property definitions derived from native RNA metadata."""
 
 from collections.abc import Mapping
-from functools import partial
 from types import MappingProxyType
 from typing import Final
 
@@ -45,15 +44,14 @@ NUMBERS: Final[Mapping[tuple[type[bpy.types.Property], bool], bpy.props._Propert
 
 def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types.BoolProperty | bpy.types.StringProperty | bpy.types.EnumProperty, /) -> bpy.props._PropertyDeferred:
     """Returns the `bpy.props` definition matching a host property's text, subtype, unit, bounds, step, precision, default, array shape, and items."""
+    text = {"name": prop.name, "description": prop.description, "translation_context": prop.translation_context}
     match prop:
         case bpy.types.FloatProperty() | bpy.types.IntProperty() | bpy.types.BoolProperty():
             shape, arrayed = Descriptor.dimensions(prop), prop.subtype in ARRAYED
             return replaced_keywords(
                 NUMBERS[type(prop), bool(shape)],
                 {
-                    "name": prop.name,
-                    "description": prop.description,
-                    "translation_context": prop.translation_context,
+                    **text,
                     **(
                         {"size": shape, "default": numpy.resize(numpy.asarray(prop.default_array), shape).tolist(), "subtype": prop.subtype if arrayed else "NONE"}
                         if shape
@@ -65,15 +63,11 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
             )
         case bpy.types.StringProperty():
             default: str | bytes = byte_default(prop) if prop.subtype == "BYTE_STRING" else prop.default
-            text = partial(bpy.props.StringProperty, name=prop.name, description=prop.description, translation_context=prop.translation_context, default=default, maxlen=prop.length_max)
-            match prop.subtype:
-                case "FILE_PATH" | "DIR_PATH" | "FILE_NAME" | "BYTE_STRING" | "PASSWORD" as subtype:
-                    return text(subtype=subtype)
-                case _:
-                    return text()
+            subtype = {"subtype": prop.subtype} if prop.subtype in {"FILE_PATH", "DIR_PATH", "FILE_NAME", "BYTE_STRING", "PASSWORD"} else {}
+            return replaced_keywords(bpy.props.StringProperty(default=default, maxlen=prop.length_max), text | subtype)
         case bpy.types.EnumProperty():
-            definition = partial(bpy.props.EnumProperty, name=prop.name, description=prop.description, translation_context=prop.translation_context, items=choices(prop.enum_items))
-            return definition(default=set(prop.default_flag), options={"ENUM_FLAG"}) if prop.is_enum_flag else definition(default=prop.default)
+            flags = {"default": set(prop.default_flag), "options": {"ENUM_FLAG"}} if prop.is_enum_flag else {"default": prop.default}
+            return replaced_keywords(bpy.props.EnumProperty(items=choices(prop.enum_items)), text | flags)
 
 
 def byte_default(prop: bpy.types.StringProperty, /) -> bytes:

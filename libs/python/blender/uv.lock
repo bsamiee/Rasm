@@ -1567,6 +1567,7 @@ name = "rasm-rendering-tests"
 version = "0.1.0"
 source = { virtual = "../../../tests/libs/python/blender/rendering" }
 dependencies = [
+    { name = "anyio" },
     { name = "expression" },
     { name = "httpx2" },
     { name = "hypothesis" },

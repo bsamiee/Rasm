@@ -1,6 +1,6 @@
 """Output name grammars, root containment, and versioned paths."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from enum import auto, StrEnum
 import functools
 from itertools import chain, starmap
@@ -10,8 +10,7 @@ import string
 from types import MappingProxyType
 from typing import Annotated, Final, Self
 
-from expression import Error, NOTHING, Ok, Option, option
-from expression.extra.result import catch
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -21,7 +20,6 @@ from rasm.records.fields import Case
 
 type Field = TextField | NumberField
 type Part = Text | Field
-type Width = Annotated[int, msgspec.Meta(ge=1, le=9)]
 
 
 class TextKey(StrEnum):
@@ -80,7 +78,7 @@ class NumberField(Case, frozen=True, kw_only=True):
     """Number field zero-padded to width."""
 
     key: NumberKey
-    width: Width
+    width: Annotated[int, msgspec.Meta(ge=1, le=9)]
 
 
 class Fields(msgspec.Struct, frozen=True, kw_only=True):
@@ -108,31 +106,28 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return Ok(literal)
                 case str(), "", None if name in TextKey:
                     return Ok((*literal, TextField(key=TextKey(name))))
+                case str(), str(), None if name in NumberKey and len(spec) == 1 and "1" <= spec <= "9":
+                    return Ok((*literal, NumberField(key=NumberKey(name), width=int(spec))))
                 case str(), str(), None if name in NumberKey:
-                    return (
-                        catch(lambda: msgspec.convert({"key": name, "width": msgspec.json.decode(spec, type=int)}, NumberField), exception=msgspec.DecodeError)()
-                        .to_option()
-                        .filter(lambda _: spec.isdigit())
-                        .map(lambda field: (*literal, field))
-                        .to_result_with(lambda: Fault.of(Reason.OUTSIDE, template, (name, spec, conversion), member="number fields with one positive ASCII width digit"))
-                    )
+                    return Error(Fault.of(Reason.OUTSIDE, template, (name, spec, conversion), member="number fields with one positive ASCII width digit"))
                 case _:
                     return Error(Fault.of(Reason.OUTSIDE, template, (name, spec, conversion), member="known text fields or number fields with a width, without conversions"))
 
-        def parsed(pieces: tuple[tuple[str, str | None, str | None, str | None], ...]) -> Outcome[Self]:
-            return combined(
-                lambda parts, *_: cls(parts=tuple(chain.from_iterable(parts))),
-                accumulated(starmap(parted, pieces)),
-                Ok(pieces[1:]).filter_with(
-                    lambda later: all(SEPARATOR.search(text) for text, name, _, _ in later if name is not None),
-                    functools.partial(Fault.of, Reason.OUTSIDE, template, member="fields separated by a non-word character or underscore"),
-                ),
-                Ok(tuple(dict.fromkeys((name, spec) for _, name, spec, _ in pieces if name is not None and name in NumberKey))).filter_with(
-                    lambda counts: len(counts) == len({name for name, _ in counts}), functools.partial(Fault.of, Reason.OUTSIDE, template, member="one width per count field")
-                ),
-            )
-
-        return catch(tuple, exception=ValueError)(string.Formatter().parse(template)).map_error(functools.partial(Fault.of, Reason.INVALID, template)).bind(parsed)
+        try:
+            pieces = tuple(string.Formatter().parse(template))
+        except ValueError as error:
+            return Error(Fault.of(Reason.INVALID, template, error))
+        return combined(
+            lambda parts, *_: cls(parts=tuple(chain.from_iterable(parts))),
+            accumulated(starmap(parted, pieces)),
+            Ok(pieces[1:]).filter_with(
+                lambda later: all(name is None or SEPARATOR.search(text) for text, name, _, _ in later),
+                functools.partial(Fault.of, Reason.OUTSIDE, template, member="fields separated by a non-word character or underscore"),
+            ),
+            Ok({(name, spec) for _, name, spec, _ in pieces if name is not None and name in NumberKey}).filter_with(
+                lambda counts: len(counts) == len({name for name, _ in counts}), functools.partial(Fault.of, Reason.OUTSIDE, template, member="one width per count field")
+            ),
+        )
 
     @functools.cached_property
     def fields(self) -> frozenset[Field]:
@@ -165,20 +160,21 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def compose(self, fields: Fields, written: Callable[[Field], Option[str]] = lambda _: NOTHING) -> Outcome[str]:
         """Composes name, accumulating field refusals."""
-        patterns = self._patterns
 
         def spelled(part: Part) -> Outcome[str]:
             raw: str | int | None
             match part:
-                case Text(text=text):
-                    return Ok(text)
+                case Text(text=literal):
+                    return Ok(literal)
+                case TextField() | NumberField() if isinstance(override := written(part), Some):
+                    return Ok(override.value)
                 case TextField(key=key):
-                    raw = fields.texts.get(key)
-                    value = option.of_optional(raw).filter(lambda held: patterns[part].fullmatch(held) is not None)
+                    raw = text = fields.texts.get(key)
                 case NumberField(key=key, width=width):
-                    raw = fields.numbers.get(key)
-                    value = option.of_optional(raw).filter(lambda count: key is NumberKey.FRAME or count >= 0).map(lambda count: f"{count:0{width + (count < 0)}d}")
-            return written(part).or_else(value).to_result_with(lambda: Fault.of(Reason.OUTSIDE, f"{{{key}}}", raw, member=patterns[part].pattern))
+                    raw = count = fields.numbers.get(key)
+                    text = _padded(width, count) if count is not None else None
+            pattern = self._patterns[part]
+            return option.of_optional(text).filter(lambda value: pattern.fullmatch(value) is not None).to_result_with(lambda: Fault.of(Reason.OUTSIDE, f"{{{key}}}", raw, member=pattern.pattern))
 
         return accumulated(map(spelled, self.parts)).map("".join)
 
@@ -196,55 +192,65 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return re.compile("".join(starmap(named, enumerate(self.parts))))
 
-    def _matched(self, found: re.Match[str]) -> Fields:
-        parts = self.fields
-        return Fields(
-            texts={field.key: found[field.key] for field in parts if isinstance(field, TextField)}, numbers={field.key: int(found[field.key]) for field in parts if isinstance(field, NumberField)}
-        )
-
     def parse(self, text: str) -> Outcome[Fields]:
         """Parses relative extensionless name, requiring repeated fields to agree."""
-        return option.of_optional(self._grammar.fullmatch(text)).map(self._matched).to_result_with(functools.partial(Fault.of, Reason.OUTSIDE, type(self), text, member=self._grammar.pattern))
+        match self._grammar.fullmatch(text):
+            case None:
+                return Error(Fault.of(Reason.OUTSIDE, type(self), text, member=self._grammar.pattern))
+            case found:
+                return Ok(
+                    Fields(
+                        texts={field.key: found[field.key] for field in self.fields if isinstance(field, TextField)},
+                        numbers={field.key: int(found[field.key]) for field in self.fields if isinstance(field, NumberField)},
+                    )
+                )
 
     def path(self, root: Path, fields: Fields, *, suffix: str | None = None, written: Callable[[Field], Option[str]] = lambda _: NOTHING) -> Outcome[Path]:
         """Composes path with its file suffix when one is given, refusing one resolving outside root."""
-        return (
-            self
-            .compose(fields, written)
-            .map(lambda text: root.joinpath(text if suffix is None else f"{text}{suffix}"))
-            .map(lambda path: (path, path.resolve(), root.resolve()))
-            .filter_with(lambda paths: paths[1].is_relative_to(paths[2]), lambda paths: Fault.of(Reason.OUTSIDE, paths[2], paths[1], member="paths beneath it"))
-            .map(lambda paths: paths[0])
-        )
 
-    def next_version(self, root: Path, fields: Fields | tuple[Fields, ...], *, stem_suffixes: tuple[str, ...] = ()) -> int:
+        def located(text: str) -> Outcome[Path]:
+            path = root / f"{text}{suffix or ''}"
+            resolved, base = path.resolve(), root.resolve()
+            return Ok(path).filter_with(lambda _: resolved.is_relative_to(base), lambda _: Fault.of(Reason.OUTSIDE, base, resolved, member="paths beneath it"))
+
+        return self.compose(fields, written).bind(located)
+
+    def next_version(self, root: Path, fields: Fields | Iterable[Fields], *, stem_suffixes: tuple[str, ...] = ()) -> int:
         """Finds the next version free across every supplied selection in one directory traversal."""
+        keys = self.keys
+        ignored = {NumberKey.VERSION, NumberKey.FRAME}
+        widths = {field.key: field.width for field in self.fields if isinstance(field, NumberField) and field.key not in ignored}
         selections = tuple(
-            (selection.texts.items(), {key: count for key, count in selection.numbers.items() if key not in {NumberKey.VERSION, NumberKey.FRAME}}.items())
+            (*selection.texts.items(), *((key, _padded(widths[key], count)) for key, count in selection.numbers.items() if key in widths))
             for selection in ((fields,) if isinstance(fields, Fields) else fields)
+            if selection.texts.keys() <= keys and selection.numbers.keys() - ignored <= widths.keys()
         )
+        if NumberKey.VERSION not in keys or not selections:
+            return 1
 
         def spellings(file: Path) -> set[str]:
             relative = file.relative_to(root)
             stem = relative.with_suffix("").as_posix()
-            suffixed = {text.removesuffix(suffix) for text in (stem, relative.as_posix()) for suffix in stem_suffixes if suffix and text.endswith(suffix)}
-            return {stem, *suffixed}
+            return {stem, *(text.removesuffix(suffix) for text in (stem, relative.as_posix()) for suffix in stem_suffixes if suffix and text.endswith(suffix))}
 
         return 1 + max(
             (
-                name.numbers[NumberKey.VERSION]
+                int(found[NumberKey.VERSION])
                 for file in root.rglob("*")
                 if file.is_file()
                 for text in spellings(file)
                 if (found := self._grammar.fullmatch(text)) is not None
-                for name in (self._matched(found),)
-                if NumberKey.VERSION in name.numbers and any(texts <= name.texts.items() and numbers <= name.numbers.items() for texts, numbers in selections)
+                if any(all(found[key] == value for key, value in selection) for selection in selections)
             ),
             default=0,
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _padded(width: int, count: int) -> str:
+    return f"{count:0{width + (count < 0)}d}"
 
 
 def stepped(text: str, offset: int) -> Option[str]:
@@ -254,7 +260,7 @@ def stepped(text: str, offset: int) -> Option[str]:
         .of_optional(next(reversed(VERSION.findall(text)), None))
         .map(int)
         .filter(lambda last: last + offset >= 0)
-        .map(lambda last: VERSION.sub(lambda found: found[0].removesuffix(found[1]) + f"{last + offset:0{len(found[1])}d}" if int(found[1]) == last else found[0], text))
+        .map(lambda last: VERSION.sub(lambda found: found[0].removesuffix(found[1]) + _padded(len(found[1]), last + offset) if int(found[1]) == last else found[0], text))
     )
 
 

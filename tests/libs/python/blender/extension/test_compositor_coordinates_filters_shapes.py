@@ -1,10 +1,11 @@
 """Compositor coordinates (`FrameSpace.placed` SVD/singular, `pinned` homography, `folded`/`extended` borders), filters (`ranked` Batcher sort, `bilateral`, `block_mean`), and all 10 `shapes` SDF primitives & `Join` booleans."""
 
 from collections.abc import Callable
+from functools import partial
 from math import pi
 
 import bpy
-from expression import Ok, Some
+from expression import Some
 from expression.collections import seq
 import msgspec
 import numpy
@@ -22,7 +23,7 @@ from rasm.blender.render.compositor.inputs import GraphInputs
 from rasm.blender.render.compositor.shapes import Join
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.imaging.geometry.frames import Homography, Quad
-from rasm.records.faults import Outcome
+from rasm.testing.arrays import swatch_row
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -104,7 +105,7 @@ def test_pinned_homography_matches_rasm_imaging_homography(identity: Identity) -
     numpy.testing.assert_allclose(out[:, 2], numpy.ones(len(uvs), dtype=numpy.float32), atol=1e-5)
 
 
-def test_framespace_placed_svd_reflection_and_singular_transparency(eval_graph: Callable[[Callable[[GraphInputs], Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]) -> None:
+def test_framespace_placed_svd_reflection_and_singular_transparency(eval_graph: Callable[[Callable[[GraphInputs], Expr], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]) -> None:
     """`FrameSpace.placed` preserves pixels under 180-degree rotation and negative-determinant reflection, and outputs transparent black on singular scale."""
     plane = numpy.zeros((4, 4, 4), dtype=numpy.float32)
     plane[0, 0] = (1.0, 0.2, 0.1, 1.0)
@@ -112,54 +113,45 @@ def test_framespace_placed_svd_reflection_and_singular_transparency(eval_graph: 
     plane[3, 0] = (0.2, 0.1, 1.0, 1.0)
     plane[3, 3] = (0.8, 0.8, 0.1, 1.0)
 
-    def placed(scale: float = 1.0, rotation: float = 0.0) -> NDArray[numpy.float32]:
-        def graph(shell: GraphInputs) -> Outcome[Expr]:
-            space = shell.space
-            transform = space.placement((0.0, 0.0, 0.0), rotation, (scale, 1.0, 1.0), (0.0, 0.0, 0.0), (0.5, 0.5, 0.0))
-            return Ok(space.placed(shell.color, transform))
+    def placed(shell: GraphInputs, rotation: float, scale: float) -> Expr:
+        space = shell.space
+        transform = space.placement((0.0, 0.0, 0.0), rotation, (scale, 1.0, 1.0), (0.0, 0.0, 0.0), (0.5, 0.5, 0.0))
+        return space.placed(shell.color, transform)
 
-        return eval_graph(graph, plane, Mix.REPLACE)
+    cases = ((0.0, 0.0, numpy.zeros_like(plane), 1e-5, "svd-singular-transparent"), (0.0, -1.0, plane[:, ::-1, :], 2e-2, "svd-reflection-x"), (pi, 1.0, plane[::-1, ::-1, :], 2e-2, "svd-rotate-pi"))
 
-    singular = placed(scale=0.0)
-    assert_pixels_close(singular, numpy.zeros_like(plane), atol=1e-5, label="svd-singular-transparent")
-
-    reflected = placed(scale=-1.0)
-    assert_pixels_close(reflected, plane[:, ::-1, :], atol=2e-2, label="svd-reflection-x")
-
-    rotated_pi = placed(rotation=pi)
-    assert_pixels_close(rotated_pi, plane[::-1, ::-1, :], atol=2e-2, label="svd-rotate-pi")
+    for rotation, scale, expected, tolerance, label in cases:
+        assert_pixels_close(eval_graph(partial(placed, rotation=rotation, scale=scale), plane, Mix.REPLACE), expected, atol=tolerance, label=label)
 
 
 @pytest.mark.parametrize(
     "border, expected_col", [(Border.BLACK, (0.0, 0.0, 0.0, 0.0)), (Border.CLAMP, (0.8, 0.0, 0.0, 1.0)), (Border.PERIODIC, (0.2, 0.0, 0.0, 1.0)), (Border.MIRROR, (0.8, 0.0, 0.0, 1.0))]
 )
 def test_extended_handles_all_four_border_modes(
-    eval_graph: Callable[[Callable[[GraphInputs], Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]], border: Border, expected_col: tuple[float, float, float, float]
+    eval_graph: Callable[[Callable[[GraphInputs], Expr], NDArray[numpy.float32], Mix], NDArray[numpy.float32]], border: Border, expected_col: tuple[float, float, float, float]
 ) -> None:
     """`extended` produces exact black, clamp, periodic, and mirror samples past the right image edge."""
-    ramp = numpy.array([[[0.2, 0.0, 0.0, 1.0], [0.4, 0.0, 0.0, 1.0], [0.6, 0.0, 0.0, 1.0], [0.8, 0.0, 0.0, 1.0]]] * 4, dtype=numpy.float32)
+    ramp = swatch_row(tuple((red, 0.0, 0.0, 1.0) for red in (0.2, 0.4, 0.6, 0.8)))
 
-    def graph(shell: GraphInputs) -> Outcome[Expr]:
-        uv = shell.space.sampled(vector("ADD", shell.space.fraction, (0.5, 0.0, 0.0)))
-        return Ok(extended(shell.color, uv, border, clipped=False, interpolation="Nearest"))
+    def graph(shell: GraphInputs) -> Expr:
+        space = shell.space
+        uv = space.sampled(vector("ADD", space.fraction, (0.5, 0.0, 0.0)))
+        return extended(shell.color, uv, border, clipped=False, interpolation="Nearest")
 
     out = eval_graph(graph, ramp, Mix.REPLACE)
     assert_pixels_close(out[2, 2], numpy.array(expected_col, dtype=numpy.float32), atol=2e-2, label=f"border-{border.name}")
 
 
 @pytest.mark.parametrize("rank", [1, 3, 5])
-def test_ranked_batcher_sort_matches_numpy_order_statistics(
-    eval_graph: Callable[[Callable[[GraphInputs], Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]], rank: int, scene: bpy.types.Scene
-) -> None:
-    """The native CPU compositor returns float32 order statistics and in-bounds tap counts."""
-    scene.render.compositor_device = "CPU"
+def test_ranked_batcher_sort_matches_numpy_order_statistics(eval_graph: Callable[[Callable[[GraphInputs], Expr], NDArray[numpy.float32], Mix], NDArray[numpy.float32]], rank: int) -> None:
+    """The native compositor returns order statistics and in-bounds tap counts."""
     vals = numpy.random.default_rng(19).uniform(0.1, 0.9, size=(4, 4)).astype(numpy.float32)
     plane = numpy.stack([vals, vals, vals, numpy.ones_like(vals)], axis=-1)
 
-    def graph(shell: GraphInputs) -> Outcome[Expr]:
+    def graph(shell: GraphInputs) -> Expr:
         offsets = ((0.0, 0.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0))
         value, count = filters.ranked(shell.color["Red"], offsets, rank)
-        return Ok(rgba(value, count, 0.0, 1.0))
+        return rgba(value, count, 0.0, 1.0)
 
     out = eval_graph(graph, plane, Mix.REPLACE)
     center_taps = sorted((vals[1, 1], vals[1, 0], vals[1, 2], vals[0, 1], vals[2, 1]), reverse=True)
@@ -168,14 +160,12 @@ def test_ranked_batcher_sort_matches_numpy_order_statistics(
     assert float(out[0, 0, 1]) == pytest.approx(3.0, abs=1e-4)
 
 
-def test_bilateral_preserves_constants_and_edges_and_block_mean_averages_quadrants(
-    eval_graph: Callable[[Callable[[GraphInputs], Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]],
-) -> None:
+def test_bilateral_preserves_constants_and_edges_and_block_mean_averages_quadrants(eval_graph: Callable[[Callable[[GraphInputs], Expr], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]) -> None:
     """`bilateral` preserves constant fields and sharp guide edges while smoothing same-side perturbations, and `block_mean` averages 2x2 quadrants."""
 
-    def filtered(shell: GraphInputs) -> Outcome[Expr]:
+    def filtered(shell: GraphInputs) -> Expr:
         value = bilateral(shell.color["Red"], shell.color["Green"], shell.color["Alpha"], shell.space, 0.0, bounds=(0.0, 1.0), pairs=2, radius=0.5)
-        return Ok(rgba(value, value, value, 1.0))
+        return rgba(value, value, value, 1.0)
 
     const = numpy.full((4, 4, 4), (0.35, 0.35, 0.35, 1.0), dtype=numpy.float32)
     assert_pixels_close(eval_graph(filtered, const, Mix.REPLACE)[..., 0], const[..., 0], atol=1e-3, label="bilateral-constant")
@@ -193,14 +183,11 @@ def test_bilateral_preserves_constants_and_edges_and_block_mean_averages_quadran
     quad_img[2:, 2:] = (0.8, 0.2, 0.4, 1.0)
     quad_img[..., 3] = 1.0
 
-    def averaged(plane: NDArray[numpy.float32], length: float, scale: float = 1.0) -> NDArray[numpy.float32]:
-        def graph(shell: GraphInputs) -> Outcome[Expr]:
-            frame = shell.space if scale == 1.0 else FrameSpace.of(shell.color, 1.0, scale)
-            return Ok(block_mean(frame, shell.color, length))
+    def averaged(shell: GraphInputs, length: float, scale: float = 1.0) -> Expr:
+        frame = shell.space if scale == 1.0 else FrameSpace.of(shell.color, 1.0, scale)
+        return block_mean(frame, shell.color, length)
 
-        return eval_graph(graph, plane, Mix.REPLACE)
-
-    bm_out = averaged(quad_img, 0.5)
+    bm_out = eval_graph(partial(averaged, length=0.5), quad_img, Mix.REPLACE)
     assert_pixels_close(bm_out[:2, :2, 0], numpy.full((2, 2), 0.3, dtype=numpy.float32), atol=2e-3, label="block-mean-tl")
     assert_pixels_close(bm_out[2:, 2:, 0], numpy.full((2, 2), 0.8, dtype=numpy.float32), atol=2e-3, label="block-mean-br")
 
@@ -217,8 +204,8 @@ def test_bilateral_preserves_constants_and_edges_and_block_mean_averages_quadran
 
     rng = numpy.random.default_rng(41)
 
-    def compared(plane: NDArray[numpy.float32], length: float, scale: float, label: str) -> None:
-        assert_pixels_close(averaged(plane, length, scale), reference_block_mean(plane, length, scale), atol=2e-3, label=label)
-
-    compared(rng.uniform(0.1, 2.5, size=(5, 7, 4)).astype(numpy.float32), 0.45, 0.8, "block-mean-fractional-origin")
-    compared(rng.uniform(0.05, 1.8, size=(7, 7, 4)).astype(numpy.float32), 3.0 / 7.0, 1.0, "block-mean-odd-span")
+    cases = ((0.1, 2.5, (5, 7, 4), 0.45, 0.8, "block-mean-fractional-origin"), (0.05, 1.8, (7, 7, 4), 3.0 / 7.0, 1.0, "block-mean-odd-span"))
+    for low, high, shape, length, scale, label in cases:
+        plane = rng.uniform(low, high, size=shape).astype(numpy.float32)
+        out = eval_graph(partial(averaged, length=length, scale=scale), plane, Mix.REPLACE)
+        assert_pixels_close(out, reference_block_mean(plane, length, scale), atol=2e-3, label=label)

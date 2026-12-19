@@ -119,11 +119,11 @@ class Depth(IntEnum):
         """Bits each stored channel holds."""
         return OpenImageIO.TypeDesc(self.basetype).size() * 8
 
-    def coded(self, plane: NDArray[numpy.float32], coding: Coding = Coding.ROUNDED, *, alpha_channel: int | None = None) -> Outcome[NDArray[Coded]]:
-        """Returns straight display values stored at the depth, with integer depths quantized through `coding`."""
+    def coded(self, plane: NDArray[numpy.float32], coding: Coding = Coding.ROUNDED, *, alpha_channel: int | None = None, straight: bool = True) -> Outcome[NDArray[Coded]]:
+        """Quantizes integer depths to straight codes, leaving floating-point planes in their supplied association."""
         match self:
             case Depth.UINT8 | Depth.UINT16 as integer:
-                return coding.coded(plane, integer, alpha_channel=alpha_channel)
+                return coding.coded(plane, integer, alpha_channel=alpha_channel, straight=straight)
             case Depth.HALF | Depth.FLOAT:
                 return Ok(plane)
 
@@ -291,29 +291,28 @@ def applied(
     """
     out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
     colors, alpha = channel_indices(out.shape[-1], alpha_channel)
-    if not out.size or not colors:
+    if not out.size or not colors or (isinstance(operation, PyOpenColorIO.CPUProcessor) and operation.isNoOp()):
         return out
-    if alpha < 0:
-        match operation:
-            case PyOpenColorIO.CPUProcessor():
-                rgb = out if out.shape[-1] == 3 else numpy.empty((*out.shape[:-1], 3), numpy.float32)
-                if rgb is not out:
-                    fill_rgb(rgb, out, colors)
-                operation.applyRGB(rgb)
-                if rgb is not out:
-                    out[..., colors] = rgb[..., : len(colors)]
-                return out
-            case transform:
-                if out.shape[-1] <= 3:
-                    return numpy.ascontiguousarray(transform(out), dtype=numpy.float32)
+    match operation:
+        case PyOpenColorIO.CPUProcessor() if alpha < 0:
+            packed = out if out.shape[-1] == 3 else numpy.empty((*out.shape[:-1], 3), numpy.float32)
+            if packed is not out:
+                fill_rgb(packed, out, colors)
+        case PyOpenColorIO.CPUProcessor():
+            packed = rgba(out, alpha_channel=alpha)
+        case transform if alpha < 0 and out.shape[-1] <= 3:
+            return numpy.ascontiguousarray(transform(out), dtype=numpy.float32)
+        case _:
+            packed = rgba(out, alpha_channel=alpha)
 
-    packed = rgba(out, alpha_channel=alpha)
-    color = packed[..., :3]
+    color = packed[..., :3] if packed.shape[-1] == 4 else packed
     coverage = values[..., alpha : alpha + 1]
     positive = coverage > 0.0 if alpha >= 0 and not straight else None
     if positive is not None:
         numpy.divide(color, coverage, out=color, where=positive)
     match operation:
+        case PyOpenColorIO.CPUProcessor() if alpha < 0:
+            operation.applyRGB(packed)
         case PyOpenColorIO.CPUProcessor():
             operation.applyRGBA(packed)
             packed[..., 3:4] = coverage

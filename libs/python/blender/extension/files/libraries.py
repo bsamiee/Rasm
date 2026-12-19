@@ -1,16 +1,14 @@
 """Library loads exposing full Blender 5.4 `BlendDataLibraries.load` flags, import records, linked packing, and template escaping."""
 
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from functools import partial
-import os
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, Protocol, Self, TYPE_CHECKING, TypedDict, Unpack
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
-from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -20,6 +18,7 @@ from ..data.ids.references import collection_name, Handle, STORES
 from ..data.rna.descriptors import Descriptor
 from ..data.rna.paths import parsed_path
 from ..errors import HostReason
+from .sessions import absolute_path
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -149,8 +148,10 @@ def sourced[T](
                 case Error() as error:
                     return error
                 case Ok((value, requests)):
-                    seq.iter(lambda item: setattr(target, item[0], list(item[1])))(requests.items())
-        return Ok((value, {name: tuple(getattr(target, name)) for name in requests}))
+                    selected = tuple((name, list(names)) for name, names in requests.items())
+                    for name, names in selected:
+                        setattr(target, name, names)
+        return Ok((value, {name: tuple(getattr(target, name)) for name, _ in selected}))
     except (OSError, RuntimeError, ValueError) as error:
         return Error(Fault.of(Reason.UNREADABLE, path, error))
 
@@ -159,26 +160,29 @@ def sourced[T](
 def inspected(path: Path) -> Generator[Outcome[bpy.types.BlendData]]:
     """Yields temporary BlendData of another file until scope exit, leaving libraries and workspaces unlinked."""
     stores = frozenset(identifier for kind, identifier in STORES.items() if not issubclass(kind, bpy.types.Library | bpy.types.WorkSpace))
+    source_file = Path(bpy.path.abspath(str(path))).absolute()
     with bpy.data.temp_data(filepath="") as data:
-        yield sourced(data, path, lambda source: Ok((None, {name: getattr(source, name) for name in dir(source) if name in stores})), link=True).map(lambda _: data)
+        yield sourced(data, source_file, lambda source: Ok((None, {name: getattr(source, name) for name in dir(source) if name in stores})), link=True).map(lambda _: data)
 
 
-def inventory(path: Path, /, *, assets_only: bool = False) -> Outcome[LibraryContents]:
+def inventory(path: Path, /, *, kinds: Iterable[type[bpy.types.ID]] | None = None, assets_only: bool = False) -> Outcome[LibraryContents]:
     """Reads a library's metadata and names without linking or appending any data-blocks."""
-    stores = frozenset(STORES.values()) - {collection_name(bpy.types.Library)}
-    path = Path(os.fsdecode(bpy.path.abspath(str(path)))).absolute()
+    stores = STORES.values() if kinds is None else map(collection_name, kinds)
+    collections = frozenset(stores) - {collection_name(bpy.types.Library)}
+    path = Path(bpy.path.abspath(str(path))).absolute()
 
     def read(source: LibrarySource) -> Outcome[tuple[LibraryContents, Mapping[str, Sequence[str]]]]:
         return Ok((
             LibraryContents(
                 version=source.version,
-                dependencies=tuple((Path(os.fsdecode(bpy.path.abspath(name, start=str(path.parent)))), archive) for name, archive in source.libraries),
-                collections=MappingProxyType({name: tuple(getattr(source, name)) for name in dir(source) if name in stores}),
+                dependencies=tuple((Path(bpy.path.abspath(name, start=str(path.parent))).absolute(), archive) for name, archive in source.libraries),
+                collections=MappingProxyType({name: tuple(getattr(source, name)) for name in dir(source) if name in collections}),
             ),
             {},
         ))
 
-    return sourced(bpy.data, path, read, assets_only=assets_only).map(lambda report: report[0])
+    with bpy.data.temp_data(filepath="") as data:
+        return sourced(data, path, read, assets_only=assets_only).map(lambda report: report[0])
 
 
 def blocks_loaded[T: bpy.types.ID](path: Path, kind: type[T], names: tuple[str, ...], *, data: bpy.types.BlendData | None = None, **load: Unpack[LoadOptions]) -> Outcome[tuple[T, ...]]:
@@ -205,7 +209,8 @@ def reloaded(library: bpy.types.Library, path: Option[Path] = NOTHING) -> Outcom
     """Reloads library, relocating it to path when given."""
     original = library.filepath
     request = path.map(str).default_value(original)
-    destination = os.path.normpath(bpy.path.abspath(request))
+    destination = absolute_path(library, request)
+    archive = library.is_archive
     try:
         if request != original:
             library.filepath = request
@@ -214,7 +219,7 @@ def reloaded(library: bpy.types.Library, path: Option[Path] = NOTHING) -> Outcom
         if request != original:
             library.filepath = original
         return Error(Fault.of(HostReason.REFUSED, request, error))
-    return option.of_optional(next((held for held in bpy.data.libraries if os.path.normpath(bpy.path.abspath(held.filepath)) == destination), None)).to_result_with(
+    return option.of_optional(next((held for held in bpy.data.libraries if held.is_archive == archive and absolute_path(held, held.filepath) == destination), None)).to_result_with(
         lambda: Fault.of(Reason.ABSENT, request, member=bpy.types.Library.__name__)
     )
 

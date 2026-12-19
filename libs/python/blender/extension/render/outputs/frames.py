@@ -24,6 +24,7 @@ from rasm.records.stores import ContentHash
 
 from ...data.ids.references import Handle
 from ...errors import HostReason
+from .receipts import Written
 
 type Consume = Callable[[CompletedRender], Outcome[Option[str]]]
 
@@ -118,6 +119,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     slot_name: str | None = None
     capture: Option[CanonicalCapture] = NOTHING
     codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]] = Ok(NOTHING)
+    written: tuple[Written, ...] = ()
 
     @classmethod
     def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, number: int | None = None, sample: SceneSample | None = None) -> Self:
@@ -161,7 +163,15 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     sample: SceneSample
     consumers: tuple[Outcome[Consume], ...]
 
-    def completed(self, file: Multilayer, codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]], slot: int | None, slot_name: str | None, capture: Option[CanonicalCapture]) -> CompletedRender:
+    def completed(
+        self,
+        file: Multilayer,
+        codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]],
+        slot: int | None,
+        slot_name: str | None,
+        capture: Option[CanonicalCapture],
+        written: tuple[Written, ...] = (),
+    ) -> CompletedRender:
         """Resolves actual final and raw source ownership from native saved parts."""
         owners = owners_of(file)
         raw = tuple(name for name in owners if name and name != COMPOSITE)
@@ -184,6 +194,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             slot_name=slot_name,
             capture=capture,
             codes=codes,
+            written=written,
         )
 
 

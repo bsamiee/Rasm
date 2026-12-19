@@ -217,24 +217,30 @@ class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Derives the `ExportHelper` class, confirming replacement of existing destinations before the body runs."""
 
-        def located(operator: _Saving) -> tuple[Path, ...]:
-            return tuple(found for path in _selected_paths(operator.filepath) for found in self.destinations.map(lambda project: project(path, body.properties(operator))).default_value((path,)))
-
-        def replaced(operator: _Saving, paths: tuple[Path, ...], found: tuple[Path, ...]) -> set["rna_enums.OperatorReturnItems"]:
+        def replaced(operator: _Saving, paths: tuple[Path, ...], found: tuple[Path, ...]) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             operator.confirmed_paths = paths
             iface = bpy.app.translations.pgettext_iface
-            return bpy.types.WindowManager.invoke_confirm(operator, None, title=iface("Replace existing files?"), message="\n".join(map(str, found)), confirm_text=iface("Replace"), translate=False)
+            try:
+                return Ok(
+                    bpy.types.WindowManager.invoke_confirm(operator, None, title=iface("Replace existing files?"), message="\n".join(map(str, found)), confirm_text=iface("Replace"), translate=False)
+                )
+            except (RuntimeError, TypeError) as error:
+                operator.confirmed_paths = ()
+                return Error(Fault.of(HostReason.REFUSED, operator.bl_idname, error))
 
         def chosen(operator: _Saving, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-            match operator.confirmed_paths:
-                case (first, *rest):
-                    operator.confirmed_paths = ()
-                    return Ok(body.chose(operator, context, (first, *rest)))
-                case _:
-                    paths = located(operator)
-                    confirming = self.destinations.is_some() and operator.options.is_invoke and not operator.options.is_repeat
-                    existing = _present(paths).map_error(partial(Fault.of, Reason.UNREADABLE, paths)) if confirming else Ok(())
-                    return existing.bind(lambda found: _opening(operator, lambda: Ok(replaced(operator, paths, found))) if found else Ok(body.chose(operator, context, paths)))
+            approved, operator.confirmed_paths = operator.confirmed_paths, ()
+            paths = approved or tuple(
+                found for path in _selected_paths(operator.filepath) for found in self.destinations.map(lambda project: project(path, body.properties(operator))).default_value((path,))
+            )
+            if not approved and self.destinations.is_some() and operator.options.is_invoke and not operator.options.is_repeat:
+                match _present(paths):
+                    case Error(error):
+                        return Error(Fault.of(Reason.UNREADABLE, paths, error))
+                    case Ok(found):
+                        if found:
+                            return replaced(operator, paths, found)
+            return Ok(body.chose(operator, context, paths))
 
         def extension(operator: bpy.types.Operator) -> str:
             return self.extensions(body.properties(operator))[0]
@@ -282,13 +288,6 @@ def _selected_paths(filename: str, directory: str = "", files: Iterable[bpy.type
     path = Path(bpy.path.abspath(filename)) if filename else None
     folder = Path(bpy.path.abspath(directory)) if directory else path.parent if path is not None else Path()
     return tuple(folder / item.name for item in files if item.name) or ((path,) if path is not None else ())
-
-
-def _opening[R](operator: bpy.types.Operator, show: Callable[[], Outcome[R]], /) -> Outcome[R]:
-    try:
-        return show()
-    except (RuntimeError, TypeError) as error:
-        return Error(Fault.of(HostReason.REFUSED, operator.bl_idname, error))
 
 
 def _globbed[T: bpy.types.PropertyGroup](extensions: Callable[[T], tuple[str, ...]], /) -> bpy.props._PropertyDeferred:

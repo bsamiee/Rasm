@@ -1,8 +1,7 @@
 """Algebraic terms that compile to Blender nodes."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import reduce
-from itertools import starmap
 from types import MappingProxyType
 from typing import Final, Literal, TYPE_CHECKING
 
@@ -16,7 +15,7 @@ from .content import Content
 from .graph import End, INPUTS, Membered, Members
 from .items import MenuItem, MenuItems
 from .sockets import base_socket, DATA_TYPES, StructureType
-from .zones import SocketItem, ZoneItems, ZoneSection
+from .zones import ZONE_INPUTS, ZoneItems, ZoneSection
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -24,21 +23,13 @@ if TYPE_CHECKING:
 # --- [TYPES] --------------------------------------------------------------------------------
 
 type Component = Literal["X", "Y", "Z", "Red", "Green", "Blue", "Alpha"]
-
-
 type Scalar = Expr | End | float
-
-
 type Term = Expr | End | Value
-
-
 type CompareMode = Literal["ELEMENT", "LENGTH", "AVERAGE", "DOT_PRODUCT", "DIRECTION"]
 
 # --- [CONSTANTS] ----------------------------------------------------------------------------
 
 BROADCAST_OPS: Final = frozenset({"ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER"})
-
-
 SCALAR_SOCKETS: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool})
 
 # --- [MODELS] -------------------------------------------------------------------------------
@@ -55,10 +46,13 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
     key: Option[Key] = NOTHING
     kept: tuple["Expr", ...] = ()
     paired: Option["Expr"] = NOTHING
+    region: Hashable | None = None
 
     def __post_init__(self) -> None:
-        """Uses the base Blender socket class."""
+        """Uses the base socket class and gives anonymous zone inputs a shared identity across output projections."""
         msgspec.structs.force_setattr(self, "socket_type", base_socket(self.socket_type))
+        if self.region is None and self.key.is_none() and self.kind in ZONE_INPUTS:
+            msgspec.structs.force_setattr(self, "region", object())
 
     @classmethod
     def of(
@@ -149,6 +143,10 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
         """Reads another output of the same node."""
         return msgspec.structs.replace(self, socket=socket, socket_type=socket_type)
 
+    def outputs(self, sockets: Iterable[tuple[str, type[bpy.types.NodeSocket]]], /) -> Mapping[str, "Expr"]:
+        """Selects named outputs of one native node with their socket types."""
+        return MappingProxyType({name: self.at(name, kind) for name, kind in sockets})
+
     def keyed(self, key: Key) -> "Expr":
         """Returns the same node under a stable key."""
         return msgspec.structs.replace(self, key=Some(key))
@@ -225,25 +223,20 @@ def menus(selector: Term | MenuItem, cases: Mapping[MenuItem, tuple[Term, ...]],
 def where(gate: Term, on: Term, off: Term) -> Expr:
     """Selects each pixel by binary mask over both evaluated branches, dropping nonfinite values on the unselected branch."""
     shape = widest(on, off)
-    inverse = math("SUBTRACT", 1.0, gate)
+    branches = ((off, math("SUBTRACT", 1.0, gate)), (on, gate))
     match shape:
-        case bpy.types.NodeSocketVector:
-            return vector("ADD", vector("DIVIDE", broadcast_term(off, shape), inverse), vector("DIVIDE", broadcast_term(on, shape), gate))
         case bpy.types.NodeSocketColor:
-            red, green, blue, alpha = (
-                where(gate, *(Expr(kind=bpy.types.ShaderNodeSeparateColor, inputs=((0, broadcast_term(branch, shape)),), members={"mode": "RGB"}, socket=channel) for branch in (on, off)))
-                for channel in ("Red", "Green", "Blue", "Alpha")
-            )
+            separated = tuple((Expr.of(bpy.types.ShaderNodeSeparateColor, broadcast_term(branch, shape), members={"mode": "RGB"}), mask) for branch, mask in branches)
+            red, green, blue, alpha = (math("ADD", *(math("DIVIDE", parts.at(channel), mask) for parts, mask in separated)) for channel in ("Red", "Green", "Blue", "Alpha"))
             return rgba(red, green, blue, alpha)
         case _:
-            return math("ADD", math("DIVIDE", off, inverse), math("DIVIDE", on, gate))
+            operation = vector if shape is bpy.types.NodeSocketVector else math
+            return operation("ADD", *(operation("DIVIDE", branch, mask) for branch, mask in branches))
 
 
 def equal(a: Scalar, b: Scalar, /) -> Expr:
     """Builds exact float Compare of two scalars."""
-    return Expr(
-        kind=bpy.types.FunctionNodeCompare, inputs=(("A", a), ("B", b), ("Epsilon", 0.0)), members={"data_type": "FLOAT", "operation": "EQUAL"}, socket="Result", socket_type=bpy.types.NodeSocketBool
-    )
+    return compare("EQUAL", a, b, data_type=bpy.types.NodeSocketFloat, epsilon=0.0)
 
 
 def group_input(key: Key, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat) -> Expr:
@@ -351,7 +344,7 @@ def compare(
 ) -> Expr:
     """Builds Blender 5.4 `FunctionNodeCompare` over typed operands `a` and `b`."""
     shape = base_socket(data_type) if data_type is not None else widest(a, b)
-    extras = (*(() if epsilon is None else (("Epsilon", epsilon),)), *(() if angle is None else (("Angle", angle),)))
+    extras = tuple((name, value) for name, value in (("Epsilon", epsilon), ("Angle", angle)) if value is not None)
     return Expr(
         kind=bpy.types.FunctionNodeCompare,
         inputs=((0, a), (1, b), *extras),
@@ -363,12 +356,11 @@ def compare(
 
 def combine_bundle(items: Mapping[str, tuple[type[bpy.types.NodeSocket], Term]], /, *, define_signature: bool = False) -> Expr:
     """Builds Blender 5.4 `NodeCombineBundle` packing named typed values into a `NodeSocketBundle`."""
-    specs = tuple(SocketItem.of(name, kind) for name, (kind, _) in items.items())
     return Expr(
         kind=bpy.types.NodeCombineBundle,
         inputs=tuple((name, term) for name, (_, term) in items.items()),
         members={"define_signature": define_signature},
-        content=Some(ZoneItems.of(ZoneSection.BUNDLE, specs)),
+        content=Some(ZoneItems.typed((ZoneSection.BUNDLE, ((name, kind) for name, (kind, _) in items.items())))),
         socket="Bundle",
         socket_type=bpy.types.NodeSocketBundle,
     )
@@ -376,16 +368,8 @@ def combine_bundle(items: Mapping[str, tuple[type[bpy.types.NodeSocket], Term]],
 
 def separate_bundle(bundle: Expr, items: Mapping[str, type[bpy.types.NodeSocket]], /, *, define_signature: bool = False) -> Mapping[str, Expr]:
     """Builds Blender 5.4 `NodeSeparateBundle`, returning one output `Expr` per named bundle item."""
-    specs = tuple(starmap(SocketItem.of, items.items()))
-    root = Expr(
-        kind=bpy.types.NodeSeparateBundle,
-        inputs=(("Bundle", bundle),),
-        members={"define_signature": define_signature},
-        content=Some(ZoneItems.of(ZoneSection.BUNDLE, specs)),
-        socket=next(iter(items), "Bundle"),
-        socket_type=next(iter(items.values()), bpy.types.NodeSocketFloat),
-    )
-    return MappingProxyType({name: root.at(name, kind) for name, kind in items.items()})
+    root = Expr(kind=bpy.types.NodeSeparateBundle, inputs=(("Bundle", bundle),), members={"define_signature": define_signature}, content=Some(ZoneItems.typed((ZoneSection.BUNDLE, items.items()))))
+    return root.outputs(items.items())
 
 
 def get_bundle_item(bundle: Expr, path: Term, socket_type: type[bpy.types.NodeSocket], /, *, remove: Term = False, structure_type: StructureType = "AUTO") -> Expr:
@@ -422,29 +406,24 @@ def repeat_zone(
     key: Option[Key] = NOTHING,
 ) -> Mapping[str, Expr]:
     """Builds a paired Blender 5.4 Repeat Zone (`GeometryNodeRepeatInput` + `GeometryNodeRepeatOutput`), returning final output `Expr`s keyed by item name."""
-    specs = tuple(SocketItem.of(name, kind) for name, kind, _ in items)
-    input_key = key.map(lambda base: f"{base}_in")
-    output_key = key.map(lambda base: f"{base}_out")
     zone_input = Expr(
         kind=bpy.types.GeometryNodeRepeatInput,
         inputs=(("Iterations", iterations), *((name, initial) for name, _, initial in items)),
         socket="Iteration",
         socket_type=bpy.types.NodeSocketInt,
-        key=input_key,
+        key=key.map(lambda base: f"{base}_in"),
     )
-    state_in = MappingProxyType({name: zone_input.at(name, kind) for name, kind, _ in items})
-    updated = body(zone_input, state_in)
+    sockets = tuple((name, kind) for name, kind, _ in items)
+    updated = body(zone_input, zone_input.outputs(sockets))
     zone_output = Expr(
         kind=bpy.types.GeometryNodeRepeatOutput,
-        inputs=tuple((name, updated[name]) for name, _, _ in items),
+        inputs=tuple((name, updated[name]) for name, _ in sockets),
         members={"inspection_index": inspection_index},
-        content=Some(ZoneItems.of(ZoneSection.REPEAT, specs)),
-        socket=items[0][0],
-        socket_type=items[0][1],
-        key=output_key,
+        content=Some(ZoneItems.typed((ZoneSection.REPEAT, sockets))),
+        key=key.map(lambda base: f"{base}_out"),
         paired=Some(zone_input),
     )
-    return MappingProxyType({name: zone_output.at(name, kind) for name, kind, _ in items})
+    return zone_output.outputs(sockets)
 
 
 def closure_zone(
@@ -457,16 +436,13 @@ def closure_zone(
     key: Option[Key] = NOTHING,
 ) -> Expr:
     """Builds a paired Blender 5.4 Closure Zone (`NodeClosureInput` + `NodeClosureOutput`), returning its `NodeSocketClosure` output `Expr`."""
-    in_specs = tuple(starmap(SocketItem.of, inputs))
-    out_specs = tuple(starmap(SocketItem.of, outputs))
-    zone_input = Expr(kind=bpy.types.NodeClosureInput, socket=inputs[0][0] if inputs else 0, socket_type=inputs[0][1] if inputs else bpy.types.NodeSocketFloat, key=key.map(lambda base: f"{base}_in"))
-    args = MappingProxyType({name: zone_input.at(name, kind) for name, kind in inputs})
-    results = body(args)
+    zone_input = Expr(kind=bpy.types.NodeClosureInput, key=key.map(lambda base: f"{base}_in"))
+    results = body(zone_input.outputs(inputs))
     return Expr(
         kind=bpy.types.NodeClosureOutput,
         inputs=tuple((name, results[name]) for name, _ in outputs),
         members={"define_signature": define_signature},
-        content=Some(ZoneItems(sections=((ZoneSection.INPUT, in_specs), (ZoneSection.OUTPUT, out_specs)))),
+        content=Some(ZoneItems.typed((ZoneSection.INPUT, inputs), (ZoneSection.OUTPUT, outputs))),
         socket="Closure",
         socket_type=bpy.types.NodeSocketClosure,
         key=key.map(lambda base: f"{base}_out"),
@@ -478,17 +454,13 @@ def evaluate_closure(
     closure: Expr, inputs: tuple[tuple[str, type[bpy.types.NodeSocket], Term], ...], outputs: tuple[tuple[str, type[bpy.types.NodeSocket]], ...], /, *, define_signature: bool = False
 ) -> Mapping[str, Expr]:
     """Builds Blender 5.4 `NodeEvaluateClosure`, returning output `Expr`s keyed by output name."""
-    in_specs = tuple(SocketItem.of(name, kind) for name, kind, _ in inputs)
-    out_specs = tuple(starmap(SocketItem.of, outputs))
     node = Expr(
         kind=bpy.types.NodeEvaluateClosure,
         inputs=(("Closure", closure), *((name, term) for name, _, term in inputs)),
         members={"define_signature": define_signature},
-        content=Some(ZoneItems(sections=((ZoneSection.INPUT, in_specs), (ZoneSection.OUTPUT, out_specs)))),
-        socket=outputs[0][0] if outputs else 0,
-        socket_type=outputs[0][1] if outputs else bpy.types.NodeSocketFloat,
+        content=Some(ZoneItems.typed((ZoneSection.INPUT, ((name, kind) for name, kind, _ in inputs)), (ZoneSection.OUTPUT, outputs))),
     )
-    return MappingProxyType({name: node.at(name, kind) for name, kind in outputs})
+    return node.outputs(outputs)
 
 
 # --- [EXPORTS] ------------------------------------------------------------------------------

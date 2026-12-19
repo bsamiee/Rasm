@@ -13,7 +13,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import label
 
 from ..data.lifecycle.identity import Identity, Key
@@ -343,14 +343,13 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 
     def modal_finished(self, operator: bpy.types.Operator, context: bpy.types.Context, release: Callable[[Option[bpy.types.Context]], Outcome[None]], /) -> set["rna_enums.OperatorReturnItems"]:
         """Runs the command after a modal run, releasing the run kept on Done and rolled back otherwise."""
-        match self.performed(operator, context).merge():
-            case Done() as done:
+        result = self.performed(operator, context)
+        match result:
+            case Ok(Done() as done):
                 skipped = release(NOTHING).swap().default_value(())
                 return self.finished(operator, Ok(msgspec.structs.replace(done, skipped=(*done.skipped, *skipped))))
-            case Unchanged() as unchanged:
-                return self.finished(operator, release(Some(context)).map(lambda _: unchanged))
-            case tuple(faults):
-                return self.noted(operator, (*rendered(faults), *release(Some(context)).map(lambda _: ()).default_with(rendered)), "CANCELLED")
+            case _:
+                return self.finished(operator, combined(lambda answer, _: answer, result, release(Some(context))))
 
     # --- [DRAWING]
 

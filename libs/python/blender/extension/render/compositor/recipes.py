@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from contextlib import ExitStack
+from functools import partial
 from types import MappingProxyType
 from typing import final
 
@@ -84,40 +85,7 @@ def applied(
         kinds = frozenset(type(val.structure.record) for val in desired.values())
         retired = tuple(dict.fromkeys(type(val.structure.record) for val in current.values() if type(val.structure.record) not in kinds))
 
-        def write(offered: tuple[CompositorEffect, ...], restores: tuple[CompositorEffect, ...], rollback: ExitStack) -> Outcome[None]:
-            order = tuple(native.values())
-
-            def written_entry(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[tuple[bpy.types.SceneCompositorEffect, CompositorEffect]]:
-                def revising(entry: bpy.types.SceneCompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
-                    rollback.callback(lambda: identity.telemetry.faulted(accumulated(enabled.descriptor.write(entry, enabled in current[name].enables) for enabled in Enabled)))
-                    return row.write(identity, scene, entry, val.structure, scope=Some(rollback)).map(lambda _: entry)
-
-                return (option.of_optional(native.get(name)).map(revising).default_with(lambda: row.appended(identity, scene, val.structure, name=Some(name), scope=Some(rollback)))).bind(
-                    lambda entry: paired(
-                        val.captured.map(lambda values: restored(identity, entry, values)).default_value(Ok(False)),
-                        accumulated(enabled.descriptor.write(entry, enabled in val.enables) for enabled in Enabled),
-                    ).map(lambda _: (entry, row))
-                )
-
-            def arranged(placed: tuple[tuple[bpy.types.SceneCompositorEffect, CompositorEffect], ...]) -> Outcome[None]:
-                live = dict(zip(requested, (entry for entry, _ in placed)))
-                selected = map((native | live).__getitem__, desired)
-                target = tuple(next(selected) if entry.name in current else entry for entry in order) + tuple(selected)
-                kept = frozenset(native[name] for name in current) | frozenset(live.values())
-
-                def ordered() -> Outcome[None]:
-                    rollback.callback(lambda: identity.telemetry.faulted(accumulated(relocated(scene, entry, index) for index, entry in enumerate(order))))
-                    return accumulated(relocated(scene, entry, index) for index, entry in enumerate(target) if entry in kept).map(lambda _: None)
-
-                return (
-                    accumulated(rows.release(identity, scene, row, scope=Some(rollback)) for row in restores)
-                    .bind(lambda _: accumulated(hold(identity, scene, row.kind, row.holds, scope=Some(rollback)) for _, row in placed))
-                    .bind(lambda _: ordered())
-                )
-
-            return accumulated(written_entry(name, val, row) for (name, val), row in zip(requested.items(), offered, strict=True)).bind(arranged)
-
-        restores, prop = accumulated(map(rows.offering, retired)), Descriptor.of(bpy.types.SceneCompositorEffect, ("name",), bpy.types.StringProperty).prop
+        prop = Descriptor.of(bpy.types.SceneCompositorEffect, ("name",), bpy.types.StringProperty).prop
         names = accumulated(
             Descriptor.validated(prop, name).bind(
                 lambda _: Error(Fault.of(HostReason.TAKEN, name, member=scene.compositor_effects[name])) if name not in current and name in scene.compositor_effects else Ok(None)
@@ -125,18 +93,39 @@ def applied(
             for name in requested
         )
         with keeping_active(scene), bpy.context.temp_override(scene=scene), ExitStack() as rollback:
+            scope = Some(rollback)
+
+            def revised(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
+                entry = native.get(name)
+                if entry is None:
+                    return row.appended(identity, scene, val.structure, name=Some(name), scope=scope)
+                rollback.callback(lambda: identity.telemetry.faulted(Enabled.applied(entry, current[name].enables)))
+                return row.write(identity, scene, entry, val.structure, scope=scope).map(lambda _: entry)
+
+            def written_entry(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
+                return revised(name, val, row).bind(
+                    lambda entry: paired(val.captured.map(partial(restored, identity, entry)).default_value(Ok(False)), Enabled.applied(entry, val.enables)).map(lambda _: entry)
+                )
+
+            def arranged(placed: tuple[bpy.types.SceneCompositorEffect, ...]) -> Outcome[None]:
+                selected = map((native | dict(zip(requested, placed, strict=True))).__getitem__, desired)
+                target = tuple(next(selected) if name in current else entry for name, entry in native.items()) + tuple(selected)
+                kept = frozenset(native[name] for name in current).union(placed)
+                rollback.callback(lambda: identity.telemetry.faulted(accumulated(relocated(scene, entry, index) for index, entry in enumerate(native.values()))))
+                return accumulated(relocated(scene, entry, index) for index, entry in enumerate(target) if entry in kept).map(lambda _: None)
+
+            def write(_: tuple[None, ...], offered: tuple[CompositorEffect, ...], restores: tuple[CompositorEffect, ...]) -> Outcome[None]:
+                return (
+                    accumulated(written_entry(name, val, row) for (name, val), row in zip(requested.items(), offered, strict=True))
+                    .bind(lambda placed: accumulated(rows.release(identity, scene, row, scope=scope) for row in restores).map(lambda _: placed))
+                    .bind(lambda placed: accumulated(hold(identity, scene, row.kind, row.holds, scope=scope) for row in offered).map(lambda _: placed))
+                    .bind(arranged)
+                )
+
             return (
                 Ok(None)
                 if not requested
-                else retained(
-                    joined(
-                        lambda _names, offerings, restorations: write(offerings, restorations, rollback),
-                        names,
-                        accumulated(rows.offering(type(val.structure.record)) for val in requested.values()),
-                        restores,
-                    ),
-                    rollback,
-                )
+                else retained(joined(write, names, accumulated(rows.offering(type(val.structure.record)) for val in requested.values()), accumulated(map(rows.offering, retired))), rollback)
             )
 
     return recorded(rows, identity, scene).bind(merged)

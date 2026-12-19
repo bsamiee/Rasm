@@ -12,7 +12,7 @@ import numpy
 import PyOpenColorIO
 
 from rasm.imaging.color.colorimetry import ST2084_CONSTANTS
-from rasm.imaging.color.processors import color_space, DisplayView, GRAY, lin_to_log, luma, processor
+from rasm.imaging.color.processors import DisplayView, GRAY, lin_to_log, luma, processor
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 from ...data.lifecycle.identity import Key
@@ -43,28 +43,25 @@ SATURATION_LUMA: Final = tuple(PyOpenColorIO.CDLTransform().getSatLumaCoefs())
 
 def space_item(config: PyOpenColorIO.Config, name: str) -> Outcome[str]:
     """Returns conversion-node item of a role or colorspace."""
+    return space_endpoint(config, name).map(lambda endpoint: endpoint[0])
+
+
+def space_endpoint(config: PyOpenColorIO.Config, name: str, /) -> Outcome[tuple[str, str]]:
     return (
-        Ok(name)
+        Ok((name, bpy.data.colorspace.working_space_interop_id))
         if name == PyOpenColorIO.ROLE_SCENE_LINEAR
-        else option.of_optional(config.getColorSpace(name)).map(PyOpenColorIO.ColorSpace.getName).to_result_with(partial(Fault.of, Reason.ABSENT, config.getName(), member=name))
+        else option.of_optional(config.getColorSpace(name)).map(lambda space: (space.getName(), space.getInteropID())).to_result_with(partial(Fault.of, Reason.ABSENT, config.getName(), member=name))
     )
-
-
-def interop_item(config: PyOpenColorIO.Config, name: str) -> Option[str]:
-    """Resolves the ASWF Color Interop Forum identifier for `name` from `config` or Blender 5.4 `bpy.data.colorspace`, absent when untagged."""
-    resolved = color_space(config, name).to_option().map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
-    return resolved.or_else_with(lambda: Some(bpy.data.colorspace.working_space_interop_id).filter(bool) if name == PyOpenColorIO.ROLE_SCENE_LINEAR else NOTHING)
 
 
 def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target: str, entering: Term) -> Outcome[Expr]:
     """Converts straight RGB between colorspaces via Blender 5.4 `CompositorNodeConvertColorSpace`, populating both names and interop IDs when available."""
 
-    def build(source_space: str, target_space: str) -> Expr:
-        interop = {member: tag for member, name in (("from_interop_id", source), ("to_interop_id", target)) for tag in interop_item(config, name).to_list()}
-        members: Members = {"from_color_space": source_space, "to_color_space": target_space, **interop}
+    def build(inbound: tuple[str, str], outbound: tuple[str, str]) -> Expr:
+        members: Members = {member: value for side, (name, tag) in (("from", inbound), ("to", outbound)) for member, value in ((f"{side}_color_space", name), (f"{side}_interop_id", tag)) if value}
         return Expr(kind=bpy.types.CompositorNodeConvertColorSpace, inputs=(("Image", entering),), members=members, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key)
 
-    return combined(build, space_item(config, source), space_item(config, target))
+    return combined(build, space_endpoint(config, source), space_endpoint(config, target))
 
 
 def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Key] = NOTHING) -> Expr:
@@ -96,13 +93,14 @@ def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *,
 
 def pointwise_color(key: Key, entering: Expr, operation: Callable[[Expr], Outcome[Expr]]) -> Outcome[Expr]:
     """Applies straight-color graph to associated RGB, zero alpha keeping transformed RGB."""
-    alpha = entering["Alpha"]
+    return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"]))
 
-    def associated(adjusted: Expr) -> Expr:
-        restored = with_alpha(adjusted, alpha)
-        return where(equal(alpha, 0.0), restored, Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", restored),), socket="Image", socket_type=bpy.types.NodeSocketColor)).keyed(key)
 
-    return operation(straight(entering)).map(associated)
+def associated_color(key: Key, adjusted: Expr, alpha: Expr, /) -> Expr:
+    """Associates RGB with alpha while keeping transformed RGB at zero alpha."""
+    restored = with_alpha(adjusted, alpha)
+    associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", restored),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return where(equal(alpha, 0.0), restored, associated).keyed(key)
 
 
 def straight(image: Term) -> Expr:
@@ -382,6 +380,7 @@ __all__ = [
     "COLOR_INPUT",
     "COLOR_RESULT",
     "ColorBalanceType",
+    "associated_color",
     "cdl",
     "color_balance",
     "convert_to_display",

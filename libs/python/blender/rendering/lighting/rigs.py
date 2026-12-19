@@ -145,13 +145,13 @@ class Matched(Case, frozen=True, kw_only=True):
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def lit() -> Arranged:
             hardness = reading.hardness
-            match hardness:
-                case closed if closed <= 0.0:
-                    return Arranged(lights=(), ambient=AmbientLight(color=filtered(reading.key)))
+            if hardness <= 0.0:
+                return Arranged(lights=(), ambient=AmbientLight(color=filtered(reading.key)))
             azimuth, elevation = (component * math.pi / 2.0 for component in reading.direction)
             contrast = max(0.0, reading.contrast)
             scale = max(hardness, contrast)
             size = 2.0 * math.atan2(self.softness * (contrast / scale), hardness / scale)
+            key_stops = math.log2(peak(reading.key))
             key = Light(emitter=self.key, azimuth=azimuth, elevation=elevation, size=size, color=filtered(reading.key))
             fill = Light(role=LightRole.FILL, azimuth=-azimuth, stops=self.fill if self.fill is not None else -reading.contrast, size=self.fill_size, color=filtered(reading.fill))
             rim = option.of_optional(self.rim).bind(
@@ -167,7 +167,7 @@ class Matched(Case, frozen=True, kw_only=True):
                     role=LightRole.ACCENT,
                     azimuth=(2.0 * swatch.position[0] - 1.0) * math.pi / 2.0,
                     elevation=(2.0 * swatch.position[1] - 1.0) * math.pi / 2.0,
-                    stops=math.log2(peak(swatch.color)) - math.log2(peak(reading.key)),
+                    stops=math.log2(peak(swatch.color)) - key_stops,
                     size=size,
                     color=filtered(swatch.color),
                 )
@@ -175,10 +175,7 @@ class Matched(Case, frozen=True, kw_only=True):
             )
             return Arranged(
                 lights=(key, fill, *rim.to_list(), *accents)[: self.count],
-                ambient=option
-                .of_optional(self.ambient)
-                .map(lambda offset: AmbientLight(color=filtered(reading.ambient), stops=math.log2(peak(reading.ambient)) - math.log2(peak(reading.key)) + offset))
-                .to_optional(),
+                ambient=option.of_optional(self.ambient).map(lambda offset: AmbientLight(color=filtered(reading.ambient), stops=math.log2(peak(reading.ambient)) - key_stops + offset)).to_optional(),
             )
 
         return lit().map_error(partial(Fault.of, Reason.FAILED, reading))
@@ -208,9 +205,11 @@ class PlacedLight(msgspec.Struct, frozen=True, kw_only=True):
         match self.light.emitter:
             case Sun():
                 return Ok(self.irradiance)
-            case Disk() | Point() | Spot() as emitter:
-                coefficient = math.pi if isinstance(emitter, Disk) else math.tau * 2.0
-                return scaled((coefficient, self.reach, self.reach, 1.0 + self.light.extent**2, self.irradiance))
+            case Disk():
+                solid_angle = math.pi
+            case Point() | Spot():
+                solid_angle = math.tau * 2.0
+        return scaled((solid_angle, self.reach, self.reach, 1.0 + self.light.extent**2, self.irradiance))
 
 
 class Background(msgspec.Struct, frozen=True, kw_only=True):
@@ -266,45 +265,43 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
 
     def placements(self, config: PyOpenColorIO.Config, radius: float, reading: Option[LightingReading]) -> Outcome[Option[PlacedRig]]:
         """Places rig with graded colors, `NOTHING` for matched layout without reading."""
-        blend = min(self.color_strength, 1.0)
 
-        def transform(weights: list[float]) -> PyOpenColorIO.GroupTransform:
-            return PyOpenColorIO.GroupTransform([
-                PyOpenColorIO.MatrixTransform.Fit(newMin=[1.0 - blend] * 3 + [0.0]),
-                PyOpenColorIO.MatrixTransform.Sat(max(self.color_strength, 1.0) * self.color_saturation, weights),
-                PyOpenColorIO.RangeTransform(minInValue=0.0, minOutValue=0.0),
-            ])
+        def grade(weights: NDArray[numpy.float64]) -> Outcome[PyOpenColorIO.Processor]:
+            return processor(
+                config,
+                PyOpenColorIO.GroupTransform([
+                    PyOpenColorIO.MatrixTransform.Fit(newMin=[max(0.0, 1.0 - self.color_strength)] * 3 + [0.0]),
+                    PyOpenColorIO.MatrixTransform.Sat(max(self.color_strength, 1.0) * self.color_saturation, weights.tolist()),
+                    PyOpenColorIO.RangeTransform(minInValue=0.0, minOutValue=0.0),
+                ]),
+            )
 
-        def placed(arranged: Arranged, built: PyOpenColorIO.Processor, reach: float) -> Outcome[Option[PlacedRig]]:
-            ambient = option.of_optional(arranged.ambient)
-            colors = tuple(light.color for light in (*arranged.lights, *ambient.to_list()))
-            graded = applied(built.getDefaultCPUProcessor(), numpy.asarray(colors, dtype=numpy.float32).reshape(-1, 3))
+        def placed(layout: Arranged) -> Outcome[Option[PlacedRig]]:
+            return joined(partial(self._placed, layout), luma(config).bind(grade), scaled((self.distance, radius))).map(Some)
 
-            def assembled(colors: tuple[Rgb, ...]) -> Outcome[Option[PlacedRig]]:
-                return combined(
-                    lambda lights, background: Some(PlacedRig(lights=lights, background=background)),
-                    accumulated(
-                        scaled((self.irradiance,), light.stops).map(lambda value: PlacedLight(light=msgspec.structs.replace(light, color=color), reach=reach, irradiance=value))
-                        for light, color in zip(arranged.lights, colors)
-                    ),
-                    ambient.map(lambda world: scaled((self.irradiance, 1.0 / math.pi), world.stops).map(lambda strength: Some(Background(color=colors[-1], strength=strength)))).default_value(
-                        Ok(NOTHING)
-                    ),
-                )
+        return self.arranged(reading).bind(lambda arranged: arranged.map(placed).default_value(Ok(NOTHING)))
 
-            return catch(msgspec.convert, exception=msgspec.ValidationError)(graded.tolist(), type=tuple[Rgb, ...]).map_error(partial(Fault.of, Reason.FAILED, colors)).bind(assembled)
+    def _placed(self, layout: Arranged, built: PyOpenColorIO.Processor, reach: float) -> Outcome[PlacedRig]:
+        ambient = option.of_optional(layout.ambient)
+        colors = tuple(light.color for light in (*layout.lights, *ambient.to_list()))
+        graded = applied(built.getDefaultCPUProcessor(), numpy.asarray(colors, dtype=numpy.float32).reshape(-1, 3))
 
-        return self.arranged(reading).bind(
-            lambda arranged: arranged.map(
-                lambda layout: joined(partial(placed, layout), luma(config).bind(lambda weights: processor(config, transform(weights.tolist()))), scaled((self.distance, radius)))
-            ).default_value(Ok(NOTHING))
-        )
+        def placed(values: tuple[Rgb, ...]) -> Outcome[PlacedRig]:
+            lights = accumulated(
+                scaled((self.irradiance,), light.stops).map(lambda delivered: PlacedLight(light=msgspec.structs.replace(light, color=color), reach=reach, irradiance=delivered))
+                for light, color in zip(layout.lights, values)
+            )
+            background = ambient.map(lambda world: scaled((self.irradiance, 1.0 / math.pi), world.stops).map(lambda strength: Some(Background(color=values[-1], strength=strength))))
+            return combined(lambda emitters, world: PlacedRig(lights=emitters, background=world), lights, background.default_value(Ok(NOTHING)))
+
+        return catch(msgspec.convert, exception=msgspec.ValidationError)(graded.tolist(), type=tuple[Rgb, ...]).map_error(partial(Fault.of, Reason.FAILED, colors)).bind(placed)
 
     @classmethod
     def measured(cls, key: Fixture, /, *others: Fixture) -> Self:
         """Returns arranged rig of measured lights at the irradiance `key` delivers."""
+        irradiance = key.irradiance
         return cls(
-            irradiance=key.irradiance,
+            irradiance=irradiance,
             layout=Arranged(
                 lights=tuple(
                     Light(
@@ -312,7 +309,7 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
                         azimuth=math.atan2(fixture.offset[0], -fixture.offset[1]),
                         elevation=math.atan2(fixture.offset[2], math.hypot(*fixture.offset[:2])),
                         size=2.0 * math.asin(fixture.side / (2.0 * fixture.distance)),
-                        stops=math.log2(fixture.irradiance / key.irradiance),
+                        stops=math.log2(fixture.irradiance / irradiance),
                         temperature=fixture.temperature,
                     )
                     for fixture in (key, *others)

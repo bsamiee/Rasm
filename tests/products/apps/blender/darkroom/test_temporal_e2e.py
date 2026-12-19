@@ -1,31 +1,29 @@
 """End-to-end sparse temporal queue preparation, mid-run cancellation, corrupted-receipt auto-repair, and resumed scene-linear delivery."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from itertools import repeat, takewhile
 from pathlib import Path
 import subprocess
 from typing import TypedDict
 
 import anyio
 import bpy
-from expression import Option, Some
-from expression.collections import seq
+from expression import Some
 from expression.extra.result import catch
 import msgspec
 import numpy
 import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.render.sessions.planning import RenderScope, Sent
+from rasm.blender.render.sessions.planning import RenderScope
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
-from rasm.rendering.batch.control import Request
-from rasm.rendering.batch.host import HostCommands, RunCommand
+from rasm.blender_host.plugin import Installed
+from rasm.records.stores import RecordFile
 from rasm.rendering.batch.processes import terminate_child
-from rasm.rendering.batch.queue import Ending, Progress
-from rasm.rendering.batch.supervision import LocalMachine, Run
+from rasm.rendering.batch.queue import Progress, RenderQueue
+from rasm.rendering.batch.supervision import LocalMachine
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -43,19 +41,27 @@ class _CaptureRecord(TypedDict):
 @pytest.mark.blender_replay
 @pytest.mark.timeout(180)
 def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_delivers(
+    installed: Installed,
     identity: Identity,
     camera_scene: bpy.types.Scene,
-    motion_scene: tuple[bpy.types.Object, tuple[tuple[int, int, float], ...]],
+    motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     blender_artifacts: Path,
-    prepare_queue: Callable[[Path, RenderScope], tuple[HostCommands, Sent]],
+    prepare_queue: Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, tuple[str, ...], RecordFile[Progress]]],
 ) -> None:
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer
     assert layer is not None
+    ending = installed("rasm.rendering.batch.queue").Ending
+    scope = installed("rasm.blender.render.sessions.planning").RenderScope.LAYER
+    request = installed("rasm.rendering.batch.control").Request.STOP
+    command_kind = installed("rasm.rendering.batch.host").RunCommand.RENDER
+    machine = installed("rasm.rendering.batch.supervision").LocalMachine(retries=0)
 
     _, samples = motion_scene
-    delivery = tuple(range(1, len(samples) + 1, 2))
-    camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (delivery[0], len(samples), delivery[1] - delivery[0])
+    frames = range(min(samples), max(samples) + 1, 2)
+    delivery = tuple(frames)
+    expected_marks = tuple((0, frame) for frame in delivery)
+    camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (frames.start, max(samples), frames.step)
     configure_cycles_cpu(camera_scene)
     camera_scene.view_layers.new("Unused").use = False
     layer.use_pass_vector = False
@@ -63,57 +69,42 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     camera_scene.frame_set(3, subframe=0.25)
 
     source = blender_artifacts / "Motion_001.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
-
     prior = blender_artifacts / source.stem / "v003" / layer.name / "Image" / "0003.exr"
     prior.parent.mkdir(parents=True)
     prior.write_bytes(b"prior delivery")
 
-    log = identity.telemetry.logs / f"{identity.identifier(RunCommand.RENDER)}.log"
+    log = identity.telemetry.logs / f"{identity.identifier(command_kind)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
-    host, sent = prepare_queue(blender_artifacts, RenderScope.LAYER)
+    queue, command, progress = prepare_queue(source, scope, machine)
     assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
 
-    base, temporal = sent.queue.jobs
+    base, temporal = queue.jobs
     assert temporal.prerequisites == (0,)
     assert tuple(base.frames.numbers) == tuple(temporal.frames.numbers) == delivery
     assert base.raw_frames == (1, 2, 3, 4, 5, 6, 7, 9, 10)
     assert temporal.raw_source == 0
 
-    job = Run(queue=sent.issued[0], target=LocalMachine(retries=0))
-    progress = host.progress(job.key_for(sent.queue, host).hex())
-    binary, *arguments = host.argv(RunCommand.SUPERVISE, job)
-    command = (binary, "--offline-mode", *arguments)
-
     interrupted = blender_artifacts / "interrupted.stdout"
     with interrupted.open("wb") as output, subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT) as supervisor, ExitStack() as cleanup:
         cleanup.callback(terminate_child, supervisor, owned=False)
 
-        async def _stop_after_base_job() -> None:
-            expected_marks = tuple((0, frame) for frame in delivery)
-
-            async def observed() -> Option[Progress]:
-                current = settled(progress.found())
-                await anyio.sleep(0.01)
-                return current
-
+        async def stop_after_base_job() -> None:
             with anyio.fail_after(60.0):
-                ready = (
-                    snapshot.value
-                    for _ in takewhile(lambda _: supervisor.poll() is None, repeat(None))
-                    if isinstance(snapshot := await observed(), Some) and tuple((mark.job, mark.frame) for mark in snapshot.value.marks) == expected_marks
-                )
-                current = await anext(ready, None)
-            assert current is not None, (progress.found(), interrupted.read_text(encoding="utf-8"))
-            settled(current.requested(Request.STOP))
+                while supervisor.poll() is None:
+                    match settled(progress.found()):
+                        case Some(current) if tuple((mark.job, mark.frame) for mark in current.marks) == expected_marks:
+                            settled(current.requested(request))
+                            return
+                    await anyio.sleep(0.01)
+            pytest.fail(f"Supervisor exited before cancellation at {progress.path}: {progress.found()}\n{interrupted.read_text(encoding='utf-8')}")
 
-        anyio.run(_stop_after_base_job)
+        anyio.run(stop_after_base_job)
         assert supervisor.wait(timeout=15) == 0
 
     cancelled = settled(progress.read())
-    assert cancelled.ending is Ending.CANCELLED
-    assert tuple((mark.job, mark.frame) for mark in cancelled.marks) == tuple((0, frame) for frame in delivery)
+    assert cancelled.ending is ending.CANCELLED
+    assert tuple((mark.job, mark.frame) for mark in cancelled.marks) == expected_marks
 
     receipts = base.raw_path
     saved = {int(path.stem.rpartition("-")[0]): path for path in receipts.glob("*/*.exr")}
@@ -126,7 +117,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert resumed.returncode == 0, (blender_artifacts / "resumed.stdout").read_text(encoding="utf-8")
 
     done = settled(progress.read())
-    assert done.ending is Ending.SUCCEEDED
+    assert done.ending is ending.SUCCEEDED
     assert done.marks[: len(cancelled.marks)] == cancelled.marks
     assert tuple((mark.job, mark.frame) for mark in done.marks) == tuple((part, frame) for part in range(2) for frame in delivery)
     assert not receipts.exists()
@@ -142,16 +133,13 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     temporal_path = Path(temporal.file)
     composite_dir = blender_artifacts / "composite"
     assert {path.name for path in composite_dir.iterdir() if path.is_dir()} == {temporal_path.stem}
-    expected_sets = ((composite_dir, 4, tuple(samples[frame - 1][2] for frame in delivery)), (composite_dir / temporal_path.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
-    deliveries = tuple((version, tuple(sorted(folder.glob("*.exr"))), values) for folder, version, values in expected_sets)
-    assert all(len(outputs) == len(delivery) for _, outputs, _ in deliveries), deliveries
-    assert all((blender_artifacts / source.stem / f"v{version:03}").is_dir() for version, _, _ in deliveries)
-
-    def verify_frame(proof: tuple[int, Path, int, float]) -> None:
-        version, path, frame, expected = proof
-        x, y, _ = samples[frame - 1]
-        actual = numpy.asarray(pixel_at(read_exr(path), x, y), dtype=numpy.float32)
-        wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
-        assert_pixels_close(actual, wanted, rtol=0.0, atol=0.004, artifacts=blender_artifacts, label=f"v{version}-frame-{frame}")
-
-    seq.iter(verify_frame)((version, path, frame, value) for version, outputs, values in deliveries for path, frame, value in zip(outputs, delivery, values, strict=True))
+    expected_sets = ((composite_dir, 4, tuple(samples[frame][2] for frame in delivery)), (composite_dir / temporal_path.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
+    for folder, version, values in expected_sets:
+        outputs = sorted(folder.glob("*.exr"))
+        assert len(outputs) == len(delivery), outputs
+        assert (blender_artifacts / source.stem / f"v{version:03}").is_dir()
+        for path, frame, expected in zip(outputs, delivery, values, strict=True):
+            x, y, _ = samples[frame]
+            actual = numpy.asarray(pixel_at(read_exr(path), x, y), dtype=numpy.float32)
+            wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
+            assert_pixels_close(actual, wanted, rtol=0.0, atol=0.004, artifacts=blender_artifacts, label=f"v{version}-frame-{frame}")

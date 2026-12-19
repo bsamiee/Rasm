@@ -1,7 +1,9 @@
 """Image and Blender 5.4 FFmpeg video format settings, HDR video validation, File Output node items, and written file storage."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
+from functools import partial
+from itertools import chain
 from types import MappingProxyType
 from typing import Final, Self
 
@@ -10,16 +12,16 @@ from expression import Error, Ok, Option, option
 import msgspec
 
 from rasm.imaging.files.buffers import Depth
-from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.records.trees import transfer
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import answered
+from ...data.ids.ownership import retained
 from ...data.rna.descriptors import Descriptor, Value
 from ...data.rna.paths import RnaPath, rooted
 from ...data.rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
-from ...nodes.graph import member_paths
 from ...nodes.trees import nested
 from ...settings.presets import Preset
 from ...ui.layout.presets import Listing
@@ -45,11 +47,17 @@ class Settings(msgspec.Struct, frozen=True, kw_only=True):
 
     def members(self, owner: RnaPath = ()) -> Mapping[RnaPath, Value]:
         """Flattens supplied native values to member paths under the owner."""
-        return {
-            path: value
-            for name, held in msgspec.structs.asdict(self).items()
-            for path, value in (held.members((*owner, name)).items() if isinstance(held, Settings) else (((*owner, name), held),) if isinstance(held, bool | int | float | str) else ())
-        }
+        return dict(chain.from_iterable(_format_values((*owner, name), value) for name, value in msgspec.structs.asdict(self).items()))
+
+
+def _format_values(path: RnaPath, value: object) -> Iterator[tuple[RnaPath, Value]]:
+    match value:
+        case Settings():
+            yield from value.members(path).items()
+        case bool() | int() | float() | str():
+            yield path, value
+        case _:
+            return
 
 
 class DisplaySettings(Settings, frozen=True, kw_only=True):
@@ -76,6 +84,7 @@ class Colorspace(Settings, frozen=True, kw_only=True):
     """`ColorManagedInputColorspaceSettings` members."""
 
     name: str | msgspec.UnsetType = msgspec.UNSET
+    interop_id: str | msgspec.UnsetType = msgspec.UNSET
 
 
 class Stereo3dFormat(Settings, frozen=True, kw_only=True):
@@ -147,13 +156,26 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
 
     def applied(self, settings: bpy.types.ImageFormatSettings) -> Outcome[None]:
         """Writes the set members onto image format settings."""
-        return assigned(settings, member_paths(self.members()))
+        with ExitStack() as rollback:
+            return retained(self._staged(settings, rollback), rollback)
+
+    def _staged(self, settings: bpy.types.ImageFormatSettings, rollback: ExitStack) -> Outcome[None]:
+        scene = settings.id_data
+        affected = (
+            (scene.render.ffmpeg, settings)
+            if isinstance(scene, bpy.types.Scene) and settings == scene.render.image_settings and (self.media_type != msgspec.UNSET or self.file_format != msgspec.UNSET)
+            else (settings,)
+        )
+        return accumulated(Snapshot.capture(owner, inactive=True).map(lambda prior: rollback.callback(prior.apply, owner)) for owner in affected).bind(lambda _: assigned(settings, self.members()))
 
     @contextmanager
     def held(self, settings: bpy.types.ImageFormatSettings) -> Generator[Outcome[None]]:
         """Writes the format for the scope, the whole prior struct, pointer members included, restored on exit on every path."""
-        with ExitStack() as restore:
-            yield Snapshot.capture(settings, inactive=True).map(lambda prior: restore.callback(prior.apply, settings)).bind(lambda _: self.applied(settings))
+        with ExitStack() as rollback:
+            outcome = self._staged(settings, rollback)
+            if outcome.is_error():
+                rollback.close()
+            yield outcome
 
 
 class VideoFormat(Settings, frozen=True, kw_only=True):
@@ -169,7 +191,19 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
     gopsize: int | msgspec.UnsetType = msgspec.UNSET
     use_max_b_frames: bool | msgspec.UnsetType = msgspec.UNSET
     max_b_frames: int | msgspec.UnsetType = msgspec.UNSET
+    video_bitrate: int | msgspec.UnsetType = msgspec.UNSET
+    minrate: int | msgspec.UnsetType = msgspec.UNSET
+    maxrate: int | msgspec.UnsetType = msgspec.UNSET
+    muxrate: int | msgspec.UnsetType = msgspec.UNSET
+    buffersize: int | msgspec.UnsetType = msgspec.UNSET
+    packetsize: int | msgspec.UnsetType = msgspec.UNSET
+    use_autosplit: bool | msgspec.UnsetType = msgspec.UNSET
+    use_lossless_output: bool | msgspec.UnsetType = msgspec.UNSET
     audio_codec: str | msgspec.UnsetType = msgspec.UNSET
+    audio_bitrate: int | msgspec.UnsetType = msgspec.UNSET
+    audio_channels: str | msgspec.UnsetType = msgspec.UNSET
+    audio_mixrate: int | msgspec.UnsetType = msgspec.UNSET
+    audio_volume: float | msgspec.UnsetType = msgspec.UNSET
 
     @classmethod
     def stored(cls, settings: bpy.types.FFmpegSettings) -> Self:
@@ -178,27 +212,26 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
 
     def applied(self, settings: bpy.types.FFmpegSettings) -> Outcome[None]:
         """Writes format/codec members before validating hardware encoder availability, rolling back on refusal."""
-        paths = member_paths(self.members())
-        encoder_key = ("encoder",)
-        non_encoder = {path: value for path, value in paths.items() if path != encoder_key}
 
-        def apply_with_rollback(prior: Snapshot) -> Outcome[None]:
-            def rollback_error(faults: Faults) -> Outcome[None]:
-                prior.apply(settings)
-                return Error(faults)
+        def encoded(_: None) -> Outcome[None]:
+            match self.encoder:
+                case msgspec.UnsetType():
+                    return Ok(None)
+                case "HARDWARE" if not settings.hardware_encoder_available:
+                    return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings, member="hardware FFmpeg encoder unavailable for selected codec/format"))
+                case encoder:
+                    return assigned(settings, {("encoder",): encoder})
 
-            def encoded(_done: None) -> Outcome[None]:
-                match self.encoder, paths.get(encoder_key, msgspec.UNSET):
-                    case "HARDWARE", _ if not settings.hardware_encoder_available:
-                        return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings, member="hardware FFmpeg encoder unavailable for selected codec/format"))
-                    case _, msgspec.UnsetType():
-                        return Ok(None)
-                    case _, value:
-                        return assigned(settings, {encoder_key: value})
+        def restored(prior: Snapshot, faults: Faults) -> Outcome[None]:
+            returned = prior.apply(settings).outcome
+            depth = assigned(image_settings, {("color_depth",): prior_depth}) if image_settings is not None and prior_depth else Ok(None)
+            return accumulated((Error(faults), returned, depth)).map(lambda _: None)
 
-            return assigned(settings, non_encoder).bind(encoded).or_else_with(rollback_error)
-
-        return Snapshot.capture(settings, inactive=True).bind(apply_with_rollback)
+        scene = settings.id_data
+        image_settings = scene.render.image_settings if isinstance(scene, bpy.types.Scene) else None
+        prior_depth = image_settings.color_depth if image_settings is not None else None
+        paths = {path: value for path, value in self.members().items() if path != ("encoder",)}
+        return Snapshot.capture(settings, inactive=True).bind(lambda prior: assigned(settings, paths).bind(encoded).or_else_with(partial(restored, prior)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

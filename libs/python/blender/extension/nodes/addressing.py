@@ -1,7 +1,7 @@
 """Native nodes and sockets indexed by their stored keys."""
 
-from collections.abc import Iterator, Mapping
-from functools import cached_property, partial
+from collections.abc import Callable, Iterator, Mapping
+from functools import cache, cached_property, partial
 from types import MappingProxyType
 from typing import Literal, Self
 
@@ -117,7 +117,7 @@ class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Owned nodes, their interface, and direction-split socket identifiers by item key or name, read once per write phase."""
+    """Owned nodes and socket lookups scoped to one native topology."""
 
     interface: InterfaceKeys
     nodes: Mapping[Key, bpy.types.Node]
@@ -130,46 +130,56 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return cls(interface=InterfaceKeys.of(tree, identity), nodes=owned(tree, identity), identity=identity, contents=contents)
 
     @cached_property
-    def directed(self) -> Mapping[Key, Mapping[bool, Mapping[str, str]]]:
-        """Indexes declared aliases on each native socket side within this write phase."""
-        own = self.interface.sockets
-        by_node = {node: key for key, node in self.nodes.items()}
+    def _aliases(self) -> Callable[[Key, bpy.types.Node], Mapping[bool, Mapping[str, str]]]:
+        interface, nodes, contents, identity = self.interface, self.nodes, self.contents, self.identity
+        zones = {nodes[key]: content for key, content in contents.items() if key in nodes and isinstance(content, ZoneItems)}
 
-        def addressed_directed(key: Key, node: bpy.types.Node) -> Mapping[bool, Mapping[str, str]]:
-            match node, self.contents.get(key):
+        @cache
+        def group_sockets() -> Mapping[str, str]:
+            return interface.sockets
+
+        @cache
+        def addressed(key: Key, node: bpy.types.Node) -> Mapping[bool, Mapping[str, str]]:
+            match node, contents.get(key):
                 case (bpy.types.NodeGroupInput() | bpy.types.NodeGroupOutput(), _):
-                    return {False: own, True: own}
+                    return dict.fromkeys((False, True), group_sockets())
                 case (_, ItemContent() as content):
-                    return content.directed_sockets(node, self.identity)
-                case (bpy.types.GeometryNodeRepeatInput() | bpy.types.NodeClosureInput() | bpy.types.GeometryNodeSimulationInput() | bpy.types.GeometryNodeForeachGeometryElementInput(), _):
-                    match node.paired_output:
-                        case bpy.types.Node() as holder if holder in by_node and isinstance(items := self.contents.get(by_node[holder]), ZoneItems):
-                            return {output: items.addressed(node, output=output) for output in (False, True)}
-                        case _:
-                            return {False: {}, True: {}}
+                    return content.directed_sockets(node, identity)
+                case (
+                    bpy.types.GeometryNodeRepeatInput(paired_output=holder)
+                    | bpy.types.NodeClosureInput(paired_output=holder)
+                    | bpy.types.GeometryNodeSimulationInput(paired_output=holder)
+                    | bpy.types.GeometryNodeForeachGeometryElementInput(paired_output=holder),
+                    _,
+                ) if holder is not None and holder in zones:
+                    return zones[holder].directed_sockets(node, identity)
                 case _:
-                    return {False: dict[str, str](), True: dict[str, str]()}
+                    return {False: {}, True: {}}
 
-        return {key: addressed_directed(key, node) for key, node in self.nodes.items()}
+        return addressed
 
     @property
     def sockets(self) -> Mapping[Key, Mapping[str, str]]:
         """Aliases shared for both sides, with ambiguous keys favoring inputs."""
-        return {key: {**sides[True], **sides[False]} for key, sides in self.directed.items()}
+        return {key: {**sides[True], **sides[False]} for key, node in self.nodes.items() for sides in (self._aliases(key, node),)}
 
     def node(self, key: Key) -> Outcome[bpy.types.Node]:
         """Owned node at key, `absent` fault naming key when no node holds it."""
         return option.of_optional(self.nodes.get(key)).to_result_with(lambda: Fault.of(Reason.ABSENT, self.interface.tree.nodes, member=key))
 
     @cached_property
-    def indices(self) -> Mapping[Key, Mapping[bool, SocketIndex]]:
-        """Indexes both sides once for operations in the current write phase."""
-        return {key: {False: SocketIndex.of(node.inputs), True: SocketIndex.of(node.outputs)} for key, node in self.nodes.items()}
+    def _index(self) -> Callable[[bpy.types.Node, Literal["INPUT", "OUTPUT"]], SocketIndex]:
+        @cache
+        def indexed(node: bpy.types.Node, side: Literal["INPUT", "OUTPUT"], /) -> SocketIndex:
+            return SocketIndex.of(node.outputs if side == "OUTPUT" else node.inputs)
+
+        return indexed
 
     def socket(self, key: Key, address: str | int, *, output: bool) -> Outcome[bpy.types.NodeSocket]:
         """Live socket of the node at key, addressed by item key, item name, identifier, or enabled position."""
+        side = "OUTPUT" if output else "INPUT"
         return self.node(key).bind(
-            lambda live: option.of_optional(self.indices[key][output].get(address, self.directed[key][output])).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member=address))
+            lambda live: option.of_optional(self._index(live, side).get(address, self._aliases(key, live)[output])).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member=address))
         )
 
 

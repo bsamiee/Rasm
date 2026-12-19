@@ -1,13 +1,14 @@
 """Editor areas, area references, region redraws, Render Viewer queries, and arrangements."""
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from functools import partial
 from itertools import chain
 from typing import ClassVar, final, Literal, Self, TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 import bpy
-from expression import Error, NOTHING, Nothing, Ok, Option, option, Some
+from expression import Error, identity, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import msgspec
 
@@ -17,6 +18,8 @@ from ...commands.native import called, Operation, Setting
 from ...data.rna.conditions import Condition, satisfied
 from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.paths import Native, RnaPath, root_in, rooted, Struct, struct_at
+from ...errors import attempt
+from ...nodes.trees import group_tree
 from ..resources.theme import Metrics
 
 if TYPE_CHECKING:
@@ -26,6 +29,10 @@ if TYPE_CHECKING:
 
 type Edge = Literal["LEFT", "RIGHT", "TOP", "BOTTOM"]
 type Step = Editor | EditorState | Arrangement
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_FINISHED: frozenset["rna_enums.OperatorReturnItems"] = frozenset({"FINISHED"})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -41,24 +48,19 @@ class AreaRef(msgspec.Struct, frozen=True, kw_only=True, weakref=True):
     _live: ClassVar[WeakValueDictionary[tuple[int, int, int], "AreaRef"]] = WeakValueDictionary()
 
     @classmethod
-    def of(cls, window: bpy.types.Window, area: bpy.types.Area, /) -> Option[Self]:
+    def of(cls, window: bpy.types.Window, area: bpy.types.Area, /) -> "Option[AreaRef]":
         """Captures identity from the owning window's live area collection."""
-
-        def identified(owner: bpy.types.Window, candidate: bpy.types.Area) -> Option[Self]:
-            screen = owner.screen
-            key = (screen.session_uid, owner.as_pointer(), candidate.as_pointer())
-            spaces = tuple(space.as_pointer() for space in candidate.spaces)
-            match cls._live.get(key), spaces:
-                case cls(space_address=held) as prior, _ if held in spaces:
-                    return Some(prior)
-                case _, (active, *_):
-                    discovered = cls(screen_uid=key[0], window_address=key[1], address=key[2], space_address=active)
-                    cls._live[key] = discovered
-                    return Some(discovered)
-                case _:
-                    return NOTHING
-
-        return option.of_optional(next((live for live in areas(w for w in _windows() if w == window) if live.area == area), None)).bind(lambda live: identified(live.window, live.area))
+        live = next((at.area for at in _locations(owner for owner in _windows() if owner == window) if at.area == area), None)
+        if live is None or (active := live.spaces.active) is None:
+            return NOTHING
+        address, screen = _window_screen(window)
+        key = (address, screen, live.as_pointer())
+        prior = cls._live.get(key)
+        if prior is not None and _contains_space(live, prior.space_address):
+            return Some(prior)
+        ref = cls(window_address=address, screen_uid=screen, address=key[2], space_address=active.as_pointer())
+        cls._live[key] = ref
+        return Some(ref)
 
 
 class Located(msgspec.Struct, frozen=True, kw_only=True):
@@ -76,27 +78,20 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def resolve(cls, ref: AreaRef, *, ui_type: Option[str] = NOTHING, region_address: int | None = None) -> Option[Self]:
         """Resolves a live area and, when supplied, the exact region in that area."""
-        windows = (window for window in _windows() if (window.as_pointer(), window.screen.session_uid) == (ref.window_address, ref.screen_uid))
-
-        def located(at: Located) -> Option[Self]:
-            match region_address:
-                case None:
-                    return Some(cls(window=at.window, area=at.area))
-                case address:
-                    return option.of_optional(next((region for region in at.area.regions if region.as_pointer() == address), None)).map(
-                        lambda region: cls(window=at.window, area=at.area, region=Some(region))
-                    )
-
-        return option.of_optional(
-            next(
-                (
-                    at
-                    for at in areas(windows)
-                    if at.area.as_pointer() == ref.address and at.area.ui_type == ui_type.default_value(at.area.ui_type) and any(space.as_pointer() == ref.space_address for space in at.area.spaces)
-                ),
-                None,
-            )
-        ).bind(located)
+        windows = (window for window in _windows() if _window_screen(window) == (ref.window_address, ref.screen_uid))
+        candidates = (
+            (at.window, area)
+            for at in _locations(windows)
+            for area in (at.area,)
+            if area.as_pointer() == ref.address and area.ui_type == ui_type.default_value(area.ui_type) and _contains_space(area, ref.space_address)
+        )
+        match next(candidates, None), region_address:
+            case (window, area), None:
+                return Some(cls(window=window, area=area))
+            case (window, area), address:
+                return next((Some(cls(window=window, area=area, region=Some(region))) for region in area.regions if region.as_pointer() == address), NOTHING)
+            case _:
+                return NOTHING
 
     @property
     def ref(self) -> Option[AreaRef]:
@@ -112,9 +107,19 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
         """Context override of window, area, and region when located."""
         return bpy.context.temp_override(window=self.window, area=self.area, region=self.region.to_optional())
 
-    def run(self, operator: Operation, properties: Mapping[str, Setting | Option[Setting]], /, *, context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT") -> Outcome[None]:
-        """Runs operator under the located override."""
-        return called(operator, properties, context=context, override=Some(self.override)).map(lambda _: None)
+    def run(
+        self,
+        operator: Operation | str,
+        properties: Mapping[str, Setting | set[str] | Option[Setting]] | None = None,
+        /,
+        *,
+        context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT",
+        undo: bool = False,
+        accept: frozenset["rna_enums.OperatorReturnItems"] | None = None,
+    ) -> Outcome[None]:
+        """Runs an operator in the located context with the requested native status policy."""
+        invoke = called if accept is None else partial(called, accept=accept)
+        return invoke(operator, properties or {}, context=context, undo=undo, override=Some(self.override)).map(lambda _: None)
 
 
 class AreaQuery(msgspec.Struct, frozen=True, kw_only=True):
@@ -131,18 +136,20 @@ class AreaQuery(msgspec.Struct, frozen=True, kw_only=True):
 
     def located(self, windows: Iterable[bpy.types.Window]) -> tuple[Located, ...]:
         """Returns matching areas, largest first, each matched under its own override."""
-
-        def matched(at: Located) -> bool:
-            with at.within().default_value(at).override:
-                return self.matches(at.area)
-
-        return tuple(sorted(filter(matched, areas(windows)), key=lambda at: -(at.area.width * at.area.height)))
+        return tuple(sorted(self._matching(windows), key=_area_size, reverse=True))
 
     def first(self, windows: Iterable[bpy.types.Window]) -> Outcome[Located]:
         """Returns largest matching area, or fault naming editor."""
-        return option.of_optional(next(iter(self.located(windows)), None)).to_result_with(
+        return option.of_optional(max(self._matching(windows), key=_area_size, default=None)).to_result_with(
             partial(Fault.of, Reason.ABSENT, "WindowManager.windows", member=self.ui_type.default_value(self.space.__name__))
         )
+
+    def _matching(self, windows: Iterable[bpy.types.Window]) -> Iterable[Located]:
+        def matched(at: Located) -> bool:
+            with at.within().default_value(at).override if self.shows.is_some() else nullcontext():
+                return self.matches(at.area)
+
+        return filter(matched, _locations(windows))
 
 
 class EditorState(msgspec.Struct, frozen=True, kw_only=True):
@@ -160,52 +167,127 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
 
     def applied(self, at: Located) -> Outcome[Option[Self]]:
         """Writes values under the located context in order, rolling back on refusal or absent owner."""
+        match self.region:
+            case Some(kind):
+                return at.within(kind).to_option().map(lambda target: self._write(target, target.region)).default_value(Ok(NOTHING))
+            case _:
+                return self._write(at, option.of_optional(at.area.spaces.active))
 
-        def write_all(target: Located, base: Option[Native]) -> Outcome[Option[Self]]:
-            done = list[tuple[Native, Descriptor[bpy.types.Property], Value | Struct]]()
-
-            def stopped(entry: tuple[Descriptor[bpy.types.Property], Value | bytes | Struct]) -> Option[Outcome[None]]:
-                setting, value = entry
+    def _write(self, at: Located, base: Option[Native]) -> Outcome[Option[Self]]:
+        changes = list[tuple[Native, Descriptor[bpy.types.Property], Value | Struct]]()
+        with at.override:
+            for setting, value in self.values:
                 owner = base.filter(lambda held: isinstance(held, setting.root)).bind(lambda held: struct_at(held, setting.owner))
-                match owner.map(lambda held: (held, setting.write(held, value))):
+                match change := owner.map(lambda held: (held, setting.write(held, value))):
                     case Some((held, Ok(prior))):
-                        done.extend((held, setting, replaced) for replaced in prior.to_list())
-                        return NOTHING
-                    case missed:
-                        return Some(missed.map(lambda pair: pair[1].map(lambda _: None)).default_value(Ok(None)))
-
-            with target.override:
-                match seq.try_pick(stopped)(self.values):
-                    case Some(failure):
-                        return accumulated((failure, *(descriptor.write(held, prior) for held, descriptor, prior in reversed(done)))).map(lambda _: NOTHING)
+                        changes.extend((held, setting, previous) for previous in prior.to_list())
                     case _:
-                        return Ok(Some(msgspec.structs.replace(self, values=tuple((setting, prior) for _, setting, prior in reversed(done)))))
-
-        return self.region.map(lambda kind: at.within(kind).to_option().map(lambda target: write_all(target, target.region)).default_value(Ok(NOTHING))).default_with(
-            lambda: write_all(at, option.of_optional(at.area.spaces.active))
-        )
+                        failed = change.map(lambda pair: pair[1].map(lambda _: None)).default_value(Ok(None))
+                        return accumulated((failed, *(descriptor.write(held, previous) for held, descriptor, previous in reversed(changes)))).map(lambda _: NOTHING)
+        return Ok(Some(msgspec.structs.replace(self, values=tuple((setting, previous) for _, setting, previous in reversed(changes)))))
 
 
 class NodeEditing(msgspec.Struct, frozen=True, kw_only=True):
-    """Node editor cursor, edited tree, and selected active node."""
+    """The live node canvas and its current tree, cursor, and selected active node."""
 
+    target: AreaRef
+    space_address: int
+    region_address: int
+    depth: int
     cursor: tuple[float, float]
     tree: bpy.types.NodeTree
     active: Option[bpy.types.Node]
 
     @classmethod
     def of(cls, context: bpy.types.Context) -> Outcome[Self]:
-        """Returns the node editor's state, or fault for a context holding no node editor or edited tree."""
-        match context.space_data:
-            case bpy.types.SpaceNodeEditor(cursor_location=cursor) as space:
-                return (
-                    option
-                    .of_optional(space.edit_tree)
-                    .map(lambda tree: cls(cursor=(cursor.x, cursor.y), tree=tree, active=option.of_optional(tree.nodes.active).filter(lambda node: node.select)))
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, space, member="edit_tree"))
-                )
+        """Captures the invoking node editor and its main region from any of its regions."""
+        return Located.current(context).bind(Located.within).bind(cls._capture)
+
+    @classmethod
+    def open(cls, at: Located, tree: bpy.types.NodeTree, /) -> Outcome[Self]:
+        """Opens a pinned tree root in the supplied area using its native editor type."""
+
+        def shown(canvas: Located) -> Outcome[Self]:
+            match canvas.area.spaces.active:
+                case bpy.types.SpaceNodeEditor() as space:
+                    with canvas.override:
+                        space.pin = True
+                        match space.node_tree:
+                            case root if root == tree and len(space.path):
+                                seq.iter(lambda _: space.path.pop())(range(len(space.path) - 1))
+                            case _:
+                                space.path.start(tree)
+                    return cls._capture(canvas)
+                case _:
+                    return Error(Fault.of(Reason.ABSENT, canvas.area, member=bpy.types.SpaceNodeEditor))
+
+        area = msgspec.structs.replace(at, region=NOTHING)
+        return attempt(tree, lambda: _retyped(tree.bl_idname, area).bind(lambda _: area.within()).bind(shown)).bind(identity)
+
+    def navigate(self, *groups: bpy.types.Node, depth: int | None = None) -> Outcome[Self]:
+        """Keeps the native path through `depth` crumbs, then enters the specified group instances in order."""
+
+        def moved(at: Located, space: bpy.types.SpaceNodeEditor) -> Outcome[Self]:
+            path = space.path
+            retained = len(path) if depth is None else depth
+            match retained:
+                case index if 1 <= index <= len(path):
+                    root = path[index - 1].node_tree
+                case _:
+                    return Error(Fault.of(Reason.OUTSIDE, self.tree, retained, member=bpy.types.NodeTreePath))
+            children = tuple(map(group_tree, groups))
+
+            def followed(children: tuple[bpy.types.NodeTree, ...]) -> Outcome[Self]:
+                seq.iter(lambda _: path.pop())(range(len(path) - retained))
+                seq.iter(lambda pair: path.append(pair[1], node=pair[0]))(zip(groups, children, strict=True))
+                return self._capture(at)
+
+            return accumulated(
+                parent.filter(lambda tree: group.id_data == tree).bind(lambda _: child).to_result_with(partial(Fault.of, Reason.UNMET, group, member=bpy.types.NodeTreePath))
+                for group, parent, child in zip(groups, (option.of_optional(root), *children), children)
+            ).bind(followed)
+
+        return self._in_editor(moved)
+
+    def frame(self, *, selected: bool = False) -> Outcome[None]:
+        """Frames all or selected nodes after the native canvas has drawn them."""
+        operator = bpy.ops.node.view_selected if selected else bpy.ops.node.view_all
+        return self._in_editor(lambda at, _: at.run(operator, accept=_FINISHED))
+
+    def edit[T](self, apply: Callable[[Self], Outcome[T]], /) -> Outcome[T]:
+        """Applies a graph edit under the live canvas context with its current cursor and selection."""
+        return self._in_editor(lambda at, _: self._capture(at).bind(apply))
+
+    @classmethod
+    def _capture(cls, at: Located) -> Outcome[Self]:
+        match at.area.spaces.active, at.region:
+            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree, cursor_location=cursor) as space, Some(region):
+                return at.ref.map(
+                    lambda target: cls(
+                        target=target,
+                        space_address=space.as_pointer(),
+                        region_address=region.as_pointer(),
+                        depth=len(space.path),
+                        cursor=(cursor.x, cursor.y),
+                        tree=tree,
+                        active=option.of_optional(tree.nodes.active).filter(lambda node: node.select),
+                    )
+                ).to_result_with(partial(Fault.of, Reason.ABSENT, at.area, member=AreaRef))
+            case bpy.types.SpaceNodeEditor() as space, _:
+                return Error(Fault.of(Reason.ABSENT, space, member=bpy.types.NodeTree))
             case _:
-                return Error(Fault.of(Reason.ABSENT, context, member="SpaceNodeEditor.WINDOW"))
+                return Error(Fault.of(Reason.ABSENT, at.area, member=bpy.types.SpaceNodeEditor))
+
+    def _in_editor[T](self, apply: Callable[[Located, bpy.types.SpaceNodeEditor], Outcome[T]], /) -> Outcome[T]:
+        def invoked(at: Located) -> Outcome[T]:
+            match at.area.spaces.active:
+                case bpy.types.SpaceNodeEditor(edit_tree=tree) as space if space.as_pointer() == self.space_address and tree == self.tree:
+                    with at.override:
+                        return apply(at, space)
+                case _:
+                    return Error(Fault.of(Reason.ABSENT, at.area, member=bpy.types.SpaceNodeEditor))
+
+        return Located.resolve(self.target, region_address=self.region_address).to_result_with(partial(Fault.of, Reason.ABSENT, self.target, member=bpy.types.Region)).bind(invoked)
 
 
 class Editor(msgspec.Struct, frozen=True, kw_only=True):
@@ -227,62 +309,65 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Captures the originating editor before Blender schedules the first change."""
-        match self.target:
-            case Nothing():
-                msgspec.structs.force_setattr(self, "target", self.at.ref)
-            case _:
-                pass
+        if self.target.is_none():
+            msgspec.structs.force_setattr(self, "target", self.at.ref)
 
     def advanced(self) -> Outcome[Option[Self]]:
         """Applies the next editor change under its live window and editor context."""
-        match self.steps, self.use_hide_panels:
-            case (), Nothing():
+        match next(iter(self.steps), self.use_hide_panels.to_optional()):
+            case None:
                 return Ok(NOTHING)
-            case (Arrangement() as child, *following), _:
-                return child.advanced().map(lambda moved: Some(msgspec.structs.replace(self, steps=(*moved.to_list(), *following), undo=self.undo if moved.is_some() else (*self.undo, *child.undo))))
-            case _:
-                return self.target.bind(Located.resolve).to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.Area, member=self.target.default_value("arrangement editor"))).bind(self._step)
+            case Arrangement() as child:
+                return child.advanced().map(lambda moved: self._continued(*moved.to_list(), undo=child.undo if moved.is_none() else ()))
+            case step:
+                return (
+                    self.target
+                    .bind(Located.resolve)
+                    .to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.Area, member=self.target.default_value("arrangement editor")))
+                    .bind(partial(self._step, step=step))
+                )
 
-    def _step(self, at: Located) -> Outcome[Option[Self]]:
-        def kept(*steps: Step, undo: tuple[Callable[[], Outcome[None]], ...] = ()) -> Option[Self]:
-            return Some(msgspec.structs.replace(self, steps=(*steps, *self.steps[1:]), undo=(*self.undo, *undo)))
+    def _continued(self, *steps: Step, undo: tuple[Callable[[], Outcome[None]], ...] = ()) -> Option[Self]:
+        return Some(msgspec.structs.replace(self, steps=(*steps, *self.steps[1:]), undo=(*self.undo, *undo)))
 
-        def opened(editor: Editor, added: Located, undo: Callable[[], Outcome[None]]) -> Option[Self]:
-            return kept(Arrangement(at=added, steps=(msgspec.structs.replace(editor, placement=None),)), undo=(undo,))
-
-        match self.steps:
-            case (EditorState() as state, *_):
-                return state.applied(at).map(lambda prior: kept(undo=tuple(partial(reached, self.target, lambda live: held.applied(live).map(lambda _: None)) for held in prior.to_list())))
-            case (Editor(placement=(side, share)) as editor, *_):
-                return _split(at, side, share).map(lambda added: opened(editor, added, partial(reached, self.target, partial(_join_split, added.ref))))
-            case (Editor(placement="WINDOW") as editor, *_):
-                return _float(at).map(lambda added: opened(editor, added, partial(reached, added.ref, lambda live: live.run(bpy.ops.wm.window_close, {}))))
-            case (Editor(ui_type=kind, state=state, placement=None), *_):
+    def _step(self, at: Located, *, step: EditorState | Editor | bool) -> Outcome[Option[Self]]:
+        match step:
+            case EditorState() as state:
+                return state.applied(at).bind(
+                    lambda prior: prior.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member=state.region.to_optional() or "active space")).map(
+                        lambda held: self._continued(undo=(partial(reached, self.target, held.applied),) if held.values else ())
+                    )
+                )
+            case Editor() as editor:
+                placement = editor.placement
+                if placement is not None:
+                    opened = _float(at) if placement == "WINDOW" else _split(at, *placement)
+                    return opened.map(partial(self._placed, editor, at))
                 prior_type = at.area.ui_type
+                return _retyped(editor.ui_type, at).map(
+                    lambda prior: self._continued(*((editor.state,) if editor.state.values else ()), undo=tuple(partial(reached, self.target, partial(_retyped, prior_type)) for _ in prior.to_list()))
+                )
+            case bool(hidden):
+                return self._maximize(at, hidden=hidden)
 
-                def restored(live: Located) -> Outcome[None]:
-                    return written(live.area, ("ui_type",), prior_type).map(lambda _: None)
-
-                return written(at.area, ("ui_type",), kind).map(lambda prior: kept(*((state,) if state.values else ()), undo=tuple(partial(reached, self.target, restored) for _ in prior.to_list())))
-            case _:
-                return self.use_hide_panels.map(lambda hidden: self._maximize(at, hidden=hidden)).default_value(Ok(NOTHING))
+    def _placed(self, editor: Editor, source: Located, added: Located) -> Option[Self]:
+        child = Arrangement(at=added, steps=(msgspec.structs.replace(editor, placement=None),))
+        undo = (
+            partial(reached, self.target, partial(_join_split, child.target)) if added.window == source.window else partial(_restore_window, _window_screen(added.window), bpy.ops.wm.window_close, {})
+        )
+        return self._continued(child, undo=(undo,))
 
     def _maximize(self, at: Located, *, hidden: bool) -> Outcome[Option[Self]]:
+        if at.window.screen.show_fullscreen:
+            return Error(Fault.of(Reason.UNMET, at.area, member="tiled screen"))
+        properties = {"use_hide_panels": hidden}
+        operator = bpy.ops.screen.screen_full_area
+
         def maximized(_: None) -> Option[Self]:
-            address, screen = at.window.as_pointer(), at.window.screen.session_uid
+            restore = partial(_restore_window, _window_screen(at.window), operator, properties)
+            return Some(msgspec.structs.replace(self, use_hide_panels=NOTHING, undo=(*self.undo, restore)))
 
-            def restored() -> Outcome[None]:
-                return accumulated(
-                    called(bpy.ops.screen.screen_full_area, {"use_hide_panels": hidden}, override=Some(bpy.context.temp_override(window=window)))
-                    for window in _windows()
-                    if (window.as_pointer(), window.screen.session_uid) == (address, screen)
-                ).map(lambda _: None)
-
-            return Some(msgspec.structs.replace(self, use_hide_panels=NOTHING, undo=(*self.undo, restored)))
-
-        return (
-            Error(Fault.of(Reason.UNMET, at.area, member="tiled screen")) if at.window.screen.show_fullscreen else at.run(bpy.ops.screen.screen_full_area, {"use_hide_panels": hidden}).map(maximized)
-        )
+        return at.run(operator, properties, accept=_FINISHED).map(maximized)
 
     def reverted(self) -> Outcome[None]:
         """Restores changes from the current editor back to the first acquisition."""
@@ -304,9 +389,25 @@ def _windows() -> Iterable[bpy.types.Window]:
     return (window for manager in bpy.data.window_managers for window in manager.windows)
 
 
+def _window_screen(window: bpy.types.Window) -> tuple[int, int]:
+    return window.as_pointer(), window.screen.session_uid
+
+
+def _contains_space(area: bpy.types.Area, address: int) -> bool:
+    return any(space.as_pointer() == address for space in area.spaces)
+
+
+def _locations(windows: Iterable[bpy.types.Window]) -> Iterable[Located]:
+    return (Located(window=window, area=area) for window in windows for area in chain(window.screen.areas, window.global_areas))
+
+
+def _area_size(at: Located) -> int:
+    return at.area.width * at.area.height
+
+
 def areas(windows: Iterable[bpy.types.Window]) -> tuple[Located, ...]:
     """Returns every screen and global area of the windows."""
-    return tuple(Located(window=window, area=area) for window in windows for area in chain(window.screen.areas, window.global_areas))
+    return tuple(_locations(windows))
 
 
 def redrawn() -> Outcome[Option[str]]:
@@ -318,9 +419,7 @@ def redrawn() -> Outcome[Option[str]]:
 def tag_regions(targets: Iterable[Located], *, region_type: "Option[rna_enums.RegionTypeItems]" = NOTHING, refresh_popup: bool = False) -> None:
     """Tags only regions matching `targets` (and optional `region_type`) via `Region.tag_redraw()`, plus active popup via `tag_refresh_ui()` when requested."""
     seq.iter(lambda region: region.tag_redraw())(
-        region
-        for at in targets
-        for region in at.region.map(lambda held: (held,)).default_with(lambda: tuple(region for region in at.area.regions if region.type == region_type.default_value(region.type)))
+        region for at in targets for region in at.region.map(lambda held: (held,)).default_with(lambda: at.area.regions) if region.type == region_type.default_value(region.type)
     )
     if refresh_popup:
         seq.iter(lambda popup: popup.tag_refresh_ui())(option.of_optional(bpy.context.region_popup).to_list())
@@ -331,30 +430,35 @@ def region_in(area: bpy.types.Area, kind: "rna_enums.RegionTypeItems" = "WINDOW"
     return option.of_optional(next((region for region in area.regions if region.type == kind), None)).to_result_with(partial(Fault.of, Reason.ABSENT, area, member=kind))
 
 
-def reached(ref: Option[AreaRef], revert: Callable[[Located], Outcome[None]]) -> Outcome[None]:
+def reached[T](ref: Option[AreaRef], revert: Callable[[Located], Outcome[T]]) -> Outcome[None]:
     """Reverts an area while it is live."""
-    return ref.bind(Located.resolve).map(revert).default_value(Ok(None))
+    return ref.bind(Located.resolve).map(lambda at: revert(at).map(lambda _: None)).default_value(Ok(None))
+
+
+def _retyped(kind: str, at: Located) -> Outcome[Option[Value | Struct]]:
+    with at.override:
+        return written(at.area, ("ui_type",), kind)
+
+
+def _restore_window(owner: tuple[int, int], operator: Operation, properties: Mapping[str, Setting]) -> Outcome[None]:
+    return next(
+        (Located(window=window, area=area).run(operator, properties, accept=_FINISHED) for window in _windows() if _window_screen(window) == owner for area in window.screen.areas[:1]), Ok(None)
+    )
 
 
 def _split(at: Located, side: Edge, share: float) -> Outcome[Located]:
     """Splits a smaller editor off the requested edge and resolves the new area."""
     screen = at.window.screen
     before = frozenset(area.as_pointer() for area in screen.areas)
-    return (
-        Ok(share)
-        .filter(lambda value: 0.0 < value < 0.5 and at.area.as_pointer() in before, Fault.of(Reason.OUTSIDE, at.area, share, member="tiled area split share"))
-        .bind(
-            lambda fraction: at.run(
-                bpy.ops.screen.area_split, {"direction": "HORIZONTAL" if side in {"TOP", "BOTTOM"} else "VERTICAL", "factor": 1.0 - fraction if side in {"TOP", "RIGHT"} else fraction}
-            )
-        )
-        .bind(
-            lambda _: option.of_optional(next((area for area in screen.areas if area.as_pointer() not in before), None)).to_result_with(
-                partial(Fault.of, Reason.ABSENT, screen, member="screen.area_split")
-            )
-        )
-        .map(lambda area: Located(window=at.window, area=area))
-    )
+    if not (0.0 < share < 0.5 and at.area.as_pointer() in before):
+        return Error(Fault.of(Reason.OUTSIDE, at.area, share, member="tiled area split share"))
+    direction = "HORIZONTAL" if side in {"TOP", "BOTTOM"} else "VERTICAL"
+    factor = 1.0 - share if side in {"TOP", "RIGHT"} else share
+
+    def added(_: None) -> Outcome[Located]:
+        return next((Ok(Located(window=at.window, area=area)) for area in screen.areas if area.as_pointer() not in before), Error(Fault.of(Reason.ABSENT, screen, member="screen.area_split")))
+
+    return at.run(bpy.ops.screen.area_split, {"direction": direction, "factor": factor}, accept=_FINISHED).bind(added)
 
 
 def _join_split(added: Option[AreaRef], source: Located) -> Outcome[None]:
@@ -374,7 +478,7 @@ def _join_split(added: Option[AreaRef], source: Located) -> Outcome[None]:
         return (
             Ok(adjacent)
             .filter(bool, Fault.of(Reason.UNMET, a, b, member="shared split edge"))
-            .bind(lambda _: source.run(bpy.ops.screen.area_join, {"source_xy": (a.x + a.width // 2, a.y + a.height // 2), "target_xy": (b.x + b.width // 2, b.y + b.height // 2)}))
+            .bind(lambda _: source.run(bpy.ops.screen.area_join, {"source_xy": (a.x + a.width // 2, a.y + a.height // 2), "target_xy": (b.x + b.width // 2, b.y + b.height // 2)}, accept=_FINISHED))
         )
 
     return reached(added, join)
@@ -391,7 +495,7 @@ def _float(at: Located) -> Outcome[Located]:
             case _:
                 return Error(Fault.of(Reason.ABSENT, bpy.types.Window, member="duplicated editor"))
 
-    return at.run(bpy.ops.screen.area_dupli, {}, context="INVOKE_DEFAULT").bind(located)
+    return at.run(bpy.ops.screen.area_dupli, context="INVOKE_DEFAULT", accept=_FINISHED).bind(located)
 
 
 # --- [RENDER_VIEWER]
@@ -399,11 +503,7 @@ def _float(at: Located) -> Outcome[Located]:
 
 def render_viewer(space: bpy.types.Space | None, /) -> Option[bpy.types.SpaceImageEditor]:
     """Returns the native image editor when Blender uses it as a Render Viewer."""
-    match space:
-        case bpy.types.SpaceImageEditor(is_render_viewer=True) as editor:
-            return Some(editor)
-        case _:
-            return NOTHING
+    return option.of_optional(try_downcast(bpy.types.SpaceImageEditor, space)).filter(lambda editor: editor.is_render_viewer)
 
 
 def render_viewer_image(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor, /) -> Option[bpy.types.Image]:
@@ -428,7 +528,7 @@ def flipped(located: Located, side: Edge) -> Outcome[None]:
             case aligned if aligned == side:
                 return Ok(None)
             case aligned if aligned in axis:
-                return located.run(bpy.ops.screen.region_flip, {})
+                return located.run(bpy.ops.screen.region_flip)
             case aligned:
                 return Error(Fault.of(Reason.OUTSIDE, located.area, aligned, member=", ".join(axis)))
 
@@ -438,10 +538,8 @@ def flipped(located: Located, side: Edge) -> Outcome[None]:
 def quadded(located: Located, *, shown: bool) -> Outcome[None]:
     """Toggles quad view of the located 3D View region when its state differs."""
     match located.area.spaces.active:
-        case bpy.types.SpaceView3D(region_quadviews=views) if bool(len(views)) == shown:
-            return Ok(None)
-        case bpy.types.SpaceView3D():
-            return located.within().bind(lambda at: at.run(bpy.ops.screen.region_quadview, {}))
+        case bpy.types.SpaceView3D(region_quadviews=views):
+            return Ok(None) if bool(len(views)) == shown else located.within().bind(lambda at: at.run(bpy.ops.screen.region_quadview))
         case _:
             return Error(Fault.of(Reason.ABSENT, located.area, member=bpy.types.SpaceView3D))
 

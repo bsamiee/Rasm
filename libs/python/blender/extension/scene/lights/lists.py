@@ -25,7 +25,7 @@ from ...ui.layout.members import Member
 from ...ui.layout.rows import OperatorButton, Property
 from ...ui.layout.sections import Section
 from ..objects import active_object, ObjectState
-from .emitters import emitters, emitting, strengths
+from .emitters import emitters, emitting, objects_in, strengths
 from .photometry import TEMPERATURE
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -137,13 +137,11 @@ def light_bulk(call: Call[Bulk]) -> Outcome[Answer]:
     colored = dict[RnaPath, Value]({("use_temperature",): True, ("temperature",): call.properties.temperature} if call.properties.use_temperature else {})
 
     def adjusted(owners: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...], /) -> Outcome[Answer]:
-        items = tuple(dict.fromkeys(item for owner in owners for item in ((owner,) if isinstance(owner, bpy.types.Object) else owner.objects)))
+        items = objects_in(owners)
         lights = dict.fromkeys(item.data for item in items if isinstance(item.data, bpy.types.PointLight | bpy.types.SpotLight | bpy.types.AreaLight | bpy.types.SunLight))
         materials = dict.fromkeys(slot.material for item in items for slot in item.material_slots if slot.material is not None)
         sockets = dict.fromkeys(socket for material in materials for socket, linked in strengths(material) if not linked)
-        power = (
-            Snapshot.of(type(light), {("energy",): light.energy * factor, **({("exposure",): light.exposure + exposure_delta} if exposure_delta else {}), **colored}).apply(light) for light in lights
-        )
+        power = (Snapshot.of(type(light), {("energy",): light.energy * factor, ("exposure",): light.exposure + exposure_delta, **colored}).apply(light) for light in lights)
         emission = (Snapshot.of(type(socket), {("default_value",): socket.default_value * factor}).apply(socket) for socket in sockets)
         return answered(Applied.join(chain(power, emission)), "No light or unlinked emission strength in scope takes a new value")
 
@@ -155,7 +153,7 @@ def emissives_select(call: Call[Emissives]) -> Outcome[Answer]:
     """Selects emissive objects in scope."""
     return joined(
         lambda view_layer, choice: choice.owners(call.context).bind(
-            lambda reached_owners: picked(frozenset(item for owner in reached_owners for item in emitters(owner) if not isinstance(item.data, bpy.types.Light)), view_layer)
+            lambda reached_owners: picked(frozenset(item for item in objects_in(reached_owners) if not isinstance(item.data, bpy.types.Light) and emitting(item)), view_layer)
         ),
         rooted(bpy.types.ViewLayer, call.context),
         chosen(call.properties),

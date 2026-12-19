@@ -108,7 +108,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Writes pixels at the storage depth, integer depths coded through its coding, with header, text fields, compression, and colorspace tags to the writer `path` suffix names.
 
         Returns:
-            Path, `OUTSIDE` fault for a path no writer takes or a depth its writer changes, `UNREADABLE` fault for profile IO, `FAILED` fault for coding, or `UNWRITABLE` fault.
+            Path, `OUTSIDE` for an unsupported format, depth, or codec, `UNREADABLE` for profile IO, `FAILED` for coding, or `UNWRITABLE` for output.
         """
         (height, width, channels), coded = self.pixels.shape, storage.depth in {Depth.UINT8, Depth.UINT16}
         identifier = named_space(config, self.colorspace).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
@@ -116,7 +116,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def subimages(icc: Option[bytes], output: OpenImageIO.ImageOutput) -> tuple[Subimage, ...]:
             tagged = bool(output.supports("cicp"))
-            dropped = {"oiio", "iccprofile", "cicp", "colorinteropid", "chromaticities"} | ({row.name for row in Format.readable()} - {output.format_name()})
+            dropped = {"oiio", "iccprofile", "cicp", "colorinteropid", "chromaticities", "compression", "compressionquality"} | ({row.name for row in Format.readable()} - {output.format_name()})
             attributes = (
                 *((held.name, held.type, held.value) for held in self.header.extra_attribs if held.name.partition(":")[0].lower() not in dropped),
                 *((name, OpenImageIO.TypeString, text) for name, text in fields.items()),
@@ -138,7 +138,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def encode(output: OpenImageIO.ImageOutput, icc: Option[bytes]) -> Outcome[pathlib.Path]:
             return committed(path, lambda stage: encode_subimages(path, stage, output, subimages(icc, output)))
 
-        return joined(encode, Format.output(path).bind(lambda pair: pair[0].stored(storage.depth).map(lambda _: pair[1])), profile(config, self.colorspace))
+        return joined(encode, Format.output(path).bind(lambda pair: pair[0].stored(storage).map(lambda _: pair[1])), profile(config, self.colorspace))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

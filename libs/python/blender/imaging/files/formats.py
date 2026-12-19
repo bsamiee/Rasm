@@ -51,7 +51,7 @@ DEPTH_WRITERS: Final = MappingProxyType({
 CODEC_WRITERS: Final = MappingProxyType({
     Codec.NONE: frozenset({"openexr", "tiff"}),
     **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A, Codec.HTJ2K256), frozenset({"openexr"})),
-    Codec.ZSTD: frozenset({"openexr", "tiff"}),
+    Codec.ZSTD: frozenset(),
     **dict.fromkeys((Codec.LZW, Codec.PACKBITS), frozenset({"tiff"})),
     Codec.LOSSLESS: frozenset({"webp"}),
 })
@@ -97,9 +97,13 @@ class Deflate(Case, frozen=True, kw_only=True):
 class Dwa(Case, frozen=True, kw_only=True):
     """Lossy DCT compression of OpenEXR color channels."""
 
-    writers = frozenset({"openexr"})
     lossy = True
     level: Annotated[int, msgspec.Meta(ge=0, le=450)] = 45
+
+    @property
+    def writers(self) -> frozenset[str]:
+        """Writers that apply the requested DWA level."""
+        return frozenset({"openexr"}) if self.level > 0 else frozenset()
 
     @property
     def margin(self) -> int:
@@ -143,14 +147,10 @@ class Storage(msgspec.Struct, frozen=True, kw_only=True):
 
     def stored(self, plane: NDArray[numpy.float32], /, *, alpha_channel: int | None = None) -> Outcome[NDArray[Coded]]:
         """Returns associated float values as stored: integer depths coded from unassociated values, half floats clipped to the largest half less compression margin, or `FAILED` fault."""
-        match self.depth:
-            case Depth.UINT8 | Depth.UINT16 as depth:
-                return self.coding.coded(plane, depth, alpha_channel=alpha_channel, straight=False)
-            case Depth.HALF:
-                bound = float(numpy.finfo(numpy.float16).max) - self.compression.map(lambda compression: compression.margin).default_value(0)
-                return Ok(numpy.clip(plane, -bound, bound))
-            case Depth.FLOAT:
-                return Ok(plane)
+        if self.depth is Depth.HALF:
+            bound = float(numpy.finfo(numpy.float16).max) - self.compression.map(lambda compression: compression.margin).default_value(0)
+            plane = numpy.clip(plane, -bound, bound)
+        return self.depth.coded(plane, self.coding, alpha_channel=alpha_channel, straight=False)
 
 
 class Format(msgspec.Struct, frozen=True, kw_only=True):
@@ -208,9 +208,14 @@ class Format(msgspec.Struct, frozen=True, kw_only=True):
         cases: tuple[Compression, ...] = (*(Plain(codec=codec) for codec in Codec), Deflate(), Dwa(), Quality())
         return tuple(form for form in cases if self.name in form.writers)
 
-    def stored(self, depth: Depth) -> Outcome[Depth]:
-        """Accepts a depth the writer stores unchanged."""
-        return Ok(depth).filter_with(self.depths.__contains__, lambda held: Fault.of(Reason.OUTSIDE, self.name, held.name, member=", ".join(member.name for member in self.depths)))
+    def stored[T: (Depth, Storage)](self, encoding: T) -> Outcome[T]:
+        """Returns an encoding the writer can apply, or an `OUTSIDE` fault for its depth or codec."""
+        depths = self.depths
+        depth, compression = (encoding.depth, encoding.compression) if isinstance(encoding, Storage) else (encoding, NOTHING)
+        if depth not in depths:
+            return Error(Fault.of(Reason.OUTSIDE, self.name, depth.name, member=", ".join(member.name for member in depths)))
+        unsupported = compression.filter(lambda codec: self.name not in codec.writers)
+        return unsupported.map(lambda codec: Fault.of(Reason.OUTSIDE, self.name, codec, member="writer compression")).to_result(encoding).swap()
 
 
 # --- [CODECS]

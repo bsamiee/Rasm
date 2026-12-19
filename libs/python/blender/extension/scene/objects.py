@@ -1,5 +1,6 @@
-"""Object state, stacks, owned objects, mesh geometry, bounds, and scoped targets."""
+"""Object state, stacks, placement, owned objects, mesh geometry, and scoped targets."""
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
@@ -99,7 +100,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     def prepared(self) -> Outcome[Callable[[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]], Outcome[Applied]]]:
-        """Resolves state handles once, returning per-object reconcile writing placement in parent frame."""
+        """Resolves state handles once and reconciles the authored object in its parent frame."""
         framed = self.placement.map(
             lambda matrix: Snapshot.of(
                 bpy.types.Object,
@@ -113,7 +114,9 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
         def live[T: bpy.types.ID](handle: Option[Handle[T] | None]) -> Outcome[Option[T | None]]:
             return handle.map(lambda held: Ok(Some(None)) if held is None else held.resolve().map(Some)).default_value(Ok(NOTHING))
 
-        def each(found: tuple[Option[bpy.types.ID | None], Option[bpy.types.Object | None]], item: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...]) -> Outcome[Applied]:
+        def each(found: tuple[Option[bpy.types.ID | None], Option[bpy.types.Object | None]], source: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...]) -> Outcome[Applied]:
+            item = original if isinstance(original := source.original, bpy.types.Object) else source
+
             def applied(_: None) -> Outcome[Applied]:
                 pairs = chain(
                     ((item, values) for values in (*self.values.to_list(), *framed.to_list())),
@@ -140,14 +143,16 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
             unchanged: Outcome[tuple[Step, ...]] = Ok(())
 
             def resized(slots: tuple[Snapshot, ...]) -> Outcome[tuple[Step, ...]]:
-                def sized(materials: bpy.types.IDMaterials) -> None:
+                def steps(materials: bpy.types.IDMaterials) -> tuple[Step, ...]:
                     delta = len(slots) - len(materials)
                     change = partial(materials.append, None) if delta > 0 else materials.pop
 
-                    def changed(_: int) -> None:
-                        change()
+                    @catch(exception=RuntimeError)
+                    def sized() -> None:
+                        for _ in range(abs(delta)):
+                            change()
 
-                    seq.iter(changed)(range(abs(delta)))
+                    return (lambda: sized().map_error(refused),) if delta else ()
 
                 block = data.default_value(item.data)
                 return (
@@ -155,7 +160,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
                     .of_optional(block)
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, item, member="data.materials"))
                     .bind(lambda block: Descriptor.resolve(block, ("materials",), bpy.types.CollectionProperty).map(lambda member: getattr(block, member.prop.identifier)))
-                    .map(lambda materials: (lambda: catch(sized, exception=RuntimeError)(materials).map_error(refused),) if len(materials) != len(slots) else ())
+                    .map(steps)
                 )
 
             def layered(layer: bpy.types.ViewLayer) -> tuple[Step, ...]:
@@ -203,6 +208,21 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+
+def frame_delta(source: Matrix, destination: Matrix, /) -> Outcome[Matrix]:
+    """Returns the transform carrying the source frame onto the destination in their shared space.
+
+    Source and destination usually carry basis vectors as columns and a homogeneous origin.
+    Left-compose the result with a pose or apply it to a point in the shared space.
+    A singular source or incompatible matrix dimensions return Blender's refusal.
+    """
+    try:
+        inverse: Matrix = source.inverted()
+        return Ok(destination @ inverse)
+    except ValueError as error:
+        return Error(Fault.of(HostReason.REFUSED, Matrix.inverted, error))
+
+
 # --- [READS]
 
 
@@ -222,31 +242,30 @@ def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgr
     """Copies evaluated world-space bounds of objects and, by default, instances they generate."""
     sources = dict.fromkeys(source for item in items for source in (item.original if item.is_evaluated else item,) if isinstance(source, bpy.types.Object))
 
-    def rows(item: bpy.types.Object, matrix: Matrix, /) -> tuple[tuple[NDArray[numpy.float64], NDArray[numpy.float64]], ...]:
-        box = numpy.array(item.bound_box, dtype=numpy.float64)
+    def has_points(item: bpy.types.Object, /) -> bool:
         match item.data:
             case bpy.types.Mesh(vertices=points) | bpy.types.PointCloud(points=points) | bpy.types.Curves(points=points) | bpy.types.Lattice(points=points) | bpy.types.Armature(bones=points):
-                has_points = bool(len(points))
+                return bool(len(points))
             case bpy.types.Curve(splines=splines):
-                has_points = any(len(spline.points) or len(spline.bezier_points) for spline in splines)
+                return any(len(spline.points) or len(spline.bezier_points) for spline in splines)
             case _:
-                has_points = False
-        return ((box, numpy.array(matrix, dtype=numpy.float64)),) if box.any() or has_points else ()
+                return False
 
-    direct = (pair for source in sources for item in (source.evaluated_get(depsgraph),) for pair in rows(item, item.matrix_world))
+    direct = ((item, item.matrix_world) for item in (source.evaluated_get(depsgraph) for source in sources))
     instances = (
         (
-            pair
+            (item, instance.matrix_world)
             for instance in depsgraph.object_instances
             if instance.is_instance and instance.show_self
             for parent, item in ((instance.parent, instance.object),)
             if parent is not None and parent.original in sources and item is not None
-            for pair in rows(item, instance.matrix_world)
         )
         if sources and include_instances
         else ()
     )
-    evaluated = tuple(chain(direct, instances))
+    evaluated = tuple(
+        (box, numpy.asarray(matrix, dtype=numpy.float64)) for item, matrix in chain(direct, instances) if (box := numpy.asarray(item.bound_box, dtype=numpy.float64)).any() or has_points(item)
+    )
     boxes = numpy.asarray([box for box, _ in evaluated], dtype=numpy.float64).reshape(-1, 8, 3)
     matrices = numpy.asarray([matrix for _, matrix in evaluated], dtype=numpy.float64).reshape(-1, 4, 4)
     return (boxes @ matrices[:, :3, :3].transpose(0, 2, 1) + matrices[:, None, :3, 3]).reshape(-1, 3)
@@ -347,13 +366,11 @@ def restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constrai
 ) -> Outcome[tuple[Step, ...]]:
     """Reuses matching entries, validates types and schedules changes in target order."""
     rejected = partial(Fault.of, HostReason.REFUSED, stack)
-    leaving = {
-        row.name for row in stack if (entry := entries.get(row.name)) is None or entry.kind != (row.type if isinstance(row, bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx) else None)
-    }
-    kept = tuple(row.name for row in stack if row.name not in leaving)
-    missing = entries.keys() - frozenset(kept)
-    adding = tuple(name for name in entries if name in missing)
-    ranks = {name: index for index, name in enumerate((*kept, *adding))}
+    current = {row.name: row.type if isinstance(row, bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx) else None for row in stack}
+    kept = {name: None for name, kind in current.items() if (entry := entries.get(name)) is not None and entry.kind == kind}
+    leaving = (name for name in current if name not in kept)
+    adding = tuple(name for name in entries if name not in kept)
+    ranks = {name: index for index, name in enumerate(chain(kept, adding))}
     minima = tuple(accumulate((ranks[name] for name in reversed(tuple(entries))), min))
     moves = tuple((name, index) for index, name in enumerate(entries) if (adding and pinned) or ranks[name] != minima[-1 - index])
     choices = tuple(choice.identifier for prop in rna_definition(stack).functions["new"].parameters if isinstance(prop, bpy.types.EnumProperty) and not prop.is_output for choice in prop.enum_items)
@@ -370,7 +387,7 @@ def restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constrai
             .map(lambda _: None)
         )
 
-    planned = (*(partial(removed, row.name) for row in stack if row.name in leaving), *(partial(added, key) for key in adding))
+    planned = (*(partial(removed, name) for name in leaving), *(partial(added, name) for name in adding))
 
     def reordered(mover: Callable[[str, int], Outcome[None]]) -> tuple[Step, ...]:
         return (*planned, *(partial(mover, name, index) for name, index in moves))
@@ -412,8 +429,9 @@ def targets(scope: Scope, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy
     """Returns scope objects once with their view layers."""
 
     def reaching(layers: tuple[bpy.types.ViewLayer, ...]) -> tuple[tuple[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]], ...]:
-        held = tuple((layer, frozenset(layer.objects)) for layer in layers)
-        return tuple((item, tuple(layer for layer, members in held if item in members)) for item in dict.fromkeys(item for layer in layers for item in layer.objects))
+        held: defaultdict[bpy.types.Object, list[bpy.types.ViewLayer]] = defaultdict(list)
+        seq.iter(lambda row: held[row[0]].append(row[1]))((item, layer) for layer in layers for item in layer.objects)
+        return tuple((item, tuple(owners)) for item, owners in held.items())
 
     match scope:
         case Scenes(names=names) | ViewLayers(scenes=names):
@@ -424,4 +442,4 @@ def targets(scope: Scope, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["VERTEX", "ObjectState", "StackEntry", "active_object", "bound_corners", "descendants", "owned_object", "shaped", "spawned", "targets"]
+__all__ = ["VERTEX", "ObjectState", "StackEntry", "active_object", "bound_corners", "descendants", "frame_delta", "owned_object", "shaped", "spawned", "targets"]

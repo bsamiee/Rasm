@@ -152,8 +152,8 @@ class Keymap:
             manager.keyconfigs.update(keep_properties=True)
             return tuple(
                 (keymap, item)
+                for user in option.of_optional(manager.keyconfigs.user).to_list()
                 for original, mine in self._items
-                if (user := manager.keyconfigs.user) is not None
                 if (keymap := user.keymaps.find_match(original)) is not None and (item := keymap.keymap_items.find_match(original, mine)) is not None
             )
 
@@ -223,13 +223,11 @@ def tool_keymap(name: str, space: "rna_enums.SpaceTypeItems", rows: tuple[Row, .
                 case _:
                     return Ok(None)
 
-        def acquired() -> Outcome[str | None]:
-            try:
-                return root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: installed(manager.keyconfigs)).default_value(Ok(None))
-            except (RuntimeError, TypeError) as error:
-                return Error(Fault.of(Reason.FAILED, name, error))
-
-        yield acquired()
+        try:
+            result = root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: installed(manager.keyconfigs)).default_value(Ok(None))
+        except (RuntimeError, TypeError) as error:
+            result = Error(Fault.of(Reason.FAILED, name, error))
+        yield result
 
 
 def nesting(name: str, /) -> Outcome[tuple[Location, ...]]:

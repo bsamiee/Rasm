@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Hashable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property, partial
-from typing import Annotated, override, Self, TYPE_CHECKING, TypedDict
+from typing import Annotated, override, Self, TypedDict
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -31,13 +31,10 @@ from ..drawing.handlers import Refresh, refreshing
 from ..drawing.offscreen import Offscreen
 from ..resources.previews import PREVIEWS
 from ..resources.theme import Metrics
-from ..screens.areas import AreaRef, Located, region_in
+from ..screens.areas import AreaRef, Located
 from .members import At, Member
 from .presets import Listing, StoreCommand
 from .rows import ConditionalRow, gridded, MemberControl, RowDraw
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -173,7 +170,7 @@ class PictureRenderStep[S]:
     slot: Hashable
     key: Hashable
     ref: AreaRef
-    region_type: "rna_enums.RegionTypeItems"
+    region_address: int
     picture: "Picture[S]" = field(compare=False)
     identity: Identity = field(compare=False)
 
@@ -184,15 +181,17 @@ class PictureRenderStep[S]:
             return Ok(NOTHING)
 
         def render_in(located: Located) -> Outcome[Option[Self]]:
-            match region_in(located.area, self.region_type):
-                case Ok(region):
-                    with msgspec.structs.replace(located, region=Some(region)).override:
-                        canvas = Canvas.of(located.area, region)
-                        return self.picture.rendered(canvas).bind(lambda plane: previews.written(self.slot, self.key, plane, notify=Some(self.picture.tag_owners))).map(lambda _: NOTHING)
-                case _:
-                    return Ok(NOTHING)
+            with located.override:
+                return located.region.map(
+                    lambda region: (
+                        self.picture
+                        .rendered(Canvas.of(located.area, region))
+                        .bind(lambda plane: previews.written(self.slot, self.key, plane, notify=Some(self.picture.tag_owners)))
+                        .map(lambda _: NOTHING)
+                    )
+                ).default_value(Ok(NOTHING))
 
-        return Located.resolve(self.ref).map(render_in).default_value(Ok(NOTHING))
+        return Located.resolve(self.ref, region_address=self.region_address).map(render_in).default_value(Ok(NOTHING))
 
 
 class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
@@ -206,16 +205,16 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
     refreshes: tuple[Refresh, ...] = ()
 
     @cached_property
-    def _owners(self) -> set[tuple[AreaRef, "rna_enums.RegionTypeItems"]]:
-        """Owning `(AreaRef, region_type)` locations that have drawn this picture, tagged selectively on refresh."""
+    def _owners(self) -> set[tuple[AreaRef, int]]:
+        """Areas and region addresses displaying the picture."""
         return set()
 
     def tag_owners(self) -> Outcome[None]:
         """Tags only regions that previously displayed this picture via `Region.tag_redraw()`."""
 
-        def tag_one(entry: tuple[AreaRef, "rna_enums.RegionTypeItems"]) -> None:
-            ref, region_type = entry
-            match Located.resolve(ref).bind(lambda live: region_in(live.area, region_type).to_option()):
+        def tag_one(entry: tuple[AreaRef, int]) -> None:
+            ref, address = entry
+            match Located.resolve(ref, region_address=address).bind(lambda live: live.region):
                 case Some(region):
                     region.tag_redraw()
                 case _:
@@ -252,29 +251,17 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
 
     def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Reads cached `icon_id` from `PREVIEWS` (zero `Offscreen` draws or GPU allocations in `draw()`) and enqueues missing previews on `Scheduler`."""
-        metrics = Metrics.read()
+        metrics = Metrics.read(context)
         previews = PREVIEWS[identity]
         key = (metrics.scale, metrics.pixel_size)
-        owner: Option[tuple[AreaRef, rna_enums.RegionTypeItems]] = NOTHING
-        match context.window, context.area, context.region:
-            case bpy.types.Window() as window, bpy.types.Area() as area, bpy.types.Region() as region:
-                owner = AreaRef.of(window, area).map(lambda ref: (ref, region.type))
-                seq.iter(self._owners.add)(owner.to_list())
-            case _:
-                pass
-        match previews.read(self.slot, key):
-            case Some(Some(preview)):
-                layout.template_icon(icon_value=preview.icon_id, scale=self.scale)
-            case Some(_):
-                return
-            case _:
-                seq.iter(lambda stale: layout.template_icon(icon_value=stale.icon_id, scale=self.scale))(previews.get(self.slot).to_list())
-                match owner:
-                    case Some((ref, region_type)) if not bpy.app.background:
-                        step = PictureRenderStep(slot=self.slot, key=key, ref=ref, region_type=region_type, picture=self, identity=identity)
-                        identity.telemetry.faulted(identity.scheduler.waiting(step))
-                    case _:
-                        return
+        window, area, region = context.window, context.area, context.region
+        owner = AreaRef.of(window, area).map(lambda ref: (ref, region.as_pointer())) if window is not None and area is not None and region is not None else NOTHING
+        seq.iter(self._owners.add)(owner.to_list())
+        cached = previews.read(self.slot, key)
+        seq.iter(lambda preview: layout.template_icon(icon_value=preview.icon_id, scale=self.scale))(cached.default_with(lambda: previews.get(self.slot)).to_list())
+        if cached.is_none() and not bpy.app.background and isinstance(owner, Some):
+            ref, address = owner.value
+            identity.telemetry.faulted(identity.scheduler.waiting(PictureRenderStep(slot=self.slot, key=key, ref=ref, region_address=address, picture=self, identity=identity)))
 
 
 class Shortcut(ConditionalRow, frozen=True, kw_only=True):

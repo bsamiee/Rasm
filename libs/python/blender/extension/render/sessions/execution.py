@@ -31,7 +31,7 @@ from ...data.rna.conditions import Scenes
 from ...data.rna.descriptors import Descriptor, written
 from ...data.rna.enums import enum_choices
 from ...data.rna.paths import Native, rooted, struct_at
-from ...data.rna.restoration import BeforeAfter
+from ...data.rna.restoration import BeforeAfter, temporary
 from ...data.rna.snapshots import Snapshot, SNAPSHOT_DECODER
 from ...errors import HostReason
 from ...settings.attachments import Attached, Attachment
@@ -160,17 +160,6 @@ class RenderBinding(msgspec.Struct, frozen=True):
 # --- [RENDERING]
 
 
-def temporary(scope: ExitStack, owner: object, /, **members: object) -> None:
-    """Applies native properties and restores their prior values in reverse order."""
-
-    def write(member: tuple[str, object]) -> None:
-        name, value = member
-        scope.callback(setattr, owner, name, getattr(owner, name))
-        setattr(owner, name, value)
-
-    seq.iter(write)(members.items())
-
-
 @contextmanager
 def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> Generator[None]:
     """Holds the producing scene, native interface lock (`use_lock_interface = True`), and layer policy."""
@@ -248,7 +237,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def viewport(_identity: Identity, scene: bpy.types.Scene, options: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
             with render_scope(scene, NOTHING):
-                return called(bpy.ops.render.opengl, options.native_parameters() | {"view_context": True})
+                return called(bpy.ops.render.opengl, {"animation": options.animation, "write_still": options.write_still})
 
         return self.launched(bound, call, viewport, NOTHING)
 
@@ -289,40 +278,6 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .map(lambda _: None)
                 )
 
-            def slotted(rollback: ExitStack, version: int) -> Outcome[Option[str]]:
-                title = f"{member} v{version}"
-
-                def changed(image: bpy.types.Image) -> Outcome[Option[str]]:
-                    slots = image.render_slots
-                    rollback.callback(written, slots, ("active_index",), slots.active_index)
-                    match TargetSlot[record.slot]:
-                        case TargetSlot.DISPLAYED:
-                            return option.of_optional(slots.active).map(lambda slot: renamed(slot).map(lambda _: NOTHING)).default_value(Ok(Some(title)))
-                        case TargetSlot.NEW:
-                            return (
-                                catch(slots.new, exception=RuntimeError)(name=title)
-                                .map_error(partial(Fault.of, HostReason.REFUSED, f"{image!r}.render_slots.new"))
-                                .bind(partial(added, image))
-                                .map(lambda _: NOTHING)
-                            )
-
-                def renamed(slot: bpy.types.RenderSlot) -> Outcome[None]:
-                    rollback.callback(written, slot, ("name",), slot.name)
-                    return written(slot, ("name",), title).map(lambda _: None)
-
-                def added(image: bpy.types.Image, slot: bpy.types.RenderSlot) -> Outcome[None]:
-                    rollback.callback(dropped, image, slot)
-                    return written(image.render_slots, ("active",), slot).map(lambda _: None)
-
-                return option.of_optional(scene.render_image).map(changed).default_value(Ok(Some(title)))
-
-            def dropped(image: bpy.types.Image, slot: bpy.types.RenderSlot) -> Outcome[None]:
-                return (
-                    written(image.render_slots, ("active",), slot)
-                    .bind(lambda _: called(bpy.ops.image.remove_render_slot, {}, override=Some(call.context.temp_override(edit_image=image))))
-                    .map(lambda _: None)
-                )
-
             def rendered_call(title: Option[str]) -> Outcome[None]:
                 options = RenderCall(animation=record.animation, write_still=record.write_still and not record.animation, layer=chosen)
 
@@ -340,7 +295,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             with ExitStack() as rollback, ExitStack() as recovery:
                 recovery.callback(identity.telemetry.reported(bound.restored), day, scene)
                 outcome = joined(
-                    lambda captured, versioned: prepared(captured, versioned).bind(lambda _: slotted(rollback, versioned[0])),
+                    lambda captured, versioned: prepared(captured, versioned).bind(lambda _: selected_slot(rollback, call.context, scene, TargetSlot[record.slot], f"{member} v{versioned[0]}")),
                     Snapshot.capture(scene, owned=identity.owns),
                     bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)),
                 ).bind(rendered_call)
@@ -398,6 +353,31 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def selected_slot(scope: ExitStack, context: bpy.types.Context, scene: bpy.types.Scene, destination: TargetSlot, title: str, /) -> Outcome[Option[str]]:
+    """Selects a slot or defers naming until Blender creates a Render Result."""
+    image = scene.render_image
+    if image is None:
+        return Ok(Some(title))
+    slots = image.render_slots
+    scope.callback(written, slots, ("active_index",), slots.active_index)
+
+    def remove(slot: bpy.types.RenderSlot) -> Outcome[None]:
+        return written(slots, ("active",), slot).bind(lambda _: called(bpy.ops.image.remove_render_slot, {}, override=Some(context.temp_override(edit_image=image)))).map(lambda _: None)
+
+    def activate(slot: bpy.types.RenderSlot) -> Outcome[Option[str]]:
+        scope.callback(remove, slot)
+        return written(slots, ("active",), slot).map(lambda _: NOTHING)
+
+    match destination, slots.active:
+        case TargetSlot.NEW, _:
+            return catch(slots.new, exception=RuntimeError)(name=title).map_error(partial(Fault.of, HostReason.REFUSED, slots, member=slots.new.__name__)).bind(activate)
+        case TargetSlot.DISPLAYED, bpy.types.RenderSlot() as slot:
+            scope.callback(written, slot, ("name",), slot.name)
+            return written(slot, ("name",), title).map(lambda _: NOTHING)
+        case _:
+            return Ok(Some(title))
+
+
 def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLayers | bpy.types.CompositorNodeCryptomatteV2]:
     """Answers whether a compositor node reads a scene render: a Render Layers node, or a Cryptomatte node sourcing the render."""
     match node:
@@ -444,4 +424,4 @@ def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ENGINE_SAMPLES", "RENDER_HISTORY", "Render", "RenderCall", "RenderSlots", "native", "reads_render", "render_scope", "samples", "temporary"]
+__all__ = ["ENGINE_SAMPLES", "RENDER_HISTORY", "Render", "RenderCall", "RenderSlots", "native", "reads_render", "render_scope", "samples"]

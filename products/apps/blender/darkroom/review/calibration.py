@@ -7,11 +7,13 @@ from typing import Final
 from bl_ui.space_image import IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
+from expression import option
 
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
 from rasm.blender.data.rna.paths import rooted
+from rasm.blender.render.compositor.effects import Entry
 from rasm.blender.render.compositor.inputs import entered, path_key
-from rasm.blender.render.review.calibration import ChartCalibration
+from rasm.blender.render.review.calibration import Calibrated, ChartCalibration
 from rasm.blender.render.review.editing import ChartEditing
 from rasm.blender.ui.elements.panels import Beside, Panel
 from rasm.blender.ui.layout.rows import OperatorButton
@@ -19,7 +21,7 @@ from rasm.blender.ui.resources.icons import Icons
 from rasm.records.faults import joined, Outcome
 
 from ..catalog import effect_chain
-from ..effects.grade.colorimetry import MIXER, Primaries, REMAP
+from ..effects.grade.colorimetry import MIXER, Primaries, primaries, REMAP
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -33,16 +35,15 @@ VERTICAL: Final = Path("flip-vertical.svg")
 def apply_calibration(call: Call[Empty]) -> Outcome[Answer]:
     """Write calibration into scene primaries."""
 
-    def mixed(entry: bpy.types.SceneCompositorEffect, rows: tuple[tuple[float, float, float], ...]) -> Outcome[bool]:
-        return entered(call.identity, entry, {path_key(REMAP): MIXER.item.name, **{path_key(socket): row for socket, row in zip(MIXER.inputs, rows, strict=True)}})
+    def calibrated(notes: Calibrated, scene: bpy.types.Scene) -> Outcome[Answer]:
+        values = {path_key(REMAP): MIXER.item.name, **{path_key(socket): row for socket, row in zip(MIXER.inputs, notes.calibration.color_matrix, strict=True)}}
+        existing = option.of_optional(next(primaries.entries(call.identity, scene), None))
+        applied = existing.map(lambda entry: entered(call.identity, entry, values).map(lambda _: entry)).default_with(
+            lambda: effect_chain.rows.placed(call.identity, scene, primaries, Entry(Primaries()), values=values)
+        )
+        return applied.map(lambda entry: Done(notes=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
 
-    return joined(
-        lambda notes, scene: effect_chain.rows.assigned(call.identity, scene, Primaries()).bind(
-            lambda entry: mixed(entry, notes.calibration.color_matrix).map(lambda _: Done(notes=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
-        ),
-        calibration.fitting(call),
-        rooted(bpy.types.Scene, call.context),
-    )
+    return joined(calibrated, calibration.fitting(call), rooted(bpy.types.Scene, call.context))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

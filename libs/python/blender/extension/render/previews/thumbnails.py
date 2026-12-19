@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Callable, Hashable, Mapping
 from contextlib import nullcontext
 from enum import auto, Enum
-from functools import cache, cached_property, partial, reduce
+from functools import cache, cached_property, partial
 import itertools
 from itertools import groupby
 import math
@@ -18,6 +18,8 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -363,38 +365,31 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .map(lambda _: None)
             )
 
+        def published(plane: NDArray[numpy.float32], number: Option[float], saved: Callable[[], Outcome[None]]) -> Outcome[None]:
+            return textures.stored(demand, plane, limit, kept, metadata=number).bind(lambda _: self.signal.fired()).bind(lambda _: saved()) if state.demands.get(target) == demand else Ok(None)
+
         def stored(readback: Readback) -> Outcome[None]:
             number = readback.uniform
 
-            def written_file(digest: ContentHash) -> Outcome[None]:
+            def written_file() -> Outcome[None]:
+                if not isinstance(demand, bytes):
+                    return Ok(None)
                 header = OpenImageIO.ImageSpec()
                 seq.iter(lambda held: header.attribute(name, held))(number.to_list())
                 return (
                     ImageFile(pixels=readback.plane, colorspace=readback.colorspace, header=header)
-                    .written(thumbnail_file(identity, digest), Storage(depth=Depth.HALF), {}, config)
+                    .written(thumbnail_file(identity, demand), Storage(depth=Depth.HALF), {}, config)
                     .bind(lambda _: pruned())
                 )
 
-            return (
-                textures
-                .stored(demand, readback.plane, limit, kept, metadata=number)
-                .bind(lambda _: self.signal.fired())
-                .bind(lambda _: written_file(demand) if isinstance(demand, bytes) else Ok(None))
-                if state.demands.get(target) == demand
-                else Ok(None)
-            )
+            return published(readback.plane, number, written_file)
 
         def evaluated() -> Outcome[None]:
             return rendered(identity, self.preview, target, size, lighting, world).bind(lambda readback: readback.formed(view, config)).bind(stored)
 
         def restored(path: Path, image: ImageFile) -> Outcome[None]:
             number = option.of_optional(try_downcast(float, image.header.getattribute(name)))
-            return (
-                textures
-                .stored(demand, image.pixels, limit, kept, metadata=number)
-                .bind(lambda _: self.signal.fired())
-                .bind(lambda _: catch(os.utime, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
-            )
+            return published(image.pixels, number, lambda: catch(os.utime, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
 
         match demand:
             case _ if state.demands.get(target) != demand or demand in textures.held:
@@ -416,9 +411,10 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space if self.condition.holds(context, Some(space)):
 
                     def kept(editors: Option[Editor]) -> None:
-                        seq.iter(lambda at: seq.iter(lambda editor: views.setdefault(editor, (found.window.scene, space, tree, []))[3].append(at))(editors.to_list()))(
-                            found.within().to_option().to_list()
-                        )
+                        for editor in editors.to_list():
+                            locations = found.within().to_option().to_list()
+                            if locations:
+                                views.setdefault(editor, (found.window.scene, space, tree, []))[3].extend(locations)
 
                     return Editor.of(space, found.window.scene).map(kept)
                 case _:
@@ -437,13 +433,12 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             images: tuple[bpy.types.Image, ...],
             hashes: Mapping[bpy.types.Node | bpy.types.Image, Option[ContentHash]],
         ) -> Outcome[Option[ContentHash]]:
-            return source(target.editor.item, target.editor.modifier).map(
-                lambda upstream: reduce(
-                    lambda own, key: own.map2(lambda held, current: content_hash(PreviewTarget, held, current), key),
-                    (*tuple(hashes[parent] for parent in nested_nodes), *tuple(hashes[image] for image in images), upstream),
-                    hashes[node].map(lambda own: content_hash(PreviewTarget, basis, own)),
-                )
-            )
+            def joined_key(upstream: Option[ContentHash]) -> Option[ContentHash]:
+                dependencies = (*(hashes[subject] for subject in (node, *nested_nodes, *images)), upstream)
+                keys = tuple(key for held in dependencies for key in held.to_list())
+                return Some(content_hash(PreviewTarget, basis, keys)) if len(keys) == len(dependencies) else NOTHING
+
+            return source(target.editor.item, target.editor.modifier).map(joined_key)
 
         def planned(settings: NodePreviews, config: PyOpenColorIO.Config) -> Outcome[tuple[Job, ...]]:
             host, cache_id, working = (bpy.app.version, bpy.app.build_hash), config.getCacheID(config.getCurrentContext()), working_space()

@@ -7,16 +7,16 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
 from typing import TYPE_CHECKING
-from uuid import NAMESPACE_URL, uuid5
+from uuid import UUID
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Result, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.stores import committed, folder_made
+from rasm.records.stores import committed, folder_made, removed
 
 from ..commands.native import called
 from ..data.ids.ownership import retained, tracked
@@ -29,7 +29,7 @@ from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import root_in, rooted
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
-from .catalogs import CATALOG_FILENAME, CatalogEntry, CatalogPath, format_catalogs, parse_catalogs
+from .catalogs import CATALOG_FILENAME, CatalogEntry, CatalogPath, format_catalogs, indexed_catalogs, read_catalogs
 from .libraries import blocks_loaded, inventory, LoadOptions
 from .sessions import edited, Pending
 
@@ -138,7 +138,7 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
 
                 return (
                     Ok(None)
-                    if any(isinstance(row, bpy.types.PreferencesAssetLibrary) and not row.use_remote_url and Path(row.path) == folder for row in rows)
+                    if any(isinstance(row, bpy.types.PreferencesAssetLibrary) and library_root(row) == Some(folder) for row in rows)
                     else catch(rows.new, exception=RuntimeError)(name=self.title, directory=str(folder))
                     .map_error(partial(Fault.of, HostReason.REFUSED, rows))
                     .bind(lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=self.title)))
@@ -165,24 +165,36 @@ def asset_libraries(context: bpy.types.Context | None = None, /, *, data: bpy.ty
     )
 
 
+def library_root(row: bpy.types.UserAssetLibrary, /) -> Option[Path]:
+    """Returns the disk root of a local library whose native path is already resolved."""
+    match row:
+        case bpy.types.PreferencesAssetLibrary() | bpy.types.ProjectAssetLibrary() if not row.use_remote_url and row.path:
+            raw = row.path
+            return Some(Path(bpy.path.abspath(raw))) if bpy.path.template_escape(raw) == raw else NOTHING
+        case _:
+            return NOTHING
+
+
 # --- [PUBLICATION]
 
 
-def read_text(path: Path, /) -> Result[Option[str], OSError | UnicodeError]:
-    """Reads UTF-8 file text, returning `Ok(NOTHING)` when the file does not yet exist."""
-    try:
-        return Ok(Some(path.read_text(encoding="utf-8", newline="")))
-    except FileNotFoundError:
-        return Ok(NOTHING)
-    except (OSError, UnicodeError) as error:
-        return Error(error)
-
-
 def published(
-    identity: Identity, folder: Path, stem: str, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], *, kept: bool = False, finished: Callable[[Outcome[Path]], None] = lambda _: None
+    identity: Identity,
+    folder: Path | bpy.types.UserAssetLibrary,
+    stem: str,
+    entries: tuple[tuple[bpy.types.ID, AssetMark], ...],
+    *,
+    catalog_id: UUID | None = None,
+    kept: bool = False,
+    finished: Callable[[Outcome[Path]], None] = lambda _: None,
 ) -> Outcome[Path]:
-    """Schedules publication and returns its destination. The callback receives the write result."""
-    target = folder / f"{stem}.blend"
+    """Schedules a relative blend stem below the library root, returning its path before completion."""
+    match Some(folder) if isinstance(folder, Path) else library_root(folder):
+        case Some(location):
+            root = location.absolute()
+        case _:
+            return Error(Fault.of(Reason.ABSENT, folder, member="local library root"))
+    target = root / f"{stem}.blend"
     handles = tuple((Handle.of(block), mark) for block, mark in entries)
     previewed = False
 
@@ -191,7 +203,7 @@ def published(
         if not previewed:
             seq.iter(lambda block: block.asset_generate_preview())(block for block, _ in assets if block.preview is None)
             previewed = True
-        return Ok(NOTHING) if bpy.app.is_job_running("RENDER_PREVIEW") else written(identity, target, assets, kept=kept).map(Some)
+        return Ok(NOTHING) if bpy.app.is_job_running("RENDER_PREVIEW") else written(identity, target, assets, kept=kept, catalog_root=root, catalog_id=catalog_id).map(Some)
 
     def poll() -> Outcome[Option[Path]]:
         return accumulated(handle.resolve().map(lambda block: (block, mark)) for handle, mark in handles).bind(ready)
@@ -199,57 +211,47 @@ def published(
     return identity.scheduler.queued(Pending(target=target, poll=poll, finished=finished)).map(lambda _: target)
 
 
-def written(identity: Identity, target: Path, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], /, *, kept: bool) -> Outcome[Path]:
-    catalog = target.with_name(CATALOG_FILENAME)
+def written(identity: Identity, target: Path, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], /, *, kept: bool, catalog_root: Path | None = None, catalog_id: UUID | None = None) -> Outcome[Path]:
+    """Writes the blend and updates the owning library's catalog definition."""
+    root = target.parent if catalog_root is None else catalog_root
+    catalog = root / CATALOG_FILENAME
 
-    def published_to(prior: Option[str], existing: tuple[CatalogEntry, ...]) -> Outcome[Path]:
-        held = {row.path: row.uuid for row in reversed(existing)}
-        added = {path: str(uuid5(NAMESPACE_URL, f"{identity.manifest.id}/{path}")) for path in sorted({mark.catalog for _, mark in entries} - held.keys())}
+    def write(blocks: tuple[bpy.types.ID, ...], prior: Option[str], addition: str | None) -> Outcome[Path]:
+        with NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}-", suffix=target.suffix, delete=False) as temporary:
+            stage = Path(temporary.name)
+
+        def moved(_: Path) -> Outcome[Path]:
+            result = catch(stage.replace, exception=OSError)(target).map_error(partial(Fault.of, Reason.UNWRITABLE, target))
+            if isinstance(result, Error) and addition is not None:
+                undo = prior.map(lambda text: committed(catalog, text.encode())).default_with(lambda: removed(catalog))
+                return accumulated((result, undo)).map(lambda _: target)
+            return result
+
+        try:
+            bpy.data.libraries.write(str(stage), set(blocks), path_remap="RELATIVE_ALL", fake_user=True)
+            return (committed(catalog, addition.encode()) if addition is not None else Ok(catalog)).bind(moved)
+        finally:
+            stage.unlink(missing_ok=True)
+
+    def marked(contents: tuple[Option[str], tuple[CatalogEntry, ...]]) -> Outcome[Path]:
+        prior, existing = contents
+
+        def staged(plan: tuple[dict[str, str], tuple[CatalogEntry, ...]]) -> Outcome[Path]:
+            uids, added = plan
+            addition = format_catalogs(added, prior=prior.to_optional() if existing else None) if added else None
+            with ExitStack() as marks:
+                result = accumulated(mark.marked(identity, block, uids[mark.catalog], rollback=marks, preview=False) for block, mark in entries).bind(lambda blocks: write(blocks, prior, addition))
+                return retained(result, marks) if kept else result
+
         limit = Descriptor.of(bpy.types.AssetMetaData, ("catalog_simple_name",), bpy.types.StringProperty).prop.length_max
-        rows = tuple(
-            CatalogEntry(uuid=uid, path=path, simple_name=name if not limit or len(encoded := name.encode()) < limit else f"...{encoded[4 - limit :].decode(errors='ignore')}")
-            for path, uid in added.items()
-            for name in (path.replace("/", "-"),)
-        )
-        uids = held | added
-        with ExitStack() as marks:
-
-            def write(blocks: tuple[bpy.types.ID, ...]) -> Outcome[Path]:
-                with NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}-", suffix=target.suffix, delete=False) as temporary:
-                    stage = Path(temporary.name)
-                try:
-                    bpy.data.libraries.write(str(stage), set(blocks), path_remap="RELATIVE_ALL", fake_user=True)
-                    catalog_write = committed(catalog, format_catalogs((*existing, *rows)).encode()) if rows else Ok(catalog)
-                    return catalog_write.bind(lambda _: placed(stage, target, catalog, prior) if rows else moved(stage, target))
-                finally:
-                    stage.unlink(missing_ok=True)
-
-            result = accumulated(mark.marked(identity, block, uids[mark.catalog], rollback=marks, preview=False) for block, mark in entries).bind(write)
-            return retained(result, marks) if kept else result
+        return indexed_catalogs(existing, (mark.catalog for _, mark in entries), identity.manifest.id, limit, selected=catalog_id, subject=catalog).bind(staged)
 
     try:
-        return (
-            folder_made(target.parent)
-            .bind(lambda _: read_text(catalog).map_error(partial(Fault.of, Reason.UNREADABLE, catalog)))
-            .bind(lambda prior: prior.map(partial(parse_catalogs, subject=catalog)).default_value(Ok(())).bind(partial(published_to, prior)))
-        )
+        if not target.parent.resolve().is_relative_to(root.resolve()):
+            return Error(Fault.of(Reason.OUTSIDE, catalog, target, member=root))
+        return folder_made(target.parent).bind(lambda _: read_catalogs(catalog)).bind(marked)
     except (OSError, RuntimeError) as error:
         return Error(Fault.of(Reason.UNWRITABLE, target, error))
-
-
-def moved(stage: Path, target: Path, /) -> Outcome[Path]:
-    return catch(stage.replace, exception=OSError)(target).map_error(partial(Fault.of, Reason.UNWRITABLE, target))
-
-
-def placed(stage: Path, target: Path, catalog: Path, prior: Option[str], /) -> Outcome[Path]:
-    match moved(stage, target):
-        case Ok() as success:
-            return success
-        case Error() as error:
-            undo = prior.map(lambda text: committed(catalog, text.encode())).default_with(
-                lambda: catch(catalog.unlink, exception=OSError)(missing_ok=True).map_error(partial(Fault.of, Reason.UNWRITABLE, catalog)).map(lambda _: catalog)
-            )
-            return accumulated((error, undo)).map(lambda _: target)
 
 
 # --- [IMPORTS]
@@ -347,7 +349,7 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str) -> Outcome[T]:
     root = Path(bpy.utils.resource_path("LOCAL")) / "datafiles" / "assets"
 
     def listed(path: Path) -> Outcome[Option[Path]]:
-        return inventory(path, assets_only=True).map(lambda record: Some(path).filter(lambda _: name in record.names(kind)))
+        return inventory(path, kinds=(kind,), assets_only=True).map(lambda record: Some(path).filter(lambda _: name in record.names(kind)))
 
     found = (
         blends(root)
@@ -360,4 +362,4 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str) -> Outcome[T]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AssetMark", "UserLibrary", "acquired", "asset_libraries", "bundled", "imported", "published"]
+__all__ = ["AssetMark", "UserLibrary", "acquired", "asset_libraries", "bundled", "imported", "library_root", "published"]

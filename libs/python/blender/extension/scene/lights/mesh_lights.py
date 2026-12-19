@@ -102,20 +102,24 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
         `Ok` once written, or graph, sampling, and object faults.
     """
     half, filtered = record.size / 2.0, (*record.color[:], 1.0)
-    blackbody = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", record.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    falloff = Expr(kind=bpy.types.ShaderNodeLightFalloff, inputs=(("Strength", record.strength),), socket="Constant")
-    emission = Expr(
-        kind=bpy.types.ShaderNodeEmission,
-        inputs=(("Color", mixed(1.0, blackbody, filtered, blend="MULTIPLY") if record.use_temperature else filtered), ("Strength", falloff if record.constant else record.strength)),
-        socket="Emission",
+    tint = (
+        mixed(1.0, Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", record.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor), filtered, blend="MULTIPLY")
+        if record.use_temperature
+        else filtered
     )
-    sides = Expr(
-        kind=bpy.types.ShaderNodeMixShader,
-        inputs=(("Fac", Expr(kind=bpy.types.ShaderNodeNewGeometry, socket="Backfacing")), ("Shader", emission), ("Shader_001", Expr(kind=bpy.types.ShaderNodeBsdfTransparent, socket="BSDF"))),
-        socket="Shader",
+    strength = Expr(kind=bpy.types.ShaderNodeLightFalloff, inputs=(("Strength", record.strength),), socket="Constant") if record.constant else record.strength
+    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", tint), ("Strength", strength)), socket="Emission")
+    surface = (
+        Expr(
+            kind=bpy.types.ShaderNodeMixShader,
+            inputs=(("Fac", Expr(kind=bpy.types.ShaderNodeNewGeometry, socket="Backfacing")), ("Shader", emission), ("Shader_001", Expr(kind=bpy.types.ShaderNodeBsdfTransparent, socket="BSDF"))),
+            socket="Shader",
+        )
+        if record.single_sided
+        else emission
     )
     visibility = Snapshot.of(bpy.types.Object, {("visible_camera",): record.camera, ("visible_shadow",): False, ("show_wire",): True, ("show_all_edges",): True})
-    vertices = Descriptor.quantized(VERTEX, numpy.array(((-half, -half, 0.0), (-half, half, 0.0), (half, half, 0.0), (half, -half, 0.0)), dtype=numpy.float64))
+    vertices = Descriptor.quantized(VERTEX, half * numpy.array(((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0))))
 
     def built() -> Outcome[bpy.types.Material]:
         return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(item.name).map_error(partial(Fault.of, HostReason.REFUSED, f"{item.name} material")), emptied)
@@ -125,7 +129,7 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
         .bind(
             lambda mesh: joined(
                 lambda lowered_graph, verts: shaped(mesh, verts, numpy.arange(4).reshape(1, 4)).map(lambda _: lowered_graph),
-                lowered(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", sides if record.single_sided else emission),), members={"is_active_output": True})),
+                lowered(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})),
                 vertices,
             )
         )
@@ -156,21 +160,21 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
     """Adds an emissive square at the 3D cursor."""
     record, identity = call.properties, call.identity
 
+    def configured(scene: bpy.types.Scene, item: bpy.types.Object) -> Outcome[bpy.types.Object]:
+        return (
+            MeshLights.attachment
+            .bound(identity)
+            .bind(lambda attached: Snapshot.capture(record).bind(lambda held: msgspec.structs.replace(held, struct=MeshLight.__name__).apply(attached.struct(item)).outcome))
+            .bind(lambda _: ObjectState(placement=Some(scene.cursor.matrix)).apply(item))
+            .bind(lambda _: lit(record, item, identity))
+            .map(lambda _: item)
+        )
+
     def made(scene: bpy.types.Scene, collection: bpy.types.Collection) -> Outcome[bpy.types.Object]:
-
-        def configured(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
-            return (
-                MeshLights.attachment
-                .bound(identity)
-                .bind(lambda attached: Snapshot.capture(record).bind(lambda held: msgspec.structs.replace(held, struct=MeshLight.__name__).apply(attached.struct(item)).outcome))
-                .bind(lambda _: ObjectState(placement=Some(scene.cursor.matrix)).apply(item))
-                .bind(lambda _: lit(record, item, identity))
-                .map(lambda _: item)
-            )
-
+        name = "Mesh Light"
         return kept_block(
-            catch(bpy.data.meshes.new, exception=RuntimeError)("Mesh Light").map_error(partial(Fault.of, HostReason.REFUSED, "Mesh Light mesh")),
-            lambda mesh: MeshLights.light.made(identity, lambda: spawned("Mesh Light", mesh, collection), filled=configured),
+            catch(bpy.data.meshes.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)),
+            lambda mesh: MeshLights.light.made(identity, lambda: spawned(name, mesh, collection), filled=partial(configured, scene)),
         )
 
     return joined(made, rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))

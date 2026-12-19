@@ -110,9 +110,14 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
     # --- [STYLES]
 
     @property
+    def theme(self) -> bpy.types.Theme:
+        """Active Blender theme."""
+        return self.preferences.themes[0]
+
+    @property
     def ui(self) -> bpy.types.ThemeUserInterface:
         """Active interface colors and widget roles."""
-        return self.preferences.themes[0].user_interface
+        return self.theme.user_interface
 
     @property
     def styles(self) -> bpy.types.ThemeStyle:
@@ -161,6 +166,8 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
                 return display_color(theme.user_interface.panel_text)
             case _, "CHANNELS":
                 return display_color(theme.regions.channels.text)
+            case _, "SCRUBBING":
+                return display_color(theme.regions.scrubbing.text)
             case _:
                 return display_color(self.editor.text)
 
@@ -170,22 +177,27 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
         match self.region:
             case "CHANNELS":
                 return display_color(self.preferences.themes[0].regions.channels.text_selected)
+            case "SCRUBBING":
+                return self.text
             case _:
                 return display_color(self.editor.text_hi)
 
     @property
     def back(self) -> Color:
         """Region background display color, opaque unless the region overlaps."""
-        theme, space = self.preferences.themes[0], self.editor
+        theme = self.preferences.themes[0]
         match self.space, self.region:
             case "SEQUENCE_EDITOR", "PREVIEW":
                 stored = theme.sequence_editor.preview_back
             case _, "WINDOW" | "PREVIEW":
+                space = self.editor
                 stored = space.gradients.high_gradient if isinstance(space, bpy.types.ThemeSpaceGradient) else space.back
             case _, "HEADER" | "FOOTER" | "TOOL_HEADER":
-                stored = space.header
+                stored = self.editor.header
             case _, "CHANNELS":
                 stored = theme.regions.channels.back
+            case _, "SCRUBBING":
+                return display_color(theme.regions.scrubbing.back)
             case _, "NAVIGATION_BAR":
                 stored = theme.regions.sidebars.tab_back
             case _, "ASSET_SHELF":
@@ -218,9 +230,9 @@ def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItem
             return False
         case "VIEW_3D", "HEADER":
             return display_color(preferences.themes[0].view_3d.space.header)[3] < 1.0
-        case "NODE_EDITOR", "TOOLS" | "UI" | "ASSET_SHELF" | "ASSET_SHELF_HEADER":
+        case "NODE_EDITOR" | "VIEW_3D" | "IMAGE_EDITOR", "TOOLS" | "UI" | "ASSET_SHELF" | "ASSET_SHELF_HEADER":
             return True
-        case "VIEW_3D" | "IMAGE_EDITOR", "TOOLS" | "UI" | "TOOL_PROPS" | "FOOTER" | "TOOL_HEADER" | "ASSET_SHELF" | "ASSET_SHELF_HEADER":
+        case "VIEW_3D" | "IMAGE_EDITOR", "TOOL_PROPS" | "FOOTER" | "TOOL_HEADER":
             return True
         case _:
             return False
@@ -246,7 +258,7 @@ def display_color(values: Shade) -> Color:
 
 
 def widget_colors(widget: bpy.types.ThemeWidgetColors, /, *, selected: bool = False, hovered: bool = False) -> tuple[Color, Color, Color]:
-    """Returns a native widget role's fill, outline, and text for custom drawing."""
+    """Returns a native widget role's unshaded fill, outline, and text."""
     match selected, hovered:
         case True, _:
             return display_color(widget.inner_sel), display_color(widget.outline_sel), display_color(widget.text_sel)
@@ -255,9 +267,17 @@ def widget_colors(widget: bpy.types.ThemeWidgetColors, /, *, selected: bool = Fa
         case False, True:
             fill, outline, text = map(display_color, (widget.inner, widget.outline, widget.text))
             weights = (0.2126, 0.7152, 0.0722)
-            dark = sum(map(math.prod, zip(text[:3], weights, strict=True))) > sum(map(math.prod, zip(fill[:3], weights, strict=True)))
+            dark = math.sumprod(text[:3], weights) > math.sumprod(fill[:3], weights)
             red, green, blue, alpha = ((rest + active) * 0.5 for rest, active in zip(outline, display_color(widget.outline_sel), strict=True))
-            return _hovered(fill, 1.2 if dark else 1.1), (red, green, blue, alpha), _hovered(text, 1.25 if dark else 0.8)
+            fill_factor, text_factor = (1.2, 1.25) if dark else (1.1, 0.8)
+            return _hovered(fill, fill_factor), (red, green, blue, alpha), _hovered(text, text_factor)
+
+
+def shaded_color(color: Color, offset: int, /) -> Color:
+    """Offsets RGB by a native theme color amount in byte units and keeps alpha."""
+    shade = offset / 255.0
+    red, green, blue = (min(1.0, max(0.0, channel + shade)) for channel in color[:3])
+    return red, green, blue, color[3]
 
 
 def _hovered(color: Color, factor: float, /) -> Color:
@@ -267,4 +287,4 @@ def _hovered(color: Color, factor: float, /) -> Color:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Shade", "Spacing", "Theme", "display_color", "hdr_active", "overlaps", "widget_colors"]
+__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Shade", "Spacing", "Theme", "display_color", "hdr_active", "overlaps", "shaded_color", "widget_colors"]

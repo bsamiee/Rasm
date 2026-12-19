@@ -11,11 +11,9 @@ def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[Py
 
     def declared() -> Option[PyOpenColorIO.ColorSpace]:
         matches = tuple(space for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL) if space.getInteropID() in identities)
-        match tuple(space for space in matches if space.getInteropID() == identifier), matches:
-            case (exact,), _:
-                return Some(exact)
-            case (), (legacy,):
-                return Some(legacy)
+        match tuple(space for space in matches if space.getInteropID() == identifier) or matches:
+            case (unique,):
+                return Some(unique)
             case _:
                 return NOTHING
 
@@ -26,8 +24,8 @@ def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[Py
             return (
                 option
                 .of_optional(config.getColorSpace(identifier))
-                .or_else_with(lambda: option.of_optional(config.getColorSpace(standard)))
                 .filter(lambda space: space.getInteropID() in identities)
+                .or_else_with(lambda: option.of_optional(config.getColorSpace(standard)).filter(lambda space: space.getInteropID() in identities))
                 .or_else_with(declared)
             )
 

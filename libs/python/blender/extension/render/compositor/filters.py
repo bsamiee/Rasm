@@ -144,6 +144,14 @@ def filtered(image: Term, kind: str) -> Expr:
     return Expr(kind=bpy.types.CompositorNodeFilter, inputs=(("Image", image), ("Type", kind)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
+def denoised(image: Term, /, *, albedo: Term | None = None, normal: Term | None = None, hdr: Term | None = None, prefilter: Term | None = None, quality: Term | None = None) -> Expr:
+    """Applies native spatial denoising with optional guides and the host's defaults for omitted controls."""
+    controls = (("Albedo", albedo), ("Normal", normal if albedo is not None else None), ("HDR", hdr), ("Prefilter", prefilter), ("Quality", quality))
+    return Expr(
+        kind=bpy.types.CompositorNodeDenoise, inputs=(("Image", image), *((socket, value) for socket, value in controls if value is not None)), socket="Image", socket_type=bpy.types.NodeSocketColor
+    )
+
+
 def convolve_psf(image: Term, kernel_image: Term, /, *, color: bool = True, normalize: bool = False) -> Expr:
     """Convolves `image` with a point-spread function image on Blender's `CompositorNodeConvolve`."""
     kernel_type, kernel_socket = ("Color", "Color Kernel") if color else ("Float", "Float Kernel")
@@ -217,4 +225,4 @@ def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HIGHLIGHTS", "bilateral", "block_mean", "blurred", "convolve_psf", "convolved", "filtered", "glare", "highlight", "ranked", "tiled"]
+__all__ = ["HIGHLIGHTS", "bilateral", "block_mean", "blurred", "convolve_psf", "convolved", "denoised", "filtered", "glare", "highlight", "ranked", "tiled"]

@@ -25,7 +25,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 from ...data.lifecycle.registration import Resource
 from ...data.rna.descriptors import Descriptor
 from ...errors import HostReason
-from ..resources.theme import Checker, Color, display_color, Metrics, overlaps, Theme
+from ..resources.theme import Checker, Color, display_color, Metrics, overlaps, shaded_color, Theme, widget_colors
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -129,6 +129,17 @@ class RoundedRect(msgspec.Struct, frozen=True, kw_only=True):
     edge: Color
     radius: float
     edge_width: float = 1.0
+    top: Color | None = None
+
+
+class Control(msgspec.Struct, frozen=True, kw_only=True):
+    """A canvas control with a live Blender widget role and caller-owned interaction state."""
+
+    rect: Rect
+    text: str
+    role: bpy.types.ThemeWidgetColors
+    selected: bool = False
+    hovered: bool = False
 
 
 class Shadow(msgspec.Struct, frozen=True, kw_only=True):
@@ -169,21 +180,21 @@ class RoundedStorage:
 
     def __init__(self) -> None:
         """Starts empty until the first rounded frame draws."""
-        self._held: tuple[NDArray[numpy.float32], gpu.types.GPUStorageBuf] | None = None
+        self._held: tuple[gpu.types.Buffer, gpu.types.GPUStorageBuf] | None = None
 
     def upload(self, rows: NDArray[numpy.float32]) -> gpu.types.GPUStorageBuf:
-        """Uploads `(N, 16)` float32 rounded-box records, reallocating only when `N` exceeds capacity."""
+        """Uploads float32 rounded-box records, reallocating only when their count exceeds capacity."""
         count, stride = rows.shape
         match self._held:
-            case staging, buffer if count <= len(staging):
-                staging[:count] = rows
-                buffer.update(gpu.types.Buffer("FLOAT", staging.shape, memoryview(staging)))
+            case staging, buffer if count <= staging.dimensions[0]:
+                numpy.asarray(staging, dtype=numpy.float32)[:count] = rows
+                buffer.update(staging)
                 return buffer
             case _:
                 capacity = max(16, 1 << (count - 1).bit_length())
-                staging = numpy.zeros((capacity, stride), dtype=numpy.float32)
-                staging[:count] = rows
-                buffer = gpu.types.GPUStorageBuf(gpu.types.Buffer("FLOAT", staging.shape, memoryview(staging)))
+                staging = gpu.types.Buffer("FLOAT", (capacity, stride))
+                numpy.asarray(staging, dtype=numpy.float32)[:count] = rows
+                buffer = gpu.types.GPUStorageBuf(staging)
                 self._held = staging, buffer
                 return buffer
 
@@ -238,9 +249,9 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         local = pointer.map(lambda xy: (xy[0] - region.x, xy[1] - region.y))
         return cls(metrics=metrics, extent=extent, space=space, region=region, clipping=clipping, pointer=local)
 
-    @property
+    @cached_property
     def theme(self) -> Theme:
-        """Theme colors of the region drawn in."""
+        """Live theme roles for the region drawn in."""
         return Theme(space=self.space.type, region=self.region.type, preferences=self.metrics.preferences)
 
     @property
@@ -276,12 +287,13 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @contextmanager
     def mapped(rect: Rect) -> Generator[None]:
         """Scopes a model matrix mapping the unit square onto a rectangle."""
-        with ExitStack() as stack:
-            gpu.matrix.push()
-            stack.callback(gpu.matrix.pop)
+        gpu.matrix.push()
+        try:
             gpu.matrix.translate((rect.x, rect.y))
             gpu.matrix.scale((rect.width, rect.height))
             yield
+        finally:
+            gpu.matrix.pop()
 
     def projected(self, rect: Rect, /, *, view: bpy.types.View2D | None = None) -> Rect:
         """Projects an editor rectangle into region pixels using the active native View2D by default."""
@@ -354,7 +366,8 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Reads top-first RGBA from a region-local rectangle in the active framebuffer viewport."""
         x, y, width, height = gpu.state.viewport_get()
         viewport = Rect(x=x, y=y, width=width, height=height)
-        visible = rect.intersection(self.extent).translated(*self._framebuffer_origin).intersection(viewport)
+        origin = (self.region.x, self.region.y) if self.pointer.is_some() else (x, y)
+        visible = rect.intersection(self.extent).translated(*origin).intersection(viewport)
         return captured(visible, data=data)
 
     # --- [TEXT]
@@ -396,11 +409,23 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [PRIMITIVES]
 
-    def frames(self, items: Sequence[RoundedRect]) -> None:
-        """Draws one or more rounded rectangles in a single instanced draw call backed by a reusable `GPUStorageBuf`."""
+    def frames(self, items: Sequence[RoundedRect | Control]) -> None:
+        """Batches shape and widget fills before drawing widget captions in the live interface font."""
         if not items:
             return
         shader, quad = rounded_program()
+
+        def prepared(item: RoundedRect | Control) -> tuple[RoundedRect, tuple[str, Color] | None]:
+            match item:
+                case RoundedRect():
+                    return item, None
+                case Control(rect=rect, role=role, selected=selected, hovered=hovered, text=text):
+                    fill, edge, ink = widget_colors(role, selected=selected, hovered=hovered)
+                    bottom, top = (role.shadetop, role.shadedown) if selected else (role.shadedown, role.shadetop)
+                    base, peak = (shaded_color(fill, bottom), shaded_color(fill, top)) if role.show_shaded else (fill, None)
+                    return RoundedRect(rect=rect, fill=base, top=peak, edge=edge, radius=role.roundness * self.metrics.unit), (text, ink)
+
+        frames = tuple(map(prepared, items))
         packed = numpy.asarray(
             tuple(
                 (
@@ -409,13 +434,14 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     item.rect.width,
                     item.rect.height,
                     *item.fill,
+                    *(item.fill if item.top is None else item.top),
                     *item.edge,
                     max(0.0, min(item.radius, 0.5 * min(item.rect.width, item.rect.height))),
                     self.metrics.line(item.edge_width) if item.edge_width > 0.0 else 0.0,
                     0.0,
                     0.0,
                 )
-                for item in items
+                for item, _ in frames
             ),
             dtype=numpy.float32,
         )
@@ -425,6 +451,12 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             shader.bind()
             shader.storage_block("boxes", ssbo)
             quad.draw_instanced(shader, instance_count=len(items))
+        captions = tuple((box.rect, text, ink) for box, caption in frames if caption is not None for text, ink in (caption,))
+        if captions:
+            style = FontStyle(size=self.metrics.styles.widget, align=Align.CENTER)
+            for rect, text, ink in captions:
+                x, y = rect.center
+                self.label(text, (x, y - self.measured(text, style)[1] * 0.5), ink, style)
 
     def frame(self, rect: Rect, fill: Color, edge: Color, radius: float, *, edge_width: float = 1.0) -> None:
         """Draws a rounded frame via the reusable instanced storage buffer with zero per-rect GPU buffer allocations."""
@@ -441,13 +473,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         custom_shader: Option[Program] = NOTHING,
     ) -> None:
         """Draws a texture or image under an explicit `ColorTransfer` (derived from `is_data` and `bpy.data.colorspace.working_space` when omitted)."""
-        match source:
-            case bpy.types.Image():
-                texture = gpu.texture.from_image(source)
-                resolved = image_transfer(source) if transfer is None else transfer
-            case _:
-                texture = source
-                resolved = ColorTransfer.RAW if transfer is None else transfer
+        texture, resolved = (gpu.texture.from_image(source), transfer or image_transfer(source)) if isinstance(source, bpy.types.Image) else (source, transfer or ColorTransfer.RAW)
         with Canvas.mapped(rect), Canvas.blended(blend):
             match resolved, custom_shader:
                 case ColorTransfer.CUSTOM_OCIO, Some((shader, setup)):
@@ -463,10 +489,11 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             textured_quad().draw(shader)
 
     @staticmethod
-    def checkered(rect: Rect, checker: Checker) -> None:
-        """Draws the transparency checker in one rectangle at the theme's device-pixel cell size."""
-        if min(rect.width, rect.height, checker.cell) > 0:
-            pattern(rect, checker.secondary, checker.primary, grid=(rect.width / checker.cell, rect.height / checker.cell))
+    def checkered(rect: Rect, checker: Checker | None = None) -> None:
+        """Draws the live transparency checker or a supplied pattern at its device-pixel cell size."""
+        style = Metrics.read().checker() if checker is None else checker
+        if min(rect.width, rect.height, style.cell) > 0:
+            pattern(rect, style.secondary, style.primary, grid=(rect.width / style.cell, rect.height / style.cell))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -534,8 +561,12 @@ def restored[T](read: Callable[[], str], write: Callable[[T], None], table: Mapp
 def typeset(metrics: Metrics, style: FontStyle) -> Generator[None]:
     """Sets font size, a theme font style's at interface scale, and enables the shadow, wrap, clip, and rotation given, disabling each at scope exit."""
     font, size, wrap, clip, rotation = style.font, style.size, style.wrap, style.clip, style.rotation
-    shadow = style.shadow.default_with(lambda: Shadow.of(metrics) if isinstance(size, bpy.types.ThemeFontStyle) else NOTHING)
-    blf.size(font, metrics.font(size) if isinstance(size, bpy.types.ThemeFontStyle) else size)
+    match size:
+        case bpy.types.ThemeFontStyle():
+            height, shadow = metrics.font(size), style.shadow.default_with(partial(Shadow.of, metrics))
+        case _:
+            height, shadow = size, style.shadow.default_value(NOTHING)
+    blf.size(font, height)
     with ExitStack() as stack:
 
         def shaded(shade: Shadow) -> None:
@@ -548,7 +579,7 @@ def typeset(metrics: Metrics, style: FontStyle) -> Generator[None]:
 
         seq.iter(shaded)(shadow.to_list())
         seq.iter(lambda width: blf.word_wrap(font, round(width)))(wrap.to_list())
-        seq.iter(lambda bounds: blf.clipping(font, bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height))(clip.to_list())
+        seq.iter(lambda bounds: blf.clipping(font, bounds.x, bounds.y, bounds.right, bounds.top))(clip.to_list())
         blf.rotation(font, rotation)
         flags = ((blf.SHADOW, shadow.is_some()), (blf.WORD_WRAP, wrap.is_some()), (blf.CLIPPING, clip.is_some()), (blf.ROTATION, rotation != 0.0))
         seq.iter(enabled)(flag for flag, active in flags if active)
@@ -605,15 +636,16 @@ void main() {
     float pixel = max(fwidth(d), 1e-6);
     float inside = clamp(0.5 - d / pixel, 0.0, 1.0);
     float rim = box.widths.y > 0.0 ? clamp(0.5 + (d + box.widths.y) / pixel, 0.0, 1.0) * box.edge.a : 0.0;
-    float body = box.fill.a * (1.0 - rim);
-    fragColor = vec4(targeted(box.edge.rgb) * rim + targeted(box.fill.rgb) * body, rim + body) * inside;
+    vec4 fill = mix(box.fill, box.top, clamp(local.y / max(box.rect.w, 1e-6), 0.0, 1.0));
+    float body = fill.a * (1.0 - rim);
+    fragColor = vec4(targeted(box.edge.rgb) * rim + targeted(fill.rgb) * body, rim + body) * inside;
 }
 """
     interface = gpu.types.GPUStageInterfaceInfo("surface_rounded_rect")
     interface.smooth("VEC2", "local")
     interface.flat("INT", "boxIndex")
     info = quad_info(interface, vertex, fragment)
-    info.typedef_source("struct RoundedBox { vec4 rect; vec4 fill; vec4 edge; vec4 widths; };")
+    info.typedef_source("struct RoundedBox { vec4 rect; vec4 fill; vec4 top; vec4 edge; vec4 widths; };")
     info.storage_buf(0, "RoundedBox", "boxes[]", qualifiers={"READ"})
     return quad_batch(info)
 
@@ -709,6 +741,7 @@ __all__ = [
     "Blend",
     "Canvas",
     "ColorTransfer",
+    "Control",
     "DrawType",
     "FontStyle",
     "Program",

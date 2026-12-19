@@ -1,5 +1,6 @@
 """Render framing (`Framing`, `Overscan`, `Framed`, `capacity`), output paths (`OutputPath`, `Pathed`, `ScenePaths`), formats (`OutputFormat`, `code_step`, `rounds_straight`), and proxy downscaling."""
 
+from copy import replace
 import datetime
 from fractions import Fraction
 from pathlib import Path
@@ -20,7 +21,7 @@ from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
 from rasm.blender.render.outputs.proxies import LongestSide, proxied, restored, Scaled
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.imaging.files.buffers import Depth
 from rasm.imaging.files.formats import Storage
 from rasm.imaging.files.images import ImageFile
@@ -110,26 +111,22 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
 def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene, device: Literal["GPU", "CPU"], tmp_path: Path) -> None:
     """Headless GPU output can crop a full canvas that interactive invocation refuses."""
     camera_scene.render.compositor_device = device
-    native_gpu_final_limit = 8192
+    region = Region(right=0.5)
+
+    def compare_limits(device_limit: int, final_limit: int) -> None:
+        settled(capacity(camera_scene, (device_limit, 32)))
+        refused(capacity(camera_scene, (device_limit + 1, 32)), Reason.OUTSIDE)
+        settled(capacity(camera_scene, (final_limit, 32), interactive=True))
+        cropped = Framing(resolution_x=final_limit + 1, resolution_y=32, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=RenderRegion(region=region, crop=True))
+        settled(capacity(camera_scene, cropped.pixels()))
+        refused(capacity(camera_scene, cropped.bounds[0], interactive=True), Reason.OUTSIDE)
+
     match device:
         case "GPU":
             gpu.init()
             device_limit = gpu.capabilities.max_texture_size_get()
-            final_limit = min(device_limit, native_gpu_final_limit)
-        case "CPU":
-            device_limit, final_limit = 32768, 32768
-
-    settled(capacity(camera_scene, (device_limit, 32)))
-    refused(capacity(camera_scene, (device_limit + 1, 32)), Reason.OUTSIDE)
-    settled(capacity(camera_scene, (final_limit, 32), interactive=True))
-
-    region = Region(right=0.5)
-    cropped = Framing(resolution_x=final_limit + 1, resolution_y=32, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=RenderRegion(region=region, crop=True))
-    settled(capacity(camera_scene, cropped.pixels()))
-    refused(capacity(camera_scene, cropped.bounds[0], interactive=True), Reason.OUTSIDE)
-
-    match device:
-        case "GPU":
+            native_gpu_final_limit = 8192
+            compare_limits(device_limit, min(device_limit, native_gpu_final_limit))
             attach_exr_compositor_sink(camera_scene, directory=tmp_path)
             camera_scene.render.resolution_x, camera_scene.render.resolution_y = native_gpu_final_limit + 1, 32
             camera_scene.render.resolution_percentage = 100
@@ -139,16 +136,16 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
             (image,) = tmp_path.glob("*.exr")
             assert read_exr(image).shape == (32, native_gpu_final_limit // 2, 4)
         case "CPU":
-            pass
+            compare_limits(32768, 32768)
 
 
-def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, tmp_path: Path) -> None:
+def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, blend_file: BlendFile) -> None:
     """`OutputPath` resolves blend-file stem tokens, escapes templates, increments `next_version`, and builds layered vs per-pass `NodePaths`."""
     paths_ext = ScenePaths()
     active = registered((paths_ext,))
     pathed = settled(paths_ext.bound(active))
-    blend = tmp_path / "ACME_sh010.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
+    source = replace(blend_file, path=blend_file.path.with_name("ACME_sh010.blend"))
+    source.save()
     outputs = pathed.attached.struct(scene)
     outputs.stem = "{project}_{shot}"
     outputs.template = "{project}/{shot}/v{version:3}/{layer}/{pass}/{frame:4}"
@@ -156,7 +153,7 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
 
     day = datetime.date(2026, 5, 1)
 
-    path = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(blend), day))
+    path = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(source.path), day))
     literal_path = settled(path.literal("ViewLayer", Output.BEAUTY, Some("Image"), 12, suffix=Some(".exr")))
     assert literal_path == render_output_dir / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
 

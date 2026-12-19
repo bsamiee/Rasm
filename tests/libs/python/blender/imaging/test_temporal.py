@@ -64,20 +64,20 @@ def test_temporal_denoise_wraps_hsv_hue_distance_across_red_seam() -> None:
 
 
 @pytest.mark.parametrize(
-    "threshold_overrides",
+    "settings",
     [
-        pytest.param({"hue": 0.0, "saturation": 1.0, "value": 1.0}, id="zero-hue-threshold"),
-        pytest.param({"hue": 1.0, "saturation": 0.0, "value": 1.0}, id="zero-saturation-threshold"),
-        pytest.param({"hue": 1.0, "saturation": 1.0, "value": 0.0}, id="zero-value-threshold"),
-        pytest.param({"hue": 1.0, "saturation": 1.0, "value": 1.0, "max_weight": 0.0}, id="zero-max-weight"),
+        pytest.param(TemporalDenoise(hue=0.0, saturation=1.0, value=1.0), id="zero-hue-threshold"),
+        pytest.param(TemporalDenoise(hue=1.0, saturation=0.0, value=1.0), id="zero-saturation-threshold"),
+        pytest.param(TemporalDenoise(hue=1.0, saturation=1.0, value=0.0), id="zero-value-threshold"),
+        pytest.param(TemporalDenoise(hue=1.0, saturation=1.0, value=1.0, max_weight=0.0), id="zero-max-weight"),
     ],
 )
-def test_temporal_denoise_zero_threshold_or_weight_disables_blending(threshold_overrides: dict[str, float]) -> None:
+def test_temporal_denoise_zero_threshold_or_weight_disables_blending(settings: TemporalDenoise) -> None:
     """Setting any HSV threshold or `max_weight` to zero produces an output bit-identical to the center frame."""
     motion = _zero_motion()
     center = TemporalFrame(color=uniform_rgba((0.4, 0.3, 0.2)), motion=motion)
     neighbor = TemporalFrame(color=uniform_rgba((0.42, 0.32, 0.22)), motion=motion)
-    numpy.testing.assert_array_equal(settled(reconstruct(TemporalDenoise(**threshold_overrides), center, neighbor, neighbor)), center.color)
+    numpy.testing.assert_array_equal(settled(reconstruct(settings, center, neighbor, neighbor)), center.color)
 
 
 def test_temporal_denoise_tolerance_zero_boundary_and_nonfinite_motion_and_zero_alpha() -> None:

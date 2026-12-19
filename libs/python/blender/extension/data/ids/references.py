@@ -1,7 +1,7 @@
 """Session handles, BlendData collections, embedded node-tree owners, and native ID operations."""
 
 from collections.abc import Iterable, Mapping, MutableMapping
-from functools import partial
+from functools import cache, partial
 from types import MappingProxyType
 from typing import Final, Literal, Self
 
@@ -23,13 +23,13 @@ type RenameResult = Literal["UNCHANGED", "UNCHANGED_COLLISION", "RENAMED_NO_COLL
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 STORES: Final[Mapping[type, str]] = MappingProxyType({type(prop.fixed_type): prop.identifier for prop in bpy.types.BlendData.bl_rna.properties if isinstance(prop, bpy.types.CollectionProperty)})
-OWNERS: Final[Mapping[type[bpy.types.ID], tuple[bpy.types.PointerProperty, ...]]] = MappingProxyType({
-    kind: members
+OWNERS: Final = tuple(
+    (kind, target, prop)
     for kind in STORES
     if issubclass(kind, bpy.types.ID)
-    for members in (tuple(prop for prop in kind.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly and issubclass(type(prop.fixed_type), bpy.types.ID)),)
-    if members
-})
+    for prop in kind.bl_rna.properties
+    if isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly and prop.identifier not in bpy.types.ID.bl_rna.properties and issubclass(target := type(prop.fixed_type), bpy.types.ID)
+)
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -44,7 +44,8 @@ class IdName(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, block: bpy.types.ID) -> Self:
         """Returns block name with library path when linked."""
-        return cls(name=block.name, library=option.of_optional(block.library).map(lambda library: library.filepath).to_optional())
+        library = block.library
+        return cls(name=block.name, library=library.filepath if library is not None else None)
 
     def resolve[T: bpy.types.ID](self, kind: type[T], *, data: bpy.types.BlendData | None = None) -> Option[T]:
         """Returns the block of kind under this name and library through the collection's key lookup.
@@ -70,25 +71,23 @@ class Handle[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, block: T, *, data: bpy.types.BlendData | None = None) -> Self:
         """Captures the original ID identity. An embedded tree retains the type of its owner."""
-        original = option.of_optional(block.original).default_value(block)
+        original = block.original or block
         database = bpy.data if data is None else data
-        return (
-            contained(original, database)
-            .starmap(lambda owner, member: cls(kind=type(block), uid=owner.session_uid, owner=(type(owner), member)))
-            .default_with(lambda: cls(kind=type(block), uid=original.session_uid))
-        )
+        root, member = location(original, database) or (original, None)
+        return cls(kind=type(block), uid=root.session_uid, owner=(type(root), member) if member is not None else None)
 
     def resolve(self, *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
         """Resolves the original in the selected database without retaining the native object."""
         collection = collection_name(self.owner[0] if self.owner is not None else self.kind)
         database = bpy.data if data is None else data
-        found = option.of_optional(next((block for block in getattr(database, collection) if block.session_uid == self.uid), None))
-        return found.bind(lambda block: _held_id(self, block)).to_result_with(partial(Fault.of, Reason.ABSENT, self.kind, member=self.uid))
+        return option.of_optional(next((projected(self, block) for block in getattr(database, collection) if block.session_uid == self.uid), None)).to_result_with(
+            partial(Fault.of, Reason.ABSENT, self.kind, member=self.uid)
+        )
 
 
-def _held_id[T: bpy.types.ID](handle: Handle[T], block: bpy.types.ID, /) -> Option[T]:
-    value = getattr(block, handle.owner[1].identifier) if handle.owner is not None else block
-    return Some(value) if isinstance(value, handle.kind) else NOTHING
+def projected[T: bpy.types.ID](handle: Handle[T], root: bpy.types.ID, /) -> T | None:
+    value = getattr(root, handle.owner[1].identifier) if handle.owner is not None else root
+    return value if isinstance(value, handle.kind) else None
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -96,6 +95,7 @@ def _held_id[T: bpy.types.ID](handle: Handle[T], block: bpy.types.ID, /) -> Opti
 # --- [COLLECTIONS]
 
 
+@cache
 def collection_name(kind: type[bpy.types.ID]) -> str:
     """Returns BlendData collection name for kind's nearest MRO type."""
     return next(STORES[parent] for parent in kind.__mro__ if parent in STORES)
@@ -104,7 +104,7 @@ def collection_name(kind: type[bpy.types.ID]) -> str:
 def retained[T: bpy.types.ID, V](values: MutableMapping[Handle[T], V], originals: Iterable[bpy.types.ID], /) -> dict[Handle[T], T]:
     """Removes absent entries and returns their live originals from one native ID join."""
     indexed = {block.session_uid: block for block in originals} if values else {}
-    live = {handle: block for handle in values for owner in option.of_optional(indexed.get(handle.uid)).to_list() for block in _held_id(handle, owner).to_list()}
+    live = {handle: block for handle in values if (root := indexed.get(handle.uid)) is not None and (block := projected(handle, root)) is not None}
     seq.iter(values.__delitem__)(values.keys() - live.keys())
     return live
 
@@ -115,9 +115,8 @@ def embedded_tree(block: bpy.types.ID) -> Option[bpy.types.NodeTree]:
         next(
             (
                 tree
-                for kind in type(block).__mro__
-                for prop in OWNERS.get(kind, ())
-                if issubclass(type(prop.fixed_type), bpy.types.NodeTree)
+                for kind, target, prop in OWNERS
+                if isinstance(block, kind) and issubclass(target, bpy.types.NodeTree)
                 if isinstance(tree := getattr(block, prop.identifier), bpy.types.NodeTree) and tree.is_embedded_data
             ),
             None,
@@ -125,31 +124,15 @@ def embedded_tree(block: bpy.types.ID) -> Option[bpy.types.NodeTree]:
     )
 
 
-def contained(block: bpy.types.ID, data: bpy.types.BlendData, /) -> Option[tuple[bpy.types.ID, bpy.types.PointerProperty]]:
-    """Returns the owning block and its native member for embedded IDs."""
-    return (
-        option.of_optional(
-            next(
-                (
-                    (owner, prop)
-                    for kind, props in OWNERS.items()
-                    for prop in props
-                    if isinstance(block, type(prop.fixed_type))
-                    for owner in getattr(data, collection_name(kind))
-                    if getattr(owner, prop.identifier) == block
-                ),
-                None,
-            )
-        )
-        if block.is_embedded_data
-        else NOTHING
-    )
+def location(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
+    if block.is_embedded_data:
+        return next(((root, prop) for kind, target, prop in OWNERS if isinstance(block, target) for root in getattr(data, STORES[kind]) if getattr(root, prop.identifier) == block), None)
+    return block, None
 
 
 def holder(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -> Option[bpy.types.ID]:
     """Returns the owning block of an embedded ID, or the original block for ordinary IDs."""
-    original = option.of_optional(block.original).default_value(block)
-    return contained(original, bpy.data if data is None else data).map(lambda pair: pair[0]) if original.is_embedded_data else Some(original)
+    return option.of_optional(location(block.original or block, bpy.data if data is None else data)).map(lambda address: address[0])
 
 
 # --- [IDS]

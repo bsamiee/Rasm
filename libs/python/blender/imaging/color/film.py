@@ -76,15 +76,22 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
         primaries = 1.0 - numpy.clip(numpy.minimum(sectors, 4.0 - sectors), 0.0, 1.0) / numpy.array(self.scales)[:, None]
         matrix = primaries / primaries.sum(axis=1, keepdims=True)
         log_matrix = logged(matrix)
-        log_weights = numpy.log2(self.weights)
-        log_weights -= numpy.logaddexp2.reduce(log_weights)
+        weight_stops = numpy.log2(self.weights)
+        log_weights = weight_stops - numpy.logaddexp2.reduce(weight_stops)
         weights = numpy.exp2(log_weights)
         log_gains = numpy.log2(self.gains)
         pre = numpy.array(self.pre_filter)
-        log_backlight = numpy.logaddexp2.reduce(log_matrix + numpy.log2(self.backlight), axis=-1) + log_gains
         log_toe = math.log(self.up) - math.log(self.across) + math.log(self.toe_x) - math.log(self.toe_y) + math.log1p(-self.toe_y) - math.log1p(-self.toe_x)
         log_shoulder = math.log(self.up) - math.log(self.across) + math.log1p(-self.across) - math.log1p(-self.up)
         log_maximum = math.log(sys.float_info.max)
+
+        def sensitized(light: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+            def contribution(channel: NDArray[numpy.float64], coefficients: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+                return numpy.add(channel[..., None], coefficients, out=numpy.full_like(light, -numpy.inf), where=numpy.isfinite(coefficients))
+
+            red, green, blue = zip(numpy.moveaxis(light, -1, 0), log_matrix.T, strict=True)
+            signal = numpy.logaddexp2(numpy.logaddexp2(contribution(*red), contribution(*green)), contribution(*blue))
+            return numpy.asarray(signal + log_gains, dtype=numpy.float64)
 
         def powered(ratio: NDArray[numpy.float64], logarithm: float) -> NDArray[numpy.float64]:
             """Evaluates a power from its exponent's logarithm, including endpoint limits."""
@@ -95,32 +102,26 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
         def density(light: NDArray[numpy.float64], stock: FilmStock) -> NDArray[numpy.float64]:
             """Develops logarithmic light into the shared characteristic's density fraction."""
             u = numpy.clip(numpy.logaddexp2(light + stock.exposure, self.low) - self.low, 0.0, self.span) / self.span
-            relative = (u - self.toe_x) / (1.0 - self.toe_x)
-            toe = powered(numpy.divide(u, self.toe_x, out=numpy.ones_like(u), where=u < self.toe_x), log_toe)
-            shoulder = powered(numpy.divide(1.0 - relative, 1.0 - self.across, out=numpy.ones_like(u), where=relative >= self.across), log_shoulder)
-            line = numpy.divide(relative, self.across, out=numpy.ones_like(u), where=(u >= self.toe_x) & (relative < self.across))
-            return numpy.select(
-                (u < self.toe_x, relative < self.across),
-                (self.toe_y * toe, self.toe_y + (1.0 - self.toe_y) * self.up * line),
-                default=self.toe_y + (1.0 - self.toe_y) * (self.up + (1.0 - self.up) * (1.0 - shoulder)),
-            )
+            relative = numpy.maximum(u - self.toe_x, 0.0) / (1.0 - self.toe_x)
+            toe = self.toe_y * powered(numpy.minimum(u, self.toe_x) / self.toe_x, log_toe)
+            line = self.up * (numpy.minimum(relative, self.across) / self.across)
+            shoulder = (1.0 - self.up) * (1.0 - powered(numpy.minimum((1.0 - relative) / (1.0 - self.across), 1.0), log_shoulder))
+            return toe + (1.0 - self.toe_y) * (line + shoulder)
 
-        black = density(log_backlight, self.positive)
+        log_backlight = sensitized(numpy.log2(self.backlight))
         white = density(log_backlight - self.negative.density, self.positive)
-        interval = black - white
-        match self.black_point:
-            case None if not numpy.any(interval):
-                return Error(Fault.of(Reason.OUTSIDE, type(self), (black, white), member="black and white print densities that differ"))
-        light = numpy.maximum(values.astype(numpy.float64), 0.0)
-        log_light = logged(light)
-        log_pre = logged(pre)
-        filtered = numpy.add(log_light, log_pre, out=numpy.full_like(light, -numpy.inf), where=pre > 0.0) + self.pre_exposure
-        extended = numpy.logaddexp2.reduce(numpy.add(filtered[..., None, :], log_matrix, out=numpy.full((*light.shape[:-1], 3, 3), -numpy.inf), where=matrix > 0.0), axis=-1) + log_gains
+        light = values.astype(numpy.float64)
+        filtered = numpy.add(logged(light), logged(pre), out=numpy.full_like(light, -numpy.inf), where=pre > 0.0) + self.pre_exposure
+        extended = sensitized(filtered)
         printed = density(log_backlight - self.negative.density * density(extended, self.negative), self.positive)
         log_printed = -self.positive.density * (printed - white)
         log_mono = numpy.logaddexp2.reduce(log_printed + log_weights, axis=-1, keepdims=True)
         match self.black_point:
             case None:
+                black = density(log_backlight, self.positive)
+                interval = black - white
+                if not numpy.any(interval):
+                    return Error(Fault.of(Reason.OUTSIDE, type(self), (black, white), member="black and white print densities that differ"))
                 scale = -math.log(2.0) * self.positive.density
                 rise = black - printed
                 denominator = numpy.logaddexp2.reduce(logged(interval) + numpy.log2(exprel(scale * interval)) + log_weights)

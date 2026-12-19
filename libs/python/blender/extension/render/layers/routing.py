@@ -5,6 +5,7 @@ from contextlib import contextmanager, ExitStack
 import datetime
 import functools
 import itertools
+from pathlib import Path
 from typing import ClassVar, Final
 
 import bpy
@@ -38,6 +39,7 @@ from ...nodes.interface import Interface, Socket
 from ...nodes.reconcile import made, NodeGroup, reconciled
 from ...nodes.terms import Expr, group_input
 from ...nodes.trees import nested
+from ...scene.cameras import render_views
 from ...settings.attachments import Attached
 from ...settings.presets import Preset
 from ...ui.layout.presets import Listing
@@ -46,7 +48,7 @@ from ...ui.layout.sections import Section
 from ...ui.layout.stores import Store
 from ..outputs.exports import Layering
 from ..outputs.file_nodes import FileItems, FileLabels
-from ..outputs.paths import file_output_path, frame_views, OutputPath, Pathed, ScenePaths, today
+from ..outputs.paths import file_output_path, OutputPath, path_suffix, Pathed, ScenePaths, today
 from ..outputs.receipts import Written
 from .mattes import document, named_entities, Recolor, Recoloring
 from .pass_files import file_nodes, FileSocket, FileSplit, ROUTING, Routing, sources
@@ -137,8 +139,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
                 return path.bind(lambda at: file_nodes(at, layer.name, found, FileSplit[routing.split], key=prefix, nuke=routing.nuke)) if found else Ok(())
 
             return (
-                self
-                .sources_for(scene, layer, rendered, source, flags)
+                sources(scene, layer, rendered, source, routing, Role[tag.role], self.lobe, flags)
                 .bind(placed)
                 .bind(lambda files: lowered(bpy.types.CompositorNodeTree, rendered, *files))
                 .map(
@@ -179,7 +180,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
                     ),
                     scope=Some(rollback),
                 )
-                .bind(lambda _: synced(scene, self.identity))
+                .bind(lambda _: synced(scene, self.identity, scope=Some(rollback)))
                 .bind(lambda _: self._graph(scene, held, path, flags))
                 .bind(lambda group: held.map(lambda tree: reconciled(group, tree, self.identity)).default_with(lambda: made(group, self.identity, of=Some(scene)).map(lambda _: True)))
             )
@@ -266,16 +267,24 @@ class RoutingRow(ConditionalRow, frozen=True):
 
     def written(self, scene: bpy.types.Scene, frame: int, identity: Identity, animation: Option[bool]) -> Outcome[tuple[Written, ...]]:
         """Reads producing File Output nodes, their native formats, and the labels recorded when routing was authored."""
+        cameras = render_views(scene.render)
+        views = tuple(camera.name for camera in cameras)
 
         def written_at(live: bpy.types.CompositorNodeOutputFile, labels: FileLabels, item: Option[bpy.types.NodeCompositorFileOutputItem], passes: Map[str, str]) -> Outcome[tuple[Written, ...]]:
-            settings = item.filter(lambda held: held.override_node_format).map(lambda held: held.format).default_value(live.format)
-            individual = settings.views_format != "MULTIVIEW" if item.is_none() else settings.file_format == "OPEN_EXR" and settings.views_format == "INDIVIDUAL"
-            return accumulated(
-                file_output_path(scene, live, settings, frame, animation=animation, item=item, view=view).map(
-                    lambda path: Written.of(str(path), settings, labels.output, labels.channels, Some(labels.layer), passes, view=view.map(lambda held: held.name))
+            settings, render_color = item.filter(lambda held: held.override_node_format).map(lambda held: (held.format, held.save_as_render)).default_value((live.format, live.save_as_render))
+            passes_in_exr = item.is_none() or (settings.file_format == "OPEN_EXR" and (settings.views_format != "STEREO_3D" or len(cameras) != 2))
+            split = settings.views_format == "INDIVIDUAL" or (item.is_none() and settings.views_format != "MULTIVIEW")
+
+            def receipt(view: Option[bpy.types.SceneRenderView], path: Path) -> Option[Written]:
+                text = str(path) if passes_in_exr else view.map(lambda camera: path_suffix(str(path), camera.file_suffix)).default_value(str(path))
+                return Written.of(
+                    text, settings, labels.output, labels.channels, Some(labels.layer), passes, view=view.map(lambda camera: camera.name), views=views, save_as_render=passes_in_exr or render_color
                 )
-                for view in frame_views(scene.render, individual=individual)
-            ).map(lambda files: tuple(file for result in files for file in result.to_list()))
+
+            return accumulated(
+                file_output_path(scene, live, settings, frame, animation=animation, item=item, view=view if passes_in_exr else NOTHING).map(functools.partial(receipt, view))
+                for view in (tuple(map(Some, cameras)) if scene.render.use_multiview and split else (NOTHING,))
+            ).map(lambda files: tuple(itertools.chain.from_iterable(result.to_list() for result in files)))
 
         def collected(live: bpy.types.CompositorNodeOutputFile) -> Outcome[tuple[Written, ...]]:
             def files(labels: FileLabels | None, items: tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]) -> Outcome[tuple[Written, ...]]:

@@ -6,7 +6,7 @@ from functools import cache, cached_property, partial
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -23,7 +23,7 @@ from ...data.rna.descriptors import Value, written
 from ...data.rna.enums import enum_choices
 from ...data.rna.paths import RnaPath, root_in, rooted
 from ...settings.attachments import Attached, Attachment
-from ..drawing.canvas import Align, Canvas, ColorTransfer, configured, DECODED, draw_batch, FontStyle, programs, QUAD, Rect, Shadow, UNCLIPPED
+from ..drawing.canvas import Align, Canvas, configured, DECODED, draw_batch, FontStyle, programs, QUAD, Rect, Shadow, UNCLIPPED
 from ..drawing.handlers import Refresh
 from ..elements.gizmos import GizmoGroup, point_handle, TargetHandler
 from ..layout.members import Member
@@ -44,8 +44,6 @@ class Mode(Enum):
     HORIZONTAL_WIPE = auto()
     SIDE_BY_SIDE = auto()
 
-
-type Wipe = tuple[Compare, Rect, tuple[float, float]]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -68,6 +66,41 @@ class Showing(bpy.types.PropertyGroup):
     mode: Annotated[str, bpy.props.EnumProperty(name="Compare", description="Layout to show, hiding the before frame while it shows in this layout", items=MODES)]
 
 
+class _Wipe(msgspec.Struct, frozen=True):
+    """A directed split shared by overlay geometry and native handle movement."""
+
+    owner: Compare
+    frame: Rect
+    visible: Rect
+    axis: int
+
+    @property
+    def limits(self) -> tuple[float, float]:
+        """Device coordinates at split zero and one."""
+        return ((self.frame.x, self.frame.right), (self.frame.top, self.frame.y))[self.axis]
+
+    @property
+    def position(self) -> float:
+        """Split coordinate along the moving axis."""
+        start, end = self.limits
+        return start + self.owner.split * (end - start)
+
+    def offset(self) -> tuple[float, ...]:
+        """Places the grip on the rule at the middle of the visible frame."""
+        x, y = self.visible.center
+        return (self.position - self.frame.x, y - self.frame.y, 0.0) if self.axis == 0 else (x - self.frame.x, self.position - self.frame.y, 0.0)
+
+    def moved(self, values: tuple[float, ...], /) -> Outcome[None]:
+        """Writes the split from a native grip offset."""
+        start, end = self.limits
+        origin = (self.frame.x, self.frame.y)[self.axis]
+        return written(self.owner, ("split",), (values[self.axis] + origin - start) / (end - start)).map(lambda _: None)
+
+    def section(self, bounds: Rect, start: float, end: float, /) -> Rect:
+        """Replaces the bounds along the wipe axis with a clip interval or its rule."""
+        return bounds.located(start, bounds.y, end - start, bounds.height) if self.axis == 0 else bounds.located(bounds.x, start, bounds.width, end - start)
+
+
 def _composition(
     compare: Compare, frame: Rect, bounds: Rect, size: tuple[float, float], names: tuple[str, str], metrics: Metrics, text: float, /
 ) -> tuple[Rect, Rect, Rect | None, tuple[tuple[str, float, float, Align], ...]]:
@@ -78,58 +111,54 @@ def _composition(
     center_x, center_y = frame.center
     plate = frame.located(center_x - width / 2, center_y - height / 2, width, height)
     line = visible.top - inset - text
-    mode = Mode[compare.mode]
-    match mode:
-        case Mode.OFF:
-            return plate, bounds, None, ()
-        case Mode.SIDE_BY_SIDE:
-            beside = plate.located(frame.right + gap if compare.swapped else frame.x - gap - width, plate.y, width, height)
-            outer, inner = ((beside.x + inset, Align.START), (frame.right - inset, Align.END)) if compare.swapped else ((beside.right - inset, Align.END), (frame.x + inset, Align.START))
-            return beside, beside, None, ((names[0], outer[0], line, outer[1]), (names[1], inner[0], line, inner[1]))
-        case _:
-            first, last = reversed(names) if compare.swapped else names
-            across = mode is Mode.VERTICAL_WIPE
-            fraction = compare.split if across else 1.0 - compare.split
-            origin, extent = (frame.x, frame.width) if across else (frame.y, frame.height)
-            start, end = (bounds.x, bounds.right) if across else (bounds.y, bounds.top)
-            at = origin + fraction * extent
-            cut = max(start, min(at, end))
-            low, high = (cut, end) if compare.swapped == across else (start, cut)
-            if across:
-                clip = bounds.located(low, bounds.y, high - low, bounds.height)
-                rule = bounds.located(at, visible.y, 0.0, visible.height) if start <= at < end and visible.height > 0.0 else None
-                captions = ((first, at - inset, line, Align.END), (last, at + inset, line, Align.START))
-            else:
-                clip = bounds.located(bounds.x, low, bounds.width, high - low)
-                rule = bounds.located(visible.x, at, visible.width, 0.0) if start <= at < end and visible.width > 0.0 else None
-                captions = ((first, visible.x + inset, at + inset, Align.START), (last, visible.x + inset, at - inset - text, Align.START))
-            return plate, clip, rule, captions if rule is not None else ()
+    mode, swapped = Mode[compare.mode], compare.swapped
+    if mode is Mode.SIDE_BY_SIDE:
+        beside = plate.located(frame.right + gap if swapped else frame.x - gap - width, plate.y, width, height)
+        before, after = ((beside.x + inset, Align.START), (frame.right - inset, Align.END)) if swapped else ((beside.right - inset, Align.END), (frame.x + inset, Align.START))
+        return beside, beside, None, ((names[0], before[0], line, before[1]), (names[1], after[0], line, after[1]))
+
+    axis = int(mode is Mode.HORIZONTAL_WIPE)
+    wipe = _Wipe(compare, frame, visible, axis)
+    at = wipe.position
+    start, end = ((bounds.x, bounds.right), (bounds.y, bounds.top))[axis]
+    cut = max(start, min(at, end))
+    clip = wipe.section(bounds, *((cut, end) if swapped == (axis == 0) else (start, cut)))
+    depth = (visible.height, visible.width)[axis]
+    if not (start <= at < end and depth > 0.0):
+        return plate, clip, None, ()
+    first, last = reversed(names) if swapped else names
+    captions = (
+        ((first, at - inset, line, Align.END), (last, at + inset, line, Align.START))
+        if axis == 0
+        else ((first, visible.x + inset, at + inset, Align.START), (last, visible.x + inset, at - inset - text, Align.START))
+    )
+    return plate, clip, wipe.section(visible, at, at), captions
 
 
-def _draw_compare(compare: Callable[[bpy.types.Context], Option[Compare]], state: Texture[tuple[str, str]], canvas: Canvas, /) -> None:
+def _draw_compare(state: tuple[Compare, Texture[tuple[str, str]]], canvas: Canvas, /) -> None:
     """Draws the before frame in the editor's display channels with its split rule and captions."""
-    (texture, names), metrics = state, canvas.metrics
+    held, (texture, names) = state
+    metrics = canvas.metrics
     style = metrics.styles.widget
-    tint = display_color(metrics.preferences.themes[0].image_editor.metadatatext)
+    tint = display_color(metrics.theme.image_editor.metadatatext)
     strokes = (*((shadow.color, shadow.offset) for shadow in Shadow.of(metrics).to_list()), (tint, (0.0, 0.0)))
 
-    def pictured(plate: Rect, channels: str, *, preserve_hdr: bool) -> None:
-        match channels:
+    def pictured(plate: Rect, space: bpy.types.SpaceImageEditor) -> None:
+        match space.display_channels:
             case "COLOR":
-                Canvas.picture(texture, plate, blend="NONE", transfer=ColorTransfer.RAW)
+                Canvas.picture(texture, plate, blend="NONE")
             case "COLOR_ALPHA":
-                Canvas.checkered(plate, metrics.checker())
-                Canvas.picture(texture, plate, blend="ALPHA_PREMULT", transfer=ColorTransfer.RAW)
-            case channel if (shown := {"RED": 0, "GREEN": 1, "BLUE": 2, "ALPHA": 3}.get(channel)) is not None:
+                canvas.checkered(plate)
+                Canvas.picture(texture, plate, blend="ALPHA_PREMULT")
+            case "RED" | "GREEN" | "BLUE" | "ALPHA" as channel:
                 shader, quad = channeled_program()
+                shown = ("RED", "GREEN", "BLUE", "ALPHA").index(channel)
+                hdr = hdr_active(bpy.context.window, space.render_scene or bpy.context.scene)
                 with Canvas.mapped(plate):
                     draw_batch(
                         quad,
                         configured(
-                            (shader, UNCLIPPED),
-                            partial(shader.uniform_sampler, "image", texture),
-                            partial(shader.uniform_int, "shown", shown),
-                            partial(shader.uniform_bool, "preserveHdr", preserve_hdr),
+                            (shader, UNCLIPPED), partial(shader.uniform_sampler, "image", texture), partial(shader.uniform_int, "shown", shown), partial(shader.uniform_bool, "preserveHdr", hdr)
                         ),
                     )
             case _:
@@ -145,13 +174,12 @@ def _draw_compare(compare: Callable[[bpy.types.Context], Option[Compare]], state
 
         seq.iter(stroked)(strokes)
 
-    match canvas.space, compare(bpy.context):
-        case bpy.types.SpaceImageEditor(display_channels=channels, zoom=zoom, render_scene=render_scene), Some(held):
+    match canvas.space:
+        case bpy.types.SpaceImageEditor(zoom=zoom) as space:
             across, up = float(zoom[0]), float(zoom[1])
             plate, clip, rule, captions = _composition(held, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
             texture.filter_mode(min(across, up) < 1.0)
-            hdr = hdr_active(bpy.context.window, render_scene or bpy.context.scene)
-            canvas.clipped(clip, partial(pictured, plate, channels, preserve_hdr=hdr))
+            canvas.clipped(clip, partial(pictured, plate, space))
             seq.iter(ruled)(() if rule is None else (rule,))
             for label, x, y, align in captions:
                 canvas.label(label, (x, y), tint, FontStyle(size=style, align=align))
@@ -230,42 +258,24 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the context screen's compare while it shows the before frame."""
         return root_in(bpy.types.Screen, context).map(attached.struct).filter(lambda held: Mode[held.mode] is not Mode.OFF)
 
-    def wiped(self, attached: Attached[Compare], context: bpy.types.Context) -> Option[Wipe]:
+    def wiped(self, attached: Attached[Compare], context: bpy.types.Context) -> Option[_Wipe]:
         """Returns a shown wipe with the frame and visible frame middle from the frame origin."""
-
-        def measured(held: Compare, region: bpy.types.Region, frame: Rect) -> tuple[Compare, Rect, tuple[float, float]]:
-            return held, frame, ((max(frame.x, 0.0) + min(frame.x + frame.width, region.width)) / 2 - frame.x, (max(frame.y, 0.0) + min(frame.y + frame.height, region.height)) / 2 - frame.y)
-
-        return (
-            self
-            .compared(attached, context)
-            .filter(lambda held: Mode[held.mode] is not Mode.SIDE_BY_SIDE)
-            .bind(
-                lambda held: root_in(bpy.types.Region, context).bind(
-                    lambda region: Some(framed(region)).filter(lambda frame: frame.width > 0.0 and frame.height > 0.0).map(partial(measured, held, region))
-                )
-            )
-        )
+        match self.compared(attached, context), context.area, context.region:
+            case Some(held), bpy.types.Area() as area, bpy.types.Region() as region if (mode := Mode[held.mode]) is not Mode.SIDE_BY_SIDE:
+                frame = framed(region)
+                visible = frame.intersection(Canvas.of(area, region).extent)
+                return Some(_Wipe(held, frame, visible, int(mode is Mode.HORIZONTAL_WIPE))).filter(lambda wipe: min(wipe.visible.width, wipe.visible.height) > 0.0)
+            case _:
+                return NOTHING
 
     @staticmethod
-    def handle(state: Wipe) -> Outcome[Option[Matrix]]:
+    def handle(state: _Wipe) -> Outcome[Option[Matrix]]:
         """Places the split handle at the frame origin."""
-        _, frame, _ = state
-        return Ok(Some(Matrix.Translation((frame.x, frame.y, 0.0))))
-
-    @staticmethod
-    def offset(state: Wipe) -> tuple[float, ...]:
-        """Returns the split offset at the visible frame middle."""
-        held, frame, middle = state
-        return (held.split * frame.width, middle[1], 0.0) if Mode[held.mode] is Mode.VERTICAL_WIPE else (middle[0], (1.0 - held.split) * frame.height, 0.0)
+        return Ok(Some(Matrix.Translation((state.frame.x, state.frame.y, 0.0))))
 
     def moved(self, attached: Attached[Compare], context: bpy.types.Context, values: tuple[float, ...]) -> Outcome[None]:
         """Writes the split the handle's offset along the wipe axis gives."""
-
-        def split(held: Compare, frame: Rect, _middle: tuple[float, float]) -> Outcome[None]:
-            return written(held, ("split",), values[0] / frame.width if Mode[held.mode] is Mode.VERTICAL_WIPE else 1.0 - values[1] / frame.height).map(lambda _: None)
-
-        return self.wiped(attached, context).starmap(split).default_value(Ok(None))
+        return self.wiped(attached, context).map(lambda wipe: wipe.moved(values)).default_value(Ok(None))
 
     # --- [SECTIONS]
 
@@ -289,14 +299,21 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the compare, its commands, the split handle, the before frame overlay, and its shader release."""
 
         def rows(attached: Attached[Compare], refreshes: tuple[Refresh, ...]) -> Acquisitions:
-            bind = TargetHandler[Wipe].vector(read=self.offset, write=partial(self.moved, attached))
+            def read(metrics: Metrics) -> Outcome[Option[tuple[Compare, Texture[tuple[str, str]]]]]:
+                match self.compared(attached, bpy.context):
+                    case Some(compare):
+                        return self.read(identity, metrics).map(lambda texture: texture.map(lambda image: (compare, image)))
+                    case _:
+                        return Ok(NOTHING)
+
+            bind = TargetHandler[_Wipe].vector(read=_Wipe.offset, write=partial(self.moved, attached))
             handle = point_handle(bind, size=HANDLE, space=Some(self.handle))
             return (
                 self.showing,
                 self.mirroring,
                 self.swapping,
                 GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(self.wiped(attached, context)), condition=Some(self.shown)),
-                overlaid(partial(self.read, identity), partial(_draw_compare, partial(self.compared, attached)), self.shown, refreshes),
+                overlaid(read, _draw_compare, self.shown, refreshes),
                 COMPARE_PROGRAMS,
             )
 

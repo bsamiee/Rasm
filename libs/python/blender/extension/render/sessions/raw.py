@@ -68,11 +68,12 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
     def available(self, scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
         """Returns a valid receipt, rendering the identical source scope at 32-bit multi-part EXR if it needs repair."""
         folder = self.job.raw_path / content_hash(str, scene.name).hex()
+        sample = SceneSample(frame)
         existing = tuple(sorted(folder.glob(f"{frame}-*.exr")))
         digest = catch(_file_digest, exception=OSError)
 
         def decoded(path: Path) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            return Multilayer.read(path).bind(lambda file: self._decoded(file, scene, frame))
+            return Multilayer.read(path).bind(lambda file: self._decoded(file, scene, sample.frame))
 
         def published(path: Path) -> None:
             target = folder / f"{frame}-{_file_digest(path)}.exr"
@@ -86,34 +87,30 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
                 self.identity.telemetry.logger.info("Temporal source captured", scene=scene.name, frame=frame, engine=scene.render.engine, seconds=perf_counter() - started)
                 return tiles
 
-            def rendered(temporary: TemporaryDirectory[str]) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-                with temporary as directory:
-                    path = Path(directory) / "capture.exr"
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                with TemporaryDirectory(dir=folder) as directory:
+                    path = Path(directory, "capture.exr")
                     return (
-                        capture_passes(self.identity, scene, frame, path, PyOpenColorIO.GetCurrentConfig(), vectors=scene.name == self.job.scene)
+                        capture_passes(self.identity, scene, sample.frame, path, PyOpenColorIO.GetCurrentConfig(), vectors=scene.name == self.job.scene)
                         .bind(lambda _: decoded(path))
                         .bind(lambda tiles: catch(published, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(lambda _: tiles))
                         .map(reported)
                     )
+            except OSError as error:
+                return Error(Fault.of(Reason.UNWRITABLE, folder, error))
 
-            def directory() -> TemporaryDirectory[str]:
-                folder.mkdir(parents=True, exist_ok=True)
-                return TemporaryDirectory(dir=folder)
-
-            return catch(directory, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).bind(rendered)
-
-        sample = SceneSample(frame)
         with ExitStack() as restored:
-            match SceneSample.of(scene):
-                case current if current != sample:
-                    SceneSample.preserve(restored, scene)
-                    sample.apply(scene)
-            cached = (answer for path in existing if digest(path) == Ok(path.stem.rpartition("-")[2]) and (answer := decoded(path)).is_ok())
-            return option.of_optional(next(cached, None)).default_with(captured)
+            if SceneSample.of(scene) != sample:
+                SceneSample.preserve(restored, scene)
+                sample.apply(scene)
+            receipt = next((answer for path in existing if digest(path) == Ok(path.stem.rpartition("-")[2]) and (answer := decoded(path)).is_ok()), None)
+            return option.of_optional(receipt).default_with(captured)
 
     def following(self, blend: Temporal) -> Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]]:
         """Replays reconstructed Combined, retaining the center and its immediate neighbors for consecutive deliveries."""
         receipts = lru_cache(maxsize=3)(self.available)
+        nearby = neighbors(self.job.frames, self.job.camera)
 
         def reconstructed(
             scene: bpy.types.Scene, current: Mapping[str, tuple[Tile, ...]], previous: Mapping[str, tuple[Tile, ...]] | None, following: Mapping[str, tuple[Tile, ...]] | None
@@ -133,15 +130,14 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
             return accumulated(accumulated(updated(layer, tile) for tile in tiles).map(lambda found: (layer, found)) for layer, tiles in current.items()).map(dict[str, tuple[Tile, ...]])
 
         def read(scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            def ensured(number: int | None) -> Outcome[Mapping[str, tuple[Tile, ...]] | None]:
-                return receipts(scene, number).map(lambda tiles: tiles) if number is not None else Ok(None)
+            if scene.name != self.job.scene:
+                return self.available(scene, frame)
+            previous, following = nearby(frame)
 
-            match scene.name:
-                case name if name == self.job.scene:
-                    previous, following = neighbors(self.job.frames, self.job.camera, frame)
-                    return joined(partial(reconstructed, scene), receipts(scene, frame), ensured(previous), ensured(following))
-                case _:
-                    return self.available(scene, frame)
+            def ensured(number: int | None) -> Outcome[Mapping[str, tuple[Tile, ...]] | None]:
+                return receipts(scene, number) if number is not None else Ok(None)
+
+            return receipts(scene, frame).bind(lambda center: joined(partial(reconstructed, scene, center), ensured(previous), ensured(following)))
 
         return read
 

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
-from functools import partial, reduce
+from functools import partial
 from pathlib import Path
 from typing import Literal, TYPE_CHECKING
 
@@ -24,7 +24,7 @@ from ...commands.operators import Command, Operator
 from ...commands.placements import idname, Placement
 from ...data.lifecycle.acquisitions import Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, each
 from ...data.rna.paths import rna_definition, Struct
 from ...errors import HostReason
 from ..drawing.handlers import DrawCallback, Overlay
@@ -148,10 +148,10 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
         names = tuple(identity.name(bpy.types.Operator, tool.key) for tool, _ in tools)
         with ExitStack() as stack:
 
-            def placed(prior: Outcome[None], entry: tuple[tuple[Tool[S], DrawCallback | None], str, str | None]) -> Outcome[None]:
+            def placed(entry: tuple[tuple[Tool[S], DrawCallback | None], str, str | None]) -> Outcome[None]:
                 (tool, pointer), name, previous = entry
                 first = previous is None
-                after = (set(self.after) or None) if previous is None else {previous}
+                after = (previous,) if previous is not None else set(self.after) or None
                 keymap = " ".join((self.space, *self.mode.to_list(), name))
 
                 def installed(cls: type[bpy.types.WorkSpaceTool]) -> Outcome[None]:
@@ -163,14 +163,13 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
                     )
 
                 return (
-                    prior
-                    .bind(lambda _: resolved(identity, tool.bindings))
+                    resolved(identity, tool.bindings)
                     .bind(lambda rows: stack.enter_context(tool_keymap(keymap, self.space, rows)))
                     .bind(lambda registered: self._tool_class(identity, tool, pointer, registered))
                     .bind(installed)
                 )
 
-            yield reduce(placed, zip(tools, names, (None, *names[:-1]), strict=True), Ok(None))
+            yield each(placed, zip(tools, names, (None, *names[:-1]), strict=True))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

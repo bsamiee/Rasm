@@ -1,10 +1,9 @@
 """Extension registration refusal rollback, PropertyGroup topo-sort, Resource renewal, typed Handlers, CliCommand, Identity naming, Telemetry, and Scheduler."""
 
 from base64 import b64encode
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
-from functools import partial
 from itertools import repeat
 import logging
 from pathlib import Path
@@ -107,16 +106,15 @@ class _Payload(msgspec.Struct, frozen=True, kw_only=True):
 
 @dataclass(frozen=True, slots=True)
 class _Work(WorkStep):
-    steps: Iterator[Callable[[], None]]
+    steps: Iterator[None]
 
     @override
     def advanced(self) -> Outcome[Option["_Work"]]:
-        match next(self.steps, None):
-            case None:
-                return Ok(NOTHING)
-            case step:
-                step()
-                return Ok(Some(_Work(self.steps)))
+        try:
+            next(self.steps)
+        except StopIteration:
+            return Ok(NOTHING)
+        return Ok(Some(self))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -311,10 +309,10 @@ def test_scheduler_and_telemetry_drain_bound_stalls_and_deduplicate_faults(tmp_p
         cleanup.callback(telemetry.logger.removeHandler, capture)
         steps: list[int] = []
         expected = (3, 2, 1)
-        settled(scheduler.waiting(_Work(partial(steps.append, value) for value in expected)))
+        settled(scheduler.waiting(_Work(map(steps.append, expected))))
         assert tuple(steps) == expected
 
-        refused(scheduler.waiting(_Work(repeat(lambda: None))), HostReason.LOCKED)
+        refused(scheduler.waiting(_Work(repeat(None))), HostReason.LOCKED)
 
         fault = Fault.of(Reason.INVALID, "probe", "bad input")
         assert telemetry.spanned("probe.fail", lambda: Error(fault)) == Error(fault)

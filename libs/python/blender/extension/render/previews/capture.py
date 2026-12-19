@@ -2,13 +2,14 @@
 
 from collections.abc import Callable
 from contextlib import ExitStack
-from enum import auto, StrEnum
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Final, Self
+from typing import Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -19,9 +20,10 @@ from rasm.imaging.files.multilayer import Multilayer
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.rendering.outputs import Output
 
-from ...data.ids.ownership import Ownership, Saved
+from ...data.ids.ownership import Saved, tracked
 from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Identity
+from ...errors import HostReason
 from ...nodes.groups import built
 from ...nodes.interface import Interface
 from ...nodes.reconcile import made
@@ -32,21 +34,6 @@ from ..compositor.entries import added_entry
 from ..outputs.file_nodes import FileItem, FileItems
 from ..outputs.formats import Colorspace, OutputFormat
 from ..outputs.paths import Pathed
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class CaptureItem(StrEnum):
-    """Image and value passes read from a temporary capture."""
-
-    IMAGE = auto()
-    VALUE = auto()
-    COVERAGE = auto()
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-CAPTURE: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="preview_capture", saved=Saved.NEVER)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -72,57 +59,49 @@ class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[object]], scene: bpy.types.Scene, /, *, size: tuple[int, int], value: Option[str]) -> Outcome[Readback]:
-    """Captures final compositor output and optional AOVs in one render."""
+    """Captures final compositor output and optional value and coverage passes in one render."""
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
     colorspace = bpy.data.colorspace.working_space
     domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
     fitted = with_alpha(typed_mix(bpy.types.NodeSocketColor, 1.0, domain, image, blend="MIX"), image["Alpha"])
 
-    def files() -> Outcome[Readback]:
+    try:
         with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:
-            passes = value.map(lambda name: {CaptureItem.VALUE: name, CaptureItem.COVERAGE: "Alpha"}).default_value({})
-            sources = {CaptureItem.IMAGE: fitted, **{key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in passes.items()}}
+            aovs = scene.view_layers[0].aovs
 
-            def declared(output: OutputFormat) -> Outcome[object]:
-                members = msgspec.structs.replace(output, color_mode="RGBA", color_management="OVERRIDE", use_exr_interleave=False, linear_colorspace_settings=Colorspace(name=colorspace)).members((
-                    "format",
-                ))
+            def added(name: str) -> Outcome[dict[str, Expr]]:
+                def named(aov: bpy.types.AOV) -> dict[str, Expr]:
+                    aov.name, aov.type = name, "VALUE"
+                    return {key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in (("value", name), ("coverage", "Alpha"))}
+
+                return tracked(release, aovs.remove, catch(aovs.add, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, scene, member=name))).map(named)
+
+            def attached(output: OutputFormat, passes: dict[str, Expr]) -> Outcome[bpy.types.SceneCompositorEffect]:
+                sources = {"image": fitted, **passes}
+                fmt = msgspec.structs.replace(output, color_mode="RGBA", color_management="OVERRIDE", use_exr_interleave=False, linear_colorspace_settings=Colorspace(name=colorspace))
                 sink = Expr(
                     kind=bpy.types.CompositorNodeOutputFile,
                     inputs=tuple(sources.items()),
-                    members={Pathed.directory.path: directory, Pathed.file_name.path: "", **members},
+                    members={Pathed.directory.path: directory, Pathed.file_name.path: "", **fmt.members(("format",))},
                     content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
                 )
-                return (
-                    built(CAPTURE.key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree, name=Some("Preview Capture"))
-                    .map(lambda graph: msgspec.structs.replace(graph, saved=Saved.NEVER))
-                    .bind(lambda graph: made(graph, identity))
-                    .bind(lambda tree: added_entry(release, scene, tree))
-                )
+                group = built("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
+                tree = group.bind(lambda graph: made(msgspec.structs.replace(graph, saved=Saved.NEVER, single=False), identity))
+                return tracked(release, bpy.data.node_groups.remove, tree).bind(partial(added_entry, release, scene))
 
-            def read(item: CaptureItem, *channels: str) -> Outcome[NDArray[numpy.float32]]:
+            def read(item: str, *channels: str) -> Outcome[NDArray[numpy.float32]]:
                 return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))
 
-            def covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32]) -> Option[NDArray[numpy.float32]]:
-                mask = coverage[..., 0] > 0.5
-                return Some(samples[..., 0][mask] / coverage[..., 0][mask])
+            def readback(_: object) -> Outcome[Readback]:
+                samples = value.map(lambda _: combined(_covered, read("value", "R"), read("coverage", "R"))).default_with(lambda: Ok(NOTHING))
+                return combined(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values), read("image", "R", "G", "B", "A"), samples)
 
-            def readback() -> Outcome[Readback]:
-                samples = combined(covered, read(CaptureItem.VALUE, "R"), read(CaptureItem.COVERAGE, "R")) if value.is_some() else Ok(NOTHING)
-                return combined(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values), read(CaptureItem.IMAGE, "R", "G", "B", "A"), samples)
-
-            match value:
-                case Some(name):
-                    aovs = scene.view_layers[0].aovs
-                    aov = aovs.add()
-                    release.callback(aovs.remove, aov)
-                    aov.name, aov.type = name, "VALUE"
-                case _:
-                    pass
-
-            return OutputFormat.exr(Output.DATA, layered=False).bind(declared).bind(lambda _: render(scene)).bind(lambda _: readback())
-
-    try:
-        return files()
+            return OutputFormat.exr(Output.DATA, layered=False).bind(lambda output: value.map(added).default_value(Ok({})).bind(partial(attached, output))).bind(lambda _: render(scene)).bind(readback)
     except OSError as cause:
         return Error(Fault.of(Reason.FAILED, scene, cause))
+
+
+def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], /) -> Option[NDArray[numpy.float32]]:
+    alpha = coverage[..., 0]
+    mask = alpha > 0.5
+    return Some(samples[..., 0][mask] / alpha[mask])

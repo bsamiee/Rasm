@@ -91,18 +91,12 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Samples the operations before the file's first 3D table on the stated lattice, then that table and the rest."""
-        name = Path(self.source).name
+        name, size = Path(self.source).name, self.lattice
 
         def built(parts: tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, NDArray[numpy.float32]]]]) -> Outcome[Expr]:
             head, suffix = parts
-            entering = (
-                option
-                .of_optional(self.lattice)
-                .filter(lambda _: len(head) > 0)
-                .map(lambda size: latticed("prefix", f"{name} Prefix", shell.config, head, Lattice(size=size, shaper=Rational()), shell.color))
-                .default_value(Ok(shell.color))
-            )
-            return entering.bind(lambda held: suffix.map(lambda table: tabled("source", name, *table, held, shell.config)).default_value(Ok(held)))
+            entering = latticed("prefix", f"{name} Prefix", shell.config, head, Lattice(size=size, shaper=Rational()), shell.color) if size is not None and len(head) else Ok(shell.color)
+            return entering.bind(lambda image: suffix.map(lambda table: tabled("source", name, *table, image, shell.config)).default_value(Ok(image)))
 
         return lookup_parts(shell.identity, self, shell.config).bind(built)
 
@@ -114,16 +108,18 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
     @override
     def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
         """Applies the file's operations before its first 3D table to the entering pixels in the LUT's colorspace, Nothing while a lattice samples them or the file holds none."""
-        return lookup_parts(stage.identity, self, stage.config).bind(
-            lambda parts: (
-                Ok(NOTHING)
-                if self.lattice is not None or not len(parts[0])
-                else pixels(stage.image)
-                .bind(lambda values: bracketed(stage.config, self.space, parts[0]).bind(lambda transform: converted(stage.config, transform, values)))
+        if self.lattice is not None:
+            return Ok(NOTHING)
+
+        def prepared(head: PyOpenColorIO.GroupTransform) -> Outcome[Option[Prepared]]:
+            return (
+                pixels(stage.image)
+                .bind(lambda values: bracketed(stage.config, self.space, head).bind(lambda transform: converted(stage.config, transform, values)))
                 .bind(lambda values: located(values, stage.image))
                 .map(Some)
             )
-        )
+
+        return lookup_parts(stage.identity, self, stage.config).bind(lambda parts: prepared(parts[0]) if len(parts[0]) else Ok(NOTHING))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -142,9 +138,14 @@ def cdl_transform(values: Mapping[Key, Value]) -> Outcome[PyOpenColorIO.CDLTrans
     )
 
 
+def _file_corrections(identity: Identity, path: str) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
+    """Reads the reloaded ASC correction list in file order."""
+    return reloaded(identity, path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved)))
+
+
 def named_corrections(identity: Identity, operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """ASC correction rows in file order, each value fixed to its file position."""
-    found = typed(str, operator, getattr(operator, "filepath", None)).bind(lambda path: reloaded(identity, path, PyOpenColorIO.GetCurrentConfig())).bind(lambda resolved: corrections(Path(resolved)))
+    found = typed(str, operator, getattr(operator, "filepath", None)).bind(partial(_file_corrections, identity))
     return choices((str(position), name.default_value(str(position + 1)), "", "NONE", position) for rows in found.to_option().to_list() for position, (name, _) in enumerate(rows))
 
 
@@ -162,7 +163,7 @@ def import_cdl(call: Call[Imported]) -> Outcome[Answer]:
         lambda correction, entry: entered(
             call.identity, entry, {SLOPE.key: tuple(correction.getSlope()), OFFSET.key: tuple(correction.getOffset()), POWER.key: tuple(correction.getPower()), SATURATION.key: correction.getSat()}
         ),
-        reloaded(call.identity, path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved))).bind(chosen),
+        _file_corrections(call.identity, path).bind(chosen),
         entry,
     ).map(lambda changed: Done() if changed else Unchanged(reason=f"{properties.name} holds the chosen correction"))
 
@@ -172,12 +173,12 @@ def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
     properties = call.properties
 
     def operations(held: PyOpenColorIO.CDLTransform) -> Outcome[PyOpenColorIO.GroupTransform]:
+        held.getFormatMetadata().setID(properties.name)
         match Source[properties.source]:
             case Source.SCENE_LINEAR:
                 config = PyOpenColorIO.GetCurrentConfig()
                 return bracketed(config, PyOpenColorIO.ROLE_COLOR_TIMING, held).bind(partial(processor, config)).map(PyOpenColorIO.Processor.createGroupTransform)
             case Source.CORRECTION:
-                held.getFormatMetadata().setID(properties.name)
                 return Ok(PyOpenColorIO.GroupTransform([held]))
 
     return (

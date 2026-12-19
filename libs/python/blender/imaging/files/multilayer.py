@@ -1,13 +1,13 @@
 """Multipart OpenEXR files holding passes under "<layer>.<channel>" names, header metadata, OpenEXR ID manifests, and Cryptomatte mattes."""
 
-from collections.abc import Buffer, Callable, Iterable, Mapping
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import replace
 from enum import IntEnum
 from functools import partial
 import io
 import itertools
 import pathlib
-import re
 import struct
 from types import MappingProxyType
 from typing import Annotated, Final, Self
@@ -18,15 +18,16 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
+import OpenEXR
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.stores import committed, content_hash, ContentHash
 
 from ..errors import ImagingReason
-from .formats import Deflate, Storage
-from .images import emitted, encode_subimages, headers, ImageFile, opened, read_file, read_pixels, Subimage
+from .formats import Deflate, Format, Storage
+from .images import encode_subimages, headers, ImageFile, opened, read_file, read_pixels, Subimage
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -92,24 +93,19 @@ class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Decoded manifest, or `CORRUPT_IMAGE` fault when size bounds, zlib stream, or binary framing are invalid.
         """
-        if len(data) < 8:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, "compressed IDManifest shorter than 8-byte header"))
-        (uncompressed_size,) = struct.unpack_from("<Q", data, 0)
-        compressed = data[8:]
-        if uncompressed_size == 0 or uncompressed_size > len(compressed) * 1032:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, f"implausible uncompressed IDManifest size {uncompressed_size}"))
+        corrupt = partial(Fault.of, ImagingReason.CORRUPT_IMAGE, subject)
         try:
+            (uncompressed_size,) = struct.unpack_from("<Q", data)
+            compressed = data[struct.calcsize("<Q") :]
+            if not 0 < uncompressed_size <= len(compressed) * 1032:
+                return Error(corrupt(f"implausible uncompressed IDManifest size {uncompressed_size}"))
             stream = zlib.decompressobj()
             payload = stream.decompress(compressed, uncompressed_size + 1)
-        except zlib.error as error:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, error))
-        if not stream.eof or len(payload) != uncompressed_size:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, f"decompressed IDManifest length {len(payload)} != declared {uncompressed_size}"))
-        try:
-            groups = parse_id_manifest(payload)
-        except (ValueError, struct.error, UnicodeDecodeError, IndexError) as error:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, error))
-        return Ok(cls(groups=groups))
+            if not stream.eof or len(payload) != uncompressed_size:
+                return Error(corrupt(f"decompressed IDManifest length {len(payload)} != declared {uncompressed_size}"))
+            return Ok(cls(groups=parse_id_manifest(payload)))
+        except (IndexError, ValueError, struct.error, zlib.error) as error:
+            return Error(corrupt(error))
 
     @classmethod
     def found(cls, file: "Multilayer", *, part: int = 0) -> Outcome[Option[Self]]:
@@ -139,12 +135,15 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def layers(self) -> tuple[Layer, ...]:
         """Part layers in channel order."""
-        return tuple(
-            Layer(part=index, name=name, channels=tuple(channel for owner, _, channel in names if owner == name))
-            for index, part in self.parts.items()
-            for names in (tuple(channel.rpartition(".") for channel in part.channelnames),)
-            for name in dict.fromkeys(owner for owner, _, _ in names)
-        )
+
+        def grouped(index: int, spec: OpenImageIO.ImageSpec) -> Iterator[Layer]:
+            layers: defaultdict[str, list[str]] = defaultdict(list)
+            for channel in spec.channelnames:
+                owner, _, leaf = channel.rpartition(".")
+                layers[owner].append(leaf)
+            return (Layer(part=index, name=owner, channels=tuple(channels)) for owner, channels in layers.items())
+
+        return tuple(itertools.chain.from_iterable(itertools.starmap(grouped, self.parts.items())))
 
     @classmethod
     def read(cls, path: pathlib.Path) -> Outcome[Self]:
@@ -234,72 +233,96 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         """Writes each group of passes as one file part, a lone pass naming its part, `storage` setting color pass type and compression, each plane read once as its part writes.
 
         Returns:
-            Path, or `UNWRITABLE` fault.
+            Path, `OUTSIDE` for an unsupported encoding, or an output fault.
         """
+        data = Storage()
 
-        def subimage(part: tuple[Pass, ...]) -> Subimage:
-            stored = replace(storage, compression=storage.compression.map(lambda held: Deflate() if any(held.lossy for item in part if item.role is PassRole.DATA) else held))
-            kept = {PassRole.COLOR: stored, PassRole.DATA: Storage()}
+        def subimage(writer: Format, part: tuple[Pass, ...]) -> Outcome[Subimage]:
+            roles = {item.role for item in part}
+            stored = replace(
+                storage, depth=storage.depth if PassRole.COLOR in roles else data.depth, compression=storage.compression.map(lambda held: Deflate() if PassRole.DATA in roles and held.lossy else held)
+            )
+            kept = {PassRole.COLOR: stored, PassRole.DATA: data}
             names, kinds = zip(*((f"{item.layer}.{channel}", OpenImageIO.TypeDesc(kept[item.role].depth.basetype)) for item in part for channel in item.channels))
             spec = OpenImageIO.ImageSpec(*size, len(names), kinds[0])
             spec.channelnames, spec.channelformats = names, kinds
-            return Subimage(
+            image = Subimage(
                 spec=spec,
                 attributes=(
-                    *stored.attributes,
                     *(("name", OpenImageIO.TypeString, item.layer) for item in part if len(part) == 1),
                     *((name, OpenImageIO.TypeString, text) for name, text in fields.items()),
+                    *stored.attributes,
                 ),
-                pixels=lambda: accumulated(plane(item).bind(kept[item.role].stored) for item in part).map(lambda planes: numpy.concatenate(planes, axis=-1)),
+                pixels=lambda: accumulated(plane(item).bind(kept[item.role].stored) for item in part).map(
+                    lambda planes: numpy.ascontiguousarray(planes[0]) if len(planes) == 1 else numpy.concatenate(planes, axis=-1)
+                ),
             )
+            return writer.stored(stored).map(lambda _: image)
 
-        return emitted(path, lambda _: tuple(map(subimage, parts)))
+        def encode(target: tuple[Format, OpenImageIO.ImageOutput]) -> Outcome[pathlib.Path]:
+            writer, output = target
+            if writer.name != "openexr":
+                return Error(Fault.of(Reason.OUTSIDE, path, writer.name, member="OpenEXR output"))
+            return accumulated(subimage(writer, part) for part in parts).bind(lambda images: committed(path, lambda stage: encode_subimages(path, stage, output, images)))
+
+        return Format.output(path).bind(encode)
 
     @staticmethod
     def rewritten(path: pathlib.Path, display: Option[OpenImageIO.ROI], channels: Callable[[tuple[str, ...]], tuple[str, ...]]) -> Outcome[pathlib.Path]:
-        """Rewrites windows to `display` in data window pixels and channel names through `channels`, each part keeping its header compression, skipping unchanged files.
+        """Rewrites display framing and channel names while preserving each stored channel's type.
+
+        Display-only changes copy the compressed pixels when the data windows agree. The callback receives each part's native channel names in file order.
 
         Returns:
-            Path, or `UNREADABLE` or `UNWRITABLE` fault.
+            Path, or the native read, rewrite, or publication fault.
         """
+        with_display = display.map(lambda frame: (((0, 0), (frame.width - 1, frame.height - 1)), numpy.array((-frame.xbegin, -frame.ybegin), dtype=numpy.int32)))
 
-        def replace_parts(parts: tuple[tuple[int, OpenImageIO.ImageSpec, tuple[str, ...]], ...]) -> Outcome[pathlib.Path]:
-            if display.is_none() and all(names == spec.channelnames for _, spec, names in parts):
-                return Ok(path)
+        def edit(part: OpenEXR.Part) -> tuple[dict[str, object], dict[str, str]]:
+            original = tuple(channel.name for channel in part.header["channels"])
+            targets = channels(original)
+            if len(set(targets)) != len(original):
+                raise ValueError(f"expected one distinct name per channel in part {part.name()!r}")
+            windows: dict[str, object] = {
+                key: value
+                for bounds, origin in with_display.to_list()
+                for lo, hi in (part.header["dataWindow"],)
+                for key, value in (("displayWindow", bounds), ("dataWindow", (origin, origin + (hi - lo))))
+                if not numpy.array_equal(part.header[key], value)
+            }
+            return windows, {name: target for name, target in zip(original, targets, strict=True) if name != target}
 
-            def encode(stage: pathlib.Path, image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
-                def selected(index: int, spec: OpenImageIO.ImageSpec) -> Outcome[Buffer | OpenImageIO.ImageInput | OpenImageIO.DeepData]:
-                    prior = image.spec(index, 0)
-                    match prior:
-                        case _ if prior.channelnames == spec.channelnames and (prior.x, prior.y) == (spec.x, spec.y):
-                            return Ok(image) if image.seek_subimage(index, 0) else Error(Fault.of(Reason.UNREADABLE, path, image.geterror(), member=f"subimage {index}"))
-                        case _ if prior.deep:
-                            pixels: Buffer | OpenImageIO.DeepData | None = image.read_native_deep_image(index, 0)
-                        case _:
-                            kinds = prior.get_channelformats()
-                            kind = prior.format if OpenImageIO.TypeDesc.all_types_equal(list(kinds)) else OpenImageIO.TypeFloat
-                            pixels = image.read_image(index, 0, 0, prior.nchannels, kind)
-                    return option.of_optional(pixels).to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror(), member=f"subimage {index}"))
+        def opened_exr[T](use: Callable[[OpenEXR.File], Outcome[T]], *, pixels: bool = False) -> Outcome[T]:
+            try:
+                source = OpenEXR.File(str(path), separate_channels=True, header_only=not pixels)
+            except (OSError, RuntimeError, ValueError) as error:
+                return Error(Fault.of(Reason.UNREADABLE, path, error))
+            with source:
+                return use(source)
 
-                def part(index: int, spec: OpenImageIO.ImageSpec, names: tuple[str, ...]) -> Subimage:
-                    match display:
-                        case Some(frame):
-                            spec.x, spec.y, spec.full_x, spec.full_y, spec.full_width, spec.full_height = -frame.xbegin, -frame.ybegin, 0, 0, frame.width, frame.height
-                        case _:
-                            pass
-                    spec.channelnames = names
-                    return Subimage(spec=spec, pixels=partial(selected, index, spec))
+        def planned(source: OpenEXR.File) -> Outcome[Callable[[pathlib.Path], Outcome[None]] | None]:
+            edits = tuple(map(edit, source.parts))
+            pixels = any(names or "dataWindow" in windows for windows, names in edits)
+            multilevel = next((tiles.mode for part in source.parts if isinstance(tiles := part.header.get("tiles"), OpenEXR.TileDescription) and tiles.mode != OpenEXR.ONE_LEVEL), None)
+            if pixels and multilevel is not None:
+                return Error(Fault.of(Reason.OUTSIDE, path, multilevel, member="single-level tiled OpenEXR for pixel rewrites"))
 
-                return (
-                    option
-                    .of_optional(OpenImageIO.ImageOutput.create(str(path)))
-                    .map(lambda output: encode_subimages(path, stage, output, tuple(itertools.starmap(part, parts))))
-                    .default_with(lambda: Error(Fault.of(Reason.UNWRITABLE, path, OpenImageIO.geterror())))
-                )
+            def stage_file(stage: pathlib.Path, file: OpenEXR.File) -> Outcome[None]:
+                parts = zip(file.parts, edits, strict=True)
+                if pixels:
+                    file = OpenEXR.File([OpenEXR.Part(part.header | windows, {names.get(name, name): ch for name, ch in part.channels.items()}) for part, (windows, names) in parts])
+                else:
+                    for part, (windows, _) in parts:
+                        part.header.update(windows)
+                file.write(str(stage))
+                return Ok(None)
 
-            return committed(path, lambda stage: opened(path, partial(encode, stage)))
+            return Ok(lambda stage: opened_exr(partial(stage_file, stage), pixels=pixels)) if any(windows or names for windows, names in edits) else Ok(None)
 
-        return opened(path, lambda image: Ok(tuple((index, spec, channels(spec.channelnames)) for index, spec in headers(image)))).bind(replace_parts)
+        try:
+            return opened_exr(planned).bind(lambda encode: Ok(path) if encode is None else committed(path, encode)).or_else_with(partial(_copied_manifest, path, display, channels))
+        except (RuntimeError, ValueError) as error:
+            return Error(Fault.of(Reason.UNWRITABLE, path, error))
 
 
 class Matte(msgspec.Struct, frozen=True, kw_only=True):
@@ -338,26 +361,30 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
             for index, spec in file.parts.items()
             if (multiview := spec.getattribute("multiView")) is not None
         )
-        layers = sorted(file.layers, key=lambda owner: owner.name)
-        views = {index: spec.get_string_attribute("view") for index, spec in file.parts.items()}
-        files = {view: replace(file, parts=MappingProxyType({index: spec for index, spec in file.parts.items() if views[index] == view})) for view in set(views.values())}
+        views: dict[int, str] = {}
+        parts: defaultdict[str, dict[int, OpenImageIO.ImageSpec]] = defaultdict(dict)
+        for index, spec in file.parts.items():
+            view = spec.get_string_attribute("view")
+            views[index] = view
+            parts[view][index] = spec
+        files = {view: replace(file, parts=MappingProxyType(specs)) for view, specs in parts.items()}
+
+        families: defaultdict[str, defaultdict[str, list[Layer]]] = defaultdict(partial(defaultdict, list))
+        components = "rgba"
+        for layer in sorted(file.layers, key=lambda owner: owner.name):
+            prefix, suffix = layer.name[:-2], layer.name[-2:]
+            if len(suffix) == 2 and suffix.isascii() and suffix.isdecimal():
+                folded = {channel.casefold(): channel for channel in layer.channels}
+                if all(key in folded for key in components):
+                    families[prefix][views[layer.part]].append(replace(layer, channels=tuple(folded[key] for key in components)))
         entries = catch(msgspec.json.Decoder(dict[str, Annotated[str, msgspec.Meta(pattern="^[0-9a-fA-F]{8}$")]]).decode, exception=msgspec.DecodeError)
 
         def decoded(name: str, manifest: str) -> Outcome[tuple[Self, ...]]:
-            ranks = tuple(
-                replace(layer, channels=tuple(folded[key] for key in "rgba"))
-                for layer in layers
-                if re.fullmatch(f"{re.escape(name)}[0-9]{{2}}", layer.name) and (folded := {channel.casefold(): channel for channel in layer.channels}).keys() >= set("rgba")
-            )
             return (
                 entries(manifest)
                 .map_error(partial(Fault.of, Reason.UNREADABLE, file.path))
                 .map(lambda codes: MappingProxyType({entity: code ^ (code >> 23 & 0xFF in {0, 0xFF}) << 23 for entity, digits in codes.items() for code in (int(digits, 16),)}))
-                .map(
-                    lambda ids: tuple(
-                        cls(name=name, ids=ids, ranks=tuple(rank for rank in ranks if views[rank.part] == view), file=files[view]) for view in dict.fromkeys(views[rank.part] for rank in ranks)
-                    )
-                )
+                .map(lambda ids: tuple(cls(name=name, ids=ids, ranks=tuple(ranks), file=files[view]) for view, ranks in families[name].items()))
             )
 
         return accumulated((*refused, *itertools.starmap(decoded, jobs))).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
@@ -407,12 +434,63 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
         return (
             self.file
             .planes((rank, rank.channels) for rank in self.ranks)
-            .map(lambda ranked: numpy.concatenate(ranked, axis=-1))
+            .map(lambda ranked: ranked[0] if len(ranked) == 1 else numpy.concatenate(ranked, axis=-1))
             .map(lambda stacked: (stacked.view(numpy.uint32)[..., 0::2], stacked[..., 1::2]))
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _copied_manifest(path: pathlib.Path, display: Option[OpenImageIO.ROI], channels: Callable[[tuple[str, ...]], tuple[str, ...]], faults: Faults) -> Outcome[pathlib.Path]:
+    cause = faults[0].cause
+    if not isinstance(cause, RuntimeError) or not str(cause).startswith("unsupported attribute type: "):
+        return Error(faults)
+
+    def planned(image: OpenImageIO.ImageInput) -> Outcome[tuple[OpenImageIO.ImageSpec, ...]]:
+        parts = tuple(spec for _, spec in headers(image))
+        if any(channels(spec.channelnames) != spec.channelnames for spec in parts):
+            return Error(faults)
+        match display:
+            case Some(frame):
+                origin = -frame.xbegin, -frame.ybegin
+                window = 0, 0, frame.width, frame.height
+            case _:
+                return Ok(())
+        if any((spec.x, spec.y) != origin for spec in parts):
+            return Error(faults)
+        if all((spec.full_x, spec.full_y, spec.full_width, spec.full_height) == window for spec in parts):
+            return Ok(())
+        compatible = (
+            str(cause) == "unsupported attribute type: idmanifest"
+            and not OpenImageIO.get_int_attribute("openexr:core")
+            and not any(spec.getattribute("openexr:roundingmode") is not None or (spec.tile_width and spec.get_string_attribute("textureformat")) for spec in parts)
+            and any(field.name.casefold() in ID_MANIFEST_ATTRIBUTES for spec in parts for field in spec.extra_attribs)
+        )
+        if not compatible:
+            return Error(faults)
+        for spec in parts:
+            spec.full_x, spec.full_y, spec.full_width, spec.full_height = window
+        return Ok(parts)
+
+    def copied(specs: tuple[OpenImageIO.ImageSpec, ...]) -> Outcome[pathlib.Path]:
+        if not specs:
+            return Ok(path)
+
+        def encode(stage: pathlib.Path, image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
+            def positioned(index: int) -> Outcome[OpenImageIO.ImageInput]:
+                return Ok(image).filter_with(lambda held: held.seek_subimage(index, 0), lambda held: Fault.of(Reason.UNREADABLE, path, held.geterror(), member=f"subimage {index}"))
+
+            parts = tuple(Subimage(spec=spec, pixels=partial(positioned, index)) for index, spec in enumerate(specs))
+            return (
+                option.of_optional(OpenImageIO.ImageOutput.create(image.format_name()))
+                .to_result_with(lambda: Fault.of(Reason.UNWRITABLE, path, OpenImageIO.geterror()))
+                .bind(lambda output: encode_subimages(path, stage, output, parts))
+            )
+
+        return committed(path, lambda stage: opened(path, partial(encode, stage)))
+
+    return opened(path, planned).bind(copied)
 
 
 def frozen_metadata_value(value: object) -> object:
@@ -487,15 +565,8 @@ def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
         encoding_scheme = read_pascal_string(stream)
         storage_scheme = read_exact(stream, 1, "storage scheme")[0]
         table_size = read_count(stream, "table size")
-
-        def read_delta() -> int:
-            match storage_scheme:
-                case 0:
-                    return int(struct.unpack("<Q", read_exact(stream, 8, "64-bit ID"))[0])
-                case 1:
-                    return int(struct.unpack("<I", read_exact(stream, 4, "32-bit ID"))[0])
-                case _:
-                    return read_varint(stream)
+        codec = {0: struct.Struct("<Q"), 1: struct.Struct("<I")}.get(storage_scheme)
+        read_delta: Callable[[], int] = partial(read_varint, stream) if codec is None else lambda: int(codec.unpack(read_exact(stream, codec.size, "ID"))[0])
 
         def lookup_string(index: int) -> str:
             if index >= len(mapping):

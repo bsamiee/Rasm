@@ -24,7 +24,7 @@ from .tiles import rng, Seed, uniforms
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Moments = tuple[int, NDArray[numpy.float64], NDArray[numpy.float64]]
+type _Moments = tuple[int, NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -54,8 +54,7 @@ class Estimate[T](msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @staticmethod
     def streamed(observations: Iterable[NDArray[numpy.float64]], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
         """Accumulates replicate mean and standard error of the mean in O(1) working memory via Welford's online algorithm."""
-        initial: Moments | None = None
-        return estimate(reduce(welford_step, observations, initial), precision)
+        return _estimate(_moments(observations), precision)
 
     @staticmethod
     def of(replicates: NDArray[numpy.float64], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
@@ -92,7 +91,7 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         radius = self.size / 2.0
         columns = numpy.arange(math.floor(bounds.left / self.spacing - radius) - 1, math.floor(bounds.right / self.spacing + radius) + 1, dtype=numpy.int64)
         rows = numpy.arange(math.floor(bounds.bottom / self.spacing - radius) - 1, math.floor(bounds.top / self.spacing + radius) + 1, dtype=numpy.int64)
-        return numpy.stack(numpy.meshgrid(columns, rows), axis=-1).reshape(-1, 2)
+        return numpy.stack(numpy.broadcast_arrays(columns, rows[:, None]), axis=-1).reshape(-1, 2)
 
     def occupied(self, cells: NDArray[numpy.int64], stream: int) -> tuple[NDArray[numpy.int64], NDArray[numpy.float64]]:
         """Returns the cells holding a disc with their six uniforms: presence, size, gain, tone, and two center offsets."""
@@ -129,23 +128,25 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         def computed() -> T:
             cells, values = self.occupied(self.covering(raster.bounds), stream)
             centers, radii, gains = self._placements(cells, values)
-            paints = numpy.column_stack((numpy.ones(len(values)), numpy.fromiter(map(paint, values[:, 3].tolist()), dtype=numpy.float64, count=len(values))))
+            paints = numpy.fromiter(map(paint, values[:, 3].tolist()), dtype=numpy.float64, count=len(values))
             step, (height, width) = raster.step, raster.shape
-            area = float(numpy.prod(step))
+            origin = (raster.bounds.left, raster.bounds.bottom)
+            pixel_area = numpy.prod(step)
+            area = math.pi * radii**2 * gains
 
             def replicated(replicate: int) -> NDArray[numpy.float64]:
                 rotation = uniforms(numpy.column_stack((cells, numpy.full((len(cells), 2), (precision.seed, replicate)))), stream, 2)
                 net = (precision.points(2, replicate) + rotation[:, None]) % 1.0
                 radial, angle = numpy.sqrt(net[..., 0]), math.tau * net[..., 1]
-                points = (centers[:, None] + radii[:, None, None] * radial[..., None] * numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=-1)).reshape(-1, 2)
-                profile = numpy.ones_like(radial) if self.softness == 0.0 else smoothstep(numpy.minimum((1.0 - radial) / self.softness, 1.0))
-                masses = ((profile * (math.pi * radii**2 * gains / (area * net.shape[1]))[:, None])[..., None] * paints[:, None]).reshape(-1, 2)
-                columns = numpy.floor((points[:, 0] - raster.bounds.left) / step[0]).astype(numpy.intp)
-                rows = height - 1 - numpy.floor((points[:, 1] - raster.bounds.bottom) / step[1]).astype(numpy.intp)
-                inside = (columns >= 0) & (columns < width) & (rows >= 0) & (rows < height)
-                bins = (rows * width + columns)[inside]
-                binned = tuple(numpy.bincount(bins, weights=channel[inside], minlength=height * width) for channel in masses.T)
-                return numpy.stack(binned, axis=-1, dtype=numpy.float64).reshape(height, width, 2)
+                offsets = (radii[:, None] * radial)[..., None] * numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=-1)
+                columns, bottom_rows = numpy.moveaxis(numpy.floor((centers[:, None] + offsets - origin) / step).astype(numpy.intp), -1, 0)
+                inside = numpy.nonzero((columns >= 0) & (columns < width) & (bottom_rows >= 0) & (bottom_rows < height))
+                bins = (height - 1 - bottom_rows[inside]) * width + columns[inside]
+                mass = area[inside[0]] / (pixel_area * net.shape[1])
+                if self.softness:
+                    mass = mass * smoothstep(numpy.minimum((1.0 - radial[inside]) / self.softness, 1.0))
+                channels = (numpy.bincount(bins, weights=weights, minlength=height * width) for weights in (mass, mass * paints[inside[0]]))
+                return numpy.stack(tuple(channels), axis=-1, dtype=numpy.float64).reshape(height, width, 2)
 
             return collect(map(replicated, range(precision.replicates)))
 
@@ -161,49 +162,53 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def welford_step(state: Moments | None, observation: NDArray[numpy.float64]) -> Moments:
-    """Advances Welford moments in two arrays owned by the stream."""
-    sample = numpy.asarray(observation, dtype=numpy.float64)
-    match state:
-        case None:
-            return 1, sample.copy(), numpy.zeros_like(sample)
-        case _:
-            count, mean, squared = state
-            delta = sample - mean
-            updated = numpy.add(mean, delta / (count + 1), out=mean)
-            return count + 1, updated, numpy.add(squared, delta * (sample - updated), out=squared)
+def _moments(observations: Iterable[NDArray[numpy.float64]]) -> _Moments | None:
+    """Accumulates Welford moments in coordinates centered on the first observation."""
+    samples = iter(observations)
+    first = next(samples, None)
+    if first is None:
+        return None
+    origin = numpy.array(first, dtype=numpy.float64, copy=True)
+
+    def updated(state: _Moments, sample: NDArray[numpy.float64]) -> _Moments:
+        count, anchor, mean, squared = state
+        delta = numpy.asarray(sample, dtype=numpy.float64) - anchor - mean
+        change = delta / (count + 1)
+        return count + 1, anchor, mean + change, squared + (delta * (count / (count + 1))) * delta
+
+    zero = numpy.zeros_like(origin)
+    return reduce(updated, samples, (1, origin, zero, zero))
 
 
-def estimate(state: Moments | None, precision: Precision) -> Estimate[NDArray[numpy.float64]]:
-    """Computes standard error from the online sum of squared deviations."""
-    match state:
-        case (count, mean, squared) if count >= 2:
-            sem = numpy.sqrt(numpy.maximum(squared / ((count - 1) * count), 0.0))
-            return Estimate(value=mean, standard_error=numpy.asarray(sem, dtype=numpy.float64), precision=precision)
-        case _:
-            count = 0 if state is None else state[0]
-            raise ValueError(f"Expected at least two observations, received {count}")
+def _estimate(state: _Moments | None, precision: Precision) -> Estimate[NDArray[numpy.float64]]:
+    """Returns replicate standard error from a sample variance."""
+    if state is None:
+        raise ValueError("Expected at least two observations, received 0")
+    count, origin, mean, squared = state
+    if count < 2:
+        raise ValueError(f"Expected at least two observations, received {count}")
+    return Estimate(value=numpy.asarray(origin + mean), standard_error=numpy.asarray(numpy.sqrt(squared / ((count - 1) * count))), precision=precision)
 
 
 def stream_outcomes(observations: Iterable[Outcome[NDArray[numpy.float64]]], precision: Precision) -> Outcome[Estimate[NDArray[numpy.float64]]]:
     """Streams fallible replicate observations through Welford online mean/variance, retaining all faults in order without stacking replicates."""
-    type State = Outcome[Moments | None]
+    faults: list[Fault] = []
 
-    def fold(state: State, result: Outcome[NDArray[numpy.float64]]) -> State:
-        match result:
-            case Error(other):
-                match state:
-                    case Error(faults):
-                        first, *rest = faults
-                        return Error((first, *rest, *other))
-                    case _:
-                        return Error(other)
-            case Ok(sample):
-                return state.map(lambda moments: welford_step(moments, sample))
+    def samples() -> Iterator[NDArray[numpy.float64]]:
+        for result in observations:
+            match result:
+                case Error(other):
+                    faults.extend(other)
+                case Ok(sample):
+                    if not faults:
+                        yield sample
 
-    initial: State = Ok(None)
-    measured = catch(estimate, exception=ValueError)
-    return reduce(fold, observations, initial).bind(lambda state: measured(state, precision).map_error(partial(Fault.of, Reason.FAILED, precision)))
+    moments = _moments(samples())
+    match faults:
+        case [first, *rest]:
+            return Error((first, *rest))
+        case _:
+            return catch(_estimate, exception=ValueError)(moments, precision).map_error(partial(Fault.of, Reason.FAILED, precision))
 
 
 def placement[V: Arithmetic](
@@ -270,15 +275,16 @@ def footprint(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.fl
 
 def footprints(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], raster: Raster, precision: Precision) -> Iterator[Outcome[NDArray[numpy.float64]]]:
     """Yields each independently sampled pixel footprint for joint propagation through nonlinear operations."""
-    corners, step = raster.corners, raster.step
-    _, columns = raster.shape
+    x, y = raster.axes(0.0, 1.0)
+    step = raster.step
 
-    def replicated(net: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
-        return accumulated(field((row[:, None] + net * step).reshape(-1, 2)).map(lambda values: values.reshape(columns, len(net), -1).mean(axis=1)) for row in corners).map(
-            lambda rows: numpy.stack(rows, dtype=numpy.float64)
-        )
+    def replicated(offsets: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
+        across, up = x[:, None] + offsets[:, 0], offsets[:, 1]
+        return accumulated(
+            field(numpy.stack(numpy.broadcast_arrays(across, row + up), axis=-1).reshape(-1, 2)).map(lambda values: values.reshape(len(x), len(offsets), -1).mean(axis=1)) for row in y
+        ).map(partial(numpy.stack, dtype=numpy.float64))
 
-    return (replicated(precision.points(2, replicate)) for replicate in range(precision.replicates))
+    return (replicated(precision.points(2, replicate) * step) for replicate in range(precision.replicates))
 
 
 def transmitted(gains: NDArray[numpy.float64], coverage: NDArray[numpy.float64]) -> NDArray[numpy.float64]:

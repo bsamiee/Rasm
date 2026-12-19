@@ -3,14 +3,13 @@
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from functools import cache, cached_property, partial, reduce
-from itertools import starmap, takewhile
+from itertools import takewhile
 from pathlib import Path
 import shutil
-from types import MappingProxyType
 from typing import Annotated, Final, Literal, override
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Nothing, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -31,7 +30,6 @@ from ...data.lifecycle.registration import Acquisitions, Subscription
 from ...data.rna.conditions import Condition, Setting
 from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.paths import id_data, RnaPath, Struct
-from ...data.rna.snapshots import assigned
 from ...nodes.addressing import interface_sockets, owned
 from ...nodes.sockets import socket_at
 from ...nodes.trees import active_output, feeds
@@ -180,11 +178,12 @@ class DisplayFollowing(msgspec.Struct, frozen=True, kw_only=True):
         def scene_followed(scene: bpy.types.Scene) -> Outcome[bool]:
             selected = self.entries(identity, scene) if self.entries is not None else None
             held = {node: entry for entry, node in displays(identity, scene, entries=selected, node_key=self.node_key)}
+            on_match = self.on_match
 
-            def synced(node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
-                return self.on_match(identity, scene, held[node], node, view) if self.on_match is not None else Ok(True)
+            def synced(matched: tuple[tuple[bpy.types.CompositorNodeConvertToDisplay, DisplayView], ...]) -> Outcome[bool]:
+                return Ok(bool(matched)) if on_match is None else accumulated(on_match(identity, scene, held[node], node, view) for node, view in matched).map(lambda _: bool(matched))
 
-            return followed(scene, held).bind(lambda matched: accumulated(starmap(synced, matched)).map(lambda results: bool(matched) or any(results)))
+            return followed(scene, held).bind(synced)
 
         def sync_displays() -> Outcome[Option[str]]:
             return accumulated(map(scene_followed, bpy.data.scenes)).map(lambda changed: Some("Follow Display Device") if any(changed) else NOTHING)
@@ -206,26 +205,20 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
 
     def formed(self, context: bpy.types.Context) -> bool:
         """Whether the context scene's preview forms the frame into an HDR display space, absolute PQ under `absolute`, without mutating RNA or sampling curves."""
-        config = PyOpenColorIO.GetCurrentConfig()
-        source: Option[ColorOrigin] = linear_space(config)
-        return (
-            option
-            .of_optional(context.scene)
-            .bind(
-                lambda scene: (
-                    flow(config, (entry for entry in scene.compositor_effects if entry.enable_for_preview), source)
-                    .default_value(source)
-                    .bind(
-                        lambda origin: (
-                            Some(origin) if isinstance(origin, DisplayView) else color_space(config, origin).to_option().filter(lambda space: not space.isData()).map(lambda _: bare_view(scene))
-                        )
-                    )
-                )
-            )
-            .bind(lambda view: view.colorspace(config))
-            .filter(pq if self.absolute else hdr)
-            .is_some()
-        )
+
+        def preview(scene: bpy.types.Scene) -> Option[PyOpenColorIO.ColorSpace]:
+            config = PyOpenColorIO.GetCurrentConfig()
+            source: Option[ColorOrigin] = linear_space(config)
+            entries = (entry for entry in scene.compositor_effects if entry.enable_for_preview)
+            match flow(config, entries, source).default_value(source):
+                case Some(DisplayView() as view):
+                    return view.colorspace(config)
+                case Some(str(name)):
+                    return named_space(config, name).filter(lambda space: not space.isData()).bind(lambda _: bare_view(scene).colorspace(config))
+                case _:
+                    return NOTHING
+
+        return option.of_optional(context.scene).bind(preview).filter(pq if self.absolute else hdr).is_some()
 
     @override
     def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
@@ -292,7 +285,15 @@ def viewed(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | 
     white_balance = (
         catch(white_of, exception=msgspec.ValidationError)(settings.white_balance_temperature, settings.white_balance_tint).to_option().to_optional() if settings.use_white_balance else None
     )
-    curves = settings.curve_mapping if settings.use_curve_mapping else None
+    table, levels, preserves_hue = (
+        (
+            sampled_curve_mapping(curves),
+            ((curves.black_level.r, curves.black_level.g, curves.black_level.b), (curves.white_level.r, curves.white_level.g, curves.white_level.b)),
+            curves.tone == "FILMLIKE",
+        )
+        if settings.use_curve_mapping and (curves := settings.curve_mapping) is not None
+        else (None, None, False)
+    )
     return DisplayView(
         display=holder.display_settings.display_device,
         view=settings.view_transform,
@@ -300,9 +301,9 @@ def viewed(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | 
         exposure=settings.exposure,
         gamma=settings.gamma,
         white_balance=white_balance,
-        curve_lut=sampled_curve_mapping(curves) if curves is not None else None,
-        curve_levels=(((curves.black_level.r, curves.black_level.g, curves.black_level.b), (curves.white_level.r, curves.white_level.g, curves.white_level.b)) if curves is not None else None),
-        curve_preserves_hue=curves is not None and curves.tone == "FILMLIKE",
+        curve_lut=table,
+        curve_levels=levels,
+        curve_preserves_hue=preserves_hue,
     )
 
 
@@ -320,11 +321,6 @@ def view_members(view: DisplayView, /, *, emulation: EmulationMode = "AUTO", ton
     return {("display_settings", "display_device"): view.display, ("display_settings", "emulation"): emulation, **{("view_settings", member): value for member, value in viewing.items()}}
 
 
-def displayed(scene: bpy.types.Scene, view: DisplayView, /, *, emulation: EmulationMode = "AUTO") -> Outcome[None]:
-    """Writes a view to the scene in host order, preserving host display emulation."""
-    return assigned(scene, view_members(view, emulation=emulation))
-
-
 def followed(scene: bpy.types.Scene, nodes: Iterable[bpy.types.CompositorNodeConvertToDisplay]) -> Outcome[tuple[tuple[bpy.types.CompositorNodeConvertToDisplay, DisplayView], ...]]:
     """Writes the scene display device to each display node showing another, returning each written node with the view Blender matched."""
     display = str(scene.display_settings.display_device)
@@ -336,12 +332,7 @@ def displays(
 ) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
     """Returns compositor effects in stack order owning a `CompositorNodeConvertToDisplay` node at `node_key`."""
     candidates = scene.compositor_effects if entries is None else entries
-    return tuple(
-        (entry, node)
-        for entry in candidates
-        for group in option.of_optional(entry.node_group).to_list()
-        for node in option.of_optional(owned(group, identity).get(node_key)).bind(lambda found: option.of_optional(try_downcast(bpy.types.CompositorNodeConvertToDisplay, found))).to_list()
-    )
+    return tuple((entry, node) for entry in candidates if (group := entry.node_group) is not None if isinstance(node := owned(group, identity).get(node_key), bpy.types.CompositorNodeConvertToDisplay))
 
 
 def current_view(
@@ -393,63 +384,63 @@ def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket:
     completed: dict[TraceState, Option[ColorOrigin]] = {}
 
     @cache
-    def linked(owner: bpy.types.NodeTree) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
-        return feeds((owner,))
+    def linked(owner: bpy.types.NodeTree | None) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
+        return feeds((owner,) if owner is not None else ())
 
-    def sources(
-        inlet: bpy.types.NodeSocket, stack: tuple[bpy.types.CompositorNodeGroup, ...], fed: Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]
-    ) -> tuple[Option[ColorOrigin], tuple[TraceState, ...]]:
-        match inlet.is_output, inlet.node, stack:
-            case False, _, _:
-                return linear, tuple((outlet, stack) for _, outlet in fed.get(inlet, ()))
-            case _, bpy.types.Node(mute=True) as node, _:
+    def sources(inlet: bpy.types.NodeSocket, stack: tuple[bpy.types.CompositorNodeGroup, ...]) -> Option[ColorOrigin] | tuple[TraceState, ...]:
+        fed = linked(stack[-1].node_tree if stack else tree)
+        match inlet.is_output, inlet.node:
+            case False, _:
+                return tuple((outlet, stack) for _, outlet in fed.get(inlet, ())) or linear
+            case _, bpy.types.Node(mute=True) as node:
                 source = next((link.from_socket for link in node.internal_links if link.to_socket == inlet), None)
-                return linear, ((source, stack),) if source is not None else ()
-            case _, bpy.types.NodeGroupInput(), ():
-                return entering(inlet.identifier), ()
-            case _, bpy.types.NodeGroupInput(), (*enclosing, parent):
-                source = socket_at(parent.inputs, inlet.identifier).to_option().to_optional()
-                return NOTHING, ((source, tuple(enclosing)),) if source is not None else ()
-            case _, bpy.types.CompositorNodeConvertToDisplay(inputs=bpy.types.bpy_prop_collection() as inputs) as display, _:
+                return ((source, stack),) if source is not None else linear
+            case _, bpy.types.NodeGroupInput() if stack:
+                enclosing, parent = stack[:-1], stack[-1]
+                return tuple((held, enclosing) for held in socket_at(parent.inputs, inlet.identifier).to_option().to_list()) or NOTHING
+            case _, bpy.types.NodeGroupInput():
+                return entering(inlet.identifier)
+            case _, bpy.types.CompositorNodeConvertToDisplay(inputs=bpy.types.bpy_prop_collection() as inputs) as display:
                 invert = inputs["Invert"]
-                return (NOTHING if invert in fed else linear if invert.default_value else Some(bare_view(display))), ()
-            case _, bpy.types.CompositorNodeConvertColorSpace(to_color_space=name, to_interop_id=interop), _:
-                return named_space(config, name, interop_id=str(interop)).map(PyOpenColorIO.ColorSpace.getName), ()
-            case _, bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True, name=name))), _:
-                return color_space(config, name).to_option().map(PyOpenColorIO.ColorSpace.getName), ()
-            case _, bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node, _:
-                source = active_output(inner).bind(lambda output: socket_at(output.inputs, inlet.identifier)).to_option().to_optional()
-                return linear, ((source, (*stack, node)),) if source is not None else ()
-            case _, bpy.types.Node() as node, _:
-                return linear, tuple((held, stack) for held in node.inputs if isinstance(held, bpy.types.NodeSocketColor))
+                match invert:
+                    case bpy.types.NodeSocketBool() if invert in fed:
+                        return NOTHING
+                    case bpy.types.NodeSocketBool(default_value=True):
+                        return linear
+                    case _:
+                        return Some(bare_view(display))
+            case _, bpy.types.CompositorNodeConvertColorSpace() as conversion:
+                target = named_space(config, conversion.to_color_space, interop_id=str(conversion.to_interop_id))
+                input_space = named_space(config, conversion.from_color_space, interop_id=str(conversion.from_interop_id)).filter(PyOpenColorIO.ColorSpace.isData)
+                return target.filter(PyOpenColorIO.ColorSpace.isData).or_else(input_space).or_else(target).map(PyOpenColorIO.ColorSpace.getName)
+            case _, bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True) as settings)):
+                return named_space(config, settings.name, interop_id=str(settings.interop_id)).map(PyOpenColorIO.ColorSpace.getName)
+            case _, bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node:
+                outlets = active_output(inner).bind(lambda output: socket_at(output.inputs, inlet.identifier)).to_option()
+                return tuple((held, (*stack, node)) for held in outlets.to_list()) or linear
+            case _, bpy.types.Node() as node:
+                return tuple((held, stack) for held in node.inputs if isinstance(held, bpy.types.NodeSocketColor)) or linear
             case _:
-                return linear, ()
+                return linear
 
     def resolve(state: TraceState, active: frozenset[TraceState]) -> Option[ColorOrigin]:
-        def inferred() -> Option[ColorOrigin]:
-            inlet, stack = state
-            owner = stack[-1].node_tree if stack else tree
-            fallback, children = sources(inlet, stack, linked(owner) if owner is not None else MappingProxyType({}))
-            visited = active | {state}
-
-            def merging(agreed: Option[ColorOrigin], child: TraceState) -> Option[ColorOrigin]:
-                return agreed.bind(lambda origin: resolve(child, visited).filter(lambda value: origin == value))
-
-            match children:
-                case (first, *rest):
-                    return reduce(merging, rest, resolve(first, visited))
-                case _:
-                    return fallback
-
         match completed.get(state):
-            case cached if cached is not None:
-                return cached
-            case _ if state in active:
+            case None if state in active:
                 return NOTHING
-            case _:
-                result = inferred()
+            case None:
+                visited = active | {state}
+                match sources(*state):
+                    case (first, *rest):
+                        initial = resolve(first, visited)
+                        result = initial.filter(lambda _: all(resolve(child, visited) == initial for child in rest))
+                    case Some() | Nothing() as origin:
+                        result = origin
+                    case _:
+                        result = NOTHING
                 completed[state] = result
                 return result
+            case cached:
+                return cached
 
     return resolve((socket, ()), frozenset())
 
@@ -471,8 +462,9 @@ def flow(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneComposit
                 linear: Option[ColorOrigin] = linear_space(config)
                 return Some(
                     active_output(tree)
+                    .bind(lambda output: socket_at(output.inputs, socket.identifier))
+                    .map(lambda outlet: trace_origin(config, tree, outlet, lambda identifier: incoming if identifier == first else linear))
                     .to_option()
-                    .map(lambda output: trace_origin(config, tree, output.inputs[socket.identifier], lambda identifier: incoming if identifier == first else linear))
                     .default_value(linear)
                 )
             case _:
@@ -496,7 +488,6 @@ __all__ = [
     "EmulationMode",
     "HdrWindow",
     "current_view",
-    "displayed",
     "displays",
     "entering_space",
     "flow",

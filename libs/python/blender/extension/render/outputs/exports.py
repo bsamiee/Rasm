@@ -8,6 +8,8 @@ from typing import Annotated, Final
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import basis, captured_scene_source, converted, converted_image, DisplayView
@@ -16,6 +18,7 @@ from rasm.imaging.files.documents import Document, LinearRaw
 from rasm.imaging.files.formats import Compression, Format, Storage
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.files.multilayer import Multilayer
+from rasm.imaging.geometry.lenses import Optics
 from rasm.records.faults import Fault, joined, Outcome, Reason
 
 from ...commands.invocations import Save
@@ -29,7 +32,7 @@ from ...data.rna.paths import rooted
 from ...errors import HostReason
 from ..color.buffers import read
 from ..color.spaces import viewed
-from .frames import CompletedRender
+from .frames import CompletedRender, RenderSource
 from .results import RENDER_ORIGINS
 
 IDLE: Final = Job(kind="RENDER")
@@ -139,7 +142,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return {
                 "display": PyOpenColorIO.GetCurrentConfig().getDefaultDisplay(),
                 "depth": (depth if depth in writer.depths else writer.depths[0]).name,
-                "use_compression": selected_compression(properties).map(lambda chosen: chosen.filter(lambda held: held in writer.compressions).is_some()).default_value(value=False),
+                "use_compression": selected_compression(properties).map(lambda chosen: chosen.filter(lambda held: writer.name in held.writers).is_some()).default_value(value=False),
             }
 
         return Operator.of(Still, condition=Some(IDLE), invoke=Some(Save[Still](extensions=lambda properties: WRITERS[properties.format].suffixes)), seed=Some(seeded), options=frozenset())(
@@ -158,26 +161,18 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         target = call.paths[0]
 
         def exported(source: CompletedRender) -> Outcome[Done]:
-            return (
-                source.raw
-                .to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="raw render source"))
-                .bind(
-                    lambda raw: joined(
-                        lambda file, exposure, optics, interchange: LinearRaw(make="Blender", model=bpy.app.version_string, exposure=exposure.exposure, optics=optics).written(
-                            target, file.pixels[..., :3], interchange
-                        ),
-                        source.source(view=call.properties.selected_view).bind(
-                            lambda file: source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(HostReason.REQUIRED, "color encoding for Linear Raw DNG")).bind(
-                                lambda program: converted_image(source.config, PyOpenColorIO.ROLE_INTERCHANGE_SCENE, file, source=program)
-                            )
-                        ),
-                        option.of_optional(raw.view).to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="captured source exposure")),
-                        raw.optics,
-                        basis(source.config, PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
-                    )
-                )
-                .map(lambda _: Done.wrote((target,)))
-            )
+            def written(file: ImageFile, exposure: DisplayView, optics: Option[Optics], matrix: NDArray[numpy.float64]) -> Outcome[Done]:
+                dng = LinearRaw(make="Blender", model=bpy.app.version_string, exposure=exposure.exposure, optics=optics)
+                return dng.written(target, file.pixels[..., :3], matrix).map(lambda _: Done.wrote((target,)))
+
+            def formed(raw: RenderSource) -> Outcome[Done]:
+                interchange = PyOpenColorIO.ROLE_INTERCHANGE_SCENE
+                program = source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(HostReason.REQUIRED, "color encoding for Linear Raw DNG"))
+                pixels = source.source(view=call.properties.selected_view).bind(lambda file: program.bind(lambda encoding: converted_image(source.config, interchange, file, source=encoding)))
+                view = option.of_optional(raw.view).to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="captured source exposure"))
+                return joined(written, pixels, view, raw.optics, basis(source.config, interchange))
+
+            return source.raw.to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="raw render source")).bind(formed)
 
         return self.selected(call.identity, call.context).bind(exported)
 
@@ -234,21 +229,18 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return option.of_optional(scene.viewer_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="viewer_image")).bind(opened)
 
-        return (
-            (
-                self.selected(call.identity, call.context).bind(rendered)
-                if properties.source == "RENDER_RESULT"
-                else rooted(bpy.types.Scene, call.context).bind(native)
-                if properties.selected_view.is_none()
-                else Error(Fault.of(Reason.OUTSIDE, properties.source, properties.selected_view, member="owned render for camera view selection"))
+        match properties.source, properties.selected_view:
+            case "RENDER_RESULT", _:
+                source = self.selected(call.identity, call.context).bind(rendered)
+            case _, Some(view):
+                return Error(Fault.of(Reason.OUTSIDE, properties.source, Some(view), member="owned render for camera view selection"))
+            case _:
+                source = rooted(bpy.types.Scene, call.context).bind(native)
+        return source.bind(
+            lambda file: selected_compression(properties).bind(
+                lambda compression: file.written(target, Storage(depth=Depth[properties.depth], compression=compression), call.identity.manifest.stamp, config)
             )
-            .bind(
-                lambda file: selected_compression(properties).bind(
-                    lambda compression: file.written(target, Storage(depth=Depth[properties.depth], compression=compression), call.identity.manifest.stamp, config)
-                )
-            )
-            .map(lambda _: Done.wrote((target,)))
-        )
+        ).map(lambda _: Done.wrote((target,)))
 
     # --- [REGISTRATION]
 

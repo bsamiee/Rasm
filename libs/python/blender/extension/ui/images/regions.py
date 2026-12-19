@@ -8,7 +8,6 @@ from typing import Annotated, Final, Literal, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
-from expression.extra.result import catch
 import gpu
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
@@ -26,7 +25,7 @@ from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.conditions import Condition, Setting
 from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import rna_definition, root_in, rooted
-from ...errors import HostReason
+from ...scene.objects import frame_delta
 from ..drawing.canvas import Canvas, configured, draw_batch, programs, Rect
 from ..drawing.handlers import Refresh
 from ..elements.gizmos import Gizmo, GizmoGroup, TargetHandler
@@ -75,6 +74,9 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
             bind=TargetHandler[tuple[Quad, Rect]].vector(read=self.caging, write=self.caged),
             properties={"transform": self.transform, "draw_options": frozenset()},
         )
+        group = partial(GizmoGroup[tuple[Quad, Rect]], key=self.key, space="IMAGE_EDITOR", read=self.held, condition=Some(self.shown))
+        if not self.corners:
+            return (group(gizmos=(cage,)),)
         corners = tuple(
             Gizmo(
                 kind="GIZMO_GT_move_3d",
@@ -82,28 +84,23 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
                 bind=TargetHandler[tuple[Quad, Rect]].vector(read=partial(self.corner, index), write=partial(self.cornered, index)),
                 properties={"scale_basis": HANDLE, "draw_style": "CROSS_2D"},
             )
-            for index in range(len(Quad().corners) if self.corners else 0)
+            for index in range(len(Quad().corners))
         )
-        group = GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(*corners, cage), read=self.held, condition=Some(self.shown))
-        match self.corners:
-            case False:
-                return (group,)
-            case True:
 
-                @lru_cache(maxsize=64)
-                def batched(quad: Quad) -> gpu.types.GPUBatch:
-                    corners = quad.corners
-                    return batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINE_STRIP", {"pos": (*corners, corners[0])})
+        @lru_cache(maxsize=64)
+        def outline(quad: Quad) -> gpu.types.GPUBatch:
+            points = quad.corners
+            return batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINE_STRIP", {"pos": (*points, points[0])})
 
-                def read(_metrics: Metrics) -> Outcome[Option[gpu.types.GPUBatch]]:
-                    return self.read(bpy.context).map(lambda found: found.map(batched))
+        def read(_metrics: Metrics) -> Outcome[Option[gpu.types.GPUBatch]]:
+            return self.read(bpy.context).map(lambda found: found.map(outline))
 
-                def drawn(batch: gpu.types.GPUBatch, canvas: Canvas) -> None:
-                    program = canvas.lines(1.0)
-                    color = display_color(canvas.metrics.ui.gizmo_primary)
-                    draw_batch(batch, configured(program, partial(program[0].uniform_float, "color", color)))
+        def drawn(batch: gpu.types.GPUBatch, canvas: Canvas) -> None:
+            program = canvas.lines(1.0)
+            color = display_color(canvas.metrics.ui.gizmo_primary)
+            draw_batch(batch, configured(program, partial(program[0].uniform_float, "color", color)))
 
-                return (group, programs(batched.cache_clear), overlaid(read, drawn, self.shown, self.refreshes, draw_type="POST_VIEW"))
+        return (group(gizmos=(*corners, cage)), programs(outline.cache_clear), overlaid(read, drawn, self.shown, self.refreshes, draw_type="POST_VIEW"))
 
     # --- [READS]
 
@@ -137,11 +134,10 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
         def rewritten(quad: Quad, frame: Rect) -> Outcome[None]:
             pixels = quad_pixels(quad, frame)
             original, target = cage_frame(pixels), Matrix(tuple(batched(values, 4, strict=True))).transposed()
-            shifted = numpy.array_equal(numpy.asarray(target.to_2x2()), numpy.asarray(original.to_2x2()))
+            shifted = all(target[row][:2] == original[row][:2] for row in range(2))
             return (
-                catch(original.inverted, exception=ValueError)()
-                .map_error(partial(Fault.of, HostReason.REFUSED, "mathutils.Matrix.inverted"))
-                .map(lambda inverse: numpy.asarray(target @ inverse))
+                frame_delta(original, target)
+                .map(lambda delta: numpy.asarray(delta, dtype=numpy.float64))
                 .bind(lambda change: self.write(context, Quad.of(self.bounded((pixels @ change[:2, :2].T + change[:2, 3]) / (frame.width, frame.height), shifted=shifted))))
             )
 
@@ -166,8 +162,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
         match self.bounds:
             case Some(box):
                 floor, ceiling = numpy.array((box.left, box.bottom)), numpy.array((box.right, box.top))
-                lower = fractions.min(axis=0)
-                offset = numpy.clip(lower, floor, numpy.maximum(ceiling - numpy.ptp(fractions, axis=0), floor)) - lower if shifted else 0.0
+                offset = numpy.clip(lower := fractions.min(axis=0), floor, numpy.maximum(ceiling - numpy.ptp(fractions, axis=0), floor)) - lower if shifted else 0.0
                 return numpy.clip(fractions + offset, floor, ceiling)
             case _:
                 return fractions
@@ -195,19 +190,20 @@ def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], tak
 def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.types.Region]) -> Outcome[Region]:
     """Returns the picked pixel region in normalized coordinates for the native editor's active buffer."""
     space, region = located
+    image = space.image
+    coordinate = record.x, record.y
+    at, zoom = region.view2d.region_to_view(*coordinate), space.zoom
+    across, up = at[0], at[1]
+    zoom_x, zoom_y = zoom[0], zoom[1]
+    if image is None or not (0.0 <= across < 1.0 and 0.0 <= up < 1.0 and min(zoom_x, zoom_y) > 0.0):
+        return Error(Fault.of(Reason.ABSENT, image, member=coordinate))
     frame = framed(region)
-    zoom = space.zoom
-    zoom_x, zoom_y = float(zoom[0]), float(zoom[1])
-    if space.image is None or not frame.contains(record.x, record.y) or min(zoom_x, zoom_y) <= 0.0:
-        return Error(Fault.of(Reason.ABSENT, space.image, member=(record.x, record.y)))
     width, height = round(frame.width / zoom_x), round(frame.height / zoom_y)
-    column, row = math.floor((record.x - frame.x) / zoom_x), math.floor((record.y - frame.y) / zoom_y)
+    if min(width, height) <= 0:
+        return Error(Fault.of(Reason.ABSENT, image, member=coordinate))
+    column, row = math.floor(across * width), math.floor(up * height)
     radius = record.radius
-    return (
-        Ok(Region(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height))
-        if 0 <= column < width and 0 <= row < height
-        else Error(Fault.of(Reason.ABSENT, space.image, member=(record.x, record.y)))
-    )
+    return Ok(Region(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height))
 
 
 # --- [CAGES]

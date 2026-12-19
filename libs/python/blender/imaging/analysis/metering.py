@@ -52,13 +52,13 @@ class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, color: NDArray[numpy.float32], low: float, high: float) -> Self:
         """Counts per-channel and union pixels outside `[low, high)` (shape `(2, 3)` in `channels`)."""
-        covered = int(color.shape[0])
-        low_mask = color < low
-        high_mask = color >= high
-        per_channel = numpy.stack((low_mask.sum(axis=0, dtype=numpy.intp), high_mask.sum(axis=0, dtype=numpy.intp)))
-        low_union = int(low_mask.any(axis=-1).sum())
-        high_union = int(high_mask.any(axis=-1).sum())
-        return cls(channels=per_channel, covered_count=covered, low_union_count=low_union, high_union_count=high_union)
+        low_mask, high_mask = color < low, color >= high
+        return cls(
+            channels=numpy.stack((low_mask.sum(axis=0, dtype=numpy.intp), high_mask.sum(axis=0, dtype=numpy.intp))),
+            covered_count=color.shape[0],
+            low_union_count=int(numpy.count_nonzero(low_mask.any(axis=-1))),
+            high_union_count=int(numpy.count_nonzero(high_mask.any(axis=-1))),
+        )
 
 
 class Samples(Frozen, frozen=True, kw_only=True, eq=False):
@@ -73,13 +73,14 @@ class Samples(Frozen, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Self]:
         """Reads associated RGB or RGBA as straight samples with luminance derived from explicit `working` space."""
+        return basis(config, working).map(lambda matrix: cls.in_basis(plane, matrix))
 
-        def sampled(matrix: NDArray[numpy.float64], build: type[Self] = cls) -> Self:
-            covered = numpy.asarray(plane[..., 3] > 0.0) if plane.shape[-1] >= 4 else numpy.ones(plane.shape[:-1], dtype=numpy.bool_)
-            color = unassociated(plane)[..., :3]
-            return build(color=color, luminance=numpy.where(covered, numpy.matmul(color, matrix[1], dtype=numpy.float64), 0.0), covered=covered, basis=matrix)
-
-        return basis(config, working).map(sampled)
+    @classmethod
+    def in_basis(cls, plane: NDArray[numpy.float32], matrix: NDArray[numpy.float64]) -> Self:
+        """Measures associated pixels using an already resolved RGB-to-XYZ basis."""
+        covered = numpy.asarray((plane[..., 3:4] > 0.0).all(axis=-1))
+        color = unassociated(plane)[..., :3]
+        return cls(color=color, luminance=numpy.where(covered, numpy.matmul(color, matrix[1], dtype=numpy.float64), 0.0), covered=covered, basis=matrix.copy())
 
     @classmethod
     def stops(cls, values: NDArray[numpy.float64], weights: NDArray[numpy.float64] | None = None) -> float:
@@ -94,35 +95,25 @@ class Samples(Frozen, frozen=True, kw_only=True, eq=False):
     def peak(self) -> Option[float]:
         """Returns covered percentile PQ peak in cd/m² through the SMPTE ST 2084 EOTF, absent without covered samples."""
         found = (greatest := self.color.max(axis=-1))[self.covered & numpy.isfinite(greatest)]
-        return (
-            Some(found)
-            .filter(lambda held: held.size > 0)
-            .map(lambda held: float(st2084_eotf(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0))))
-        )
+        return _sampled(found).map(lambda held: float(st2084_eotf(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0))))
 
     def percentile(self, rank: float) -> Option[float]:
         """Returns covered luminance at `rank` percentile."""
-        return Some(self.luminance[self.finite]).filter(lambda found: found.size > 0).map(lambda found: float(numpy.percentile(found, rank, overwrite_input=True, method="inverted_cdf")))
+        return _sampled(self.luminance[self.finite]).map(lambda found: float(numpy.percentile(found, rank, overwrite_input=True, method="inverted_cdf")))
 
     def mean(self) -> Option[NDArray[numpy.float64]]:
         """Returns mean RGB of covered pixels with finite luminance, absent without samples."""
-        return Some(self.color[self.finite]).filter(lambda found: found.shape[0] > 0).map(lambda found: found.mean(axis=0, dtype=numpy.float64))
+        return _sampled(self.color[self.finite]).map(lambda found: found.mean(axis=0, dtype=numpy.float64))
 
     def extent(self) -> Option[Extent]:
         """Returns covered luminance extent."""
-        return (
-            Some(self.luminance[self.finite])
-            .filter(lambda found: found.size > 0)
-            .map(lambda found: Extent(low=float(found.min()), white=float(numpy.percentile(found, Extent.percentile, overwrite_input=True, method="inverted_cdf"))))
+        return _sampled(self.luminance[self.finite]).map(
+            lambda found: Extent(low=float(found.min()), white=float(numpy.percentile(found, Extent.percentile, overwrite_input=True, method="inverted_cdf")))
         )
 
     def log_statistics(self) -> Option[tuple[float, float, float]]:
         """Returns mean, maximum, and minimum covered log luminance."""
-        return (
-            Some(numpy.log2(numpy.maximum(self.luminance[self.finite], self.floor)))
-            .filter(lambda found: found.size > 0)
-            .map(lambda found: (float(found.mean(dtype=numpy.float64)), float(found.max()), float(found.min())))
-        )
+        return _sampled(numpy.log2(numpy.maximum(self.luminance[self.finite], self.floor))).map(lambda found: (float(found.mean(dtype=numpy.float64)), float(found.max()), float(found.min())))
 
     def waveform(self, cells: tuple[int, int]) -> NDArray[numpy.float64]:
         """Returns covered R, G, B, and luminance density planes over `cells` column groups and value rows."""
@@ -226,14 +217,14 @@ class StopHistogram(Frozen, frozen=True, kw_only=True, eq=False):
             stops = numpy.clip(cls.stop_of(samples.luminance[samples.finite]), cls.low_stop, cls.high_stop)
             return numpy.histogram(stops, bins=edges)[0]
 
-        def built(ungraded_samples: Samples, graded_samples: Option[Samples]) -> StopHistogram:
+        def built(matrix: NDArray[numpy.float64]) -> StopHistogram:
+            ungraded_samples = Samples.in_basis(plane, matrix)
             color = ungraded_samples.color[ungraded_samples.covered]
             channel_hists = numpy.stack(tuple(numpy.histogram(numpy.clip(cls.stop_of(channel.astype(numpy.float64)), cls.low_stop, cls.high_stop), bins=edges)[0] for channel in color.T))
-            return cls(edges=edges, ungraded=bin_stops(ungraded_samples), graded=graded_samples.map(bin_stops), channels=channel_hists, clipped=ClippedCounts.of(color, *clip))
+            graded_counts = Some(bin_stops(Samples.in_basis(graded, matrix))) if graded is not None else NOTHING
+            return cls(edges=edges, ungraded=bin_stops(ungraded_samples), graded=graded_counts, channels=channel_hists, clipped=ClippedCounts.of(color, *clip))
 
-        primary = Samples.of(config, plane, working=working)
-        secondary: Outcome[Option[Samples]] = Samples.of(config, graded, working=working).map(Some) if graded is not None else Ok(NOTHING)
-        return combined(built, primary, secondary)
+        return basis(config, working).map(built)
 
 
 class Vectorscope(Frozen, frozen=True, kw_only=True, eq=False):
@@ -424,11 +415,20 @@ class Chromaticity(Frozen, frozen=True, kw_only=True, eq=False):
         """Returns xy counts over `cells` spanning the diagram frame from the origin to the `extent` corner, or every fault."""
 
         def built(tristimulus: NDArray[numpy.float32], working_xy: NDArray[numpy.float64], display: Option[NDArray[numpy.float64]]) -> Chromaticity:
-            points = coordinates(tristimulus[..., :3][(plane[..., 3:] > 0.0).all(axis=-1)])
-            return cls(trace=numpy.histogram2d(points[:, 0], points[:, 1], bins=cells, range=numpy.stack((numpy.zeros(2), extent), axis=-1))[0], working=working_xy, display=display)
+            points = coordinates(tristimulus[..., :3])
+            trace, _ = numpy.histogramdd(points, bins=cells, range=tuple((0.0, float(bound)) for bound in extent))
+            return cls(trace=trace, working=working_xy, display=display)
 
         shown = view.colorspace(config).filter(lambda space: not space.isData()).map(lambda space: chromaticities(config, space.getName()).map(Some)).default_value(Ok(NOTHING))
-        return combined(built, xyz(config, working).bind(lambda transform: converted(config, transform, plane)), chromaticities(config, working), shown)
+        covered = plane[(plane[..., 3:] > 0.0).all(axis=-1)] if plane.shape[-1] > 3 else plane.reshape(-1, plane.shape[-1])
+        return combined(built, xyz(config, working).bind(lambda transform: converted(config, transform, covered)), chromaticities(config, working), shown)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option[NDArray[D]]:
+    return Some(values) if values.size else NOTHING
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

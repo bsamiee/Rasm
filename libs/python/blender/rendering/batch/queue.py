@@ -103,7 +103,7 @@ class RenderFrames(Case, frozen=True, kw_only=True):
 
 
 class Job(msgspec.Struct, frozen=True, kw_only=True):
-    """Scene or view layer render over a frame range."""
+    """Scene or view layer render over a frame range. A whole output commits every frame together."""
 
     file: str
     digest: Annotated[bytes, msgspec.Meta(min_length=hashlib.sha256().digest_size, max_length=hashlib.sha256().digest_size)]
@@ -117,6 +117,7 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     output_root: str
     outputs: Mapping[Output, str]
     passes: tuple[str, ...]
+    whole_output: bool = False
     prerequisites: tuple[Annotated[int, msgspec.Meta(ge=0)], ...] = ()
     raw_frames: tuple[int, ...] = ()
     raw_source: int | None = None
@@ -161,8 +162,15 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def key(self) -> ContentHash:
-        """Content hash preserving the saved keys of queues without temporal fields."""
-        jobs = [{name: value for name, value in msgspec.structs.asdict(job).items() if name not in {"raw_frames", "raw_source", "snapshot_root"} or value not in {(), None}} for job in self.jobs]
+        """Content hash preserving saved keys when optional job fields take their defaults."""
+        jobs = [
+            {
+                name: value
+                for name, value in msgspec.structs.asdict(job).items()
+                if (name != "whole_output" or job.whole_output) and (name not in {"raw_frames", "raw_source", "snapshot_root"} or value not in {(), None})
+            }
+            for job in self.jobs
+        ]
         return content_hash(RenderQueue, {**msgspec.structs.asdict(self), "jobs": jobs})
 
     @property
@@ -209,11 +217,15 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
     pending: tuple[tuple[int, int], ...] = ()
 
     @classmethod
-    def resumed(cls, found: Option[tuple[Self, datetime.datetime]], key: ContentHash, control: ControlAddress | None = None) -> Self:
-        """Starts run, resuming the observed record of the same queue that did not succeed."""
+    def resumed(cls, found: Option[tuple[Self, datetime.datetime]], key: ContentHash, control: ControlAddress | None = None, *, queue: RenderQueue | None = None) -> Self:
+        """Resumes the same unfinished queue, discarding incomplete whole-output receipts when its inventory is supplied."""
         match found:
             case Some((held, _)) if held.queue == key and held.ending is not Ending.SUCCEEDED:
-                return msgspec.structs.replace(held, control=control, ending=None)
+                whole = {part: job.frames.numbers for part, job in enumerate(queue.jobs) if job.whole_output} if queue is not None else {}
+                finished = Counter(part for part, frame in held.marked if part in whole and frame in whole[part]) if whole else Counter()
+                partial_outputs = {part for part, count in finished.items() if count < len(whole[part])}
+                marks = tuple(mark for mark in held.marks if mark.job not in partial_outputs) if partial_outputs else held.marks
+                return msgspec.structs.replace(held, control=control, ending=None, marks=marks)
             case _:
                 return cls(queue=key, control=control)
 

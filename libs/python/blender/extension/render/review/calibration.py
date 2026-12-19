@@ -13,7 +13,7 @@ from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.imaging.color.calibration import Calibration, Colors
+from rasm.imaging.color.calibration import Calibration, Colors, PublishedChart
 from rasm.imaging.color.luts import LutOutput
 from rasm.records.faults import Fault, joined, Outcome
 from rasm.records.fields import label
@@ -78,11 +78,7 @@ class Calibrating(bpy.types.PropertyGroup):
     image: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Image", description="Image source samples map onto")]
     direction: Annotated[
         str,
-        bpy.props.EnumProperty(
-            name="Direction",
-            description="Source to target or back",
-            items=choices((PyOpenColorIO.TransformDirectionToString(direction), label(PyOpenColorIO.TransformDirectionToString(direction)), "") for direction in DIRECTIONS),
-        ),
+        bpy.props.EnumProperty(name="Direction", description="Source to target or back", items=choices((name, label(name), "") for name in map(PyOpenColorIO.TransformDirectionToString, DIRECTIONS))),
     ]
     gain: Annotated[bool, bpy.props.BoolProperty(name="Keep Gain", description="Fold exposure gain into transform")]
     normalized: Annotated[bool, bpy.props.BoolProperty(name="Normalize", description="Keep source neutral luma, gain held as exposure", default=True)]
@@ -134,42 +130,49 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the chosen direction's calibration, normalized and without gain as chosen, with the choices and the fit it came from."""
         config, target = PyOpenColorIO.GetCurrentConfig(), Aim[chosen.target]
         forward = PyOpenColorIO.TransformDirectionFromString(chosen.direction) == PyOpenColorIO.TRANSFORM_DIR_FORWARD
+        linear = PyOpenColorIO.ROLE_SCENE_LINEAR
+        target_space = chosen.space if target is Aim.REFERENCE else linear
 
         def held(image: bpy.types.Image | None, role: str) -> Outcome[tuple[bpy.types.Image, PlacedChart]]:
             return option.of_optional(image).to_result_with(lambda: Fault.of(Need.CHOSEN, role)).bind(lambda found: self.charts.charting.record(identity, found).map(lambda record: (found, record)))
 
-        def samples(pair: tuple[bpy.types.Image, PlacedChart]) -> Outcome[Colors]:
-            return pair[1].sampled(config).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.SAMPLED, pair[0].name)))
+        def samples(image: bpy.types.Image, chart: PlacedChart) -> Outcome[Colors]:
+            return chart.sampled(config).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.SAMPLED, image.name)))
 
-        def aimed(source: PlacedChart) -> Outcome[Colors]:
+        def aimed(chart: PublishedChart) -> Outcome[Colors]:
             match target:
                 case Aim.REFERENCE:
-                    return source.placement.chart.values(config, chosen.space)
+                    return chart.values(config, target_space)
                 case Aim.IMAGE:
                     return (
                         held(chosen.image, "target")
-                        .filter_with(
-                            lambda pair: pair[1].placement.chart is source.placement.chart, lambda pair: Fault.of(Need.MATCHED, f"{source.placement.chart.name}, got {pair[1].placement.chart.name}")
-                        )
-                        .bind(samples)
+                        .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(Need.MATCHED, f"{chart.name}, got {pair[1].placement.chart.name}"))
+                        .bind(lambda pair: samples(*pair))
                     )
 
-        def fitted(image: bpy.types.Image, record: PlacedChart, source: Colors, goal: Colors) -> Outcome[Calibrated]:
-            neutral, linear = record.placement.chart.neutral, PyOpenColorIO.ROLE_SCENE_LINEAR
-            aimed_space = chosen.space if target is Aim.REFERENCE else linear
+        def selected(image: bpy.types.Image, chart: PublishedChart, source: Colors, goal: Colors, fit: Calibration) -> Outcome[Calibrated]:
+            neutral = chart.neutral
+            calibration = fit if forward else fit.inverted
+            order = 1 if forward else -1
+            first, last = ((source[neutral], linear), (goal[neutral], target_space))[::order]
+            normalized = calibration.normalized(first[0], last[0], config, source_space=first[1], target_space=last[1]) if chosen.normalized else Ok(Some(calibration))
 
-            def selected(fit: Calibration) -> Outcome[Calibration]:
-                calibration, first, last, source_space, target_space = (
-                    (fit, source[neutral], goal[neutral], linear, aimed_space) if forward else (fit.inverted, goal[neutral], source[neutral], aimed_space, linear)
-                )
-                normalized = calibration.normalized(first, last, config, source_space=source_space, target_space=target_space) if chosen.normalized else Ok(Some(calibration))
-                return normalized.bind(lambda found: found.to_result_with(lambda: Fault.of(Need.LIT, image.name))).map(
-                    lambda kept: kept if chosen.gain else msgspec.structs.replace(kept, color_matrix=tuple(map(tuple, kept.matrix.tolist())), exposure=0.0)
-                )
+            def finished(kept: Calibration) -> Calibrated:
+                effective = kept if chosen.gain else msgspec.structs.replace(kept, color_matrix=tuple(map(tuple, kept.matrix.tolist())), exposure=0.0)
+                return Calibrated(chosen=chosen, calibration=effective, fit=fit)
 
-            return Calibration.fit(tuple(zip(source, goal, strict=True))).bind(lambda fit: selected(fit).map(lambda calibration: Calibrated(chosen=chosen, calibration=calibration, fit=fit)))
+            return normalized.bind(lambda found: found.to_result_with(lambda: Fault.of(Need.LIT, image.name))).map(finished)
 
-        return held(chosen.source, "source").bind(lambda pair: joined(lambda sampled, aim: fitted(*pair, sampled, aim), samples(pair), aimed(pair[1])))
+        def fitted(pair: tuple[bpy.types.Image, PlacedChart]) -> Outcome[Calibrated]:
+            image, record = pair
+            chart = record.placement.chart
+
+            def fit(source: Colors, goal: Colors) -> Outcome[Calibrated]:
+                return Calibration.fit(tuple(zip(source, goal, strict=True))).bind(partial(selected, image, chart, source, goal))
+
+            return joined(fit, samples(image, record), aimed(chart))
+
+        return held(chosen.source, "source").bind(fitted)
 
     def fitting[T: bpy.types.PropertyGroup](self, call: Call[T]) -> Outcome[Calibrated]:
         """Returns the calling scene's calibration choices with the calibration they fit and its fit."""
@@ -183,8 +186,8 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def spliced(chosen: NodeEditing, found: Calibrated) -> Outcome[Answer]:
             calibration = found.calibration
             rows = dict(zip(("red", "green", "blue"), map(tuple, calibration.matrix.tolist()), strict=True))
-            return inserted(chosen.tree, chosen.active, chosen.cursor, color_matrix.group, call.identity, inputs={**rows, "gain": math.exp2(calibration.exposure)}).map(
-                lambda _: Done(notes=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix")))
+            return chosen.edit(lambda live: inserted(live.tree, live.active, live.cursor, color_matrix.group, call.identity, inputs={**rows, "gain": math.exp2(calibration.exposure)})).map(
+                lambda _: Done(notes=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix"))),
             )
 
         return self.fitting(call).bind(lambda found: NodeEditing.of(call.context).bind(lambda chosen: spliced(chosen, found)))
@@ -192,17 +195,17 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def filed[T: Baking | Writing](self, written: LutOutput, call: Call[T]) -> Outcome[Answer]:
         """Writes the chosen direction's calibration to its direction's destination and its inverse to the other through an output, clamped to the unit range when chosen."""
 
-        def exported(chosen: Calibrating, calibration: Calibration) -> Outcome[tuple[Path, ...]]:
-            clamp = (PyOpenColorIO.RangeTransform(minInValue=0.0, maxInValue=1.0, minOutValue=0.0, maxOutValue=1.0),) if chosen.clamped else ()
-            wanted = PyOpenColorIO.TransformDirectionFromString(chosen.direction)
-            return written.written({
-                destination: PyOpenColorIO.GroupTransform(transforms=[PyOpenColorIO.GroupTransform([calibration.transform], direction=DIRECTIONS[0] if each == wanted else DIRECTIONS[1]), *clamp])
-                for each, destination in zip(DIRECTIONS, call.paths, strict=True)
-            })
+        def exported(made: Calibrated) -> Outcome[Answer]:
+            clamp = (PyOpenColorIO.RangeTransform(minInValue=0.0, maxInValue=1.0, minOutValue=0.0, maxOutValue=1.0),) if made.chosen.clamped else ()
+            wanted = PyOpenColorIO.TransformDirectionFromString(made.chosen.direction)
+            transform = made.calibration.transform
+            directions = (PyOpenColorIO.CombineTransformDirections(wanted, direction) for direction in DIRECTIONS)
+            targets = {
+                path: PyOpenColorIO.GroupTransform(transforms=[PyOpenColorIO.GroupTransform([transform], direction=direction), *clamp]) for path, direction in zip(call.paths, directions, strict=True)
+            }
+            return written.written(targets).map(lambda paths: Done(notes=(*self.conditioned(made.fit), *(("INFO", f"Wrote {path}") for path in paths))))
 
-        return self.fitting(call).bind(
-            lambda made: exported(made.chosen, made.calibration).map(lambda paths: Done(notes=(*self.conditioned(made.fit), *(("INFO", f"Wrote {path}") for path in paths))))
-        )
+        return self.fitting(call).bind(exported)
 
     def bake_calibration_lut(self, call: Call[Baking]) -> Outcome[Answer]:
         """Bake forward and inverse calibration LUTs."""

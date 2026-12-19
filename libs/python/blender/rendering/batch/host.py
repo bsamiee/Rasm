@@ -7,7 +7,7 @@ from contextlib import closing, ExitStack
 import contextvars
 from enum import auto, StrEnum
 from functools import partial
-from itertools import groupby
+from itertools import chain, groupby
 import logging
 import os
 from pathlib import Path
@@ -31,7 +31,7 @@ from rasm.records.stores import RecordFile, removed
 from rasm.telemetry.entries import relayed
 
 from .control import leased, locked
-from .processes import signal_group, spawned, terminate_child
+from .processes import output_lines, spawned, terminate_child
 from .queue import Ending, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue, saved_key
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -198,17 +198,12 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
         def protected(others: tuple[Option[RenderQueue], ...]) -> Outcome[frozenset[Path]]:
             paths = (job.raw_path.resolve() for other in others for state in other.to_list() for job in state.jobs if job.raw_frames)
-            return catch(frozenset[Path], exception=OSError)(paths).map_error(partial(Fault.of, Reason.UNREADABLE, folder))
+            return catch(frozenset[Path], exception=OSError)(ancestor for path in paths for ancestor in chain((path,), path.parents)).map_error(partial(Fault.of, Reason.UNREADABLE, folder))
 
         def retired(held: frozenset[Path]) -> Outcome[None]:
             def remove(snapshot: Path, path: Path, root: Path) -> None:
                 match path.resolve(), root.resolve():
-                    case resolved, base if (
-                        snapshot.is_file()
-                        and snapshot.resolve() == base / snapshot.relative_to(root)
-                        and resolved == base / path.relative_to(root)
-                        and not any(other.is_relative_to(resolved) for other in held)
-                    ):
+                    case resolved, base if resolved not in held and snapshot.is_file() and snapshot.resolve() == base / snapshot.relative_to(root) and resolved == base / path.relative_to(root):
                         catch(rmtree, exception=FileNotFoundError)(path)
 
             return accumulated(catch(remove, exception=OSError)(snapshot, path, root).map_error(partial(Fault.of, Reason.UNWRITABLE, path)) for snapshot, path, root in owned).map(lambda _: None)
@@ -232,15 +227,17 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         tail = deque[str](maxlen=20)
 
         def attended(log: logging.Handler, child: subprocess.Popen[bytes]) -> Outcome[None]:
-            relay = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relayed(child.stdout or (), log, Path(argv[0]).stem)), daemon=True)
+            finished = threading.Event()
+            lines = output_lines(child.stdout, finished) if child.stdout is not None else ()
+            relay = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relayed(lines, log, Path(argv[0]).stem)), daemon=True)
 
             def released() -> None:
-                terminate_child(child, owned=owned)
-                if relay.ident is not None:
-                    relay.join(timeout=5.0)
-                    if relay.is_alive() and owned:
-                        signal_group(child.pid, force=True)
-                        relay.join(timeout=1.0)
+                try:
+                    terminate_child(child, owned=owned)
+                finally:
+                    finished.set()
+                    if relay.ident is not None:
+                        relay.join()
 
             with child, ExitStack() as scope:
                 scope.callback(released)

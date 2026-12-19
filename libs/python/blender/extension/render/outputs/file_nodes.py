@@ -3,11 +3,12 @@
 from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import partial
-from itertools import count, starmap
+from itertools import count
 from typing import ClassVar, NotRequired, override, TYPE_CHECKING, TypedDict
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, try_downcast
+from expression.collections import seq
 from idprop.types import IDPropertyGroup
 import msgspec
 
@@ -21,7 +22,6 @@ from ...data.rna.paths import RnaPath
 from ...data.rna.snapshots import assigned, Snapshot
 from ...errors import HostReason
 from ...nodes.content import ItemContent
-from ...nodes.graph import member_paths
 from ...nodes.items import ordered_items
 from ...nodes.trees import links_of
 from .formats import OutputFormat, Settings
@@ -73,11 +73,11 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
     def read(live: bpy.types.CompositorNodeOutputFile, identity: Identity, /) -> Outcome[tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]]:
         """Reads a producing node's labels and native items in socket order."""
         layered = live.format.file_format == "OPEN_EXR_MULTILAYER"
-        outputs = {socket.identifier: item for item, socket in zip(live.file_output_items, _inputs(live)) if layered or any(link.is_valid and not link.is_muted for link in links_of(socket))}
+        outputs = tuple((socket.identifier, item) for item, socket in zip(live.file_output_items, _inputs(live)) if layered or any(link.is_valid and not link.is_muted for link in links_of(socket)))
 
         def named(saved: Mapping[str, ItemBinding]) -> tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]:
             by_id = {row["identifier"]: row["label"] for row in saved.values() if "label" in row}
-            return tuple((item, by_id.get(identifier, item.name)) for identifier, item in outputs.items())
+            return tuple((item, by_id.get(identifier, item.name)) for identifier, item in outputs)
 
         return paired(_read_labels(live, identity), _bindings(live, identity).map(named))
 
@@ -107,90 +107,60 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
 
     @override
     def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
-        def reconcile(output: bpy.types.CompositorNodeOutputFile, saved: Mapping[str, ItemBinding]) -> Outcome[None]:
-            initial = _socket_items(output)
-            items = output.file_output_items
-            positions = {identifier: index for index, identifier in enumerate(initial)}
-            tree = output.id_data
+        return _file_node(live).bind(lambda output: _bindings(output, identity).bind(partial(self._reconcile, output, identity)))
 
-            incoming = tuple(
-                (target.identifier, source, link.is_muted)
-                for link in (tree.links if isinstance(tree, bpy.types.NodeTree) else ())
-                if link.to_node == output and (source := link.from_socket) is not None and (target := link.to_socket) is not None
-            )
+    def _reconcile(self, output: bpy.types.CompositorNodeOutputFile, identity: Identity, saved: Mapping[str, ItemBinding]) -> Outcome[None]:
+        initial = tuple(_socket_items(output))
+        positions = {identifier: index for index, identifier in enumerate(initial)}
+        tree = output.id_data
+        incoming = tuple(
+            (target.identifier, source, link.is_muted)
+            for link in (tree.links if isinstance(tree, bpy.types.NodeTree) else ())
+            if link.to_node == output and (source := link.from_socket) is not None and (target := link.to_socket) is not None
+        )
+        matched = {key: positions[row["identifier"]] for key, row in saved.items() if row["identifier"] in positions}
 
-            def relinked() -> None:
-                if isinstance(tree, bpy.types.NodeTree):
-                    sockets = {socket.identifier: socket for socket in _inputs(output)}
-                    for identifier, source, muted in incoming:
-                        socket = sockets.get(identifier)
-                        if socket is not None and all(link.from_socket != source for link in links_of(socket)):
-                            link = tree.links.new(source, socket, verify_limits=False)
-                            if link is not None:
-                                link.is_muted = muted
+        try:
+            with ExitStack() as rollback:
+                rollback.callback(_relinked, output, incoming)
+                staged = accumulated(_prepared(output, rollback, matched.get(key), item) for key, item in self.items.items())
+                bindings = staged.map(lambda identifiers: dict(zip(self.items, identifiers, strict=True)))
+                return retained(bindings.map(partial(self._commit, output, identity, saved, incoming, initial, rollback)), rollback)
+        except (KeyError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
+            return Error(Fault.of(HostReason.REFUSED, output, error))
 
-            try:
-                with ExitStack() as rollback:
-                    rollback.callback(relinked)
-
-                    def prepared(key: str, wanted: FileItem) -> Outcome[tuple[str, FileItem, str]]:
-                        prior = saved.get(key)
-                        identifier = prior["identifier"] if prior is not None else ""
-                        paths = _members(wanted)
-                        match positions.get(identifier):
-                            case None:
-                                position = len(items)
-                                item = items.new(wanted.socket_type, wanted.name)
-                                rollback.callback(lambda: items.remove(items[position]))
-                                identifier = _inputs(output)[position].identifier
-                                return assigned(item, paths).map(lambda _: (key, wanted, identifier))
-                            case position:
-                                item = items[position]
-                                changed = differing(item, paths)
-                                return (
-                                    Snapshot
-                                    .capture(item, inactive=True)
-                                    .map(lambda held: rollback.callback(lambda: held.apply(items[position])))
-                                    .bind(lambda _: assigned(item, paths))
-                                    .map(lambda _: (key, wanted, identifier))
-                                    if changed
-                                    else Ok((key, wanted, identifier))
-                                )
-
-                    def stored(rows: tuple[tuple[str, FileItem, str], ...]) -> Outcome[None]:
-                        desired = tuple(identifier for _, _, identifier in rows)
-                        current = _socket_items(output)
-                        obsolete = tuple(identifier for identifier in initial if identifier not in desired)
-                        rollback.callback(lambda: ordered_items(_socket_items(output), initial, items.move))
-                        ordered_items(current, (*desired, *obsolete), items.move)
-                        current = _socket_items(output)
-                        before = {identifier: item.name for identifier, item in current.items()}
-                        rollback.callback(lambda: _renamed(_socket_items(output), before))
-                        requested = {
-                            identifier: wanted.name
-                            for key, wanted, identifier in rows
-                            if (prior := saved.get(key)) is None or prior["request"] != wanted.name or prior["name"] != current[identifier].name
-                        }
-                        _renamed(current, requested, obsolete)
-                        for field, value in (
-                            (self.binding_key, {key: _binding(identifier, wanted, current[identifier]) for key, wanted, identifier in rows}),
-                            (self.labels_key, None if self.labels is None else msgspec.to_builtins(self.labels)),
-                        ):
-                            key = identity.identifier(field)
-                            previous = _builtins(output.get(key))
-                            rollback.callback(_set_property, output, key, previous)
-                            _set_property(output, key, value)
-
-                        relinked()
-                        for position in range(len(items) - 1, len(desired) - 1, -1):
-                            items.remove(items[position])
-                        return Ok(None)
-
-                    return retained(accumulated(starmap(prepared, self.items.items())).bind(stored), rollback)
-            except (KeyError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
-                return Error(Fault.of(HostReason.REFUSED, output, error))
-
-        return _file_node(live).bind(lambda output: _bindings(output, identity).bind(lambda saved: reconcile(output, saved)))
+    def _commit(
+        self,
+        output: bpy.types.CompositorNodeOutputFile,
+        identity: Identity,
+        saved: Mapping[str, ItemBinding],
+        incoming: tuple[tuple[str, bpy.types.NodeSocket, bool], ...],
+        initial: tuple[str, ...],
+        rollback: ExitStack,
+        staged: Mapping[str, str],
+    ) -> None:
+        items = output.file_output_items
+        desired = tuple(staged.values())
+        obsolete = tuple(identifier for identifier in initial if identifier not in desired)
+        rollback.callback(lambda: ordered_items(_socket_items(output), initial, items.move))
+        ordered_items(_socket_items(output), (*desired, *obsolete), items.move)
+        current = _socket_items(output)
+        before = {identifier: item.name for identifier, item in current.items()}
+        requested = {
+            identifier: self.items[key].name
+            for key, identifier in staged.items()
+            if (prior := saved.get(key)) is None or prior["request"] != self.items[key].name or prior["name"] != before[identifier]
+        }
+        rollback.callback(lambda: _renamed(_socket_items(output), before))
+        _renamed(current, requested, obsolete)
+        bindings = {key: _binding(identifier, self.items[key], current[identifier]) for key, identifier in staged.items()}
+        metadata = {self.binding_key: bindings, self.labels_key: None if self.labels is None else msgspec.to_builtins(self.labels)}
+        for field, value in metadata.items():
+            key = identity.identifier(field)
+            rollback.callback(_set_property, output, key, _builtins(output.get(key)))
+            _set_property(output, key, value)
+        _relinked(output, incoming)
+        seq.iter(lambda position: items.remove(items[position]))(range(len(items) - 1, len(desired) - 1, -1))
 
 
 # --- [NATIVE ITEMS] ----------------------------------------------------------------------
@@ -214,8 +184,39 @@ def _socket_items(output: bpy.types.CompositorNodeOutputFile, /) -> dict[str, bp
 
 
 def _inputs(node: bpy.types.Node, /) -> bpy.types.NodeInputs:
-    """Reads dynamic File Output sockets through the node's native collection."""
     return node.inputs
+
+
+def _prepared(output: bpy.types.CompositorNodeOutputFile, rollback: ExitStack, position: int | None, wanted: FileItem) -> Outcome[str]:
+    items, paths = output.file_output_items, _members(wanted)
+    match position:
+        case None:
+            index = len(items)
+            item = items.new(wanted.socket_type, wanted.name)
+            rollback.callback(lambda: items.remove(items[index]))
+            result = assigned(item, paths)
+        case index:
+            item = items[index]
+            result = (
+                Snapshot.capture(item, inactive=True).map(lambda prior: rollback.callback(lambda: prior.apply(items[index]))).bind(lambda _: assigned(item, paths))
+                if differing(item, paths)
+                else Ok(None)
+            )
+    return result.map(lambda _: _inputs(output)[index].identifier)
+
+
+def _relinked(output: bpy.types.CompositorNodeOutputFile, incoming: tuple[tuple[str, bpy.types.NodeSocket, bool], ...]) -> None:
+    tree = output.id_data
+    if not isinstance(tree, bpy.types.NodeTree):
+        return
+    sockets = {socket.identifier: socket for socket in _inputs(output)}
+    restored = (
+        (link, muted)
+        for identifier, source, muted in incoming
+        if (socket := sockets.get(identifier)) is not None and all(found.from_socket != source for found in links_of(socket))
+        if (link := tree.links.new(source, socket, verify_limits=False)) is not None
+    )
+    seq.iter(lambda row: setattr(row[0], "is_muted", row[1]))(restored)
 
 
 def _builtins(value: object, /) -> object:
@@ -249,4 +250,4 @@ def _binding(identifier: str, wanted: FileItem, item: bpy.types.NodeCompositorFi
 
 
 def _members(item: FileItem, /) -> Mapping[RnaPath, Value]:
-    return member_paths({path: value for path, value in item.members().items() if path not in {("name",), ("label",)}})
+    return {path: value for path, value in item.members().items() if path not in {("name",), ("label",)}}

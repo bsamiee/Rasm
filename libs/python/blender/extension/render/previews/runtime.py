@@ -5,6 +5,7 @@ from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 from enum import auto, Enum
 from functools import cache, partial
+from itertools import chain
 import math
 from types import MappingProxyType
 from typing import ClassVar, Final, Protocol, Self
@@ -12,7 +13,6 @@ from typing import ClassVar, Final, Protocol, Self
 import bmesh
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
-from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
@@ -52,7 +52,7 @@ from ..outputs.framing import RESOLUTION
 from ..outputs.results import intermediate, INTERMEDIATES, RENDER_ORIGINS
 from ..sessions.execution import ENGINE_SAMPLES, native, reads_render, Render, RenderCall
 from ..sessions.staging import StagedRender
-from .capture import CAPTURE, capture, Readback
+from .capture import capture, Readback
 from .fingerprints import fingerprinted
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -322,25 +322,24 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         @cache
         def isolated(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
             """Copies the groups that can write files or publish viewers, preserving shared pure subgraphs."""
+            outputs = tuple(node.name for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile | bpy.types.CompositorNodeViewer) and not node.mute)
+            children = {node.name: group for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeGroup) and (group := node.node_tree) is not None}
 
-            def staged(children: tuple[tuple[str, bpy.types.NodeTree], ...]) -> Outcome[bpy.types.NodeTree]:
-                outputs = tuple(node.name for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile | bpy.types.CompositorNodeViewer) and not node.mute)
+            def staged(groups: tuple[bpy.types.NodeTree, ...]) -> Outcome[bpy.types.NodeTree]:
+                changed = tuple((name, held) for (name, source), held in zip(children.items(), groups, strict=True) if source != held)
+                if not (outputs or changed):
+                    return Ok(tree)
 
                 def redirected(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-                    return accumulated((*(written(copy.nodes[name], ("mute",), value=True) for name in outputs), *(group_set(copy.nodes[name], child) for name, child in children))).map(lambda _: copy)
+                    return accumulated(chain((written(copy.nodes[name], ("mute",), value=True) for name in outputs), (group_set(copy.nodes[name], child) for name, child in changed))).map(
+                        lambda _: copy
+                    )
 
-                return (
-                    tracked(release, bpy.data.node_groups.remove, option.of_optional(tree.copy()).to_result_with(partial(Fault.of, HostReason.REFUSED, tree, member="copy"))).bind(redirected)
-                    if outputs or children
-                    else Ok(tree)
-                )
+                refused = partial(Fault.of, HostReason.REFUSED, tree, member="copy")
+                copied_tree = catch(tree.copy, exception=RuntimeError)().map_error(refused).bind(lambda copy: option.of_optional(copy).to_result_with(refused))
+                return tracked(release, bpy.data.node_groups.remove, copied_tree).bind(redirected)
 
-            def child(node: bpy.types.CompositorNodeGroup, group: bpy.types.NodeTree) -> Outcome[tuple[tuple[str, bpy.types.NodeTree], ...]]:
-                return isolated(group).map(lambda copy: ((node.name, copy),) if copy != group else ())
-
-            return accumulated(child(node, group) for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeGroup) and (group := node.node_tree) is not None).bind(
-                lambda branches: staged(tuple(row for branch in branches for row in branch))
-            )
+            return accumulated(map(isolated, children.values())).bind(staged)
 
         with bpy.context.temp_override(scene=scene):
             return (
@@ -372,26 +371,28 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     return assigned(light, members)
 
         def surfaced(scene: bpy.types.Scene, shape: PreviewMesh) -> Outcome[None]:
-            def shown(item: bpy.types.Object, mesh: bpy.types.Mesh) -> None:
-                def hidden() -> None:
-                    item.hide_render = True
-
-                undone(item, hidden)
+            def shown(pair: tuple[bpy.types.Object, bpy.types.Mesh]) -> Outcome[None]:
+                item, mesh = pair
+                undone(item, partial(setattr, item, "hide_render", item.hide_render))
                 undone(mesh, mesh.materials.clear)
-                item.hide_render = False
-                seq.iter(mesh.materials.append)(staging.material.to_list())
+                return (
+                    written(item, ("hide_render",), value=False)
+                    .bind(
+                        lambda _: accumulated(
+                            catch(mesh.materials.append, exception=RuntimeError)(material).map_error(partial(Fault.of, HostReason.REFUSED, mesh)) for material in staging.material.to_list()
+                        )
+                    )
+                    .map(lambda _: None)
+                )
 
-            return SURFACE_OBJECTS[shape].placed(identity, scene).bind(lambda pair: catch(shown, exception=RuntimeError)(*pair).map_error(partial(Fault.of, HostReason.REFUSED, pair[0])))
+            return SURFACE_OBJECTS[shape].placed(identity, scene).bind(shown)
 
         def aimed(scene: bpy.types.Scene, camera: bpy.types.Object, data: bpy.types.Camera) -> Outcome[None]:
             match staging.viewpoint:
                 case CameraPose() as pose:
                     lens, transform = CAMERAS.get((pose, staging.source.render.engine), CAMERAS[pose, None])
-                    return (
-                        accumulated(Descriptor.resolve(bpy.types.Camera, (name,), bpy.types.FloatProperty).map(lambda clip: (clip.member, clip.prop.default)) for name in ("clip_start", "clip_end"))
-                        .bind(lambda clips: paired(assigned(data, {**dict(clips), **lens}), assigned(camera, transform)))
-                        .map(lambda _: None)
-                    )
+                    clips = {(name,): Descriptor.of(bpy.types.Camera, (name,), bpy.types.FloatProperty).prop.default for name in ("clip_start", "clip_end")}
+                    return paired(assigned(data, {**clips, **lens}), assigned(camera, transform)).map(lambda _: None)
                 case bpy.types.Object(data=bpy.types.Camera()):
                     return Ok(None)
                 case bpy.types.Object() as subject:
@@ -405,14 +406,10 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             undone(scene, partial(setattr, scene, "world", scene.world))
             match staging.world:
                 case bpy.types.World() as held:
-                    return written(scene, ("world",), held).map(lambda _: None)
+                    world = Ok(held)
                 case graph:
-                    return (
-                        self.world
-                        .created(identity, bpy.data.worlds.new, "Preview World")
-                        .bind(lambda world: tree_of(world).bind(lambda tree: reconciled(graph, tree, identity)).bind(lambda _: written(scene, ("world",), world)))
-                        .map(lambda _: None)
-                    )
+                    world = self.world.created(identity, bpy.data.worlds.new, "Preview World").bind(lambda held: tree_of(held).bind(lambda tree: reconciled(graph, tree, identity)).map(lambda _: held))
+            return world.bind(lambda held: written(scene, ("world",), held)).map(lambda _: None)
 
         def arranged(scene: bpy.types.Scene, optics: tuple[bpy.types.Object, bpy.types.Camera], light: tuple[bpy.types.Object, bpy.types.Light]) -> Outcome[bpy.types.Scene]:
             camera, lens = optics
@@ -422,7 +419,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             objects = scene.collection.objects
             linked = (
                 catch(objects.link, exception=RuntimeError)(viewpoint).map_error(partial(Fault.of, HostReason.REFUSED, viewpoint)).map(lambda _: undone(viewpoint, partial(objects.unlink, viewpoint)))
-                if isinstance(viewpoint, bpy.types.Object)
+                if isinstance(viewpoint, bpy.types.Object) and viewpoint not in objects.values()
                 else Ok(None)
             )
 
@@ -437,8 +434,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         def prepared(scene: bpy.types.Scene) -> Outcome[bpy.types.Scene]:
             release.enter_context(intermediate(identity, scene))
             source = staging.source
-            sample = staging.time or SceneSample.of(source)
             width, height = staging.size
+            aspect = staging.rasters.map(lambda pair: float(pair[0].step[0] / pair[0].step[1])).default_value(1.0)
             settings: dict[RnaPath, Value] = {
                 ("render", "resolution_percentage"): 100,
                 ("render", "fps"): source.render.fps,
@@ -454,14 +451,12 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 ("render", "use_stamp"): False,
                 ("render", "resolution_x"): max(width, RESOLUTION.hard_min),
                 ("render", "resolution_y"): max(height, RESOLUTION.hard_min),
+                ("render", "pixel_aspect_x"): max(1.0, aspect),
+                ("render", "pixel_aspect_y"): max(1.0, 1.0 / aspect),
             }
-            aspect = staging.rasters.map(lambda pair: float(pair[0].step[0] / pair[0].step[1])).default_value(1.0)
             return (
-                paired(
-                    assigned(scene, settings | {("render", "pixel_aspect_x"): max(1.0, aspect), ("render", "pixel_aspect_y"): max(1.0, 1.0 / aspect)}),
-                    self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome),
-                )
-                .map(lambda _: sample.apply(scene))
+                paired(assigned(scene, settings), self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome))
+                .map(lambda _: (staging.time or SceneSample.of(source)).apply(scene))
                 .bind(lambda _: joined(partial(arranged, scene), CAMERA_OBJECT.placed(identity, scene), SUN_OBJECT.placed(identity, scene)))
             )
 
@@ -526,7 +521,6 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             self.world,
             self.image,
             self.input_group,
-            CAPTURE,
             *(row for piece in SURFACE_OBJECTS.values() for row in (piece.objects, piece.data)),
             CAMERA_OBJECT.objects,
             CAMERA_OBJECT.data,

@@ -1,10 +1,11 @@
 """Blender 5.4 Render history browsing, comparisons, and difference overlays in the Image Editor."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from contextlib import nullcontext
 from enum import auto, Enum
 from functools import cached_property, partial
-from typing import Annotated, ClassVar
+from itertools import chain
+from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -14,7 +15,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.analysis.comparison import Comparison, Metric, Severity, Threshold
-from rasm.imaging.color.processors import converted_image, DisplayView
+from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.images import ImageFile
 from rasm.records.faults import combined, Fault, joined, Outcome, paired, Reason
 from rasm.records.stores import ContentHash
@@ -23,10 +24,10 @@ from rasm.records.trees import Deleted, diff, Edit, Inserted, Moved
 from ...commands.invocations import Popup
 from ...commands.native import called
 from ...commands.operators import Answer, answered, Call, Done, Empty, Operator
-from ...data.ids.images import loaded, Tag
+from ...data.ids.images import acquired, Tag
 from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Identity
-from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.lifecycle.registration import Acquisitions, Declaration, Resource
 from ...data.rna.descriptors import Value
 from ...data.rna.enums import choices, enum_choices, EnumItem, IconedItem, offered
 from ...data.rna.paths import rna, RnaPath, rooted
@@ -42,9 +43,9 @@ from ...ui.layout.sections import Section
 from ...ui.layout.templates import Gallery
 from ...ui.layout.text import Label
 from ...ui.resources.icons import Icon
-from ...ui.resources.previews import PREVIEWS, Texture, uploaded
+from ...ui.resources.previews import PREVIEWS, Texture, Textures
 from ...ui.resources.theme import Color, display_color, Metrics
-from ...ui.screens.areas import editor_image, EditorState
+from ...ui.screens.areas import editor_image, EditorState, Located
 from ..color.buffers import editor_view
 from ..color.spaces import viewed
 from ..outputs.frames import CompletedRender
@@ -77,6 +78,31 @@ class Noting(bpy.types.PropertyGroup):
 
     note: Annotated[str, bpy.props.StringProperty(name="Note", description="Stored render note")]
 
+
+class ReferenceFrame(msgspec.Struct, frozen=True, kw_only=True):
+    """Resolved comparison sources, their display formation, and live captions."""
+
+    shown: CompletedRender
+    reference: CompletedRender
+    stored: ContentHash | None
+    projection: DisplayView
+    formation: DisplayView
+    captions: tuple[str, str]
+
+    @property
+    def revision(self) -> Hashable:
+        """Identifies the immutable source generations and effective before display."""
+        return self.shown, self.reference, self.stored, self.formation
+
+    def formed(self, identity: Identity, shown: ImageFile) -> Outcome[NDArray[numpy.float32]]:
+        """Forms the reference for the exact view selected from the shown EXR."""
+        eye = option.of_optional(shown.header.get_string_attribute("view")).filter(bool)
+        config = self.reference.config
+        source = RenderHistory.working(self.reference, raw=True, view=eye) if self.stored is None else RenderHistory.output(identity, self.stored, config, view=eye)
+        return source.bind(lambda file: self.formation.form(config, file.rgba(), file.colorspace))
+
+
+BEFORE_TEXTURES: Final = Resource[Textures[None]](made=lambda _identity: nullcontext(Textures()), renewed=Some(lambda _held: Textures()))
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -162,52 +188,58 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Reads the opened history image and its scene-linear pixels."""
         return self.history.selected(identity, context).bind(lambda held: self.history.working(held[1]).map(lambda file: (held[0], file, held[1])))
 
-    def side(
-        self, identity: Identity, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]
-    ) -> Outcome[tuple[NDArray[numpy.float32], str, str, DisplayView]]:
-        """Returns the projected baseline and the selected OCIO view forming the shown buffer."""
-        config = PyOpenColorIO.GetCurrentConfig()
-        view = Some(shown[1].header.get_string_attribute("view")).filter(bool)
-        projection = editor_view(context, shown[0], config)
+    def reference(self, identity: Identity, context: bpy.types.Context, baseline: Baseline, image: bpy.types.Image, shown: CompletedRender) -> Outcome[ReferenceFrame]:
+        """Resolves the before source and both display views without decoding pixels."""
+        config = shown.config
+        projection = editor_view(context, image, config)
+        caption = self.caption(identity, context)
+
+        def selected(chosen: tuple[Renders, ContentHash]) -> Outcome[tuple[CompletedRender, ContentHash, str]]:
+            renders, key = chosen
+            return self.history.completed(identity, key, config).map(lambda frame: (frame, key, renders.names[key]))
+
+        def stored(source: tuple[CompletedRender, ContentHash, str], title: str, display: DisplayView) -> ReferenceFrame:
+            frame, key, name = source
+            return ReferenceFrame(shown=shown, reference=frame, stored=key, projection=display, formation=display, captions=(name, title))
+
+        def raw(formation: DisplayView, title: str, display: DisplayView) -> ReferenceFrame:
+            return ReferenceFrame(shown=shown, reference=shown, stored=None, projection=display, formation=formation, captions=("Before effects", title))
 
         match baseline:
             case Baseline.STORED_RENDER:
-                return joined(
-                    lambda chosen, caption, projection: self.history.output(identity, chosen[1], config, view=view).bind(
-                        lambda file: projection.form(config, file.rgba(), file.colorspace).map(lambda plane: (plane, chosen[0].names[chosen[1]], caption, projection))
-                    ),
-                    self.chosen(identity, context),
-                    self.caption(identity, context),
-                    projection,
-                )
+                return combined(stored, self.chosen(identity, context).bind(selected), caption, projection)
             case Baseline.VIEW_LAYER:
-                formation = rooted(bpy.types.Scene, context).bind(partial(self.view, identity))
-                return joined(
-                    lambda source, formation, caption, projection: (
-                        converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, source[0], source=source[1])
-                        .bind(lambda file: formation.form(config, file.rgba(), file.colorspace))
-                        .map(lambda plane: (plane, "Before effects", caption, projection))
-                    ),
-                    paired(shown[2].source(view=view), shown[2].source_encoding),
-                    formation,
-                    self.caption(identity, context),
-                    projection,
-                )
+                return combined(raw, rooted(bpy.types.Scene, context).bind(partial(self.view, identity)), caption, projection)
+
+    def side(
+        self, identity: Identity, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]
+    ) -> Outcome[tuple[NDArray[numpy.float32], str, str, DisplayView]]:
+        """Returns the formed baseline with captions and the shown buffer's color view."""
+        image, file, completed = shown
+
+        def prepared(reference: ReferenceFrame) -> Outcome[tuple[NDArray[numpy.float32], str, str, DisplayView]]:
+            return reference.formed(identity, file).map(lambda plane: (plane, *reference.captions, reference.projection))
+
+        return self.reference(identity, context, baseline, image, completed).bind(prepared)
 
     def before(self, identity: Identity) -> Outcome[Option[Texture[tuple[str, str]]]]:
-        """Returns the before frame of the browser's baseline, `Nothing` while it holds no frame."""
+        """Reuses the before texture until its source or effective viewing transform changes."""
+        context, textures = bpy.context, BEFORE_TEXTURES[identity]
+
+        def picture(reference: ReferenceFrame) -> Outcome[Option[Texture[tuple[str, str]]]]:
+            revision = reference.revision
+
+            def prepare() -> Outcome[Texture[None]]:
+                return self.history.working(reference.shown).bind(partial(reference.formed, identity)).bind(lambda pixels: textures.stored(revision, pixels, 2, frozenset(), metadata=None))
+
+            return textures.shown(revision).map(Ok).default_with(prepare).map(lambda held: Some((held[0], reference.captions)))
+
+        def source(browser: Browsing, shown: tuple[bpy.types.Image, CompletedRender]) -> Outcome[ReferenceFrame]:
+            return self.reference(identity, context, Baseline[browser.baseline], *shown)
+
         return (
-            self
-            .read(identity, bpy.context)
-            .bind(
-                lambda shown: (
-                    self
-                    .browsed(identity, bpy.context)
-                    .bind(lambda browser: self.side(identity, bpy.context, Baseline[browser.baseline], shown))
-                    .bind(lambda side: uploaded(side[0]).map(lambda texture: (texture, (side[1], side[2]))))
-                )
-            )
-            .map(Some[Texture[tuple[str, str]]])
+            joined(source, self.browsed(identity, context), self.history.selected(identity, context))
+            .bind(picture)
             .or_else_with(lambda faults: Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults))
         )
 
@@ -230,20 +262,20 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def difference(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[Texture[Color], ...]]]:
         """Returns the perceptual difference tint in the theme's error text color while difference shows."""
         tint = display_color(metrics.preferences.themes[0].info.info_error_text)
-        return self.browsed(identity, bpy.context).bind(
-            lambda browser: (
-                self.read(identity, bpy.context).bind(
-                    lambda shown: (
-                        self
-                        .measured(identity, bpy.context, Baseline[browser.baseline], shown)
-                        .bind(lambda comparison: coverage(comparison.perceptual[..., 0]))
-                        .map(lambda texture: Some(((texture, tint),)))
-                    )
-                )
-                if browser.difference
-                else Ok(NOTHING)
+        context = bpy.context
+
+        def masked(browser: Browsing) -> Outcome[Option[tuple[Texture[Color], ...]]]:
+            if not browser.difference:
+                return Ok(NOTHING)
+            return (
+                self
+                .read(identity, context)
+                .bind(partial(self.measured, identity, context, Baseline[browser.baseline]))
+                .bind(lambda comparison: coverage(comparison.perceptual[..., 0]))
+                .map(lambda texture: Some(((texture, tint),)))
             )
-        )
+
+        return self.browsed(identity, context).bind(masked)
 
     @cached_property
     def compare(self) -> CompareView:
@@ -320,19 +352,12 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .is_some()
                 ),
             )
-            return self.history.stored.made(
-                call.identity, lambda: loaded(str(self.history.frame(call.identity, key)), Tag()), filled=lambda image: tag.applied(image).map(lambda _: image), content=Some(key)
-            )
+            return self.history.stored.made(call.identity, lambda: acquired(str(self.history.frame(call.identity, key)), tag, Ok), content=Some(key))
 
         def shown(image: bpy.types.Image) -> Outcome[Answer]:
-            return revealed(call.context).bind(
-                lambda located: (
-                    EditorState
-                    .of(bpy.types.SpaceImageEditor, {("image",): IdName.of(image)})
-                    .bind(lambda state: state.applied(located))
-                    .map(lambda _: Done(notes=(("INFO", f"Showing {image.name}"),)))
-                )
-            )
+            context = call.context
+            editor = rooted(bpy.types.SpaceImageEditor, context).bind(lambda _: Located.current(context)).or_else_with(lambda _: revealed(context))
+            return joined(EditorState.applied, EditorState.of(bpy.types.SpaceImageEditor, {("image",): IdName.of(image)}), editor).map(lambda _: Done(notes=(("INFO", f"Showing {image.name}"),)))
 
         return self.chosen(call.identity, call.context).bind(opened).bind(shown)
 
@@ -366,44 +391,18 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return called(bpy.ops.wm.path_open, {"filepath": str(self.history.folder(call.identity))}).map(lambda _: Done())
 
     @cached_property
-    def restoring(self) -> Operator[Empty]:
-        """Command applying the picked render's settings."""
-        return Operator.of(Empty)(self.restore_settings)
-
-    @cached_property
-    def diffing(self) -> Operator[Empty]:
-        """Command reporting the settings changed since the picked render."""
-        return Operator.of(Empty, options=frozenset())(self.compare_settings)
-
-    @cached_property
-    def opening(self) -> Operator[Empty]:
-        """Command showing the picked render."""
-        return Operator.of(Empty, options=frozenset())(self.open_render)
-
-    @cached_property
-    def measuring(self) -> Operator[Empty]:
-        """Command grading the before frame against the shown frame."""
-        return Operator.of(Empty, options=frozenset())(self.measure_difference)
-
-    @cached_property
-    def noting(self) -> Operator[Noting]:
-        """Command writing the picked render's note through a dialog seeded with it."""
-        return Operator.of(Noting, invoke=Some(Popup.dialog()), seed=Some(self.noted), options=frozenset())(self.edit_note)
-
-    @cached_property
-    def removing(self) -> Operator[Empty]:
-        """Command deleting the picked render."""
-        return Operator.of(Empty, options=frozenset())(self.remove_render)
-
-    @cached_property
-    def clearing(self) -> Operator[Empty]:
-        """Command deleting every stored render after a confirmation."""
-        return Operator.of(Empty, invoke=Some(Popup[Empty].confirm(confirm_text="Clear", icon="WARNING")), options=frozenset())(self.clear_history)
-
-    @cached_property
-    def revealing(self) -> Operator[Empty]:
-        """Command opening the history folder."""
-        return Operator.of(Empty, options=frozenset())(self.open_history_folder)
+    def commands(self) -> tuple[tuple[Operator[Empty] | Operator[Noting], ...], ...]:
+        """History actions in the order shared by registration and the panel."""
+        direct = Operator.of(Empty, options=frozenset())
+        return (
+            (Operator.of(Empty)(self.restore_settings), direct(self.compare_settings), direct(self.open_render)),
+            (direct(self.measure_difference), Operator.of(Noting, invoke=Some(Popup.dialog()), seed=Some(self.noted), options=frozenset())(self.edit_note)),
+            (
+                direct(self.remove_render),
+                Operator.of(Empty, invoke=Some(Popup[Empty].confirm(confirm_text="Clear", icon="WARNING")), options=frozenset())(self.clear_history),
+                Operator.of(Empty, icon=Some("FILE_FOLDER"), options=frozenset())(self.open_history_folder),
+            ),
+        )
 
     # --- [SECTIONS]
 
@@ -416,9 +415,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 Gallery(target=Member(root=self.browsing, path=("shown",))),
                 Layout(builder=Some(lambda identity: Ok((Label(text=partial(self.note, identity)),)))),
                 Property(target=Member(root=self.browsing, path=("difference",))),
-                Layout(rows=tuple(OperatorButton(target=command) for command in (self.restoring, self.diffing, self.opening)), container=Some(grouped)),
-                Layout(rows=(OperatorButton(target=self.measuring), OperatorButton(target=self.noting)), container=Some(grouped)),
-                Layout(rows=(OperatorButton(target=self.removing), OperatorButton(target=self.clearing), OperatorButton(target=self.revealing, icon=Some("FILE_FOLDER"))), container=Some(grouped)),
+                *(Layout(rows=tuple(OperatorButton(target=command) for command in group), container=Some(grouped)) for group in self.commands),
             ),
         )
 
@@ -427,20 +424,13 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Render history the browser reads."""
-        return (self.history,)
+        return (self.history, BEFORE_TEXTURES)
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns the browser, the commands, the compare, and the difference mask."""
         return (
             self.browsing,
-            self.restoring,
-            self.diffing,
-            self.opening,
-            self.measuring,
-            self.noting,
-            self.removing,
-            self.clearing,
-            self.revealing,
+            *chain.from_iterable(self.commands),
             self.compare,
             overlaid(partial(self.difference, identity), draw_masks, self.compare.shown, self.refreshes(identity), draw_type="POST_VIEW"),
         )

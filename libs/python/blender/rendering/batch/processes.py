@@ -1,7 +1,9 @@
 """Background process launch, cancellation, and trace propagation."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from functools import partial
+from io import DEFAULT_BUFFER_SIZE
+import math
 import os
 from pathlib import Path
 import re
@@ -10,7 +12,8 @@ import signal
 import subprocess
 import sys
 import threading
-from typing import Final
+from time import monotonic
+from typing import Final, IO
 
 from expression.extra.result import catch
 from opentelemetry import propagate
@@ -56,22 +59,47 @@ def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float
 
     def ended(*, force: bool) -> bool:
         group = owned and signal_group(child.pid, force=force)
-        match child.poll(), group:
-            case None, False:
-                stop = child.kill if force else child.terminate
-                catch(stop, exception=OSError)()
-            case _:
-                pass
+        if child.poll() is None and not group:
+            catch(child.kill if force else child.terminate, exception=OSError)()
         return catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace).is_ok()
 
-    match child.stdin:
-        case pipe if pipe is not None and not pipe.closed:
-            catch(pipe.close, exception=OSError)()
+    if child.stdin is not None:
+        catch(child.stdin.close, exception=OSError)()
     if not ended(force=False):
         return ended(force=True)
     if owned:
         signal_group(child.pid, force=True)
     return True
+
+
+def output_lines(stream: IO[bytes], finished: threading.Event, /) -> Iterator[bytes]:
+    """Reads live lines and drains ready bytes after the owning child exits, even when another process inherits the pipe."""
+    descriptor = stream.fileno()
+    os.set_blocking(descriptor, False)
+    pending = bytearray()
+    deadline = math.inf
+    while monotonic() < deadline:
+        try:
+            chunk = os.read(descriptor, DEFAULT_BUFFER_SIZE)
+        except BlockingIOError:
+            if deadline < math.inf:
+                break
+            if finished.wait(0.05):
+                deadline = monotonic() + 0.25
+            continue
+        if not chunk:
+            break
+        first, delimiter, tail = chunk.partition(b"\n")
+        pending.extend(first)
+        if delimiter:
+            yield bytes(pending)
+            *lines, suffix = tail.split(b"\n")
+            yield from lines
+            pending = bytearray(suffix)
+        if finished.is_set():
+            deadline = min(deadline, monotonic() + 0.25)
+    if pending:
+        yield bytes(pending)
 
 
 def reaped[T](value: T, process: subprocess.Popen[bytes], /) -> T:
@@ -109,4 +137,4 @@ def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = Fals
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["reaped", "signal_group", "spawned", "terminate_child", "traced_environment"]
+__all__ = ["output_lines", "reaped", "signal_group", "spawned", "terminate_child", "traced_environment"]

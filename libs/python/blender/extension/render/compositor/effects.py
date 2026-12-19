@@ -44,7 +44,7 @@ from ...ui.layout.rows import RowContent
 from ..layers.passes import enabled_outputs, PassRequest, render_layers, required, used
 from ..outputs.framing import FrameSize
 from . import color_ops
-from .color_ops import COLOR_INPUT, COLOR_RESULT, converted_color, pointwise_color, with_alpha
+from .color_ops import associated_color, COLOR_INPUT, COLOR_RESULT, converted_color, pointwise_color, with_alpha
 from .coordinates import PixelGrid, uv_mapped
 from .entries import added_entry, marked
 from .holds import Holds
@@ -304,23 +304,22 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         values = captured(identity, entry).map(Some) if previous is not None else Ok(NOTHING)
         with ExitStack() as rollback:
 
-            def install(found: tuple[bpy.types.NodeTree, bool], capture: Option[Snapshot]) -> Outcome[bool]:
+            def restore(capture: Option[Snapshot]) -> Outcome[bool]:
+                return capture.map(partial(restored, identity, entry)).default_value(Ok(False))
+
+            def install(capture: Option[Snapshot], found: tuple[bpy.types.NodeTree, bool]) -> Outcome[bool]:
                 group, changed = found
                 swapped = previous != group
-
-                def restore() -> Outcome[bool]:
-                    return capture.map(lambda held: restored(identity, entry, held)).default_value(Ok(False))
-
-                def adopted() -> Outcome[bool]:
+                if swapped:
                     rollback.callback(lambda: identity.telemetry.faulted(written(entry, ("node_group",), previous)))
-                    return written(entry, ("node_group",), group).bind(lambda _: restore())
-
-                placed = adopted() if swapped else restore() if changed else Ok(False)
-                return placed.bind(lambda wrote: self.derive(identity, scene, entry, source).map(lambda derived: any((changed, swapped, wrote, derived))))
+                assigned = written(entry, ("node_group",), group).map(lambda _: True) if swapped else Ok(changed)
+                return assigned.bind(lambda refresh: restore(capture) if refresh else Ok(False)).bind(
+                    lambda wrote: self.derive(identity, scene, entry, source).map(lambda derived: any((changed, swapped, wrote, derived)))
+                )
 
             def rewrite(capture: Option[Snapshot]) -> Outcome[bool]:
-                rollback.callback(lambda: identity.telemetry.faulted(capture.map(lambda snapshot: restored(identity, entry, snapshot)).default_value(Ok(False))))
-                return self.made(rollback, identity, scene, record, entry=Some(entry), source=source, preview=preview, rasters=rasters).bind(lambda found: install(found, capture))
+                rollback.callback(lambda: identity.telemetry.faulted(restore(capture)))
+                return self.made(rollback, identity, scene, record, entry=Some(entry), source=source, preview=preview, rasters=rasters).bind(partial(install, capture))
 
             return retained(values.bind(rewrite), rollback, scope)
 
@@ -378,16 +377,14 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 .map(lambda held: held.name)
             )
         ).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="view layer"))
-        return joined(
-            lambda _checked, layer: (
-                request
-                .map(lambda requested: requested(layer).bind(lambda found: required(scene, bpy.context, (found,), scope=scope).map(lambda _: Some(found))))
-                .default_value(Ok(NOTHING))
-                .map(lambda found: (layer, found))
-            ),
-            self.checked(identity, source.default_value(scene), entry),
-            layer,
-        )
+
+        def requested(name: str) -> Outcome[tuple[str, Option[PassRequest]]]:
+            def enabled(found: PassRequest) -> Outcome[tuple[str, Option[PassRequest]]]:
+                return required(scene, bpy.context, (found,), scope=scope).map(lambda _: (name, Some(found)))
+
+            return request.map(lambda read: read(name).bind(enabled)).default_value(Ok((name, NOTHING)))
+
+        return joined(lambda _, name: requested(name), self.checked(identity, source.default_value(scene), entry), layer)
 
     def built(
         self,
@@ -451,7 +448,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
         def output(key: Key, expression: Expr, alpha: Expr, *, association: Key) -> Outcome[Expr]:
             converted = space.map(lambda name: matrix(key, name, linear, expression)).default_value(Ok(expression))
-            return converted.bind(lambda term: pointwise_color(association, alpha, lambda _: Ok(term))) if straight else converted
+            return converted.map(lambda term: associated_color(association, term, alpha["Alpha"])) if straight else converted
 
         def mixed(graphed: Expr | ResultOverBase) -> Outcome[Expr]:
             match graphed:
@@ -461,18 +458,16 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                     result, base = output("space_out", effect, entering, association="color"), Ok(original)
 
             def finished(color: Expr, background: Expr) -> Outcome[Expr]:
-                match self.mix:
-                    case Mix.REPLACE:
-                        return Ok(color)
-                    case Mix.INPUT | Mix.RESULT | Mix.STRAIGHT:
-                        restored = with_alpha(color, original["Alpha"].keyed(item_key(COLOR_RESULT.key, "alpha_split"))).keyed(item_key(COLOR_RESULT.key, "alpha")) if self.mix is Mix.INPUT else color
-                        frame = (original, group_input(FRAME_ASPECT.key), group_input(FRAME_SCALE.key))
-                        return blended(record.blend, background, restored, frame, config)
+                alpha = original["Alpha"].keyed(item_key(COLOR_RESULT.key, "alpha_split"))
+                result = with_alpha(color, alpha).keyed(item_key(COLOR_RESULT.key, "alpha")) if self.mix is Mix.INPUT else color
+                frame = (original, group_input(FRAME_ASPECT.key), group_input(FRAME_SCALE.key))
+                return Ok(result) if self.mix is Mix.REPLACE else blended(record.blend, background, result, frame, config)
 
             return joined(finished, result, base)
 
         def assembled(result: Expr) -> Outcome[NodeGroup]:
-            ownership = self.ownership(record)
+            dependent = request.is_some() or preview.is_some() or rasters.is_some() or staged.is_some()
+            ownership = self.ownerships[1] if dependent else self.ownership(record)
             return groups.built(ownership.key, interface, {COLOR_RESULT.key: result.keeping(*kept)}, bpy.types.CompositorNodeTree, name=Some(self.title), stocks=stocks).map(
                 lambda group: msgspec.structs.replace(
                     group, single=ownership.single, graph=msgspec.structs.replace(group.graph, members=option.of_optional(self.description).map(lambda text: {"description": text}).default_value({}))
@@ -522,47 +517,37 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 lambda changed: (arrange_tree(live, identity) if changed else Ok(False)).map(lambda _: (live, changed))
             )
 
-        transient = preview.is_some() or rasters.is_some()
-        owner = Some(scene)
+        origin = Some(scene)
+        codec = self.stored(identity, type(record.record))
 
-        def adopted(own: Ownership[bpy.types.NodeTree], group: NodeGroup, live: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+        def installed(group: NodeGroup) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+            own = group.ownership
+            live = own.reused(identity, of=origin).or_else(tree)
+
             def refresh(target_tree: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
                 return refreshed(group, target_tree, InterfaceKeys.of(target_tree, identity).sockets)
 
-            def copied() -> Outcome[tuple[bpy.types.NodeTree, bool]]:
-                def filled(target: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-                    return self.stored(identity, type(record.record)).removed(target).bind(lambda _: refresh(target)).map(lambda _: target)
+            def adopted(target: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+                def copied() -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+                    def filled(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
+                        return codec.removed(copy).bind(lambda _: refresh(copy)).map(lambda _: copy)
 
-                return typed(bpy.types.NodeTree, live, live.copy()).bind(lambda copied: own.owned(identity, copied, of=owner, scope=scope, filled=filled)).map(lambda target: (target, True))
+                    return typed(bpy.types.NodeTree, target, target.copy()).bind(lambda copy: own.owned(identity, copy, of=origin, scope=scope, filled=filled)).map(lambda copy: (copy, True))
 
-            match own.marked(identity, live).filter(lambda mark: mark.of == owner):
-                case Some() if tree != Some(live):
-                    return Ok((live, False))
-                case Some() if not transient and (own.single or live.users <= 1):
-                    return self.stored(identity, type(record.record)).read(live).bind(lambda current: refresh(live) if current == Some(record) else copied())
-                case _:
-                    return copied()
+                marked_origin = own.marked(identity, target).filter(lambda mark: mark.of == origin).is_some()
+                if marked_origin and tree != live:
+                    return Ok((target, False))
+                can_refresh = marked_origin and preview.is_none() and rasters.is_none() and (own.single or target.users <= 1)
+                return codec.read(target).bind(lambda current: refresh(target) if current == Some(record) else copied()) if can_refresh else copied()
 
-        def formed(met: tuple[str, Option[PassRequest]], config: PyOpenColorIO.Config) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
-            own = self.ownerships[1] if transient or met[1].is_some() else self.ownership(record)
-            existing = own.reused(identity, of=owner)
-            return (
-                self
-                .built(identity, scene, record, config, preview, met, rasters=rasters)
-                .map(lambda group: msgspec.structs.replace(group, key=own.key, single=own.single))
-                .bind(
-                    lambda group: (
-                        existing
-                        .or_else(tree)
-                        .map(partial(adopted, own, group))
-                        .default_with(lambda: reconcile.made(group, identity, of=owner, scope=scope).bind(lambda live: arrange_tree(live, identity).map(lambda _: (live, True))))
-                    )
-                )
-            )
+            return live.map(adopted).default_with(lambda: reconcile.made(group, identity, of=origin, scope=scope).bind(lambda made: arrange_tree(made, identity).map(lambda _: (made, True))))
 
-        return joined(formed, self.met(identity, scene, record.record, entry, source, scope=scope), called(PyOpenColorIO.GetCurrentConfig, scene)).bind(
-            lambda built: self.remembered(identity, built[0], record, rollback).map(lambda saved: (built[0], any((built[1], saved))))
+        definition = joined(
+            lambda met, config: self.built(identity, scene, record, config, preview, met, rasters=rasters),
+            self.met(identity, scene, record.record, entry, source, scope=scope),
+            called(PyOpenColorIO.GetCurrentConfig, scene),
         )
+        return definition.bind(installed).bind(lambda built: self.remembered(identity, built[0], record, rollback).map(lambda saved: (built[0], any((built[1], saved)))))
 
     @staticmethod
     def remembered(identity: Identity, group: bpy.types.NodeTree, record: Entry[CompositorRecord], rollback: ExitStack, /) -> Outcome[bool]:

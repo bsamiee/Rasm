@@ -112,7 +112,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         base = base_socket(kind)
         properties = kind.bl_rna.properties
         limited = self.min_value is not None or self.max_value is not None
-        match properties["default_value"] if (kind is not base or limited) and "default_value" in properties else None:
+        match properties.get("default_value") if kind is not base or limited else None:
             case bpy.types.FloatProperty() | bpy.types.IntProperty() as prop:
                 bounded = limited or abs(prop.hard_max) < SINGLE_MAX
                 subtype = None if kind is base or prop.subtype == "NONE" else prop.subtype
@@ -122,28 +122,15 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
                 subtype, dimensions, low, high = None if value == "NONE" else value, None, None, None
             case _:
                 subtype, dimensions, low, high = None, None, None, None
-        hide_value = True if self.hide_value is None and self.default_input is not None and self.default_input != "VALUE" else self.hide_value
+        overrides = {
+            "min_value": low if self.min_value is None else self.min_value,
+            "max_value": high if self.max_value is None else self.max_value,
+            "hide_value": True if self.hide_value is None and self.default_input not in {None, "VALUE"} else self.hide_value,
+        }
         return {
-            path: value
-            for path, value in (
-                (("subtype",), subtype),
-                (("dimensions",), dimensions),
-                (("min_value",), low if self.min_value is None else self.min_value),
-                (("max_value",), high if self.max_value is None else self.max_value),
-                (("default_value",), self.default_value),
-                (("hide_value",), hide_value),
-                (("default_input",), self.default_input),
-                (("structure_type",), self.structure_type),
-                (("hide_in_modifier",), self.hide_in_modifier),
-                (("always_expanded",), self.always_expanded),
-                (("optional_label",), self.optional_label),
-                (("is_panel_toggle",), self.is_panel_toggle),
-                (("menu_expanded",), self.menu_expanded),
-                (("is_inspect_output",), self.is_inspect_output),
-                (("attribute_domain",), self.attribute_domain),
-                (("default_attribute_name",), self.default_attribute_name),
-            )
-            if value is not None
+            (name,): value
+            for name, value in {"subtype": subtype, "dimensions": dimensions, **msgspec.structs.asdict(self), **overrides}.items()
+            if name not in {"key", "kind", "name", "description", "items"} and value is not None
         }
 
     @classmethod
@@ -161,40 +148,36 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
             case msgspec.inspect.Metadata(type=info) | info:
                 described = ""
         metadata = inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager").metadata
-        low, high = None, None
-        items: tuple[MenuItem, ...] = ()
-        match next((held for held in metadata if isinstance(held, StockInput) or (isinstance(held, type) and issubclass(held, bpy.types.NodeSocket))), None), info:
-            case (StockInput() | type()) as kind, msgspec.inspect.FloatType(ge=ge, gt=gt, le=le, lt=lt) | msgspec.inspect.IntType(ge=ge, gt=gt, le=le, lt=lt):
-                low, high = bound(ge, gt), bound(le, lt)
-            case (StockInput() | type()) as kind, _:
-                pass
-            case None, msgspec.inspect.BoolType():
-                kind = bpy.types.NodeSocketBool
-            case None, msgspec.inspect.IntType(ge=ge, gt=gt, le=le, lt=lt):
-                kind, low, high = bpy.types.NodeSocketInt, bound(ge, gt), bound(le, lt)
-            case None, msgspec.inspect.FloatType(ge=0.0, le=1.0):
-                kind = bpy.types.NodeSocketFloatFactor
-            case None, msgspec.inspect.FloatType(ge=ge, gt=gt, le=le, lt=lt):
-                kind, low, high = bpy.types.NodeSocketFloat, bound(ge, gt), bound(le, lt)
-            case None, msgspec.inspect.StrType():
-                kind = bpy.types.NodeSocketString
-            case None, msgspec.inspect.TupleType(item_types=(msgspec.inspect.FloatType(), msgspec.inspect.FloatType())):
-                kind = bpy.types.NodeSocketVector2D
-            case None, msgspec.inspect.TupleType(item_types=(msgspec.inspect.FloatType(), msgspec.inspect.FloatType(), msgspec.inspect.FloatType())):
-                kind = bpy.types.NodeSocketVector
-            case None, msgspec.inspect.TupleType(item_types=(msgspec.inspect.FloatType(), msgspec.inspect.FloatType(), msgspec.inspect.FloatType(), msgspec.inspect.FloatType())):
-                kind = bpy.types.NodeSocketVector4D
-            case None, msgspec.inspect.TupleType(item_types=(msgspec.inspect.IntType(), msgspec.inspect.IntType())):
-                kind = bpy.types.NodeSocketIntVector2D
-            case None, msgspec.inspect.TupleType(item_types=(msgspec.inspect.IntType(), msgspec.inspect.IntType(), msgspec.inspect.IntType())):
-                kind = bpy.types.NodeSocketIntVector3D
-            case None, msgspec.inspect.EnumType(cls=enum):
-                kind, items = bpy.types.NodeSocketMenu, MenuItems.of(enum).items
-            case None, msgspec.inspect.LiteralType(values=values) if all(isinstance(held, str) for held in values):
-                kind, items = bpy.types.NodeSocketMenu, tuple(MenuItem(name=str(held)) for held in values)
+        stated = next((held for held in metadata if isinstance(held, StockInput) or (isinstance(held, type) and issubclass(held, bpy.types.NodeSocket))), None)
+
+        def socket(kind: type[bpy.types.NodeSocket] | StockInput, /, *, bounds: tuple[float | None, float | None] = (None, None), items: tuple[MenuItem, ...] = ()) -> Option[Self]:
+            return Some(cls(key=key, kind=kind, description=described, default_value=value, min_value=bounds[0], max_value=bounds[1], items=items))
+
+        match info:
+            case msgspec.inspect.FloatType(ge=0.0, le=1.0) if stated is None:
+                return socket(bpy.types.NodeSocketFloatFactor)
+            case msgspec.inspect.FloatType(ge=ge, gt=gt, le=le, lt=lt) | msgspec.inspect.IntType(ge=ge, gt=gt, le=le, lt=lt):
+                inferred = bpy.types.NodeSocketInt if isinstance(info, msgspec.inspect.IntType) else bpy.types.NodeSocketFloat
+                return socket(stated or inferred, bounds=(bound(ge, gt), bound(le, lt)))
+            case _ if stated is not None:
+                return socket(stated)
+            case msgspec.inspect.BoolType():
+                return socket(bpy.types.NodeSocketBool)
+            case msgspec.inspect.StrType():
+                return socket(bpy.types.NodeSocketString)
+            case msgspec.inspect.TupleType(item_types=parts) if parts:
+                vectors = {
+                    msgspec.inspect.FloatType: {2: bpy.types.NodeSocketVector2D, 3: bpy.types.NodeSocketVector, 4: bpy.types.NodeSocketVector4D},
+                    msgspec.inspect.IntType: {2: bpy.types.NodeSocketIntVector2D, 3: bpy.types.NodeSocketIntVector3D},
+                }
+                kind = vectors.get(type(parts[0]), {}).get(len(parts))
+                return socket(kind) if kind is not None and all(type(part) is type(parts[0]) for part in parts) else NOTHING
+            case msgspec.inspect.EnumType(cls=enum):
+                return socket(bpy.types.NodeSocketMenu, items=MenuItems.of(enum).items)
+            case msgspec.inspect.LiteralType(values=values) if all(isinstance(held, str) for held in values):
+                return socket(bpy.types.NodeSocketMenu, items=tuple(MenuItem(name=str(held)) for held in values))
             case _:
                 return NOTHING
-        return Some(cls(key=key, kind=kind, description=described, default_value=value, min_value=low, max_value=high, items=items))
 
 
 class Interface(msgspec.Struct, frozen=True, kw_only=True):
@@ -226,7 +209,11 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
 
     def stocks(self) -> tuple[StockInput, ...]:
         """Collects every distinct `StockInput` declared at any depth in this interface."""
-        return tuple(dict.fromkeys(stock for _, entry, _, _ in self.walked() if not isinstance(entry, InterfacePanel) for stock in entry[0].stock.to_list()))
+        return tuple(dict.fromkeys(stock for socket in self.socket_items() for stock in socket.stock.to_list()))
+
+    def socket_items(self, side: Literal["INPUT", "OUTPUT"] | None = None, /) -> Iterator[Socket]:
+        """Yields socket declarations in Blender order across nested panels."""
+        return (entry[0] for _, entry, _, _ in self.walked() if not isinstance(entry, InterfacePanel) and (side is None or entry[1] == side))
 
     def resolved(self, *, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[Self]:
         """Resolves stock inputs at the host boundary with native defaults and bounds."""

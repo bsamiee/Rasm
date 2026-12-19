@@ -1,6 +1,7 @@
 """Graph and sampled representations of emitted light spectra."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 from itertools import starmap
 from typing import Annotated, Final, get_args
 
@@ -95,6 +96,11 @@ def emission(key: Key, light: Emission, description: str, toggle: Option[bool] =
 
 def emitted(shell: GraphInputs, panel: InterfacePanel, light: Emission, tones: tuple[Scalar, *tuple[Scalar, ...]]) -> Outcome[tuple[Expr, ...]]:
     """Returns scene-linear emitted light at each tone through the color menu of an emission panel."""
+    return emitter(shell, panel, light).map(lambda evaluate: evaluate(tones))
+
+
+def emitter(shell: GraphInputs, panel: InterfacePanel, light: Emission) -> Outcome[Callable[[tuple[Scalar, *tuple[Scalar, ...]]], tuple[Expr, ...]]]:
+    """Binds native emission controls and working luminance before receiving tone expressions, including tones defined inside a zone."""
 
     def read(*path: object) -> Expr:
         return shell.input(panel.socket(*path))
@@ -105,7 +111,7 @@ def emitted(shell: GraphInputs, panel: InterfacePanel, light: Emission, tones: t
     cool, hot = (read(SPECTRUM, Incandescence, field) for field in (Incandescence.cool, Incandescence.hot))
     start, end = (read(SPECTRUM, Tint, field) for field in (Tint.start, Tint.end))
 
-    def lit(luminance: NodeGroup) -> tuple[Expr, ...]:
+    def lit(luminance: NodeGroup, tones: tuple[Scalar, *tuple[Scalar, ...]]) -> tuple[Expr, ...]:
         def toned(index: int, tone: Scalar) -> tuple[Expr, Expr, Expr]:
             body = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", mixed(tone, cool, hot)),), socket="Color", socket_type=bpy.types.NodeSocketColor)
             level = placed(luminance, {COLOR_INPUT.key: body}, LUMINANCE.key)
@@ -116,7 +122,7 @@ def emitted(shell: GraphInputs, panel: InterfacePanel, light: Emission, tones: t
         columns = {MenuItem.of(kind): column for kind, column in zip(SPECTRUM_KINDS, zip(*starmap(toned, enumerate(tones)), strict=True), strict=True)}
         return tuple(vector("SCALE", color, brightness) for color in menus(shell.input(panel, SPECTRUM, COLOR_MENU), columns))
 
-    return luminance_group(shell.config).map(lit)
+    return luminance_group(shell.config).map(lambda group: partial(lit, group))
 
 
 def colored(values: Mapping[Key, Value], current: Spectrum, /, *path: Step) -> Outcome[Spectrum]:
@@ -142,4 +148,4 @@ def spectrum(identity: Identity, request: Spectrum, tones: NDArray[numpy.float64
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SPECTRUM", "Emission", "Gradient", "Incandescence", "Spectrum", "Tint", "colored", "emission", "emitted", "spectra", "spectrum"]
+__all__ = ["SPECTRUM", "Emission", "Gradient", "Incandescence", "Spectrum", "Tint", "colored", "emission", "emitted", "emitter", "spectra", "spectrum"]

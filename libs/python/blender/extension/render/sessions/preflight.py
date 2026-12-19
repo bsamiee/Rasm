@@ -1,8 +1,7 @@
 """Render preflight for Blender files, scene settings, and output paths."""
 
-from functools import cache, cached_property, partial
+from functools import cache, cached_property, partial, reduce
 from math import prod
-from pathlib import Path
 from typing import Annotated, ClassVar
 
 import bpy
@@ -27,6 +26,7 @@ from ...data.rna import conditions
 from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import rna_definition, rooted
 from ...errors import HostReason
+from ...files.sessions import absolute_path, external_paths
 from ...nodes.trees import nested
 from ...ui.layout.rows import OperatorButton
 from ...ui.layout.sections import Section
@@ -109,17 +109,20 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Reports the evaluated instance geometry and loaded image memory of the view layer."""
 
         def counted(depsgraph: bpy.types.Depsgraph) -> Answer:
-            data = tuple(item.data for instance in depsgraph.object_instances for item in option.of_optional(instance.object).to_list())
-            meshes = tuple(mesh for mesh in data if isinstance(mesh, bpy.types.Mesh))
-            images = tuple(image for block in depsgraph.ids for image in (block.original,) if isinstance(image, bpy.types.Image))
-            counts = {
-                "Objects": len(data),
-                "Vertices": sum(len(mesh.vertices) for mesh in meshes),
-                "Faces": sum(len(mesh.polygons) for mesh in meshes),
-                "Triangles": sum(len(mesh.loop_triangles) for mesh in meshes),
-            }
-            memory = sum(prod(image.size) * image.channels * (4 if image.is_float else 1) for image in images)
-            return Done(notes=(*(("INFO", f"{name} {count:,}") for name, count in counts.items()), ("INFO", f"Images {len(images):,} ({memory / 2**20:,.1f} MiB)")))
+            def measured(counts: tuple[int, int, int, int], instance: bpy.types.DepsgraphObjectInstance) -> tuple[int, int, int, int]:
+                objects, vertices, faces, triangles = counts
+                match instance.object:
+                    case bpy.types.Object(data=bpy.types.Mesh() as mesh):
+                        return objects + 1, vertices + len(mesh.vertices), faces + len(mesh.polygons), triangles + len(mesh.loop_triangles)
+                    case bpy.types.Object():
+                        return objects + 1, vertices, faces, triangles
+                    case _:
+                        return counts
+
+            counts = reduce(measured, depsgraph.object_instances, (0, 0, 0, 0))
+            images = tuple(prod(image.size) * image.channels * (4 if image.is_float else 1) for block in depsgraph.ids if isinstance(image := block.original, bpy.types.Image))
+            geometry = zip(("Objects", "Vertices", "Faces", "Triangles"), counts, strict=True)
+            return Done(notes=(*(("INFO", f"{name} {count:,}") for name, count in geometry), ("INFO", f"Images {len(images):,} ({sum(images) / 2**20:,.1f} MiB)")))
 
         return rooted(bpy.types.ViewLayer, call.context).bind(evaluated_depsgraph).map(counted)
 
@@ -199,10 +202,6 @@ def active_id(context: bpy.types.Context) -> Outcome[bpy.types.ID]:
     return catch(lambda: context.id, exception=AttributeError)().map_error(absent).bind(lambda value: option.of_optional(value).to_result_with(absent))
 
 
-def absolute_path(owner: bpy.types.ID, path: str, /) -> Path:
-    return Path(bpy.path.abspath(path, library=owner.parent if isinstance(owner, bpy.types.Library) else owner.library)).absolute()
-
-
 def file_audit() -> Outcome[None]:
     """Accumulates missing files, empty material slots, group nodes with no group tree, and image texture nodes with no image."""
 
@@ -210,12 +209,7 @@ def file_audit() -> Outcome[None]:
         """Returns absent fault naming owner and key."""
         return Error(Fault.of(Reason.ABSENT, owner, member=key))
 
-    paths: dict[tuple[bpy.types.ID, Path], None] = {}
-
-    def visited(owner: bpy.types.ID, path: str, _: bpy.types.BlendDataPathMeta) -> None:
-        paths[owner, absolute_path(owner, path)] = None
-
-    bpy.data.file_path_foreach(visited, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES", "EXPAND_CACHES"})
+    paths = dict.fromkeys((entry.owner, entry.path) for entry in external_paths(caches=True))
     nodes = tuple(node for tree in (*(tree for block in bpy.data.all_ids for tree in embedded_tree(block).to_list()), *bpy.data.node_groups) for node in tree.nodes)
     return accumulated((
         *(absent(owner, str(path)) for owner, path in paths if not path.exists()),

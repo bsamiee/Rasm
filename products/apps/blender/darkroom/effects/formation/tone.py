@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from functools import cache, partial
 import inspect
 from itertools import starmap
-from math import log2
+from math import e, fma, log, log2, pi, tau
 from types import MappingProxyType
 from typing import Annotated, Final, override
 
@@ -27,10 +27,10 @@ from rasm.blender.nodes.terms import Expr, math, mixed, vector, where, xyz
 from rasm.blender.render.color.spaces import ColorSpace, EXPOSURE
 from rasm.blender.render.compositor.color_ops import AXES, nonnegative, preserved, spanned
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, Prepared, Stage
-from rasm.blender.render.compositor.inputs import captured, entered, GraphInputs, path_key, value, valued
+from rasm.blender.render.compositor.inputs import captured, entered, GraphInputs, value, valued
 from rasm.blender.render.compositor.luts import tabled, TILES
 from rasm.blender.render.compositor.viewers import READ
-from rasm.imaging.analysis.metering import Samples
+from rasm.imaging.analysis.metering import Extent, Samples
 from rasm.imaging.color.film import Film
 from rasm.imaging.color.processors import GRAY, REC709_SCENE, rendering_basis
 from rasm.imaging.files.buffers import pixels
@@ -47,7 +47,7 @@ SCENE_WHITE: Final[InterfacePanel] = InterfacePanel.of(
     description="Manual white in stops from 1.0, read from frame when off",
 )
 WHITE_STOPS: Final = SCENE_WHITE.inputs[0]
-DRAGO_WHITE: Final = float(numpy.log2(100.0))
+DRAGO_WHITE: Final = log2(100.0)
 APPLICATION: Final = InterfacePanel.of(
     "application",
     Interface(
@@ -127,54 +127,12 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Applies the live per-channel curve between rendering primaries inset and rotated within the base gamut."""
-
-        def body(basis: NDArray[numpy.float64]) -> Outcome[Expr]:
-            normalized = basis / basis[1].sum()
-            white_xyz = normalized.sum(axis=1)
-            white = white_xyz[:2] / white_xyz.sum()
-            offsets = (basis / basis.sum(axis=0))[:2].T - white
-            edges = numpy.roll(offsets, -1, axis=0) - offsets
-            normals, spans = edges[:, ::-1] * (1.0, -1.0), offsets[:, 0] * edges[:, 1] - offsets[:, 1] * edges[:, 0]
-            angles = numpy.sort(numpy.arctan2(offsets[:, 1], offsets[:, 0]))
-            limit = float((numpy.pi - numpy.diff(numpy.append(angles, angles[0] + 2.0 * numpy.pi)).max()) / 2.0)
-            planar = (*map(float, white), 0.0)
-
-            def primary(offset: NDArray[numpy.float64], panel: InterfacePanel) -> tuple[Expr, Expr]:
-                inset, rotation = panel.inputs
-                turned = Expr(
-                    kind=bpy.types.ShaderNodeVectorRotate,
-                    inputs=(("Vector", (*map(float, offset), 0.0)), ("Angle", shell.input(rotation) * limit)),
-                    members={"rotation_type": "Z_AXIS"},
-                    socket="Vector",
-                    socket_type=bpy.types.NodeSocketVector,
-                )
-                first, second, third = (vector("DOT_PRODUCT", turned, (*map(float, normal), 0.0)) / float(span) for normal, span in zip(normals, spans))
-                edge = vector("MULTIPLY_ADD", turned, 1.0 / math("MAXIMUM", math("MAXIMUM", first, second), third), planar)
-                share = shell.input(inset)
-                return mixed(1.0 - share, planar, edge), mixed(1.0 - shell.input(RECOVER_PURITY) * share, planar, edge)
-
-            insets, outsets = zip(*map(primary, offsets, APPLICATION.panels))
-            triple = tuple(map(float, white_xyz))
-            to_xyz = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(normalized)})
-            from_xyz = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(numpy.linalg.inv(normalized))})
-            rendering = transformed(nonnegative(shell.color), composed(from_xyz, spanned(insets, triple)), kind=bpy.types.FunctionNodeTransformDirection)
-            shaped = shell.menu(
-                CURVE,
-                cases={
-                    panel.item: xyz(*(placed(group.group, {level.key: rendering[axis], **inputs}, RESULT) for axis in AXES))
-                    for group, panel in CASES
-                    for level, *parameters in (group.group.interface.inputs,)
-                    for inputs in ({socket.key: shell.input(panel, socket) for socket in parameters},)
-                },
-            )
-            return Ok(transformed(preserved(rendering, shaped, shell.input(PRESERVE_HUE)), composed(inverted(spanned(outsets, triple)), to_xyz), kind=bpy.types.FunctionNodeTransformDirection))
-
-        return rendering_basis(shell.config, self.space).bind(body)
+        return rendering_basis(shell.config, self.space).map(partial(curved, shell))
 
     @override
     def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
         """Reads the selected curve's scene white from the entering image while its manual white is off."""
-        return white_panel(stage.values).bind(lambda found: found.map(lambda panel: read_white(stage, (panel,), Ok)).default_value(Ok(NOTHING)))
+        return white_panel(stage.values).bind(lambda found: found.map(partial(read_white, stage)).default_value(Ok(NOTHING)))
 
 
 class Hable(CompositorRecord, frozen=True, kw_only=True):
@@ -186,7 +144,7 @@ class Hable(CompositorRecord, frozen=True, kw_only=True):
         a, b, c, d, e, f = map(shell.input, (A, B, C, D, E, F))
         stops = shell.input(WHITE_STOPS)
         white = 2.0**stops
-        slope_raw, intercept_raw = a * (f - e), b * (c * f - e)
+        slope_raw, intercept_raw = hable_coefficients(a, b, c, e, f)
         normalizer = math("MULTIPLY_ADD", white, slope_raw, intercept_raw)
         slope, intercept = slope_raw / normalizer, intercept_raw / normalizer
 
@@ -200,14 +158,14 @@ class Hable(CompositorRecord, frozen=True, kw_only=True):
             delta, logarithm = level - white, binary(level)
             sloped = logarithm + slope_log
             crossed = intercept_log > sloped
-            larger, smaller = where(crossed, intercept_log, sloped), where(crossed, sloped, intercept_log)
+            larger, smaller = math("MAXIMUM", intercept_log, sloped), math("MINIMUM", intercept_log, sloped)
             summed = math("MULTIPLY_ADD", slope_sign * intercept_sign, 2.0 ** (smaller - larger), 1.0)
-            present = abs(intercept_sign)
             factor = math("MULTIPLY_ADD", delta, slope, 1.0)
+            factor_abs = abs(factor)
             centered = level > white * 0.5
-            factor_log = where(centered, binary(abs(factor)), where(present, larger + binary(summed), sloped))
-            factor_sign = where(centered, math("SIGN", factor), where(present, where(crossed, intercept_sign, slope_sign), slope_sign))
-            magnitude = where(centered, abs(factor), where(present, summed, 1.0))
+            uncentered = where(abs(intercept_sign), xyz(larger + binary(summed), where(crossed, intercept_sign, slope_sign), summed), xyz(sloped, slope_sign, 1.0))
+            terms = where(centered, xyz(binary(factor_abs), math("SIGN", factor), factor_abs), uncentered)
+            factor_log, factor_sign, magnitude = (terms[axis] for axis in AXES)
             scale = math("MAXIMUM", level, d)
             scaled = math("MULTIPLY_ADD", level / scale, math("MULTIPLY_ADD", a, level, b), d / scale * f)
             low_log = logarithm - stops + factor_log + (binary(denominator) - (binary(scale) + binary(scaled)))
@@ -223,21 +181,23 @@ class Hable(CompositorRecord, frozen=True, kw_only=True):
     @override
     def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
         """Reads the Hable scene white from the entering image while its manual white is off, refusing a white holding no contrast."""
-        return read_white(stage, (), partial(contrasted, stage.values))
+        return read_white(stage, HABLE_WHITE, partial(contrasted, stage.values))
 
 
-class Neutral(CompositorRecord, frozen=True, kw_only=True):
+class _Rec709Tone(CompositorRecord, frozen=True, kw_only=True):
+    @property
+    @override
+    def operation_space(self) -> str:
+        return REC709_SCENE
+
+
+class Neutral(_Rec709Tone, frozen=True, kw_only=True):
     """Blender 5.4 bundled Khronos PBR Neutral LUT applied in Linear Rec.709 before converting back for any display gamut."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Applies Blender 5.4's bundled `luts/pbrNeutral.cube` over its OCIO allocation in Linear Rec.709."""
         return neutral_table(item_key(Neutral), shell.color, shell.config)
-
-    @property
-    @override
-    def operation_space(self) -> str:
-        return REC709_SCENE
 
 
 class Photoreceptor(CompositorRecord, frozen=True, kw_only=True):
@@ -246,17 +206,10 @@ class Photoreceptor(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Runs the R/D Photoreceptor Tonemap node, a zero contrast read from the frame's luminance range."""
-        return Ok(
-            Expr(
-                kind=bpy.types.CompositorNodeTonemap,
-                inputs=(("Image", shell.color), ("Type", "R/D Photoreceptor"), *shell.stock(*ADAPTATION).items()),
-                socket="Image",
-                socket_type=bpy.types.NodeSocketColor,
-            )
-        )
+        return Ok(Expr(kind=bpy.types.CompositorNodeTonemap, inputs=(("Image", shell.color), *shell.stock(*ADAPTATION).items()), socket="Image", socket_type=bpy.types.NodeSocketColor))
 
 
-class Tony(CompositorRecord, frozen=True, kw_only=True):
+class Tony(_Rec709Tone, frozen=True, kw_only=True):
     """Tony McMapface's bundled offline OCIO colorspace in linear Rec.709."""
 
     @override
@@ -264,13 +217,8 @@ class Tony(CompositorRecord, frozen=True, kw_only=True):
         """Applies the bundled Tony McMapface transform in linear Rec.709."""
         return tony_lut().bind(lambda lut: tabled(item_key(Tony), "Tony McMapface", *lut, shell.color, shell.config))
 
-    @property
-    @override
-    def operation_space(self) -> str:
-        return REC709_SCENE
 
-
-class FilmTone(CompositorRecord, frozen=True, kw_only=True):
+class FilmTone(_Rec709Tone, frozen=True, kw_only=True):
     """Negative and print film formation baked at runtime into tetrahedral compositor LUTs over Film, Film Nostalgia, and Film Silver stocks."""
 
     @override
@@ -284,15 +232,64 @@ class FilmTone(CompositorRecord, frozen=True, kw_only=True):
 
         return accumulated(starmap(stock_case, FILM_STOCKS.items())).map(lambda pairs: shell.menu(STOCK, cases=dict(pairs)))
 
-    @property
-    @override
-    def operation_space(self) -> str:
-        return REC709_SCENE
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [RENDERING_GAMUT]
+
+
+def rendering_gamut(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> tuple[Expr, Expr]:
+    """Returns the live transforms into and out of the curve's rendering primaries."""
+    normalized = basis / basis[1].sum()
+    white_xyz = normalized.sum(axis=1)
+    white = white_xyz[:2] / white_xyz.sum()
+    offsets = (basis / basis.sum(axis=0))[:2].T - white
+    edges = numpy.roll(offsets, -1, axis=0) - offsets
+    spans = offsets[:, 0] * edges[:, 1] - offsets[:, 1] * edges[:, 0]
+    normals = edges[:, ::-1] * (1.0, -1.0) / spans[:, None]
+    angles = numpy.sort(numpy.arctan2(offsets[:, 1], offsets[:, 0]))
+    limit = float((pi - numpy.diff(angles, append=angles[0] + tau).max()) * 0.5)
+    planar = (float(white[0]), float(white[1]), 0.0)
+    recovery = shell.input(RECOVER_PURITY)
+
+    def primary(offset: NDArray[numpy.float64], panel: InterfacePanel, /) -> tuple[Expr, Expr]:
+        inset, rotation = panel.inputs
+        turned = Expr(
+            kind=bpy.types.ShaderNodeVectorRotate,
+            inputs=(("Vector", (*map(float, offset), 0.0)), ("Angle", shell.input(rotation) * limit)),
+            members={"rotation_type": "Z_AXIS"},
+            socket="Vector",
+            socket_type=bpy.types.NodeSocketVector,
+        )
+        first, second, third = (vector("DOT_PRODUCT", turned, (*map(float, normal), 0.0)) for normal in normals)
+        edge = vector("MULTIPLY_ADD", turned, 1.0 / math("MAXIMUM", math("MAXIMUM", first, second), third), planar)
+        share = shell.input(inset)
+        return mixed(1.0 - share, planar, edge), mixed(1.0 - recovery * share, planar, edge)
+
+    insets, outsets = zip(*map(primary, offsets, APPLICATION.panels), strict=True)
+    white_point = tuple(map(float, white_xyz))
+    to_xyz, from_xyz = (matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(transform)}) for transform in (normalized, numpy.linalg.inv(normalized)))
+    return composed(from_xyz, spanned(insets, white_point)), composed(inverted(spanned(outsets, white_point)), to_xyz)
+
+
 # --- [CURVES]
+
+
+def curved(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> Expr:
+    """Shapes each channel in the live rendering gamut before returning it to the working space."""
+    entering, leaving = rendering_gamut(shell, basis)
+    kind = bpy.types.FunctionNodeTransformDirection
+    rendering = transformed(nonnegative(shell.color), entering, kind=kind)
+    shaped = shell.menu(
+        CURVE,
+        cases={
+            panel.item: xyz(*(placed(group.group, {level.key: rendering[axis], **inputs}, RESULT) for axis in AXES))
+            for group, panel in CASES
+            for level, *parameters in (group.group.interface.inputs,)
+            for inputs in ({socket.key: shell.input(panel, socket) for socket in parameters},)
+        },
+    )
+    return transformed(preserved(rendering, shaped, shell.input(PRESERVE_HUE)), leaving, kind=kind)
 
 
 @grouped(kind=bpy.types.CompositorNodeTree)
@@ -345,9 +342,10 @@ def piecewise_power(
     exponent = shoulder_slope * run / rise
 
     def shoulder(position: Expr | float) -> Expr:
-        return ceiling - ((origin - position) / run) ** exponent * rise
+        return ceiling - (math("MAXIMUM", origin - position, 0.0) / run) ** exponent * rise
 
-    shaped = where(normalized > 0.0, where(normalized < toe_x, toe, where(normalized < shoulder_x, line, where(normalized < origin, shoulder(normalized), ceiling))), 0.0)
+    positive = where(normalized < toe_x, toe, where(normalized < shoulder_x, line, shoulder(normalized)))
+    shaped = where(normalized > 0.0, positive, 0.0)
     return shaped / shoulder(1.0)
 
 
@@ -364,10 +362,10 @@ def logarithmic(
     def natural(operand: Expr | float) -> Expr:
         lifted = operand + 1.0
         delta = lifted - 1.0
-        return where(delta > 0.0, math("LOGARITHM", lifted, numpy.e) * (operand / delta), operand)
+        return where(delta > 0.0, math("LOGARITHM", lifted, e) * (operand / delta), operand)
 
     base = math("MULTIPLY_ADD", (clipped / white) ** math("LOGARITHM", bias, 0.5), 8.0, 2.0)
-    return natural(clipped) / (natural(white) / float(numpy.log(10.0)) * math("LOGARITHM", base, numpy.e)) * display_white
+    return natural(clipped) / (natural(white) / log(10.0) * math("LOGARITHM", base, e)) * display_white
 
 
 @grouped(kind=bpy.types.CompositorNodeTree)
@@ -396,28 +394,34 @@ def white_panel_default(stops: Value, /, *, toggle: bool) -> InterfacePanel:
 # --- [WHITE]
 
 
+def hable_coefficients[T: (Expr, float)](a: T, b: T, c: T, e: T, f: T, /) -> tuple[T, T]:
+    """Returns the slope and intercept left after subtracting the toe offset."""
+    return a * (f - e), b * (c * f - e)
+
+
 def measured(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Outcome[float]:
     """Returns the scene white in stops from 1.0 read from covered scene-linear pixels, refusing a frame with no finite white."""
     refused = partial(Fault.of, Reason.OUTSIDE, "White metering", member="covered pixels holding finite luminance")
     return (
         Samples
         .of(config, plane)
-        .bind(lambda samples: samples.extent().to_result_with(partial(refused, str(plane.shape))))
-        .filter_with(lambda extent: extent.white > 0.0, lambda extent: refused(extent.white))
-        .map(lambda extent: log2(extent.white))
+        .bind(lambda samples: samples.percentile(Extent.percentile).to_result_with(partial(refused, str(plane.shape))))
+        .filter_with(lambda white: white > 0.0, refused)
+        .map(log2)
     )
-
-
-def contrast_normalization(white: float, a: float, b: float, c: float, e: float, f: float, /) -> float:
-    """Hable normalization at a linear white under shoulder strength `a`, linear strength `b`, linear angle `c`, toe numerator `e`, and toe denominator `f`."""
-    return white * a * (f - e) + b * (c * f - e)
 
 
 def contrasted(values: Mapping[Key, Value], stops: float) -> Outcome[float]:
     """Keeps a Hable white in stops whose normalization holds nonzero contrast under the coefficients the values hold."""
+
+    def nonzero(held: tuple[float, ...]) -> bool:
+        a, b, c, e, f = held
+        slope, intercept = hable_coefficients(a, b, c, e, f)
+        return fma(2.0**stops, slope, intercept) != 0.0
+
     return (
         accumulated(value(values, float, socket) for socket in (A, B, C, E, F))
-        .filter_with(lambda held: contrast_normalization(2.0**stops, *held) != 0.0, lambda _: Fault.of(Reason.OUTSIDE, path_key(SCENE_WHITE), stops, member="scene white holding nonzero contrast"))
+        .filter_with(nonzero, lambda _: Fault.of(Reason.OUTSIDE, SCENE_WHITE.key, stops, member="scene white holding nonzero contrast"))
         .map(lambda _: stops)
     )
 
@@ -427,31 +431,27 @@ def white_panel(values: Mapping[Key, Value]) -> Outcome[Option[InterfacePanel]]:
     return value(values, str, CURVE).map(lambda name: option.of_optional(WHITENED.get(name)))
 
 
-def read_white(stage: Stage, prefix: tuple[InterfacePanel, ...], kept: Callable[[float], Outcome[float]]) -> Outcome[Option[Prepared]]:
-    """Reads the scene white under a panel prefix from the entering image while its manual white is off, keeping the stops `kept` accepts."""
-    return value(stage.values, bool, *prefix, SCENE_WHITE).bind(
-        lambda manual: Ok(NOTHING) if manual else pixels(stage.image).bind(partial(measured, stage.config)).bind(kept).map(lambda stops: Some({path_key(*prefix, WHITE_STOPS): stops}))
-    )
+def read_white(stage: Stage, panel: InterfacePanel, kept: Callable[[float], Outcome[float]] = Ok) -> Outcome[Option[Prepared]]:
+    """Reads scene white from the entering image while manual white is off."""
+    white = panel.inputs[0].key
+    return value(stage.values, bool, panel).bind(lambda manual: Ok(NOTHING) if manual else pixels(stage.image).bind(partial(measured, stage.config)).bind(kept).map(lambda stops: Some({white: stops})))
 
 
 def meter_white(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Measure the curve's scene white from stage input."""
     config = PyOpenColorIO.GetCurrentConfig()
 
-    def manual(prefix: tuple[InterfacePanel, ...], stops: float) -> Outcome[bool]:
-        return entered(identity, entry, {path_key(*prefix, SCENE_WHITE): True, path_key(*prefix, WHITE_STOPS): stops})
+    def metered(panel: InterfacePanel, accepted: Callable[[float], Outcome[float]] = Ok) -> Outcome[bool]:
+        return measured(config, file.pixels).bind(accepted).bind(lambda stops: entered(identity, entry, {panel.key: True, panel.inputs[0].key: stops}))
 
-    def curved(values: Mapping[Key, Value]) -> Outcome[bool]:
+    def selected(values: Mapping[Key, Value]) -> Outcome[bool]:
         return (
-            white_panel(values)
-            .bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="curve reading a scene white")))
-            .bind(lambda panel: measured(config, file.pixels).bind(partial(manual, (panel,))))
+            metered(HABLE_WHITE, partial(contrasted, values))
+            if entry in hable.entries(identity, scene)
+            else (white_panel(values).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="curve reading a scene white"))).bind(metered))
         )
 
-    def hable_white(values: Mapping[Key, Value]) -> Outcome[bool]:
-        return measured(config, file.pixels).bind(partial(contrasted, values)).bind(partial(manual, ()))
-
-    return captured(identity, entry).map(valued).bind(hable_white if entry in hable.entries(identity, scene) else curved)
+    return captured(identity, entry).map(valued).bind(selected)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -471,10 +471,10 @@ CASES: Final = tuple(
     for group in (sigmoid, piecewise_power, logarithmic, reinhard_extended)
     for _, *parameters in (group.group.interface.inputs,)
 )
-WHITENED: Final = MappingProxyType({panel.item.name: panel for _, panel in CASES if panel.panels})
+WHITENED: Final = MappingProxyType({panel.item.name: white for _, panel in CASES for white in panel.panels})
 CURVE: Final = Socket(key="curve", kind=bpy.types.NodeSocketMenu, description="Curve each rendering channel takes", default_value=CASES[0][1].item.name, items=tuple(panel.item for _, panel in CASES))
 METER: Final = READ.measuring(meter_white)
-HABLE_WHITE: Final = white_panel_default(float(numpy.log2(11.2)), toggle=True)
+HABLE_WHITE: Final = white_panel_default(log2(11.2), toggle=True)
 
 tone_curve: Final = CompositorEffect(
     ToneCurve,
@@ -512,4 +512,4 @@ film: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FILM_STOCKS", "STOCK", "FilmTone", "film", "hable", "neutral", "photoreceptor", "tone_curve", "tony"]
+__all__ = ["FILM_STOCKS", "NOSTALGIA_STOCK", "STOCK", "film", "hable", "neutral", "photoreceptor", "tone_curve", "tony"]

@@ -308,18 +308,13 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(
     editor = area.spaces.active
     assert isinstance(editor, bpy.types.SpaceImageEditor)
     configure_cycles_cpu(camera_scene, resolution=(8, 8))
+    read_pixels = partial(charts.read, identity, lambda _: True, lambda _switches, frame: Ok(Some(frame.source.pixels)))
     with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
         assert bpy.ops.render.render() == {"FINISHED"}
-    editor.image = camera_scene.render_image
-    slot = results.shown_slot(camera_scene, editor)
-    assert slot is not None
-
-    def framed() -> object:
-        with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
-            captured: object = settled(charts.read(identity, lambda _: True, lambda _switches, frame: Ok(Some(frame.source.pixels))))
-            return captured
-
-    assert framed() == NOTHING
+        editor.image = camera_scene.render_image
+        slot = results.shown_slot(camera_scene, editor)
+        assert slot is not None
+        assert settled(read_pixels()) == NOTHING
 
     linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
     plane = uniform_rgba((0.25, 0.25, 0.25))
@@ -332,12 +327,12 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(
     consumer = settled(charts.captured(identity, camera_scene, ocio_config))
     settled(consumer(completed))
 
-    capture = framed()
-    assert isinstance(capture, Some)
-    assert isinstance(capture.value, numpy.ndarray)
-    assert capture.value.dtype == numpy.dtype(numpy.float32)
-    assert_pixels_close(numpy.asarray(capture.value, dtype=numpy.float32), plane, rtol=0.0, atol=0.0, label="captured-frame")
     with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
+        capture = settled(read_pixels())
+        assert isinstance(capture, Some)
+        assert isinstance(capture.value, numpy.ndarray)
+        assert capture.value.dtype == numpy.dtype(numpy.float32)
+        assert_pixels_close(numpy.asarray(capture.value, dtype=numpy.float32), plane, rtol=0.0, atol=0.0, label="captured-frame")
         clipping = results.clipping(identity, bpy.context)
         assert isinstance(clipping, Some)
         assert clipping.value.high_union_count == clipping.value.low_union_count == 0

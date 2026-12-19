@@ -54,7 +54,12 @@ class Renders(msgspec.Struct, frozen=True, kw_only=True):
 
     def before(self, picked: str) -> Option[ContentHash]:
         """Returns the stored render a pick names by its key, else the one stored before the newest, else the newest: the frame a compare draws as before."""
-        return next((Some(entry.value) for entry in self.history.past if entry.value.hex() == picked), self.history.at(2).or_else_with(lambda: self.history.at(1)).map(lambda entry: entry.value))
+        return (
+            option
+            .of_optional(next((entry for entry in self.history.past if entry.value.hex() == picked), None))
+            .or_else_with(lambda: self.history.at(2).or_else_with(lambda: self.history.at(1)))
+            .map(lambda entry: entry.value)
+        )
 
 
 # --- [CODECS] ---------------------------------------------------------------------------
@@ -112,28 +117,19 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     def completed(identity: Identity, key: ContentHash, config: PyOpenColorIO.Config) -> Outcome[CompletedRender]:
         """Returns an explicitly selected immutable history file under the current ordinary-file color definitions."""
         path, cache, current = RenderHistory.frame(identity, key), COMPLETED[identity], config.getCacheID(config.getCurrentContext())
+        stem = key.hex()
 
-        def held(renders: Renders) -> Outcome[CompletedRender]:
-            match cache.get(path):
-                case (version, frame) if version == current:
-                    return Ok(frame)
-                case _:
-                    origin = renders.origins.get(key.hex())
+        def kept(renders: Renders, file: Multilayer) -> CompletedRender:
+            space, raw = renders.origins.get(stem, (None, None))
+            frame = CompletedRender.stored(file, config, space=option.of_optional(space), raw=option.of_optional(raw), sample=renders.samples.get(stem))
+            cache[path] = current, frame
+            return frame
 
-                    def kept(file: Multilayer) -> CompletedRender:
-                        frame = CompletedRender.stored(
-                            file,
-                            config,
-                            space=option.of_optional(origin).map(lambda found: found[0]),
-                            raw=option.of_optional(origin).bind(lambda found: option.of_optional(found[1])),
-                            sample=renders.samples.get(key.hex()),
-                        )
-                        cache[path] = current, frame
-                        return frame
-
-                    return Multilayer.read(path).map(kept)
-
-        return RenderHistory.held(identity).bind(held)
+        match cache.get(path):
+            case (version, frame) if version == current:
+                return Ok(frame)
+            case _:
+                return RenderHistory.held(identity).bind(lambda renders: Multilayer.read(path).map(partial(kept, renders)))
 
     @staticmethod
     def opened(identity: Identity, image: bpy.types.Image, config: PyOpenColorIO.Config) -> Outcome[Option[CompletedRender]]:
@@ -151,11 +147,11 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         return editor_image(context).to_result_with(missing).bind(owned)
 
     @staticmethod
-    def working(frame: CompletedRender, /, *, raw: bool = False) -> Outcome[ImageFile]:
+    def working(frame: CompletedRender, /, *, raw: bool = False, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
         """Reads saved pixels in current scene-linear space using their captured encoding."""
         return joined(
             lambda pixels, encoding: converted_image(frame.config, PyOpenColorIO.ROLE_SCENE_LINEAR, pixels, source=encoding),
-            frame.source() if raw else frame.read(),
+            (frame.source if raw else frame.read)(view=view),
             frame.source_encoding if raw else frame.encoding,
         )
 
@@ -228,13 +224,17 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             ).map(lambda _: None)
 
         with ExitStack() as rollback:
-
-            def published() -> Outcome[None]:
-                rollback.pop_all()
-                self.served(identity, current)
-                return paired(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda _: None)
-
-            return staged(rollback).bind(lambda _: self.record(identity).written(current)).bind(lambda _: published())
+            match staged(rollback).bind(lambda _: self.record(identity).written(current)):
+                case Error() as refused:
+                    return refused
+                case Ok():
+                    rollback.pop_all()
+        self.served(identity, current)
+        for entry in current.history.past:
+            stem = entry.value.hex()
+            if (before.origins.get(stem), before.samples.get(stem)) != (current.origins.get(stem), current.samples.get(stem)):
+                COMPLETED[identity].pop(self.frame(identity, entry.value), None)
+        return paired(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda _: None)
 
     # --- [STORING]
 
@@ -278,22 +278,21 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 samples={**renders.samples, **{key.hex(): sample for sample in samples}},
             )
 
-            kept = any(entry.value == key for entry in added.history.past)
-            known = any(entry.value == key for entry in renders.history.past)
+            fresh = any(entry.value == key for entry in added.history.past) and all(entry.value != key for entry in renders.history.past)
+
+            def owned(rollback: ExitStack, path: Path) -> None:
+                rollback.callback(lambda: identity.telemetry.faulted(removed(path)))
 
             def staged(rollback: ExitStack) -> Outcome[None]:
                 frame, settings = self.frame(identity, key), self.snapshot(identity, key)
-
-                def owned(path: Path) -> None:
-                    rollback.callback(lambda: identity.telemetry.faulted(removed(path)))
-
-                return placed_file(canonical_path, frame).map(lambda _: owned(frame)).bind(lambda _: settings.written(snapshot)).map(owned) if kept and not known else Ok(None)
+                return placed_file(canonical_path, frame).map(lambda _: owned(rollback, frame)).bind(lambda _: settings.written(snapshot)).map(partial(owned, rollback))
 
             def scheduled() -> Outcome[None]:
                 PreviewQueue.invalidate(identity, feed=self.jobs)
-                return self.tiled(identity, key, view, config).run() if kept and not known else Ok(None)
+                return self.tiled(identity, key, view, config).run() if fresh else Ok(None)
 
-            return self.kept(identity, renders, added, staged).bind(lambda _: scheduled())
+            committed = self.kept(identity, renders, added, staged) if fresh else self.kept(identity, renders, added)
+            return committed.bind(lambda _: scheduled())
 
         retention = RENDER_HISTORY.read(identity).map(lambda held: held.retention)
         space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, canonical_path, member="captured output encoding"))

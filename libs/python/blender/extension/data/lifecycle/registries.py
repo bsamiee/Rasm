@@ -32,7 +32,7 @@ class Translations(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity, /) -> "Acquisitions":
         """Builds the registry acquisition holding the table under the extension package."""
         table = {locale: dict(entries) for locale, entries in self.table.items()}
-        return ((Tier.REGISTRIES, scoped(identity.package, partial(bpy.app.translations.register, identity.package, table), lambda _: bpy.app.translations.unregister(identity.package))),)
+        return _registered(identity.package, partial(bpy.app.translations.register, identity.package, table), lambda _: bpy.app.translations.unregister(identity.package))
 
 
 class ManualMap(msgspec.Struct, frozen=True, kw_only=True):
@@ -43,7 +43,8 @@ class ManualMap(msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, _identity: Identity, /) -> "Acquisitions":
         """Builds the registry acquisition holding the manual map hook until scope exit."""
-        return ((Tier.REGISTRIES, scoped(self.subject, partial(bpy.utils.register_manual_map, self.hook), lambda _: bpy.utils.unregister_manual_map(self.hook))),)
+        hook = partial(self.hook)
+        return _registered(self.subject, partial(bpy.utils.register_manual_map, hook), lambda _: bpy.utils.unregister_manual_map(hook))
 
 
 class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
@@ -54,7 +55,7 @@ class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity, /) -> "Acquisitions":
         """Builds the registry acquisition holding the preset path until scope exit."""
         target = str(self.folder.default_with(lambda: identity.installed))
-        return ((Tier.REGISTRIES, scoped(target, partial(bpy.utils.register_preset_path, target), lambda _: bpy.utils.unregister_preset_path(target))),)
+        return _registered(target, partial(bpy.utils.register_preset_path, target), lambda owned: owned and bpy.utils.unregister_preset_path(target))
 
 
 class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
@@ -72,7 +73,7 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity, /) -> "Acquisitions":
         """Builds the prefixed command acquisition, stderr holding command faults."""
         command = identity.identifier(self.key)
-        return ((Tier.REGISTRIES, scoped(command, partial(bpy.utils.register_cli_command, command, partial(self.traced, identity, command)), bpy.utils.unregister_cli_command)),)
+        return _registered(command, partial(bpy.utils.register_cli_command, command, partial(self.traced, identity, command)), bpy.utils.unregister_cli_command)
 
     def executed(self, command: str, arguments: list[str], /) -> Outcome[int]:
         """Decodes at the native boundary and returns the command's status or error."""
@@ -86,15 +87,20 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
 
     def traced(self, identity: Identity, command: str, arguments: list[str], /) -> int:
         """Runs the command instrumented as its own program, logging faults and returning its exit status."""
-        with identity.telemetry.commanded(command):
-            answer = identity.telemetry.spanned(command, partial(self.executed, command, arguments))
-            identity.telemetry.faulted(answer)
+        telemetry = identity.telemetry
+        with telemetry.commanded(command):
+            answer = telemetry.spanned(command, partial(self.executed, command, arguments))
+            telemetry.faulted(answer)
             status = answer.default_with(_refused)
-            identity.telemetry.logger.info("Command ended", status=status)
+            telemetry.logger.info("Command ended", status=status)
             return status
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _registered[H](subject: str, enter: Callable[[], H], leave: Callable[[H], object], /) -> "Acquisitions":
+    return ((Tier.REGISTRIES, scoped(subject, enter, leave)),)
 
 
 def _decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:

@@ -47,9 +47,17 @@ class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
         """Composites top-first associated RGBA over the checker as opaque RGBA."""
         height, width, _ = plane.shape
         rows, columns = numpy.indices((height, width), sparse=True)
-        cell = self.checker.cell
-        ground = numpy.where(((rows // cell + columns // cell) % 2 == 0)[..., None], numpy.asarray(self.checker.primary[:3], numpy.float32), numpy.asarray(self.checker.secondary[:3], numpy.float32))
-        return numpy.concatenate((plane[..., :3] + (1.0 - plane[..., 3:]) * ground, numpy.ones((height, width, 1), numpy.float32)), axis=-1)
+        primary, secondary, cell = self.checker.primary, self.checker.secondary, self.checker.cell
+        output = numpy.empty_like(plane)
+        rgb, alpha = output[..., :3], output[..., 3:]
+        rgb[...] = primary[:3]
+        alternate = numpy.logical_xor((rows // cell) % 2, (columns // cell) % 2)
+        numpy.copyto(rgb, numpy.asarray(secondary[:3], dtype=numpy.float32), where=alternate[..., None])
+        numpy.subtract(1.0, plane[..., 3:], out=alpha)
+        numpy.multiply(rgb, alpha, out=rgb)
+        numpy.add(plane[..., :3], rgb, out=rgb)
+        alpha.fill(1.0)
+        return output
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -86,26 +94,23 @@ class Previews:
 
     def written(self, slot: Hashable, key: Hashable, plane: Option[NDArray[numpy.float32] | NDArray[numpy.uint8]], *, notify: Option[Callable[[], Outcome[None]]] = NOTHING) -> Outcome[Option[int]]:
         """Writes top-first RGBA into the slot's 8-bit packed `ImagePreview` buffers, or drops the slot for no pixels, then records the finished request."""
-        match plane:
-            case Some(pixels):
-                rgba_u8: NDArray[numpy.uint8] = (
-                    numpy.ascontiguousarray(pixels[::-1], dtype=numpy.uint8) if pixels.dtype == numpy.uint8 else numpy.rint(numpy.clip(pixels[::-1], 0.0, 1.0) * 255.0).astype(numpy.uint8)
-                )
-                name = self.held.get(slot, (None, None))[1]
-                native_key = str(next(self._serials)) if name is None else name
-                picture = self.collection.new(native_key) if name is None else self.collection[name]
-                try:
-                    filled_u8(picture, rgba_u8)
-                except (RuntimeError, ValueError) as error:
-                    if name is None:
-                        del self.collection[native_key]
-                    return Error(Fault.of(HostReason.REFUSED, slot, error))
-                self.held[slot] = key, native_key
-                return _notify(notify).map(lambda _: Some(picture.icon_id))
-            case _:
-                name = self.held.get(slot, (None, None))[1]
-                self.held[slot] = key, None
-                return self._released(name, notify).map(lambda _: NOTHING)
+        name = self.held.get(slot, (None, None))[1]
+        if not isinstance(plane, Some):
+            self.held[slot] = key, None
+            return self._released(name, notify).map(lambda _: NOTHING)
+
+        pixels = plane.value[::-1]
+        rgba_u8 = numpy.ascontiguousarray(pixels, dtype=numpy.uint8) if pixels.dtype == numpy.uint8 else numpy.rint(numpy.clip(pixels, 0.0, 1.0) * 255.0).astype(numpy.uint8)
+        native_key = str(next(self._serials)) if name is None else name
+        picture = self.collection.new(native_key) if name is None else self.collection[native_key]
+        try:
+            filled_u8(picture, rgba_u8)
+        except (RuntimeError, ValueError) as error:
+            if name is None:
+                del self.collection[native_key]
+            return Error(Fault.of(HostReason.REFUSED, slot, error))
+        self.held[slot] = key, native_key
+        return _notify(notify).map(lambda _: Some(picture.icon_id))
 
     def dropped(self, slot: Hashable, *, notify: Option[Callable[[], Outcome[None]]] = NOTHING) -> Outcome[None]:
         """Clears slot and its finished request, calling `notify` (or redrawing) when a preview was removed."""
@@ -176,15 +181,13 @@ class Textures[M]:
 
 def image_texture(image: bpy.types.Image, /) -> Option[gpu.types.GPUTexture]:
     """Returns Blender's shared GPU texture for a populated image."""
-    match bpy.app.background, image.has_data:
-        case False, True:
-            try:
-                held = gpu.texture.from_image(image)
-            except (AttributeError, RuntimeError, ValueError):
-                return NOTHING
-            return Some(held).filter(lambda texture: texture.width > 0 and texture.height > 0)
-        case _:
-            return NOTHING
+    if bpy.app.background or not image.has_data:
+        return NOTHING
+    try:
+        texture = gpu.texture.from_image(image)
+    except (AttributeError, RuntimeError, ValueError):
+        return NOTHING
+    return Some(texture).filter(lambda held: held.width > 0 and held.height > 0)
 
 
 def ensure_gpu() -> Outcome[None]:
@@ -202,25 +205,28 @@ def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /)
 
 
 def uploaded(plane: NDArray[numpy.float32] | NDArray[numpy.uint8], /, *, existing: Option[gpu.types.GPUTexture] = NOTHING) -> Outcome[gpu.types.GPUTexture]:
-    """Uploads top-first RGBA as RGBA8 or RGBA16F and can reuse a compatible texture."""
-    pixels = numpy.ascontiguousarray(plane[::-1])
-    height, width, _ = pixels.shape
-    texture_format, component = ("RGBA8", "UBYTE") if pixels.dtype == numpy.uint8 else ("RGBA16F", "FLOAT")
+    """Uploads top-first RGBA, reusing a compatible 2D RGBA8 texture for byte pixels."""
 
-    def allocate_or_update(_: None) -> Outcome[gpu.types.GPUTexture]:
+    def transfer(_: None) -> Outcome[gpu.types.GPUTexture]:
         try:
-            rgba = pixels.reshape(height, width, 4)
-            buffer = gpu.types.Buffer(component, rgba.shape, memoryview(rgba))
-            match existing:
-                case Some(texture) if (texture.format, texture.width, texture.height) == (texture_format, width, height):
-                    texture.update(buffer, format=component)
-                    return Ok(texture)
-                case _:
-                    return Ok(gpu.types.GPUTexture((width, height), format=texture_format, data=buffer))
+            height, width, _ = plane.shape
+            size = width, height
+            rgba = numpy.ascontiguousarray(plane[::-1]).reshape(height, width, 4)
+            if rgba.dtype != numpy.uint8:
+                data = gpu.types.Buffer("FLOAT", rgba.shape, memoryview(rgba))
+                return Ok(gpu.types.GPUTexture(size, format="RGBA16F", data=data))
+
+            data = gpu.types.Buffer("UBYTE", rgba.shape, memoryview(rgba))
+            candidate = existing.to_optional()
+            if candidate is not None and (candidate.format, candidate.width, candidate.height) == ("RGBA8", *size) and catch(candidate.update, exception=ValueError)(data).is_ok():
+                return Ok(candidate)
+            texture = gpu.types.GPUTexture(size)
+            texture.update(data)
+            return Ok(texture)
         except (RuntimeError, ValueError) as error:
             return Error(Fault.of(HostReason.REFUSED, gpu.types.GPUTexture, error))
 
-    return ensure_gpu().bind(allocate_or_update)
+    return ensure_gpu().bind(transfer)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -5,11 +5,10 @@ from contextlib import ExitStack
 from enum import Enum
 from functools import partial
 from itertools import starmap
-from typing import override, Protocol, Self, TYPE_CHECKING
+from typing import Final, get_args, override, Protocol, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option
-from expression.collections import seq
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -18,7 +17,7 @@ from ..data.lifecycle.identity import Identity, Key
 from ..data.rna.descriptors import written
 from ..errors import HostReason
 from .content import ItemContent
-from .items import matched_items, ordered_items
+from .items import matched_items, reconciled_items
 from .sockets import base_socket, DATA_TYPES, StructureType
 
 if TYPE_CHECKING:
@@ -27,6 +26,8 @@ if TYPE_CHECKING:
 # --- [TYPES] --------------------------------------------------------------------------------
 
 type ZoneInput = bpy.types.GeometryNodeRepeatInput | bpy.types.NodeClosureInput | bpy.types.GeometryNodeSimulationInput | bpy.types.GeometryNodeForeachGeometryElementInput
+
+ZONE_INPUTS: Final = get_args(ZoneInput.__value__)
 
 # --- [MODELS] -------------------------------------------------------------------------------
 
@@ -75,6 +76,11 @@ class ZoneItems(ItemContent, frozen=True, kw_only=True):
         """Declares one native item section."""
         return cls(sections=((section, tuple(items)),))
 
+    @classmethod
+    def typed(cls, *sections: tuple[ZoneSection, Iterable[tuple[str, type[bpy.types.NodeSocket]]]]) -> Self:
+        """Declares ordered native item sections from named socket classes."""
+        return cls(sections=tuple((section, tuple(starmap(SocketItem.of, sockets))) for section, sockets in sections))
+
     @property
     @override
     def digest_form(self) -> object:
@@ -106,16 +112,13 @@ class ZoneItems(ItemContent, frozen=True, kw_only=True):
                 case collection:
                     try:
                         matched = indexed_items(collection, expected)
-                        retained = frozenset(matched)
-                        seq.iter(lambda index: collection.remove(collection[index]))(index for index in reversed(range(len(collection))) if index not in retained)
-                        existing = tuple(sorted(index for index in retained if index is not None))
 
-                        def append(index: int, wanted: SocketItem) -> int:
-                            collection.new(wanted.socket_type, wanted.name)
-                            return ~index
+                        def place(index: int, retained: int | None, /) -> None:
+                            if retained is None:
+                                wanted = expected[index]
+                                collection.new(wanted.socket_type, wanted.name)
 
-                        added = tuple(append(index, expected[index]) for index, held in enumerate(matched) if held is None)
-                        ordered_items((*existing, *added), (~index if found is None else found for index, found in enumerate(matched)), collection.move)
+                        reconciled_items(len(collection), matched, lambda index: collection.remove(collection[index]), place, collection.move)
                         return accumulated(
                             written(item, ("structure_type",), wanted.structure_type)
                             for item, wanted in zip(collection, expected, strict=True)

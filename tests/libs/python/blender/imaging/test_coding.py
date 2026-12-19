@@ -91,7 +91,6 @@ def test_non_contiguous_strided_slice_matches_contiguous_copy(coding: Coding) ->
     backing = rng.uniform(0.0, 1.0, size=(12, 14, 4)).astype(numpy.float32)
     strided = backing[::2, ::3, :]
     snapshot = strided.copy()
-    assert not strided.flags.c_contiguous
     actual = settled(Depth.UINT8.coded(strided, coding))
     numpy.testing.assert_array_equal(actual, settled(Depth.UINT8.coded(snapshot, coding)))
     assert actual.flags.c_contiguous

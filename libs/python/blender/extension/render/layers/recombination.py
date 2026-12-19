@@ -104,8 +104,7 @@ class Recombined(Case, frozen=True, kw_only=True):
         """Requests every family, term, and occlusion pass flag, or Cycles for light groups."""
         match self.recombination:
             case Lobes():
-                passes = frozenset().union(*(slot for _, held, _ in TERMS if isinstance(held, Family) for slot in flags.families[held].values()))
-                return PassRequest(layer=self.layer, flags=passes | {held for _, held, _ in TERMS if isinstance(held, Descriptor)} | {OCCLUSION})
+                return PassRequest(layer=self.layer, flags=flags.lobes | {held for _, held, _ in TERMS if isinstance(held, Descriptor)} | {OCCLUSION})
             case LightGroups():
                 return PassRequest(layer=self.layer, condition=LightGroupEdits.cycles)
 
@@ -139,42 +138,47 @@ class Recombined(Case, frozen=True, kw_only=True):
         def socket(name: str) -> Outcome[Expr]:
             return option.of_optional(sockets.get(name)).to_result_with(functools.partial(Fault.of, Reason.ABSENT, tuple(offered), member=name))
 
-        def gained(source: Expr, key: Key) -> Expr:
+        def guided(key: Key, source: Expr, family: Option[Family] = NOTHING) -> Expr:
+            return filtered.map(lambda term: term(key, source, family, render, offered)).default_value(source)
+
+        def gained(key: Key, source: Expr) -> Expr:
             return source * (math("POWER", 2.0, outer(item_key(key, GAIN.key))) * outer(key))
 
         def total(terms: tuple[Expr, ...], requested: Key) -> Outcome[Expr]:
             return Ok(sum(terms[1:], terms[0])) if terms else Error(Fault.of(Reason.ABSENT, tuple(offered), member=requested))
 
-        def finished(terms: tuple[tuple[Key, Expr, Option[Family]], ...], recombine: Callable[[Mapping[Key, Expr]], Outcome[Expr]]) -> Outcome[Expr]:
-            picked = filtered.map(lambda term: {key: term(key, source, family, render, offered) for key, source, family in terms}).default_with(lambda: {key: source for key, source, _ in terms})
-            return combined(lambda alpha, color: with_alpha(color, alpha), socket("Alpha"), recombine(picked))
+        def finished(color: Outcome[Expr]) -> Outcome[Expr]:
+            return combined(lambda alpha, rgb: with_alpha(rgb, alpha), socket("Alpha"), color)
 
         match self.recombination:
             case Lobes():
                 kept = tuple((key, held) for key, held, _ in TERMS if not (held is ENVIRONMENT and scene.render.film_transparent))
                 families = tuple((key, held) for key, held in kept if isinstance(held, Family))
 
-                def term(key: Key, held: LightPass) -> Option[Outcome[tuple[Key, Expr, Option[Family]]]]:
-                    match held:
-                        case Descriptor():
-                            return Some(socket(held.prop.name).map(lambda node: (key, node, NOTHING)))
-                        case family:
-                            return lobed(flags.families[family], sockets, lobe).map(lambda node: Ok((key, node, Some(family))))
-
-                def lobes(terms: Mapping[Key, Expr]) -> Outcome[Expr]:
+                def lobes(held: tuple[Expr, ...]) -> Outcome[Expr]:
+                    *other, occlusion = held
+                    lighting = tuple(gained(key, guided(key, source, Some(family))) for key, family in families for source in lobed(flags.families[family], sockets, lobe).to_list())
                     strength = math("MULTIPLY", outer(OCCLUSION_PANEL), outer(item_key(OCCLUSION_PANEL, STRENGTH.key)))
-                    light = total(tuple(gained(terms[key], key) for key, _ in families if key in terms), ", ".join(key for key, _ in families))
-                    return light.map(lambda lit: sum((gained(terms[key], key) for key, held in kept if not isinstance(held, Family)), mixed(strength, lit, terms[OCCLUSION_PANEL], blend="MULTIPLY")))
+                    return finished(total(lighting, ", ".join(key for key, _ in families)).map(lambda lit: sum(other, mixed(strength, lit, occlusion, blend="MULTIPLY"))))
 
-                occluded = socket(OCCLUSION.prop.name).map(lambda source: (OCCLUSION_PANEL, source, NOTHING))
-                return accumulated((*(answer for key, held in kept for answer in term(key, held).to_list()), occluded)).bind(lambda terms: finished(terms, lobes))
+                terms = (socket(held.prop.name).map(lambda node: gained(key, guided(key, node))) for key, held in kept if isinstance(held, Descriptor))
+                occluded = socket(OCCLUSION.prop.name).map(lambda node: guided(OCCLUSION_PANEL, node))
+                return accumulated((*terms, occluded)).bind(lobes)
+
             case LightGroups(groups=groups):
 
-                def grouped(terms: Mapping[Key, Expr]) -> Outcome[Expr]:
-                    tinted = tuple(gained(mixed(1.0, terms[name], outer(item_key(GROUP, index, TINT.key)), blend="MULTIPLY"), item_key(GROUP, index)) for index, name in enumerate(groups, 1))
-                    return total(tinted, "groups")
+                def grouped(found: tuple[Expr, ...]) -> Outcome[Expr]:
+                    return finished(
+                        total(
+                            tuple(
+                                gained(item_key(GROUP, index), mixed(1.0, guided(name, source), outer(item_key(GROUP, index, TINT.key)), blend="MULTIPLY"))
+                                for index, (name, source) in enumerate(zip(groups, found, strict=True), 1)
+                            ),
+                            "groups",
+                        )
+                    )
 
-                return accumulated(socket(f"Combined_{name}") for name in groups).bind(lambda found: finished(tuple((name, source, NOTHING) for name, source in zip(groups, found)), grouped))
+                return accumulated(socket(f"Combined_{name}") for name in groups).bind(grouped)
 
 
 SOCKET_ALIASES: Final[Mapping[str, str]] = MappingProxyType({"use_pass_volume_direct": "Volume Direct"})
@@ -197,11 +201,10 @@ def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str
         alias = SOCKET_ALIASES.get(flag.prop.identifier)
         return (flag.prop.name, alias) if alias is not None and alias != flag.prop.name else (flag.prop.name,)
 
-    linked: dict[str, Term] = {
+    linked: dict[Key, Term] = {
         slot: offered[name]
         for slot, flags in slots.items()
         if slot in lighting or slot is LightSlot.COLOR
-        for name in sorted({candidate for flag in flags for candidate in socket_names(flag)})
-        if name in offered
+        for name in sorted({candidate for flag in flags for candidate in socket_names(flag) if candidate in offered})[-1:]
     }
     return Some(placed(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING

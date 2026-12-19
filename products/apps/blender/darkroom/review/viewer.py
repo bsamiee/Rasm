@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Final, TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -23,9 +23,10 @@ from rasm.blender.data.rna.descriptors import Descriptor, Value, written
 from rasm.blender.data.rna.paths import RnaPath, rooted
 from rasm.blender.data.rna.snapshots import assigned, Snapshot
 from rasm.blender.render.color.spaces import NO_LOOK
+from rasm.blender.render.outputs.results import active_render_slot
 from rasm.blender.ui.drawing.canvas import Align, Canvas, ColorTransfer, configured, draw_batch, FontStyle, QUAD, Rect, UNCLIPPED
 from rasm.blender.ui.resources.theme import Color
-from rasm.blender.ui.screens.areas import AreaRef, Located, reached
+from rasm.blender.ui.screens.areas import AreaRef, Located, reached, render_viewer_image
 from rasm.records.faults import Fault, joined, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ CHROME: Final = tuple(
     (Descriptor.of(bpy.types.SpaceImageEditor, (name,), bpy.types.BoolProperty), usual)
     for name, usual in (("show_region_header", True), ("show_region_toolbar", False), ("show_region_ui", True), ("show_region_tool_header", False))
 )
-CHROME_STATE: Final = Resource[dict[AreaRef, dict[RnaPath, Value]]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _: {}))
+CHROME_STATE: Final = Resource[dict[tuple[AreaRef, int], dict[RnaPath, Value]]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _: {}))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -111,6 +112,15 @@ class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def displayed_slot(scene: bpy.types.Scene | None, space: bpy.types.SpaceImageEditor, /) -> Option[tuple[bpy.types.Scene, int, str]]:
+    """Returns the native render slot and its owning scene when the editor shows its Render Result."""
+    match space.render_scene if space.is_render_viewer else scene:
+        case bpy.types.Scene(render_image=bpy.types.Image(type="RENDER_RESULT") as image) as owner if render_viewer_image(owner, space) == Some(image):
+            return active_render_slot(owner, space).map(lambda slot: (owner, *slot))
+        case _:
+            return NOTHING
+
+
 @cache
 def loupe_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     """Compiles the circular pixel-loupe `POST_PIXEL` shader and unit quad once per extension session."""
@@ -170,43 +180,51 @@ void main() {
 # --- [COMMANDS] -------------------------------------------------------------------------
 
 
-def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Original]:
-    """Temporarily shows the layer render or neutralizes a static image's view, returning its inverse operation."""
+def restore_stage(ref: Option[AreaRef], address: int, stage: "rna_enums.SpaceImageRenderStageItems") -> Outcome[None]:
+    """Restores the editor that owned the render stage, including an inactive space."""
 
-    def entered(at: Located, space: bpy.types.SpaceImageEditor) -> Outcome[Restore]:
+    def reapply(live: Located) -> Outcome[None]:
+        editor = next((space for space in live.area.spaces if space.as_pointer() == address), None)
+        return written(editor, ("render_stage",), stage).map(lambda _: live.area.tag_redraw()) if isinstance(editor, bpy.types.SpaceImageEditor) else Ok(None)
+
+    return reached(ref, reapply)
+
+
+def restore_view(ref: Option[AreaRef], scene: Handle[bpy.types.Scene], prior: Snapshot) -> Outcome[None]:
+    """Restores the captured view settings and redraws the originating region."""
+    return scene.resolve().bind(lambda owner: prior.apply(owner).outcome).map(lambda _: seq.iter(lambda live: live.area.tag_redraw())(ref.bind(Located.resolve).to_list()))
+
+
+def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Original]:
+    """Temporarily shows the layer render or neutralizes a static image's view."""
+
+    def entered(at: Located, space: bpy.types.SpaceImageEditor) -> Outcome[Original]:
         ref = at.ref
 
-        def redrawn(release: Restore, /) -> Restore:
+        def redraw(release: Restore) -> Original:
             at.area.tag_redraw()
-            return release
+            return release, travel.type == "BACK_SLASH"
 
-        def restore_stage(stage: "rna_enums.SpaceImageRenderStageItems", address: int) -> Outcome[None]:
-            def reapply(live: Located) -> Outcome[None]:
-                match next((candidate for candidate in live.area.spaces if candidate.as_pointer() == address), None):
-                    case bpy.types.SpaceImageEditor() as editor:
-                        return written(editor, ("render_stage",), stage).map(lambda _: live.area.tag_redraw())
-                    case _:
-                        return Ok(None)
+        if (space.is_render_viewer or space.has_render_stages) and not space.is_property_readonly("render_stage"):
+            restore = partial(restore_stage, ref, space.as_pointer(), space.render_stage)
+            return written(space, ("render_stage",), "LAYERS").map(lambda _: redraw(restore))
+        if space.image is None:
+            return Error(Fault.of(Reason.ABSENT, space, member="image"))
 
-            return reached(ref, reapply)
+        def neutralized(scene: bpy.types.Scene, prior: Snapshot) -> Outcome[Original]:
+            restore = partial(restore_view, ref, Handle.of(scene), prior)
+            match assigned(scene, NEUTRAL_VIEW):
+                case Ok():
+                    return Ok(redraw(restore))
+                case Error(faults):
+                    return Error((*faults, *restore().swap().default_value(())))
 
-        def restore_view(scene: Handle[bpy.types.Scene], prior: Snapshot) -> Outcome[None]:
-            return scene.resolve().bind(lambda owner: prior.apply(owner).outcome).map(lambda _: seq.iter(lambda live: live.area.tag_redraw())(ref.bind(Located.resolve).to_list()))
+        def capture(scene: bpy.types.Scene) -> Outcome[Original]:
+            return Snapshot.capture(scene, Some(VIEW_DESCRIPTORS), inactive=True).bind(partial(neutralized, scene))
 
-        match space.is_render_viewer or space.has_render_stages, space.image:
-            case True, _ if not space.is_property_readonly("render_stage"):
-                restore = partial(restore_stage, space.render_stage, space.as_pointer())
-                return written(space, ("render_stage",), "LAYERS").map(lambda _: redrawn(restore))
-            case _, None:
-                return Error(Fault.of(Reason.ABSENT, space, member="image"))
-            case _:
-                return rooted(bpy.types.Scene, context).bind(
-                    lambda scene: Snapshot.capture(scene, Some(VIEW_DESCRIPTORS), inactive=True).bind(
-                        lambda prior: assigned(scene, NEUTRAL_VIEW).map(lambda _: redrawn(partial(restore_view, Handle.of(scene), prior)))
-                    )
-                )
+        return rooted(bpy.types.Scene, context).bind(capture)
 
-    return joined(entered, Located.current(context), rooted(bpy.types.SpaceImageEditor, context)).map(lambda restore: (restore, travel.type == "BACK_SLASH"))
+    return joined(entered, Located.current(context), rooted(bpy.types.SpaceImageEditor, context))
 
 
 def handle_original(_context: bpy.types.Context, state: Original, event: bpy.types.Event) -> Outcome[tuple[Original, "rna_enums.OperatorReturnItems"]]:
@@ -236,16 +254,18 @@ def toggle_chrome(call: Call[Empty]) -> Outcome[Answer]:
         visible = any(current.values())
 
         def applied(ref: AreaRef) -> Outcome[Answer]:
+            key = (ref, space.as_pointer())
+
             def completed(_: None) -> Answer:
                 match visible:
                     case True:
-                        saved[ref] = current
+                        saved[key] = current
                     case False:
-                        saved.pop(ref, None)
+                        saved.pop(key, None)
                 at.area.tag_redraw()
                 return Done()
 
-            desired = dict.fromkeys(current, False) if visible else saved.get(ref, {member.path: usual for member, usual in CHROME})
+            desired = dict.fromkeys(current, False) if visible else saved.get(key, {member.path: usual for member, usual in CHROME})
             return assigned(space, desired).map(completed)
 
         return at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="editor area")).bind(applied)
@@ -255,4 +275,4 @@ def toggle_chrome(call: Call[Empty]) -> Outcome[Answer]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CHROME_STATE", "IMAGE_SPACE", "LoupeState", "LoupeZoom", "hold_original", "loupe_program", "toggle_chrome"]
+__all__ = ["CHROME_STATE", "IMAGE_SPACE", "LoupeState", "LoupeZoom", "displayed_slot", "hold_original", "loupe_program", "toggle_chrome"]

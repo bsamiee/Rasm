@@ -1,6 +1,6 @@
 """Display formation: the thin Formation effect forming scene-linear color through Blender 5.4 Convert to Display, display helpers delegating to `rasm.blender.render.color.spaces`, and BT.2390 peak mapping."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from functools import partial
 from typing import Final, override
 
@@ -67,37 +67,18 @@ class PeakMapping(CompositorRecord, frozen=True, kw_only=True):
 
 def unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
     """Scene view settings passing formed values through: the scene display's data view with no look, exposure, gamma, white balance, or curve."""
-    display = viewed(scene).display
+    display = scene.display_settings.display_device
     return (
         DisplayView
         .data(PyOpenColorIO.GetCurrentConfig(), display)
         .to_result_with(partial(Fault.of, Reason.ABSENT, display, member="data view"))
-        .map(
-            lambda view: Snapshot.of(
-                bpy.types.Scene,
-                {
-                    ("view_settings", "view_transform"): view.view,
-                    ("view_settings", "look"): NO_LOOK,
-                    ("view_settings", "exposure"): 0.0,
-                    ("view_settings", "gamma"): 1.0,
-                    ("view_settings", "use_white_balance"): False,
-                    ("view_settings", "use_curve_mapping"): False,
-                },
-            )
-        )
+        .map(lambda view: Snapshot.of(bpy.types.Scene, {path: setting for path, setting in spaces.view_members(view).items() if path[0] == "view_settings"}))
     )
-
-
-def formation_entries(identity: Identity, scene: bpy.types.Scene) -> Iterator[bpy.types.SceneCompositorEffect]:
-    """Yields the scene's owned formation entries in stack order."""
-    return formation.entries(identity, scene)
 
 
 def store_followed(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
     """Stores the matched display view on `entry`, preserving its exposure and gamma."""
-    return formation.revised(
-        identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=msgspec.structs.replace(view, exposure=record.display_view.exposure, gamma=record.display_view.gamma)))
-    )
+    return revise_view(identity, scene, entry, lambda prior: msgspec.structs.replace(view, exposure=prior.exposure, gamma=prior.gamma))
 
 
 def displays(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
@@ -137,14 +118,13 @@ def encoding(identity: Identity, scene: bpy.types.Scene, config: PyOpenColorIO.C
     return current_view(identity, scene).bind(found)
 
 
+def revise_view(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[DisplayView], DisplayView]) -> Outcome[bool]:
+    return formation.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))))
+
+
 def reformed(identity: Identity, scene: bpy.types.Scene, change: Callable[[DisplayView], DisplayView], unformed_write: Callable[[], Outcome[bool]]) -> Outcome[bool]:
     """Writes a changed view into the earliest formation entry, else the scene view settings, answering whether either changed."""
-    return (
-        option
-        .of_optional(next(formation.entries(identity, scene), None))
-        .map(lambda entry: formation.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view)))))
-        .default_with(unformed_write)
-    )
+    return option.of_optional(next(formation.entries(identity, scene), None)).map(lambda entry: revise_view(identity, scene, entry, change)).default_with(unformed_write)
 
 
 # --- [COMMANDS]
@@ -163,25 +143,32 @@ def measure_peak(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.S
 def encode_formation(call: Call[Named]) -> Outcome[Answer]:
     """Select encoding-only formation after tone curve."""
 
-    def selected(scene: bpy.types.Scene, target: DisplayView) -> Outcome[Answer]:
+    def selected(scene: bpy.types.Scene, found: tuple[DisplayView, PyOpenColorIO.Processor]) -> Outcome[Answer]:
+        target, _ = found
         return reformed(
             call.identity, scene, lambda _view: target, lambda: assigned(scene, {("view_settings", "view_transform"): target.view, ("view_settings", "look"): NO_LOOK}).map(lambda _: True)
         ).map(lambda changed: Done() if changed else Unchanged(reason=f"Formation encodes through {target.view}"))
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: encoding(call.identity, scene, PyOpenColorIO.GetCurrentConfig()).bind(lambda found: selected(scene, found[0])))
+    return rooted(bpy.types.Scene, call.context).bind(lambda scene: encoding(call.identity, scene, PyOpenColorIO.GetCurrentConfig()).bind(partial(selected, scene)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-formation: Final = CompositorEffect(
-    Formation,
-    mix=Mix.REPLACE,
-    pointwise=True,
-    synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
-    source=lambda scene: Formation(display_view=viewed(scene)),
-    holds=Holds(scene=unformed),
-    registers=(Operator(form=Named, run=encode_formation), DisplayFollowing(entries=formation_entries, on_match=store_followed)),
-)
+
+def composed_formation() -> CompositorEffect[Formation]:
+    """Binds display following to the entry selector of the same effect."""
+    effect = CompositorEffect(
+        Formation,
+        mix=Mix.REPLACE,
+        pointwise=True,
+        synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
+        source=lambda scene: Formation(display_view=viewed(scene)),
+        holds=Holds(scene=unformed),
+    )
+    return msgspec.structs.replace(effect, registers=(Operator(form=Named, run=encode_formation), DisplayFollowing(entries=effect.entries, on_match=store_followed)))
+
+
+formation: Final = composed_formation()
 peak_mapping: Final = CompositorEffect(
     PeakMapping,
     interface=Interface(inputs=(SOURCE_PEAK, TARGET_PEAK, DISPLAY_BLACK, KNEE_OFFSET)),

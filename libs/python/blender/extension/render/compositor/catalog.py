@@ -557,7 +557,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Scene, bpy.types.Action, bpy.types.CompositorNodeTree, bpy.types.Image), edited)),
                 DepsgraphHandler(handlers=bpy.app.handlers.frame_change_post, body=lambda scene, graph: kept(scene, option.of_optional(graph.scene_eval)).map(lambda _: None)),
                 *(Subscription(owner=owner, setting=setting, body=deferred_refresh) for owner, setting in dict.fromkeys((*FRAMING.reads, *(read for row in self.rows for read in row.reads)))),
-                *(Subscription(owner=bpy.types.Image, setting=bpy.types.Image.bl_rna.properties[name], body=retagged) for name in ("alpha_mode", "use_half_precision")),
+                *Subscription.on(bpy.types.Image, "alpha_mode", "use_half_precision", body=retagged),
             ))
 
 

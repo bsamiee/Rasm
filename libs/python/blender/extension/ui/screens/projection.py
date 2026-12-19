@@ -6,7 +6,7 @@ from typing import Protocol, Self, TYPE_CHECKING
 
 import bpy
 from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_location_3d
-from expression import NOTHING, Option, option, Some
+from expression import NOTHING, Option, option, Some, try_downcast
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import msgspec
@@ -48,23 +48,22 @@ class RegionBounds(Protocol):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def project(context: bpy.types.Context, point: Vector, /) -> Option[Vector]:
-    """Projects a world point to region pixels, returning Nothing behind a perspective view."""
+def _region_view(context: bpy.types.Context) -> Option[tuple[bpy.types.Region, bpy.types.RegionView3D]]:
     match context.region, context.region_data:
         case bpy.types.Region() as region, bpy.types.RegionView3D() as view:
-            hit = location_3d_to_region_2d(region, view, point)
-            return option.of_optional(hit if isinstance(hit, Vector) else None)
+            return Some((region, view))
         case _:
             return NOTHING
+
+
+def project(context: bpy.types.Context, point: Vector, /) -> Option[Vector]:
+    """Projects a world point to region pixels, returning Nothing behind a perspective view."""
+    return _region_view(context).bind(lambda target: option.of_optional(try_downcast(Vector, location_3d_to_region_2d(*target, point))))
 
 
 def unproject(context: bpy.types.Context, point: Sequence[float], depth: Vector, /) -> Option[Vector]:
     """Maps a region point to the view plane through a world-space depth reference."""
-    match context.region, context.region_data:
-        case bpy.types.Region() as region, bpy.types.RegionView3D() as view:
-            return Some(region_2d_to_location_3d(region, view, point, depth))
-        case _:
-            return NOTHING
+    return _region_view(context).bind(lambda target: option.of_optional(region_2d_to_location_3d(*target, point, depth)))
 
 
 def camera_frame[R: RegionBounds](
@@ -79,17 +78,15 @@ def camera_frame[R: RegionBounds](
             case bpy.types.Camera() as lens:
                 pose = evaluated.matrix_world.normalized()
                 frame = lens.view_frame(scene=scene)
-                corners = tuple(point for corner in frame if isinstance(point := location_3d_to_region_2d(region, view, pose @ corner), Vector))
-                match corners:
-                    case (_, *_) if len(corners) == len(frame):
-                        x, y = zip(*(point[:2] for point in corners), strict=True)
-                        left, bottom = max(bounds.x, min(x)), max(bounds.y, min(y))
-                        width, height = min(bounds.x + bounds.width, max(x)) - left, min(bounds.y + bounds.height, max(y)) - bottom
-                        return Some((left, bottom, width, height)).filter(lambda rect: min(rect[2:]) > 0.0).map(lambda rect: bounds.located(*rect))
-                    case _:
-                        return NOTHING
             case _:
                 return NOTHING
+        corners = tuple(point for corner in frame if isinstance(point := location_3d_to_region_2d(region, view, pose @ corner), Vector))
+        if len(corners) != len(frame):
+            return NOTHING
+        x, y = zip(*(point[:2] for point in corners), strict=True)
+        left, bottom = max(bounds.x, min(x)), max(bounds.y, min(y))
+        width, height = min(bounds.x + bounds.width, max(x)) - left, min(bounds.y + bounds.height, max(y)) - bottom
+        return Some(bounds.located(left, bottom, width, height)) if min(width, height) > 0.0 else NOTHING
 
     return camera.bind(projected)
 
@@ -98,12 +95,6 @@ def capture_projection(
     scene: bpy.types.Scene, space: bpy.types.SpaceView3D, view: bpy.types.RegionView3D, depsgraph: bpy.types.Depsgraph, size: tuple[int, int], /, *, region: "Region | None" = None
 ) -> Outcome[CameraProjection]:
     """Projects the viewport's camera frame or live view, optionally filling the output with a normalized subregion."""
-
-    def cropped(region: "Region", projection: CameraProjection) -> CameraProjection:
-        left, bottom, right, top = region.left, region.bottom, region.right, region.top
-        sx, sy = 1.0 / max(right - left, 1e-4), 1.0 / max(top - bottom, 1e-4)
-        viewport = Matrix(((sx, 0.0, 0.0, sx * (1.0 - left - right)), (0.0, sy, 0.0, sy * (1.0 - bottom - top)), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
-        return msgspec.structs.replace(projection, clip_from_camera=matrix_rows(viewport @ projection.matrix))
 
     def live() -> Outcome[CameraProjection]:
         return (
@@ -114,13 +105,14 @@ def capture_projection(
 
     camera = viewport_camera(scene, space) if view.view_perspective == "CAMERA" else NOTHING
     rendered = camera.map(lambda held: CameraProjection.of(held, depsgraph, size=size, pixel_aspect=(scene.render.pixel_aspect_x, scene.render.pixel_aspect_y))).default_with(live)
-    match region:
-        case None:
-            return rendered
-        case _ if max(region.left, region.bottom) <= 0.0 and min(region.right, region.top) >= 1.0:
-            return rendered
-        case _:
-            return rendered.map(partial(cropped, region))
+    return rendered.map(partial(_cropped, region)) if region is not None and (max(region.left, region.bottom) > 0.0 or min(region.right, region.top) < 1.0) else rendered
+
+
+def _cropped(region: "Region", projection: CameraProjection) -> CameraProjection:
+    left, bottom, right, top = region.left, region.bottom, region.right, region.top
+    sx, sy = 1.0 / max(right - left, 1e-4), 1.0 / max(top - bottom, 1e-4)
+    viewport = Matrix(((sx, 0.0, 0.0, sx * (1.0 - left - right)), (0.0, sy, 0.0, sy * (1.0 - bottom - top)), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
+    return msgspec.structs.replace(projection, clip_from_camera=matrix_rows(viewport @ projection.matrix))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -15,10 +15,10 @@ import OpenImageIO
 from rasm.blender.nodes.expressions import EXPRESSIONS
 from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, Scalar, switched, vector, where, xyz
+from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, Scalar, switched, Term, vector, where, xyz
 from rasm.blender.nodes.textures import WhiteNoise
 from rasm.blender.render.compositor.color_ops import from_ycc, ycc
-from rasm.blender.render.compositor.coordinates import Border, dimensions, extended, uv_mapped
+from rasm.blender.render.compositor.coordinates import Border, extended, uv_mapped
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.filters import blurred
 from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key, toggled, value
@@ -114,7 +114,6 @@ class Compression(msgspec.Struct, frozen=True, kw_only=True):
     def applied(self, source: OpenImageIO.ImageBuf) -> Outcome[OpenImageIO.ImageBuf]:
         """Codes straight display RGB through box reduction to the coded width, JPEG generations, and triangle reconstruction."""
         spec = source.spec()
-        coded = Some(self.coded_width).filter(bool).map(partial(rescaled, spec))
 
         def cycled(image: OpenImageIO.ImageBuf) -> Outcome[OpenImageIO.ImageBuf]:
             return (
@@ -123,13 +122,7 @@ class Compression(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda values: located(values, image))
             )
 
-        return (
-            coded
-            .map(lambda held: resized(source, held, filtername="box"))
-            .default_value(Ok(source))
-            .bind(cycled)
-            .bind(lambda image: coded.map(lambda _: resized(image, spec, filtername="triangle")).default_value(Ok(image)))
-        )
+        return resized(source, rescaled(spec, self.coded_width), filtername="box").bind(cycled).bind(lambda image: resized(image, spec, filtername="triangle")) if self.coded_width else cycled(source)
 
 
 class Emulation(CompositorRecord, frozen=True, kw_only=True):
@@ -191,8 +184,8 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
             return switched(held(CORRUPTION), image, from_ycc(luma, powered(blue_difference), powered(red_difference), weights))
 
         def played(image: Expr) -> Expr:
-            lower, upper = (Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", frame.fraction), ("Channel", "Green")), socket=socket) for socket in ("Minimum", "Maximum"))
-            first, support, rows, taps = canvases(lower, upper, lines, taping(JITTER_PERIOD), EXPRESSIONS)
+            lower = Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", frame.fraction), ("Channel", "Green")), socket="Minimum")
+            first, support, rows, taps = canvases(lower, lower.at("Maximum"), lines, taping(JITTER_PERIOD), EXPRESSIONS)
             padding = support * 2.0
             jitter_canvas, impulse_canvas = (
                 Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", xyz(1.0, extent)),), socket="Image", socket_type=bpy.types.NodeSocketColor) for extent in (rows, taps)
@@ -238,8 +231,8 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
 
         image = received(played(corrupted(source)))
         aspect = frame.extent["X"] / frame.extent["Y"]
-        sides, scale = dimensions(source), held(FRAME_SCALE)
-        half_x, half_y = (0.5 / (sides[axis] * scale) for axis in ("X", "Y"))
+        camera_pixels = frame.extent * frame.scale
+        half_x, half_y = (0.5 / camera_pixels[axis] for axis in ("X", "Y"))
         rolled = extended(image, frame.sampled(xyz(x, math("MULTIPLY_ADD", held(DISPLAY, ROLL), time, y))), (Border.CLAMP, Border.PERIODIC), clipped=True)
         least = 1.0 / lines
         lowered = math("MULTIPLY_ADD", held(DISPLAY, COLLAPSE), -2.0, 1.0)
@@ -267,34 +260,31 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
         horizontal = x * triads, half_x * triads, geometry["Z"]
         vertical = y * rows_per_frame, half_y * rows_per_frame, geometry["Y"]
 
-        def covered(axis: tuple[Expr, Expr, Expr], parity: int, start: float, span: Scalar) -> Expr:
+        def covered(axis: tuple[Expr, Expr, Expr], parity: int, start: Term, span: Scalar) -> Expr:
             center, half, stagger = axis
             shifted = math("MULTIPLY_ADD", stagger, parity, center)
 
             def primitive(sign: float) -> Expr:
                 at = math("MULTIPLY_ADD", half, sign, shifted)
                 whole = math("FLOOR", at / 2.0)
-                return math("MULTIPLY_ADD", whole, span, math("MINIMUM", math("MAXIMUM", math("MULTIPLY_ADD", whole, -2.0, at) - start, 0.0), span))
+                phase = vector("SUBTRACT", math("MULTIPLY_ADD", whole, -2.0, at), start)
+                return vector("MULTIPLY_ADD", whole, span, vector("MINIMUM", vector("MAXIMUM", phase, 0.0), span))
 
             return primitive(1.0) - primitive(-1.0)
 
-        apertures = tuple((row, column, covered(vertical, column, float(row), fill)) for row, column in product(range(2), repeat=2))
+        offsets = tuple(index / 3.0 for index in range(3))
+        a, b, c, d = (covered(horizontal, row, tuple(column + offset for offset in offsets), 1.0 / 3.0) * covered(vertical, column, float(row), fill) for row, column in product(range(2), repeat=2))
         area = vertical[1] * 2.0 * (horizontal[1] * 2.0)
         mask = held(DISPLAY, PHOSPHORS, MASKING)
-
-        def gained(index: int) -> Expr:
-            a, b, c, d = (covered(horizontal, row, column + index / 3.0, 1.0 / 3.0) * cell for row, column, cell in apertures)
-            integral = (a + b) + (c + d)
-            return math("MULTIPLY_ADD", integral / area / fill * 3.0, mask, 1.0 - mask)
-
-        masked = switched(held(DISPLAY, PHOSPHORS), scanned, vector("MULTIPLY", scanned, rgba(gained(0), gained(1), gained(2))))
+        gain = vector("MULTIPLY_ADD", ((a + b) + (c + d)) / area / fill * 3.0, mask, 1.0 - mask)
+        masked = switched(held(DISPLAY, PHOSPHORS), scanned, vector("MULTIPLY", scanned, gain))
         bulge = held(DISPLAY, CURVATURE)
         offset = frame.point * (2.0, 2.0, 0.0) - frame.extent
         stretched = vector("SCALE", offset, math("SQRT", bulge) * 2.0 / (bulge + 1.0))
         real = 1.0 - (vector("LENGTH", stretched) > 1.0)
         lens = vector(
             "MULTIPLY_ADD",
-            vector("SCALE", offset / frame.extent, scale),
+            vector("SCALE", offset / frame.extent, held(FRAME_SCALE)),
             where(real, 1.0 / ((bulge + 1.0) * (vector("LENGTH", vector("ADD", stretched, (0.0, 0.0, 1.0))) + 1.0)), 0.0),
             xyz(0.5, 0.5, real),
         )

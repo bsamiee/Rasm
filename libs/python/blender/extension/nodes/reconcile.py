@@ -2,8 +2,8 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
-from functools import partial
-from itertools import groupby
+from functools import cache, partial
+from itertools import groupby, pairwise
 from typing import override, TypeIs
 
 import bpy
@@ -11,9 +11,9 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 
-from ..data.ids.ownership import Mark, Ownership, retained, Saved
+from ..data.ids.ownership import copied_block, Mark, Ownership, retained, Saved
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
 from ..data.rna.descriptors import differing, Value, written
@@ -29,7 +29,7 @@ from .items import matched_items
 from .sockets import new_group, SocketIndex
 from .stock import STOCK_INPUTS
 from .trees import created, group_set, group_tree, linked_sockets, ordered, removed
-from .zones import ZoneInput, ZonePair
+from .zones import ZONE_INPUTS, ZoneInput, ZonePair
 
 # --- [TYPES] --------------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ type GroupIndex = dict[tuple[type[bpy.types.NodeTree], Mark], bpy.types.NodeTree
 
 
 class NodeGroup(ItemContent, frozen=True, kw_only=True):
-    """Graph and interface of an owned node tree, also content for a group node."""
+    """Owned graph and interface, shared by key or kept separate for each group node."""
 
     key: Key
     name: str
@@ -63,24 +63,48 @@ class NodeGroup(ItemContent, frozen=True, kw_only=True):
         """Registers ownership of this group and its declared subgroups."""
         return tuple(dict.fromkeys((self.ownership, *(row for group in self.graph.contents.values() if isinstance(group, NodeGroup) for row in group.acquisitions(identity)))))
 
-    @override
-    def holds(self, live: bpy.types.Node, identity: Identity, /, *, groups: GroupIndex | None = None) -> Outcome[bool]:
-        def owned(tree: bpy.types.NodeTree) -> bool:
-            return type(tree) is self.graph.kind and tree.library is None and Mark.read(identity, tree) == Some(Mark(key=self.key))
+    def _attached(self, live: bpy.types.Node, identity: Identity, /) -> Option[tuple[bpy.types.NodeTree, Mark]]:
+        return (
+            group_tree(live)
+            .filter(lambda tree: type(tree) is self.graph.kind)
+            .filter(lambda tree: tree.library is None)
+            .bind(lambda tree: Mark.read(identity, tree).filter(lambda mark: mark == Mark(key=self.key, slot=mark.slot)).map(lambda mark: (tree, mark)))
+        )
 
+    def _reusable(self, tree: bpy.types.NodeTree, mark: Mark, /) -> bool:
+        return mark.slot.is_none() if self.single else mark.slot.is_some() and tree.users == 1 + int(tree.use_fake_user)
+
+    @override
+    def holds(self, live: bpy.types.Node, identity: Identity, /, *, groups: Callable[[], GroupIndex] | None = None) -> Outcome[bool]:
         with ExitStack() as scope:
             return (
-                group_tree(live)
-                .filter(owned)
-                .map(lambda tree: _reconcile(self, tree, identity, groups if groups is not None else _groups(identity), scope, apply=False).map(lambda changed: not changed))
+                self
+                ._attached(live, identity)
+                .filter(lambda pair: self._reusable(*pair))
+                .map(lambda pair: _reconcile(self, pair[0], identity, groups or cache(partial(_groups, identity)), scope, apply=False).map(lambda changed: not changed))
                 .default_value(Ok(False))
             )
 
     @override
-    def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING, groups: GroupIndex | None = None) -> Outcome[None]:
+    def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING, groups: Callable[[], GroupIndex] | None = None) -> Outcome[None]:
+        indexed = groups or cache(partial(_groups, identity))
         with ExitStack() as rollback:
             group = msgspec.structs.replace(self, name=f".{self.name}")
-            result = _make(group, identity, groups if groups is not None else _groups(identity), rollback, NOTHING).bind(lambda tree: group_set(live, tree))
+            match self._attached(live, identity):
+                case _ if self.single:
+                    result = _make(group, identity, indexed, rollback, NOTHING).bind(lambda tree: group_set(live, tree))
+                case Some((tree, mark)) if self._reusable(tree, mark):
+                    result = _reconcile(self, tree, identity, indexed, rollback, apply=True).map(lambda _: None)
+                case attached:
+                    built = attached.map(lambda pair: copied_block(pair[0])).default_with(lambda: new_group(self.graph.kind, group.name))
+
+                    def fill(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
+                        return _reconcile(self, tree, identity, indexed, rollback, apply=True).map(lambda _: tree)
+
+                    def install(tree: bpy.types.NodeTree) -> Outcome[None]:
+                        return group_set(live, tree).map(lambda _: attached.map(lambda pair: rollback.callback(group_set, live, pair[0]))).map(lambda _: None)
+
+                    result = built.bind(lambda tree: self.ownership.owned(identity, tree, slot=Some(tree.session_uid), scope=Some(rollback), filled=fill)).bind(install)
             return retained(result, rollback, scope)
 
     @override
@@ -94,13 +118,13 @@ class NodeGroup(ItemContent, frozen=True, kw_only=True):
 def reconciled(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
     """Reconciles the tree in place and reports host writes."""
     with ExitStack() as rollback:
-        return retained(_reconcile(desired, tree, identity, _groups(identity), rollback, apply=True), rollback, scope)
+        return retained(_reconcile(desired, tree, identity, cache(partial(_groups, identity)), rollback, apply=True), rollback, scope)
 
 
 def made(group: NodeGroup, identity: Identity, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.NodeTree]:
     """Reconciles a reusable group or fills a new group owned by the supplied scope."""
     with ExitStack() as rollback:
-        return retained(_make(group, identity, _groups(identity), rollback, of), rollback, scope)
+        return retained(_make(group, identity, cache(partial(_groups, identity)), rollback, of), rollback, scope)
 
 
 def valued(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mapping[str, Value] | Mapping[str | int, Value], keyed: Mapping[str, str]) -> Outcome[None]:
@@ -116,7 +140,7 @@ def _groups(identity: Identity, /) -> GroupIndex:
     return {(type(tree), mark): tree for tree in sorted(bpy.data.node_groups, key=lambda tree: -tree.session_uid) if tree.library is None for mark in Mark.read(identity, tree).to_list()}
 
 
-def _make(group: NodeGroup, identity: Identity, groups: GroupIndex, scope: ExitStack, of: Option[bpy.types.ID], /) -> Outcome[bpy.types.NodeTree]:
+def _make(group: NodeGroup, identity: Identity, groups: Callable[[], GroupIndex], scope: ExitStack, of: Option[bpy.types.ID], /) -> Outcome[bpy.types.NodeTree]:
     ownership = group.ownership
     address = (ownership.kind, Mark(key=ownership.key, of=of))
 
@@ -124,13 +148,14 @@ def _make(group: NodeGroup, identity: Identity, groups: GroupIndex, scope: ExitS
         return _reconcile(group, tree, identity, groups, scope, apply=True).map(lambda _: tree)
 
     def index(tree: bpy.types.NodeTree) -> bpy.types.NodeTree:
-        groups[address] = tree
-        scope.callback(groups.pop, address, None)
+        held = groups()
+        held[address] = tree
+        scope.callback(held.pop, address, None)
         return tree
 
     return (
         option
-        .of_optional(groups.get(address) if ownership.single else None)
+        .of_optional(groups().get(address) if ownership.single else None)
         .map(fill)
         .default_with(
             lambda: (
@@ -142,7 +167,7 @@ def _make(group: NodeGroup, identity: Identity, groups: GroupIndex, scope: ExitS
     )
 
 
-def _reconcile(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, identity: Identity, groups: GroupIndex, scope: ExitStack, /, *, apply: bool) -> Outcome[bool]:
+def _reconcile(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, identity: Identity, groups: Callable[[], GroupIndex], scope: ExitStack, /, *, apply: bool) -> Outcome[bool]:
     graph, interface = (desired.graph, desired.interface) if isinstance(desired, NodeGroup) else (desired, Interface())
 
     def settle(resolved: Interface) -> Outcome[bool]:
@@ -166,20 +191,20 @@ def _reconcile(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, identity: I
     return interface.resolved(stocks=STOCK_INPUTS.get(identity).default_value(None)).bind(settle)
 
 
-def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, identity: Identity, groups: GroupIndex, scope: ExitStack, /) -> Iterator[Outcome[tuple[Write, ...]]]:
+def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, identity: Identity, groups: Callable[[], GroupIndex], scope: ExitStack, /) -> Iterator[Outcome[tuple[Write, ...]]]:
     contents = graph.contents
     keyed = OwnedNodes.of(tree, identity, contents)
     items = keyed.interface
     walked = tuple(interface.walked())
     kept = items.kept(interface)
     keys = items.keys
-    retained_nodes = {key for key, node in keyed.nodes.items() if key in graph.nodes and isinstance(node, graph.nodes[key].kind)}
+    retained_nodes = frozenset(key for key, node in keyed.nodes.items() if key in graph.nodes and isinstance(node, graph.nodes[key].kind))
 
     def add(key: Key, node: Node, /) -> Outcome[None]:
         return created(tree, node.kind).bind(lambda live: Mark(key=key).write(identity, live))
 
     yield Ok((
-        *(partial(assigned, tree, members) for members in (differing(tree, graph.paths),) if members),
+        *(partial(assigned, tree, members) for members in (graph.paths,) if differing(tree, members)),
         *(partial(withdrawn, identity, key, tree) for identifier in reversed(tuple(items.live)) for key in (keys.get(identifier),) if key is not None and key not in kept),
         *(partial(declared, identity, key, entry, tree) for key, entry, _, _ in walked if key not in kept),
         *(partial(removed, tree, node) for key, node in keyed.nodes.items() if key not in retained_nodes),
@@ -227,7 +252,7 @@ def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, ident
         return parent.bind(lambda frame: written(live, ("parent",), frame)).map(lambda _: None)
 
     yield Ok((
-        *(partial(assigned, live, members) for key, node in graph.nodes.items() for live in (keyed.nodes[key],) if (members := differing(live, node.paths))),
+        *(partial(assigned, live, members) for key, node in graph.nodes.items() for live in (keyed.nodes[key],) for members in (node.paths,) if differing(live, members)),
         *(
             partial(set_parent, live, parent)
             for key, node in graph.nodes.items()
@@ -244,7 +269,6 @@ def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, ident
 
     yield accumulated(content_write(keyed.nodes[key], content) for key, content in contents.items()).map(lambda rows: tuple(write for row in rows for write in row))
 
-    keyed = OwnedNodes.of(tree, identity, contents)
     yield _link_writes(graph.links, keyed)
 
     def default_write(socket: bpy.types.NodeSocket, /, *, value: Value) -> tuple[Write, ...]:
@@ -272,15 +296,14 @@ def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, ident
             case socket, _:
                 values = {("name",): socket.title, ("description",): socket.description, **socket.members}
                 toggle = NOTHING
-        members = differing(item, values)
-        return (partial(restated, identity, key, members, toggle, tree),) if members or toggle.is_some() else ()
+        return (partial(restated, identity, key, values, toggle, tree),) if differing(item, values) or toggle.is_some() else ()
 
     yield Ok(tuple(write for key, entry, _, _ in walked for write in interface_writes(key, entry)))
 
 
 def _pair(pair: ZonePair, keyed: OwnedNodes, /) -> Outcome[None]:
     def is_zone(node: bpy.types.Node) -> TypeIs[ZoneInput]:
-        return isinstance(node, bpy.types.GeometryNodeRepeatInput | bpy.types.NodeClosureInput | bpy.types.GeometryNodeSimulationInput | bpy.types.GeometryNodeForeachGeometryElementInput)
+        return isinstance(node, ZONE_INPUTS)
 
     def connect(source: bpy.types.Node, target: bpy.types.Node) -> Outcome[None]:
         match source, target:
@@ -302,8 +325,8 @@ def _link_writes(links: tuple[Link, ...], keyed: OwnedNodes, /) -> Outcome[tuple
     existing = tuple(sorted((link for link in tree.links if link.from_node in nodes and link.to_node in nodes), key=lambda link: link.multi_input_sort_id, reverse=True))
 
     def resolve(link: Link) -> Outcome[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None]]:
-        return joined(
-            lambda source, target: Ok((source, target, link.muted)), keyed.socket(link.source.node, link.source.socket, output=True), keyed.socket(link.target.node, link.target.socket, output=False)
+        return combined(
+            lambda source, target: (source, target, link.muted), keyed.socket(link.source.node, link.source.socket, output=True), keyed.socket(link.target.node, link.target.socket, output=False)
         )
 
     def compare(rows: tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...]) -> tuple[Write, ...]:
@@ -320,7 +343,7 @@ def _link_writes(links: tuple[Link, ...], keyed: OwnedNodes, /) -> Outcome[tuple
         reordered = frozenset(
             target
             for target, entries in by_input((target, link) for target, link in zip(targets, matched, strict=True) if target.is_multi_input)
-            if len(entries) > 1 and (None in entries or tuple(positions[link] for link in entries if link is not None) != tuple(sorted(positions[link] for link in entries if link is not None)))
+            if any(left is None or right is None or positions[left] > positions[right] for left, right in pairwise(entries))
         )
 
         def connect(source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, link: bpy.types.NodeLink | None, /, *, muted: bool | None) -> Outcome[bpy.types.NodeLink]:

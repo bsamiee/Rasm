@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Final
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Some
 
 from rasm.blender.commands.invocations import Open
 from rasm.blender.commands.operators import Answer, Call, Empty, Operator, tallied
@@ -30,19 +30,17 @@ IMPORT_EXTENSIONS: Final = (*LUT_EXTENSIONS, *PLATE_EXTENSIONS)
 
 def import_one(call: Call[Empty], path: Path, /) -> Outcome[None]:
     """Places a LUT in the compositor or opens a plate in the active editor."""
-
-    def shown(image: bpy.types.Image) -> Outcome[None]:
-        match call.context.space_data:
-            case bpy.types.SpaceImageEditor() as space:
-                return written(space, ("image",), image).map(lambda _: None)
-            case _:
-                return Ok(None)
-
     match path.suffix.lower():
         case suffix if suffix in LUT_EXTENSIONS:
-            return rooted(bpy.types.Scene, call.context).bind(lambda scene: effect_chain.rows.placed(call.identity, scene, lookup, Entry(lookup.record(source=str(path))))).map(lambda _: None)
+            entry = Entry(lookup.record(source=str(path)))
+            return rooted(bpy.types.Scene, call.context).bind(lambda scene: effect_chain.rows.placed(call.identity, scene, lookup, entry)).map(lambda _: None)
         case suffix if suffix in PLATE_EXTENSIONS:
-            return loaded(str(path), Tag()).bind(shown)
+            plate = loaded(str(path), Tag())
+            match call.context.space_data:
+                case bpy.types.SpaceImageEditor() as space:
+                    return plate.bind(lambda image: written(space, ("image",), image)).map(lambda _: None)
+                case _:
+                    return plate.map(lambda _: None)
         case suffix:
             return Error(Fault.of(Reason.OUTSIDE, path, suffix, member="LUT or image format"))
 

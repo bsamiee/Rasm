@@ -16,13 +16,13 @@ from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.matrices import cell
 from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, Scalar, switched, vector, xyz
+from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Scalar, switched, vector
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
 from rasm.blender.render.compositor.filters import blurred, filtered
 from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key
 from rasm.blender.render.compositor.masks import centered_stroke, stroke_field
 from rasm.blender.render.compositor.optics import camera_info
-from rasm.blender.render.layers.passes import CryptomatteKind, PassRequest
+from rasm.blender.render.layers.passes import CryptomatteKind, DEPTH, PassRequest
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -36,8 +36,7 @@ class IdSource(Enum):
 
     def requested(self, layer: str) -> PassRequest:
         """Requests the object and material passes of the source with the engines writing them."""
-        kinds = CryptomatteKind.OBJECT | CryptomatteKind.MATERIAL
-        return PassRequest.indexed(layer, kinds) if self is IdSource.INDEX else PassRequest.matted(layer, kinds)
+        return PassRequest.indexed(layer, IDENTITIES) if self is IdSource.INDEX else PassRequest.matted(layer, IDENTITIES)
 
     def pass_name(self, entity: CryptomatteKind) -> Option[str]:
         """Render pass holding the entity's identities: its index pass, or its first Cryptomatte rank."""
@@ -46,22 +45,16 @@ class IdSource(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-NORMAL: Final = Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use_pass_normal"])
+SURFACE: Final = frozenset({DEPTH, Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use_pass_normal"])})
+IDENTITIES: Final = CryptomatteKind.OBJECT | CryptomatteKind.MATERIAL
 FRAME_WIDTH: Final = MenuItem(name="Frame", description="Line width as a frame share")
 WORLD_WIDTH: Final = MenuItem(name="World", description="Line width as a surface length, narrowing with camera distance")
 PIXEL_WIDTH: Final = MenuItem(name="Pixels", description="Contour width in screen pixels")
 CENTER: Final = MenuItem(name="Center")
 INSIDE: Final = MenuItem(name="Inside")
 OUTSIDE: Final = MenuItem(name="Outside")
-TYPE: Final = Socket(key="type", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Type"))
 SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloat, description="Filter window radius over greater frame side", min_value=0.0, default_value=1 / 320)
 UNIFORMITY: Final = Socket(key="uniformity", kind=bpy.types.NodeSocketFloat, description="Stroke direction smoothing radius over greater frame side", min_value=0.0, default_value=1 / 480)
-SHARPNESS: Final = Socket(key="sharpness", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Sharpness"))
-ECCENTRICITY: Final = Socket(key="eccentricity", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Eccentricity"))
-HIGH_PRECISION: Final = Socket(key="high_precision", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="High Precision"))
-ANISOTROPIC: Final = InterfacePanel.of("anisotropic", Interface(inputs=(UNIFORMITY, SHARPNESS, ECCENTRICITY)))
-CLASSIC: Final = InterfacePanel.of("classic", Interface(inputs=(HIGH_PRECISION,)))
-PAINT: Final = InterfacePanel.of("paint", Interface(inputs=(TYPE, SIZE), panels=(ANISOTROPIC, CLASSIC)), description="Kuwahara smoothing preserving edges before lines", toggle=Some(False))
 COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Line display color", default_value=(0.0, 0.0, 0.0, 1.0))
 WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketMenu, description="Line width as a frame share or a surface length", default_value=FRAME_WIDTH.name, items=(FRAME_WIDTH, WORLD_WIDTH))
 FRAME_SHARE: Final = Socket(key="frame_width", kind=bpy.types.NodeSocketFloat, description="Line width over greater frame side", min_value=0.0, default_value=1 / 640)
@@ -111,9 +104,14 @@ PAPER: Final = InterfacePanel.of(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def kuwahara_inputs(*names: str) -> tuple[Socket, ...]:
+    """Declares stock Kuwahara sockets keyed by their native input names."""
+    return tuple(Socket(key=name.lower().replace(" ", "_"), kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input=name)) for name in names)
+
+
 def dilated(mask: Scalar, steps: int) -> Expr:
     """Applies integer step dilation or erosion to a mask."""
-    return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps), ("Type", "Steps")), socket="Mask")
+    return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps)), socket="Mask")
 
 
 def depth_contours(depth: Expr, depth_gap: Expr, orthographic: Expr) -> tuple[Expr, Expr, Expr]:
@@ -154,7 +152,13 @@ def paper_canvas(shell: GraphInputs, painted: Expr, source: Expr) -> Expr:
 
 def geometry_requested(layer: str) -> Outcome[PassRequest]:
     """Requests depth and normal passes at full compositor precision."""
-    return Ok(PassRequest(layer=layer, flags=PassRequest.depth(layer, precise=True).flags | {NORMAL}, precise=True))
+    return Ok(PassRequest(layer=layer, flags=SURFACE, precise=True))
+
+
+def inked(below: Expr, color: Expr, coverage: Expr, /) -> tuple[Expr, Expr]:
+    """Composites a line over a canvas and returns its smoothed coverage."""
+    smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", coverage),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=(("Background", below), ("Foreground", color), ("Fac", smooth)), socket="Image", socket_type=bpy.types.NodeSocketColor), smooth
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -183,12 +187,9 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
             kind=bpy.types.CompositorNodeKuwahara,
             inputs=(
                 ("Image", source),
-                ("Type", paint(TYPE)),
                 ("Size", frame.pixels(paint(SIZE))),
                 ("Uniformity", math("ROUND", frame.pixels(paint(ANISOTROPIC, UNIFORMITY)))),
-                ("Sharpness", paint(ANISOTROPIC, SHARPNESS)),
-                ("Eccentricity", paint(ANISOTROPIC, ECCENTRICITY)),
-                ("High Precision", paint(CLASSIC, HIGH_PRECISION)),
+                *shell.stock(*PAINT.socket_items("INPUT")).items(),
             ),
             socket="Image",
             socket_type=bpy.types.NodeSocketColor,
@@ -214,24 +215,22 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
             return switched(shell.input(TAPER), frame.pixels(chosen), frame.pixels(chosen) * tapered)
 
         def overlaid(line: InterfacePanel, coverage: Expr, below: Expr) -> tuple[Expr, Expr]:
-            smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", coverage),), socket="Image", socket_type=bpy.types.NodeSocketColor)
-            over = Expr(
-                kind=bpy.types.CompositorNodeAlphaOver, inputs=(("Background", below), ("Foreground", shell.input(line, COLOR)), ("Fac", smooth)), socket="Image", socket_type=bpy.types.NodeSocketColor
-            )
-            return switched(shell.input(line), below, over), math("MULTIPLY", smooth, shell.input(line))
+            over, smooth = inked(below, shell.input(line, COLOR), coverage)
+            enabled = shell.input(line)
+            return switched(enabled, below, over), math("MULTIPLY", smooth, enabled)
 
         def drawn(passes: tuple[str, ...]) -> Expr:
-            identities = xyz(*(shell.layer(name)["Red"] for name in passes))
+            objects, materials = (shell.layer(name)["Red"] for name in passes)
 
-            def changed(axis: Component, gate: Expr) -> Expr:
-                return switched(gate, 0.0, dilated(identities[axis], 1) > dilated(identities[axis], -1))
+            def changed(identities: Expr, gate: Expr) -> Expr:
+                return switched(gate, 0.0, dilated(identities, 1) > dilated(identities, -1))
 
             canvas = paper_canvas(shell, painted, source)
-            outer_core = math("MAXIMUM", switched(shell.input(OUTER, DEPTH_GAP), 0.0, occluding), changed("X", shell.input(OUTER, OBJECTS)))
+            outer_core = math("MAXIMUM", switched(shell.input(OUTER, DEPTH_GAP), 0.0, occluding), changed(objects, shell.input(OUTER, OBJECTS)))
             contrasting = perceptual_contrast(painted, shell.input(INNER, CONTRAST, CHANGE))
             inner_terms = math(
                 "MAXIMUM",
-                math("MAXIMUM", switched(shell.input(INNER, CREASE_ANGLE), 0.0, turning), changed("Y", shell.input(INNER, MATERIALS))),
+                math("MAXIMUM", switched(shell.input(INNER, CREASE_ANGLE), 0.0, turning), changed(materials, shell.input(INNER, MATERIALS))),
                 switched(shell.input(INNER, CONTRAST), 0.0, contrasting),
             )
             inner_core = math("SUBTRACT", inner_terms, outer_core, clamp=True)
@@ -248,9 +247,7 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
             outer_drawn, outer_shown = overlaid(OUTER, shell.menu(OUTER, PLACEMENT, cases=placements), inner_drawn)
             return outer_drawn.keeping(math("MAXIMUM", inner_shown, outer_shown).keyed("lines"))
 
-        return accumulated(
-            self.source.pass_name(entity).to_result_with(partial(Fault.of, Reason.ABSENT, entity.label, member=self.source.name)) for entity in (CryptomatteKind.OBJECT, CryptomatteKind.MATERIAL)
-        ).map(drawn)
+        return accumulated(self.source.pass_name(entity).to_result_with(partial(Fault.of, Reason.ABSENT, entity.label, member=self.source.name)) for entity in IDENTITIES).map(drawn)
 
     @property
     @override
@@ -260,7 +257,7 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
         def requested(layer: str) -> Outcome[PassRequest]:
             """Requests depth, normal, and the source's identity passes with the engines that write them, at full precision."""
             identities = self.source.requested(layer)
-            return Ok(msgspec.structs.replace(identities, flags=identities.flags | PassRequest.depth(layer, precise=True).flags | {NORMAL}, precise=True))
+            return Ok(msgspec.structs.replace(identities, flags=identities.flags | SURFACE, precise=True))
 
         return requested
 
@@ -279,9 +276,7 @@ class GeometryOutline(CompositorRecord, frozen=True, kw_only=True):
         core = math("MAXIMUM", switched(shell.input(DEPTH_GAP), 0.0, occluding), switched(shell.input(CREASE_ANGLE), 0.0, turning))
         world_pixels = math("MINIMUM", frame.pixels(shell.input(WORLD_LENGTH) * world_scale(nearest, orthographic, shell.input(FRAME_SCALE))), shell.input(PIXEL_LIMIT))
         width = shell.menu(OUTLINE_UNITS, cases={PIXEL_WIDTH: shell.input(PIXEL_SIZE), WORLD_WIDTH: world_pixels})
-        smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", centered_stroke(core, width)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
-        canvas = paper_canvas(shell, source, source)
-        over = Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=(("Background", canvas), ("Foreground", shell.input(COLOR)), ("Fac", smooth)), socket="Image", socket_type=bpy.types.NodeSocketColor)
+        over, smooth = inked(paper_canvas(shell, source, source), shell.input(COLOR), centered_stroke(core, width))
         return Ok(over.keeping(smooth.keyed("lines")))
 
     requested = staticmethod(geometry_requested)
@@ -289,6 +284,13 @@ class GeometryOutline(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+ANISOTROPIC: Final = InterfacePanel.of("anisotropic", Interface(inputs=(UNIFORMITY, *kuwahara_inputs("Sharpness", "Eccentricity"))))
+PAINT: Final = InterfacePanel.of(
+    "paint",
+    Interface(inputs=(*kuwahara_inputs("Type"), SIZE), panels=(ANISOTROPIC, InterfacePanel.of("classic", Interface(inputs=kuwahara_inputs("High Precision"))))),
+    description="Kuwahara smoothing preserving edges before lines",
+    toggle=Some(False),
+)
 edges: Final = CompositorEffect(
     Edges,
     interface=Interface(panels=(PAINT, OUTER, INNER, TAPER, PAPER)),

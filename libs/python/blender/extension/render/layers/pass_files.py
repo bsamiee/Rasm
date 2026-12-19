@@ -30,7 +30,7 @@ from ..outputs.file_nodes import FileItem, FileItems, FileLabels
 from ..outputs.formats import OutputFormat
 from ..outputs.paths import NodePaths, OutputPath, Pathed
 from .mattes import named_entities
-from .passes import CryptomatteKind, Derived, Family, LightSlot, PassFlags
+from .passes import CryptomatteKind, Derived, Family, PassFlags
 from .recombination import lobed
 from .view_layers import Role
 
@@ -194,7 +194,7 @@ def sources(
                     .map(lambda term: sourced(term, key(Derived, kind.name), kind.label, bpy.types.NodeSocketFloat, Output.DATA))
                 )
             case _:
-                lighting = frozenset({LightSlot.DIRECT if kind is Derived.DIRECT_LIGHT else LightSlot.INDIRECT})
+                lighting = kind.lighting
                 lit = tuple(found for family in families.values() for found in lobed(family, outputs, group, lighting=lighting).to_list())
                 return Ok(sourced(sum(lit[1:], lit[0]), key(Derived, kind.name), kind.label, bpy.types.NodeSocketColor, Output.BEAUTY) if lit else None)
 

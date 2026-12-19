@@ -11,11 +11,12 @@ import PyOpenColorIO
 from rasm.records.faults import Outcome
 
 from ...data.lifecycle.identity import Identity
+from ...data.rna.restoration import temporary
 from ..layers.passes import used
 from ..outputs.formats import Colorspace, OutputFormat
 from ..outputs.frames import SceneSample
 from ..outputs.results import intermediate
-from .execution import native, RenderCall, temporary
+from .execution import native, RenderCall
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

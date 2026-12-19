@@ -23,7 +23,7 @@ from ...data.rna.snapshots import Applied, Snapshot, SNAPSHOT_DECODER
 from ...settings.attachments import Attached
 from ...settings.presets import Preset
 from ...settings.recovery import Recovery
-from ..layers.passes import layer_of, used
+from ..layers.passes import layer_of
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -147,14 +147,16 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
     def rendered(self, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy.types.Scene, Option[bpy.types.ViewLayer]], ...]]:
         """Returns dispatch scenes, paired with each used layer under layer form."""
 
-        def dispatched(form: Form) -> Outcome[tuple[tuple[bpy.types.Scene, Option[bpy.types.ViewLayer]], ...]]:
-            match form:
-                case Form.COPIES:
-                    return self.copies(context).map(lambda scenes: tuple((scene, NOTHING) for scene in scenes if self.scenes.struct(scene).rendered))
-                case Form.LAYERS:
-                    return self.source(context).map(lambda scene: tuple((scene, Some(layer)) for layer in used(scene)))
+        def included(owner: Owner) -> tuple[tuple[bpy.types.Scene, Option[bpy.types.ViewLayer]], ...]:
+            match owner:
+                case bpy.types.Scene() as scene if self.scenes.struct(scene).rendered:
+                    return ((scene, NOTHING),)
+                case bpy.types.ViewLayer(use=True, id_data=bpy.types.Scene() as scene) as layer:
+                    return ((scene, Some(layer)),)
+                case _:
+                    return ()
 
-        return self.form(context).bind(dispatched)
+        return self.members(context).map(lambda owners: tuple(chain.from_iterable(map(included, owners))))
 
     # --- [SETTINGS]
 

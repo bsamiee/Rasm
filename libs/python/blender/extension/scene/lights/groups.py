@@ -1,13 +1,15 @@
 """Light group membership by rule, member selection, and lobe split children."""
 
+from collections import defaultdict
 from contextlib import ExitStack
 from enum import auto, StrEnum
+from functools import partial
 from itertools import chain
 from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import seq
 from mathutils import Matrix
 import msgspec
 
@@ -15,7 +17,7 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.fields import label, Name
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from ...data.ids.ownership import Ownership, released, retained, Saved
+from ...data.ids.ownership import Mark, Ownership, released, retained, Saved
 from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
@@ -30,7 +32,7 @@ from ...ui.layout.rows import OperatorButton, Property
 from ...ui.layout.sections import Section
 from ..collections import relinked
 from ..objects import active_object, ObjectState, spawned
-from .emitters import emitters
+from .emitters import emitting, objects_in
 from .lists import picked
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -152,7 +154,17 @@ def selected_lights(view_layer: bpy.types.ViewLayer) -> dict[bpy.types.Object, b
 
 def selected_splits(view_layer: bpy.types.ViewLayer, identity: Identity) -> dict[bpy.types.Object, tuple[bpy.types.Object, ...]]:
     """Returns selected split lights in selection order with children."""
-    return {master: held for master in selected_lights(view_layer) if (held := LightGroupEdits.children.serving(identity, master))}
+    selected = selected_lights(view_layer)
+    children = _split_children(selected, identity)
+    return {master: tuple(item for item, _ in children[master]) for master in selected if master in children}
+
+
+def _split_children(selected: dict[bpy.types.Object, bpy.types.Light], identity: Identity, /) -> dict[bpy.types.Object, list[tuple[bpy.types.Object, Mark]]]:
+    """Indexes selected masters' marked children in data-block order."""
+    children: defaultdict[bpy.types.Object, list[tuple[bpy.types.Object, Mark]]] = defaultdict(list)
+    held = LightGroupEdits.children.held(identity) if selected else ()
+    seq.iter(lambda row: children[row[0]].append(row[1]))((master, (item, mark)) for item, mark in held if isinstance(master := mark.of.to_optional(), bpy.types.Object) and master in selected)
+    return children
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -162,52 +174,59 @@ def selected_splits(view_layer: bpy.types.ViewLayer, identity: Identity) -> dict
 def light_groups_assign(call: Call[Assignment]) -> Outcome[Answer]:
     """Writes rule light groups to the emitters and worlds in scope."""
     properties = call.properties
-    choices = (properties.lights, properties.emissive, properties.world)
 
-    def applied(rules: tuple[Grouping, ...], scope: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...]) -> Outcome[tuple[Option[str], ...]]:
-        def wrote(grouping: Grouping, holder: bpy.types.Object | bpy.types.World, shared: Name) -> Outcome[Option[str]]:
-            return grouping.name_for(holder, shared).map(lambda name: written(holder, ("lightgroup",), name).map(lambda prior: prior.map(lambda _: name))).default_value(Ok(NOTHING))
+    def applied(lights: Grouping, emissive: Grouping, world: Grouping, scope: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...]) -> Outcome[Answer]:
+        worlds = dict.fromkeys(scene.world for owner in scope if isinstance(scene := owner.id_data, bpy.types.Scene) and scene.world is not None)
+        rules = chain(((lights if isinstance(item.data, bpy.types.Light) else emissive, item) for item in objects_in(scope) if emitting(item)), ((world, item) for item in worlds))
+        shared = converted_value(properties.shared, Name, "Shared Group") if Grouping.SHARED in {lights, emissive, world} else Ok(properties.shared)
 
-        shared = converted_value(properties.shared, Name, "Shared Group") if Grouping.SHARED in rules else Ok(properties.shared)
-        objects = dict.fromkeys(item for owner in scope for item in emitters(owner))
-        worlds = dict.fromkeys(world for owner in scope for scene in (owner.id_data,) if isinstance(scene, bpy.types.Scene) for world in option.of_optional(scene.world).to_list())
-        return shared.bind(
-            lambda name: accumulated((*(wrote(rules[0] if isinstance(item.data, bpy.types.Light) else rules[1], item, name) for item in objects), *(wrote(rules[2], world, name) for world in worlds)))
-        )
+        def assign(name: Name) -> Outcome[Answer]:
+            return accumulated(written(holder, ("lightgroup",), group).map(lambda prior: prior.map(lambda _: group)) for rule, holder in rules for group in rule.name_for(holder, name).to_list()).map(
+                lambda changes: (
+                    Done(notes=(("INFO", f"Light groups {', '.join(sorted(names - {''}))}"),))
+                    if (names := {group for change in changes for group in change.to_list()})
+                    else Unchanged(reason="Every emitter and world in scope holds its light group")
+                )
+            )
 
-    return joined(applied, accumulated(converted_value(choice, Grouping, "Light group assignment") for choice in choices), chosen(properties).bind(lambda scope: scope.owners(call.context))).map(
-        lambda changes: (
-            Some(tuple(name for change in changes for name in change.to_list()))
-            .filter(bool)
-            .map(lambda names: Done(notes=(("INFO", f"Light groups {', '.join(sorted(frozenset(names) - {''}))}"),)))
-            .default_value(Unchanged(reason="Every emitter and world in scope holds its light group"))
-        )
+        return shared.bind(assign)
+
+    return joined(
+        applied,
+        converted_value(properties.lights, Grouping, "Light group assignment"),
+        converted_value(properties.emissive, Grouping, "Light group assignment"),
+        converted_value(properties.world, Grouping, "Light group assignment"),
+        chosen(properties).bind(lambda scope: scope.owners(call.context)),
     )
 
 
 @Operator.of(Empty, condition=LightGroupEdits.cycles)
 def light_group_select(call: Call[Empty]) -> Outcome[Answer]:
     """Selects the objects in the active emitter's light group."""
-    return (
-        rooted(bpy.types.ViewLayer, call.context)
-        .bind(lambda layer: active_object(layer).bind(lambda item: picked(frozenset(other for other in layer.objects if item.lightgroup if other.lightgroup == item.lightgroup), layer)))
-        .map(lambda _: Done())
-    )
+
+    def selected(layer: bpy.types.ViewLayer, item: bpy.types.Object) -> Outcome[None]:
+        groups = {item.lightgroup} - {""}
+        return picked(frozenset(other for other in layer.objects if other.lightgroup in groups), layer)
+
+    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: active_object(layer).bind(partial(selected, layer))).map(lambda _: Done())
 
 
 @Operator.of(Split, condition=LightGroupEdits.cycles)
 def light_split(call: Call[Split]) -> Outcome[Answer]:
     """Splits selected lights into one light group child per ray kind."""
-    lobes = frozenset(map(Lobe, call.properties.lobes))
-    identity = call.identity
-    visibility = Recovery.before_after(identity, LightGroupEdits.children.key)
+    lobes = call.properties.lobes
+    chosen_lobes = tuple(lobe for lobe in Lobe if lobe.value in lobes)
+    if not chosen_lobes:
+        return Ok(Unchanged(reason="No lobe selected"))
+    kept = frozenset(lobe.slot for lobe in chosen_lobes)
+    identity, owner = call.identity, LightGroupEdits.children
+    visibility = Recovery.before_after(identity, owner.key)
+    hidden = Snapshot.of(bpy.types.Object, {("hide_render",): True})
 
-    def split(master: bpy.types.Object, light: bpy.types.Light, view_layer: bpy.types.ViewLayer) -> Outcome[tuple[bpy.types.Object, ...]]:
+    def split(view_layer: bpy.types.ViewLayer, master: bpy.types.Object, light: bpy.types.Light, stale: tuple[bpy.types.Object, ...]) -> Outcome[int]:
         group, holders = light_group(master.lightgroup or master.name), tuple(master.users_collection)
-        kept = frozenset(lobe.slot for lobe in lobes)
-        stale = tuple(item for item, mark in LightGroupEdits.children.held(identity) if mark.of == Some(master) and mark.slot.filter(kept.__contains__).is_none())
 
-        def child(lobe: Lobe, links: Snapshot, home: bpy.types.Collection) -> Outcome[bpy.types.Object]:
+        def child(home: bpy.types.Collection, links: Snapshot, lobe: Lobe) -> Outcome[bpy.types.Object]:
             values: dict[RnaPath, Value] = {
                 **{(other.value,): other is lobe for other in Lobe},
                 ("visible_camera",): master.visible_camera and lobe is Lobe.VISIBLE_DIFFUSE,
@@ -217,36 +236,34 @@ def light_split(call: Call[Split]) -> Outcome[Answer]:
             }
             state = ObjectState(parent=Some(Handle.of(master)), values=Some(Snapshot.of(bpy.types.Object, values)), placement=Some(Matrix.Identity(4)), hidden=Some(True))
             return (
-                LightGroupEdits.children
+                owner
                 .made(identity, lambda: spawned(f"{master.name} {lobe.label}", light, home), of=Some(master), slot=Some(lobe.slot), scope=Some(rollback))
-                .bind(lambda item: accumulated(relinked(collection, (item,), linked=True) for collection in holders).map(lambda _: item))
+                .bind(lambda item: accumulated(relinked(collection, (item,), linked=True, scope=Some(rollback)) for collection in holders).map(lambda _: item))
                 .bind(lambda item: accumulated((state.apply(item, (view_layer,)).map(lambda _: None), links.apply(item.light_linking).outcome)).map(lambda _: item))
             )
 
-        hidden = Snapshot.of(bpy.types.Object, {("hide_render",): True})
-
         with ExitStack() as rollback:
             return retained(
-                Block
-                .of_seq(holders)
-                .try_head()
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection"))
-                .bind(lambda home: Snapshot.capture(master.light_linking).bind(lambda links: accumulated(child(lobe, links, home) for lobe in Lobe if lobe in lobes)))
-                .bind(lambda children: visibility.recorded(master, ((master, hidden),), lambda ends: ends).bind(lambda _: released(stale)).map(lambda _: children)),
+                joined(
+                    lambda home, links: accumulated(child(home, links, lobe) for lobe in chosen_lobes),
+                    option.of_optional(next(iter(holders), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection")),
+                    Snapshot.capture(master.light_linking),
+                )
+                .bind(lambda _: visibility.recorded(master, ((master, hidden),), lambda ends: ends))
+                .bind(lambda _: released(stale)),
                 rollback,
             )
 
-    return (
-        rooted(bpy.types.ViewLayer, call.context).bind(
-            lambda layer: (
-                accumulated(split(master, light, layer) for master, light in selected.items()).map(lambda _: Done())
-                if (selected := selected_lights(layer))
-                else Ok(Unchanged(reason="No light selected"))
-            )
+    def selected(layer: bpy.types.ViewLayer) -> Outcome[Answer]:
+        masters = selected_lights(layer)
+        if not masters:
+            return Ok(Unchanged(reason="No light selected"))
+        children = _split_children(masters, identity)
+        return accumulated(split(layer, master, light, tuple(item for item, mark in children.get(master, ()) if mark.slot.to_optional() not in kept)) for master, light in masters.items()).map(
+            lambda _: Done()
         )
-        if lobes
-        else Ok(Unchanged(reason="No lobe selected"))
-    )
+
+    return rooted(bpy.types.ViewLayer, call.context).bind(selected)
 
 
 @Operator.of(Empty, condition=LightGroupEdits.cycles)

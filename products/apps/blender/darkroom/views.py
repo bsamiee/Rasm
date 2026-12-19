@@ -10,6 +10,7 @@ from typing import Annotated, Final
 import bpy
 from expression import Error, Ok, Some
 
+from rasm.blender.commands.native import dotted
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.lifecycle.registration import Resource
@@ -120,34 +121,36 @@ def render_from_viewport_camera(call: Call[Empty]) -> Outcome[Answer]:
 def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
     match context.scene, context.space_data:
         case bpy.types.Scene() as scene, bpy.types.SpaceView3D() as space:
-            layout.prop(space, "use_local_camera", text="Local Camera")
-            owner = space if space.use_local_camera else scene
-            layout.prop(owner, "camera", text="Viewport Camera" if space.use_local_camera else "Scene Camera")
-            layout.operator_context = "EXEC_REGION_WIN"
-            actions = layout.row(align=True)
-            actions.operator("view3d.view_camera", text="Camera View", icon="CAMERA_DATA")
-            actions.operator("view3d.camera_to_view", text="", icon="CON_CAMERASOLVER")
-            match space.use_local_camera, viewport_camera(scene, space):
-                case True, Some(camera_object) if camera_object != scene.camera:
-                    layout.operator(identity.name(bpy.types.Operator, render_from_viewport_camera.key), text="Use as Scene Camera", icon="RENDER_STILL")
-                case _:
-                    pass
-            match owner.camera:
-                case bpy.types.Object(data=bpy.types.Camera() as camera):
-                    layout.prop(camera, "type", text="Projection")
-                    match camera.type:
-                        case "PERSP":
-                            layout.prop(camera, "lens")
-                        case "ORTHO":
-                            layout.prop(camera, "ortho_scale")
-                        case "PANO":
-                            layout.prop(camera, "panorama_type")
-                        case _:
-                            pass
-                case _:
-                    pass
+            owner, title = (space, "Viewport Camera") if space.use_local_camera else (scene, "Scene Camera")
         case _:
-            pass
+            return
+
+    layout.prop(space, "use_local_camera", text="Local Camera")
+    layout.prop(owner, "camera", text=title)
+    layout.operator_context = "EXEC_REGION_WIN"
+    actions = layout.row(align=True)
+    actions.operator(dotted(bpy.ops.view3d.view_camera), text="Camera View", icon="CAMERA_DATA")
+    actions.operator(dotted(bpy.ops.view3d.camera_to_view), text="", icon="CON_CAMERASOLVER")
+    camera_object = owner.camera
+    if camera_object is None or not isinstance(camera := camera_object.data, bpy.types.Camera):
+        return
+    if owner is space and camera_object != scene.camera:
+        layout.operator(identity.name(bpy.types.Operator, render_from_viewport_camera.key), text="Use as Scene Camera", icon="RENDER_STILL")
+    layout.prop(camera, "type", text="Projection")
+    match camera.type:
+        case "PERSP":
+            layout.prop(camera, "angle" if camera.lens_unit == "FOV" else "lens")
+            layout.prop(camera, "lens_unit")
+        case "ORTHO":
+            layout.prop(camera, "ortho_scale")
+        case "PANO":
+            layout.prop(camera, "panorama_type")
+        case "CUSTOM":
+            layout.prop(camera, "custom_mode", expand=True)
+            shader = layout.row(align=True)
+            shader.prop(camera, "custom_filepath" if camera.custom_mode == "EXTERNAL" else "custom_shader", text="")
+            shader.context_pointer_set("object", camera_object)
+            shader.operator(dotted(bpy.ops.object.camera_custom_update), text="", icon="FILE_REFRESH")
 
 
 def _styles(layout: bpy.types.UILayout) -> bpy.types.UILayout:

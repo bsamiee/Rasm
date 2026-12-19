@@ -7,7 +7,7 @@ import itertools
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Seq, seq
 import msgspec
 import PyOpenColorIO
@@ -22,7 +22,7 @@ from ...data.ids.ownership import retained, Saved
 from ...data.lifecycle.identity import Identity, Key
 from ...data.rna.descriptors import Value, written
 from ...data.rna.paths import PropertyRows, root_in, rooted
-from ...data.rna.snapshots import assigned
+from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes.addressing import owned
 from ...nodes.interface import item_key
 from ...nodes.items import ordered_items
@@ -36,7 +36,7 @@ from ..layers.recombination import LightGroups, Recombined
 from .catalog import OfferedEffects
 from .effects import CompositorEffect, CompositorRecord, Entry, Mix
 from .entries import added_entry, relocated
-from .inputs import CameraFrame, defaulted, entered, FRAME, restored, snapshot, valued
+from .inputs import CameraFrame, captured, defaulted, entered, FRAME, restored, snapshot, valued
 from .layers import Adjustment, EFFECTS, effects_lens, LAYERS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StoredLayer, TITLE
 from .masks import OPACITY
 from .recipes import Valued
@@ -376,35 +376,65 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [STACKS]
 
+    @property
+    def input_store(self) -> Stored[Snapshot]:
+        """Stores detached input values on their stack group."""
+        return Stored.keyed(self.identity, item_key(OWNERSHIP.key, "inputs"), msgspec.msgpack.Decoder(Snapshot))
+
+    def values(self, tree: bpy.types.NodeTree, /) -> Outcome[Option[Snapshot]]:
+        """Reads an attached stack's live inputs, or the inputs retained by a detached stack."""
+        origin = OWNERSHIP.marked(self.identity, tree).bind(lambda mark: mark.of).bind(lambda owner: option.of_optional(try_downcast(bpy.types.Scene, owner)))
+        attached = (entry for scene in origin.to_list() for entry in scene.compositor_effects if entry.node_group == tree)
+        return option.of_optional(next(attached, None)).map(lambda entry: captured(self.identity, entry).map(Some)).default_with(lambda: self.input_store.read(tree))
+
     def switched(self, scene: bpy.types.Scene, tree: bpy.types.NodeTree, context: bpy.types.Context) -> Outcome[None]:
-        """Places a scene-owned stack in the head entry and keeps the screen's selection within its layers."""
+        """Switches the head entry to a scene-owned stack, retaining each stack's inputs."""
         with ExitStack() as rollback:
 
             def placed(group: bpy.types.NodeTree) -> Outcome[None]:
-                def replaced(held: tuple[bpy.types.SceneCompositorEffect, bpy.types.NodeTree]) -> Outcome[None]:
+                def swapped(held: tuple[bpy.types.SceneCompositorEffect, bpy.types.NodeTree]) -> Outcome[bpy.types.SceneCompositorEffect]:
                     entry, prior = held
-                    return written(entry, ("node_group",), group).map(lambda _: rollback.callback(setattr, entry, "node_group", prior)).bind(lambda _: relocated(scene, entry, 0)).map(lambda _: None)
+                    if prior == group:
+                        return Ok(entry)
 
-                def selected(view: StackView) -> Outcome[None]:
-                    last = max(0, len(self.layer_rows.struct(group).layers) - 1)
-                    return written(view, ("active",), last).map(lambda _: None) if view.active > last else Ok(None)
+                    def replace(values: Snapshot) -> Outcome[bpy.types.SceneCompositorEffect]:
+                        def revert() -> None:
+                            self.identity.telemetry.faulted(written(entry, ("node_group",), prior).bind(lambda _: restored(self.identity, entry, values)))
 
+                        rollback.callback(revert)
+                        return self.input_store.write(prior, values).bind(lambda _: written(entry, ("node_group",), group)).bind(lambda _: restore(entry))
+
+                    return captured(self.identity, entry).bind(replace)
+
+                def restore(entry: bpy.types.SceneCompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
+                    return self.input_store.read(group).bind(lambda values: values.map(partial(restored, self.identity, entry)).default_value(Ok(False))).map(lambda _: entry)
+
+                selection = root_in(bpy.types.Screen, context).map(self.view.struct)
+                entry = self.head(scene).to_option().map(swapped).default_with(lambda: added_entry(rollback, scene, group, name=Some(TITLE), at=Some(0)).bind(restore))
                 return (
-                    self
-                    .head(scene)
-                    .to_option()
-                    .map(replaced)
-                    .default_with(lambda: added_entry(rollback, scene, group, name=Some(TITLE), at=Some(0)).map(lambda _: None))
+                    entry
+                    .bind(lambda active: scoped_head(scene, active, rollback))
                     .bind(lambda _: self.reconciled(scene, group, context))
-                    .bind(lambda _: root_in(bpy.types.Screen, context).map(self.view.struct).map(selected).default_value(Ok(None)))
+                    .bind(
+                        lambda _: selection.map(lambda view: written(view, ("active",), min(view.active, max(0, len(self.layer_rows.struct(group).layers) - 1))).map(lambda _: None)).default_value(
+                            Ok(None)
+                        )
+                    )
                 )
 
             group = Ok(tree) if OWNERSHIP.marked(self.identity, tree).bind(lambda mark: mark.of) == Some(scene) else self.copied(rollback, scene, tree)
             return retained(group.bind(placed), rollback)
 
     def copied(self, scope: ExitStack, scene: bpy.types.Scene, tree: bpy.types.NodeTree, /) -> Outcome[bpy.types.CompositorNodeTree]:
-        """Copies the stack to a scene-owned group in the caller's scope."""
-        return typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(lambda copy: OWNERSHIP.owned(self.identity, copy, of=Some(scene), scope=Some(scope)))
+        """Copies the stack and its authored inputs to a scene-owned group in the caller's scope."""
+
+        def owned_copy(values: Option[Snapshot]) -> Outcome[bpy.types.CompositorNodeTree]:
+            def stored(copy: bpy.types.CompositorNodeTree) -> Outcome[bpy.types.CompositorNodeTree]:
+                return values.map(partial(self.input_store.write, copy)).default_value(Ok(None)).map(lambda _: copy)
+
+            return typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(lambda copy: OWNERSHIP.owned(self.identity, copy, of=Some(scene), scope=Some(scope), filled=stored))
+
+        return self.values(tree).bind(owned_copy)
 
     def made(self, scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[bpy.types.CompositorNodeTree]:
         """Creates an empty stack and places it in the head entry."""
@@ -414,6 +444,11 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             filled=lambda group: self.store.write(group, {}).bind(lambda _: self.switched(scene, group, context)).map(lambda _: group),
             of=Some(scene),
         )
+
+
+def scoped_head(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, scope: ExitStack, /) -> Outcome[bool]:
+    scope.callback(relocated, scene, entry, scene.compositor_effects.find(entry.name))
+    return relocated(scene, entry, 0)
 
 
 def stacked_by(identity: Identity, tree: bpy.types.NodeTree | None, /) -> Option[bpy.types.NodeTree]:

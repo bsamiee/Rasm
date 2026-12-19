@@ -139,14 +139,14 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
                 bounds=Region(left=(left * aspect + offset_x) / greater, bottom=(bottom + offset_y) / greater, right=(right * aspect + offset_x) / greater, top=(top + offset_y) / greater), shape=shape
             )
 
-        return (
-            data((-window.xbegin, window.yend - canvas[1], canvas[0] - window.xbegin, window.yend), (canvas[1], canvas[0]))
-            if isinstance(self.extent, Whole)
-            else data((window.xbegin, height - window.yend, window.xend, height - window.ybegin), (window.height, window.width))
-            if self.extent.crop
-            else data((0, 0, width, height), (height, width)),
-            original,
-        )
+        match self.extent:
+            case Whole():
+                current = data((-window.xbegin, window.yend - canvas[1], canvas[0] - window.xbegin, window.yend), (canvas[1], canvas[0]))
+            case RenderRegion(crop=True):
+                current = data((window.xbegin, height - window.yend, window.xend, height - window.ybegin), (window.height, window.width))
+            case RenderRegion():
+                current = data((0, 0, width, height), (height, width))
+        return current, original
 
     def scaled(self, ratio: Fraction) -> Self:
         """Returns the framing at full percentage with each frame side scaled by `ratio`, rounded up to a whole pixel."""

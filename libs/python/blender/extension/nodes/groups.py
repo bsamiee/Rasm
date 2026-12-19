@@ -19,7 +19,7 @@ from ..errors import HostReason
 from .addressing import InterfaceKeys
 from .expressions import lowered
 from .graph import End, Graph, GraphTree, INPUTS, Node, OUTPUTS, RESULT
-from .interface import Interface, InterfacePanel, item_key, Socket
+from .interface import Interface, item_key, Socket
 from .reconcile import NodeGroup
 from .stock import StockInput, StockSpec
 from .terms import Expr, group_input, menu, Scalar, Term, widest
@@ -52,7 +52,7 @@ class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Expr:
         """Places the group node over arguments bound like the body, read at its first output."""
-        return self.output(self.group.interface.outputs[0].key, *args, **kwargs)
+        return self.output(next(self.group.interface.socket_items("OUTPUT")).key, *args, **kwargs)
 
     def output(self, key: Key, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
         """Places the group node over arguments bound like the body, read at the output of `key`."""
@@ -73,8 +73,8 @@ def built(
 
     def assemble(resolved: Interface, body: Graph, /) -> Outcome[NodeGroup]:
         read = frozenset(link.source.socket for link in body.links if link.source.node == INPUTS)
-        stock_kinds = {socket_key: entry[0].kind for socket_key, entry, _, _ in interface.walked() if not isinstance(entry, InterfacePanel) and isinstance(entry[0].kind, StockInput)}
-        unread = tuple(entry[0] for socket_key, entry, _, _ in resolved.walked() if socket_key not in read and not isinstance(entry, InterfacePanel) and entry[1] == "INPUT")
+        stock_kinds = {socket.key: socket.kind for socket in interface.socket_items("INPUT") if isinstance(socket.kind, StockInput)}
+        unread = (socket for socket in resolved.socket_items("INPUT") if socket.key not in read)
 
         def anchor(socket: Socket, /) -> tuple[Expr, ...]:
             source = End(node=INPUTS, socket=socket.key)
@@ -97,7 +97,7 @@ def built(
 
 def placed(group: NodeGroup, inputs: Mapping[Key, Term], output: Key) -> Expr:
     """Places a group node pointed at the group over operands by input item key, read at one output item."""
-    socket = {socket.key: socket for socket in group.interface.outputs}[output]
+    socket = {socket.key: socket for socket in group.interface.socket_items("OUTPUT")}[output]
     return Expr(kind=bpy.types.ShaderNodeGroup, inputs=tuple(inputs.items()), content=Some(group), socket=output, socket_type=socket.refined)
 
 

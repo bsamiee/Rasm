@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from scipy.interpolate import PPoly
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel
@@ -75,30 +76,30 @@ class Scratches(msgspec.Struct, frozen=True, kw_only=True):
         edges = start + numpy.arange(raster.shape[1] + 1, dtype=numpy.float64) * step
         first, last, row = int(numpy.floor(edges[0])), int(numpy.floor(edges[-1])), int(numpy.floor(height))
         strips = numpy.arange(first, last + 1, dtype=numpy.int64)
-        xs, ys = numpy.arange(first - 1, last + 2, dtype=numpy.int64), numpy.arange(row - 1, row + 2, dtype=numpy.int64)
-        grid = numpy.stack(numpy.meshgrid(xs, ys, indexing="ij"), axis=-1)
-        grid_draws = uniforms(grid.reshape(-1, 2), stream(Scratches, seed), 2).reshape(len(xs), 3, 2)
-        window = numpy.arange(len(strips))[:, None] + numpy.arange(3)[None, :]
-        cells, draws = grid[window].reshape(len(strips), 9, 2), grid_draws[window].reshape(len(strips), 9, 2)
-        sites = cells + draws
-        x, y, other_x, other_y = sites[:, :, 0, None], sites[:, :, 1, None], sites[:, None, :, 0], sites[:, None, :, 1]
-        coefficient = 2.0 * (other_x - x)
-        bound = other_x**2 + other_y**2 - x**2 - y**2 - 2.0 * height * (other_y - y)
+        offsets = numpy.arange(-1, 2, dtype=numpy.int64)
+        grid = numpy.stack(numpy.meshgrid(numpy.arange(first - 1, last + 2, dtype=numpy.int64), row + offsets, indexing="ij"), axis=-1, dtype=numpy.int64)
+        grid_draws = uniforms(grid.reshape(-1, 2), stream(Scratches, seed), 2).reshape(grid.shape)
+        window = numpy.arange(len(strips))[:, None] + (offsets + 1)
+        draws = grid_draws[window].reshape(len(strips), -1, 2)
+        sites = draws + numpy.stack(numpy.meshgrid(offsets, offsets, indexing="ij"), axis=-1).reshape(-1, 2)
+        x, y = sites[..., 0], sites[..., 1] - (height - row)
+        other_x = x[:, None, :]
+        norms = x**2 + y**2
+        coefficient = 2.0 * (other_x - x[..., None])
+        bound = norms[:, None, :] - norms[..., None]
         cut = bound / numpy.where(coefficient == 0.0, 1.0, coefficient)
-        upper = numpy.minimum(numpy.minimum((strips + 1).astype(numpy.float64)[:, None], sites[:, :, 0] + radius), numpy.where(coefficient > 0.0, cut, numpy.inf).min(axis=2))
-        lower = numpy.maximum(numpy.maximum(strips.astype(numpy.float64)[:, None], sites[:, :, 0] - radius), numpy.where(coefficient < 0.0, cut, -numpy.inf).max(axis=2))
-        cell_x, cell_y, other_cx, other_cy = cells[:, :, 0, None], cells[:, :, 1, None], cells[:, None, :, 0], cells[:, None, :, 1]
-        earlier = (other_cx < cell_x) | ((other_cx == cell_x) & (other_cy < cell_y))
+        upper = numpy.minimum(numpy.minimum(1.0, x + radius), numpy.where(coefficient > 0.0, cut, numpy.inf).min(axis=2))
+        lower = numpy.maximum(numpy.maximum(0.0, x - radius), numpy.where(coefficient < 0.0, cut, -numpy.inf).max(axis=2))
+        site_order = numpy.arange(x.shape[-1])
+        earlier = site_order < site_order[:, None]
         excluded = ((coefficient == 0.0) & ((bound < 0.0) | ((bound == 0.0) & earlier))).any(axis=2)
         active = (~excluded) & (upper > lower)
-        knots = numpy.concatenate((lower[active], upper[active]))
+        knots = numpy.concatenate(tuple((side + strips[:, None])[active] for side in (lower, upper)))
         weights = numpy.column_stack((numpy.ones(numpy.count_nonzero(active)), draws[:, :, 1][active] < self.white))
         order = knots.argsort()
-        anchors = numpy.concatenate(([knots.min(initial=start)], knots[order]))
+        anchors = numpy.concatenate(([first], knots[order], [last + 1]))
         density = numpy.cumulative_sum(numpy.concatenate((weights, -weights))[order], axis=0, include_initial=True)
-        area = numpy.cumulative_sum(density[:-1] * numpy.diff(anchors)[:, None], axis=0, include_initial=True)
-        bins = numpy.searchsorted(anchors, edges, side="right") - 1
-        integral = area[bins] + density[bins] * (edges - anchors[bins])[:, None]
+        integral = PPoly(density[None], anchors).antiderivative()(edges)
         return numpy.asarray(numpy.diff(integral, axis=0) / numpy.diff(edges)[:, None], dtype=numpy.float64)
 
 

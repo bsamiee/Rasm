@@ -93,45 +93,38 @@ def linked(
     *,
     state: str = LINK_STATE.prop.default,
     replace: bool = False,
+    scope: Option[ExitStack] = NOTHING,
 ) -> Outcome[bpy.types.Collection]:
     """Writes object or collection link states without requiring an editor or selection."""
-    slot = emitter.light_linking
-    ownership = LightLinks.sets[link]
+    slot, ownership = emitter.light_linking, LightLinks.sets[link]
+    origin, wanted = Some(owner), dict.fromkeys(members)
+
+    def write(descriptor: Descriptor, target: bpy.types.ObjectLightLinking | bpy.types.CollectionLightLinking, value: str | bpy.types.Collection, /) -> Outcome[None]:
+        return descriptor.write(target, value).map(lambda prior: prior.map(lambda before: rollback.callback(setattr, target, descriptor.prop.identifier, before))).map(lambda _: None)
 
     def configured(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
-        wanted = frozenset(members)
-        managed = ownership.marked(identity, collection).filter(lambda mark: mark.of == Some(owner))
-        stale = tuple(item for item in collection_entries(collection) if item not in wanted) if replace and managed.is_some() else ()
-        with ExitStack() as rollback:
+        replace_owned = replace and ownership.marked(identity, collection).filter(lambda mark: mark.of == origin).is_some()
+        stale = tuple(item for item in collection_entries(collection) if item not in wanted) if replace_owned else ()
 
-            def set_states() -> Outcome[None]:
-                entries = collection_entries(collection)
-                settings = tuple(entries[item].light_linking for item in dict.fromkeys(members))
+        def set_states(_: tuple[bpy.types.Object | bpy.types.Collection, ...]) -> Outcome[None]:
+            entries = collection_entries(collection)
+            return reduce(lambda done, item: done.bind(lambda _: write(LINK_STATE, entries[item].light_linking, state)), wanted, Ok(None))
 
-                def write(settings: bpy.types.CollectionLightLinking) -> Outcome[None]:
-                    return (
-                        LINK_STATE
-                        .write(settings, state)
-                        .map(lambda previous: previous.map(lambda before: rollback.callback(setattr, settings, LINK_STATE.prop.identifier, before)))
-                        .map(lambda _: None)
-                    )
+        return (
+            relinked(collection, stale, linked=False, scope=Some(rollback))
+            .bind(lambda _: relinked(collection, tuple(wanted), linked=True, scope=Some(rollback)))
+            .bind(set_states)
+            .bind(lambda _: write(link, slot, collection))
+            .map(lambda _: collection)
+        )
 
-                return reduce(lambda done, settings: done.bind(lambda _: write(settings)), settings, Ok(None))
-
-            return retained(
-                relinked(collection, stale, linked=False, scope=Some(rollback))
-                .bind(lambda _: relinked(collection, members, linked=True, scope=Some(rollback)))
-                .bind(lambda _: set_states())
-                .bind(lambda _: link.write(slot, collection))
-                .map(lambda _: collection),
-                rollback,
-            )
-
-    return (
-        struct_at(slot, link.path, bpy.types.Collection)
-        .map(configured)
-        .default_with(lambda: ownership.made(identity, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), of=Some(owner), filled=configured))
-    )
+    with ExitStack() as rollback:
+        collection = (
+            struct_at(slot, link.path, bpy.types.Collection)
+            .map(Ok)
+            .default_with(lambda: ownership.made(identity, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), of=origin, scope=Some(rollback)))
+        )
+        return retained(collection.bind(configured), rollback, scope)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

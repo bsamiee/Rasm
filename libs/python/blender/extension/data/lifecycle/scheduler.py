@@ -4,14 +4,13 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from functools import partial
-from itertools import accumulate, chain, takewhile
+from itertools import accumulate, chain
 from threading import current_thread, Event, Lock, main_thread
 from time import monotonic
 from typing import override, Protocol, runtime_checkable, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
-from expression.extra.result import catch
+from expression import Error, identity, NOTHING, Ok, Option, Some
 
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 
@@ -90,13 +89,12 @@ class _Write:
                 return Error(Fault.of(Reason.ABSENT, "deferred write", member="originating window or editor"))
             case override:
                 with override:
-                    match self.apply():
+                    answer = self.apply()
+                    match answer:
                         case Ok(Some(message)) if self.origin is not None and self.current():
                             return Ok(NOTHING) if bpy.ops.ed.undo_push(message=message) == {"FINISHED"} else Error(Fault.of(HostReason.REFUSED, message, member="undo step"))
-                        case Ok():
-                            return Ok(NOTHING)
-                        case Error() as error:
-                            return error
+                        case _:
+                            return answer.map(lambda _: NOTHING)
 
 
 # --- [OPERATIONS]
@@ -111,14 +109,17 @@ def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER
 def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
     return tuple(
         fault
-        for work in reversed(tuple(requests))
-        if isinstance(work, _Closable)
-        for fault in catch(work.close, exception=Exception)().map_error(partial(Fault.of, HostReason.REFUSED, type(work).__name__)).swap().default_value(())
+        for work in reversed({id(request): request for request in requests if isinstance(request, _Closable)}.values())
+        for fault in attempt(type(work).__name__, work.close).swap().default_value(())
     )
 
 
 def _advanced(request: WorkStep, /) -> Outcome[Option[WorkStep]]:
-    return attempt(type(request).__name__, request.advanced).bind(lambda result: result).map_error(lambda faults: (faults[0], *faults[1:], *_discarded((request,))))
+    return attempt(type(request).__name__, request.advanced).bind(identity).map_error(lambda faults: (faults[0], *faults[1:], *_discarded((request,))))
+
+
+def _refused(request: WorkStep, cause: HostReason, member: str, /) -> Error[Faults]:
+    return Error((*Fault.of(cause, type(request).__name__, member=member), *_discarded((request,))))
 
 
 # --- [LIFECYCLE]
@@ -170,11 +171,8 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         self._discard(pending or ())
 
     def _discard(self, pending: Iterable[WorkStep], /) -> None:
-        match _discarded(pending):
-            case first, *rest:
-                self._on_fault((first, *rest))
-            case _:
-                pass
+        if faults := _discarded(pending):
+            self._on_fault((faults[0], *faults[1:]))
 
     def _tick(self) -> float:
         queue = self._queue
@@ -186,13 +184,13 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             requests = tuple(queue)
             queue.clear()
 
-        def advance(request: WorkStep) -> tuple[WorkStep, ...]:
+        def advance(request: WorkStep) -> Option[WorkStep]:
             if self._queue is not queue:
                 self._discard((request,))
-                return ()
-            return tuple(_advanced(request).map_error(self._on_fault).default_value(NOTHING).to_list())
+                return NOTHING
+            return _advanced(request).map_error(self._on_fault).default_value(NOTHING)
 
-        continued = tuple(work for index, request in enumerate(requests) if request not in requests[:index] for work in advance(request))
+        continued = tuple(work for index, request in enumerate(requests) if requests.index(request) == index for work in advance(request).to_list())
         with self._lock:
             retained = self._queue is queue
             if retained:
@@ -217,26 +215,22 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             if active is not None and not self._background:
                 active.append(request)
                 return Ok(None)
-        return (
-            self._drain(request, active)
-            if active is not None and current_thread() is main_thread()
-            else Error((*Fault.of(HostReason.CANCELLED, type(request).__name__, member="inactive or unavailable scheduler"), *_discarded((request,))))
-        )
+        return self._drain(request, active) if active is not None and current_thread() is main_thread() else _refused(request, HostReason.CANCELLED, "inactive or unavailable scheduler")
 
     def _drain(self, request: WorkStep, queue: list[WorkStep], /) -> Outcome[None]:
         deadline, pause = monotonic() + self._max_seconds, Event().wait
-        periods = takewhile(lambda remaining: remaining > 0 and self._queue is queue, (deadline - monotonic() for _ in range(self._max_steps)))
+        periods = (deadline - monotonic() for _ in range(self._max_steps))
 
         def advanced(answer: Outcome[Option[WorkStep]], remaining: float) -> Outcome[Option[WorkStep]]:
             match answer:
-                case Ok(Some()) if remaining > 0 and self._queue is queue and self._blocked():
-                    pause(min(self._backoff, remaining))
-                    return answer
-                case Ok(Some(work)) if remaining > 0 and self._queue is queue:
-                    return _advanced(work)
                 case Ok(Some(work)):
-                    cause = HostReason.LOCKED if self._queue is queue else HostReason.CANCELLED
-                    return Error((*Fault.of(cause, type(work).__name__, member="headless work bounds or file lifetime"), *_discarded((work,))))
+                    active = self._queue is queue
+                    if not active or remaining <= 0:
+                        return _refused(work, HostReason.LOCKED if active else HostReason.CANCELLED, "headless work bounds or file lifetime")
+                    if self._blocked():
+                        pause(min(self._backoff, remaining))
+                        return answer
+                    return _advanced(work)
                 case _:
                     return answer
 
@@ -266,11 +260,8 @@ class Scheduler(AbstractContextManager["Scheduler"]):
                 current=lambda: self._queue is queue,
                 close=cleanup.close,
             )
-            match self._submit(request, queue):
-                case Error(faults):
-                    self._on_fault(faults)
-                case Ok():
-                    pass
+            if isinstance(answer := self._submit(request, queue), Error):
+                self._on_fault(answer.error)
 
         try:
             yield called

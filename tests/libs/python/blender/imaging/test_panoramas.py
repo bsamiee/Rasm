@@ -95,7 +95,7 @@ def test_invalid_uv_has_no_ray_coverage(projection: Panoramas, s: float) -> None
 def test_rectilinear_falloff_obeys_cosine_fourth_law() -> None:
     """Chief-ray falloff equals 1 at the optical axis and cos^4(theta) at corners."""
     lens = Rectilinear(aspect=1.0, field_of_view=math.pi / 2.0, shift=(0.1, -0.2))
-    numpy.testing.assert_allclose(lens.falloff((numpy.array([0.4, 0.9]), numpy.array([0.7, 1.2]), numpy.ones(2)), numpy), [1.0, 1 / 9], atol=1e-12)
+    numpy.testing.assert_allclose(lens.falloff((numpy.array([0.4, 0.9]), numpy.array([0.7, 1.2]), numpy.ones(2))), [1.0, 1 / 9], atol=1e-12)
 
 
 # --- [CAMERAS_AND_VIEWS]

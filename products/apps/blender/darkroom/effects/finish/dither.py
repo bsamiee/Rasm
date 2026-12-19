@@ -136,29 +136,39 @@ def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome
     Returns:
         None, or entry, attachment, format, read, formation, and write faults.
     """
-    config = PyOpenColorIO.GetCurrentConfig()
-    suffix = Format.writer("png").map(lambda row: row.suffixes[0]).to_result_with(partial(Fault.of, Reason.ABSENT, "OpenImageIO writers", member="png"))
 
     def write(settings: DiffusedCopy, extension: str) -> Outcome[None]:
-        target = Path(file.path).with_suffix(extension) if scene.render.use_file_extension else Path(f"{file.path}{extension}")
+        config, path = PyOpenColorIO.GetCurrentConfig(), Path(file.path)
+        target = path.with_suffix(extension) if scene.render.use_file_extension else Path(f"{path}{extension}")
         storage = Storage(depth=COPY_DEPTHS[settings.depth], coding=Coding.DIFFUSED)
 
         def displayed(source: ImageFile) -> Outcome[None]:
-            plane = file.display.map(lambda window: source.pixels[window.ybegin : window.yend, window.xbegin : window.xend]).default_value(source.pixels)
+            header = source.header
+            offset_x, offset_y = header.full_x - header.x, header.full_y - header.y
+            plane = (
+                file.display
+                .filter(lambda window: (window.height, window.width) != source.pixels.shape[:2])
+                .map(lambda window: source.pixels[max(0, window.ybegin + offset_y) : max(0, window.yend + offset_y), max(0, window.xbegin + offset_x) : max(0, window.xend + offset_x)])
+                .default_value(source.pixels)
+            )
             return (
                 displayed_frame(identity, scene, numpy.repeat(plane, 3, axis=-1) if plane.shape[-1] == 1 else plane, source.colorspace, config)
                 .bind(lambda shown: ImageFile(pixels=shown.pixels, colorspace=shown.colorspace, header=source.header).written(target, storage, identity.manifest.stamp, config))
                 .map(lambda _: None)
             )
 
-        return read_file(Path(file.path), config).bind(displayed)
+        return read_file(path, config).bind(displayed)
 
     diffusing = accumulated(
         captured(identity, entry).map(valued).bind(lambda values: chosen(values, Method, METHOD)).map(lambda method: method is Method.DIFFUSED)
         for entry in dither.entries(identity, scene)
         if entry.enable_for_render
-    ).map(lambda found: scene.render.use_compositing and any(found))
-    return diffusing.bind(lambda diffuses: COPY.read(identity, scene).bind(lambda settings: suffix.bind(partial(write, settings))) if diffuses else Ok(None))
+    )
+
+    def copy(settings: DiffusedCopy) -> Outcome[None]:
+        return Format.writer("png").map(lambda row: row.suffixes[0]).to_result_with(partial(Fault.of, Reason.ABSENT, "OpenImageIO writers", member="png")).bind(partial(write, settings))
+
+    return diffusing.bind(lambda found: COPY.read(identity, scene).bind(copy) if scene.render.use_compositing and any(found) else Ok(None))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

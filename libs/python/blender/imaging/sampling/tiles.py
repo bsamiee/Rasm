@@ -14,6 +14,7 @@ import OpenImageIO
 import PyOpenColorIO
 from scipy import ndimage
 from scipy.fft import next_fast_len
+from scipy.linalg.blas import dger
 from scipy.signal import ZoomFFT
 from scipy.special import ndtri
 from scipy.stats import rankdata
@@ -59,11 +60,8 @@ class Pupil(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             RGB weights of shape `(2 * height - 1, 2 * width - 1, 3)` with unit channel sums, absent at zero core or a closed iris, or `FAILED` and `INVALID` faults.
         """
-        match self.core, self.iris.obstruction:
-            case (0.0, _) | (_, 1.0):
-                return Ok(NOTHING)
-            case _:
-                pass
+        if self.core == 0.0 or self.iris.obstruction == 1.0:
+            return Ok(NOTHING)
         height, width = data.shape
         shape = (2 * height - 1, 2 * width - 1, 3)
         rows = spectral_samples(bands)
@@ -76,34 +74,31 @@ class Pupil(msgspec.Struct, frozen=True, kw_only=True):
         edges = numpy.linspace(-1.0, 1.0, side + 1)
         pupil = self.iris.coverage(self.squeeze * edges, -edges)
 
-        def axis(extent: int, frequency: Fraction) -> tuple[ZoomFFT, NDArray[numpy.float64]]:
-            count = 2 * extent - 1
+        horizontal_offsets, vertical_offsets = (numpy.arange(1 - extent, extent, dtype=numpy.float64) for extent in (width, height))
+
+        def axis(offsets: NDArray[numpy.float64], frequency: Fraction) -> tuple[ZoomFFT, NDArray[numpy.float64]]:
             step = float(frequency - round(frequency))
-            first = float((-(extent - 1) * frequency) % 1)
-            offsets = numpy.arange(-(extent - 1), extent, dtype=numpy.float64)
-            phase = numpy.remainder(offsets * step + 0.5, 1.0) - 0.5
-            footprint = numpy.asarray(
-                numpy.sinc(offsets * float(frequency))
-                if frequency <= 1
-                else numpy.divide(numpy.sinc(phase) * phase * float(1 / frequency), offsets, out=numpy.ones_like(offsets), where=offsets != 0.0),
-                dtype=numpy.float64,
-            )
-            return ZoomFFT(side, (first, first + count * step), m=count, fs=1.0), footprint
+            count = len(offsets)
+            first = float((-(count // 2) * frequency) % 1)
+            transform = ZoomFFT(side, (first, first + count * step), m=count, fs=1.0)
+            if frequency <= 1:
+                return transform, numpy.asarray(numpy.sinc(offsets * float(frequency)), dtype=numpy.float64)
+            cycles = offsets * step
+            phase = cycles - numpy.rint(cycles)
+            return transform, numpy.divide(numpy.sinc(phase) * phase * float(1 / frequency), offsets, out=numpy.ones_like(offsets), where=offsets != 0.0)
 
         def spread(wavelength: float) -> NDArray[numpy.float64]:
-            ratio = Fraction(wavelength).limit_denominator(1000)
-            horizontal, xfootprint = axis(width, horizontal_sampling / ratio)
-            vertical, yfootprint = axis(height, vertical_sampling / ratio)
+            ratio = Fraction(wavelength).limit_denominator(2 * bands)
+            horizontal, xfootprint = axis(horizontal_offsets, horizontal_sampling / ratio)
+            vertical, yfootprint = axis(vertical_offsets, vertical_sampling / ratio)
             power = abs(vertical(horizontal(pupil, axis=1), axis=0) * yfootprint[:, None] * xfootprint[None, :]) ** 2
-            return numpy.asarray(power / power.sum(), dtype=numpy.float64)
+            return numpy.asarray(power.ravel() / power.sum(), dtype=numpy.float64)
 
         def accumulated_kernel(weights: NDArray[numpy.float64]) -> Option[NDArray[numpy.float32]]:
-            def step(accumulator: NDArray[numpy.float64], pair: tuple[float, NDArray[numpy.float64]]) -> NDArray[numpy.float64]:
-                wavelength, weight = pair
-                return numpy.add(accumulator, spread(wavelength)[..., None] * weight, out=accumulator)
-
-            total = functools.reduce(step, zip(rows[:, 0].tolist(), weights, strict=True), numpy.zeros(shape, dtype=numpy.float64))
-            return Some(total.astype(numpy.float32))
+            total = numpy.zeros((math.prod(shape[:2]), shape[2]), dtype=numpy.float64, order="F")
+            for wavelength, weight in zip(rows[:, 0].tolist(), weights, strict=True):
+                total = dger(1.0, spread(wavelength), weight, a=total, overwrite_a=True)
+            return Some(total.reshape(shape).astype(numpy.float32, order="C"))
 
         return matching(config, working, rows[:, 1:]).map(accumulated_kernel)
 
@@ -203,22 +198,26 @@ def ranks(image: OpenImageIO.ImageBuf) -> Outcome[NDArray[numpy.float32]]:
 
 
 def standardized(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float32]:
-    """Shifts and scales each channel to zero mean and unit second moment."""
-    centered = numpy.asarray(plane, dtype=numpy.float64) - numpy.mean(plane, axis=(0, 1), dtype=numpy.float64)
-    return numpy.ascontiguousarray(centered / numpy.sqrt(numpy.mean(centered**2, axis=(0, 1))), dtype=numpy.float32)
+    """Shifts and scales each channel to zero mean and unit second moment, with constant channels mapped to zero."""
+    offsets = numpy.subtract(plane, plane[:1, :1], dtype=numpy.float64)
+    centered = numpy.subtract(offsets, offsets.mean(axis=(0, 1)), out=offsets)
+    deviation = numpy.sqrt(numpy.einsum("ij...,ij...->...", centered, centered) / math.prod(plane.shape[:2]))
+    normalized = numpy.zeros(plane.shape, dtype=numpy.float32)
+    numpy.divide(centered, deviation, out=normalized, where=deviation != 0.0)
+    return normalized
 
 
 def normal_scores(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float32]:
     """Maps each channel to standardized normal scores, averaging tied ranks."""
-    values = numpy.asarray(plane.reshape(-1, plane.shape[-1]), dtype=numpy.float64)
+    values = plane.reshape(-1, plane.shape[-1])
     return standardized(ndtri((rankdata(values, axis=0) - 0.5) / values.shape[0]).reshape(plane.shape))
 
 
 def correlated(plane: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
     """Returns per-channel mean products of width, height, diagonal, and antidiagonal neighbor pairs on a wrapped tile, one row per pair."""
-    values = numpy.asarray(plane, dtype=numpy.float64)
-    right, down = numpy.roll(values, -1, axis=1), numpy.roll(values, -1, axis=0)
-    return numpy.stack([numpy.mean(pair, axis=(0, 1)) for pair in (values * right, values * down, values * numpy.roll(right, -1, axis=0), right * down)])
+    right, down = numpy.roll(plane, -1, axis=1), numpy.roll(plane, -1, axis=0)
+    pairs = ((plane, right), (plane, down), (plane, numpy.roll(right, -1, axis=0)), (right, down))
+    return numpy.stack([numpy.einsum("ijc,ijc->c", a, b, dtype=numpy.float64) for a, b in pairs]) / math.prod(plane.shape[:2])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

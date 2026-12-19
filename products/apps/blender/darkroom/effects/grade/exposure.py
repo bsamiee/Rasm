@@ -119,8 +119,8 @@ def products(identity: Identity, held: Iterable[bpy.types.SceneCompositorEffect]
         ))
 
     def product(found: tuple[tuple[tuple[float, ...], ...], ...]) -> NDArray[numpy.float64]:
-        values, weights, flags = numpy.asarray(found, dtype=numpy.float64).reshape(-1, 3, len(frames)).transpose(1, 0, 2)
-        return numpy.asarray(numpy.prod(1.0 + weights * flags * (numpy.exp2(values) - 1.0), axis=0), dtype=numpy.float64)
+        values, weights, flags = numpy.asarray(found, dtype=numpy.float64).reshape(len(found), 3, len(frames)).transpose(1, 0, 2)
+        return numpy.prod(1.0 + weights * flags * (numpy.exp2(values) - 1.0), axis=0, out=numpy.empty(len(frames), dtype=numpy.float64))
 
     return accumulated(map(samples, held)).map(product)
 

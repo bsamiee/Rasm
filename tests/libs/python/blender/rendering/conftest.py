@@ -8,7 +8,6 @@ import sys
 from threading import Event
 from typing import override
 
-from expression import NOTHING, Option
 import msgspec
 import pytest
 
@@ -16,14 +15,6 @@ from rasm.rendering.batch.host import HostCommands, RunCommand
 from rasm.rendering.batch.queue import FixedCamera, Frames, Job
 
 # --- [SERVICES] -------------------------------------------------------------------------
-
-
-class _ScriptHost(HostCommands, frozen=True, kw_only=True):
-    source: str
-
-    @override
-    def argv(self, _command: RunCommand, record: msgspec.Struct, _file: Option[str] = NOTHING, /) -> tuple[str, ...]:
-        return self.binary, "-u", "-c", self.source, self.encoded(record), self.folder
 
 
 class _WorkerLog(logging.Handler):
@@ -66,11 +57,12 @@ def host(tmp_path: Path) -> HostCommands:
 
 
 @pytest.fixture
-def render_worker(host: HostCommands) -> Callable[[str], tuple[HostCommands, Event]]:
-    """Runs Python workers with one event for their readiness signal."""
+def worker_ready() -> Event:
+    """Signals the subprocess has reached its wait on stdin."""
+    return Event()
 
-    def built(source: str) -> tuple[HostCommands, Event]:
-        ready = Event()
-        return _ScriptHost(binary=host.binary, folder=host.folder, commands=host.commands, logs=lambda _: _WorkerLog(ready), source=source), ready
 
-    return built
+@pytest.fixture
+def render_worker(host: HostCommands, worker_ready: Event) -> Callable[[str], HostCommands]:
+    """Binds a Python script to the host's regular command line and launch scope."""
+    return lambda source: msgspec.structs.replace(host, arguments=("-u", "-c", source), directory=Path(host.folder), logs=lambda _: _WorkerLog(worker_ready))

@@ -16,7 +16,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ..commands.native import called
 from ..data.ids.ownership import retained
-from ..data.rna.descriptors import Value
+from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
 from .sessions import edited, restored, values_of
@@ -93,10 +93,14 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     def _assigned(self, current: bpy.types.BlenderProject) -> Outcome[bpy.types.BlenderProject]:
-        config = self.color_config
-        definition = current.bl_rna.properties["ocio_config"]
-        presets = definition.enum_items.keys() if isinstance(definition, bpy.types.EnumProperty) else ()
-        color = {} if config is None else {"ocio_config": config} if isinstance(config, str) and config in presets else {"ocio_config": "PATH", "ocio_config_path": str(config)}
+        color: dict[str, Value]
+        match self.color_config:
+            case None:
+                color = {}
+            case str(preset) if preset in Descriptor.of(bpy.types.BlenderProject, ("ocio_config",), bpy.types.EnumProperty).prop.enum_items:
+                color = {"ocio_config": preset}
+            case location:
+                color = {"ocio_config": "PATH", "ocio_config_path": str(location)}
         fields: dict[str, Value] = {"name": self.name, **color, **({"splash_image_path": str(self.splash)} if self.splash is not None else {})}
 
         try:
@@ -120,20 +124,23 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
 
 def library_placed(spec: ProjectLibrary, current: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[None]:
     rows = current.asset_libraries
-    remote = isinstance(spec.source, SplitResult)
-    source = spec.source.geturl() if isinstance(spec.source, SplitResult) else str(spec.source)
-    identity = str(spec.uuid) if spec.uuid is not None else None
-    prior = next((row for row in rows if (row.name, row.use_remote_url) == (spec.name, remote)), None) if identity is None else next((row for row in rows if row.uuid == identity), None)
+    match spec.source:
+        case SplitResult():
+            source, created, updated, remote = spec.source.geturl(), "remote_url", "remote_url", True
+        case Path():
+            source, created, updated, remote = str(spec.source), "directory", "path", False
+    identity = str(spec.uuid) if spec.uuid is not None else ""
+    prior = next((row for row in rows if (row.uuid == identity if identity else (row.name, row.use_remote_url) == (spec.name, remote))), None)
     fields: dict[str, Value] = {key: value for key, value in (("import_method", spec.method), ("enabled", spec.enabled), ("use_relative_path", spec.relative)) if value is not None}
     match prior:
         case None:
-            row = rows.new(name=spec.name, uuid=identity or str(uuid4()), **({"remote_url": source} if remote else {"directory": source}))
+            row = rows.new(name=spec.name, uuid=identity or str(uuid4()), **{created: source})
             if row is None:
                 return Error(Fault.of(Reason.ABSENT, rows, member=spec.name))
             scope.callback(rows.remove, row)
             return assigned(row, {(key,): value for key, value in fields.items()})
         case row if row.use_remote_url == remote:
-            return edited(scope, row, {"name": spec.name, "remote_url" if remote else "path": source, **fields})
+            return edited(scope, row, {"name": spec.name, updated: source, **fields})
         case _:
             return Error(Fault.of(Reason.INVALID, spec.uuid, "asset library kind differs from the registered UUID"))
 

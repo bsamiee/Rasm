@@ -85,12 +85,15 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
                 case PyOpenColorIO.GroupTransform():
                     children = tuple(map(tabled, transform))
                     group = PyOpenColorIO.GroupTransform([child for child, _ in children], direction=transform.getDirection())
-                    group.getFormatMetadata().setName(transform.getFormatMetadata().getName())
+                    copy_metadata(transform.getFormatMetadata(), group.getFormatMetadata())
                     return group, tuple(text for _, texts in children for text in texts)
                 case PyOpenColorIO.Lut1DTransform() | PyOpenColorIO.Lut3DTransform():
-                    text = PyOpenColorIO.GroupTransform([transform], direction=transform.getDirection()).write(clf.name, base)
+                    direction = transform.getDirection()
+                    forward = copy.deepcopy(transform)
+                    forward.setDirection(PyOpenColorIO.TRANSFORM_DIR_FORWARD)
+                    text = PyOpenColorIO.GroupTransform([forward]).write(clf.name, base)
                     name = f"{content_hash(type(self), text).hex()}.{clf.extension}"
-                    return PyOpenColorIO.FileTransform(src=name, interpolation=transform.getInterpolation(), direction=transform.getDirection()), ((name, text),)
+                    return PyOpenColorIO.FileTransform(src=name, interpolation=transform.getInterpolation(), direction=direction), ((name, text),)
                 case _:
                     return transform, ()
 
@@ -190,6 +193,16 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def copy_metadata(source: PyOpenColorIO.FormatMetadata, target: PyOpenColorIO.FormatMetadata) -> None:
+    def copied(child: PyOpenColorIO.FormatMetadata) -> None:
+        index = len(target.getChildElements())
+        target.addChildElement(child.getElementName(), child.getElementValue())
+        copy_metadata(child, target.getChildElements()[index])
+
+    seq.iter(lambda key: target.__setitem__(key, source[key]))(source)
+    seq.iter(copied)(source.getChildElements())
+
+
 def collect_interop_ids(*configs: PyOpenColorIO.Config) -> dict[str, str]:
     """Collects non-empty OCIO 2.5 `interop_id` metadata per colorspace name across configs, earlier configs taking precedence."""
     return {
@@ -210,9 +223,11 @@ def restore_interop_ids(config: PyOpenColorIO.Config, interop_ids: dict[str, str
         config.addColorSpace(updated)
 
     seq.iter(attach)(
-        (space, identifier)
-        for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
-        if not space.getInteropID() and (identifier := interop_ids.get(space.getName())) is not None
+        tuple(
+            (space, identifier)
+            for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
+            if not space.getInteropID() and (identifier := interop_ids.get(space.getName())) is not None
+        )
     )
 
 
