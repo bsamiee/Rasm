@@ -230,6 +230,7 @@ section-timings            = true
 - `RUSTFLAGS` replaces every configured `rustflags` list, so a flag set there repeats the configured ones
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
 - Cargo turns incremental compilation off when `CI` or `TF_BUILD` is set, so CI needs no `CARGO_INCREMENTAL`
+- Shell `RUSTC_WRAPPER` runs rustc through sccache, replaying dependencies in a fresh build folder, never incremental `dev` and `test` members
 - `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
 
 Settings held off take the form beside each, by its cause:
@@ -240,9 +241,8 @@ Settings held off take the form beside each, by its cause:
 |  [02]   | `resolver.lockfile-path`        | Root lock, nested workspace builds rewriting a moved lock and failing `--locked`                  |
 |  [03]   | Wild linker                     | Platform linker, Wild lacking Mach-O and needing a `[target]` rustflags row on Linux              |
 |  [04]   | Cranelift `codegen-backend`     | LLVM, Cranelift forcing `-Cpanic=abort` on macOS and Windows against `catch_unwind` and shrinking |
-|  [05]   | `RUSTC_WRAPPER=sccache`         | Restored build folder, a CI-only wrapper variable splitting task cache keys                       |
-|  [06]   | `build-std` in config           | Per-command `-Zbuild-std` with `--target`, config rebuilding std on every build                   |
-|  [07]   | `[unstable] gc`                 | No key, automatic cache GC being stable and `cargo -Zgc clean gc` taking it per command           |
+|  [05]   | `build-std` in config           | Per-command `-Zbuild-std` with `--target`, config rebuilding std on every build                   |
+|  [06]   | `[unstable] gc`                 | No key, automatic cache GC being stable and `cargo -Zgc clean gc` taking it per command           |
 
 ## [06]-[TOOLCHAIN]
 

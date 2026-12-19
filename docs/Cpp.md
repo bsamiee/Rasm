@@ -49,10 +49,11 @@ Generated paths, which Git ignores:
 |  [08]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`          | Installed ports for one preset                   |
 |  [09]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
 |  [10]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
-|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
-|  [12]   | `.cache/.build/llvm/lto/`                                | ThinLTO cache of `release` and `xcode` links     |
-|  [13]   | `.cache/.build/nx/workspace-data/cpp/`                   | Configure records of `@rasm/nx-cpp`              |
-|  [14]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
+|  [11]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache, one server per host user         |
+|  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
+|  [13]   | `.cache/.build/llvm/lto/`                                | ThinLTO cache of `release` and `xcode` links     |
+|  [14]   | `.cache/.build/nx/workspace-data/cpp/`                   | Configure records of `@rasm/nx-cpp`              |
+|  [15]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
 
 Layout rules:
 - The `unreal` preset appends the engine root to its preset name in the build tree and output paths
@@ -69,7 +70,7 @@ Sources of each tool and variable:
 | :-----: | :------------------------------ | :---------------------------------------------------------------------------------- |
 |  [01]   | Selected Xcode (`xcode-select`) | Metal compiler, macOS SDK, Swift's C-family compiler                                |
 |  [02]   | Flake slice `base`              | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
-|  [03]   | Flake slice `native-build`      | Forge `cpp` row: CMake, Ninja, pkg-config, `SDKROOT`, deployment target             |
+|  [03]   | Flake slice `native-build`      | Forge `cpp` and `compilerCache` rows: CMake, Ninja, pkg-config, `SDKROOT`, sccache  |
 |  [04]   | Flake slice `cpp-llvm`          | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
 |  [05]   | Flake slice `cpp`               | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
 |  [06]   | Flake slice `cpp-format`        | `gersemi`, `clang-format`, `clang-tidy`, `clangd`, `CATCH2_CMAKE`                   |
@@ -96,6 +97,7 @@ Environment variables the flake sets:
 - `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools and sysroot packages. On macOS it also includes the Rhino SDK, SDK build and deployment target
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
 - `VCPKG_ABI_ENVIRONMENT_ID` hashes compiler and sysroot store paths alone, so CMake, Ninja, and vcpkg releases keep port archives
+- `CMAKE_<LANG>_COMPILER_LAUNCHER` sends C-family compiles through sccache and seeds a tree at its first or refreshed configure
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
 - `RHINO_SDK_CPP_ROOT` names Forge's Rhino C++ headers, Xcode settings, and framework stubs on macOS, which `Findrhino_sdk_cpp.cmake` imports
 

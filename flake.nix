@@ -192,6 +192,7 @@
               native-build = {
                 requires = [ "base" ];
                 cpp.vcpkg = false;
+                compilerCache = { };
                 variables = lib.optionalAttrs isDarwin {
                   XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
                 };
