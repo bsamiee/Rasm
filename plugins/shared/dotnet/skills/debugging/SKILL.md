@@ -5,7 +5,7 @@ description: "Use when C# or another CoreCLR program misbehaves at runtime and i
 
 # [DOTNET_DEBUGGING]
 
-Covers C# and every CoreCLR program, test assembly, and component a test loads, debugged under DNCDbg. Use `tool:debugging` for the method, session answers, and macOS crash reports. Use `dotnet:codelens` for static reads of a stack trace, a throw site, generated source, or IL, and `msbuild:diagnostics` for a failing build.
+Covers C# and every CoreCLR program, test assembly, and component a test loads, debugged under DNCDbg. Use `tool:debugging` for the method, session answers, and macOS crash reports. Use `msbuild:diagnostics` for a failing build.
 
 [REFERENCES]:
 - [01]-[DUMPS](references/dumps.md): Crash and hang dumps, test runner dumps, crash reports, SOS commands, and native frames
@@ -28,7 +28,6 @@ Question to route:
 |  [06]   | Allocation, GC, contention, thread pool rate | `dotnet-counters`, then `dotnet-trace` (`[07]`)                |
 |  [07]   | Process died, or a hang to keep              | [references/dumps.md](references/dumps.md)                     |
 |  [08]   | Analyzer, code fix, generator                | Its verifier test (`[05]`), breakpoint in the component source |
-|  [09]   | Exception text with a stack trace alone      | `resolve_stack_trace` of `dotnet:codelens`, then row `[01]`    |
 
 ## [03]-[LAUNCH]
 

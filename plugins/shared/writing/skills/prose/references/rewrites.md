@@ -192,8 +192,8 @@ Identifier and file renames update every reference:
 
 ## [09]-[CONTEXT]
 
-- BEFORE: `` `dotnet:codelens` owns trust `` (step in a procedure)
-- AFTER: `` Use `dotnet:codelens` for solution trust `` (longer, step was an ownership statement)
+- BEFORE: `` `dotnet:debugging` owns dumps `` (step in a procedure)
+- AFTER: `` Use `dotnet:debugging` for crash dumps `` (longer, step was an ownership statement)
 
 - BEFORE: `` See `msbuild:packaging` for the pack items, the `PackagePath` metadata, and the deterministic pack properties ``
 - AFTER: `` Use `msbuild:packaging` for packing `` (contents stay in skill)

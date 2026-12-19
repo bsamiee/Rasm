@@ -24,7 +24,7 @@ Tools load through ToolSearch as `mcp__plugin_rhino_rhino-mcp-platform__<tool>`:
 - `get_context` reads selection, viewport, document, and canvas summaries without opening a canvas
 
 On macOS, look up installed members under `<rhino-app>/Contents/Frameworks/RhCore.framework/Resources`, abbreviated `<rhcore>`.
-- Referenced build of a project -> `inspect_external_assembly` of `roslyn-codelens`, `mode` `namespace` with one `namespaceFilter`
+- Referenced build of a project -> `ilspycmd -l cisde <dll>`, then `ilspycmd -t <Namespace.Type> <dll>`
 - Installed RhinoCommon -> `ilspycmd -t <Namespace.Type> <rhcore>/RhinoCommon.dll`
 - Installed Grasshopper 2 -> `ilspycmd -t <Namespace.Type> <rhcore>/ManagedPlugIns/Grasshopper2Plugin.rhp/Grasshopper2.dll`
 - Installed Grasshopper 2 archives -> `ilspycmd -t <Namespace.Type> <rhcore>/ManagedPlugIns/Grasshopper2Plugin.rhp/GrasshopperIO.dll`

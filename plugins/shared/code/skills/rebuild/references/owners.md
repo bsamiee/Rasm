@@ -78,8 +78,6 @@ rg -n 'Label=|Version=' Directory.Packages.props
 rg -l -i '<job words>' <packages> --glob '*.xml' | sed -E 's|^<packages>/||' | cut -d/ -f1 | sort | uniq -c | sort -rn
 ```
 
-Use `dotnet:codelens` for one namespace's members with signatures and summaries in place.
-
 ## [04]-[RUST]
 
 Owners: `core`, `alloc`, and `std` at the pinned nightly, then `[workspace.dependencies]`:

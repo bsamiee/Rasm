@@ -133,8 +133,8 @@ Original logs serve `binlog_files`, `binlog_search_files`, `binlog_preprocess`, 
 ## [03]-[FAILED_BUILD_TRIAGE]
 
 Failed restores stop every project, failed references block their dependents. Start at `binlog_diagnose`, fix the first error before the next capture, and route each error class by its entry:
-- `CS*` or `FS*` compiler error → `binlog_errors`, `binlog_compiler`, then `get_diagnostics` on `roslyn-codelens`
-- `CA*`, `IDE*`, or `RS*` analyzer error → `binlog_errors`, then `get_diagnostics` on `roslyn-codelens` with `includeAnalyzers=true`
+- `CS*` or `FS*` compiler error → `binlog_errors`, then `binlog_compiler`
+- `CA*`, `IDE*`, or `RS*` analyzer error → `binlog_errors`, then `binlog_analyzer_summary`
 - `MSB3073`, reason in task output → `binlog_errors` with `include_task_output=true`, then the tool input the output names
 - `MSB4019` import not found → `binlog_imports`, then the import path
 - `MSB4057` target does not exist → `binlog_project_targets` on that project, then the target name

@@ -49,8 +49,8 @@ Sockets pile up when a server never unlinks its path or dies by KILL, in `/priva
 | :-----: | :----------------------------------------- | :---------------------------------------- | :------------------------------------- |
 |  [01]   | `/private/tmp/<uuid>`                      | Roslyn BuildHost when it owns the socket  | Dispose the host after project loading |
 |  [02]   | `CONTROLTOHOST_*`                          | Microsoft.Testing.Platform hosts          | Let the host dispose its pipe stream   |
-|  [03]   | `dotnet-diagnostic-*`, `clr-debug-pipe-*`  | CoreCLR diagnostic port and debugger     | Choose diagnostics at target startup   |
-|  [04]   | `MSBuild<pid>`, `MSBuildServer-*`          | MSBuild workers and server               | Worker reuse and server idle exit      |
+|  [03]   | `dotnet-diagnostic-*`, `clr-debug-pipe-*`  | CoreCLR diagnostic port and debugger      | Choose diagnostics at target startup   |
+|  [04]   | `MSBuild<pid>`, `MSBuildServer-*`          | MSBuild workers and server                | Worker reuse and server idle exit      |
 |  [05]   | `vscd-session-*.sock`, `vscode-git-*.sock` | Editor extension hosts killed before exit | Editor quit in place of a kill         |
 |  [06]   | `lsp-*.sock`, `metal-analyzer-<pid>`       | Language servers ended without cleanup    | Server exit path unlinking it          |
 |  [07]   | `ibtoold-<pid>` pipes                      | Interface Builder compiles                | Let the owning compile finish          |
@@ -60,7 +60,7 @@ Sockets pile up when a server never unlinks its path or dies by KILL, in `/priva
 Identify the binder before attributing a UUID or hex name. Keep live endpoints for fsmonitor, jobservers, shell history, password managers, SSH agents, harnesses and VMs.
 
 - Microsoft.Testing.Platform creates the shared folder named by `TESTINGPLATFORM_PIPE_DIRECTORY` on Unix. A forced exit can still leave a socket. Windows ignores the setting
-- Forge defaults `DOTNET_EnableDiagnostics` to `0` for the CodeLens and binlog MCP servers. Set it to `1` on the target before launch to attach a debugger, `dotnet-trace`, `dotnet-counters` or `dotnet-dump`. Children inherit the setting
+- Forge defaults `DOTNET_EnableDiagnostics` to `0` for the binlog MCP server. Set it to `1` on the target before launch to attach a debugger, `dotnet-trace`, `dotnet-counters` or `dotnet-dump`. Children inherit the setting
 - `-nodeReuse:false` ends MSBuild workers with the build. `UseSharedCompilation=false` bypasses the Roslyn compiler server. `dotnet build-server shutdown` stops existing servers once
 
 ## [03]-[TEMP]
@@ -170,8 +170,9 @@ Processes keep their start environment, and an environment switch leaves launch 
 - Daemon still running an old build after a reinstall -> the product's install target, which replaces and restarts its own processes in one step
 - Restart -> its owner's native command (`launchctl kickstart -k`, a multiplexer's plugin reload, an app's own quit)
 - MCP sessions share one process for each program, argument list, query environment and working directory. Each process keeps its launch environment. Omit `Mcp-Muxer-Directory` to run in the home folder when calls name their own files, accounts or application instances
-- CodeLens discovers a solution from its working directory. Send the absolute checkout path in `Mcp-Muxer-Directory` from initialization onward. Claude Code expands `${CLAUDE_PROJECT_DIR}` in plugin headers. Codex runs `git rev-parse --show-toplevel` through `http_headers_helper` in its session directory. Antigravity reads `serverUrl` and `headers` from each checkout's local `.agents/mcp_config.json`. For a CodeLens process at `/`, trace which client supplied that directory
-- CodeLens loads the solution before it answers MCP initialization. The client's startup deadline must cover the muxer's `--startup-timeout`. The muxer's `--idle` controls how long the server stays up after its last call
+- Servers reading a project from their working directory take the absolute checkout path in `Mcp-Muxer-Directory` from initialization onward. Claude Code expands `${CLAUDE_PROJECT_DIR}` in plugin headers. Codex runs `git rev-parse --show-toplevel` through `http_headers_helper` in its session directory. Antigravity reads `serverUrl` and `headers` from each checkout's local `.agents/mcp_config.json`. For such a process at `/`, trace which client supplied that directory
+- Servers loading a project before MCP initialization need a client startup deadline covering the muxer's `--startup-timeout`
+- Muxer `--idle` sets how long a server stays up after its last call
 - Saved multiplexer layouts pin absolute store paths, and garbage collection of that generation breaks them
 - Terminals started inside a multiplexer pane inherit its variables and fail to attach
 - Launch agents starting before the GUI session exists get no XDG variables

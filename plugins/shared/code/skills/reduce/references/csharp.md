@@ -6,7 +6,7 @@ C# targets hold `.cs` files of projects the solution lists. Placeholders: `<proj
 
 | [INDEX] | [TARGET]         | [SKILLS]                                      | [CONDITION]                                      |
 | :-----: | :--------------- | :-------------------------------------------- | :----------------------------------------------- |
-|  [01]   | Any C#           | `dotnet:coding`, `dotnet:codelens`            | Always                                           |
+|  [01]   | Any C#           | `dotnet:coding`                               | Always                                           |
 |  [02]   | Core packages    | `dotnet:languageext`, `dotnet:thinktecture`   | Always, whatever target imports                  |
 |  [03]   | Mapping          | `dotnet:mapperly`                             | Members copied between shapes by hand            |
 |  [04]   | Buffers, kernels | `dotnet:memory`                               | Span, buffer, or numeric loop written by hand    |
@@ -22,7 +22,7 @@ Rhino and Grasshopper code takes table rows alone. File `using` lines never deci
 C# targets read their compiler, BCL, LanguageExt, Thinktecture, generator output, and host SDK every session, whatever they import, then central manifest whole. Package reads, commands below in step order:
 1. Language: SDK compiler and language versions, features its docs list confirmed by one probe build at project framework
 2. Runtime: BCL reference pack at its version in project assets file, XML ids per kind into `<dir>`
-3. LanguageExt: each `LanguageExt.*` package the assets file resolves, `README.nuget.md` read whole, XML ids per kind, then codelens namespaces
+3. LanguageExt: each `LanguageExt.*` package the assets file resolves, `README.nuget.md` read whole, XML ids per kind, then `ilspycmd` namespaces
 4. Thinktecture: each `Thinktecture.Runtime.Extensions*` package through step 3's commands, its `README.md` read whole
 5. Generated: generators per project and each output file, source of `Items`, `Get`, `Switch`, `Map`, `Validate`, operators, and logger bodies
 6. Host: RhinoCommon, Eto, and Grasshopper2 XML ids for host code, `ilspycmd` types for `Rhino.UI`, runtime behavior read through `tool:inspect`
@@ -41,12 +41,11 @@ ilspycmd -l cisde <dll>
 rg -n 'Label=|<PackageVersion (Include|Update)=' Directory.Packages.props
 ```
 
-```text
-inspect_external_assembly {"assemblyName": "<Assembly>"}
-inspect_external_assembly {"assemblyName": "<Assembly>", "mode": "namespace", "namespaceFilter": "<Namespace>"}
-get_source_generators {"project": "<name>"}
-get_generated_code {"file": "<Namespace>.<Type>.<Facet>.g.cs", "limit": 1}
-get_project_dependencies {"project": "<name>"}
+```bash
+ilspycmd -l cisde <dll> | rg '^\S+ <Namespace>\.'
+dotnet build <project> -p:EmitCompilerGeneratedFiles=true && fd -g '*.g.cs' <obj>/generated
+fd -g '<Namespace>.<Type>.<Facet>.g.cs' <obj>/generated -X cat
+rg -o 'ProjectReference Include="[^"]+"' <project>/<name>.csproj
 ```
 
 Reads hold under conditions below:
@@ -55,9 +54,8 @@ Reads hold under conditions below:
 - BCL pack: `<packages>/microsoft.netcore.app.ref/<version>/ref/<tfm>`
 - Folders: packages hold one XML file per `lib/<tfm>` or `ref/<tfm>`, and newest folder at or below project framework decides
 - Host: RhinoCommon holds `RhinoCommon.xml`, `Eto.xml`, and `Rhino.UI.dll` with no XML, Grasshopper2 `Grasshopper2.xml` and `GrasshopperIO.xml`
-- Generated: output exists in compilation alone, `get_source_generators` names paths no disk file holds, and `get_generated_code` reads them
+- Generated: output exists in compilation alone until `EmitCompilerGeneratedFiles` writes it under `<obj>/generated`
 - Facets: generated files hold one facet of one type each (`SmartEnum`, `EqualityComparisonOperators`), and type name alone returns every facet
-- Adoption: catalog packages read once their `PackageReference` joins and `rebuild_solution` runs, as codelens inspects referenced assemblies alone
 - Members: one type's declaration, decompiled source, and XML doc ids follow `search:code`
 
 ## [03]-[MAPPING]
@@ -67,10 +65,10 @@ Maps list what each file of the target declares at which level and who reads it,
 2. Name families: type and nested type names differing by `I` prefix, plural, or mechanism suffix, each family read whole before judging it
 3. Constants: non-private `const` and `static readonly` fields other than smart enum items, each traced to its readers and to the source stating it
 4. Imports: global usings the project compiles with, as reader files show no `using` for them
-5. Readers: codelens references by symbol identity, callers, implementors, attribute holders, reflection reads, and members nothing references
+5. Readers: name references, callers, implementors, attribute holders, reflection reads, and members nothing references
 6. Text: sites spelling a member, key, setting name, or message a declaration holds, and mentions across docs, skills, and manifests
 7. Like work: compare the target with sibling implementations across `<roots>`
-8. Nesting: sites past the repository's nesting rule, then members ranked by codelens `maxNesting` and `cognitive`
+8. Nesting: sites past the repository's nesting rule, read whole
 
 ```bash
 ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | . as $t
@@ -91,25 +89,21 @@ rg -nw '<name>' .
 dotnet build <project> | rg -F '<nesting rule>'
 ```
 
-```text
-search_symbols {"query": "<Name>"}
-find_references {"symbol": "<Namespace.Type.Member>", "kinds": ["<kind>"]}
-find_callers {"symbol": "<Namespace.Type.Method>"}
-find_implementations {"symbol": "<Namespace.Interface>"}
-find_attribute_usages {"attribute": "<Attribute>"}
-find_reflection_usage {"symbol": "<Type>"}
-find_unused_symbols {"project": "<name>", "includeInternal": true}
-get_complexity_metrics {"project": "<name>", "metric": "cognitive", "threshold": 0, "limit": 500}
+```bash
+rg -nw --type cs '<Member>' <roots> <obj>/generated
+ast-grep run -l csharp -p '$RECEIVER.<Method>($$$ARGS)' <roots>
+rg -n --type cs '(class|struct|record|interface)\s+\w+[^{]*:[^{]*\b<Interface>\b' <roots>
+rg -n --type cs '\[(\w+\.)*<Attribute>(Attribute)?[(\],]' <roots>
+rg -n --type cs 'typeof\(<Type>\)|nameof\(<Type>|GetType\("[^"]*<Type>' <roots>
+cut -f5 <dir>/visibility.tsv | sort -u | while read -r name; do printf '%s\t%s\n' "$(rg -cw --type cs "$name" <roots> <obj>/generated | awk -F: '{s+=$2} END {print s+0}')" "$name"; done | sort -n
 ```
 
 Command outputs read by their own rules:
 - Visibility: `implied` rows hold enum members, interface members, and explicit interface implementations, positional record parameters staying out
 - Families: plural pairs are collection types beside their element or operations classes beside their type, and only reading both tells them apart
 - Constants: nested members print as `<Nested>.<Member>`, and fields typed as their own declaring type (smart enum item, union case) stay out
-- Readers: `find_references` takes fully qualified name `search_symbols` prints, and `isGenerated` rows are generators' own reads
-- Kinds: `write` and `readwrite` find mutation, `invocation` and `method_group` calls, `object_creation` construction a factory replaces
-- Unused: smart enum items read by generated `Items` alone print as unused, as `find_unused_symbols` drops generated reads
-- Ranking: codelens rows of `<paths>` files order whole reads, `maxNesting` counting chained conditionals as nested
+- Readers: name matches include overloads and same-named members, and a count of 1 is the declaration alone
+- Generated: matches under `<obj>/generated` are generators' own reads, such as smart enum items read by `Items` alone
 
 ## [04]-[MECHANISMS]
 
@@ -206,4 +200,3 @@ Rows hold under conditions below:
 
 Tool behavior passes meet:
 - Build: `dotnet build <project> -warnaserror` promotes warnings to errors for the analyzers enabled in the build
-- Analyzers: codelens `get_diagnostics` includes analyzer diagnostics for trusted solutions with `includeAnalyzers=true`
