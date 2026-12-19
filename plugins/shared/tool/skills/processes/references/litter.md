@@ -170,7 +170,7 @@ Processes keep their start environment, and an environment switch leaves launch 
 - Daemon still running an old build after a reinstall -> the product's install target, which replaces and restarts its own processes in one step
 - Restart -> its owner's native command (`launchctl kickstart -k`, a multiplexer's plugin reload, an app's own quit)
 - MCP sessions share one process for each program, argument list, query environment and working directory. Each process keeps its launch environment. Omit `Mcp-Muxer-Directory` to run in the home folder when calls name their own files, accounts or application instances
-- Servers reading a project from their working directory take the absolute checkout path in `Mcp-Muxer-Directory` from initialization onward. Claude Code expands `${CLAUDE_PROJECT_DIR}` in plugin headers. Codex runs `git rev-parse --show-toplevel` through `http_headers_helper` in its session directory. Antigravity reads `serverUrl` and `headers` from each checkout's local `.agents/mcp_config.json`. For such a process at `/`, trace which client supplied that directory
+- Servers reading a project from their working directory take the absolute checkout path in `Mcp-Muxer-Directory` from initialization onward. Claude Code expands `${CLAUDE_PROJECT_DIR}` in plugin headers. Codex runs `git rev-parse --show-toplevel` through `http_headers_helper` in its session directory. For such a process at `/`, trace which client supplied that directory
 - Servers loading a project before MCP initialization need a client startup deadline covering the muxer's `--startup-timeout`
 - Muxer `--idle` sets how long a server stays up after its last call
 - Saved multiplexer layouts pin absolute store paths, and garbage collection of that generation breaks them

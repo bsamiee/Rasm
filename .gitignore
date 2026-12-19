@@ -100,7 +100,6 @@ gha-creds-*.json
 
 # --- [LOCAL_CONFIG]
 
-/.agents/mcp_config.json
 *.user
 CMakeUserPresets.json
 
