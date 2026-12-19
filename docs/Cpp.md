@@ -37,22 +37,22 @@ Files of the C++ workspace, each the one place to edit what it owns:
 
 Generated paths, which Git ignores:
 
-| [INDEX] | [PATH]                                                 | [HOLDS]                                          |
-| :-----: | :----------------------------------------------------- | :----------------------------------------------- |
-|  [01]   | `.artifacts/cmake/<preset>/bin/`                       | Executables, runtime DLLs and Metal libraries    |
-|  [02]   | `.artifacts/cmake/<preset>/lib/`                       | Libraries, archives, dSYMs and interface digests |
-|  [03]   | `.artifacts/cmake/<preset>/prefix/`                    | Default destination of `cmake --install`         |
-|  [04]   | `.artifacts/cmake/projects/<project>/`                 | `bench/` results and `cpack/` archives           |
-|  [05]   | `.artifacts/crashes/`                                  | Crash inputs of fuzzers                          |
-|  [06]   | `.cache/.build/cmake/<preset>/`                        | Ninja files, objects, File API replies and lock  |
-|  [07]   | `.cache/.build/cmake/<preset>/<member>/fixes/`         | clang-tidy replacements for one member           |
-|  [08]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`        | Installed ports for one preset                   |
-|  [09]   | `.cache/.build/cmake/llvm/vcpkg_installed/`            | Ports shared by `default` and `release`          |
-|  [10]   | `.cache/.build/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
-|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`  | Port staging of one preset                       |
-|  [12]   | `.cache/.build/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
-|  [13]   | `.cache/.build/nx/workspace-data/cpp/`                 | Configure records of `@rasm/nx-cpp`              |
-|  [14]   | `CMakeUserPresets.json`                                | Local presets one machine adds                   |
+| [INDEX] | [PATH]                                                   | [HOLDS]                                          |
+| :-----: | :------------------------------------------------------- | :----------------------------------------------- |
+|  [01]   | `.artifacts/cmake/<preset>/bin/`                         | Executables, runtime DLLs and Metal libraries    |
+|  [02]   | `.artifacts/cmake/<preset>/lib/`                         | Libraries, archives, dSYMs and interface digests |
+|  [03]   | `.artifacts/cmake/<preset>/prefix/`                      | Default destination of `cmake --install`         |
+|  [04]   | `.artifacts/cmake/projects/<project>/`                   | `bench/` results and `cpack/` archives           |
+|  [05]   | `.artifacts/crashes/`                                    | Crash inputs of fuzzers                          |
+|  [06]   | `.cache/.build/cmake/<preset>/`                          | Ninja files, objects, File API replies and lock  |
+|  [07]   | `.cache/.build/cmake/<preset>/<member>/fixes/`           | clang-tidy replacements for one member           |
+|  [08]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`          | Installed ports for one preset                   |
+|  [09]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
+|  [10]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
+|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
+|  [12]   | `.cache/.build/llvm/lto/`                                | ThinLTO cache of `release` and `xcode` links     |
+|  [13]   | `.cache/.build/nx/workspace-data/cpp/`                   | Configure records of `@rasm/nx-cpp`              |
+|  [14]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
 
 Layout rules:
 - The `unreal` preset appends the engine root to its preset name in the build tree and output paths

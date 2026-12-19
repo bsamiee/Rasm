@@ -32,7 +32,7 @@ Generated paths, which Git ignores:
 | [INDEX] | [PATH]                                    | [HOLDS]                                                           |
 | :-----: | :---------------------------------------- | :---------------------------------------------------------------- |
 |  [01]   | `.venv`, `libs/python/blender/.venv`      | Synced environment of each uv root, `.nix` interpreter GC root    |
-|  [02]   | `$XDG_CACHE_HOME/uv/<abi>`                | `uv` cache per hash of interpreters, compiler, SDK, native prefix |
+|  [02]   | `$XDG_CACHE_HOME/uv-abi/<abi>`            | `uv` cache per hash of interpreters, compiler, SDK, native prefix |
 |  [03]   | `.cache/.build/{ruff,mypy,refurb,pytest}` | Checker caches, Nx task caches under `nx/<project>`               |
 |  [04]   | `.cache/.build/blender/wheels/<project>`  | Registry wheels `pack` downloads, named by SHA-256                |
 |  [05]   | `.cache/editor-tools`                     | Nix `ruff` and `ty` the editor runs                               |
@@ -89,7 +89,7 @@ Nix and uv ownership:
 - Sdists build against `pythonNative` or `blenderNative`, with flake LLVM and the nixpkgs Apple SDK on macOS and the nixpkgs compiler on Linux
 - Forge wraps each interpreter with the native prefix on `DYLD_FALLBACK_LIBRARY_PATH` or `LD_LIBRARY_PATH`, and extension modules load flake libraries
 - `UV_CACHE_DIR` ends in a hash of interpreters, compiler, SDK, deployment target, and native prefix, as source-built wheels hold store paths
-- Each shell keys its own child of `.cache/.build/uv/cache`, and setup step `uv-cache` removes through `uv cache clean` every child no shell keys
+- Each shell keys its own child of `$XDG_CACHE_HOME/uv-abi`, which every flake shares, and entering a shell stamps that child and removes through `uv cache clean` each child no shell of the flake keys and none has entered for 30 days
 - Setup steps `uv` and `blender` sync each root's `.venv` through `uv sync --locked --no-active --all-packages` on the shell interpreter
 - Each step links its interpreter at `.venv/.nix` as a garbage collection root, and `dev-setup uv` syncs the root. Run `flakenv exec --dev-shell blender -- dev-setup blender` for Blender from the workspace root
 - Steps sync only where the shell interpreter matches the root's `tool.uv.environments`, and ARM Linux gets interpreters and uv without `.venv`

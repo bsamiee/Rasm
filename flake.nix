@@ -131,7 +131,7 @@
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
                   RYL_SCHEMA_CACHE_DIR = "@root@/.cache/.build/ryl/schemas";
                   TOMBI_CACHE_HOME = "@root@/.cache/.build/tombi";
-                  UV_CACHE_DIR = "@root@/.cache/.build/uv/cache";
+                  UV_CACHE_DIR = "@cache@/uv-abi";
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
                   NX_ISOLATE_PLUGINS = "false";
