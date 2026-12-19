@@ -150,13 +150,13 @@ Jobs behave in these ways:
 
 Distinguish a listening relay from a running guest before attributing memory or work to a VM.
 - Inventory -> `colima list --json`, `limactl list --json`, `tart list`, `prlctl list -a`, `container system status`
-- On the Mac, SSH to `linux-builder` or a request to `/var/run/docker.sock` can start the guest. vzvm waits for idle connections and postpones shutdown while the guest reports a running Docker scope
+- On the Mac, `/var/run/docker.sock` forwards to the agent host's engine and starts no VM
 - Containers of a running Colima VM -> `docker -H "unix://${COLIMA_HOME:-${HOME}/.colima}/<profile>/docker.sock" ps -q`
 - Engine VM with no container and no client -> its tool's stop (`colima stop`, `limactl stop <name>`, `tart stop <name>`)
 - VM nothing names -> `colima delete --data --force`, removing its disk with it
 - Desktop VMs the owner works in -> owner apps, a `held` row with their footprint
 - Virtualization guests at PID 1 (`com.apple.Virtualization.VirtualMachine`) -> `sudo -n launchctl procinfo <pid>` names their starter
-- Testcontainers uses `TESTCONTAINERS_HOST_OVERRIDE` for the host where clients reach mapped ports. On the Mac, Forge supplies the guest address
+- Testcontainers uses `TESTCONTAINERS_HOST_OVERRIDE` for the host where clients reach mapped ports. On the Mac, Forge supplies the agent host's MagicDNS name
 - `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` names the socket path on the daemon host that helpers mount. Ryuk uses the daemon to remove resources labelled for the session
 - Continuous VM tasks of a task runner -> shared within one runner process, a second run stopping them
 

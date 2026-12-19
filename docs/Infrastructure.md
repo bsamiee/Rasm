@@ -20,8 +20,9 @@ Cloud resources, local containers, and NixOS hosts. Hosts and stacks run no back
 
 `nx install @rasm/infra` applies stack `local.rasm.localhost` with Doppler config `dev`, and Pulumi keeps local state under `$XDG_STATE_HOME/pulumi`.
 
-On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcontainers connects to published ports at the VM address Forge supplies through `TESTCONTAINERS_HOST_OVERRIDE`. If the socket works but macOS reports `localNetworkDenied`, enable Local Network for the app launching the tests in System Settings → Privacy & Security.
+On macOS, Forge forwards `/var/run/docker.sock` over one persistent root SSH connection to the Docker Engine of the host its `dockerHost` field derives, the one other NixOS host with role `agent-host`. Testcontainers connects to published ports at that host's MagicDNS name, which Forge supplies through `TESTCONTAINERS_HOST_OVERRIDE`.
 
+- Stack containers run on the agent host's engine, and Traefik publishes on that host's `127.0.0.1`, which the Mac has no route to yet
 - Traefik routes local apps over HTTPS. Authelia authenticates sign-in requests and sets `Remote-User` and `Remote-Email`
 - Gotenberg answers at `https://gotenberg.rasm.localhost`
 - `nx install <project>` previews apps with `hosting.config.ts` on the local stack network and uses Cloudflare R2 buckets
@@ -33,7 +34,8 @@ On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcont
 Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory, HTTPS records announcing HTTP/3 among them, and manages tailnet ACLs, MagicDNS, and HTTPS.
 
 - Use [Parametric Forge](https://github.com/bsamiee/Parametric_Forge) host modules for services each host runs
-- `redeploy switch` activates the calling host and the declared servers. `redeploy switch <host>` selects one. Derby builds both Linux systems and each host retires older generations after activation
+- `redeploy switch [<host>]` activates the calling host and declared servers, or the named host, and each host retires older generations
+- Derby builds x86-64 Linux paths, and ARM64 Linux paths come from the Nix cache the ARM64 CI runner fills
 - Boot loader generation limits cap boot entries
 - `nix run .#install -- <host>` in the Forge checkout installs a new host or replaced disk through nixos-anywhere
 - Unreal jobs mount `UNREAL_RUNNER_TEMP`, Derby runner's temporary directory, at the same path so the host Nix daemon follows job profiles

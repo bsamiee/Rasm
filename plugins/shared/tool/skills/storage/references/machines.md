@@ -1,12 +1,12 @@
 # [MACHINES]
 
-Measure VPS hosts, CI runners, the Mac's Linux builder, and Colima VMs. The `SKILL.md` owner and holder order binds every clean below.
+Measure VPS hosts, CI runners, and Colima VMs. The `SKILL.md` owner and holder order binds every clean below.
 
 [STEPS]:
 1. Measure: [02] reads go out as parallel calls in one message, each walk alone in the background
 2. Hold: [03] reads run first, and a held item keeps its place with the holder's job, run, or pid
 3. Clean: mode `clean` alone, each item by [04], one background call per clean
-4. Delta: `df -B1 --output=avail <mount>` before and after each clean, `/` on a host, `/nix` on the Linux builder, `/var/lib/docker` through `colima ssh -p <profile> --` on Colima
+4. Delta: `df -B1 --output=avail <mount>` before and after each clean, `/` on a host, `/var/lib/docker` through `colima ssh -p <profile> --` on Colima
 5. Report: subject `storage <mode> <hosts>`, one `baseline` per host, and the rows below that apply
 
 ```text
@@ -35,15 +35,6 @@ ssh <host> 'systemd-run --scope -q -p CPUWeight=idle timeout 900 du -xah -t <thr
 ssh <host> 'du -sh /nix/store /var/lib/systemd/coredump /var/log; coredumpctl list --no-pager' < /dev/null
 hostinger vps vm metrics <id> --period 6months --jq '.points[] | "\(.timestamp | todate) \(.disk.used_max)"'
 ```
-
-For the Mac's Linux builder, measure the disk image on the Mac first. Read its path from the launch job's working directory and `vzvm.json`. The raw image can grow, and lowering the configured size leaves an existing disk unchanged. Compare allocated bytes on the Mac with guest usage only when the task needs the guest. Either call below can boot it.
-
-```bash
-ssh linux-builder 'df -B1 --output=source,target,size,used,avail /nix' < /dev/null
-docker -H unix:///var/run/docker.sock system df -v
-```
-
-Use `-H unix:///var/run/docker.sock` for every builder Docker call, including [03] and [04]. The relay reaches the guest regardless of a shell's selected engine. The builder stores Docker data at `/nix/var/lib/docker` and trims the guest filesystem on its own schedule.
 
 Colima VMs take these reads. `COLIMA_HOME` names the folder of each set of VMs (`~/.colima` when unset), and `<engine>` below stands for `-H unix://<COLIMA_HOME>/<profile>/docker.sock`. That socket reaches a running VM under any `DOCKER_HOST`, while a `colima` or `colima-<profile>` context exists only under the template's `autoActivate`:
 

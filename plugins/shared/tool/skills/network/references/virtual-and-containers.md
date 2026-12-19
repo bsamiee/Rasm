@@ -121,9 +121,9 @@ Parallels Desktop splits VM and virtual network commands across `prlctl` and `pr
 - Bridged binding -> bind `--iface <wired-if>` (or `default`) on wired Ethernet; run Wi-Fi VMs in Shared NAT to avoid 802.11 bridging breaks
 - Shared NAT forwards -> manage rules with `prlsrvctl net set <vnetwork_id> --nat-tcp-add <rule>,<src>,<dst>,<dst_port>` and `--nat-tcp-del <rule>`
 
-The managed Mac uses the nix-darwin Linux builder for both Nix and Docker. The default Docker socket boots the guest on demand. Testcontainers reaches published ports at `TESTCONTAINERS_HOST_OVERRIDE`. The local Traefik stack binds to guest loopback, with launchd forwarding Mac loopback ports 80 and 443 over SSH.
+On the managed Mac, `/var/run/docker.sock` is one persistent root SSH forward to the Docker Engine of the NixOS agent host Forge names in `dockerHost`. Testcontainers reaches published ports at that host's MagicDNS name in `TESTCONTAINERS_HOST_OVERRIDE`. The local Traefik stack publishes on the engine host's loopback, which the Mac has no route to.
 
-Use `docker --context <host> ps` or `docker -H ssh://<host> ps` from a peer. A bind mount resolves on the engine host. The Mac shares its Developer directory with its builder at the same absolute path. See [fleet access](tailscale.md#04-fleet_access) for remote shells.
+Use `docker --context <host> ps` or `docker -H ssh://<host> ps` from a peer. A bind mount resolves on the engine host, and the Mac shares no folder with it. See [fleet access](tailscale.md#04-fleet_access) for remote shells.
 
 Other macOS container runtimes have different routing and port forwarding models.
 

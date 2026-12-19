@@ -121,17 +121,15 @@ MagicDNS and Split DNS (`100.100.100.100` and `fd7a:115c:a1e0::53`):
 
 Host configuration generates client settings and host keys for OpenSSH, including Win32-OpenSSH. Use the short name from the host row. A direct alias selects the public address for installation and recovery.
 
-| [INDEX] | [DESTINATION]   | [COMMAND]                                                  | [ROUTE]                                                 |
-| :-----: | :-------------- | :--------------------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | Mac or server   | `ssh <name>`                                               | Login user over MagicDNS                                |
-|  [02]   | Windows         | `ssh -T windows 'Get-Location \| ConvertTo-Json -Depth 3'` | PowerShell over the guest's own tailnet address         |
-|  [03]   | Linux builder   | `ssh linux-builder`                                        | Mac loopback, with ProxyJump through the Mac from peers |
-|  [04]   | Container       | `docker --context <name> exec -i <container> <command>`    | Engine on the named server or the Mac's builder         |
-|  [05]   | Files           | `rclone ls <name>:`                                        | SFTP from a Mac or server to a peer, including Windows  |
-|  [06]   | Server recovery | `ssh <name>-direct`                                        | Public OpenSSH as root                                  |
+| [INDEX] | [DESTINATION]   | [COMMAND]                                                  | [ROUTE]                                                |
+| :-----: | :-------------- | :--------------------------------------------------------- | :----------------------------------------------------- |
+|  [01]   | Mac or server   | `ssh <name>`                                               | Login user over MagicDNS                               |
+|  [02]   | Windows         | `ssh -T windows 'Get-Location \| ConvertTo-Json -Depth 3'` | PowerShell over the guest's own tailnet address        |
+|  [03]   | Container       | `docker --context <name> exec -i <container> <command>`    | Engine on the named agent host                         |
+|  [04]   | Files           | `rclone ls <name>:`                                        | SFTP from a Mac or server to a peer, including Windows |
+|  [05]   | Server recovery | `ssh <name>-direct`                                        | Public OpenSSH as root                                 |
 
-- With 2 or more Macs, `<mac>-builder` names a remote guest, and the Mac's own `linux-builder` alias wakes its guest
-- `docker context ls` lists the engine names
+- `docker context ls` lists one context per NixOS agent host
 - Windows commands need a running VM, a remote PowerShell expression quoted on the calling shell, and JSON for structured results
 - Remote PowerShell keeps the native command's exit code
 - Scripts from Bash run as `ssh -T windows "pwsh -NoProfile -EncodedCommand $(iconv -f UTF-8 -t UTF-16LE <script.ps1 | base64 -w0)"`
