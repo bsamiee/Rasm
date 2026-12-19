@@ -25,8 +25,9 @@ private let catalogPatterns: KeyValuePairs<String, MaterialEffect.Pattern> = [
     "liquidMetal": .liquidMetal(speed: 0.6, flowScale: 3, displacement: 0.35, radius: 0.4, shape: .roundedBox(center: SIMD2(0.5, 0.5), halfExtent: SIMD2(0.35, 0.35)), tint: .gray),
     "metalFlake": .metalFlake(pitch: 0.008, density: 0.65, flakeRadius: 0.4, flakeRoughness: 0.25, binder: .blue, light: .cyan, dark: .indigo),
     "ceramic": .ceramic(tileSize: SIMD2(0.15, 0.15), joint: 0.005, depth: 0.3, crackleScale: 6, crackleWidth: 0.05, pooling: 0.4, crackle: 0.35, glaze: .teal, absorption: .blue, mortar: .gray),
-    "terrazzo": .terrazzo(chipSize: 0.006...0.025, density: 0.6, chipRelief: 0.2, binder: .white, chips: [.black, .orange, .blue, .green, .yellow, .red]), "lit": .lit(base: .gray, colorRelief: 0.3),
-    "thinFilm": .thinFilm(MaterialLighting.Film(thickness: 420, refractiveIndex: 1.33, substrateIndex: 1.5), base: .gray, thicknessVariation: 0.4)
+    "terrazzo": .terrazzo(chipSize: 0.006...0.025, density: 0.6, chipRelief: 0.2, binder: .white, chips: [.black, .orange, .blue, .green, .yellow, .red]),
+    "lit": .lit(base: .gray, colorReliefMeters: 0.3),
+    "thinFilm": .thinFilm(MaterialLighting.Film(thicknessMicrometers: 0.420, refractiveIndex: 1.33, substrateIndex: 1.5), base: .gray, thicknessVariationMicrometers: 0.4)
 ]
 
 private let patterns: [(tags: [String: String], pattern: MaterialEffect.Pattern)] =

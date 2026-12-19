@@ -2,43 +2,13 @@
 
 #include <metal_stdlib>
 
-#include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float material_sqrt_three = 1.7320508075688772F;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Surface_words {
-    const device float* values;
-
-    auto operator[](const uint index) const -> float4 { return float4(reinterpret_cast<const device packed_float4*>(values)[index]); }
-};
-
-struct Surface_location {
-    float3 point;
-    float3 dx;
-    float3 dy;
-
-    auto footprint() const -> float { return metal::max(metal::fast::length(dx), metal::fast::length(dy)); }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto surface_frame(const Surface_location location) -> metal::float3x3 {
-    const float3 tangent = safe_normalize(location.dx);
-    const float3 normal = safe_normalize(metal::cross(location.dx, location.dy));
-    return metal::length_squared(normal) > 0.0F ? metal::float3x3(tangent, metal::cross(normal, tangent), normal) : metal::float3x3(1.0F);
-}
-
-static inline auto surface_seed(const float2 words) -> uint { return uint(words.x) | (uint(words.y) << 16U); }
-
-static inline auto height_differential(const float2 slope, const float2 span) -> float4 {
-    const float2 gradient = slope / metal::max(span, 1e-6F);
-    return float4(safe_normalize(float3(-gradient, 1.0F)), metal::length_squared(gradient));
-}
 
 static inline auto sky_coordinate(const float3 heading, const float3 sun) -> float2 {
     const float azimuth = metal::acos(metal::clamp(metal::dot(safe_normalize(heading.xz), safe_normalize(sun.xz)), -1.0F, 1.0F)) * M_1_PI_F;

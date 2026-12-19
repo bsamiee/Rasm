@@ -43,6 +43,28 @@ struct EffectsOracleTests {
         await #expect(throws: RenderingError(.unmet(.argument(key)))) { _ = try await renderer.run([ambiguous]) }
     }
 
+    @Test(.tags(.metal), .metal4) func bakedSatinRepeatsItsAuthoredCellsAcrossTheOrigin() async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        let weave = MaterialEffect.Weave.satin
+        let samples = 4
+        let width = weave.columns * samples
+        let height = weave.rows * samples
+        func plane() throws -> any MTLTexture { try device.makeTexture(width: width * 3, height: height * 3, pixelFormat: .rgba32Float) }
+        let masks = try plane()
+        let cloth = MaterialEffect(
+            pattern: .fabric(weave: weave, threadsPerMeter: .one, twist: 0, threadHeight: 0.001, warp: .white, weft: .black), origin: SIMD3(-Float(weave.columns), -Float(weave.rows), 0))
+        let pass = try cloth.bake(metersPerTexel: 1 / Float(samples), into: (plane(), plane(), plane(), masks))
+        _ = try await renderer.run([pass])
+        let fields = try masks.texels(as: SIMD4<Float>.self)
+        let expected = fields.indices.map { index in
+            let (y, x) = index.quotientAndRemainder(dividingBy: masks.width)
+            return weave.warpOnTop[(y % height) / samples * weave.columns + (x % width) / samples]
+        }
+        let warp = fields.map { $0.x > 0.5 }
+        expectNoDifference(warp, expected)
+    }
+
     @Test(.tags(.metal), .metal4) func drawsWithStageLocalAndSharedBufferSlots() async throws {
         let device = try MetalDevice.current
         let renderer = try Renderer.shared(for: device)

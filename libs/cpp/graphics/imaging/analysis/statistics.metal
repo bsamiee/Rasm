@@ -3,6 +3,7 @@
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -366,11 +367,15 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     stride <= 256U ? gathered() : accumulated(bins);
 }
 
-[[kernel]] void histogram_counts(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant metal_grid_origin& origin [[buffer(1)]], const device uint* bins [[buffer(2)]]) {
+template <typename Channel>
+[[kernel]] void histogram_counts(metal::texture2d<Channel, metal::access::write> output [[texture(0)]], constant metal_grid_origin& origin [[buffer(1)]], const device uint* bins [[buffer(2)]]) {
     const uint2 position = grid_position(origin);
     const uint4 slots = uint4(0U, 1U, 2U, 3U) * output.get_width() + position.x;
-    output.write(float4(uint4(bins[slots.x], bins[slots.y], bins[slots.z], bins[slots.w])), position);
+    output.write(metal::vec<Channel, 4>(uint4(bins[slots.x], bins[slots.y], bins[slots.z], bins[slots.w])), position);
 }
+
+INSTANTIATE_KERNEL("histogram_counts", histogram_counts, float);
+INSTANTIATE_KERNEL("histogram_integer_counts", histogram_counts, uint);
 
 [[kernel]] void waveform(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Waveform_parameters& parameters [[buffer(0)]]) {

@@ -1,4 +1,5 @@
 public import Color
+internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 
@@ -154,17 +155,28 @@ public enum ImageScope: Sendable {
     }
 
     public static func histogram(
-        from source: any MTLTexture, into target: any MTLTexture, binsPerStop: Int32, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat
+        from source: any MTLTexture, into target: any MTLTexture, binsPerStop: Float, exposure: (reference: Float, firstStop: Float)? = nil,
+        luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat
     ) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
-        try RenderingError.require(binsPerStop > 0 && target.height == 1, .parameters)
+        let resolveName: String =
+            switch target.pixelFormat {
+            case .rgba32Uint: "histogram_integer_counts"
+            case .rgba32Float: "histogram_counts"
+            default: throw RenderingError(.unmet(.pixelFormat(target.pixelFormat)))
+            }
+        let (reference, origin) = exposure ?? (1, 0)
+        let floor = reference * exp2(origin)
+        try RenderingError.require(source.device === target.device, .sameDevice)
+        try RenderingError.require(source.textureType == .type2D && target.textureType == .type2D, .textureType(.type2D))
+        try RenderingError.require(target.height == 1 && binsPerStop.isFinite && binsPerStop > 0 && reference.isFinite && reference > 0 && floor.isNormal, .parameters)
         let settings = HistogramAccumulate(
-            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), binsPerStop: Float(binsPerStop), bins: UInt32(target.width), floor: 1, reference: 1, origin: 0, linearSpan: 1)
+            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), binsPerStop: binsPerStop, bins: UInt32(target.width), floor: floor, reference: reference, origin: origin,
+            linearSpan: exposure == nil ? 1 : 0)
         let counters = try target.device.buffer(of: SIMD4<UInt32>.self, count: target.width)
         let clear = Pass.fill(counters, range: 0..<counters.length, value: 0)
         let extent = MTLSize(width: source.width, height: source.height, depth: 1)
         let accumulate = Pass("histogram_accumulate", bindings: Pass.bindings([source], buffers: [.value(settings), ImageGPU.origin, .buffer(counters)]), library: .rendering, grid: .threads(extent))
-        let resolve = Pass("histogram_counts", bindings: [.texture(0): .texture(target), .buffer(1): ImageGPU.origin, .buffer(2): .buffer(counters)], library: .rendering)
+        let resolve = Pass(resolveName, bindings: [.texture(0): .texture(target), .buffer(1): ImageGPU.origin, .buffer(2): .buffer(counters)], library: .rendering)
         return [clear, accumulate, resolve]
     }
 

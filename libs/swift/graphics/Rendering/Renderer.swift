@@ -24,7 +24,7 @@ private struct Dispatch: Sendable {
         arguments.threadgroupMemory.forEach { binding in scope.encoder.setThreadgroupMemoryLength(binding.length, index: binding.index) }
         switch grid {
         case .threads(let threads, _): scope.encoder.dispatchThreads(threadsPerGrid: threads, threadsPerThreadgroup: group)
-        case .threadgroups(let groups, _): scope.encoder.dispatchThreadgroups(threadgroupsPerGrid: groups, threadsPerThreadgroup: group)
+        case .threadgroups(let groups, _), .cooperative(let groups, _): scope.encoder.dispatchThreadgroups(threadgroupsPerGrid: groups, threadsPerThreadgroup: group)
         case .indirect(let buffer, let offset): scope.encoder.dispatchThreads(indirectBuffer: buffer.gpuAddress + UInt64(offset))
         }
     }
@@ -667,7 +667,7 @@ public final class Renderer: Sendable {
                             alignment: MemoryLayout<MTLDispatchThreadsIndirectArguments>.alignment)
                     )
                 }()
-            case .threads, .threadgroups: (try Self.threadgroupSize(for: grid, pipeline: pipeline), nil)
+            case .threads, .threadgroups, .cooperative: (try Self.threadgroupSize(for: grid, pipeline: pipeline), nil)
             }
         let memoryLimit = device.maxThreadgroupMemoryLength
         let dynamicMemory = bound.threadgroupMemory.reduce(pipeline.staticThreadgroupMemoryLength) { total, binding in binding.length <= memoryLimit - total ? total + binding.length : memoryLimit + 1
@@ -705,6 +705,11 @@ public final class Renderer: Sendable {
             extent = threads
             group = stated ?? (requiresGroup ? required : MTLSize(width: width, height: height, depth: 1))
         case .threadgroups(let groups, let threads): (extent, group) = (groups, threads)
+        case .cooperative(let groups, let simdgroups):
+            let width = pipeline.threadExecutionWidth
+            try RenderingError.require(simdgroups > 0 && simdgroups <= maximum / width, .parameters)
+            extent = groups
+            group = MTLSize(width: simdgroups * width, height: 1, depth: 1)
         case .indirect: (extent, group) = (MTLSize(width: 1, height: 1, depth: 1), MTLSize(width: 1, height: 1, depth: 1))
         }
         let matches = !requiresGroup || (group.width, group.height, group.depth) == (required.width, required.height, required.depth)

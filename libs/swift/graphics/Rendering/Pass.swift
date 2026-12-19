@@ -182,6 +182,7 @@ public struct Pass: Sendable {
     public enum Grid: Sendable {
         case threads(MTLSize, threadsPerThreadgroup: MTLSize? = nil)
         case threadgroups(MTLSize, threadsPerThreadgroup: MTLSize)
+        case cooperative(MTLSize, simdgroups: Int)
         case indirect(arguments: any MTLBuffer, offset: Int = 0)
     }
 

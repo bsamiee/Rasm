@@ -9,13 +9,6 @@ public struct WorldTexture: Equatable, Sendable {
     public enum Map: Sendable {
         case color
         case tangentNormal
-
-        fileprivate var kernel: String {
-            switch self {
-            case .color: "world_texture_color"
-            case .tangentNormal: "world_texture_normal"
-            }
-        }
     }
 
     public var tileSize: Float
@@ -44,15 +37,27 @@ public struct WorldTexture: Equatable, Sendable {
     }
 
     public func encode(
-        image: any MTLTexture, as map: Map, positions: any MTLTexture, normals: any MTLTexture, objectIDs: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph
+        image: any MTLTexture, as map: Map, positions: any MTLTexture, normals: any MTLTexture, objectIDs: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph,
+        charts: (any MTLTexture)? = nil
     ) throws(RenderingError) {
-        let surfaces = [positions, normals, objectIDs]
-        try RenderingError.require(surfaces.allSatisfy { ($0.width, $0.height) == (output.width, output.height) }, .matchingExtent)
+        let device = graph.commandQueue.device
+        let textures = [positions, normals, objectIDs, image, charts]
+        try output.validateWrite(inputs: textures.compactMap(\.self), device: device, matchingSize: false)
+        try RenderingError.require([positions, normals, objectIDs, charts].compactMap(\.self).allSatisfy { ($0.width, $0.height) == (output.width, output.height) }, .matchingExtent)
         try RenderingError.require([.r8Uint, .r16Uint, .r32Uint].contains(objectIDs.pixelFormat), .pixelFormat(objectIDs.pixelFormat))
-        try output.validateField(inputs: surfaces + [image], device: graph.commandQueue.device, matchingSize: false)
+        try charts?.validateField(inputs: [], device: device, formats: [.r32Uint])
+        try RenderingError.require(device.supports32BitFloatFiltering || ![.r32Float, .rg32Float, .rgba32Float].contains(image.pixelFormat), .pixelFormat(image.pixelFormat))
+        let kernel =
+            switch map {
+            case .color: "world_texture_color"
+            case .tangentNormal where image.pixelFormat.appliesSRGBTransfer: throw RenderingError(.unmet(.pixelFormat(image.pixelFormat)))
+            case .tangentNormal where ![.rgba8Snorm, .rgba16Snorm, .rgba16Float, .rgba32Float].contains(output.pixelFormat): throw RenderingError(.unmet(.pixelFormat(output.pixelFormat)))
+            case .tangentNormal: "world_texture_normal"
+            }
         let record = WorldTextureRecord(
-            origin: SIMD4(origin, 0), tile: max(tileSize, 0.000001), sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians), variation: min(max(variation, 0), 1), seed: seed,
-            rotation_variation: min(max(rotationVariation ?? variation, 0), 1), blend_exponent: min(max(blendExponent, 0.25), 16), normal_strength: max(normalStrength, 0))
-        try EffectLibrary.encode([EffectLibrary.pass(map.kernel, textures: [output] + surfaces + [image], buffers: [.value(record)])], into: &graph)
+            origin: SIMD4(origin, 0), tile: tileSize.isFinite && tileSize > 0 ? tileSize : 0.000001, sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians),
+            variation: min(max(variation, 0), 1), seed: seed, rotation_variation: min(max(rotationVariation ?? variation, 0), 1), blend_exponent: min(max(blendExponent, 0.25), 16),
+            normal_strength: max(normalStrength, 0))
+        try EffectLibrary.encode([EffectLibrary.pass(kernel, textures: [output] + textures, buffers: [.value(record)])], into: &graph)
     }
 }

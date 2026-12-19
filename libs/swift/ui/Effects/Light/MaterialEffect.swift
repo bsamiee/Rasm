@@ -7,12 +7,6 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum MaterialFunction: String, EffectFunction {
-    enum Placement: String {
-        case planar
-        case projected
-        case layered
-    }
-
     case paper
     case timber
     case stone
@@ -148,8 +142,17 @@ public struct MaterialEffect: DrawnEffect {
         case ceramic(tileSize: SIMD2<Float>, joint: Float, depth: Float, crackleScale: Float, crackleWidth: Float, pooling: Float, crackle: Float, glaze: Color, absorption: Color, mortar: Color)
         case terrazzo(chipSize: ClosedRange<Float>, density: Float, chipRelief: Float, binder: Color, chips: [Color])
         case machined(direction: Machining, center: SIMD2<Float>, angle: Float, grooveSpacing: Float, grooveDepth: Float, tint: Color)
-        case lit(base: Color? = nil, colorRelief: Float = 0)
-        case thinFilm(MaterialLighting.Film, base: Color? = nil, angle: Float = 0, thicknessVariation: Float = 0)
+        case lit(base: Color? = nil, colorReliefMeters: Float = 0)
+        case thinFilm(MaterialLighting.Film, base: Color? = nil, angleRadians: Float = 0, thicknessVariationMicrometers: Float = 0)
+
+        public var requiresBakeSource: Bool {
+            switch self {
+            case .lit(let base, let relief): base == nil || relief != 0
+            case .thinFilm(_, let base, _, let variation): base == nil || variation != 0
+            case .liquidMetal(_, _, _, _, .alphaMask, _): true
+            case .paper, .timber, .stone, .concrete, .masonry, .fabric, .liquidMetal, .metalFlake, .ceramic, .terrazzo, .machined: false
+            }
+        }
     }
 
     public var pattern: Pattern
@@ -186,62 +189,103 @@ public struct MaterialEffect: DrawnEffect {
 
     public var authoredColors: Set<Color> { pattern.authoredColors.union(lighting.lights.prefix(MaterialLighting.lightCapacity).map(\.color)).union([lighting.sky, lighting.horizon, lighting.strip]) }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { draw(layered: true, context: context) }
-
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        try RenderingError.require((source.width, source.height) == (destination.width, destination.height), .matchingExtent)
-        try encode(.layered, to: destination, context: context, into: &graph, source: source)
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        let finish = finish(scale: metersPerPoint, context: context)
+        return pattern.draw(finish: finish.record, lights: finish.lights, hasSource: true, context: context)
     }
 
     public func encode(
-        to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, channels: MaterialChannels = .lit, context: EffectContext = .idle
+        source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, into graph: inout PassGraph
+    ) throws(RenderingError) { try encode(.layered(source), to: destination, context: context, into: &graph) }
+
+    public func encode(
+        to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, charts: (any MTLTexture)? = nil, channels: MaterialChannels = .lit, context: EffectContext = .idle
     ) throws(RenderingError) {
         try RenderingError.require(channels.isColor || !output.pixelFormat.appliesSRGBTransfer, .pixelFormat(output.pixelFormat))
-        try RenderingError.require(positions.map { ($0.width, $0.height) == (output.width, output.height) } ?? true, .matchingExtent)
-        try encode(positions == nil ? .planar : .projected, to: output, context: context, into: &graph, positions: positions, channels: channels)
+        try charts?.validateField(inputs: [], device: graph.commandQueue.device, formats: [.r32Uint])
+        let placement: Placement =
+            switch (positions, charts) {
+            case (let positions?, let charts): .projected(positions, charts: charts)
+            case (nil, nil): .planar
+            case (nil, .some): throw .init(.unmet(.requiredInput))
+            }
+        try encode(placement, to: output, context: context, into: &graph, channels: channels)
+    }
+
+    public func bake(
+        metersPerTexel: Float, into targets: (base: any MTLTexture, properties: any MTLTexture, direction: any MTLTexture, features: any MTLTexture), source: (any MTLTexture)? = nil,
+        projection: (positions: any MTLTexture, charts: (any MTLTexture)?)? = nil, context: EffectContext = .idle
+    ) throws(RenderingError) -> Pass {
+        try RenderingError.require(source != nil || !pattern.requiresBakeSource, .requiredInput)
+        try RenderingError.require(projection != nil || metersPerTexel.isFinite && metersPerTexel > 0, .parameters)
+        let outputs = [targets.base, targets.properties, targets.direction, targets.features]
+        let rgba: [MTLPixelFormat] = [.rgba16Float, .rgba32Float]
+        let inputs: [(texture: (any MTLTexture)?, formats: [MTLPixelFormat])] = [(projection?.positions, [.rgba32Float]), (projection?.charts, [.r32Uint]), (source, rgba)]
+        let textures = inputs.map(\.texture)
+        let reads = textures.compactMap(\.self)
+        let bindings = outputs.map { (texture: Optional.some($0), formats: rgba) } + inputs
+        try RenderingError.require(outputs.allSatisfy { ($0.width, $0.height) == (targets.base.width, targets.base.height) }, .matchingExtent)
+        try PassResourceUsage.validateTextureBindings(outputs.map { .init(resource: $0, access: .write(stages: .dispatch)) })
+        switch bindings.first(where: { entry in entry.texture.map { !entry.formats.contains($0.pixelFormat) } ?? false })?.texture {
+        case let texture?: throw .init(.unmet(.pixelFormat(texture.pixelFormat)))
+        case nil: ()
+        }
+        _ = try outputs.map { texture throws(RenderingError) in try texture.validateWrite(inputs: reads, device: targets.base.device) }
+        let finish = finish(scale: metersPerTexel, context: context, illuminated: false)
+        let material = pattern.draw(finish: finish.record, lights: finish.lights, hasSource: source != nil, context: context)
+        return Pass("bake_\(material.function.name)", bindings: Pass.bindings(outputs.map(Optional.some) + textures, buffers: [.bytes(Array(material.record), accesses: [])]), library: .rendering)
     }
 
     public func encode(
         base: any MTLTexture, geometry: any MTLTexture, geometryKind: Geometry, to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle,
         sourceColorSpace: PixelColorSpace? = nil
     ) throws(RenderingError) {
-        try output.validateField(inputs: [base, geometry], device: graph.commandQueue.device)
+        try output.validateWrite(inputs: [base, geometry], device: graph.commandQueue.device)
         let (height, normals): (Float, UInt32) =
             switch geometryKind {
             case .height(let scale): (scale, 0)
             case .normal: (0, 1)
             }
+        let finish = finish(scale: metersPerPoint * Float(context.pixelLength), context: context)
         let record = ReliefMapRecord(
-            finish: finish(scale: metersPerPoint * Float(context.pixelLength), context: context), height: height, normals: normals,
-            source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding, destination: context.destination.stored(in: output.pixelFormat).displayEncoding)
-        let lights = Data(elements: lighting.lights(in: context))
-        let pass = EffectLibrary.pass("relief_map", textures: [output, base, geometry], buffers: [.value(record), .bytes(lights.isEmpty ? [0] : Array(lights))])
+            finish: finish.record, height: height, normals: normals, source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding,
+            destination: context.destination.stored(in: output.pixelFormat).displayEncoding)
+        let pass = EffectLibrary.pass("relief_map", textures: [output, base, geometry], buffers: [.value(record), finish.lights.isEmpty ? .value(FinishLightRecord()) : .bytes(Array(finish.lights))])
         try EffectLibrary.encode([pass], into: &graph)
     }
 
     // --- [RECORDS]
 
-    private func encode(
-        _ placement: MaterialFunction.Placement, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph, source: (any MTLTexture)? = nil, positions: (any MTLTexture)? = nil,
-        channels: MaterialChannels = .lit
-    ) throws(RenderingError) {
-        try output.validateField(inputs: [source, positions].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
-        let record = draw(layered: placement == .layered, context: context).record
+    private enum Placement {
+        case planar
+        case projected(any MTLTexture, charts: (any MTLTexture)?)
+        case layered(any MTLTexture)
+    }
+
+    private func encode(_ placement: Placement, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph, channels: MaterialChannels = .lit) throws(RenderingError) {
+        let device = graph.commandQueue.device
+        let (prefix, source, geometry): (String, (any MTLTexture)?, [(any MTLTexture)?]) =
+            switch placement {
+            case .planar: ("planar", nil, [nil])
+            case .projected(let positions, let charts): ("projected", nil, [positions, charts])
+            case .layered(let source): ("layered", source, [nil])
+            }
+        let textures = [source] + geometry
+        try output.validateWrite(inputs: textures.compactMap(\.self), device: device)
+        let finish = finish(scale: metersPerPoint, context: context, illuminated: channels == .lit)
+        let material = pattern.draw(finish: finish.record, lights: finish.lights, hasSource: source != nil, context: context)
+        let buffers: [Pass.Argument] = [.value(EffectFrameRecord(context, in: output.pixelFormat, size: material.record.count)), .bytes(Array(material.record), accesses: [])]
         let tiles = Pass.Grid.threads(MTLSize(width: output.width, height: output.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-        let pass = EffectLibrary.pass(
-            "\(placement.rawValue)_\(pattern.function.rawValue)", textures: [output, source, positions],
-            buffers: [.value(EffectFrameRecord(context, in: output.pixelFormat, size: record.count)), .bytes(Array(record), accesses: [])], constants: [0: .uint32(channels.rawValue)], grid: tiles)
-        try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(pattern.function.rawValue)")
+        let pass = EffectLibrary.pass("\(prefix)_\(material.function.name)", textures: [output] + textures, buffers: buffers, constants: [0: .uint32(channels.rawValue)], grid: tiles)
+        try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(material.function.name)")
     }
 
-    private func finish(scale: Float, context: EffectContext) -> SurfaceFinishRecord {
-        lighting.record(film: pattern.film, origin: origin, scale: scale, opacity: opacity, seed: seed, reliefStrength: reliefStrength, projectedScale: projectedScale, context: context)
-    }
-
-    private func draw(layered: Bool, context: EffectContext) -> EffectDraw {
-        pattern.draw(finish: finish(scale: metersPerPoint, context: context), lights: Data(elements: lighting.lights(in: context)), layered: layered, context: context)
+    private func finish(scale: Float, context: EffectContext, illuminated: Bool = true) -> (record: SurfaceFinishRecord, lights: Data) {
+        let lights = illuminated ? lighting.lights(in: context) : []
+        let record = lighting.record(
+            film: pattern.film, origin: origin, scale: scale, opacity: opacity, seed: seed, reliefStrength: reliefStrength, projectedScale: projectedScale, lightCount: UInt32(lights.count),
+            illuminated: illuminated, context: context)
+        return (record, Data(elements: lights))
     }
 }
 
@@ -259,29 +303,6 @@ extension MaterialEffect.Pattern {
         }
     }
 
-    fileprivate var function: MaterialFunction {
-        switch self {
-        case .paper: .paper
-        case .timber: .timber
-        case .stone: .stone
-        case .concrete: .concrete
-        case .masonry(.flemish, _, _, _, _, _, _, _, _): .flemishBond
-        case .masonry(.herringbone, _, _, _, _, _, _, _, _): .herringbone
-        case .masonry(.patterned(let courses), _, _, _, _, _, _, _, _) where !courses.isEmpty: .patternedBond
-        case .masonry: .runningBond
-        case .fabric: .fabric
-        case .liquidMetal: .liquidMetal
-        case .metalFlake: .metalFlake
-        case .ceramic: .ceramic
-        case .terrazzo: .terrazzo
-        case .machined(.linear, _, _, _, _, _): .linearMachining
-        case .machined(.circular, _, _, _, _, _): .circularMachining
-        case .machined(.crossed, _, _, _, _, _): .crossedMachining
-        case .lit: .lit
-        case .thinFilm: .thinFilm
-        }
-    }
-
     fileprivate var film: MaterialLighting.Film? {
         switch self {
         case .thinFilm(let film, _, _, _): film
@@ -289,43 +310,47 @@ extension MaterialEffect.Pattern {
         }
     }
 
-    fileprivate func draw(finish: SurfaceFinishRecord, lights: Data, layered: Bool, context: EffectContext) -> EffectDraw {
+    fileprivate func draw(finish: SurfaceFinishRecord, lights: Data, hasSource: Bool, context: EffectContext) -> EffectDraw {
         let least: Float = 0.000001
         let color = context.resolveLinearSRGB
         let unit: (Float) -> Float = { value in min(max(value, 0), 1) }
         let positive: (SIMD2<Float>) -> SIMD2<Float> = { value in pointwiseMax(value, SIMD2(repeating: least)) }
-        let sourced: (Color?) -> UInt32 = { base in base == nil && layered ? 1 : 0 }
+        let sourced: (Color?) -> UInt32 = { base in base == nil && hasSource ? 1 : 0 }
+        func pack(_ function: MaterialFunction, _ record: some BitwiseCopyable, extra: Data? = nil) -> EffectDraw { EffectDraw(function, record, payload: extra.map { lights + $0 } ?? lights) }
         switch self {
         case .paper(let scale, let tooth, let fiber, let laid, let folds, let tint):
             let creases = folds.prefix(8).map { fold in PaperFoldRecord(center: fold.center, angle: Float(fold.angle.radians), relief: fold.relief) }
             let record = PaperRecord(finish: finish, tint: color(tint), scale: max(scale, least), tooth: max(tooth, 0), fiber: max(fiber, 0), laid: max(laid, least), folds: UInt32(creases.count))
-            return EffectDraw(function, record, payload: lights + Data(elements: creases))
+            return pack(.paper, record, extra: Data(elements: creases))
         case .timber(let size, let joint, let species, let angle, let contrast, let age, let early, let late, let patina):
             let record = TimberRecord(
                 finish: finish, earlywood: color(early), latewood: color(late), patina: color(patina), board: positive(size), joint: max(joint, 0), cutAngle: angle,
                 ringSpacing: max(species.ringSpacing, least), latewoodFraction: min(max(species.latewoodFraction, 0.02), 0.98), fiberDistortion: max(species.fiberDistortion, 0),
                 poreDepth: max(species.poreDepth, 0), rayVisibility: max(species.rayVisibility, 0), contrast: max(contrast, 0), age: max(age, 0))
-            return EffectDraw(function, record, payload: lights)
+            return pack(.timber, record)
         case .stone(let scale, let sharpness, let slab, let mirrored, let ground, let cloud, let vein):
             let record = StoneRecord(
                 finish: finish, ground: color(ground), cloud: color(cloud), vein: color(vein), slab: positive(slab), veinScale: max(scale, least), sharpness: max(sharpness, 1),
                 bookmatched: mirrored ? 1 : 0)
-            return EffectDraw(function, record, payload: lights)
+            return pack(.stone, record)
         case .concrete(let panel, let holes, let tie, let board, let relief, let joint, let pitch, let density, let angle, let strength, let base, let stain, let recess):
             let record = ConcreteRecord(
                 finish: finish, base: color(base), stain: color(stain), recess: color(recess), panel: positive(panel), ties: SIMD2<Float>(holes), tieRadius: max(tie, 0), boardWidth: max(board, least),
                 boardRelief: unit(relief), jointWidth: max(joint, least), porePitch: max(pitch, least), poreDensity: unit(density), stainAngle: angle, stainStrength: unit(strength))
-            return EffectDraw(function, record, payload: lights)
+            return pack(.concrete, record)
         case .masonry(let bond, let size, let origin, let stagger, let mortar, let depth, let light, let dark, let joints):
-            let courses: [MasonryCourseRecord] =
+            let (function, courses): (MaterialFunction, [MasonryCourseRecord]) =
                 switch bond {
-                case .patterned(let courses): courses.prefix(32).map { course in MasonryCourseRecord(offset: course.offset, brickWidth: max(course.brickWidth, 0.1)) }
-                case .running, .flemish, .herringbone: []
+                case .patterned(let courses) where !courses.isEmpty:
+                    (.patternedBond, courses.prefix(32).map { course in MasonryCourseRecord(offset: course.offset, brickWidth: max(course.brickWidth, 0.1)) })
+                case .running, .patterned: (.runningBond, [])
+                case .flemish: (.flemishBond, [])
+                case .herringbone: (.herringbone, [])
                 }
             let record = MasonryRecord(
                 finish: finish, light: color(light), dark: color(dark), mortar: color(joints), module: positive(size), origin: origin, stagger: stagger, mortarWidth: max(mortar, least),
                 depth: max(depth, 0), courses: UInt32(courses.count))
-            return EffectDraw(function, record, payload: lights + Data(elements: courses))
+            return pack(function, record, extra: Data(elements: courses))
         case .fabric(let weave, let counts, let twist, let height, let warp, let weft):
             let words = (0..<Int(shader_weave_words)).map { word in
                 weave.warpOnTop.dropFirst(word * 32).prefix(32).enumerated().reduce(UInt32.zero) { bits, cell in bits | (cell.element ? 1 << UInt32(cell.offset) : 0) }
@@ -334,7 +359,7 @@ extension MaterialEffect.Pattern {
                 finish: finish, warp: color(warp), weft: color(weft), threads: pointwiseMax(counts, SIMD2(repeating: 1)), twist: twist, threadHeight: max(height, 0),
                 warpShare: Float(weave.warpOnTop.count(where: \.self)) / Float(weave.warpOnTop.count), columns: UInt32(weave.columns), rows: UInt32(weave.rows),
                 warpOnTop: (words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]))
-            return EffectDraw(function, record, payload: lights)
+            return pack(.fabric, record)
         case .liquidMetal(let speed, let scale, let displacement, let radius, let shape, let tint):
             let (center, extent, masked): (SIMD2<Float>, SIMD2<Float>, UInt32) =
                 switch shape {
@@ -344,30 +369,36 @@ extension MaterialEffect.Pattern {
             let record = LiquidMetalRecord(
                 finish: finish, tint: color(tint), center: center, halfExtent: extent, speed: speed, flowScale: max(scale, least), displacement: max(displacement, 0), radius: max(radius, least),
                 masked: masked)
-            return EffectDraw(function, record, payload: lights)
+            return pack(.liquidMetal, record)
         case .metalFlake(let pitch, let density, let radius, let roughness, let base, let light, let dark):
             let record = MetalFlakeRecord(
                 finish: finish, binder: color(base), light: color(light), dark: color(dark), pitch: max(pitch, least), density: unit(density), flakeRadius: min(max(radius, 0), 0.45),
                 flakeRoughness: min(max(roughness, 0.05), 1))
-            return EffectDraw(function, record, payload: lights)
+            return pack(.metalFlake, record)
         case .ceramic(let tile, let edge, let depth, let scale, let width, let pool, let crackle, let glaze, let absorption, let mortar):
             let record = CeramicRecord(
                 finish: finish, glaze: color(glaze), absorption: color(absorption), mortar: color(mortar), tile: positive(tile), joint: max(edge, least), depth: max(depth, least),
                 crackleScale: max(scale, least), crackleWidth: max(width, 0), pooling: max(pool, 0), crackle: unit(crackle))
-            return EffectDraw(function, record, payload: lights)
+            return pack(.ceramic, record)
         case .terrazzo(let size, let density, let relief, let binder, let chips):
             let palette = chips.isEmpty ? [binder] : Array(chips.prefix(32))
             let record = TerrazzoRecord(
                 finish: finish, binder: color(binder), smallestChip: max(size.lowerBound, least), largestChip: max(size.upperBound, least), density: unit(density), chipRelief: relief,
                 chips: UInt32(palette.count))
-            return EffectDraw(function, record, payload: lights + Data(elements: palette.map(color)))
-        case .machined(_, let center, let angle, let groove, let depth, let tint):
+            return pack(.terrazzo, record, extra: Data(elements: palette.map(color)))
+        case .machined(let direction, let center, let angle, let groove, let depth, let tint):
+            let function: MaterialFunction =
+                switch direction {
+                case .linear: .linearMachining
+                case .circular: .circularMachining
+                case .crossed: .crossedMachining
+                }
             let record = MachinedRecord(finish: finish, tint: color(tint), center: center, angle: angle, grooveSpacing: max(groove, least), grooveDepth: max(depth, 0))
-            return EffectDraw(function, record, payload: lights)
-        case .lit(let base, let relief): return EffectDraw(function, LitRecord(finish: finish, base: color(base ?? .white), relief: relief, sourced: sourced(base)), payload: lights)
+            return pack(function, record)
+        case .lit(let base, let relief): return pack(.lit, LitRecord(finish: finish, base: color(base ?? .white), relief: relief, sourced: sourced(base)))
         case .thinFilm(_, let base, let angle, let variation):
             let record = ThinFilmRecord(finish: finish, base: color(base ?? .black), cosine: Float(cos(Double(angle))), variation: variation, sourced: sourced(base))
-            return EffectDraw(function, record, payload: lights)
+            return pack(.thinFilm, record)
         }
     }
 }

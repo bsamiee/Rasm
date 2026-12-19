@@ -36,31 +36,31 @@ public struct MaterialLighting: Equatable, Sendable {
     }
 
     public struct Film: Equatable, Sendable {
-        public var thickness: Float
+        public var thicknessMicrometers: Float
         public var refractiveIndex: Float
         public var substrateIndex: Float
         public var strength: Float
 
-        public init(thickness: Float, refractiveIndex: Float, substrateIndex: Float, strength: Float = 1) {
-            self.thickness = thickness
+        public init(thicknessMicrometers: Float, refractiveIndex: Float, substrateIndex: Float, strength: Float = 1) {
+            self.thicknessMicrometers = thicknessMicrometers
             self.refractiveIndex = refractiveIndex
             self.substrateIndex = substrateIndex
             self.strength = strength
         }
 
-        internal var record: FinishFilmRecord {
-            FinishFilmRecord(thickness: max(thickness, 0), refractiveIndex: max(refractiveIndex, 1.001), substrateIndex: max(substrateIndex, 1.001), strength: min(max(strength, 0), 1))
+        fileprivate func record(opacity: Float = 1) -> FinishFilmRecord {
+            FinishFilmRecord(
+                thickness: max(thicknessMicrometers, 0), refractiveIndex: max(refractiveIndex, 1.001), substrateIndex: max(substrateIndex, 1.001),
+                strength: min(max(strength, 0), 1) * min(max(opacity, 0), 1))
         }
 
         public func encode(
             base: any MTLTexture, thicknessAndCosine: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph, opacity: Float = 1, context: EffectContext = .idle,
             sourceColorSpace: PixelColorSpace? = nil
         ) throws(RenderingError) {
-            try output.validateField(inputs: [base, thicknessAndCosine], device: graph.commandQueue.device)
-            var film = record
-            film.strength *= min(max(opacity, 0), 1)
+            try output.validateWrite(inputs: [base, thicknessAndCosine], device: graph.commandQueue.device)
             let record = FilmMapRecord(
-                film: film, source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding,
+                film: self.record(opacity: opacity), source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding,
                 destination: context.destination.stored(in: output.pixelFormat).displayEncoding)
             try EffectLibrary.encode([EffectLibrary.pass("film_map", textures: [output, base, thicknessAndCosine], buffers: [.value(record)])], into: &graph)
         }
@@ -107,16 +107,18 @@ public struct MaterialLighting: Equatable, Sendable {
     internal func lights(in context: EffectContext) -> [FinishLightRecord] { lights.prefix(Self.lightCapacity).map { $0.record(in: context) } }
 
     internal func record(
-        film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, reliefStrength: Float, projectedScale: Float, context: EffectContext
+        film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, reliefStrength: Float, projectedScale: Float, lightCount: UInt32, illuminated: Bool,
+        context: EffectContext
     ) -> SurfaceFinishRecord {
         let index = Double(refractiveIndex.isFinite ? max(refractiveIndex, 1) : 1.5)
         let reflectance = (index - 1) / (index + 1)
         return SurfaceFinishRecord(
-            film: (override ?? film)?.record ?? FinishFilmRecord(thickness: 0, refractiveIndex: 1, substrateIndex: 1, strength: 0), origin: SIMD4(origin, 0), sky: context.resolveLinearSRGB(sky),
-            horizon: context.resolveLinearSRGB(horizon), strip: context.resolveLinearSRGB(strip), scale: max(scale, 0.000001), opacity: min(max(opacity, 0), 1),
-            roughness: min(max(roughness, 0.05), 1), metalness: min(max(metalness, 0), 1), anisotropy: min(max(anisotropy, -0.99), 0.99), clearCoat: min(max(clearCoat, 0), 1),
-            coatRoughness: min(max(coatRoughness, 0.05), 1), sheen: min(max(sheen, 0), 1), environment: max(environment, 0), roughnessFromSlope: max(roughnessFromSlope, 0),
-            lights: UInt32(min(lights.count, Self.lightCapacity)), seed: seed, time: Float(context.time), dielectric_f0: Float(reflectance * reflectance),
-            relief_strength: reliefStrength.isFinite ? max(reliefStrength, 0) : 1, projected_scale: projectedScale.isFinite ? max(projectedScale, Float.ulpOfOne) : 1)
+            film: (override ?? film)?.record() ?? FinishFilmRecord(thickness: 0, refractiveIndex: 1, substrateIndex: 1, strength: 0), origin: SIMD4(origin, 0),
+            sky: illuminated ? context.resolveLinearSRGB(sky) : .zero, horizon: illuminated ? context.resolveLinearSRGB(horizon) : .zero, strip: illuminated ? context.resolveLinearSRGB(strip) : .zero,
+            scale: scale.isFinite && scale > 0 ? scale : 0.000001, opacity: min(max(opacity, 0), 1), roughness: min(max(roughness, 0.05), 1), metalness: min(max(metalness, 0), 1),
+            anisotropy: min(max(anisotropy, -0.99), 0.99), clearCoat: min(max(clearCoat, 0), 1), coatRoughness: min(max(coatRoughness, 0.05), 1), sheen: min(max(sheen, 0), 1),
+            environment: max(environment, 0), roughnessFromSlope: max(roughnessFromSlope, 0), lights: lightCount, seed: seed, time: Float(context.time),
+            dielectric_f0: Float(reflectance * reflectance), relief_strength: reliefStrength.isFinite ? max(reliefStrength, 0) : 1,
+            projected_scale: projectedScale.isFinite && projectedScale > 0 ? projectedScale : 1)
     }
 }

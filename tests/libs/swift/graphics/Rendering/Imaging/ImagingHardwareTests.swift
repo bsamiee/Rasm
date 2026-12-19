@@ -14,6 +14,58 @@ internal import Testing
 @Suite(.tags(.metal), .metal4, .serialized) struct ImagingHardwareTests {
     // --- [TESTS]
 
+    @Test(arguments: [false, true]) func featureProjectionAcrossPartialTiles(spatial: Bool) async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        let inputs = 19
+        let outputs = 35
+        let sites = spatial ? [13, 9, 2] : [37]
+        let field = spatial ? [15, 11, 2] : sites
+        let window = spatial ? [3, 3] : []
+        func tensor(_ shape: [Int], _ element: (Int) -> Float) throws -> any MTLTensor {
+            let descriptor = MTLTensorDescriptor()
+            descriptor.dataType = .float32
+            descriptor.usage = .compute
+            descriptor.dimensions = try #require(MTLTensorExtents(shape))
+            descriptor.strides = MTLTensorExtents(shape.indices.map { shape.prefix($0).reduce(1, *) })
+            let storage = try device.buffer(copying: (0..<shape.reduce(1, *)).map(element).span)
+            return try storage.makeTensor(descriptor: descriptor, offset: 0)
+        }
+        let source = try tensor([inputs] + field) { Float($0) }
+        let kernel = try tensor([outputs, inputs] + window) { index in
+            let (tap, channel) = index.quotientAndRemainder(dividingBy: outputs)
+            return tap == (spatial ? inputs * 7 : 0) + channel % inputs ? 1 : 0
+        }
+        let bias = try tensor([outputs]) { -Float($0) }
+        let target = try tensor([outputs] + sites) { _ in -1 }
+        let pass = try ImageConvolution.features(from: source, weights: kernel, bias: bias, negativeSlope: 0.25, into: target)
+        _ = try await renderer.run([pass])
+        let storage = try #require(target.buffer)
+        let actual = unsafe Array(UnsafeBufferPointer(start: storage.contents().assumingMemoryBound(to: Float.self), count: sites.reduce(outputs, *)))
+        let expected = actual.indices.map { index in
+            let (site, channel) = index.quotientAndRemainder(dividingBy: outputs)
+            let position = spatial ? (site / (13 * 9)) * 15 * 11 + ((site / 13) % 9) * 15 + site % 13 : site
+            let value = Float((position + (spatial ? 31 : 0)) * inputs + channel % inputs - channel)
+            return max(value, 0.25 * value)
+        }
+        let mismatches = actual.indices.filter { actual[$0] != expected[$0] }
+        expectNoDifference(mismatches.count, 0)
+        expectNoDifference(mismatches.first.map { actual[$0] }, mismatches.first.map { expected[$0] })
+    }
+
+    @Test func histogramPreservesOddCountsBeyondFloatPrecision() async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        let side = (1 << ((Float.significandBitCount + 1) / 2)) + 1
+        let image = try device.makeTexture(width: side, height: side, pixelFormat: .r8Unorm, usage: .shaderRead)
+        [UInt8](repeating: 0, count: side * side).withUnsafeBytes { bytes in
+            unsafe image.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: side)
+        }
+        let counts = try device.makeTexture(width: 1, height: 1, pixelFormat: .rgba32Uint, usage: .shaderWrite)
+        _ = try await renderer.run(ImageScope.histogram(from: image, into: counts, binsPerStop: 1))
+        expectNoDifference(try counts.texel(0, 0, as: SIMD4<UInt32>.self), SIMD4(repeating: UInt32(side * side)))
+    }
+
     @Test func preservesDrawableComponentPrecision() throws {
         let contract = PixelContract(drawablePixelFormat: .rgba32Float, colorSpace: .extendedLinearSRGB, dynamicRange: .edr(headroom: 4))
         let queue = try ImagingQueue(device: MetalDevice.current, depth: .double, colorContract: contract)

@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "effect.h"
-#include "materials/material_field.h"
+#include "materials/finish_lighting.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -11,19 +11,17 @@ struct Material_view {
 
     auto operator()(const Site at) const -> half4 {
         const float4 straight = unpremultiply(at.linear(at.color));
-        const float2 dx = metal::dfdx(at.position);
-        const float2 dy = metal::dfdy(at.position);
         const auto finished = [&] {
-            const Material_field field{pattern.record.finish, at.payload};
+            const Illuminated_field field{pattern.record.finish, at.payload};
             const float scale = field.finish.scale;
-            const Surface_location place{float3((at.position - at.bounds.xy) * scale, 0.0F) + field.finish.origin.xyz, float3(dx * scale, 0.0F), float3(dy * scale, 0.0F)};
-            const Surface_material surface = pattern(field, place, straight);
+            const Surface_location place{
+                float3((at.position - at.bounds.xy) * scale, 0.0F) + field.finish.origin.xyz, float3(metal::dfdx(at.position) * scale, 0.0F), float3(metal::dfdy(at.position) * scale, 0.0F)
+            };
+            const Surface_material surface = pattern(field.material(), place, straight);
             const float2 slope = field.finish.relief_strength * float2(metal::dfdx(surface.height), metal::dfdy(surface.height));
-            const float2 span = float2(metal::fast::length(place.dx), metal::fast::length(place.dy));
-            const float4 relief = height_differential(slope, span);
-            const float3 lit = pattern_color(pattern, surface, relief.xyz, relief.w, field, straight);
-            const float4 finish = premultiply(float4(lit, straight.a * surface.color.a));
-            return straight.a > 0.0F ? at.shown(metal::mix(premultiply(straight), finish, field.finish.opacity)) : at.color;
+            const float4 relief = height_relief(height_gradient(place, surface_axes(place), slope));
+            const float3 lit = pattern_color(pattern, surface, relief, field);
+            return straight.a > 0.0F ? at.shown(layered_material(straight, lit, surface.color.a, field.finish.opacity)) : at.color;
         };
         return metal::quad_any(straight.a > 0.0F) ? finished() : at.color;
     }
