@@ -294,7 +294,7 @@ function(set_member_options)
         target_compile_features(${api_target} PRIVATE "$<TARGET_PROPERTY:${target},COMPILE_FEATURES>")
         target_compile_options(
             ${api_target}
-            PRIVATE "$<TARGET_PROPERTY:${target},COMPILE_OPTIONS>" ${includes} -ffreestanding "-Xclang=-emit-symbol-graph" "-Xclang=--symbol-graph-dir=${directory}"
+            PRIVATE "$<TARGET_PROPERTY:${target},COMPILE_OPTIONS>" ${includes} -ffreestanding "SHELL:-Xclang -emit-symbol-graph" "SHELL:-Xclang --symbol-graph-dir=${directory}"
         )
         set_property(SOURCE "${unit}" PROPERTY OBJECT_OUTPUTS "${graph}")
         add_custom_command(

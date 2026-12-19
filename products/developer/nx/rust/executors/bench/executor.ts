@@ -1,5 +1,5 @@
-import { dirname, join, resolve } from 'node:path';
-import { arch, platform } from 'node:process';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import process, { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
@@ -86,7 +86,16 @@ const bench = Object.assign(
                 Effect.all([
                     BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) }),
                     run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout))),
-                ]).pipe(Effect.map(([{ sha, tree }, { build_directory }]) => ({ sha, cwd: resolve(tree, cwd), env: { CARGO_BUILD_BUILD_DIR: build_directory } }))),
+                ]).pipe(
+                    Effect.flatMap(([{ sha, tree }, { build_directory }]) =>
+                        fs.realPath(tree).pipe(
+                            Effect.map((realTree) => {
+                                const basedirs = process.env['SCCACHE_BASEDIRS'];
+                                return { sha, cwd: resolve(tree, cwd), env: { CARGO_BUILD_BUILD_DIR: build_directory, ...(basedirs !== undefined && basedirs.length > 0 && { SCCACHE_BASEDIRS: Array.dedupe([basedirs, tree, realTree]).join(delimiter) }) } };
+                            }),
+                        ),
+                    ),
+                ),
             );
             yield* fs.remove(reports, { recursive: true, force: true });
 

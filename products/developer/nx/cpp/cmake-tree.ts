@@ -627,7 +627,16 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
                 ),
             );
-            const stamp = words.length === 0 ? hashArray([record, hashObject(configuration.read), ...Array.dedupe([...configuration.environment, ...CMakeTree.identity, 'CC', 'CXX', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'VCPKG_BINARY_SOURCES']).map((name) => `${name}=${process.env[name] ?? ''}`)]) : undefined;
+            const stamp =
+                words.length === 0
+                    ? hashArray([
+                          record,
+                          hashObject(configuration.read),
+                          ...Array.dedupe([...configuration.environment, ...CMakeTree.identity, 'CC', 'CXX', 'CMAKE_C_COMPILER_LAUNCHER', 'CMAKE_CXX_COMPILER_LAUNCHER', 'CMAKE_OBJC_COMPILER_LAUNCHER', 'CMAKE_OBJCXX_COMPILER_LAUNCHER', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'VCPKG_BINARY_SOURCES']).map(
+                              (name) => `${name}=${process.env[name] ?? ''}`,
+                          ),
+                      ])
+                    : undefined;
             const prepared = yield* requested !== undefined || stamp === undefined
                 ? Effect.succeedNone
                 : NxWorkspace.decodeFile(RecordFile, record).pipe(

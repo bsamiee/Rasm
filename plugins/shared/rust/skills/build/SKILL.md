@@ -230,8 +230,9 @@ section-timings            = true
 - `RUSTFLAGS` replaces every configured `rustflags` list, so a flag set there repeats the configured ones
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
 - Cargo turns incremental compilation off when `CI` or `TF_BUILD` is set, so CI needs no `CARGO_INCREMENTAL`
-- Shell `RUSTC_WRAPPER` runs rustc through sccache in server mode outside CI without a remote backend, caching dependency `rlib`/`staticlib` and `check`/`clippy` metadata units across worktrees; `SCCACHE_ALLOW_INCREMENTAL=1` passes incremental `dev` and `test` members through uncached without rejecting `CARGO_INCREMENTAL=1`
-- Linux `-Csplit-debuginfo=unpacked` writes `.dwo` files that sccache's Rust backend does not cache, so stepping into cached external dependencies in a debugger needs `SCCACHE_RECACHE=1` or an unset `RUSTC_WRAPPER`
+- Shell `RUSTC_WRAPPER` routes rustc through sccache outside CI without a remote backend, caching `rlib`, `staticlib`, proc-macro, and metadata units
+- `SCCACHE_ALLOW_INCREMENTAL=1` passes incremental `dev` and `test` workspace crates through uncached without failing under `CARGO_INCREMENTAL=1`
+- Linux `-Csplit-debuginfo=unpacked` writes `.dwo` files sccache skips, so debugging cached deps needs `SCCACHE_RECACHE=1` or unset `RUSTC_WRAPPER`
 - `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
 
 Settings held off take the form beside each, by its cause:

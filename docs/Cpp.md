@@ -51,7 +51,7 @@ Generated paths, which Git ignores:
 |  [10]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
 |  [11]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache (64 GiB cap), one server per user |
 |  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
-|  [13]   | `.cache/.build/llvm/lto/`                                | ThinLTO cache of `release` and `xcode` links     |
+|  [13]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
 |  [14]   | `.nx/workspace-data/cpp/`                                | Configure records of `@rasm/nx-cpp`              |
 |  [15]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
 
@@ -94,10 +94,11 @@ Nix and vcpkg ownership:
 Environment variables the flake sets:
 - `VCPKG_FORCE_SYSTEM_BINARIES` makes vcpkg run the flake's CMake and Ninja in place of downloading its own
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
-- `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools and sysroot packages. On macOS it also includes the Rhino SDK, SDK build and deployment target
+- `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools, sysroot, and compiler launchers, adding Rhino SDK, SDK build, and deployment target on macOS
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
 - `VCPKG_ABI_ENVIRONMENT_ID` hashes compiler and sysroot store paths alone, so CMake, Ninja, and vcpkg releases keep port archives
-- `CMAKE_<LANG>_COMPILER_LAUNCHER` sends C-family compiles (vcpkg port builds included, without altering their `VCPKG_ENV_PASSTHROUGH` ABI hashes) through sccache outside CI without a remote backend, and seeds a tree at its first or refreshed configure; macOS universal builds (`unreal`) cache through `SCCACHE_CACHE_MULTIARCH`
+- `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
+- Compiler launchers unset under `CI` without a remote sccache backend, and macOS universal builds (`unreal`) cache under `SCCACHE_CACHE_MULTIARCH`
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
 - `RHINO_SDK_CPP_ROOT` names Forge's Rhino C++ headers, Xcode settings, and framework stubs on macOS, which `Findrhino_sdk_cpp.cmake` imports
 
@@ -119,8 +120,8 @@ Family toolchains:
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `macos/__config_site` turns on libc++ availability annotations, so `xcode` headers call no symbol the macOS libc++ lacks
 - `macos/project.cmake` runs after each `project()` and sets `-fatal_warnings`, as CMake passes LLD the GNU spelling on macOS
-- `clang.cmake` compiles and links `Release` with ThinLTO where `TOOLCHAIN_LTO_CACHE_DIR` is set
-- `package.cmake` sets a day since last access (`TOOLCHAIN_LTO_CACHE_EXPIRATION`) and an 8 GiB budget (`TOOLCHAIN_LTO_CACHE_BYTES`) for LLD on both release presets. Apple `ld` takes `TOOLCHAIN_LTO_CACHE_PERCENT` instead. Linkers prune during links at their scan interval
+- `clang.cmake` enables Release ThinLTO under `TOOLCHAIN_LTO` or `TOOLCHAIN_LTO_CACHE_DIR`, defaulting cache path to `$XDG_CACHE_HOME/llvm/lto`
+- `package.cmake` prunes LLD ThinLTO caches past 1 day or 8 GiB, and Apple `ld` by `TOOLCHAIN_LTO_CACHE_PERCENT`, during links
 - `unreal.cmake` compiles as the engine at `UNREAL_ENGINE_ROOT` does (`-fvisibility-ms-compat`, `-fno-rtti`), and preset `unreal` sets its standard
 - `unreal.cmake` builds both macOS architectures with `/usr/bin/clang++` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++

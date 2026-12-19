@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto';
-import { dirname, extname, join, parse, posix, relative, resolve } from 'node:path';
+import { delimiter, dirname, extname, join, parse, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { escapeGlob, normalizePath, type ProjectGraph } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
@@ -66,7 +66,9 @@ const buildPlugins = Effect.fnUntraced(function* ({ root, plugin, dir, descripto
                 natives,
                 Effect.fnUntraced(function* ({ destination, configuration, tree, installed }) {
                     const [build, staged] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
-                    const cmake = { ...shell, cwd: join(root, tree), env: variables };
+                    const basedirs = process.env['SCCACHE_BASEDIRS'];
+                    const realBuild = yield* fs.realPath(build);
+                    const cmake = { ...shell, cwd: join(root, tree), env: { ...variables, ...(basedirs !== undefined && basedirs.length > 0 && { SCCACHE_BASEDIRS: Array.dedupe([basedirs, build, realBuild]).join(delimiter) }) } };
                     yield* run(['cmake', '--preset', configuration, '-B', build, '-U', 'CMAKE_*_OUTPUT_DIRECTORY'], cmake);
                     yield* run(['cmake', '--build', build, '--preset', configuration], cmake);
                     yield* run(['cmake', '--install', join(build, installed), '--prefix', staged], cmake);
