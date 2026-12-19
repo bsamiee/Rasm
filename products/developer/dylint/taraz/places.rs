@@ -9,9 +9,11 @@ use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::pat_util::EnumerateAndAdjustIterator as _;
 use rustc_hir::{Expr, ExprKind, HirId, Mutability, Node, Pat, PatKind, UnOp};
+use rustc_hir_typeck::expr_use_visitor::{Delegate, ExprUseVisitor, PlaceBase, PlaceWithHirId};
 use rustc_lint::LateContext;
+use rustc_middle::mir::FakeReadCause;
 use rustc_middle::ty::adjustment::{Adjust, AutoBorrow, DerefAdjustKind};
-use rustc_middle::ty::{TyCtxt, TypeckResults};
+use rustc_middle::ty::{self, TyCtxt, TypeckResults};
 use rustc_span::{Span, Symbol};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -149,4 +151,36 @@ pub(crate) fn pattern_fields<'tcx>(typeck: &TypeckResults<'tcx>, pat: &'tcx Pat<
     }
     .into_iter()
     .flatten()
+}
+
+struct TemporaryDrops<'cx, 'tcx> {
+    cx: &'cx LateContext<'tcx>,
+    found: bool,
+}
+
+impl<'tcx> TemporaryDrops<'_, 'tcx> {
+    fn borrowed(&mut self, place: &PlaceWithHirId<'tcx>) { self.found = self.found || place.place.base == PlaceBase::Rvalue && place.place.base_ty.needs_drop(self.cx.tcx, self.cx.typing_env()); }
+}
+
+impl<'tcx> Delegate<'tcx> for TemporaryDrops<'_, 'tcx> {
+    fn consume(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+    fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+    fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, _: HirId, _: ty::BorrowKind) { self.borrowed(place_with_id); }
+    fn mutate(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+    fn bind(&mut self, binding_place: &PlaceWithHirId<'tcx>, _: HirId) {
+        self.found = self.found
+            || binding_place.place.ty().needs_drop(self.cx.tcx, self.cx.typing_env())
+                && self.cx.tcx.hir_parent_iter(binding_place.hir_id).find_map(|(_, node)| match node {
+                    Node::LetStmt(local) => Some(local.super_.is_some()),
+                    Node::Arm(_) | Node::Expr(_) => Some(false),
+                    _ => None,
+                }) == Some(true);
+    }
+    fn fake_read(&mut self, place_with_id: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) { self.borrowed(place_with_id); }
+}
+
+pub(crate) fn has_temporary_drop<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
+    let mut drops = TemporaryDrops { cx, found: false };
+    ExprUseVisitor::for_clippy(cx, expr.hir_id.owner.def_id, &mut drops).walk_expr(expr).into_ok();
+    drops.found
 }

@@ -49,6 +49,7 @@ serde_path_to_error  = { workspace = true }
 strum                = { workspace = true }
 typed_floats         = { workspace = true }
 uom                  = { workspace = true }
+uuid                 = { workspace = true }
 zip                  = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

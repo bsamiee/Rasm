@@ -8,20 +8,22 @@ use clippy_utils::{get_parent_expr, peel_blocks};
 use itertools::Itertools as _;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::intravisit::{FnKind, Visitor, walk_pat};
-use rustc_hir::{BindingMode, Body, ByRef, Expr, ExprKind, FnDecl, Mutability, Node, Pat, PatKind, UnOp};
+use rustc_hir::{BindingMode, Body, ByRef, Expr, ExprKind, FnDecl, HirIdMap, Mutability, Node, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_middle::ty::adjustment::{Adjust, Adjustment, DerefAdjustKind};
 use rustc_span::Span;
 use rustc_span::def_id::LocalDefId;
 
-use crate::{emit, expanded_externally};
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Parameters<'cx, 'tcx> {
     cx: &'cx LateContext<'tcx>,
     body: &'tcx Body<'tcx>,
+    reads: HirIdMap<Vec<&'tcx Expr<'tcx>>>,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -30,16 +32,47 @@ lint!(UNDESTRUCTURED_CLOSURE_PARAMETER: "closure parameters read only through de
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn uses<'tcx>(cx: &LateContext<'tcx>, within: &'tcx Pat<'tcx>) -> impl Iterator<Item = &'tcx Expr<'tcx>> {
-    let tcx = cx.tcx;
-    tcx.hir_owner_nodes(within.hir_id.owner)
-        .nodes
-        .iter()
-        .filter_map(|parented| match parented.node {
-            Node::Expr(expr) => Some(expr),
-            _ => None,
-        })
-        .filter(move |expr| expr.res_local_id().is_some_and(|local| iter::once(local).chain(tcx.hir_parent_id_iter(local)).contains(&within.hir_id)))
+impl<'cx, 'tcx> Parameters<'cx, 'tcx> {
+    fn new(cx: &'cx LateContext<'tcx>, body: &'tcx Body<'tcx>) -> Self {
+        let mut reads = HirIdMap::<Vec<&Expr<'_>>>::default();
+        body.params.iter().for_each(|parameter| {
+            parameter.pat.each_binding_or_first(&mut |_, binding, _, _| _ = reads.entry(binding).or_default());
+        });
+        cx.tcx
+            .hir_owner_nodes(body.value.hir_id.owner)
+            .nodes
+            .iter()
+            .filter_map(|parented| match parented.node {
+                Node::Expr(expr) => Some(expr),
+                _ => None,
+            })
+            .for_each(|expr| {
+                expr.res_local_id().and_then(|binding| reads.get_mut(&binding)).into_iter().for_each(|sites| sites.push(expr));
+            });
+        Self { cx, body, reads }
+    }
+
+    fn uses(&self, within: &'tcx Pat<'tcx>) -> impl Iterator<Item = &'tcx Expr<'tcx>> {
+        let mut bindings = FxHashSet::default();
+        within.each_binding_or_first(&mut |_, binding, _, _| _ = bindings.insert(binding));
+        bindings.into_iter().filter_map(|binding| self.reads.get(&binding)).flatten().copied()
+    }
+}
+
+fn dereferences<'tcx>(cx: &LateContext<'tcx>, read: &'tcx Expr<'tcx>) -> (usize, bool) {
+    let typeck = cx.typeck_results();
+    let (explicit, outermost) = iter::successors(Some(read), |expr| {
+        get_parent_expr(cx, expr)
+            .filter(|parent| matches!(parent.kind, ExprKind::Unary(UnOp::Deref, _)) && !typeck.is_method_call(parent) && typeck.expr_ty(expr).is_ref() && is_copy(cx, typeck.expr_ty(parent)))
+    })
+    .enumerate()
+    .last()
+    .unwrap_or((0, read));
+    let adjustments = typeck.expr_adjustments(outermost);
+    let copied = iter::zip(iter::once(typeck.expr_ty(outermost)).chain(adjustments.iter().map(|adjustment| adjustment.target)), adjustments)
+        .take_while(|&(source, adjustment)| source.is_ref() && matches!(adjustment.kind, Adjust::Deref(DerefAdjustKind::Builtin)) && is_copy(cx, adjustment.target))
+        .count();
+    (explicit + copied - usize::from(copied > 0 && matches!(adjustments.get(copied), Some(Adjustment { kind: Adjust::Borrow(_), .. }))), explicit > 0)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -59,7 +92,11 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
         })
         .any(|layer| matches!(layer.kind(), ty::Ref(_, _, Mutability::Mut)));
         let fields = match (referent.kind(), p.kind) {
-            (ty::Tuple(elements), PatKind::Binding(BindingMode(ByRef::No, _), _, ident, None)) if shared => uses(cx, p)
+            (ty::Tuple(elements), PatKind::Binding(BindingMode(ByRef::No, _), binding, ident, None)) if shared => self
+                .reads
+                .get(&binding)
+                .into_iter()
+                .flatten()
                 .map(|read| match cx.tcx.parent_hir_node(read.hir_id) {
                     Node::Expr(field @ Expr { kind: ExprKind::Field(..), .. }) => Some(typeck.field_index(field.hir_id).index()),
                     _ => None,
@@ -69,28 +106,12 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
                 .map(|_| (elements.len(), ident)),
             _ => None,
         };
-        let reads = uses(cx, p)
-            .filter_map(|read| {
-                iter::successors(Some(read), |expr| {
-                    get_parent_expr(cx, expr).filter(|parent| {
-                        matches!(parent.kind, ExprKind::Unary(UnOp::Deref, _)) && !typeck.is_method_call(parent) && typeck.expr_ty(expr).is_ref() && is_copy(cx, typeck.expr_ty(parent))
-                    })
-                })
-                .enumerate()
-                .last()
-            })
-            .map(|(explicit, outermost)| {
-                let adjustments = typeck.expr_adjustments(outermost);
-                let copied = iter::zip(iter::once(typeck.expr_ty(outermost)).chain(adjustments.iter().map(|adjustment| adjustment.target)), adjustments)
-                    .take_while(|&(source, adjustment)| source.is_ref() && matches!(adjustment.kind, Adjust::Deref(DerefAdjustKind::Builtin)) && is_copy(cx, adjustment.target))
-                    .count();
-                (explicit + copied - usize::from(copied > 0 && matches!(adjustments.get(copied), Some(Adjustment { kind: Adjust::Borrow(_), .. }))), explicit > 0)
-            })
-            .reduce(|(left, seen), (right, found)| (left.min(right), seen || found));
         let dereferenced = (shared
+            && !implicit
+            && fields.is_none()
             && p.walk_short(|part| !matches!(part.kind, PatKind::Wild | PatKind::Binding(BindingMode(ByRef::Yes(..), _), ..)))
-            && !matches!(peel_blocks(self.body.value).kind, ExprKind::Unary(UnOp::Deref, inner) if uses(cx, p).any(|read| read.hir_id == inner.hir_id)))
-        .then_some(reads)
+            && !matches!(peel_blocks(self.body.value).kind, ExprKind::Unary(UnOp::Deref, inner) if self.uses(p).any(|read| read.hir_id == inner.hir_id)))
+        .then(|| self.uses(p).map(|read| dereferences(cx, read)).reduce(|(left, seen), (right, found)| (left.min(right), seen || found)))
         .flatten()
         .filter(|&(depth, explicit)| explicit && depth > 0);
         match (fields, dereferenced) {
@@ -113,9 +134,11 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, kind: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, closure: LocalDefId) {
-        let mut parameters = Parameters { cx, body };
-        (matches!(kind, FnKind::Closure) && !span.from_expansion() && !expanded_externally(cx, span))
-            .then(|| body.params.iter().find_map(|parameter| parameters.visit_pat(parameter.pat).break_value()))
+        (matches!(kind, FnKind::Closure) && !body.params.is_empty() && !span.from_expansion() && !expanded_externally(cx, span))
+            .then(|| {
+                let mut parameters = Parameters::new(cx, body);
+                body.params.iter().find_map(|parameter| parameters.visit_pat(parameter.pat).break_value())
+            })
             .flatten()
             .into_iter()
             .for_each(|(at, message, pattern)| {

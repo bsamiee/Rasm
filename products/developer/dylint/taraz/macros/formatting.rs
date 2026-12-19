@@ -11,10 +11,13 @@ use rustc_lint::{LateContext, LateLintPass, std_or_core};
 use rustc_middle::ty::AdtDef;
 use rustc_span::Span;
 
-use super::has_temporary_drop;
-use crate::{Renderings, associated_trait, displayed, emit, expanded_externally, impl_owner, suggest};
+use crate::definitions::{associated_trait, impl_owner};
+use crate::origins::expanded_externally;
+use crate::places::has_temporary_drop;
+use crate::renderings::{Renderings, displayed};
+use crate::report::{emit, suggest};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, shared| Pass {
     format_args: FormatArgsStorage = shared.format_args.clone(),
@@ -24,8 +27,6 @@ lint!(|_, shared| Pass {
     DISPLAY_FORMAT: "`format!` wrapping one non-text `Display` value without formatting options",
     LITERAL_WRITE: "writing a literal through `Formatter::write_fmt` in place of `Formatter::write_str`",
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

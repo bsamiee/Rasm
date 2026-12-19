@@ -8,19 +8,25 @@ use clippy_utils::{expr_or_init, find_binding_init, fn_def_id};
 use itertools::Itertools as _;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashSet;
+use rustc_data_structures::smallvec::SmallVec;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Body, ClosureKind, Expr, ExprKind, HirId, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_span::sym;
+use rustc_span::{Span, sym};
 
-use crate::{emit, expanded_externally, paths};
+use crate::definitions::paths;
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| {
     let updates = paths(tcx, PathNS::Value, &["arc_swap::ArcSwapAny::rcu"]);
-    let methods = |listed: &[&str]| if updates.is_empty() { FxHashSet::default() } else { paths(tcx, PathNS::Value, listed) };
+    let methods = |listed: &[&str]| match updates.len() {
+        0 => FxHashSet::default(),
+        _ => paths(tcx, PathNS::Value, listed),
+    };
     let effects = methods(&[
         "std::sync::mpsc::Sender::send",
         "std::sync::mpsc::SyncSender::send",
@@ -69,8 +75,6 @@ lint!(|tcx, _| {
     eager: FxHashSet<DefId> = eager,
 }; EFFECT_IN_RCU: "sends and notifications to shared observers from an `ArcSwapAny::rcu` callback");
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, call: &'tcx Expr<'tcx>) {
         let entered = match call.kind {
@@ -83,74 +87,80 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::Closure(closure) if let &Body { params: [snapshot], value } = cx.tcx.hir_body(closure.body) => Some((update.hir_id, snapshot.pat.hir_id, value)),
             _ => None,
         });
-        let scope = |update: HirId, snapshot: HirId, binding: HirId| iter::once(binding).chain(cx.tcx.hir_parent_id_iter(binding)).find(|&parent| parent == snapshot || parent == update);
-        let published = |update: HirId, snapshot: HirId, value: &'tcx Expr<'tcx>| {
-            let observer = cx.typeck_results().expr_ty_adjusted(value).peel_refs().opt_def_id();
-            let input = |source: &Expr<'_>| {
-                fn_def_id(cx, source)
-                    .filter(|method| method.is_lang_item(cx, LangItem::CloneFn))
-                    .and_then(|_| cx.typeck_results().expr_ty(source).peel_refs().opt_def_id())
-                    .is_some_and(|owner| observer == Some(owner) || matches!(owner.opt_diag_name(cx), Some(sym::Arc | sym::Rc)))
-            };
-            iter::successors(Some(value), |value| match value.kind {
-                ExprKind::Field(base, _) | ExprKind::Unary(UnOp::Deref, base) | ExprKind::AddrOf(.., base) => Some(base),
-                ExprKind::MethodCall(_, base, [], _) | ExprKind::Call(_, [base]) if input(value) => Some(base),
-                ExprKind::Path(_)
-                    if let Some(binding) = value.res_local_id()
-                        && scope(update, snapshot, binding) == Some(update) =>
-                    find_binding_init(cx, binding),
-                _ => None,
-            })
-            .last()
-            .is_some_and(|base| match (base.res_local_id(), &base.kind) {
-                (Some(binding), _) => scope(update, snapshot, binding) != Some(update),
-                (None, ExprKind::Path(path)) => matches!(cx.qpath_res(path, base.hir_id), Res::Def(DefKind::Static { .. }, _)),
-                (None, _) => false,
-            })
+        let pass = &*self;
+        entered.into_iter().flat_map(|scope| pass.effects(cx, scope)).for_each(|(expr, publish, span)| {
+            emit(cx, EFFECT_IN_RCU, expr.hir_id, span.source_callsite(), format!("`{}` publishes inside an ArcSwap update that may retry", cx.tcx.item_name(publish)), |diag| {
+                diag.help("publish after the update succeeds, using the snapshot returned by `rcu` to identify the committed change");
+            });
+        });
+    }
+}
+
+impl Pass {
+    fn called_closures<'tcx>(&self, cx: &LateContext<'tcx>, update: HirId, expr: &'tcx Expr<'tcx>, method: Option<DefId>) -> impl Iterator<Item = (HirId, &'tcx Expr<'tcx>)> {
+        let invoked = match (expr.kind, method) {
+            (ExprKind::Call(_, [_, args @ ..]) | ExprKind::MethodCall(_, _, args, _), Some(method)) if self.eager.contains(&method) => args,
+            (ExprKind::Call(callee, _), _) => slice::from_ref(callee),
+            _ => &[],
         };
-        let mut pending = entered.into_iter().collect::<Vec<_>>();
+        invoked.iter().map(move |argument| expr_or_init(cx, argument.peel_borrows())).filter_map(move |nested| match nested.kind {
+            ExprKind::Closure(closure) if matches!(closure.kind, ClosureKind::Closure) && cx.tcx.hir_parent_id_iter(nested.hir_id).contains(&update) =>
+                Some((nested.hir_id, cx.tcx.hir_body(closure.body).value)),
+            _ => None,
+        })
+    }
+
+    fn effects<'tcx>(&self, cx: &LateContext<'tcx>, (update, snapshot, root): (HirId, HirId, &'tcx Expr<'tcx>)) -> impl Iterator<Item = (&'tcx Expr<'tcx>, DefId, Span)> {
+        let mut pending = vec![root];
         let mut reached = FxHashSet::default();
-        let mut visited = Vec::new();
-        iter::repeat(())
-            .try_for_each(|()| {
-                let (update, snapshot, executed) = pending.pop()?;
-                let start = visited.len();
-                for_each_expr::<(), _>(cx.tcx, executed, |expr| {
-                    visited.push((update, snapshot, expr, fn_def_id(cx, expr)));
-                    ControlFlow::Continue(Descend::from(!matches!(expr.kind, ExprKind::Closure(_))))
-                })
-                .unwrap_or_default();
-                pending.extend(
-                    visited[start..]
-                        .iter()
-                        .flat_map(|&(_, _, expr, method)| match (expr.kind, method) {
-                            (ExprKind::Call(_, [_, args @ ..]) | ExprKind::MethodCall(_, _, args, _), Some(method)) if self.eager.contains(&method) => args,
-                            (ExprKind::Call(callee, _), _) => slice::from_ref(callee),
-                            _ => &[],
-                        })
-                        .map(|argument| expr_or_init(cx, argument.peel_borrows()))
-                        .filter_map(|nested| match nested.kind {
-                            ExprKind::Closure(closure)
-                                if matches!(closure.kind, ClosureKind::Closure) && cx.tcx.hir_parent_id_iter(nested.hir_id).contains(&update) && reached.insert(nested.hir_id) =>
-                                Some((update, snapshot, cx.tcx.hir_body(closure.body).value)),
-                            _ => None,
-                        }),
-                );
-                Some(())
+        iter::from_fn(move || {
+            let executed = pending.pop()?;
+            let mut effects = SmallVec::<[_; 4]>::new();
+            for_each_expr::<(), _>(cx.tcx, executed, |expr| {
+                let method = fn_def_id(cx, expr);
+                let site = match expr.kind {
+                    ExprKind::MethodCall(segment, receiver, ..) => Some((segment.ident.span, receiver)),
+                    ExprKind::Call(_, [receiver, ..]) => Some((expr.span, receiver)),
+                    _ => None,
+                };
+                let published = method
+                    .filter(|publish| self.effects.contains(publish))
+                    .zip(site)
+                    .filter(|(_, (_, receiver))| !expanded_externally(cx, expr.span) && published(cx, update, snapshot, receiver))
+                    .map(|(publish, (span, _))| (expr, publish, span));
+                effects.extend(published);
+                pending.extend(self.called_closures(cx, update, expr, method).filter_map(|(closure, body)| reached.insert(closure).then_some(body)));
+                ControlFlow::Continue(Descend::from(!matches!(expr.kind, ExprKind::Closure(_))))
             })
             .unwrap_or_default();
-        visited
-            .into_iter()
-            .filter_map(|(update, snapshot, expr, method)| match expr.kind {
-                ExprKind::MethodCall(segment, receiver, ..) => Some((update, snapshot, expr, method?, receiver, segment.ident.span)),
-                ExprKind::Call(_, [receiver, ..]) => Some((update, snapshot, expr, method?, receiver, expr.span)),
-                _ => None,
-            })
-            .filter(|&(update, snapshot, expr, method, receiver, _)| self.effects.contains(&method) && !expanded_externally(cx, expr.span) && published(update, snapshot, receiver))
-            .for_each(|(_, _, expr, publish, _, span)| {
-                emit(cx, EFFECT_IN_RCU, expr.hir_id, span.source_callsite(), format!("`{}` publishes inside an ArcSwap update that may retry", cx.tcx.item_name(publish)), |diag| {
-                    diag.help("publish after the update succeeds, using the snapshot returned by `rcu` to identify the committed change");
-                });
-            });
+            Some(effects)
+        })
+        .flatten()
     }
+}
+
+fn published<'tcx>(cx: &LateContext<'tcx>, update: HirId, snapshot: HirId, value: &'tcx Expr<'tcx>) -> bool {
+    let scope = |binding: HirId| iter::once(binding).chain(cx.tcx.hir_parent_id_iter(binding)).find(|&parent| parent == snapshot || parent == update);
+    let observer = cx.typeck_results().expr_ty_adjusted(value).peel_refs().opt_def_id();
+    let input = |source: &Expr<'_>| {
+        fn_def_id(cx, source)
+            .filter(|method| method.is_lang_item(cx, LangItem::CloneFn))
+            .and_then(|_| cx.typeck_results().expr_ty(source).peel_refs().opt_def_id())
+            .is_some_and(|owner| observer == Some(owner) || matches!(owner.opt_diag_name(cx), Some(sym::Arc | sym::Rc)))
+    };
+    iter::successors(Some(value), |value| match value.kind {
+        ExprKind::Field(base, _) | ExprKind::Unary(UnOp::Deref, base) | ExprKind::AddrOf(.., base) => Some(base),
+        ExprKind::MethodCall(_, base, [], _) | ExprKind::Call(_, [base]) if input(value) => Some(base),
+        ExprKind::Path(_)
+            if let Some(binding) = value.res_local_id()
+                && scope(binding) == Some(update) =>
+            find_binding_init(cx, binding),
+        _ => None,
+    })
+    .last()
+    .is_some_and(|base| match (base.res_local_id(), &base.kind) {
+        (Some(binding), _) => scope(binding) != Some(update),
+        (None, ExprKind::Path(path)) => matches!(cx.qpath_res(path, base.hir_id), Res::Def(DefKind::Static { .. }, _)),
+        (None, _) => false,
+    })
 }

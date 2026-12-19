@@ -8,7 +8,8 @@
 - Fixed-width integers take their typed read (`read_u8`, `read_u32_le`), one-byte reads losing nothing on drop and wider ones their partial bytes
 - `mpsc::Sender::send` loses its message on drop, and a raced send awaits `reserve()` and sends through the `Permit` it returns
 - Queued waits (`Mutex::lock`, `Semaphore::acquire`, `Notify::notified`, `Sender::reserve`) lose their queue position on drop
-- Futures raced or replaced in one scope pin on the stack through `pin!` and swap through `Pin::set`
+- Pin local futures with `pin!` and replace them through `Pin::set`
+- Settle a race before flushing output. Keep a completed child's result with `maybe_done` when its parent can still be polled
 - Arms returning differing future types meet as one `Either` through `left_future` and `right_future`
 - Drop temporary allocations before an unrelated `.await`. A future's inline size excludes heap allocations it retains
 - `Box::pin` enables recursion and type erasure. Boxing a child can shrink the parent future at the cost of a heap allocation
@@ -64,7 +65,7 @@ Programs drain on the first signal and abandon the drain on a second signal or a
 ```rust
 pub async fn drained<F>(grace: Duration, stop: &CancellationToken, signals: impl Stream + Unpin, serving: F) -> Option<F::Output>
 where F: Future {
-    match future::select(pin!(serving), signals.into_future().inspect(|_| stop.cancel())).await {
+    match future::select(pin!(serving), signals.chain(stream::pending()).into_future().inspect(|_| stop.cancel())).await {
         Either::Left((output, _)) => Some(output),
         Either::Right(((_, signals), serving)) => match time::timeout(grace, future::select(serving, signals.into_future())).await {
             Ok(Either::Left((output, _))) => Some(output),
@@ -75,6 +76,7 @@ where F: Future {
 ```
 
 `drained(grace, &stop, signals, serve(handler, stop.child_token(), listener))` returns the serving output, or `None` once the drain is abandoned:
+- Append a pending stream so EOF never counts as a signal, even after the first delivery
 - `future::select` returns the losing future, and the drain races that same pinned serving future against a second signal under `timeout`
 - Serving is a branch of both races, and a future no race polls makes no progress (an accept stream accepts nothing)
 - `future::select` and `timeout` poll serving first, and a drain finishing at the instant of a second signal or the deadline wins
@@ -168,7 +170,7 @@ Shared state takes the construct its access pattern names, and values changing t
 | :-----: | :-------------------------------------------- | :---------------------------------------------- |
 |  [01]   | Read-mostly snapshot replaced whole           | `ArcSwap<T>`                                    |
 |  [02]   | Latest value observed by many tasks           | `watch` channel                                 |
-|  [03]   | Every event delivered to many tasks           | `broadcast` channel                             |
+|  [03]   | Notifications whose readers can recover gaps  | `broadcast` channel                             |
 |  [04]   | Commands serialized against one owner         | Task owning the state, `mpsc` in, `oneshot` out |
 |  [05]   | Short edits no `.await` interrupts            | `std::sync::nonpoison::Mutex`                   |
 |  [06]   | Keyed reads many threads run at once          | `papaya::HashMap`, `papaya::HashSet`            |

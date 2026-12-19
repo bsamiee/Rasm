@@ -1,0 +1,1292 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>TypeScript — TypeScript 7.1 · 7.2 nightly · Node.js 27 alpha</title>
+        <style>
+        :root {
+            color-scheme: light dark;
+            --ink: #19232e;
+            --sub: #556375;
+            --line: #dfe4e8;
+            --paper: #fff;
+            --side: #f7f8f9;
+            --code: #f4f6f8;
+            --accent: #005f68;
+            --on: #e0efef;
+            --kw: #7b338b;
+            --func: #1e5686;
+            --lit: #864311;
+            --bar: 3.9rem;
+            --mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+            --nav: 18rem;
+        }
+        @media (prefers-color-scheme: dark) { :root { --ink: #e3e8ee; --sub: #a1adbc; --line: #323a44; --paper: #14191f; --side: #171f26; --code: #1b232d; --accent: #70d6cf; --on: #193d41; --kw: #d5a3f5; --func: #90c7ff; --lit: #f0bd86; } }
+        * { box-sizing: border-box; }
+        html { scroll-padding-top: calc(var(--bar) + 1.6rem); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
+        body { margin: 0; }
+        button, input { font: inherit; color: inherit; }
+        button, a { cursor: pointer; }
+        a { color: var(--accent); text-underline-offset: 0.17em; text-decoration-thickness: 0.06em; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); }
+        a:hover { text-decoration-color: currentColor; }
+        a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        header { position: sticky; top: 0; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); }
+        .bar, .frame { max-width: 84rem; margin: auto; }
+        .bar { height: var(--bar); display: flex; align-items: center; gap: 1rem; padding: 0 1.6rem; }
+        h1 { font-size: 1.3rem; letter-spacing: -0.035em; margin: 0; font-weight: 680; }
+        h1 a { color: inherit; text-decoration: none; }
+        .version { font-size: 0.78rem; color: var(--sub); font-variant-numeric: tabular-nums; }
+        .bar button, .bar .source, .close { border: 1px solid var(--line); background: var(--side); padding: 0.48rem 0.7rem; border-radius: 6px; font-size: 0.82rem; text-decoration: none; color: var(--sub); white-space: nowrap; }
+        #find { margin-left: auto; display: flex; gap: 1.7rem; align-items: center; }
+        kbd { font: 0.8rem var(--mono); color: var(--accent); }
+        .bar button:hover, .bar .source:hover, .close:hover { background: var(--on); color: var(--accent); }
+        .menu { display: none; }
+        .frame { display: grid; grid-template-columns: var(--nav) minmax(0, 1fr); align-items: start; }
+        nav { position: sticky; top: var(--bar); max-height: calc(100dvh - var(--bar)); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 1.4rem 1rem 2rem 1.1rem; }
+        nav a { display: grid; grid-template-columns: 1.55rem auto; align-items: baseline; font-size: 0.83rem; line-height: 1.38; text-decoration: none; gap: 0.18rem; padding: 0.46rem 0.56rem; color: var(--sub); border-radius: 5px; }
+        nav a:hover { color: var(--ink); background: var(--side); }
+        nav a[aria-current] { background: var(--on); color: var(--accent); font-weight: 570; }
+        nav span, .num { font: 500 0.76rem var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+        .group { margin: 1.15rem 0 0.36rem 0.58rem; font-size: 0.66rem; letter-spacing: 0.12em; font-weight: 670; text-transform: uppercase; color: var(--sub); }
+        .group:first-child { margin-top: 0.24rem; }
+        main { border-inline-start: 1px solid var(--line); padding: 2.1rem clamp(1.6rem, 4vw, 4.1rem) 7rem; min-width: 0; line-height: 1.63; font-size: 1rem; overflow-wrap: anywhere; }
+        main p, main li { max-width: 82ch; }
+        main p { margin: 0.85rem 0 1.1rem; }
+        main section.level2 + section.level2 { border-top: 1px solid var(--line); padding-top: 2.4rem; margin-top: 3.2rem; }
+        .level2 { min-width: 0; }
+        h2, h3, h4 { line-height: 1.22; text-wrap: balance; }
+        h2 { font-size: clamp(1.68rem, 2.8vw, 2.32rem); margin: 0 0 1.15rem; font-weight: 650; letter-spacing: -0.042em; }
+        h2 a, h3 a { color: inherit; text-decoration: none; }
+        h2 a:hover, h3 a:hover { color: var(--accent); }
+        .num { font-size: 0.85rem; vertical-align: 0.26em; margin-right: 0.8rem; }
+        h3 { font-size: 1.23rem; letter-spacing: -0.022em; margin: 2.2rem 0 0.65rem; font-weight: 630; }
+        h2 + .level3 h3 { margin-top: 1.4rem; }
+        h4 { font-size: 1.04rem; margin: 1.6rem 0 0.5rem; }
+        ul, ol { padding-left: 1.35rem; }
+        li + li { margin-top: 0.6rem; }
+        strong { font-weight: 645; }
+        code { font-family: var(--mono); font-size: 0.88em; line-height: 1.36; font-variant-ligatures: none; }
+        p code, td code, li code, h3 code { color: var(--accent); background: var(--code); border-radius: 3px; padding: 0.07em 0.22em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+        pre { background: var(--code); margin: 1rem 0 1.4rem; overflow: auto; border: 1px solid var(--line); border-radius: 7px; tab-size: 4; padding: 1.1rem 1.26rem; font: 0.865rem/1.58 var(--mono); scrollbar-width: thin; }
+        pre code { font-size: inherit; line-height: inherit; white-space: pre; }
+        .kw, .cf, .im, .bu, .at { color: var(--kw); }
+        .fu, .pp, .dt, .ex, .ot { color: var(--func); }
+        .st, .ch, .ss, .vs, .sc { color: var(--accent); }
+        .dv, .fl, .cn, .bn { color: var(--lit); }
+        .co, .do, .op { color: var(--sub); }
+        .kw, .cf { font-weight: 590; }
+        .grid { overflow: auto; margin: 1.3rem 0 1.65rem; }
+        table { border-collapse: collapse; width: 100%; font-size: 0.91rem; line-height: 1.51; }
+        thead { background: var(--side); font-size: 0.78rem; color: var(--sub); }
+        th, td { text-align: left; vertical-align: top; padding: 0.62rem 0.72rem; border-bottom: 1px solid var(--line); }
+        th { font-weight: 625; }
+        td:first-child { width: 26%; font-weight: 550; color: var(--ink); }
+        td:first-child code { font-size: 0.92em; }
+        td p { margin: 0; }
+        tbody tr:hover { background: var(--side); }
+        .sources { font-size: 0.86rem; line-height: 1.8; }
+        .sources a { white-space: normal; }
+        dialog { background: var(--paper); border: 1px solid var(--line); color: inherit; padding: 0; border-radius: 10px; box-shadow: 0 12px 60px #0003; max-width: min(43rem, 94vw); width: 100%; margin: 9dvh auto auto; max-height: 80dvh; }
+        dialog::backdrop { background: #14263065; }
+        .query { display: flex; align-items: center; gap: 0.6rem; padding: 0.92rem 1.05rem; border-bottom: 1px solid var(--line); }
+        #q { flex: 1; min-width: 0; font-size: 1.02rem; border: none; background: none; line-height: 1.7; }
+        #q:focus-visible { outline: none; }
+        .query:focus-within { box-shadow: inset 0 -2px var(--accent); }
+        #hits { max-height: 62dvh; overflow: auto; padding: 0.5rem; overscroll-behavior: contain; }
+        #hits a { display: block; padding: 0.72rem 0.83rem; color: var(--ink); font-size: 0.91rem; line-height: 1.45; border-radius: 5px; text-decoration: none; overflow-wrap: anywhere; }
+        #hits a:hover, #hits a:focus-visible { background: var(--on); }
+        #hits small { display: block; color: var(--accent); margin-bottom: 0.17rem; font-weight: 560; }
+        #hits p { padding: 0 0.8rem; }
+        mark { color: inherit; background: var(--on); }
+        .hit { outline: 2px solid var(--accent); outline-offset: 0.28rem; }
+        @media (max-width: 900px) { :root { --nav: 14.5rem; } .bar { gap: 0.7rem; padding: 0 1rem; } nav { padding-inline: 0.5rem; } main { padding-inline: 1.5rem; } .version { font-size: 0.7rem; } }
+        @media (max-width: 750px) {
+            :root { --bar: 3.45rem; }
+            .bar { gap: 0.48rem; padding: 0 0.85rem; }
+            h1 { font-size: 1.09rem; }
+            .version, kbd { display: none; }
+            .bar button, .bar .source { font-size: 0.76rem; padding: 0.45rem 0.55rem; }
+            .menu { display: block; }
+            .frame { display: block; }
+            nav { display: none; position: fixed; top: var(--bar); inset-inline: 0; background: var(--paper); border-bottom: 1px solid var(--line); box-shadow: 0 10px 20px #0001; z-index: 2; padding: 1rem; }
+            nav.open { display: block; }
+            main { border: 0; padding: 1.55rem 1.08rem 5rem; font-size: 0.97rem; }
+            h2 { font-size: 1.72rem; }
+            h3 { font-size: 1.15rem; }
+            pre { font-size: 0.79rem; padding: 0.95rem; }
+            td, th { padding: 0.48rem; font-size: 0.855rem; }
+            td:first-child { width: 32%; }
+            table:has(th:nth-child(3)) { min-width: 34rem; }
+            .num { margin-right: 0.5rem; }
+        }
+        @media (max-width: 420px) { .bar .source { display: block; } .bar { gap: 0.36rem; padding: 0 0.56rem; } .bar button, .bar .source { font-size: 0.75rem; padding: 0.37rem 0.4rem; } h1 { font-size: 1.01rem; } .bar h1 { min-width: 0; } }
+        @media print {
+            html { color-scheme: light; }
+            nav, .bar button, .bar .source, dialog { display: none !important; }
+            header { position: static; }
+            .frame { display: block; }
+            main { padding: 1rem 0; border: 0; font-size: 10pt; }
+            pre, pre code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8pt; }
+            h2, h3, tr { break-inside: avoid; }
+            h2, h3 { break-after: avoid; }
+            .grid, pre { overflow: visible; }
+            table { font-size: 9pt; }
+        }
+        #mode { font-size: 0.75rem; font-weight: 600; color: var(--accent); }
+        #hits.index { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); align-content: start; }
+        #hits.index a { border-bottom: 1px solid var(--line); border-radius: 0; padding: 0.72rem; }
+        #hits.index small { font-size: 0.68rem; line-height: 1.3; color: var(--sub); }
+        #hits.index b { display: block; color: var(--accent); font-size: 0.86rem; font-weight: 580; line-height: 1.4; }
+        #hits.index a:hover b { color: var(--ink); }
+        #hits a:focus-visible { outline-offset: -2px; }
+        header h1 { line-height: 1.15; }
+        .menu { flex: none; }
+        @media (min-width: 751px) and (max-width: 940px) { .bar .version { max-width: 15rem; line-height: 1.25; } }
+        @media print { .listing, .grid { break-before: auto; } * { box-shadow: none; } }
+        </style>
+    </head>
+    <body id="top">
+        <header><div class="bar">
+                <button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
+                <h1><a href="#top">TypeScript</a></h1>
+                <span class="version">TypeScript 7.1 · 7.2 nightly · Node.js 27 alpha</span>
+                <button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
+                <button type="button" class="source" aria-haspopup="dialog" id="terms">Index</button>
+            </div></header>
+        <div class="frame">
+            <nav id="contents" aria-label="Contents">
+                <div class="group">Types and inference</div><a href="#correlated-protocols-and-total-interpreters"><span>01</span><div>Correlated protocols and total interpreters</div></a>
+                <a href="#direction-of-inference"><span>02</span><div>Direction of inference</div></a>
+                <a href="#evidence-refinement-and-quantification"><span>03</span><div>Evidence, refinement, and quantification</div></a>
+                <a href="#type-level-projection-distribution-and-termination"><span>04</span><div>Type-level projection, distribution, and termination</div></a>
+                <div class="group">Interpretation and effects</div><a href="#algebra-representation-specialization-and-fusion"><span>05</span><div>Algebra representation, specialization, and fusion</div></a>
+                <a href="#codecs-version-boundaries-and-patch-algebra"><span>06</span><div>Codecs, version boundaries, and patch algebra</div></a>
+                <a href="#effect-layer-and-scope-as-separate-graphs"><span>07</span><div>Effect, layer, and scope as separate graphs</div></a>
+                <a href="#demand-ordering-and-replay"><span>08</span><div>Demand, ordering, and replay</div></a>
+                <a href="#runtime-layout-copy-policy-and-native-ownership"><span>09</span><div>Runtime layout, copy policy, and native ownership</div></a>
+                <div class="group">Metaprogramming and compilation</div><a href="#class-evaluation-and-runtime-metaprogramming"><span>10</span><div>Class evaluation and runtime metaprogramming</div></a>
+                <a href="#native-compiler-semantic-snapshots-and-declaration-staging"><span>11</span><div>Native compiler, semantic snapshots, and declaration staging</div></a>
+                <a href="#package-resolution-erasure-and-module-phases"><span>12</span><div>Package resolution, erasure, and module phases</div></a>
+                <div class="group">Node and ECMAScript</div><a href="#node-27-alpha-and-ecmascript-contracts"><span>13</span><div>Node 27 alpha and ECMAScript contracts</div></a>
+                <a href="#node-isolates-native-interfaces-and-distribution"><span>14</span><div>Node isolates, native interfaces, and distribution</div></a>
+            </nav>
+            <main>
+                <section id="correlated-protocols-and-total-interpreters" class="level2">
+                    <h2><span class="num">01</span> <a href="#correlated-protocols-and-total-interpreters">Correlated protocols and total interpreters</a></h2>
+                    <section id="partial-application-at-the-schema-boundary" class="level3">
+                        <h3><a href="#partial-application-at-the-schema-boundary">Partial application at the schema boundary</a></h3>
+                        <p>This routing scheme for <code>n</code> operations creates <code>3n + 1</code> bindings for decoding, encoding, wrappers and dispatch. The independent choices are the request codec, the implementation and the reply codec for each operation. Here the codecs and receiver-independent service
+                            functions are already supplied.</p>
+                        <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="kw">const</span> decodeReservation <span class="op">=</span> Schema<span class="op">.</span><span class="fu">decodeUnknownEffect</span>(reservationRequest)
+<span class="kw">const</span> encodeReservation <span class="op">=</span> Schema<span class="op">.</span><span class="fu">encodeEffect</span>(reservationReply)
+<span class="kw">const</span> reserve <span class="op">=</span> (input<span class="op">:</span> <span class="dt">unknown</span>) <span class="kw">=&gt;</span>
+  <span class="fu">decodeReservation</span>(input)<span class="op">.</span><span class="fu">pipe</span>(Effect<span class="op">.</span><span class="fu">flatMap</span>(store<span class="op">.</span><span class="at">reserve</span>)<span class="op">,</span> Effect<span class="op">.</span><span class="fu">flatMap</span>(encodeReservation))
+
+<span class="kw">const</span> decodeFreeze <span class="op">=</span> Schema<span class="op">.</span><span class="fu">decodeUnknownEffect</span>(freezeRequest)
+<span class="kw">const</span> encodeFreeze <span class="op">=</span> Schema<span class="op">.</span><span class="fu">encodeEffect</span>(freezeReply)
+<span class="kw">const</span> freeze <span class="op">=</span> (input<span class="op">:</span> <span class="dt">unknown</span>) <span class="kw">=&gt;</span>
+  <span class="fu">decodeFreeze</span>(input)<span class="op">.</span><span class="fu">pipe</span>(Effect<span class="op">.</span><span class="fu">flatMap</span>(store<span class="op">.</span><span class="at">freeze</span>)<span class="op">,</span> Effect<span class="op">.</span><span class="fu">flatMap</span>(encodeFreeze))
+
+<span class="kw">const</span> routes <span class="op">=</span> { reserve<span class="op">,</span> freeze }</code></pre></div>
+                        <p>Specialize the composition once per entry. <code>NoInfer</code> gives the two codecs authority over the domain types. The implementation supplies the additional failures and service requirements.</p>
+                        <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="im">import</span> { Effect<span class="op">,</span> Schema<span class="op">,</span> flow } <span class="im">from</span> <span class="st">&quot;effect&quot;</span>
+
+<span class="kw">const</span> expose <span class="op">=</span> <span class="op">&lt;</span>A<span class="op">,</span> B<span class="op">,</span> O<span class="op">,</span> <span class="cn">E</span><span class="op">,</span> R<span class="op">,</span> RD<span class="op">,</span> RE<span class="op">&gt;</span>(
+  input<span class="op">:</span> Schema<span class="op">.</span><span class="at">Decoder</span><span class="op">&lt;</span>A<span class="op">,</span> RD<span class="op">&gt;,</span>
+  run<span class="op">:</span> (request<span class="op">:</span> NoInfer<span class="op">&lt;</span>A<span class="op">&gt;</span>) <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="at">Effect</span><span class="op">&lt;</span>NoInfer<span class="op">&lt;</span>B<span class="op">&gt;,</span> <span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;,</span>
+  output<span class="op">:</span> Schema<span class="op">.</span><span class="at">Codec</span><span class="op">&lt;</span>B<span class="op">,</span> O<span class="op">,</span> <span class="dt">unknown</span><span class="op">,</span> RE<span class="op">&gt;,</span>
+) <span class="kw">=&gt;</span> <span class="fu">flow</span>(
+  Schema<span class="op">.</span><span class="fu">decodeUnknownEffect</span>(input)<span class="op">,</span>
+  Effect<span class="op">.</span><span class="fu">flatMap</span>(run)<span class="op">,</span>
+  Effect<span class="op">.</span><span class="fu">flatMap</span>(Schema<span class="op">.</span><span class="fu">encodeEffect</span>(output))<span class="op">,</span>
+)
+
+<span class="kw">const</span> routes <span class="op">=</span> {
+  reserve<span class="op">:</span> <span class="fu">expose</span>(reservationRequest<span class="op">,</span> store<span class="op">.</span><span class="at">reserve</span><span class="op">,</span> reservationReply)<span class="op">,</span>
+  freeze<span class="op">:</span> <span class="fu">expose</span>(freezeRequest<span class="op">,</span> store<span class="op">.</span><span class="at">freeze</span><span class="op">,</span> freezeReply)<span class="op">,</span>
+}</code></pre></div>
+                        <p>Seven bindings become two. The composed functions still exist, allocated once per registration. Each accepts <code>unknown</code> plus optional parse options and returns <code>Effect&lt;O, E | Schema.SchemaError, RD | R | RE&gt;</code>. <code>Schema.Decoder</code> forgets the input’s encoded
+                            type. The output retains its decoded type because <code>run</code> must produce an admissible value. A plain <code>Schema.Encoder</code> would forget that constraint. Extracting a method that relies on <code>this</code> would lose its receiver in both versions. Pass a receiver-preserving
+                            closure at that entry. <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Function.ts">Function composition</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schema.ts">Codec operations</a> · <a
+                                href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html#the-noinfer-utility-type">Inference control</a></p>
+                    </section>
+                    <section id="preserving-the-key-through-two-interpreters" class="level3">
+                        <h3><a href="#preserving-the-key-through-two-interpreters">Preserving the key through two interpreters</a></h3>
+                        <p>The closed functions above discard the relation between each decoded request and its reply. A replay log that stores decoded commands needs that relation. An in-process interpreter should return the domain reply while a transport interpreter encodes it. Register each codec pair once, then
+                            project the operation family in the direction each interpreter needs. <a href="https://github.com/microsoft/TypeScript/pull/47109">Indexed access on mapped types</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schema.ts">Effect Schema</a></p>
+                        <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="im">import</span> { Context<span class="op">,</span> Effect<span class="op">,</span> Schema } <span class="im">from</span> <span class="st">&quot;effect&quot;</span>
+
+<span class="kw">const</span> endpoint <span class="op">=</span> <span class="op">&lt;</span>A<span class="op">,</span> I<span class="op">,</span> B<span class="op">,</span> O<span class="op">&gt;</span>(
+  request<span class="op">:</span> Schema<span class="op">.</span><span class="at">Codec</span><span class="op">&lt;</span>A<span class="op">,</span> I<span class="op">&gt;,</span>
+  reply<span class="op">:</span> Schema<span class="op">.</span><span class="at">Codec</span><span class="op">&lt;</span>B<span class="op">,</span> O<span class="op">&gt;,</span>
+) <span class="kw">=&gt;</span> ({
+  request<span class="op">,</span>
+  reply<span class="op">,</span>
+  decode<span class="op">:</span> Schema<span class="op">.</span><span class="fu">decodeUnknownEffect</span>(request)<span class="op">,</span>
+  encode<span class="op">:</span> Schema<span class="op">.</span><span class="fu">encodeEffect</span>(reply)<span class="op">,</span>
+})
+
+<span class="kw">const</span> inventory <span class="op">=</span> {
+  reserve<span class="op">:</span> <span class="fu">endpoint</span>(
+    Schema<span class="op">.</span><span class="fu">Struct</span>({
+      bin<span class="op">:</span> Schema<span class="op">.</span><span class="at">NonEmptyString</span><span class="op">,</span>
+      count<span class="op">:</span> Schema<span class="op">.</span><span class="at">NumberFromString</span><span class="op">.</span><span class="fu">check</span>(Schema<span class="op">.</span><span class="fu">isInt</span>()<span class="op">,</span> Schema<span class="op">.</span><span class="fu">isGreaterThan</span>(<span class="dv">0</span>))<span class="op">,</span>
+    })<span class="op">,</span>
+    Schema<span class="op">.</span><span class="fu">Struct</span>({ remaining<span class="op">:</span> Schema<span class="op">.</span><span class="at">NumberFromString</span><span class="op">.</span><span class="fu">check</span>(Schema<span class="op">.</span><span class="fu">isInt</span>()) })<span class="op">,</span>
+  )<span class="op">,</span>
+  freeze<span class="op">:</span> <span class="fu">endpoint</span>(
+    Schema<span class="op">.</span><span class="fu">Struct</span>({ bin<span class="op">:</span> Schema<span class="op">.</span><span class="at">NonEmptyString</span><span class="op">,</span> reason<span class="op">:</span> Schema<span class="op">.</span><span class="at">NonEmptyString</span> })<span class="op">,</span>
+    Schema<span class="op">.</span><span class="fu">Struct</span>({ frozen<span class="op">:</span> Schema<span class="op">.</span><span class="fu">Literal</span>(<span class="kw">true</span>) })<span class="op">,</span>
+  )<span class="op">,</span>
+}
+
+<span class="kw">type</span> Operation <span class="op">=</span> <span class="kw">keyof</span> <span class="kw">typeof</span> inventory
+<span class="kw">type</span> Request<span class="op">&lt;</span>K <span class="kw">extends</span> Operation<span class="op">&gt;</span> <span class="op">=</span> (<span class="kw">typeof</span> inventory)[K][<span class="st">&quot;request&quot;</span>][<span class="st">&quot;Type&quot;</span>]
+<span class="kw">type</span> Encoded<span class="op">&lt;</span>K <span class="kw">extends</span> Operation<span class="op">&gt;</span> <span class="op">=</span> (<span class="kw">typeof</span> inventory)[K][<span class="st">&quot;request&quot;</span>][<span class="st">&quot;Encoded&quot;</span>]
+<span class="kw">type</span> Reply<span class="op">&lt;</span>K <span class="kw">extends</span> Operation<span class="op">&gt;</span> <span class="op">=</span> (<span class="kw">typeof</span> inventory)[K][<span class="st">&quot;reply&quot;</span>][<span class="st">&quot;Type&quot;</span>]
+<span class="kw">type</span> EncodedReply<span class="op">&lt;</span>K <span class="kw">extends</span> Operation<span class="op">&gt;</span> <span class="op">=</span> (<span class="kw">typeof</span> inventory)[K][<span class="st">&quot;reply&quot;</span>][<span class="st">&quot;Encoded&quot;</span>]
+
+<span class="kw">type</span> Command<span class="op">&lt;</span>K <span class="kw">extends</span> Operation <span class="op">=</span> Operation<span class="op">&gt;</span> <span class="op">=</span> {
+  [P <span class="kw">in</span> K]<span class="op">:</span> { <span class="kw">readonly</span> kind<span class="op">:</span> P<span class="op">;</span> <span class="kw">readonly</span> request<span class="op">:</span> Request<span class="op">&lt;</span>P<span class="op">&gt;</span> }
+}[K]
+
+<span class="kw">type</span> Rejection <span class="op">=</span>
+  <span class="op">|</span> { <span class="kw">readonly</span> _tag<span class="op">:</span> <span class="st">&quot;Frozen&quot;</span><span class="op">;</span> <span class="kw">readonly</span> bin<span class="op">:</span> <span class="dt">string</span> }
+  <span class="op">|</span> { <span class="kw">readonly</span> _tag<span class="op">:</span> <span class="st">&quot;RevisionConflict&quot;</span><span class="op">;</span> <span class="kw">readonly</span> actual<span class="op">:</span> <span class="dt">bigint</span> }
+
+<span class="kw">type</span> Service <span class="op">=</span> {
+  <span class="kw">readonly</span> [K <span class="kw">in</span> Operation]<span class="op">:</span> (request<span class="op">:</span> Request<span class="op">&lt;</span>K<span class="op">&gt;</span>) <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="at">Effect</span><span class="op">&lt;</span>Reply<span class="op">&lt;</span>K<span class="op">&gt;,</span> Rejection<span class="op">&gt;</span>
+}
+
+<span class="kw">class</span> Inventory <span class="kw">extends</span> Context<span class="op">.</span><span class="fu">Service</span><span class="op">&lt;</span>Inventory<span class="op">,</span> Service<span class="op">&gt;</span>()(<span class="st">&quot;Inventory&quot;</span>) {}
+
+<span class="kw">const</span> protocol<span class="op">:</span> {
+  [K <span class="kw">in</span> Operation]<span class="op">:</span> {
+    <span class="kw">readonly</span> decode<span class="op">:</span> (wire<span class="op">:</span> <span class="dt">unknown</span>) <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="at">Effect</span><span class="op">&lt;</span>Request<span class="op">&lt;</span>K<span class="op">&gt;,</span> Schema<span class="op">.</span><span class="at">SchemaError</span><span class="op">&gt;</span>
+    <span class="kw">readonly</span> encode<span class="op">:</span> (reply<span class="op">:</span> Reply<span class="op">&lt;</span>K<span class="op">&gt;</span>) <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="at">Effect</span><span class="op">&lt;</span>EncodedReply<span class="op">&lt;</span>K<span class="op">&gt;,</span> Schema<span class="op">.</span><span class="at">SchemaError</span><span class="op">&gt;</span>
+  }
+} <span class="op">=</span> inventory
+
+<span class="kw">const</span> invoke <span class="op">=</span> <span class="op">&lt;</span>K <span class="kw">extends</span> Operation<span class="op">&gt;</span>(kind<span class="op">:</span> K) <span class="kw">=&gt;</span>
+  (request<span class="op">:</span> Request<span class="op">&lt;</span>K<span class="op">&gt;</span>) <span class="kw">=&gt;</span> Inventory<span class="op">.</span><span class="fu">use</span>((store) <span class="kw">=&gt;</span> store[kind](request))
+
+<span class="kw">const</span> execute <span class="op">=</span> <span class="op">&lt;</span>K <span class="kw">extends</span> Operation<span class="op">&gt;</span>(command<span class="op">:</span> Command<span class="op">&lt;</span>K<span class="op">&gt;</span>) <span class="kw">=&gt;</span>
+  <span class="fu">invoke</span>(command<span class="op">.</span><span class="at">kind</span>)(command<span class="op">.</span><span class="at">request</span>)
+
+<span class="kw">const</span> serve <span class="op">=</span> <span class="op">&lt;</span>K <span class="kw">extends</span> Operation<span class="op">&gt;</span>(kind<span class="op">:</span> K<span class="op">,</span> wire<span class="op">:</span> <span class="dt">unknown</span>) <span class="kw">=&gt;</span>
+  protocol[kind]<span class="op">.</span><span class="fu">decode</span>(wire)<span class="op">.</span><span class="fu">pipe</span>(
+    Effect<span class="op">.</span><span class="fu">flatMap</span>(<span class="fu">invoke</span>(kind))<span class="op">,</span>
+    Effect<span class="op">.</span><span class="fu">flatMap</span>(protocol[kind]<span class="op">.</span><span class="at">encode</span>)<span class="op">,</span>
+  )</code></pre></div>
+                        <p>With <code>serve("reserve", { bin: "B4", count: "3" })</code>, the service receives a numeric count and returns a numeric remaining quantity, which the response encoder serializes to a string. The same command through <code>execute</code> keeps the number. <code>Encoded&lt;K&gt;</code> can
+                            describe a typed client generated from the same relation, while the receiving server accepts <code>unknown</code>. Adding an operation adds one registry entry and one domain implementation to the supplied service. It reuses both interpretations without adding route-specific bindings, handler
+                            wrappers, or another dispatch table. The <code>protocol</code> annotation projects the inferred catalog to a mapped family for lookup. This version specializes codecs with no service requirements of their own. Carry <code>DecodingServices</code> and <code>EncodingServices</code> through that
+                            projection for effectful codecs with dependencies. It supplies checker evidence without duplicating runtime tables or moving work into nested expressions. Different transport policies, such as alternative status mapping or request-scoped tracing, can interpret the shared result
+                            independently.</p>
+                        <p>A caller can instantiate <code>K</code> with the full operation union. Exposing the private <code>invoke</code> independently would allow such a caller to bind a union-typed key and later pass a request for a different key in that union. Its two callers hold the relation. <code>serve</code>
+                            selects both codecs and the service operation with the same captured runtime key. <code>execute</code> receives <code>Command&lt;K&gt;</code>, where mapping binds <code>P</code> to one key at a time before indexing makes the union. A positional API can express the equivalent relation with a
+                            union of labeled rest tuples. Calling a union of unrelated functions otherwise requires a parameter acceptable to every member, sometimes reducing to <code>never</code>. <a href="https://github.com/microsoft/TypeScript/pull/47190">Dependent rest parameter analysis</a> · <a
+                                href="https://github.com/microsoft/TypeScript/pull/47109">Correlated properties and callbacks</a>.</p>
+                        <p>A closed registry lets a server, documentation generator, and replay interpreter agree on all cases. Open extension changes the contract. A typed builder can return a registry whose type grows with the installation calls that created it. Module augmentation can instead establish a key family
+                            across independently compiled packages. Declaration merging updates the checker as soon as the augmentation enters its program. Only runtime installation puts the handler in the process. Multi-instance plug-ins also need a host policy for key identity, duplicate installation, and unloading
+                            while jobs still hold references. <a href="https://www.typescriptlang.org/docs/handbook/declaration-merging.html#module-augmentation">Module augmentation</a>.</p>
+                        <p>The command’s shape can guarantee that freezing has a reason. Stored state determines whether a particular reservation is admissible, and a concurrent write can invalidate that decision between read and commit. Model the stored state as a sum, specify a pure transition over the state and
+                            command, then give the interpreter an atomic commit operation with expected revision and a typed conflict. Replaying the pure transition against a new revision can change the answer. Replaying an external side effect needs its own idempotency contract.</p>
+                    </section>
+                </section>
+                <section id="direction-of-inference" class="level2">
+                    <h2><span class="num">02</span> <a href="#direction-of-inference">Direction of inference</a></h2>
+                    <p>A generic call signature decides which participant supplies evidence. A declaration can infer a row from independent column definitions, project the same row into a consumer, and constrain secondary arguments without letting them renegotiate that row. Reverse mapped inference works particularly
+                        well with a homomorphic target. Each property supplies candidates for its own indexed position. The checker can then use those candidates for contextual typing. A key-remapped façade can obscure the evidence the checker needs to reverse the mapping. Accept the inferable representation and derive
+                        the façade afterward. <a href="https://github.com/microsoft/TypeScript/wiki/Reference-Checker-Inference#reverse-mapped-types">Checker inference notes</a> · <a
+                            href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html#improved-function-inference-in-objects-and-methods">Context-sensitive functions in objects and arrays</a>.</p>
+                    <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="kw">type</span> Columns<span class="op">&lt;</span>Row<span class="op">&gt;</span> <span class="op">=</span> {
+  [K <span class="kw">in</span> <span class="kw">keyof</span> Row]<span class="op">:</span> {
+    decode<span class="op">:</span> (input<span class="op">:</span> <span class="dt">string</span>) <span class="kw">=&gt;</span> Row[K]
+    format<span class="op">:</span> (value<span class="op">:</span> Row[K]) <span class="kw">=&gt;</span> <span class="dt">string</span>
+  }
+}
+
+<span class="kw">const</span> defineColumns <span class="op">=</span> <span class="op">&lt;</span>Row<span class="op">,&gt;</span>(columns<span class="op">:</span> Columns<span class="op">&lt;</span>Row<span class="op">&gt;</span>) <span class="kw">=&gt;</span> columns
+
+<span class="kw">const</span> columns <span class="op">=</span> <span class="fu">defineColumns</span>({
+  amount<span class="op">:</span> {
+    decode<span class="op">:</span> (input<span class="op">:</span> <span class="dt">string</span>) <span class="kw">=&gt;</span> <span class="bu">BigInt</span>(input)<span class="op">,</span>
+    format<span class="op">:</span> (value) <span class="kw">=&gt;</span> value<span class="op">.</span><span class="fu">toString</span>(<span class="dv">10</span>)<span class="op">,</span>
+  }<span class="op">,</span>
+  recorded<span class="op">:</span> {
+    decode<span class="op">:</span> (input<span class="op">:</span> <span class="dt">string</span>) <span class="kw">=&gt;</span> <span class="kw">new</span> <span class="bu">Date</span>(input)<span class="op">,</span>
+    format<span class="op">:</span> (value) <span class="kw">=&gt;</span> value<span class="op">.</span><span class="fu">toISOString</span>()<span class="op">,</span>
+  }<span class="op">,</span>
+})</code></pre></div>
+                    <p>Here the decoders have explicit input types. Their return types supply candidates without waiting for contextual typing, and <code>format</code> receives a contextual parameter type for its own column. Removing both annotations can leave the reverse-mapped properties without an inference source
+                        because the initializers become context-sensitive. A schema value with a concrete output type also supplies independent evidence. Currying can split the choice of a caller-supplied type argument from a later inference problem. Generic defaults fill omitted arguments when a call supplies explicit
+                        arguments. They offer no placeholder for partial inference. <a href="https://www.typescriptlang.org/docs/handbook/2/generics.html#generic-parameter-defaults">Type parameter defaults</a> · <a href="https://github.com/microsoft/TypeScript/issues/26242">Partial type argument inference
+                            proposal</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Syntax</th>
+                                    <th>Effect on inference or assignment</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>&lt;const T extends readonly string[]&gt;</code></td>
+                                    <td>Preserves literal tuple candidates from inline expressions. A mutable constraint can force a widened fallback</td>
+                                </tr>
+                                <tr>
+                                    <td><code>NoInfer&lt;T&gt;</code></td>
+                                    <td>Removes a candidate source while preserving the assignability obligation</td>
+                                </tr>
+                                <tr>
+                                    <td><code>value satisfies Contract</code></td>
+                                    <td>Contextually checks the initializer and retains the resulting expression type</td>
+                                </tr>
+                                <tr>
+                                    <td><code>value as const satisfies Contract</code></td>
+                                    <td>Preserves component literals and readonly tuple structure before checking the contract</td>
+                                </tr>
+                                <tr>
+                                    <td><code>fn&lt;T&gt;</code> as an expression</td>
+                                    <td>Instantiates compatible call or construct signatures. Runtime value remains the original function</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[context: C, ...args: A, signal: AbortSignal]</code></td>
+                                    <td>Variadic tuple retains positional meaning across higher-order binding</td>
+                                </tr>
+                                <tr>
+                                    <td><code>fn(this: Receiver, ...args: A): R</code></td>
+                                    <td>Exposes and checks the receiver relation. The <code>this</code> parameter erases</td>
+                                </tr>
+                                <tr>
+                                    <td><code>abstract new (...args: A) =&gt; T</code></td>
+                                    <td>Accepts abstract constructors for inspection or subclassing. Constructing requires a concrete signature</td>
+                                </tr>
+                                <tr>
+                                    <td><code>&lt;T,&gt;(value: T) =&gt; value</code></td>
+                                    <td>Disambiguates a generic arrow from JSX in a TSX grammar</td>
+                                </tr>
+                                <tr>
+                                    <td><code>in T</code>, <code>out T</code>, <code>in out T</code></td>
+                                    <td>Documents and checks variance annotations for relevant instantiation-based comparisons</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>A <code>const</code> binding prevents rebinding, <code>as const</code> preserves literal structure in an expression, and a <code>const</code> type parameter chooses how inline arguments contribute candidates. None freezes an existing object at runtime. <code>&lt;const K extends
+                            string&gt;(choices: readonly K[], preferred: NoInfer&lt;K&gt;)</code> infers the union from the literal choices and checks the preferred key against it. A caller passing previously widened <code>string[]</code> supplies only <code>string</code>. Preserving the literals upstream or decoding
+                        dynamic membership produces distinct evidence. A rest adapter <code>&lt;Head, Tail extends unknown[], Out&gt;(fn: (head: Head, ...tail: Tail) =&gt; Out, head: Head) =&gt; (...tail: Tail) =&gt; Out</code> preserves the remaining argument relation. An overloaded function's implementation signature
+                        remains private to callers. Conditional extraction with <code>Parameters</code> or <code>ReturnType</code> sees the last overload signature. Expose a mapped family if consumers need to transform all input/output pairings. <a
+                            href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html#const-type-parameters">Const type parameters</a> · <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html#noinfert"><code>NoInfer</code></a> · <a
+                            href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html#instantiation-expressions">Instantiation expressions</a> · <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-0.html#variadic-tuple-types">Variadic tuple types</a>.</p>
+                    <p>Under <code>strictFunctionTypes</code>, a function-valued property receiving every member of a union can substitute for one receiving a particular member. Method parameter comparison retains bivariance. A public write capability declared with method syntax can therefore accept a narrower
+                        implementation than callers can safely use. A read-only producer is covariant. A capability exposing both reads and writes usually needs invariance. Variance annotations influence comparisons of instantiations of the same generic declaration. Structural comparisons with other declarations still
+                        follow their member shapes. <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-6.html#strict-function-types">Strict function types</a> · <a href="https://www.typescriptlang.org/docs/handbook/2/generics.html#variance-annotations">Variance annotations</a>.</p>
+                </section>
+                <section id="evidence-refinement-and-quantification" class="level2">
+                    <h2><span class="num">03</span> <a href="#evidence-refinement-and-quantification">Evidence, refinement, and quantification</a></h2>
+                    <p>Control-flow analysis attaches evidence to a use site. TypeScript can preserve correlation when destructuring a discriminated union into unassigned bindings, propagate an aliased condition, and retain some captured-variable narrowings after a last assignment. Mutation through a callback or
+                        another reference can outlive the evidence. Across a suspension, capture the independent field value needed by the operation or obtain a new fact from its owner. Capturing an object reference preserves only that reference. <code>readonly</code> limits writes through an access path, including
+                        readonly tuple operations. It grants neither transitive immutability nor exclusive ownership. <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-4.html#control-flow-analysis-of-aliased-conditions-and-discriminants">Aliased conditions and discriminants</a> · <a
+                            href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-6.html#control-flow-analysis-for-destructured-discriminated-unions">Destructured unions</a> · <a
+                            href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html#preserved-narrowing-in-closures-following-last-assignments">Preserved narrowing in closures</a>.</p>
+                    <p>Inferred predicates require a single explicit boolean-returning path without parameter mutation, among other conditions. A predicate partitions the input in both directions. <code>value !== undefined</code> can characterize present numbers. <code>!!value</code> also rejects zero or <code
+                        >NaN</code>. An explicit <code>x is T</code> or <code>asserts x is T</code> is a promise made by the implementation. In an exhaustive eliminator, bind an uncovered variant to <code>never</code> or supply every key in a mapped eliminator. A fresh object literal can get an excess-property
+                        diagnostic under a contextual contract while a bound value with extra members remains structurally assignable. An exact wire shape requires a codec policy. A generic equality trick involving nested conditional assignability gives implementation-dependent results for some structural forms. <a
+                            href="https://devblogs.microsoft.com/typescript/announcing-typescript-5-5/#inferred-type-predicates">Inferred type predicates</a> · <a href="https://github.com/microsoft/TypeScript/wiki/FAQ#the-operator-doesnt-give-the-result-i-expect">TypeScript FAQ on type equality</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Evidence boundary</th>
+                                    <th>Static result</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>unknown</code></td>
+                                    <td>Operations require narrowing or decoding after entry from external data</td>
+                                </tr>
+                                <tr>
+                                    <td><code>any</code></td>
+                                    <td>Assignment and inference can propagate unchecked claims through ordinary generic code</td>
+                                </tr>
+                                <tr>
+                                    <td><code>exactOptionalPropertyTypes</code></td>
+                                    <td><code>key?: A</code> allows absence on writes. Present <code>undefined</code> requires an explicit value type. Reads can still yield <code>undefined</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>noUncheckedIndexedAccess</code></td>
+                                    <td>A lookup through an index signature or arbitrary array index can yield <code>undefined</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>strictBuiltinIteratorReturn</code></td>
+                                    <td>Completion types of standard iterators avoid the historical <code>any</code> in <code>next().value</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>unique symbol</code> brand</td>
+                                    <td>Distinct static units can share representation. Construction and conversion establish the nominal claim</td>
+                                </tr>
+                                <tr>
+                                    <td><code>#field in value</code></td>
+                                    <td>Runtime check for the declaring class's private brand, including a receiver reached through an alias</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>A type parameter can be existential at one boundary and universal at another. A heterogeneous collection can seal each hidden value together with an operation accepting exactly that value type. Its consumer can open the package through a generic visitor. Storing each side independently as <code
+                        >unknown</code> loses the relation, and a consumer with a narrow parameter type cannot substitute for a universally quantified visitor.</p>
+                    <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="kw">type</span> PackedMeasurement <span class="op">=</span> {
+  use<span class="op">:</span> <span class="op">&lt;</span>Out<span class="op">&gt;</span>(visit<span class="op">:</span> <span class="op">&lt;</span>A<span class="op">&gt;</span>(value<span class="op">:</span> A<span class="op">,</span> encode<span class="op">:</span> (value<span class="op">:</span> A) <span class="kw">=&gt;</span> <span class="bu">Uint8Array</span>) <span class="kw">=&gt;</span> Out) <span class="kw">=&gt;</span> Out
+}
+
+<span class="kw">const</span> pack <span class="op">=</span> <span class="op">&lt;</span>A<span class="op">,&gt;</span>(
+  value<span class="op">:</span> A<span class="op">,</span>
+  encode<span class="op">:</span> (value<span class="op">:</span> A) <span class="kw">=&gt;</span> <span class="bu">Uint8Array</span><span class="op">,</span>
+)<span class="op">:</span> PackedMeasurement <span class="kw">=&gt;</span> ({
+  use<span class="op">:</span> (visit) <span class="kw">=&gt;</span> <span class="fu">visit</span>(value<span class="op">,</span> encode)<span class="op">,</span>
+})
+
+<span class="kw">const</span> encodeBatch <span class="op">=</span> (items<span class="op">:</span> Iterable<span class="op">&lt;</span>PackedMeasurement<span class="op">&gt;</span>) <span class="kw">=&gt;</span>
+  Iterator<span class="op">.</span><span class="fu">from</span>(items)<span class="op">.</span><span class="fu">map</span>((item) <span class="kw">=&gt;</span> item<span class="op">.</span><span class="fu">use</span>((value<span class="op">,</span> encode) <span class="kw">=&gt;</span> <span class="fu">encode</span>(value)))</code></pre></div>
+                    <p>The producer chooses the hidden <code>A</code>. The consumer chooses <code>Out</code>, and its visitor works for every <code>A</code>. Defining the visitor as <code>(value: unknown, encode: (value: unknown) =&gt; Uint8Array) =&gt; Out</code> would let it hand anything to the encoder. The generic
+                        quantifier confines operations to their type relationship. It provides no linear guarantee about a resource hidden inside the closure. A callback scope can control which operations are available while a resource is live, while runtime disposal still owns the lifetime. <a
+                            href="https://www.typescriptlang.org/docs/handbook/2/generics.html#generic-types">Generic call signatures</a> · <a href="https://www.typescriptlang.org/docs/handbook/type-compatibility.html#a-note-on-soundness">Type compatibility and soundness</a> · <a
+                            href="https://tc39.es/ecma262/#sec-iterator-objects">Iterator helpers</a>.</p>
+                </section>
+                <section id="type-level-projection-distribution-and-termination" class="level2">
+                    <h2><span class="num">04</span> <a href="#type-level-projection-distribution-and-termination">Type-level projection, distribution, and termination</a></h2>
+                    <p>A homomorphic mapped type of the form <code>{ [K in keyof T]: U }</code> preserves the key structure of <code>T</code>, including tuple handling. <code>-</code> and <code>+</code> alter optional or readonly modifiers, and a remapping clause can remove a key by resolving to <code>never</code>.
+                        Remapping a homomorphic tuple's keys via <code>as</code> loses the ordinary tuple transformation path. Remapping several properties to one output name combines their value contributions. Treat event name generation and field projection as separate operations when reversibility matters. <a
+                            href="https://www.typescriptlang.org/docs/handbook/2/mapped-types.html">Mapped types and key remapping</a> · <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-1.html#mapped-types-on-tuples-and-arrays">Mapped types on tuples and arrays</a>.</p>
+                    <p>A conditional with a naked type parameter on the left of <code>extends</code> iterates union constituents. <code>[T] extends [U]</code> asks whether the entire union is assignable. A distributive conditional on <code>never</code> has zero inputs. <code>[T] extends [never]</code> explicitly checks
+                        for an empty input. Bound <code>infer R extends string</code> inside the matching pattern when the extracted value must satisfy a constraint. Multiple inference sites can yield unions from covariant positions or intersections from contravariant positions. Intersection-producing tricks can erase
+                        information when cases conflict. <a href="https://www.typescriptlang.org/docs/handbook/2/conditional-types.html">Conditional types</a> · <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html#extends-constraints-on-infer-type-variables">Constraints on <code
+                            >infer</code></a> · <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-8.html#type-inference-in-conditional-types">Conditional inference rules</a>.</p>
+                    <p>TypeScript 7.1 distinguishes a distributed constituent from the original type parameter in constraint solving. Given <code>T = "read" | "write"</code> and <code>Allowed = "read"</code>, the caller supplies evidence that <code>Allowed extends T</code>. Inside a branch distributing over <code
+                        >T</code>, the current constituent can be <code>"write"</code>. A helper demanding that <code>Allowed</code> be assignable to that constituent now needs an additional proof. Invert the relation when the semantics are per-case membership. Suppress distribution when the contract concerns the union
+                        as a whole. <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#stronger-checks-when-using-distributive-type-parameters">7.1 distributive type parameter checks</a>.</p>
+                    <div class="listing"><pre
+                            class="sourceCode typescript"><code class="sourceCode typescript"><span class="kw">type</span> PermittedCase<span class="op">&lt;</span>All <span class="kw">extends</span> <span class="dt">string</span><span class="op">,</span> Allowed <span class="kw">extends</span> All<span class="op">&gt;</span> <span class="op">=</span>
+  All <span class="kw">extends</span> Allowed <span class="op">?</span> { operation<span class="op">:</span> All<span class="op">;</span> access<span class="op">:</span> <span class="st">&quot;allowed&quot;</span> } <span class="op">:</span> <span class="dt">never</span>
+
+<span class="kw">type</span> Permission <span class="op">=</span> PermittedCase<span class="op">&lt;</span><span class="st">&quot;read&quot;</span> <span class="op">|</span> <span class="st">&quot;write&quot;</span><span class="op">,</span> <span class="st">&quot;read&quot;</span><span class="op">&gt;</span>
+
+<span class="kw">type</span> Capture<span class="op">&lt;</span>S <span class="kw">extends</span> <span class="dt">string</span><span class="op">&gt;</span> <span class="op">=</span> S <span class="kw">extends</span> <span class="vs">`:</span><span class="sc">${</span><span class="kw">infer</span> Name<span class="sc">}</span><span class="vs">`</span>
+  <span class="op">?</span> Name <span class="kw">extends</span> <span class="st">&quot;&quot;</span> <span class="op">?</span> <span class="dt">never</span> <span class="op">:</span> Name
+  <span class="op">:</span> <span class="dt">never</span>
+
+<span class="kw">type</span> Captures<span class="op">&lt;</span>Path <span class="kw">extends</span> <span class="dt">string</span><span class="op">,</span> Seen <span class="kw">extends</span> <span class="dt">string</span> <span class="op">=</span> <span class="dt">never</span><span class="op">&gt;</span> <span class="op">=</span>
+  Path <span class="kw">extends</span> <span class="vs">`</span><span class="sc">${</span><span class="kw">infer</span> Head<span class="sc">}</span><span class="vs">/</span><span class="sc">${</span><span class="kw">infer</span> Tail<span class="sc">}</span><span class="vs">`</span>
+    <span class="op">?</span> Captures<span class="op">&lt;</span>Tail<span class="op">,</span> Seen <span class="op">|</span> Capture<span class="op">&lt;</span>Head<span class="op">&gt;&gt;</span>
+    <span class="op">:</span> Seen <span class="op">|</span> Capture<span class="op">&lt;</span>Path<span class="op">&gt;</span>
+
+<span class="kw">type</span> RouteArguments<span class="op">&lt;</span>Path <span class="kw">extends</span> <span class="dt">string</span><span class="op">&gt;</span> <span class="op">=</span>
+  <span class="dt">string</span> <span class="kw">extends</span> Path <span class="op">?</span> ReadonlyMap<span class="op">&lt;</span><span class="dt">string</span><span class="op">,</span> <span class="dt">string</span><span class="op">&gt;</span> <span class="op">:</span>
+  Path <span class="kw">extends</span> <span class="dt">string</span> <span class="op">?</span> <span class="bu">Readonly</span><span class="op">&lt;</span><span class="bu">Record</span><span class="op">&lt;</span>Captures<span class="op">&lt;</span>Path<span class="op">&gt;,</span> <span class="dt">string</span><span class="op">&gt;&gt;</span> <span class="op">:</span> <span class="dt">never</span>
+
+<span class="kw">type</span> Routes <span class="op">=</span> RouteArguments<span class="op">&lt;</span><span class="st">&quot;/bins/:bin&quot;</span> <span class="op">|</span> <span class="st">&quot;/lots/:lot/revisions/:revision&quot;</span><span class="op">&gt;</span></code></pre></div>
+                    <p>The outer distributive form preserves each route's distinct parameter object. Moving the distribution to <code>Captures</code> alone would gather names from both routes into one required object. Widened <code>string</code> yields a map with potentially missing entries and delegates grammar to
+                        runtime. The static grammar recognizes segment prefixes. A runtime grammar allowing escaped separators, duplicate capture names, or optional segments needs a source that defines those semantics once. A generated declaration is appropriate when a grammar grows enough that downstream instantiation
+                        repeats work better performed during generation. <a href="https://www.typescriptlang.org/docs/handbook/2/template-literal-types.html">Template literal types</a> · <a
+                            href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-5.html#tail-recursion-elimination-on-conditional-types">Recursive conditional types and tail recursion</a>.</p>
+                    <p>Tail recursion removes some intermediate type instantiations when a branch directly returns the next conditional computation. It cannot eliminate the cost of multiplying unions inside a template or of expanding a distinct accumulator state at each step. Keep interpolation cardinality and
+                        recursive branching bounded. TypeScript imposes resource limits on instantiation and comparison, independent of runtime stack safety. A named public contract can avoid recreating large anonymous inferred structures in declarations. A named reusable type can also give the checker a stable
+                        relation to cache. <code>--extendedDiagnostics</code> estimates aggregate cost, <code>--generateTrace</code> attributes it to operations, and native <code>--pprofDir</code> profiles compiler processes. Compare the same roots and options across toolchains. <a
+                            href="https://github.com/microsoft/TypeScript/wiki/Performance">Compiler performance guidance</a> · <a href="https://github.com/microsoft/typescript-go/issues/3054">Native command options</a> · <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#optimizations">7.1
+                            optimizations</a>.</p>
+                </section>
+                <section id="algebra-representation-specialization-and-fusion" class="level2">
+                    <h2><span class="num">05</span> <a href="#algebra-representation-specialization-and-fusion">Algebra representation, specialization, and fusion</a></h2>
+                    <p>A predicate implemented directly as a closure composes with functions and hides its structure. A first-order expression tree exposes constructors to inspection, normalization, serialization, and compilation. A <strong>fold algebra</strong> defines the interpretation of each constructor while
+                        traversal owns recursion. A final encoding gives the program a generic algebra and lets each interpreter choose its representation. A <strong>hylomorphism</strong> combines unfolding a seed and consuming each generated layer to avoid retaining the intermediate tree when the producer and consumer
+                        can fuse. None of these structures chooses a stack or allocation policy by itself.</p>
+                    <p>A typed final encoding can specialize the same program to a column scan, a parameterized query, or a symbolic explanation. One constructor creates a reusable reference to a field. The interpreter chooses how a reference becomes a closure, offset, or expression node. TypeScript lacks direct
+                        quantification over type constructors. Effect's <code>HKT.TypeLambda</code> and <code>HKT.Kind</code> encode the parameter slot used in this example. Additional slots can carry required services, failure, and output in a richer interpreter. <a
+                            href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/HKT.ts">Effect HKT implementation</a>.</p>
+                    <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="im">import</span> <span class="im">type</span> { HKT } <span class="im">from</span> <span class="st">&quot;effect&quot;</span>
+
+<span class="kw">type</span> Column <span class="op">=</span> <span class="st">&quot;mass&quot;</span> <span class="op">|</span> <span class="st">&quot;limit&quot;</span>
+
+<span class="kw">type</span> Term<span class="op">&lt;</span>F <span class="kw">extends</span> HKT<span class="op">.</span><span class="at">TypeLambda</span><span class="op">,</span> A<span class="op">&gt;</span> <span class="op">=</span> HKT<span class="op">.</span><span class="at">Kind</span><span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">never</span><span class="op">,</span> <span class="dt">never</span><span class="op">,</span> <span class="dt">never</span><span class="op">,</span> A<span class="op">&gt;</span>
+
+<span class="kw">interface</span> Comparison<span class="op">&lt;</span>F <span class="kw">extends</span> HKT<span class="op">.</span><span class="at">TypeLambda</span><span class="op">&gt;</span> {
+  column<span class="op">:</span> (field<span class="op">:</span> Column) <span class="kw">=&gt;</span> Term<span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">number</span><span class="op">&gt;</span>
+  literal<span class="op">:</span> (value<span class="op">:</span> <span class="dt">number</span>) <span class="kw">=&gt;</span> Term<span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">number</span><span class="op">&gt;</span>
+  add<span class="op">:</span> (left<span class="op">:</span> Term<span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">number</span><span class="op">&gt;,</span> right<span class="op">:</span> Term<span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">number</span><span class="op">&gt;</span>) <span class="kw">=&gt;</span> Term<span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">number</span><span class="op">&gt;</span>
+  gte<span class="op">:</span> (left<span class="op">:</span> Term<span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">number</span><span class="op">&gt;,</span> right<span class="op">:</span> Term<span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">number</span><span class="op">&gt;</span>) <span class="kw">=&gt;</span> Term<span class="op">&lt;</span>F<span class="op">,</span> <span class="dt">boolean</span><span class="op">&gt;</span>
+}
+
+<span class="kw">const</span> exceedsWithAllowance <span class="op">=</span> <span class="op">&lt;</span>F <span class="kw">extends</span> HKT<span class="op">.</span><span class="at">TypeLambda</span><span class="op">&gt;</span>(
+  algebra<span class="op">:</span> Comparison<span class="op">&lt;</span>F<span class="op">&gt;,</span>
+  allowance<span class="op">:</span> <span class="dt">number</span><span class="op">,</span>
+) <span class="kw">=&gt;</span>
+  algebra<span class="op">.</span><span class="fu">gte</span>(
+    algebra<span class="op">.</span><span class="fu">add</span>(algebra<span class="op">.</span><span class="fu">column</span>(<span class="st">&quot;mass&quot;</span>)<span class="op">,</span> algebra<span class="op">.</span><span class="fu">literal</span>(allowance))<span class="op">,</span>
+    algebra<span class="op">.</span><span class="fu">column</span>(<span class="st">&quot;limit&quot;</span>)<span class="op">,</span>
+  )
+
+<span class="kw">type</span> Read<span class="op">&lt;</span>A<span class="op">&gt;</span> <span class="op">=</span> (index<span class="op">:</span> <span class="dt">number</span>) <span class="kw">=&gt;</span> A
+
+<span class="kw">interface</span> ColumnScan <span class="kw">extends</span> HKT<span class="op">.</span><span class="at">TypeLambda</span> {
+  <span class="kw">readonly</span> type<span class="op">:</span> Read<span class="op">&lt;</span><span class="kw">this</span>[<span class="st">&quot;Target&quot;</span>]<span class="op">&gt;</span>
+}
+
+<span class="kw">const</span> scan <span class="op">=</span> (fields<span class="op">:</span> <span class="bu">Record</span><span class="op">&lt;</span>Column<span class="op">,</span> Read<span class="op">&lt;</span><span class="dt">number</span><span class="op">&gt;&gt;</span>)<span class="op">:</span> Comparison<span class="op">&lt;</span>ColumnScan<span class="op">&gt;</span> <span class="kw">=&gt;</span> ({
+  column<span class="op">:</span> (field) <span class="kw">=&gt;</span> fields[field]<span class="op">,</span>
+  literal<span class="op">:</span> (value) <span class="kw">=&gt;</span> () <span class="kw">=&gt;</span> value<span class="op">,</span>
+  add<span class="op">:</span> (left<span class="op">,</span> right) <span class="kw">=&gt;</span> (i) <span class="kw">=&gt;</span> <span class="fu">left</span>(i) <span class="op">+</span> <span class="fu">right</span>(i)<span class="op">,</span>
+  gte<span class="op">:</span> (left<span class="op">,</span> right) <span class="kw">=&gt;</span> (i) <span class="kw">=&gt;</span> <span class="fu">left</span>(i) <span class="op">&gt;=</span> <span class="fu">right</span>(i)<span class="op">,</span>
+})</code></pre></div>
+                    <p>A scan chooses readers once when specializing the expression. It can use a row lookup, a typed column, or a decoded binary view under the same concrete interpreter interface. A query interpreter can lower <code>column</code> through a fixed identifier map and <code>literal</code> to a bound
+                        parameter. Pushing <code>gte</code> through another operation requires preserving the relevant semantics. SQL's null comparisons and arithmetic domain can differ from JavaScript's <code>NaN</code>, infinities, and binary64 operations. A rewrite valid for total finite numbers can discard a case
+                        that the public algebra accepts. Move the admissible numeric domain into the representation or make interpretation differences explicit. A serializable syntax tree is often preferable for persisting plans, reporting a precise failing subexpression, and applying optimizer passes.</p>
+                    <p>A second interpretation gives <strong>abstract interpretation</strong> over a finite powerset. It computes the columns the reader must acquire. Literal nodes require no input. Both binary operators use set union.</p>
+                    <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="kw">interface</span> Dependencies <span class="kw">extends</span> HKT<span class="op">.</span><span class="at">TypeLambda</span> {
+  <span class="kw">readonly</span> type<span class="op">:</span> ReadonlySet<span class="op">&lt;</span>Column<span class="op">&gt;</span>
+}
+
+<span class="kw">const</span> dependencies<span class="op">:</span> Comparison<span class="op">&lt;</span>Dependencies<span class="op">&gt;</span> <span class="op">=</span> {
+  column<span class="op">:</span> field <span class="kw">=&gt;</span> <span class="kw">new</span> <span class="bu">Set</span>([field])<span class="op">,</span>
+  literal<span class="op">:</span> () <span class="kw">=&gt;</span> <span class="kw">new</span> <span class="bu">Set</span>()<span class="op">,</span>
+  add<span class="op">:</span> (left<span class="op">,</span> right) <span class="kw">=&gt;</span> left<span class="op">.</span><span class="fu">union</span>(right)<span class="op">,</span>
+  gte<span class="op">:</span> (left<span class="op">,</span> right) <span class="kw">=&gt;</span> left<span class="op">.</span><span class="fu">union</span>(right)<span class="op">,</span>
+}</code></pre></div>
+                    <p><code>exceedsWithAllowance&lt;Dependencies&gt;(dependencies, 0)</code> returns the set containing <code>mass</code> and <code>limit</code>. The same field occurring twice contributes one dependency because union is idempotent. That fact permits loading a column once. It gives no license to
+                        discard a numeric operand in the evaluator. With a conditional constructor, union over both branches would conservatively approximate reads. A more precise planner could specialize a branch whose condition is known at binding time. <a href="https://tc39.es/ecma262/#sec-set.prototype.union">Set
+                            operations</a></p>
+                    <p>A <strong>transducer</strong> transforms a consumer while leaving its accumulator type universally quantified. A reducer's private state remains independent of filtering, projection, and early termination. Compared with a pipeline of eager arrays, traversal can consume one item at a time without
+                        materializing each transformation's output. The source interpreter owns traversal and iterator closure.</p>
+                    <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="kw">type</span> Reduced<span class="op">&lt;</span>S<span class="op">&gt;</span> <span class="op">=</span>
+  <span class="op">|</span> { <span class="kw">readonly</span> done<span class="op">:</span> <span class="kw">false</span><span class="op">;</span> <span class="kw">readonly</span> state<span class="op">:</span> S }
+  <span class="op">|</span> { <span class="kw">readonly</span> done<span class="op">:</span> <span class="kw">true</span><span class="op">;</span> <span class="kw">readonly</span> state<span class="op">:</span> S }
+
+<span class="kw">type</span> Step<span class="op">&lt;</span>S<span class="op">,</span> A<span class="op">&gt;</span> <span class="op">=</span> (state<span class="op">:</span> S<span class="op">,</span> value<span class="op">:</span> A) <span class="kw">=&gt;</span> Reduced<span class="op">&lt;</span>S<span class="op">&gt;</span>
+<span class="kw">type</span> Transducer<span class="op">&lt;</span>A<span class="op">,</span> B<span class="op">&gt;</span> <span class="op">=</span> <span class="op">&lt;</span>S<span class="op">&gt;</span>(step<span class="op">:</span> Step<span class="op">&lt;</span>S<span class="op">,</span> B<span class="op">&gt;</span>) <span class="kw">=&gt;</span> Step<span class="op">&lt;</span>S<span class="op">,</span> A<span class="op">&gt;</span>
+
+<span class="kw">const</span> select <span class="op">=</span> <span class="op">&lt;</span>A<span class="op">,&gt;</span>(accept<span class="op">:</span> (value<span class="op">:</span> A) <span class="kw">=&gt;</span> <span class="dt">boolean</span>)<span class="op">:</span> Transducer<span class="op">&lt;</span>A<span class="op">,</span> A<span class="op">&gt;</span> <span class="kw">=&gt;</span>
+  (step) <span class="kw">=&gt;</span> (state<span class="op">,</span> value) <span class="kw">=&gt;</span> <span class="fu">accept</span>(value) <span class="op">?</span> <span class="fu">step</span>(state<span class="op">,</span> value) <span class="op">:</span> { done<span class="op">:</span> <span class="kw">false</span><span class="op">,</span> state }
+
+<span class="kw">const</span> project <span class="op">=</span> <span class="op">&lt;</span>A<span class="op">,</span> B<span class="op">&gt;</span>(read<span class="op">:</span> (value<span class="op">:</span> A) <span class="kw">=&gt;</span> B)<span class="op">:</span> Transducer<span class="op">&lt;</span>A<span class="op">,</span> B<span class="op">&gt;</span> <span class="kw">=&gt;</span>
+  (step) <span class="kw">=&gt;</span> (state<span class="op">,</span> value) <span class="kw">=&gt;</span> <span class="fu">step</span>(state<span class="op">,</span> <span class="fu">read</span>(value))
+
+<span class="kw">const</span> compose <span class="op">=</span> <span class="op">&lt;</span>A<span class="op">,</span> B<span class="op">,</span> C<span class="op">&gt;</span>(
+  first<span class="op">:</span> Transducer<span class="op">&lt;</span>A<span class="op">,</span> B<span class="op">&gt;,</span>
+  second<span class="op">:</span> Transducer<span class="op">&lt;</span>B<span class="op">,</span> C<span class="op">&gt;,</span>
+)<span class="op">:</span> Transducer<span class="op">&lt;</span>A<span class="op">,</span> C<span class="op">&gt;</span> <span class="kw">=&gt;</span> (step) <span class="kw">=&gt;</span> <span class="fu">first</span>(<span class="fu">second</span>(step))
+
+<span class="kw">const</span> scanLimitViolations <span class="op">=</span> (fields<span class="op">:</span> <span class="bu">Record</span><span class="op">&lt;</span>Column<span class="op">,</span> Read<span class="op">&lt;</span><span class="dt">number</span><span class="op">&gt;&gt;,</span> allowance<span class="op">:</span> <span class="dt">number</span>) <span class="kw">=&gt;</span>
+  <span class="fu">compose</span>(<span class="fu">select</span>(<span class="fu">exceedsWithAllowance</span>(<span class="fu">scan</span>(fields)<span class="op">,</span> allowance))<span class="op">,</span> <span class="fu">project</span>(fields<span class="op">.</span><span class="at">mass</span>))</code></pre></div>
+                    <p>For an accepted row, <code>scanLimitViolations</code> calls <code>fields.mass</code> twice, once in the predicate and once in the projection. This is observationally sound for a stable column load. With a destructive cursor or costly conversion, project the row to <code>{ mass, limit }</code>
+                        once, then filter and project the retained value. Fusing traversals does not perform common subexpression elimination. A sink taking the first violation can terminate the scan and close its source. A fold computing statistics sees every violation. Windowing, framing, or decoding a final partial
+                        record needs initialization and a separate completion operation, since no final item may arrive to trigger a flush. Allocating a <code>Reduced</code> object for each passed row can dominate a hot numeric kernel. Specialize and profile at the adapter boundary. Native iterator helpers already
+                        express common lazy composition, and their terminal operations implement iterator cleanup. A custom consumer algebra earns its complexity when it shares a policy across sources, retains a stateful sink protocol, or can be lowered to a different execution representation. <a
+                            href="https://tc39.es/ecma262/#sec-iterator-objects">Iterator helpers specification</a>.</p>
+                </section>
+                <section id="codecs-version-boundaries-and-patch-algebra" class="level2">
+                    <h2><span class="num">06</span> <a href="#codecs-version-boundaries-and-patch-algebra">Codecs, version boundaries, and patch algebra</a></h2>
+                    <p>A codec defines both the values a boundary accepts and the canonical form it emits. <code>decode(encode(domain))</code> can preserve domain meaning even when <code>encode(decode(wire))</code> normalizes spelling, order, or precision. Encode and decode environments can differ. Effect 4.2.1 exposes
+                        them in <code>Schema.Codec&lt;A, I, RD, RE&gt;</code>. <code>Schema.Schema&lt;A&gt;</code> expresses the decoded information needed by a consumer indifferent to representation. A schema AST can support inspection, JSON Schema projection, or generating samples within the supported nodes. A custom
+                        transformation remains an executable interpretation with its own assumptions. JSON Schema projection and <code>toStandardSchemaV1</code> expose narrower contracts than the full codec. <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schema.ts">Schema
+                            source</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/SchemaTransformation.ts">Schema transformations</a> · <a href="https://standardschema.dev/">Standard Schema specification</a>.</p>
+                    <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="im">import</span> { Schema } <span class="im">from</span> <span class="st">&quot;effect&quot;</span>
+
+<span class="kw">const</span> Grams <span class="op">=</span> Schema<span class="op">.</span><span class="at">NumberFromString</span>
+  <span class="op">.</span><span class="fu">check</span>(Schema<span class="op">.</span><span class="fu">isInt</span>()<span class="op">,</span> Schema<span class="op">.</span><span class="fu">isGreaterThan</span>(<span class="dv">0</span>))
+  <span class="op">.</span><span class="fu">pipe</span>(Schema<span class="op">.</span><span class="fu">brand</span>(<span class="st">&quot;Grams&quot;</span>))
+
+<span class="kw">const</span> Measurement <span class="op">=</span> Schema<span class="op">.</span><span class="fu">TaggedUnion</span>({
+  Weigh<span class="op">:</span> { grams<span class="op">:</span> Grams }<span class="op">,</span>
+  Archive<span class="op">:</span> {}<span class="op">,</span>
+})
+
+<span class="kw">const</span> MeasurementJson <span class="op">=</span> Schema<span class="op">.</span><span class="fu">fromJsonString</span>(Measurement)
+<span class="kw">const</span> decodeMeasurement <span class="op">=</span> Schema<span class="op">.</span><span class="fu">decodeUnknownResult</span>(MeasurementJson)
+<span class="kw">const</span> encodeMeasurement <span class="op">=</span> Schema<span class="op">.</span><span class="fu">encodeResult</span>(MeasurementJson)
+
+<span class="kw">type</span> Reading <span class="op">=</span> <span class="kw">typeof</span> Measurement<span class="op">.</span><span class="at">Type</span>
+<span class="kw">type</span> WireReading <span class="op">=</span> <span class="kw">typeof</span> Measurement<span class="op">.</span><span class="at">Encoded</span></code></pre></div>
+                    <p>The encoded string can contain a numeric spelling the decoder normalizes, while the decoded value is a branded number. A decimal-preserving protocol can instead use scaled integers or a decimal domain with a specified scale. Brands distinguish units but confer no precision. <code
+                        >Schema.toCodecJson</code> derives a JSON-compatible codec. <code>Schema.toJsonSchemaDocument</code> describes the supported wire structure. <code>Schema.check</code> refines the value where it occurs in the schema composition. <code>Schema.decodeTo</code> and <code>SchemaTransformation</code>
+                        make directional composition explicit. <code>Schema.Opaque</code> can bound what clients retain about a codec's inferred structure. <code>Schema.suspend</code> defers recursive schema construction. Unbounded or cyclic runtime input still needs an explicit traversal policy. <code
+                        >Schema.TemplateLiteralParser</code> makes parsed segments part of the decoded value when the grammar fits. <code>TaggedClass</code> and <code>TaggedError</code> are appropriate when construction and class identity are part of that value. <code>toTaggedUnion</code> derives operations on an
+                        existing discriminated union. <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schema.ts">Effect schema source</a>.</p>
+                    <p>A PATCH shape with <code>label?: string | null</code> supports keep, clear, and replace. <code>patch.label ?? previous.label</code> collapses clear into keep. Decode one layer into a sum <code>Keep | Clear | Replace&lt;A&gt;</code>, then interpret that sum over the current value. When composing
+                        two patches on the same field, a later explicit operation supersedes an earlier one, and <code>Keep</code> is the identity. Composing across fields is a product of those decisions. A dependent invariant spanning fields belongs to the resulting state transition.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Encoded input</th>
+                                    <th>Schema choice</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Missing key distinct from explicit undefined</td>
+                                    <td><code>optionalKey</code> plus a value schema that excludes undefined</td>
+                                </tr>
+                                <tr>
+                                    <td>Either missing or undefined</td>
+                                    <td><code>optional</code>, with normalization only if the protocol defines it</td>
+                                </tr>
+                                <tr>
+                                    <td>Required key with undefined or null</td>
+                                    <td><code>UndefinedOr</code> or <code>NullOr</code> with ordinary required-key semantics</td>
+                                </tr>
+                                <tr>
+                                    <td>Absence represented in the domain</td>
+                                    <td><code>OptionFromOptionalKey</code> to decode omission into <code>Option</code></td>
+                                </tr>
+                                <tr>
+                                    <td>Defaults on ingress</td>
+                                    <td><code>withDecodingDefaultKey</code> for omission, <code>withDecodingDefault</code> for omission or undefined</td>
+                                </tr>
+                                <tr>
+                                    <td>Defaults on construction</td>
+                                    <td><code>withConstructorDefault</code>, independent of ingress decoding</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>JSON drops undefined object properties and represents undefined array entries as null. No TypeScript option changes that wire behavior. Schema parsing can omit, preserve, or reject surplus fields through <code>onExcessProperty</code>. Surplus preservation can enable a read-modify-write proxy to
+                        round-trip fields it does not interpret. Rejecting surplus is useful when a misspelled field changes meaning, particularly under merge semantics. <code>errors: "all"</code> can collect independent issues and still needs the input to each dependent decoding stage. An effectful decoder preserves
+                        its requirements and typed failure. A synchronous one can return a <code>Result</code> when the boundary has no effects to supply. <a href="https://tc39.es/ecma262/#sec-json.stringify">ECMAScript JSON serialization</a> · <a
+                            href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/SchemaAST.ts">Effect schema parsing options</a>.</p>
+                </section>
+                <section id="effect-layer-and-scope-as-separate-graphs" class="level2">
+                    <h2><span class="num">07</span> <a href="#effect-layer-and-scope-as-separate-graphs">Effect, layer, and scope as separate graphs</a></h2>
+                    <section id="let-elimination-sharing-and-applicative-composition" class="level3">
+                        <h3><a href="#let-elimination-sharing-and-applicative-composition">Let elimination, sharing and applicative composition</a></h3>
+                        <p>A chain of <code>const snapshot = await pin(id)</code>, <code>const cr = await credits(snapshot)</code>, <code>const dr = await debits(snapshot)</code>, <code>const net = cr - dr</code> imposes a total order. Its data dependencies form a fork and a join. Both reads require the same snapshot.
+                            Neither computes the input to the other.</p>
+                        <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="im">import</span> { Effect<span class="op">,</span> flow } <span class="im">from</span> <span class="st">&quot;effect&quot;</span>
+
+<span class="kw">interface</span> Snapshot {
+  <span class="kw">readonly</span> account<span class="op">:</span> <span class="dt">string</span>
+  <span class="kw">readonly</span> revision<span class="op">:</span> <span class="dt">bigint</span>
+}
+
+<span class="kw">interface</span> Ledger<span class="op">&lt;</span><span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;</span> {
+  <span class="kw">readonly</span> pin<span class="op">:</span> (account<span class="op">:</span> <span class="dt">string</span>) <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="at">Effect</span><span class="op">&lt;</span>Snapshot<span class="op">,</span> <span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;</span>
+  <span class="kw">readonly</span> credits<span class="op">:</span> (at<span class="op">:</span> Snapshot) <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="at">Effect</span><span class="op">&lt;</span><span class="dt">bigint</span><span class="op">,</span> <span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;</span>
+  <span class="kw">readonly</span> debits<span class="op">:</span> (at<span class="op">:</span> Snapshot) <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="at">Effect</span><span class="op">&lt;</span><span class="dt">bigint</span><span class="op">,</span> <span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;</span>
+}
+
+<span class="kw">const</span> balance <span class="op">=</span> <span class="op">&lt;</span><span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;</span>({ pin<span class="op">,</span> credits<span class="op">,</span> debits }<span class="op">:</span> Ledger<span class="op">&lt;</span><span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;</span>) <span class="kw">=&gt;</span> <span class="fu">flow</span>(
+  pin<span class="op">,</span>
+  Effect<span class="op">.</span><span class="fu">flatMap</span>(at <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="fu">zipWith</span>(
+    <span class="fu">credits</span>(at)<span class="op">,</span>
+    <span class="fu">debits</span>(at)<span class="op">,</span>
+    (credit<span class="op">,</span> debit) <span class="kw">=&gt;</span> ({ at<span class="op">,</span> net<span class="op">:</span> credit <span class="op">-</span> debit })<span class="op">,</span>
+    { concurrent<span class="op">:</span> <span class="kw">true</span> }<span class="op">,</span>
+  ))<span class="op">,</span>
+)</code></pre></div>
+                        <p><strong>Let elimination</strong> inlines a pure single-use projection into its consumer. <strong>Let insertion</strong> gives a shared computation exactly one evaluation point. Here <code>flatMap</code> binds the result of pinning once per execution. Binding <code>const pinned =
+                                pin(id)</code> and running <code>pinned</code> twice can acquire two revisions. Sharing an effect description and sharing its result have different observable behavior.</p>
+                        <p><strong>Applicative composition</strong> expresses independent inputs to a combining function. <code>zipWith</code> accepts a separate scheduling decision. Concurrent reads require a snapshot that survives both operations and a store that permits simultaneous reads. They can change which
+                            errors are observed and whether a losing operation starts. Omit the concurrency option for sequential access to a single session. When later operations need most earlier fields, <code>Effect.bindTo</code> and <code>Effect.bind</code> build a named product incrementally. When only the
+                            combined result escapes, the continuation above avoids allocating that intermediate record. <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Effect.ts">Composition and concurrency</a></p>
+                    </section>
+                    <section id="interruption-and-error-channels" class="level3">
+                        <h3><a href="#interruption-and-error-channels">Interruption and error channels</a></h3>
+                        <p><code>Effect&lt;A, E, R&gt;</code> tracks success, expected failure and required services independently. <code>Effect.all</code> preserves the shape of a tuple or record. <code>Effect.forEach</code> traverses an iterable under its concurrency policy. <code>validate</code> and <code
+                            >partition</code> retain different information about multiple failures and successes. <code>Effect.gen</code> uses the JavaScript generator's <code>yield*</code> delegation as an Effect composition form. The interpreter resumes successful yields and handles failure, interruption, and
+                            environment. <code>Effect.fn</code> gives the composed function a named tracing operation, while <code>fnUntraced</code> avoids that named span. <code>Cause&lt;E&gt;</code> records expected failure, defects, and interruption. <code>Exit&lt;A, E&gt;</code> exposes the entire observed outcome
+                            as data. <code>catchTag</code> and <code>catchTags</code> eliminate selected expected errors. <code>catchCause</code> has a broader recovery contract. <code>orDie</code> moves an expected failure into the defect channel, changing what downstream handlers can observe by type. <a
+                                href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Effect.ts">Effect</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Cause.ts">Cause</a> · <a
+                                href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Exit.ts">Exit</a>.</p>
+                        <p>A promise can already be running by the time it becomes an argument. <code>Effect.tryPromise</code> takes a thunk and maps rejection or a synchronous throw at that boundary. It also supplies an interruption signal. <code>Effect.promise</code> reports a rejection as a defect. The parallel
+                            synchronous distinction is <code>Effect.try</code> versus <code>Effect.sync</code>. Use <code>Effect.suspend</code> when even constructing the next effect needs to be delayed. Callback registration may return an interruption cleanup through <code>Effect.callback</code>. Delaying a promise
+                            adapter gives the interpreter control over when it starts. Capability for interruption comes from the producer.</p>
+                        <p>In an HTTP adapter, response status belongs to the result of receiving headers. Decoding starts only after choosing a status policy. A request can fail before headers, during body consumption, or while interpreting the decoded value. Treating every rejection as invalid JSON confuses retryable
+                            transport failures with stable data. The following adapter passes the signal to fetch and consumes the body in the same promise scope. Cancelling that signal can abort body consumption after the response's headers have arrived.</p>
+                        <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="im">import</span> { Data<span class="op">,</span> Effect } <span class="im">from</span> <span class="st">&quot;effect&quot;</span>
+
+<span class="kw">class</span> RequestFailed <span class="kw">extends</span> Data<span class="op">.</span><span class="fu">TaggedError</span>(<span class="st">&quot;RequestFailed&quot;</span>)<span class="op">&lt;</span>{
+  <span class="kw">readonly</span> cause<span class="op">:</span> <span class="dt">unknown</span>
+}<span class="op">&gt;</span> {}
+
+<span class="kw">class</span> UnexpectedStatus <span class="kw">extends</span> Data<span class="op">.</span><span class="fu">TaggedError</span>(<span class="st">&quot;UnexpectedStatus&quot;</span>)<span class="op">&lt;</span>{
+  <span class="kw">readonly</span> status<span class="op">:</span> <span class="dt">number</span>
+}<span class="op">&gt;</span> {}
+
+<span class="kw">const</span> readBody <span class="op">=</span> (url<span class="op">:</span> URL) <span class="kw">=&gt;</span>
+  Effect<span class="op">.</span><span class="fu">tryPromise</span>({
+    <span class="cf">try</span><span class="op">:</span> <span class="kw">async</span> (signal) <span class="kw">=&gt;</span> {
+      <span class="kw">const</span> response <span class="op">=</span> <span class="cf">await</span> <span class="fu">fetch</span>(url<span class="op">,</span> { signal })
+      <span class="cf">if</span> (response<span class="op">.</span><span class="at">ok</span>) <span class="cf">return</span> { kind<span class="op">:</span> <span class="st">&quot;body&quot;</span><span class="op">,</span> text<span class="op">:</span> <span class="cf">await</span> response<span class="op">.</span><span class="fu">text</span>() } <span class="im">as</span> <span class="kw">const</span>
+      <span class="cf">await</span> response<span class="op">.</span><span class="at">body</span><span class="op">?.</span><span class="fu">cancel</span>()
+      <span class="cf">return</span> { kind<span class="op">:</span> <span class="st">&quot;status&quot;</span><span class="op">,</span> status<span class="op">:</span> response<span class="op">.</span><span class="at">status</span> } <span class="im">as</span> <span class="kw">const</span>
+    }<span class="op">,</span>
+    <span class="cf">catch</span><span class="op">:</span> (cause) <span class="kw">=&gt;</span> <span class="kw">new</span> <span class="fu">RequestFailed</span>({ cause })<span class="op">,</span>
+  })<span class="op">.</span><span class="fu">pipe</span>(
+    Effect<span class="op">.</span><span class="fu">flatMap</span>((outcome) <span class="kw">=&gt;</span>
+      outcome<span class="op">.</span><span class="at">kind</span> <span class="op">===</span> <span class="st">&quot;body&quot;</span>
+        <span class="op">?</span> Effect<span class="op">.</span><span class="fu">succeed</span>(outcome<span class="op">.</span><span class="at">text</span>)
+        <span class="op">:</span> Effect<span class="op">.</span><span class="fu">fail</span>(<span class="kw">new</span> <span class="fu">UnexpectedStatus</span>({ status<span class="op">:</span> outcome<span class="op">.</span><span class="at">status</span> }))<span class="op">,</span>
+    )<span class="op">,</span>
+  )</code></pre></div>
+                        <p>A decoder can then distinguish malformed JSON from schema failures. On an unexpected status the example cancels the body, allowing Node's Undici fetch to release associated resources. A cleanup rejection currently becomes <code>RequestFailed</code>. Preserve the status and cleanup cause
+                            together if both need to remain visible. If the error includes diagnostic text, cap consumption before decoding to bound bytes. <a href="https://fetch.spec.whatwg.org/#concept-body-consume-body">Fetch body consumption and abort</a> · <a
+                                href="https://github.com/nodejs/undici#garbage-collection">Undici resource implications</a>.</p>
+                    </section>
+                    <section id="service-construction-and-finalization" class="level3">
+                        <h3><a href="#service-construction-and-finalization">Service construction and finalization</a></h3>
+                        <p><code>Layer.merge</code> combines outputs from independent layers. <code>Context.Service</code> defines a runtime key and a static service contract. <code>Context.Reference</code> supplies a default under an absent override. <code>Layer.effect</code> constructs a service with scoped
+                            ownership. <code>Layer.provide</code> supplies a construction dependency and exposes the receiving layer's outputs. <code>Layer.provideMerge</code> also exposes the dependency's outputs. A service can require a context when invoked even after all its construction dependencies have been
+                            supplied. A <code>Layer.MemoMap</code> memoizes shared construction nodes, and <code>Layer.fresh</code> opts the node out of sharing. Keep request-specific context out of a long-lived memoized constructor. Reuse the graph across independent host calls with <code>ManagedRuntime.make</code>
+                            and give that runtime a deliberate owner. <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Context.ts">Context</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Layer.ts">Layer</a> · <a
+                                href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/ManagedRuntime.ts">ManagedRuntime</a>.</p>
+                        <p>Lexical resource management releases registrations in reverse order through <code>Symbol.dispose</code> or <code>Symbol.asyncDispose</code>. <code>await using</code> handles asynchronous cleanup, including <code>AsyncDisposableStack</code>, and accepts synchronous disposables. If a resource
+                            disposer throws while another exception is active, <code>SuppressedError</code> retains both exceptions. <code>DisposableStack.adopt</code> attaches cleanup to a foreign value, <code>defer</code> registers cleanup without a value, and <code>move</code> transfers the registered obligations.
+                            Moving the stack supplies no new guarantee about aliases to any registered object. A borrowed view or handle can still escape an owner if the API reveals it. <a href="https://tc39.es/ecma262/#sec-disposablestack-objects">Explicit resource management semantics</a> · <a
+                                href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-2.html#using-declarations-and-explicit-resource-management">TypeScript 5.2 resource management</a>.</p>
+                        <p>Effect <code>acquireRelease</code> brackets acquisition and finalizer registration under a scope, with uninterruptible acquisition by default. <code>acquireUseRelease</code> expresses the resource use directly, and <code>acquireDisposable</code> bridges ECMAScript disposal. An interruptible
+                            foreign acquire that reports a resource after the waiter has cancelled must still arrange release. A scope ends owned work, but a foreign producer can continue if it ignores the interruption signal. <code>forkChild</code> ties work to a parent fiber. <code>forkScoped</code> and <code
+                            >forkIn</code> use the surrounding or supplied scope, while <code>forkDetach</code> gives execution an independent lifetime. <code>Fiber.join</code> observes the success or failure and inherits fiber state according to its contract. <code>Fiber.await</code> returns an <code>Exit</code>.
+                            <code>Fiber.interrupt</code> sends an interruption and awaits completion. <code>uninterruptibleMask</code> can protect an acquire-to-register interval while allowing an inner region to restore its prior interruptibility. <a
+                                href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Scope.ts">Scope</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Fiber.ts">Fiber</a> · <a
+                                href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Effect.ts">Interruption operations</a>.</p>
+                        <p><code>Effect.race</code> selects a success, while <code>Effect.raceFirst</code> selects the first completion, including failure. <code>timeout</code> adds a deadline to the operation's contract. Interruption and finalizer completion can outlast the deadline, so a waiting deadline and a
+                            cleanup deadline need distinct handling. An <code>AbortSignal.any</code> composition lets a host producer stop for ownership cancellation or a deadline and retains the winning abort reason. <code>retry</code> schedules failed executions. <code>repeat</code> schedules successful ones.
+                            Effect's <code>Schedule.max</code> selects the larger delay and stops when either constituent stops. <code>Schedule.min</code> uses the earlier available delay and continues while either constituent continues. Combining <code>Schedule.exponential</code> with <code>Schedule.recurs</code>
+                            using <code>max</code> caps the recurrence count. <code>Schedule.jittered</code> randomizes the delay without supplying an attempt limit. A retry budget also needs time remaining, error classification, and an operation safe to repeat after a partial write. <a
+                                href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schedule.ts">Schedule composition</a> · <a href="https://dom.spec.whatwg.org/#interface-AbortSignal">Abort signals</a>.</p>
+                    </section>
+                </section>
+                <section id="demand-ordering-and-replay" class="level2">
+                    <h2><span class="num">08</span> <a href="#demand-ordering-and-replay">Demand, ordering, and replay</a></h2>
+                    <p>A stream defines how work starts and where pressure is absorbed. It can be pull-based and still allocate an entire page before its first record becomes observable. Budget bytes across transport, parser, output reorder storage, and retained backing buffers. An item count bounds only a queue whose
+                        item sizes are already bounded. In an ordered concurrent map, a slow early item can retain completed later results. Unordered output releases that storage sooner while moving ordering and correlation obligations downstream.</p>
+                    <div class="listing"><pre
+                            class="sourceCode typescript"><code class="sourceCode typescript"><span class="im">import</span> { Effect<span class="op">,</span> Option<span class="op">,</span> Schema<span class="op">,</span> <span class="bu">Stream</span> } <span class="im">from</span> <span class="st">&quot;effect&quot;</span>
+
+<span class="kw">type</span> Cursor <span class="op">=</span> <span class="dt">string</span> <span class="op">|</span> <span class="dt">undefined</span>
+
+<span class="kw">const</span> decodeReading <span class="op">=</span> Schema<span class="op">.</span><span class="fu">decodeUnknownEffect</span>(Measurement)
+
+<span class="kw">const</span> firstArchive <span class="op">=</span> <span class="op">&lt;</span><span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;</span>(
+  read<span class="op">:</span> (cursor<span class="op">:</span> Cursor) <span class="kw">=&gt;</span> Effect<span class="op">.</span><span class="at">Effect</span><span class="op">&lt;</span>{
+    <span class="kw">readonly</span> records<span class="op">:</span> <span class="kw">readonly</span> <span class="dt">unknown</span>[]
+    <span class="kw">readonly</span> next<span class="op">:</span> Cursor
+  }<span class="op">,</span> <span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;,</span>
+) <span class="kw">=&gt;</span>
+  <span class="bu">Stream</span><span class="op">.</span><span class="fu">paginate</span><span class="op">&lt;</span>Cursor<span class="op">,</span> <span class="dt">unknown</span><span class="op">,</span> <span class="cn">E</span><span class="op">,</span> R<span class="op">&gt;</span>(<span class="kw">undefined</span><span class="op">,</span> (cursor) <span class="kw">=&gt;</span>
+    Effect<span class="op">.</span><span class="fu">map</span>(<span class="fu">read</span>(cursor)<span class="op">,</span> ({ records<span class="op">,</span> next }) <span class="kw">=&gt;</span>
+      [records<span class="op">,</span> Option<span class="op">.</span><span class="fu">fromUndefinedOr</span>(next)] <span class="im">as</span> <span class="kw">const</span><span class="op">,</span>
+    )<span class="op">,</span>
+  )<span class="op">.</span><span class="fu">pipe</span>(
+    <span class="bu">Stream</span><span class="op">.</span><span class="fu">mapEffect</span>((value) <span class="kw">=&gt;</span> <span class="fu">decodeReading</span>(value))<span class="op">,</span>
+    <span class="bu">Stream</span><span class="op">.</span><span class="fu">filter</span>((value) <span class="kw">=&gt;</span> value<span class="op">.</span><span class="at">_tag</span> <span class="op">===</span> <span class="st">&quot;Archive&quot;</span>)<span class="op">,</span>
+    <span class="bu">Stream</span><span class="op">.</span><span class="at">runHead</span><span class="op">,</span>
+  )</code></pre></div>
+                    <p>The terminal consumer can stop at the first archive without requesting a later page. A malformed record encountered before that archive fails the interpretation. Filtering before decoding would change when errors become visible and can bypass checks on nonmatching data. A bounded concurrency
+                        option can start work for records after the first desired result. A cursor implementation that eagerly fetches its successor changes the demand contract even with a sequential consumer. A <code>Sink</code> can interpret one prefix and leave data. <code>Stream.peel</code> exposes that remainder
+                        under the original pull's scope. <code>Channel</code> is appropriate when input, output, failure, and completion all participate in a reusable protocol. <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Stream.ts">Effect Stream</a> · <a
+                            href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Sink.ts">Sink</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Channel.ts">Channel</a>.</p>
+                    <p>A hot push source without a pause API forces a policy at the adapter. <code>Stream.callback</code> exposes a producer queue, while <code>Stream.share</code> makes upstream work, replay, and subscriber lag part of one contract. Dropping the newest event preserves older pending work, sliding drops
+                        the oldest, and suspension requires a cooperative producer. <code>Stream.switchMap</code> gives a new inner stream precedence over the previous one. <code>FiberMap.run</code> scopes work by key where concurrent keys stay independent. A shared result represented by <code>Deferred</code> needs a
+                        policy for which owner cancels the producer when multiple waiters leave. <code>PubSub</code> fans out to subscribers. Queue capacity limits waiting elements, while <code>Semaphore.withPermits</code> can constrain the work already in flight. A partitioned permit budget can allocate service among
+                        keys. Effect 4.2.1 marks <code>PartitionedSemaphore</code> unstable. <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Queue.ts">Queue</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/FiberMap.ts">FiberMap</a> · <a
+                            href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/PartitionedSemaphore.ts">PartitionedSemaphore</a>.</p>
+                    <p>A <code>SynchronizedRef</code> serializes competing effectful state modifications. A <code>SubscriptionRef</code> also exposes state as a stream of observations. A <code>TxRef</code> participates in a transaction across cells, and <code>Effect.txRetry</code> can suspend until a value read by the
+                        transaction changes. Transaction retries rerun decisions and can duplicate an external write performed before commit. Keep the transaction over local transactional state or put an external effect behind durable commit and idempotency. <code>RequestResolver</code> batches independent calls, which
+                        changes failure attribution. A shared transport failure affects the batch, while each key can still resolve to its own typed domain result. <code>ExecutionPlan</code> chooses across ordered policies or resources after outcomes, with stability defined by its module. <a
+                            href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/TxRef.ts">TxRef</a> · <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/RequestResolver.ts">RequestResolver</a> · <a
+                            href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/ExecutionPlan.ts">ExecutionPlan</a>.</p>
+                </section>
+                <section id="runtime-layout-copy-policy-and-native-ownership" class="level2">
+                    <h2><span class="num">09</span> <a href="#runtime-layout-copy-policy-and-native-ownership">Runtime layout, copy policy, and native ownership</a></h2>
+                    <p>A discriminated row object keeps semantic variants beside their fields. A structure of arrays gives a scan access to only its required columns, with one row index establishing correspondence. A dictionary-encoded string column can use integer dictionary IDs during comparison. Variable-width
+                        values can use a contiguous byte store and monotonic offsets. A validity bitmap allows missingness to differ from every representable data value, including the numeric zero and <code>NaN</code>. Group fields accessed together when a scan touches most columns. Sparse per-variant data can instead
+                        use dense case-local arrays plus an index. A brand on a row ID distinguishes domains in signatures, while the runtime layout still owns index bounds and which revision an index refers to.</p>
+                    <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="kw">type</span> Frame <span class="op">=</span> {
+  <span class="kw">readonly</span> bytes<span class="op">:</span> <span class="bu">Uint8Array</span>
+  <span class="kw">readonly</span> view<span class="op">:</span> <span class="bu">DataView</span>
+}
+
+<span class="kw">const</span> borrowFrame <span class="op">=</span> (bytes<span class="op">:</span> <span class="bu">Uint8Array</span>)<span class="op">:</span> Frame <span class="kw">=&gt;</span> ({
+  bytes<span class="op">,</span>
+  view<span class="op">:</span> <span class="kw">new</span> <span class="bu">DataView</span>(bytes<span class="op">.</span><span class="at">buffer</span><span class="op">,</span> bytes<span class="op">.</span><span class="at">byteOffset</span><span class="op">,</span> bytes<span class="op">.</span><span class="at">byteLength</span>)<span class="op">,</span>
+})
+
+<span class="kw">const</span> readSample <span class="op">=</span> ({ view }<span class="op">:</span> Frame<span class="op">,</span> offset<span class="op">:</span> <span class="dt">number</span>) <span class="kw">=&gt;</span> ({
+  timeNanos<span class="op">:</span> view<span class="op">.</span><span class="fu">getBigInt64</span>(offset<span class="op">,</span> <span class="kw">true</span>)<span class="op">,</span>
+  flags<span class="op">:</span> view<span class="op">.</span><span class="fu">getUint16</span>(offset <span class="op">+</span> <span class="bu">BigInt64Array</span><span class="op">.</span><span class="at">BYTES_PER_ELEMENT</span><span class="op">,</span> <span class="kw">true</span>)<span class="op">,</span>
+})</code></pre></div>
+                    <p>The <code>DataView</code> respects the selected byte range and supplies explicit little-endian interpretation. A typed view alone uses platform byte order for multibyte values. JS <code>bigint</code> supports exact integer arithmetic, while <code>BigInt64Array</code> has signed 64-bit storage and
+                        folds out-of-range values to its width. <code>Float16Array</code> saves space with rounding on writes and returns <code>number</code> on reads. <code>number</code> can exactly represent some larger integers, but only the safe-integer interval guarantees adjacency and reliable integer arithmetic.
+                        Hold wire offsets, element indices, and domain quantities in different API positions. A typed array's stride and a framing format's record size can diverge. <a href="https://tc39.es/ecma262/#sec-structured-data">ECMAScript structured data and typed arrays</a> · <a
+                            href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/buffer.md">Node Buffer view semantics</a>.</p>
+                    <p>Modern typed-array declarations carry the backing buffer family as a generic parameter. They can distinguish <code>ArrayBuffer</code> from <code>SharedArrayBuffer</code> at host boundaries. Detachment, view range, ownership, and lifetime remain runtime state. On a resizable buffer,
+                        length-tracking views follow accessible storage. A fixed-length view that falls outside the current bounds loses access until it fits again. <code>ArrayBuffer.transferToFixedLength</code> makes a nonresizable buffer and detaches the source. Transfer does not promise that V8 can avoid every
+                        physical copy. <code>Buffer.subarray</code> and <code>Buffer.from(arrayBuffer, offset, length)</code> share backing bytes. The overload taking a typed array copies its elements into byte values. A view of a small retained record can keep an entire allocation alive. Copying at the retention
+                        boundary or sending a dedicated transferable buffer gives a predictable ownership contract. <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-7.html#support-for---target-es2024-and---lib-es2024">Generic typed arrays</a> · <a
+                            href="https://tc39.es/ecma262/#sec-arraybuffer.prototype.transfertofixedlength">ArrayBuffer transfer semantics</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/buffer.md">Buffer constructors</a>.</p>
+                    <p>Persistent collections share structure between revisions. A retained root keeps the reachable shared nodes alive. An optic separates traversal or focus from edit intent. A total lens has a focus in every source value. A prism selects a constructor of a sum, and a failed match leaves a residual
+                        source. Updating an optional field may mean editing only where present or inserting on absence. Put insertion into its own operation when the original focus is partial. An indexed reader, persistent map, and mutable column store can all interpret a domain operation while offering different
+                        guarantees about snapshots and aliasing. <a href="https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Optic.ts">Effect optics</a>.</p>
+                    <p>Node worker messages apply structured cloning or transfer under the host's rules. A transferred dedicated <code>ArrayBuffer</code> detaches the sender's other views of the same backing store. Pooled Buffers can share an allocation with unrelated slices. <code>markAsUntransferable</code>
+                        distinguishes allocations explicitly barred from transfer. Structured cloning preserves compatible structured values and has different behavior for prototypes, functions, Buffers, and native handles. <code>SharedArrayBuffer</code> permits simultaneous access. Define a publication protocol with
+                        Atomics instead of relying on object-level readonly syntax. <code>Atomics.waitAsync</code> can represent an asynchronously awaited state change. <code>Atomics.pause</code> is a spin-loop hint with no synchronization or yielding guarantee. <a
+                            href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/worker_threads.md">Worker transfer and structured clone</a> · <a href="https://tc39.es/ecma262/#sec-memory-model">ECMAScript memory model</a> · <a href="https://tc39.es/ecma262/#sec-atomics-object">Atomics</a>.</p>
+                </section>
+                <section id="class-evaluation-and-runtime-metaprogramming" class="level2">
+                    <h2><span class="num">10</span> <a href="#class-evaluation-and-runtime-metaprogramming">Class evaluation and runtime metaprogramming</a></h2>
+                    <p>TC39-style decorators are a Stage 3 proposal with a TypeScript emitter. A decorator receives an element value and a context. The permitted replacement shape and initializer timing depend on the element kind. <code>ClassFieldDecoratorContext</code> accompanies a field decorator that can return an
+                        initializer transformation. <code>ClassAccessorDecoratorContext</code> accompanies an auto-accessor decorator supporting replacement of <code>get</code>, <code>set</code>, and <code>init</code>. Its hidden backing slot is distinct from accessors visible on the prototype. A method decorator can
+                        replace a callable. <code>context.addInitializer</code> registers class or instance initialization at the phase defined for that kind of member. Decorator expressions evaluate in source order and decorators apply to the same element in reverse. <code>context.access</code> provides element access
+                        functions, including for supported private elements. <code>context.metadata</code> depends on the separate metadata mechanism and <code>Symbol.metadata</code> availability. Legacy <code>experimentalDecorators</code> uses a different calling convention, supports parameter decorators, and can emit
+                        legacy <code>emitDecoratorMetadata</code>. That metadata is limited runtime design information. Generic and structural TypeScript types remain erased. <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html#decorators">TypeScript decorator emit and typing</a> · <a
+                            href="https://github.com/tc39/proposal-decorators">TC39 decorator mechanics</a> · <a href="https://github.com/tc39/proposal-decorator-metadata">Decorator metadata</a>.</p>
+                    <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="kw">const</span> observeCall <span class="op">=</span>
+  (record<span class="op">:</span> (method<span class="op">:</span> <span class="dt">string</span> <span class="op">|</span> <span class="dt">symbol</span><span class="op">,</span> elapsed<span class="op">:</span> <span class="dt">number</span>) <span class="kw">=&gt;</span> <span class="dt">void</span>) <span class="kw">=&gt;</span>
+  <span class="op">&lt;</span>This<span class="op">,</span> Args <span class="kw">extends</span> <span class="dt">unknown</span>[]<span class="op">,</span> Out<span class="op">&gt;</span>(
+    original<span class="op">:</span> (this<span class="op">:</span> This<span class="op">,</span> <span class="op">...</span>args<span class="op">:</span> Args) <span class="kw">=&gt;</span> Out<span class="op">,</span>
+    context<span class="op">:</span> ClassMethodDecoratorContext<span class="op">&lt;</span>This<span class="op">,</span> (this<span class="op">:</span> This<span class="op">,</span> <span class="op">...</span>args<span class="op">:</span> Args) <span class="kw">=&gt;</span> Out<span class="op">&gt;,</span>
+  ) <span class="kw">=&gt;</span>
+    <span class="kw">function</span> (this<span class="op">:</span> This<span class="op">,</span> <span class="op">...</span>args<span class="op">:</span> Args)<span class="op">:</span> Out {
+      <span class="kw">const</span> start <span class="op">=</span> <span class="bu">performance</span><span class="op">.</span><span class="fu">now</span>()
+      <span class="cf">try</span> {
+        <span class="cf">return</span> original<span class="op">.</span><span class="fu">apply</span>(<span class="kw">this</span><span class="op">,</span> args)
+      } <span class="cf">finally</span> {
+        <span class="fu">record</span>(context<span class="op">.</span><span class="at">name</span><span class="op">,</span> <span class="bu">performance</span><span class="op">.</span><span class="fu">now</span>() <span class="op">-</span> start)
+      }
+    }</code></pre></div>
+                    <p>Applied as <code>@observeCall(record)</code>, the replacement preserves the receiver and parameter tuple for a monomorphic method. A promise result measures only synchronous initiation. Awaiting the promise in the replacement changes the returned value and can change promise identity, subclass
+                        behavior, and timing. A recorder that throws in the <code>finally</code> block can replace either the original failure or return. A method with generic input/output relations or arbitrary overloads requires a stronger callback contract than the single captured <code>Args</code> and <code
+                        >Out</code> above. An explicit caller-supplied algebra or specialized wrapper is often preferable when instrumentation crosses those relationships.</p>
+                    <p>A proxy does not acquire a target's private brand. <code>Reflect.get(target, property, receiver)</code> correctly forwards the receiver for inherited accessor behavior, which can still reject the proxy when it accesses a private slot. Binding every method to the original receiver creates another
+                        tradeoff since it changes identity and method extraction behavior. Reflection traps must honor configurability and extensibility invariants. <code>Symbol.hasInstance</code> can customize a constructor's <code>instanceof</code> relation independently of private branding. Static initialization
+                        blocks can initialize private class state. A WeakMap side table tracks metadata by object identity and gives different entries to a proxy and target unless the adapter explicitly joins them. <a href="https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots">ECMAScript proxy
+                            invariants</a> · <a href="https://tc39.es/ecma262/#sec-privateelementfind">Private brand checks</a>.</p>
+                </section>
+                <section id="native-compiler-semantic-snapshots-and-declaration-staging" class="level2">
+                    <h2><span class="num">11</span> <a href="#native-compiler-semantic-snapshots-and-declaration-staging">Native compiler, semantic snapshots, and declaration staging</a></h2>
+                    <p>On 19 December 2026, npm reported TypeScript <strong>7.1.2</strong> as <code>latest</code> and <strong>7.2.0-dev.20261217.1</strong> as <code>next</code>. TypeScript 7 uses the Go implementation of <code>tsc</code> and an LSP-based editor service. The npm package is <code>typescript</code>,
+                        following the former <code>@typescript/native-preview</code> distribution. The TypeScript 7.1 public API differs from the classic JavaScript compiler API available through <code>@typescript/typescript6</code>. Existing integrations that used <code>createProgram</code>, a classic transform, or
+                        tsserver plug-in internals need to select an actual equivalent at the new boundary. <a href="https://registry.npmjs.org/-/package/typescript/dist-tags">npm distribution tags</a> · <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/">TypeScript 7.0 release</a> · <a
+                            href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#typescript-71-api">TypeScript 7.1 API</a>.</p>
+                    <p>The named 7.2 nightly includes changes to nullish-coalescing control flow, generic signature comparison, and the compiler client's symbol-flag inspection. The generic-signature change preserves target type parameters during relation checking. The signature inference change can skip return-type
+                        inference after parameters already establish all the type arguments. The control-flow change keeps a false path for a falsy, non-nullish left side of <code>??</code>. A zero on that side never triggers the fallback. <a
+                            href="https://github.com/microsoft/TypeScript/commit/b7dbe4cb744bcc727f304952257b598c750c3970">Nightly source revision</a> · <a href="https://github.com/microsoft/TypeScript/pull/65409">Nullish-coalescing flow</a> · <a href="https://github.com/microsoft/TypeScript/pull/65777">Signature
+                            comparison</a> · <a href="https://github.com/microsoft/TypeScript/pull/65776">Signature inference</a> · <a href="https://github.com/microsoft/TypeScript/pull/65930">Native symbol inspection</a>.</p>
+                    <p>Order-independent checking and dynamic <code>--checkers</code> are 7.2 roadmap work. In the draft determinism implementation, a relation result can record the computation cost behind a cache hit so the sequence of earlier queries does not decide whether a comparison exceeds its budget. Type
+                        resolution cycles consequently need an explicit policy for when to retain provisional facts. With order-independent results, a work-stealing scheduler can let an idle checker claim another's work without changing diagnostics merely by changing which query ran first. Fixed checker counts and
+                        project scheduling are existing controls. The draft work-stealing implementation has a separate status from the published nightly. <a href="https://github.com/microsoft/TypeScript/issues/65969">7.2 iteration plan</a> · <a href="https://github.com/microsoft/TypeScript/pull/65293">Deterministic
+                            checker draft</a> · <a href="https://github.com/microsoft/TypeScript/pull/65367">Dynamic checker experiment</a>.</p>
+                    <section id="checker-and-emitter-boundaries" class="level3">
+                        <h3><a href="#checker-and-emitter-boundaries">Checker and emitter boundaries</a></h3>
+                        <div class="grid"><table>
+                                <thead>
+                                    <tr>
+                                        <th>Option</th>
+                                        <th>Boundary affected</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td><code>isolatedModules</code></td>
+                                        <td>Rejects source requiring cross-file knowledge for an isolated transform</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>isolatedDeclarations</code></td>
+                                        <td>Requires sufficient public annotations for independent declaration emit</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>noCheck</code></td>
+                                        <td>Skips full semantic checking. Declaration emit can still compute types where annotations are insufficient</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>emitDeclarationOnly</code></td>
+                                        <td>Publishes the declaration projection while another component produces JavaScript</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>composite</code>, <code>references</code>, <code>tsc -b</code></td>
+                                        <td>Define and build a graph of projects with distinct declaration and incremental state boundaries</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>--checkers</code></td>
+                                        <td>Sets checker concurrency inside one project</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>--builders</code></td>
+                                        <td>Sets project-level build concurrency and can multiply the number of active checkers</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>--singleThreaded</code></td>
+                                        <td>Serializes broader compiler execution, including parse and emit work</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>--showConfig</code>, <code>--explainFiles</code>, <code>--traceResolution</code></td>
+                                        <td>Expose effective options, inclusion provenance, and resolver decisions respectively</td>
+                                    </tr>
+                                </tbody>
+                            </table></div>
+                        <p>An annotation that makes the exported type independently emit-able lets dependents begin from declarations while the current project's semantic work proceeds separately. That trades some inference at a public boundary for a smaller dependency on the implementation. The package still needs a
+                            semantic check of each declaration against its implementation. Concurrent builds multiply CPU and memory demand across projects and checker workers. The reference graph's critical path limits what concurrency buys. TypeScript 7.1 schedules builds by dependency depth and uses more compact
+                            checker metadata and additional instantiation caches. Increasing workers can still duplicate checking state and increase peak memory. <a href="https://www.typescriptlang.org/tsconfig/#isolatedDeclarations">Isolated declarations</a> · <a
+                                href="https://www.typescriptlang.org/docs/handbook/project-references.html">Project references</a> · <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#project-reference-builder-parallelization">Native checker and builder concurrency</a> · <a
+                                href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#optimizations">7.1 optimizations</a>.</p>
+                    </section>
+                    <section id="virtual-compilation-and-mapped-provenance" class="level3">
+                        <h3><a href="#virtual-compilation-and-mapped-provenance">Virtual compilation and mapped provenance</a></h3>
+                        <p><code>typescript/sync</code> and <code>typescript/async</code> are native compiler clients. Choose the async client when requests need to coexist with unrelated work on an event loop. Batching can matter more than async call syntax when crossing the process boundary repeatedly. <code
+                            >typescript/ast</code>, <code>typescript/ast/is</code>, and <code>typescript/ast/factory</code> expose syntax types, node refinements, and immutable construction and update operations. Resolving aliases or overloads still needs semantic handles. <code>typescript/fs</code> supplies full and
+                            layered file systems. <code>typescript/wasm</code> with <code>@typescript/typescript-wasip1-wasm</code> runs the compiler through an experimental WASI preview 1 transport. The compiler build target and the emitted program's JavaScript target are independent. <a
+                                href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#typescript-71-api">Native API entry points</a> · <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#experimental-webassembly-wasip1-support">WASI transport</a>.</p>
+                        <div class="listing"><pre class="sourceCode typescript"><code class="sourceCode typescript"><span class="im">import</span> { resolve } <span class="im">from</span> <span class="st">&quot;node:path&quot;</span>
+<span class="im">import</span> { ScriptTarget } <span class="im">from</span> <span class="st">&quot;typescript/ast&quot;</span>
+<span class="im">import</span> { createFileSystemWithLib } <span class="im">from</span> <span class="st">&quot;typescript/fs&quot;</span>
+<span class="im">import</span> { API } <span class="im">from</span> <span class="st">&quot;typescript/sync&quot;</span>
+
+<span class="im">export</span> <span class="kw">const</span> declarationProjection <span class="op">=</span> (entry<span class="op">:</span> <span class="dt">string</span><span class="op">,</span> source<span class="op">:</span> <span class="dt">string</span>) <span class="kw">=&gt;</span> {
+  <span class="kw">const</span> file <span class="op">=</span> <span class="fu">resolve</span>(entry)
+  using api <span class="op">=</span> <span class="kw">new</span> <span class="fu">API</span>()
+  using snapshot <span class="op">=</span> api<span class="op">.</span><span class="fu">createSnapshot</span>({
+    fileSystem<span class="op">:</span> <span class="fu">createFileSystemWithLib</span>([[file<span class="op">,</span> source]])<span class="op">,</span>
+    createPrograms<span class="op">:</span> [{
+      rootFiles<span class="op">:</span> [file]<span class="op">,</span>
+      compilerOptions<span class="op">:</span> {
+        strict<span class="op">:</span> <span class="kw">true</span><span class="op">,</span>
+        target<span class="op">:</span> ScriptTarget<span class="op">.</span><span class="at">ES2026</span><span class="op">,</span>
+        declaration<span class="op">:</span> <span class="kw">true</span><span class="op">,</span>
+        emitDeclarationOnly<span class="op">:</span> <span class="kw">true</span><span class="op">,</span>
+        isolatedDeclarations<span class="op">:</span> <span class="kw">true</span><span class="op">,</span>
+        noEmitOnError<span class="op">:</span> <span class="kw">true</span><span class="op">,</span>
+      }<span class="op">,</span>
+    }]<span class="op">,</span>
+  })
+  using program <span class="op">=</span> snapshot<span class="op">.</span><span class="at">operation</span><span class="op">.</span><span class="at">createdPrograms</span>[<span class="dv">0</span>]
+  <span class="cf">return</span> program<span class="op">.</span><span class="fu">emitToString</span>()
+}</code></pre></div>
+                        <p>This form makes one virtual program with explicit roots and options and returns its declaration emit result. Invoking <code>tsc -p</code> would also discover project configuration and references. <code>createFileSystemWithLib</code> supplies the isolated inputs and standard declarations. A
+                            layered file system can supply additional dependencies. <code>Snapshot.update</code> forks a new revision, and <code>ensurePrograms</code> requests resolution of selected program IDs in that revision. <code>createFileSystemFromSnapshot</code> can carry file state forward. The earlier
+                            snapshot stays queryable. Types, symbols, and nodes from different snapshots belong to different semantic worlds even when a program ID persists. A cross-revision UI can compare canonical file and exported symbol names under an explicit rename policy. Dispose dependent program handles before
+                            their snapshot and API. <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#snapshots">Native snapshots and file systems</a> · <a href="https://github.com/microsoft/TypeScript/pull/65981">Native API documentation</a>.</p>
+                        <p>A content mapper registered under <code>contentMappers</code> gives embedded TypeScript a virtual program and regions mapping back to its authored file. A DSL declaration containing <code>mass &gt;= limit</code> can produce a generic algebra call whose synthetic imports and punctuation have
+                            no authored span. Each source token needs its own mapping and capabilities for completion, diagnostics, rename, or edits. Automatic edits must be expressible in the original document's grammar and ranges. Generated wrappers have different positions across revisions, and line/column
+                            adjustments alone cannot recover arbitrary lowering. Preserve mapping records alongside the virtual file in the same snapshot. TypeScript's CLI executes configured content mappers with <code>--runExternalCode</code>. If a mapper changes output extensions, computed dynamic imports can need
+                            host-specific handling. TypeScript 7.1's <code>disableDynamicImportExtensionRewriting</code> suppresses the helper for computed paths while keeping static supported relative rewrites. <a href="https://www.typescriptlang.org/docs/handbook/content-mappers/implementation.html">Content mapper
+                                implementation</a> · <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#--disabledynamicimportextensionrewriting">Dynamic import extension rewriting</a>.</p>
+                    </section>
+                </section>
+                <section id="package-resolution-erasure-and-module-phases" class="level2">
+                    <h2><span class="num">12</span> <a href="#package-resolution-erasure-and-module-phases">Package resolution, erasure, and module phases</a></h2>
+                    <p>Resolution selects a file and a format. Linking creates bindings and connects dependencies. Evaluation runs the linked modules. ESM's live bindings can expose a cycle before a binding's initializer runs. A top-level <code>await</code> can make the entire dependency graph asynchronous. Node's
+                        <code>require(esm)</code> requires a synchronous graph. The <code>module-sync</code> exports condition selects an ESM target for both import and require, as long as its dependency graph remains synchronous under require. Independently implemented ESM and CJS targets can load distinct singleton
+                        state and constructor identities. Condition object key order affects selection. A <code>types</code> branch describes the implementation selected by its parent condition. Preserve the module kind of the declaration, since <code>.d.mts</code> and <code>.d.cts</code> establish different interop
+                        interpretations. <a href="https://www.typescriptlang.org/docs/handbook/modules/reference.html#packagejson-exports">TypeScript module resolution reference</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/packages.md#conditional-exports">Node package
+                            conditions</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Decision</th>
+                                    <th>TypeScript and Node consequences</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>module: "nodenext"</code></td>
+                                    <td>Models Node's evolving module interpretation and resolver, with per-file ESM or CJS</td>
+                                </tr>
+                                <tr>
+                                    <td><code>module: "preserve"</code> and <code>moduleResolution: "bundler"</code></td>
+                                    <td>Retain supported input forms and model bundler resolution, including supported extensionless relative paths</td>
+                                </tr>
+                                <tr>
+                                    <td>Package <code>exports</code> and <code>imports</code></td>
+                                    <td>Establish public subpaths and internal <code>#</code> specifiers at the package boundary</td>
+                                </tr>
+                                <tr>
+                                    <td><code>customConditions</code> and Node <code>--conditions</code></td>
+                                    <td>Configure the checker and runtime condition sets separately</td>
+                                </tr>
+                                <tr>
+                                    <td><code>paths</code></td>
+                                    <td>Changes checker lookup. The emitted or directly executed specifier requires separate host support</td>
+                                </tr>
+                                <tr>
+                                    <td><code>verbatimModuleSyntax</code></td>
+                                    <td>Retains value import syntax and uses explicit type-only markers for erasure</td>
+                                </tr>
+                                <tr>
+                                    <td><code>rewriteRelativeImportExtensions</code></td>
+                                    <td>Rewrites supported relative TypeScript specifiers to JavaScript extensions on emit</td>
+                                </tr>
+                                <tr>
+                                    <td><code>erasableSyntaxOnly</code></td>
+                                    <td>Diagnoses TypeScript syntax that requires a value transformation, independently of host support for ECMAScript syntax</td>
+                                </tr>
+                                <tr>
+                                    <td>Type-only <code>with { "resolution-mode": "require" }</code></td>
+                                    <td>Chooses the CommonJS resolution branch for a type request in another module format</td>
+                                </tr>
+                                <tr>
+                                    <td>Node <code>--experimental-package-map=&lt;path&gt;</code></td>
+                                    <td>Configures alpha runtime resolution of bare specifiers independently of the physical dependency tree</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>In a dual publication, use type-only resolution mode if the shape being referred to belongs to a specific condition. The syntax <code>import type { Codec } from "example" with { "resolution-mode": "require" }</code> requests types from the require branch even in an ESM source. A value import
+                        attribute instead informs the loader about the module request. TypeScript 7.1 supports ambient declarations of the form <code>declare module "*" with { type: "text" }</code>, with <code>export default</code> typed as <code>string</code> inside its body. The declaration describes the loader's
+                        meaning and can mask absent files. Node's text module support became enabled by default in alpha.0.3.0 and remains release candidate in the pinned docs. Package maps and loaders give separate ways to choose or transform files. The runtime starts its resolver without consulting <code
+                        >tsconfig.json</code>. <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#support-for-import-attributes-in-ambient-modules">TypeScript import attributes</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/packages.md#package-maps">Node
+                            package maps</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/esm.md#text-modules">Node text modules</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Syntax</th>
+                                    <th>Work observable at import</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>import * as namespace from "./graph.js"</code></td>
+                                    <td>Statically resolves, links, and evaluates the dependency graph before the importer can use it</td>
+                                </tr>
+                                <tr>
+                                    <td><code>await import(specifier)</code></td>
+                                    <td>Starts a dynamically selected import and fulfills after evaluation</td>
+                                </tr>
+                                <tr>
+                                    <td><code>import defer * as namespace from "./graph.js"</code></td>
+                                    <td>Statically loads and links while deferring synchronous evaluation where the proposal permits</td>
+                                </tr>
+                                <tr>
+                                    <td><code>import source kernel from "./kernel.wasm"</code></td>
+                                    <td>Requests the compiled module source object, with instantiation under caller control</td>
+                                </tr>
+                                <tr>
+                                    <td><code>await import.source(specifier)</code></td>
+                                    <td>Dynamically requests the source phase</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>TypeScript supports <code>import defer</code> syntax with suitable module settings. It leaves the feature for the host, and Node 27 Alpha exposes it through <code>--js-defer-import-eval</code>. The proposal accounts for async dependencies separately. Deferring evaluation does not defer reading or
+                        linking all files, and use of the namespace can trigger evaluation. Source-phase imports are a different proposal. TypeScript 7.1 provides the syntax and <code>AbstractModuleSource</code> under the appropriate library declarations. The pinned Node build supports the Wasm integration. Ordinary
+                        Wasm imports yield a linked instance. Source imports yield a <code>WebAssembly.Module</code> that can be instantiated repeatedly with different imports. JavaScript source modules are a separate support question. <a
+                            href="https://devblogs.microsoft.com/typescript/announcing-typescript-5-9/#support-for-import-defer">TypeScript defer imports</a> · <a href="https://github.com/tc39/proposal-defer-import-eval">TC39 deferred imports</a> · <a
+                            href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#source-phase-imports">TypeScript source-phase imports</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/esm.md#wasm-source-phase-imports">Node Wasm source imports</a>.</p>
+                    <p>A Wasm numeric kernel can be specialized with different imported memory and host functions without recompiling its bytes at each call. Design the ABI around explicit byte and element units, bounds, and ownership. Instances have separate state except where imports deliberately share it. Refresh
+                        cached views after memory growth according to the actual buffer and view contracts. A source-level export type describes the interface callers expect, while instance construction determines whether the supplied imports and binary satisfy the ABI. <a
+                            href="https://webassembly.github.io/spec/js-api/">WebAssembly JS interface</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/esm.md#wasm-modules">Node WebAssembly integration</a>.</p>
+                    <p>Node's native TypeScript loader strips erasable syntax and preserves source positions. It does not run TypeScript's checker or consult compiler path mappings. <code>.mts</code> and <code>.cts</code> fix the module format, while <code>.ts</code> follows runtime package and loader rules. Enums,
+                        parameter properties, runtime namespaces, TSX, and unsupported ECMAScript proposals need a separate transform. Node 26 removed <code>--experimental-transform-types</code>. <code>module.stripTypeScriptTypes</code> is stable in the December alpha and accepts strip mode. By default Node rejects
+                        stripping under <code>node_modules</code>. <code>--experimental-strip-private-modules</code> relaxes this restriction for packages with <code>"private": true</code>. For transformations, <code>module.registerHooks</code> exposes synchronous resolve and load hooks with a deregistration handle and
+                        has release-candidate status in the pinned docs. The older asynchronous <code>module.register</code> is deprecated there. <code>module.enableCompileCache()</code> can cache compiled code across launches. <code>--enable-source-maps</code> affects stack reporting. Neither alters specifier
+                        resolution. <code>findPackageJSON</code> locates package metadata. Loader hooks and per-file syntax can still change module interpretation. <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/typescript.md">Node type stripping</a> · <a
+                            href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/module.md">Node module hooks</a>.</p>
+                </section>
+                <section id="node-27-alpha-and-ecmascript-contracts" class="level2">
+                    <h2><span class="num">13</span> <a href="#node-27-alpha-and-ecmascript-contracts">Node 27 alpha and ECMAScript contracts</a></h2>
+                    <p>Node <strong>27.0.0-alpha.0.4.0</strong> was published on 17 December 2026. The official macOS arm64 build reports V8 15.6.75.60-node.15, libuv 1.52.1, SQLite 3.55.0, module ABI 153, and Node-API 10. The platform and point release matter for addon ABI and compile-cache compatibility. TypeScript's
+                        <code>target</code> controls emit, and <code>lib</code> controls the available declaration sets. A global can exist in <code>lib.esnext</code> before V8 exposes it. A runtime can also expose a host feature the configured declarations omit. TC39 stage, publication, TypeScript support, and
+                        executable support each answer a different question. <a href="https://nodejs.org/en/blog/release/v27.0.0-alpha.0.4.0">Pinned Node release and binary</a> · <a href="https://nodejs.org/en/blog/release/v27.0.0-alpha.0.0.0#v8-156">V8 15.6 changes</a> · <a
+                            href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#new-library-methods">TypeScript 7.1 library additions</a>.</p>
+                    <section id="pull-aggregation-and-time-semantics" class="level3">
+                        <h3><a href="#pull-aggregation-and-time-semantics">Pull, aggregation, and time semantics</a></h3>
+                        <p><code>Iterator.zip</code> and <code>zipKeyed</code> advance sources together by position. <code>shortest</code> ends at the first exhausted source, <code>strict</code> demands equal lengths, and <code>longest</code> pads exhausted sources. These policies determine iterator closure and can
+                            consume an extra item from another source when discovering a length mismatch. Positional zip with <code>strict</code> can detect a corrupt dense batch whose columns disagree about row count. It cannot align independent series by timestamp. A time merge requires an ordering relation and, for
+                            out-of-order producers, a watermark or bound. <code>Iterator.concat</code> delays obtaining successive iterators until needed. <code>includes</code> can close after a match. <code>join</code> consumes its input. The November V8 additions are available in the December alpha. Stage 4 iterator
+                            <code>chunks</code> and <code>windows</code> and the <code>AsyncIterator</code> helper global are absent in the pinned stock macOS arm64 binary. Async iteration and async generators exist independently of that helper proposal. <a href="https://github.com/tc39/proposal-joint-iteration">Joint
+                                iteration</a> · <a href="https://github.com/tc39/proposal-iterator-chunking">Iterator chunking</a> · <a href="https://github.com/tc39/proposal-async-iterator-helpers">Async iterator helpers</a> · <a href="https://nodejs.org/en/blog/release/v27.0.0-alpha.0.0.0#v8-156">V8 changes</a>.</p>
+                        <p><code>Promise.allKeyed</code> and <code>allSettledKeyed</code> have TypeScript 7.1 declarations under <code>esnext</code> for the Stage 3 proposal. They are absent in the same alpha binary. Their record-shaped results preserve key relationships but do not add lazy start, bounded concurrency,
+                            or linked cancellation to promises. <code>Promise.try</code> calls its callback synchronously and adopts its result or thrown exception. <code>Promise.withResolvers</code> couples a promise with its completion functions for an explicit coordination boundary. A timeout raced against an
+                            already running promise affects what the waiter observes. The producer needs its own abort operation. <a href="https://github.com/tc39/proposal-await-dictionary">Keyed promise proposal</a> · <a href="https://tc39.es/ecma262/#sec-promise-objects">ECMAScript promises</a>.</p>
+                        <p><code>Temporal.Instant</code> represents a point on the timeline. A <code>ZonedDateTime</code> establishes named-zone calendar semantics, so adding a local calendar day and adding exactly 24 hours can reach different instants. Identify whether a recurrence preserves wall time or elapsed time
+                            before storing its rule. <code>Math.sumPrecise</code> improves binary floating-point summation over an iterable. It preserves the IEEE domain, which cannot guarantee exact decimal accounting. <code>JSON.parse</code> reviver source context can recover a primitive's original numeric text
+                            before reconstructing a <code>bigint</code>. The already-parsed number may have rounded it. <code>JSON.rawJSON</code> can serialize a chosen numeric lexeme, while interoperability still depends on recipients retaining that precision. <a href="https://tc39.es/proposal-temporal/">Temporal
+                                specification</a> · <a href="https://tc39.es/ecma262/#sec-math.sumprecise">Precise summation</a> · <a href="https://tc39.es/proposal-json-parse-with-source/">JSON parse with source</a>.</p>
+                        <p><code>Uint8Array.setFromBase64</code> reports how many encoded characters it consumed and how many decoded bytes it wrote. That distinction lets an incremental decoder retain a partial quartet without advancing the output cursor prematurely. Final strictness and alphabet choice depend on the
+                            framing format. <code>Map.prototype.getOrInsertComputed</code> and its WeakMap analogue run the computation for absence. A key storing <code>undefined</code> remains present. A cache whose asynchronous value is a promise needs an explicit policy for retaining failures and invalidating stale
+                            in-progress entries. <code>Error.isError</code> recognizes the built-in error brand across realms. <code>RegExp.escape</code> supplies literal text for interpolation into a regex, including cases where neighboring escape syntax would otherwise absorb the first character. <a
+                                href="https://tc39.es/proposal-arraybuffer-base64/spec/">Uint8Array base64 and hex</a> · <a href="https://tc39.es/proposal-upsert/">Map upsert</a> · <a href="https://tc39.es/proposal-is-error/">Error branding</a> · <a
+                                href="https://tc39.es/ecma262/#sec-regexp.escape">RegExp.escape</a>.</p>
+                    </section>
+                    <section id="experimental-v8-and-loader-behavior" class="level3">
+                        <h3><a href="#experimental-v8-and-loader-behavior">Experimental V8 and loader behavior</a></h3>
+                        <div class="grid"><table>
+                                <thead>
+                                    <tr>
+                                        <th>Node 27 Alpha capability</th>
+                                        <th>Status and effect</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td><code>--js-immutable-arraybuffer</code></td>
+                                        <td>Experimental. <code>transferToImmutable</code> changes backing store semantics so another view cannot restore writes</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>--js-regexp-buffer-boundaries</code></td>
+                                        <td>Experimental. <code>\A</code> and <code>\z</code> assert full input boundaries in supported Unicode modes even with multiline enabled</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>--wasm-&lt;name&gt;</code></td>
+                                        <td>V8 15.6 flag family replaces the earlier <code>--experimental-wasm-&lt;name&gt;</code> spellings</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>Intl.Locale.prototype.variants</code></td>
+                                        <td>Enabled in V8 15.6. Locale identifier variants differ from maximized script and region</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>v8.cachedDataVersionTag()</code></td>
+                                        <td>Node's patched V8 builds can differ in cached compilation compatibility</td>
+                                    </tr>
+                                    <tr>
+                                        <td><code>--max-old-space-size</code></td>
+                                        <td>Overrides the revised heap sizing policy. ArrayBuffer and Buffer memory also contribute to pressure in this release</td>
+                                    </tr>
+                                </tbody>
+                            </table></div>
+                        <p>The engine update changes V8 serialization and can alter microtask counts used by <code>await</code>. Persist application format and identity independently of <code>v8.serialize</code>. Define temporal guarantees using actual program dependencies rather than incidental microtask turns.
+                            PowerSort changes the sorting implementation for large arrays while the stable sort and comparator contracts remain. ECMAScript pipeline syntax is Stage 2. Pattern matching and type annotations are Stage 1. Their independent syntax and execution contracts cannot be inferred from TypeScript's
+                            current erasure, Effect's expression combinators, or native iterator methods. The pinned stock binary also lacks <code>Symbol.metadata</code>, <code>Math.clamp</code>, and <code>ShadowRealm</code>. A TypeScript declaration or transform for one capability supplies neither its engine semantics
+                            nor its global objects. <a href="https://nodejs.org/en/blog/release/v27.0.0-alpha.0.0.0#v8-156">Node V8 changes</a> · <a href="https://github.com/tc39/proposal-immutable-arraybuffer">Immutable ArrayBuffer</a> · <a href="https://github.com/tc39/proposal-regexp-buffer-boundaries">RegExp buffer
+                                boundaries</a> · <a href="https://github.com/tc39/proposal-pipeline-operator">Pipeline operator</a> · <a href="https://github.com/tc39/proposal-pattern-matching">Pattern matching</a> · <a href="https://github.com/tc39/proposal-type-annotations">Type annotations</a>.</p>
+                    </section>
+                </section>
+                <section id="node-isolates-native-interfaces-and-distribution" class="level2">
+                    <h2><span class="num">14</span> <a href="#node-isolates-native-interfaces-and-distribution">Node isolates, native interfaces, and distribution</a></h2>
+                    <p>Each <code>worker_threads.Worker</code> owns a V8 isolate and event loop. A libuv thread pool handles selected native work. An Effect fiber schedules cooperative computation inside a runtime. A microtask is a JavaScript execution queue entry. A CPU loop running inside a fiber can still occupy its
+                        isolate. A worker can run independently and needs an explicit message protocol for requests and their results. For a pool, <code>AsyncResource</code> preserves correlation with the initiating async operation, and <code>AsyncLocalStorage.snapshot</code> preserves current async context for a later
+                        callback. A worker's transfer list and async context are independent of that logical request protocol. <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/worker_threads.md">Node worker pool context</a> · <a
+                            href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/async_context.md">Async context</a>.</p>
+                    <p>A worker-owned SQLite connection is a serialization domain with prepared statement lifetime, transaction ownership, and bounded queued requests. The pinned Node release lists <code>node:sqlite</code> stable and names the synchronous handles <code>Database</code> and <code>Statement</code>. <code
+                        >Statement.iterate</code> can fetch incrementally while retaining statement and connection state. <code>Statement.setReadBigInts</code> preserves 64-bit integer columns. A changeset from <code>Database.createSession</code> can be applied through <code>Database.applyChangeset</code> with explicit
+                        conflict policy. <code>sqlite.backup</code> has a separate asynchronous contract. If a synchronous statement is already executing in the worker, another message cannot immediately cancel it. A timed-out caller therefore cannot infer that a transaction rolled back. An operation ID can support a
+                        durable observation or safe repetition after an ambiguous commit. <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/sqlite.md">Pinned SQLite API</a>.</p>
+                    <p>Experimental <code>node:ffi</code> describes the C ABI at a symbol boundary, including widths, return types, and pointers. Build and platform support depend on libffi. A symbol obtained through <code>dlopen</code>, <code>dlsym</code>, or <code>DynamicLibrary</code> remains associated with the
+                        library's lifetime. Call <code>ffi.dlclose(handle)</code> only after all pointer and callback use ends. <code>ffi.toBuffer(pointer, length)</code> copies by default. Passing <code>false</code> borrows mutable foreign memory and gives the returned view no ability to keep the allocation alive.
+                        <code>ffi.exportArrayBufferView</code> copies into caller-owned writable storage. Callback pointers must be invoked on their registration thread, must return synchronously, and cannot release themselves while running. Model callback registration and release separately from symbol lookup.
+                        Node-API addon stability follows the Node-API version, while a V8 C++ addon follows Node's module ABI and a foreign shared library follows its own platform C ABI. All three have independent release and resource contracts. <a
+                            href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/ffi.md">Node 27 FFI API</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/n-api.md">Node-API ABI and external memory</a> · <a
+                            href="https://github.com/nodejs/node/blob/main/doc/contributing/releases.md">Node release policy</a>.</p>
+                    <p>Experimental <code>node:vfs</code> lets the same loader or file consumer select <code>MemoryProvider</code>, <code>RealFSProvider</code>, <code>ZipProvider</code> or a <code>ComposableProvider</code> over several backends. <code>--vfs-load</code> chooses a startup source. A single executable
+                        built with <code>--build-sea</code> has its own entry point and can enable a distinct VFS with <code>useVfs</code> and optional <code>vfsArchive</code>. The VFS is available to its workers under documented loader rules. Build-time V8 code cache can cover mounted assets when enabled, but
+                        generation across platforms requires disabling platform-bound code cache and startup snapshots. <code>node:sea</code> includes different asset access APIs for copied and raw backing storage. Packaging assets in an executable does not give every loader a normal filesystem path. Experimental <code
+                        >node:zlib</code> ZIP assembly and entry APIs address archive construction and reading, with resource ownership distinct from mount lifetime. <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/vfs.md">Node VFS</a> · <a
+                            href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/single-executable-applications.md">Single executable assets and VFS</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/zlib.md">Node ZIP API</a>.</p>
+                    <p><code>Readable.toWeb</code> and <code>Readable.fromWeb</code> bridge independent buffering and cancellation protocols. <code>Readable.toWeb</code> can take a queuing strategy, which determines whether high-water marks correspond to chunks or bytes. <code>stream.pipeline</code> connects stream
+                        teardown and backpressure. A shared stream can still retain upstream allocations outside the adapter. Compare <code>perf_hooks.monitorEventLoopDelay()</code> with <code>performance.eventLoopUtilization()</code> for each worker. <code>process.memoryUsage()</code> separates heap, external and
+                        ArrayBuffer memory. The last category is included in external memory, so the two are unsafe to sum. High memory in queued slices can coexist with low JavaScript heap use. <code>--cpu-prof</code> and <code>--heap-prof</code> profile runtime work and allocation. <code>--process-timeout</code> is a
+                        process deadline with diagnostic output in the alpha line. <code>--process-timeout-worker-stacks</code> extends observation to workers. <code>node inspect --probe</code> samples selected source expressions without interactive stepping. The early-development <code>node:bench</code> API is exposed
+                        by <code>--experimental-bench</code>. <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/stream.md">Streams and adapters</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/perf_hooks.md">Performance hooks</a> · <a
+                            href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/cli.md">Process and profiler flags</a> · <a href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/debugger.md">Inspector command</a> · <a
+                            href="https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/bench.md">Bench API</a>.</p>
+                </section>
+            </main>
+        </div>
+        <dialog aria-label="Search this reference"><div class="query"><label for="q" id="mode">Search</label><input id="q" type="search" aria-label="Search terms, syntax and code" placeholder="Search terms, syntax and code" autocomplete="off" spellcheck="false"><button
+                    type="button"
+                    class="close">Close</button></div><div id="hits"></div></dialog>
+        <script>
+        const pick = selector => document.querySelector(selector)
+const all = selector => Array.from(document.querySelectorAll(selector))
+const menu = pick('.menu'), nav = pick('nav'), dialog = pick('dialog'), input = pick('#q'), hits = pick('#hits')
+const pages = all('main .level2'), links = all('nav a')
+const fold = text => text.normalize('NFKC').toLowerCase()
+const compact = node => node.textContent.replace(/\s+/g,' ').trim()
+const entries = all('main h2,main h3,main h4,main p,main tr,main pre,main li')
+    .filter(node => !node.closest('thead') && !(node.matches('p') && node.closest('li,td')))
+    .map((node,i) => {
+        const group = node.closest('section') || node.closest('main')
+        const title = compact(group.querySelector('h2,h3')).replace(/^\d+\s+/,'')
+        const label = node.matches('tr') ? Array.from(node.cells,compact).join('  ·  ') : compact(node)
+        node.id ||= 'entry-' + i
+        return {node,title,label,text:fold(label),term:fold(compact(node.querySelector('td') || node))}
+    })
+const glossary = "distributive object type|template literal|key remapping|correlated union|conditional types|mapped type|brand|contravariance|contextual typing|variance|distributivity|distributive conditional|homomorphic|const type parameter|variadic tuple|inference barrier|higher-kinded|overload resolution|structural typing|staged generation|intrinsics|satisfies|disposable|Layer|excess property|type predicate|reverse mapped|deferred imports|source phase|transferable|decorator|zero-copy|backpressure|permission model|native compiler|module ABI|worker thread"
+const byNode = new Map(entries.map(entry => [entry.node,entry]))
+const normalize = word => fold(word).replace(/^[^\p{L}\p{N}]+/u,'') || word
+const catalog = new Map()
+const indexTerm = (word,entry) => entry && word.length > 0 && word.length < 93 && !catalog.has(fold(word)) && catalog.set(fold(word),{...entry,word})
+all('main h3,main h4,main tr td:first-child,main p strong,main li strong').forEach(item => {
+    const owner = byNode.get(item.closest('p,tr,li,h3,h4')) || byNode.get(item.closest('tr,li'))
+    const word = compact(item).replace(/[.。]$/u,'')
+    word.split(' · ').forEach(s => indexTerm(s,owner))
+})
+glossary.split('|').forEach(word => indexTerm(word,entries.find(e => e.text.includes(fold(word)))))
+const terms = Array.from(catalog.values()).sort((a,b) => normalize(a.word).localeCompare(normalize(b.word),'en'))
+const mode = () => hits.classList.contains('index')
+const matchScore = (e, query) => e.term === query ? 0 : e.term.startsWith(query) ? 1 : e.text.includes(query) ? 2 : 3
+const results = query => {
+    const tokens = query.split(/\s+/)
+    const matches = label => tokens.every(t => label.includes(t))
+    return mode() ? terms.filter(e => matches(fold(e.word+' '+e.title))) :
+        query ? entries.filter(e => matches(e.text)).sort((a,b) => matchScore(a,query)-matchScore(b,query)) :
+        entries.filter(e => e.node.matches('h2'))
+}
+const show = () => {
+    const query = fold(input.value.trim())
+    const found = results(query).map(({node,title,label,text,word}) => {
+        const link = document.createElement('a'), section = document.createElement('small')
+        const start = Math.max(0,text.indexOf(query.split(' ')[0])-39)
+        link.href = '#' + node.id
+        section.textContent = title
+        const excerpt = (start ? '…' : '') + label.slice(start,start+170) + (label.length > start+170 ? '…' : '')
+        word ? link.append(Object.assign(document.createElement('b'),{textContent:word}),section) :
+            node.matches('h2,h3,h4') ? link.append(label) : link.append(section,excerpt)
+        link.addEventListener('click',() => {
+            dialog.close()
+            pick('.hit')?.classList.remove('hit')
+            node.classList.add('hit')
+            window.setTimeout(() => node.classList.remove('hit'),2000)
+        })
+        return link
+    })
+    hits.replaceChildren(...(found.length ? found : [Object.assign(document.createElement('p'),{textContent:'No matches'})]))
+    hits.scrollTop = 0
+}
+const toggle = open => {
+    menu.setAttribute('aria-expanded',String(open))
+    nav.classList.toggle('open',open)
+}
+const search = (index=false) => {
+    toggle(false)
+    input.value = index === mode() ? input.value : ''
+    hits.classList.toggle('index',index)
+    pick('#mode').textContent = index ? 'Index' : 'Search'
+    input.placeholder = index ? 'Filter terms and syntax' : 'Find terms, syntax and code'
+    show()
+    dialog.open || dialog.showModal()
+    input.focus()
+    input.select()
+}
+const activate = link => {
+    nav.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    link.setAttribute('aria-current','location')
+    const top = link.offsetTop-nav.scrollTop
+    const outside = top < 0 || top+link.offsetHeight > nav.clientHeight
+    outside && (nav.scrollTop = link.offsetTop - nav.clientHeight/2)
+}
+const current = () => {
+    const threshold = pick('header').offsetHeight+60
+    const i = Math.max(0,pages.findLastIndex(s => s.getBoundingClientRect().top <= threshold))
+    const link = links[i]
+    link && !link.hasAttribute('aria-current') && activate(link)
+}
+pick('#find').addEventListener('click',() => search())
+pick('#terms').addEventListener('click',() => search(true))
+pick('.close').addEventListener('click',() => dialog.close())
+menu.addEventListener('click',() => toggle(!nav.classList.contains('open')))
+nav.addEventListener('click',event => event.target.closest('a') && toggle(false))
+input.addEventListener('input',show)
+input.addEventListener('keydown',event => {
+    event.key === 'Enter' && (event.preventDefault(),hits.querySelector('a')?.click())
+    event.key === 'ArrowDown' && (event.preventDefault(),hits.querySelector('a')?.focus())
+})
+hits.addEventListener('keydown',event => {
+    event.key === 'ArrowDown' && (event.preventDefault(),event.target.nextElementSibling?.focus())
+    event.key === 'ArrowUp' && (event.preventDefault(),(event.target.previousElementSibling || input).focus())
+})
+dialog.addEventListener('click',event => event.target === dialog && dialog.close())
+document.addEventListener('keydown',event => {
+    const shortcut = ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') || (event.key === '/' && !dialog.open)
+    shortcut && (event.preventDefault(),search())
+    event.key === 'Escape' && toggle(false)
+})
+window.addEventListener('scroll',current,{passive:true})
+current()
+        </script>
+    </body>
+</html>

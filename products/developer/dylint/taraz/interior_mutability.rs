@@ -1,6 +1,2 @@
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-rules! {
-    mod interior_mutable_static;
-    mod needless_cell;
-}
+pub(super) mod interior_mutable_static;
+pub(super) mod needless_cell;

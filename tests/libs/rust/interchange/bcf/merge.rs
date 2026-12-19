@@ -1,117 +1,120 @@
-use std::assert_matches;
+use core::assert_matches;
 
-use enum_map::EnumMap;
+use enum_map::enum_map;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
 use jiff::civil;
 use newtype_uuid::TypedUuid;
-use rasm_bcf::{BcfError, Comment, Extension, Guid, Issues, Project, Text, Topic, merge, newest};
+use rasm_bcf::issues::{Document, Extension, Project};
+use rasm_bcf::markup::{Comment, Topic, Viewpoint};
+use rasm_bcf::{BcfError, Guid, Issues, Text};
 
-use crate::{Failure, doc_uuid, doc_with, minimal_camera, sample_issues, sample_topic, sample_viewpoint, text, timestamp, topic_uuid, viewpoint_uuid};
+use crate::errors::Failure;
+use crate::fixtures::{doc_with, minimal_camera, sample_issues, sample_topic, sample_viewpoint, timestamp};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[test]
 fn newest_picks_later_topic_and_merges_comments_viewpoints_and_relations() -> Result<(), Failure> {
-    let vid1 = viewpoint_uuid(0x4101);
-    let vid2 = viewpoint_uuid(0x4102);
+    let vid1 = TypedUuid::<Viewpoint>::from_u128(0x4101);
+    let vid2 = TypedUuid::<Viewpoint>::from_u128(0x4102);
     let cid_shared = TypedUuid::<Comment>::from_u128(0x4201);
     let cid_left = TypedUuid::<Comment>::from_u128(0x4202);
     let cid_right = TypedUuid::<Comment>::from_u128(0x4203);
-    let mut older = sample_topic("Older title")?;
-    older.modified_date = Some(timestamp("2026-03-15T10:00:00Z")?);
-    older.viewpoints.insert(vid1, sample_viewpoint(minimal_camera()?)?);
-    older.related_topics.insert(topic_uuid(0x91));
-    older.comments.insert(cid_shared, Comment {
-        date: timestamp("2026-03-15T09:00:00Z")?,
-        author: text("a@b.c")?,
-        remark: EitherOrBoth::Left(text("Older comment edit")?),
-        modified_date: Some(timestamp("2026-03-15T11:00:00Z")?),
-        modified_author: None,
-    });
-    older.comments.insert(cid_left, Comment {
-        date: timestamp("2026-03-15T09:00:00Z")?,
-        author: text("a@b.c")?,
-        remark: EitherOrBoth::Left(text("Left only")?),
-        modified_date: None,
-        modified_author: None,
-    });
-    let mut newer = sample_topic("Newer title")?;
-    newer.modified_date = Some(timestamp("2026-03-16T10:00:00Z")?);
-    newer.viewpoints.insert(vid2, sample_viewpoint(minimal_camera()?)?);
-    newer.related_topics.insert(topic_uuid(0x92));
-    newer.comments.insert(cid_shared, Comment {
-        date: timestamp("2026-03-15T09:00:00Z")?,
-        author: text("a@b.c")?,
-        remark: EitherOrBoth::Left(text("Earlier comment edit")?),
+    let related_left = TypedUuid::<Topic>::from_u128(0x91);
+    let related_right = TypedUuid::<Topic>::from_u128(0x92);
+    let older_remark = EitherOrBoth::Left(Text::try_new("Older comment edit")?);
+    let original_comment = Comment { date: timestamp("2026-03-15T09:00:00Z")?, author: Text::try_new("a@b.c")?, remark: older_remark.clone(), modified_date: None, modified_author: None };
+    let viewpoint = sample_viewpoint(minimal_camera()?)?;
+    let older = Topic {
         modified_date: Some(timestamp("2026-03-15T10:00:00Z")?),
-        modified_author: None,
-    });
-    newer.comments.insert(cid_right, Comment {
-        date: timestamp("2026-03-16T09:00:00Z")?,
-        author: text("b@b.c")?,
-        remark: EitherOrBoth::Left(text("Right only")?),
-        modified_date: None,
-        modified_author: None,
-    });
-    let merged = newest(older, newer);
+        viewpoints: IndexMap::from([(vid1, viewpoint.clone())]),
+        related_topics: IndexSet::from([related_left]),
+        comments: IndexMap::from([
+            (cid_shared, Comment { modified_date: Some(timestamp("2026-03-15T11:00:00Z")?), ..original_comment.clone() }),
+            (cid_left, Comment { remark: EitherOrBoth::Left(Text::try_new("Left only")?), ..original_comment.clone() }),
+        ]),
+        ..sample_topic("Older title")?
+    };
+    let newer = Topic {
+        modified_date: Some(timestamp("2026-03-16T10:00:00Z")?),
+        viewpoints: IndexMap::from([(vid2, viewpoint)]),
+        related_topics: IndexSet::from([related_right]),
+        comments: IndexMap::from([
+            (cid_shared, Comment { remark: EitherOrBoth::Left(Text::try_new("Earlier comment edit")?), modified_date: Some(timestamp("2026-03-15T10:00:00Z")?), ..original_comment }),
+            (cid_right, Comment {
+                date: timestamp("2026-03-16T09:00:00Z")?,
+                author: Text::try_new("b@b.c")?,
+                remark: EitherOrBoth::Left(Text::try_new("Right only")?),
+                modified_date: None,
+                modified_author: None,
+            }),
+        ]),
+        ..sample_topic("Newer title")?
+    };
+    let merged = Topic::merge_latest(older, newer);
     assert_eq!(merged.title.as_str(), "Newer title");
     assert_eq!(merged.viewpoints.keys().copied().collect::<IndexSet<_>>(), IndexSet::from([vid1, vid2]));
-    assert_eq!(merged.related_topics, IndexSet::from([topic_uuid(0x91), topic_uuid(0x92)]));
+    assert_eq!(merged.related_topics, IndexSet::from([related_left, related_right]));
     assert_eq!(merged.comments.keys().copied().collect::<IndexSet<_>>(), IndexSet::from([cid_shared, cid_left, cid_right]));
-    assert_eq!(merged.comments[&cid_shared].remark, EitherOrBoth::Left(text("Older comment edit")?));
+    assert_eq!(merged.comments[&cid_shared].remark, older_remark);
     Ok(())
 }
 
 #[test]
 fn newest_handles_civil_and_missing_modified_dates() -> Result<(), Failure> {
-    let mut left = sample_topic("Left")?;
-    let mut right = sample_topic("Right")?;
-    right.modified_date = Some(Either::Right(civil::date(2026, 3, 20).at(12, 0, 0, 0)));
-    assert_eq!(newest(left.clone(), right.clone()).title.as_str(), "Right");
-    left.modified_date = Some(Either::Right(civil::date(2026, 3, 21).at(12, 0, 0, 0)));
-    assert_eq!(newest(left, right).title.as_str(), "Left");
+    let left = sample_topic("Left")?;
+    let right = Topic { modified_date: Some(Either::Right(civil::date(2026, 3, 20).at(12, 0, 0, 0))), ..sample_topic("Right")? };
+    assert_eq!(Topic::merge_latest(left.clone(), right.clone()).title.as_str(), "Right");
+    let left = Topic { modified_date: Some(Either::Right(civil::date(2026, 3, 21).at(12, 0, 0, 0))), ..left };
+    assert_eq!(Topic::merge_latest(left, right).title.as_str(), "Left");
     Ok(())
 }
 
 #[test]
 fn merge_preserves_topic_order_and_unions_documents_and_extensions() -> Result<(), Failure> {
-    let tid1 = topic_uuid(0x5101);
-    let tid2 = topic_uuid(0x5102);
-    let did1 = doc_uuid(0x5201);
-    let did2 = doc_uuid(0x5202);
-    let mut ext1 = EnumMap::<Extension, IndexSet<Text>>::default();
-    ext1[Extension::Stage].insert(text("SD")?);
-    let mut ext2 = EnumMap::<Extension, IndexSet<Text>>::default();
-    ext2[Extension::Stage].insert(text("CD")?);
-    let left = Issues::new(None, ext1, IndexMap::from([(did1, doc_with("a.pdf", b"a")?)]), IndexMap::from([(tid1, sample_topic("One")?)]))?;
+    let tid1 = TypedUuid::<Topic>::from_u128(0x5101);
+    let tid2 = TypedUuid::<Topic>::from_u128(0x5102);
+    let did1 = TypedUuid::<Document>::from_u128(0x5201);
+    let did2 = TypedUuid::<Document>::from_u128(0x5202);
+    let stage = |name| -> Result<_, BcfError> { Ok(enum_map! { Extension::Stage => IndexSet::from([Text::try_new(name)?]), _ => IndexSet::new() }) };
+    let documents = [(did1, doc_with("a.pdf", b"a")?), (did2, doc_with("b.pdf", b"b")?)];
+    let [left_document, right_document] = documents.clone();
+    let left = Issues::new(None, stage("SD")?, IndexMap::from([left_document]), IndexMap::from([(tid1, sample_topic("One")?)]))?;
     let right = Issues::new(
-        Some(Project { id: text("P2")?, name: None }),
-        ext2,
-        IndexMap::from([(did2, doc_with("b.pdf", b"b")?)]),
+        Some(Project { id: Text::try_new("P2")?, name: None }),
+        stage("CD")?,
+        IndexMap::from([right_document]),
         IndexMap::from([(tid1, sample_topic("One updated")?), (tid2, sample_topic("Two")?)]),
     )?;
-    let merged = merge(left, right, |_, incoming| incoming)?;
+    let merged = left.merge(right, |_, incoming| incoming)?;
     assert_eq!(merged.project.as_ref().map(|project| project.id.as_str()), Some("P2"));
-    assert_eq!(&merged.documents, &IndexMap::from([(did1, doc_with("a.pdf", b"a")?), (did2, doc_with("b.pdf", b"b")?)]));
-    assert_eq!(merged.extensions[Extension::Stage], IndexSet::from([text("SD")?, text("CD")?]));
-    let keys: Vec<_> = merged.topics.keys().copied().collect();
-    assert_eq!(keys, vec![tid1, tid2]);
+    assert_eq!(merged.documents, IndexMap::from(documents));
+    assert_eq!(merged.extensions[Extension::Stage], IndexSet::from([Text::try_new("SD")?, Text::try_new("CD")?]));
+    assert_eq!(merged.topics.keys().copied().collect::<Vec<_>>(), [tid1, tid2]);
     assert_eq!(merged.topics[&tid1].title.as_str(), "One updated");
     Ok(())
 }
 
 #[test]
 fn merge_refuses_dangling_viewpoint_introduced_by_topic_combiner() -> Result<(), Failure> {
-    let tid = topic_uuid(0x5301);
-    let vid = viewpoint_uuid(0x5302);
+    let tid = TypedUuid::<Topic>::from_u128(0x5301);
+    let vid = TypedUuid::<Viewpoint>::from_u128(0x5302);
     let cid = TypedUuid::<Comment>::from_u128(0x5303);
-    let mut left_topic = sample_topic("Left")?;
-    left_topic.viewpoints.insert(vid, sample_viewpoint(minimal_camera()?)?);
-    left_topic.comments.insert(cid, Comment { date: timestamp("2026-03-15T10:00:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Right(vid), modified_date: None, modified_author: None });
+    let left_topic = Topic {
+        viewpoints: IndexMap::from([(vid, sample_viewpoint(minimal_camera()?)?)]),
+        comments: IndexMap::from([(cid, Comment {
+            date: timestamp("2026-03-15T10:00:00Z")?,
+            author: Text::try_new("a@b.c")?,
+            remark: EitherOrBoth::Right(vid),
+            modified_date: None,
+            modified_author: None,
+        })]),
+        ..sample_topic("Left")?
+    };
     let left = sample_issues(tid, left_topic)?;
     let right = sample_issues(tid, sample_topic("Right")?)?;
-    let got = merge(left, right, |held, _| Topic { viewpoints: IndexMap::new(), ..held });
+    let got = left.merge(right, |held, _| Topic { viewpoints: IndexMap::new(), ..held });
     assert_matches!(got, Err(errors) if matches!(errors.first(), BcfError::Dangling { topic, guid } if *topic == tid && *guid == Guid::Viewpoint(vid)));
     Ok(())
 }

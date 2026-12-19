@@ -22,8 +22,13 @@ use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_span::{Span, Symbol};
 
-use super::{Cause, body_output, failure_cause, singular, unread, untyped_kind};
-use crate::{associated_trait, emit, expanded_externally, fn_item_value, is_error, path, paths, pattern_variant, pointee, receiver_and_arguments, result_parts};
+use crate::bodies::{fn_item_value, receiver_and_arguments};
+use crate::definitions::{associated_trait, path, paths};
+use crate::errors::classification::{Cause, body_output, failure_cause, singular, unread, untyped_kind};
+use crate::origins::expanded_externally;
+use crate::places::pattern_variant;
+use crate::report::emit;
+use crate::types::{is_error, pointee, result_parts};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -118,7 +123,7 @@ lint!(|tcx, _| {
 impl Pass {
     fn query_result<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { pointee(cx, error).opt_def_id().is_some_and(|result| self.query_results.contains(&result)) }
 
-    fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && super::failing(cx, error) }
+    fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && crate::errors::classification::failing(cx, error) }
 
     fn settled<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
         let arguments = match expr.kind {

@@ -1,125 +1,169 @@
 use core::future::ready;
+use core::time::Duration;
 use std::io;
+use std::sync::Arc;
 
 use bytes::Bytes;
-use futures::{SinkExt as _, TryStreamExt as _, stream};
+use futures::TryStreamExt as _;
+use futures::executor::block_on;
+use http_body_util::Full;
 use itertools::Itertools as _;
-use rand::distr::Alphanumeric;
+use rand::SeedableRng as _;
+use rand::distr::{Alphanumeric, SampleString as _};
 use rand::rngs::ChaCha8Rng;
-use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Refuse as _, Refused, decoded, must};
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use rasm_testing::process::isolated;
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue};
 use reqwest::{Client, StatusCode};
 use rmcp::model::{
-    CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities, ClientJsonRpcMessage, ClientRequest, ContentBlock, JsonObject, JsonRpcResponse, ProtocolVersion, RequestId,
-    RequestMetaObject, RequestParamsMeta as _,
+    CallToolRequest, CallToolRequestMethod, CallToolRequestParams, CallToolResult, ClientCapabilities, ClientJsonRpcMessage, ClientRequest, ConstString as _, ContentBlock, JsonObject, JsonRpcMessage,
+    ProtocolVersion, ReadResourceRequest, ReadResourceRequestMethod, ReadResourceRequestParams, RequestId, RequestMetaObject, RequestParamsMeta as _, ResourceContents, ServerJsonRpcMessage,
+    ServerResult,
 };
+use rmcp::service::ClientLifecycleMode;
 use rmcp::transport::common::http_header::{EVENT_STREAM_MIME_TYPE, HEADER_MCP_METHOD, HEADER_MCP_NAME, HEADER_MCP_PROTOCOL_VERSION, JSON_MIME_TYPE};
-use serde::Deserialize;
-use serde::de::{DeserializeOwned, IgnoredAny};
-use tokio::io::{AsyncRead, AsyncWrite};
+use sse_stream::SseStream;
+use strum::{IntoStaticStr, VariantArray};
+use tempfile::TempDir;
+use tokio::process::Command;
 use tokio::runtime::{Builder, Runtime};
-use tokio::sync::Mutex;
-use tokio_util::codec::{Framed, LinesCodec, LinesCodecError};
 use url::Url;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Deserialize)]
-struct Envelope {
-    id: Option<IgnoredAny>,
-    method: Option<IgnoredAny>,
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Request {
+    ToolCall,
+    ResourceRead,
 }
+
+struct Call {
+    id: RequestId,
+    body: Bytes,
+    expected: Arc<str>,
+}
+
+struct Reply {
+    status: StatusCode,
+    content: Option<HeaderValue>,
+    body: Bytes,
+}
+
+impl Request {
+    fn client(self) -> Client {
+        let (method, name) = match self {
+            Self::ToolCall => (CallToolRequestMethod::VALUE, ECHO),
+            Self::ResourceRead => (ReadResourceRequestMethod::VALUE, ASSET),
+        };
+        let accept = format!("{JSON_MIME_TYPE}, {EVENT_STREAM_MIME_TYPE}");
+        let headers = [
+            (ACCEPT, must(HeaderValue::from_str(&accept))),
+            (CONTENT_TYPE, HeaderValue::from_static(JSON_MIME_TYPE)),
+            (must(HeaderName::try_from(HEADER_MCP_PROTOCOL_VERSION)), must(HeaderValue::from_str(ProtocolVersion::LATEST.as_str()))),
+            (must(HeaderName::try_from(HEADER_MCP_METHOD)), HeaderValue::from_static(method)),
+            (must(HeaderName::try_from(HEADER_MCP_NAME)), HeaderValue::from_static(name)),
+        ];
+        must(Client::builder().no_proxy().http2_prior_knowledge().default_headers(headers.into_iter().collect()).build())
+    }
+
+    fn call(self, id: usize, text: &str, expected: Arc<str>) -> Call {
+        let meta = RequestMetaObject::with_client_context(ProtocolVersion::LATEST, rasm_mcp::implementation!(), ClientCapabilities::default());
+        let request = match self {
+            Self::ToolCall => {
+                let mut params = tool(ECHO, rmcp::object!({"text": text}));
+                params.set_meta(meta);
+                ClientRequest::from(CallToolRequest::new(params))
+            }
+            Self::ResourceRead => ClientRequest::from(ReadResourceRequest::new(ReadResourceRequestParams::new(ASSET).with_meta(meta))),
+        };
+        let id = RequestId::Number(id.strict_cast());
+        let body = Bytes::from(must(serde_json::to_vec(&ClientJsonRpcMessage::request(request, id.clone()))));
+        Call { id, body, expected }
+    }
+
+    fn answered(self, call: &Call, reply: &Reply) -> Result<(), Refused> {
+        match (self, reply.result(&call.id)?) {
+            (Self::ToolCall, ServerResult::CallToolResult(result)) => {
+                Refused::unless(result.is_error != Some(true), "tool answered without error")?;
+                Refused::equal(spoken(&result)?, &*call.expected, "answered text")
+            }
+            (Self::ResourceRead, ServerResult::ReadResourceResult(result)) => {
+                let contents = result.contents.iter().filter_map(|contents| match contents {
+                    ResourceContents::TextResourceContents { text, .. } => Some(text.as_str()),
+                    _ => None,
+                });
+                Refused::equal(contents.exactly_one().or_refuse("one text resource read")?, &*call.expected, "resource text read")
+            }
+            (Self::ToolCall | Self::ResourceRead, _) => Err("MCP reply matches the request result type".into()),
+        }
+    }
+}
+
+impl Call {
+    async fn send(&self, http: &Client, endpoint: &Url) -> reqwest::Result<Reply> {
+        let response = http.post(endpoint.clone()).body(self.body.clone()).send().await?;
+        Ok(Reply { status: response.status(), content: response.headers().get(CONTENT_TYPE).cloned(), body: response.bytes().await? })
+    }
+}
+
+impl Reply {
+    fn result(&self, expected: &RequestId) -> Result<ServerResult, Refused> {
+        Refused::equal(self.status, StatusCode::OK, "HTTP reply status")?;
+        let response = |message: ServerJsonRpcMessage| match message {
+            JsonRpcMessage::Response(reply) => Refused::equal(&reply.id, expected, "echoed request id").map(|()| Some(reply.result)),
+            JsonRpcMessage::Error(reply) => Err(Refused::from(format!("MCP request {expected}: {}", reply.error))),
+            JsonRpcMessage::Notification(_) | JsonRpcMessage::Request(_) => Ok(None),
+        };
+        let decode = |bytes: &[u8]| decoded::<ServerJsonRpcMessage>(bytes, "MCP reply").and_then(response);
+        let content = self.content.as_ref().and_then(|content| content.to_str().ok()).and_then(|content| content.split(';').next()).map(str::trim);
+        match content {
+            Some(content) if content.eq_ignore_ascii_case(EVENT_STREAM_MIME_TYPE) => block_on(
+                SseStream::new(Full::new(&*self.body))
+                    .map_err(|source| Refused::from(format!("MCP event stream: {source}")))
+                    .try_filter_map(|event| ready(event.data.filter(|data| !data.trim().is_empty()).map(|data| decode(data.as_bytes())).transpose().map(Option::flatten)))
+                    .try_next(),
+            )?,
+            Some(content) if content.eq_ignore_ascii_case(JSON_MIME_TYPE) => decode(&self.body)?,
+            _ => None,
+        }
+        .or_refuse("HTTP reply contains an MCP result")
+    }
+}
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ECHO: &str = "echo";
+const ASSET: &str = "memory://asset";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn runtime() -> io::Result<Runtime> { Builder::new_current_thread().enable_all().build() }
+fn runtime() -> io::Result<Runtime> { Builder::new_current_thread().enable_all().build() }
 
-pub(crate) fn text(seed: usize, length: usize) -> String { ChaCha8Rng::seed_from_u64(seed.strict_cast()).sample_iter(Alphanumeric).take(length).map(char::from).collect() }
-
-pub(crate) fn meta() -> RequestMetaObject { RequestMetaObject::with_client_context(ProtocolVersion::LATEST, rasm_mcp::implementation!(), ClientCapabilities::default()) }
-
-pub(crate) fn message(id: i64, request: impl Into<ClientRequest>) -> String { must(serde_json::to_string(&ClientJsonRpcMessage::request(request.into(), RequestId::Number(id)))) }
-
-pub(crate) fn tool_call(id: i64, name: &'static str, arguments: JsonObject) -> String {
-    let mut params = CallToolRequestParams::new(name).with_arguments(arguments);
-    params.set_meta(meta());
-    message(id, CallToolRequest::new(params))
+fn fixture(executable: &str, folder: &TempDir) -> io::Result<Command> {
+    let mut command = isolated(executable, folder.path())?;
+    command.arg("--output-dir").arg(folder.path()).stderr(std::process::Stdio::null());
+    Ok(command)
 }
 
-pub(crate) fn client(method: &str, name: &str) -> Client {
-    let accept = format!("{JSON_MIME_TYPE}, {EVENT_STREAM_MIME_TYPE}");
-    let headers = [
-        (ACCEPT.as_str(), accept.as_str()),
-        (CONTENT_TYPE.as_str(), JSON_MIME_TYPE),
-        (HEADER_MCP_PROTOCOL_VERSION, ProtocolVersion::LATEST.as_str()),
-        (HEADER_MCP_METHOD, method),
-        (HEADER_MCP_NAME, name),
-    ]
-    .into_iter()
-    .map(|(key, value)| (must(HeaderName::try_from(key)), must(HeaderValue::try_from(value))))
-    .collect::<HeaderMap>();
-    must(Client::builder().no_proxy().http2_prior_knowledge().default_headers(headers).build())
-}
+fn discovery() -> ClientLifecycleMode { ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::LATEST] } }
 
-pub(crate) async fn post(http: &Client, endpoint: &Url, body: &Bytes) -> reqwest::Result<(StatusCode, Bytes)> {
-    let response = http.post(endpoint.clone()).body(body.clone()).send().await?;
-    Ok((response.status(), response.bytes().await?))
-}
+fn text(seed: usize) -> String { Alphanumeric.sample_string(&mut ChaCha8Rng::seed_from_u64(seed.strict_cast()), 1 << 10) }
 
-pub(crate) async fn ask<S>(wire: &mut Framed<S, LinesCodec>, request: &str) -> Result<String, LinesCodecError>
-where S: AsyncRead + AsyncWrite + Unpin {
-    wire.send(request).await?;
-    wire.try_filter_map(|line| {
-        ready(
-            decoded::<Envelope>(line.as_bytes(), "message envelope").map(|Envelope { id, method }| (id.is_some() && method.is_none()).then_some(line)).map_err(|error| io::Error::other(error).into()),
-        )
-    })
-    .try_next()
-    .await?
-    .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof).into())
-}
+fn tool(name: &'static str, arguments: JsonObject) -> CallToolRequestParams { CallToolRequestParams::new(name).with_arguments(arguments) }
 
-pub(crate) async fn converse<S>(wire: &Mutex<Framed<S, LinesCodec>>, requests: impl IntoIterator<Item = &String>) -> Result<Vec<String>, LinesCodecError>
-where S: AsyncRead + AsyncWrite + Unpin {
-    let mut connection = wire.lock().await;
-    stream::try_unfold((&mut *connection, requests.into_iter()), async |(transport, mut pending)| match pending.next() {
-        Some(request) => ask(transport, request).await.map(|answer| Some((answer, (transport, pending)))),
-        None => Ok(None),
-    })
-    .try_collect()
-    .await
-}
-
-pub(crate) fn answer<T>(body: &[u8], id: i64) -> Result<T, Refused>
-where T: DeserializeOwned {
-    let body = str::from_utf8(body).or_refuse("answer is UTF-8")?;
-    let reply = body
-        .lines()
-        .filter_map(|line| line.strip_prefix("data:"))
-        .map(str::trim_start)
-        .chain([body])
-        .map(|data| decoded::<JsonRpcResponse<T>>(data.as_bytes(), "JSON-RPC answer"))
-        .find(Result::is_ok)
-        .or_refuse("JSON-RPC answer decodes")??;
-    Refused::equal(reply.id, RequestId::Number(id), "request id echoed").map(|()| reply.result)
-}
-
-pub(crate) fn spoken(result: &CallToolResult) -> Result<&str, Refused> {
-    result.content.iter().filter_map(ContentBlock::as_text).map(|block| block.text.as_str()).exactly_one().ok().or_refuse("one text block answered")
-}
-
-pub(crate) fn echoed((status, body): &(StatusCode, Bytes), id: i64, expected: &str) -> Result<(), Refused> {
-    Refused::unless(*status == StatusCode::OK, "status 200")?;
-    let result = answer::<CallToolResult>(body, id)?;
-    Refused::unless(result.is_error != Some(true), "tool answered without error")?;
-    Refused::unless(spoken(&result)? == expected, "answered text")
+fn spoken(result: &CallToolResult) -> Result<&str, Refused> {
+    result.content.iter().filter_map(ContentBlock::as_text).map(|block| block.text.as_str()).exactly_one().or_refuse("one text block answered")
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod derang;
+mod http;
 mod mcp;
 mod mcp_muxer;
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> { mcp::cases().chain(derang::cases()).chain(mcp_muxer::cases()) }
+pub(super) fn cases() -> impl Iterator<Item = Case> {
+    let processes = derang::cases().chain(mcp_muxer::cases()).map(|case| case.pooled().measured_for(Duration::from_secs(20)));
+    mcp::cases().chain(http::cases()).chain(processes)
+}

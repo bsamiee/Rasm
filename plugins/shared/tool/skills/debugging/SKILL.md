@@ -82,7 +82,7 @@ Call `breakpoints` with `session` alone to list states, stop counts, and declare
 - `watch` with `reference` of its containing scope or value -> native data breakpoint, added at a stop through `breakpoints` `add`
 
 - Use `condition` to filter hits, `hit` for the adapter's hit-count syntax, and source `log` to print a message with `{expression}` interpolation
-- Use `remove` with names from breakpoint rows
+- Give `remove` the same target fields you gave `add`. Include the column for a specific location, or the reference and access mode for a data watch. Omit conditions and hit counts
 - Set `exceptions` to the full list of filters to arm. A filter's `condition` takes an exception type in Python or an expression where supported
 
 Breakpoint states and the next action:

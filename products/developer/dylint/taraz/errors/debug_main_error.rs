@@ -4,16 +4,17 @@ use rustc_hir::FnRetTy;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
-use super::derives;
-use crate::{Gate, emit, is_error, path, result_parts, signature};
+use crate::definitions::path;
+use crate::errors::classification::derives;
+use crate::gate::Gate;
+use crate::report::emit;
+use crate::types::{is_error, result_parts, signature};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     report: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Type, "std::error::Report")),
 }; DEBUG_MAIN_ERROR: "`main` functions returning a `Result` error that `Termination` prints through a derived `Debug`");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {

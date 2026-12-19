@@ -7,69 +7,70 @@ use jiff::SignedDuration;
 use proptest::prelude::{BoxedStrategy, Just, Strategy as _};
 use proptest::prop_oneof;
 use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state_machine};
-use rasm_mcp::{Ending, HandleError, Handles};
+use rasm_mcp::handles::{Ending, HandleError, Handles};
 use tokio::runtime::Runtime;
 use tokio::time;
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
-use crate::Failure;
+use crate::errors::Failure;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 enum Step {
-    Hold(u8, u32),
-    Get(u8),
-    Close(u8),
+    Hold(Uuid, u32),
+    Get(Uuid),
+    Take(Uuid),
     Drain,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Return {
-    None,
-    Closed(Option<u32>),
+enum Outcome {
+    Value(u32),
+    Missing(Uuid, Option<Ending>),
     Drained(BTreeMap<Uuid, u32>),
 }
 
 #[derive(Debug, Clone)]
 struct HandleModel {
-    live: BTreeMap<u8, u32>,
-    ended: BTreeSet<u8>,
-    returned: Return,
+    live: BTreeMap<Uuid, u32>,
+    ended: BTreeSet<Uuid>,
+    outcome: Option<Outcome>,
 }
 
-struct HandleModelRef;
-
-impl ReferenceStateMachine for HandleModelRef {
-    type State = HandleModel;
+impl ReferenceStateMachine for HandleModel {
+    type State = Self;
     type Transition = Step;
 
-    fn init_state() -> BoxedStrategy<Self::State> { Just(HandleModel { live: BTreeMap::new(), ended: BTreeSet::new(), returned: Return::None }).boxed() }
+    fn init_state() -> BoxedStrategy<Self::State> { Just(Self { live: BTreeMap::new(), ended: BTreeSet::new(), outcome: None }).boxed() }
 
     fn transitions(_: &Self::State) -> BoxedStrategy<Self::Transition> {
+        let keys = (0_u8..8).prop_map(uuid_of);
         prop_oneof![
-            4 => (0_u8..8, 0_u32..1000).prop_map(|(key, value)| Step::Hold(key, value)),
-            4 => (0_u8..8).prop_map(Step::Get),
-            3 => (0_u8..8).prop_map(Step::Close),
+            4 => (keys.clone(), 0_u32..1000).prop_map(|(key, value)| Step::Hold(key, value)),
+            4 => keys.clone().prop_map(Step::Get),
+            3 => keys.prop_map(Step::Take),
             1 => Just(Step::Drain),
         ]
         .boxed()
     }
 
     fn apply(mut state: Self::State, transition: &Self::Transition) -> Self::State {
-        state.returned = match *transition {
+        let observed = |value: Option<u32>, key| value.map_or_else(|| Outcome::Missing(key, state.ended.contains(&key).then_some(Ending::Closed)), Outcome::Value);
+        state.outcome = match *transition {
             Step::Hold(key, value) => {
                 state.live.insert(key, value);
-                Return::None
+                None
             }
-            Step::Get(_) => Return::None,
-            Step::Close(key) => {
-                let closed = state.live.remove(&key);
-                state.ended.extend(closed.map(|_| key));
-                Return::Closed(closed)
+            Step::Get(key) => Some(observed(state.live.get(&key).copied(), key)),
+            Step::Take(key) => {
+                let taken = state.live.remove(&key);
+                let observation = observed(taken, key);
+                state.ended.extend(taken.map(|_| key));
+                Some(observation)
             }
-            Step::Drain => Return::Drained(mem::take(&mut state.live).into_iter().map(|(key, value)| (uuid_of(key), value)).collect()),
+            Step::Drain => Some(Outcome::Drained(mem::take(&mut state.live))),
         };
         state
     }
@@ -80,49 +81,44 @@ struct LiveHandles {
     handles: Arc<Handles<Uuid, u32>>,
 }
 
-struct HandlesHarness;
-
 fn uuid_of(key: u8) -> Uuid { Uuid::from_u128(u128::from(key) + 1) }
 
-impl StateMachineTest for HandlesHarness {
-    type SystemUnderTest = LiveHandles;
-    type Reference = HandleModelRef;
+impl StateMachineTest for LiveHandles {
+    type SystemUnderTest = Self;
+    type Reference = HandleModel;
 
     #[expect(clippy::expect_used, reason = "StateMachineTest::init_test is infallible and constructs a paused test runtime")]
     fn init_test(_: &HandleModel) -> Self::SystemUnderTest {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().expect("paused tokio runtime");
         let handles = runtime.block_on(async { Handles::new(SignedDuration::from_hours(1), TaskTracker::new()) });
-        LiveHandles { runtime, handles }
+        Self { runtime, handles }
     }
 
     fn apply(state: Self::SystemUnderTest, ref_state: &HandleModel, transition: Step) -> Self::SystemUnderTest {
-        let returned = state.runtime.block_on(async {
+        let observe = |result| match result {
+            Ok(value) => Some(Outcome::Value(value)),
+            Err(HandleError::Ended { handle, by, .. }) => Some(Outcome::Missing(handle, Some(by))),
+            Err(HandleError::Unknown { handle, .. }) => Some(Outcome::Missing(handle, None)),
+        };
+        let outcome = {
+            let _runtime = state.runtime.enter();
             match transition {
                 Step::Hold(key, value) => {
-                    state.handles.hold(uuid_of(key), value);
-                    Return::None
+                    state.handles.hold(key, value);
+                    None
                 }
-                Step::Get(key) => {
-                    let got = state.handles.get(uuid_of(key));
-                    match (ref_state.live.get(&key), ref_state.ended.contains(&key)) {
-                        (Some(&expected), _) => assert_matches!(got, Ok(val) if val == expected, "live handle returns stored value"),
-                        (None, true) => assert_matches!(got, Err(HandleError::Ended { by: Ending::Closed, .. }), "recently closed handle reports Ended"),
-                        (None, false) => assert_matches!(got, Err(HandleError::Unknown { .. }), "unseen or evicted handle reports Unknown"),
-                    }
-                    Return::None
-                }
-                Step::Close(key) => Return::Closed(state.handles.close(uuid_of(key))),
-                Step::Drain => Return::Drained(state.handles.drain().collect()),
+                Step::Get(key) => observe(state.handles.get(key)),
+                Step::Take(key) => observe(state.handles.take(key)),
+                Step::Drain => Some(Outcome::Drained(state.handles.drain().collect())),
             }
-        });
-        assert_eq!(returned, ref_state.returned, "close and drain return the previously held values");
+        };
+        assert_eq!(outcome, ref_state.outcome, "{transition:?}");
         state
     }
 
     fn check_invariants(state: &Self::SystemUnderTest, ref_state: &HandleModel) {
-        let live: BTreeMap<Uuid, u32> = state.handles.list().into_iter().collect();
-        let expected: BTreeMap<Uuid, u32> = ref_state.live.iter().map(|(&key, &val)| (uuid_of(key), val)).collect();
-        assert_eq!(live, expected, "live handle table matches reference model");
+        let live: BTreeMap<_, _> = state.handles.list().into_iter().collect();
+        assert_eq!(live, ref_state.live, "live handle table matches reference model");
     }
 }
 
@@ -156,7 +152,7 @@ async fn ended_history_keeps_64_most_recent_and_evicts_oldest_to_unknown() {
     let handles = Handles::<Uuid, u8>::new(SignedDuration::from_hours(1), TaskTracker::new());
     (0_u8..70).for_each(|key| {
         handles.hold(uuid_of(key), key);
-        assert_eq!(handles.close(uuid_of(key)), Some(key), "close returns held value");
+        assert_matches!(handles.take(uuid_of(key)), Ok(value) if value == key, "take returns held value");
     });
     (0_u8..6).for_each(|old| assert_matches!(handles.get(uuid_of(old)), Err(HandleError::Unknown { .. }), "evicted handle {old} reports Unknown"));
     (6_u8..70).for_each(|recent| assert_matches!(handles.get(uuid_of(recent)), Err(HandleError::Ended { by: Ending::Closed, .. }), "recent handle {recent} reports Ended"));
@@ -164,5 +160,5 @@ async fn ended_history_keeps_64_most_recent_and_evicts_oldest_to_unknown() {
 
 prop_state_machine! {
     #[test]
-    fn handles_lifecycle_matches_bounded_reference_model(sequential 1..40 => HandlesHarness);
+    fn handles_lifecycle_matches_bounded_reference_model(sequential 1..40 => LiveHandles);
 }

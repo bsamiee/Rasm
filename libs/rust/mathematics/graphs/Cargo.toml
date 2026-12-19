@@ -1,0 +1,62 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-graphs"
+version           = "0.1.0"
+edition.workspace = true
+publish           = false
+description       = "Dependency evaluation and scheduling, graph algorithms, network flows, layout and vector path routing"
+
+[package.metadata.cargo-shear]
+ignored = ["typenum"]
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default  = ["networks"]
+networks = ["dep:indexmap", "dep:leiden-rs", "dep:nalgebra", "dep:ordered-float", "dep:rayon", "dep:smallvec", "dep:typed_floats"]
+layout   = ["dep:dugong", "dep:dugong-graphlib", "dep:indexmap", "dep:kurbo", "dep:manatee", "dep:nutype", "dep:quick-xml", "dep:strict-num", "dep:typed_floats", "dep:typenum", "dep:uom"]
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+derive-where         = { workspace = true }
+derive_more          = { workspace = true }
+dugong               = { workspace = true, optional = true, public = true }
+dugong-graphlib      = { workspace = true, optional = true, public = true }
+either               = { workspace = true, public = true }
+enum-map             = { workspace = true, public = true }
+indexmap             = { workspace = true, optional = true, public = true }
+itertools            = { workspace = true, public = true }
+kurbo                = { workspace = true, optional = true, public = true }
+leiden-rs            = { workspace = true, optional = true, public = true }
+manatee              = { workspace = true, optional = true, public = true }
+nalgebra             = { workspace = true, optional = true, public = true }
+nonempty-collections = { workspace = true, public = true }
+num-traits           = { workspace = true, public = true }
+nutype               = { workspace = true, optional = true }
+ordered-float        = { workspace = true, optional = true }
+petgraph             = { workspace = true, public = true }
+quick-xml            = { workspace = true, optional = true }
+rayon                = { workspace = true, optional = true }
+rustworkx-core       = { workspace = true, public = true }
+smallvec             = { workspace = true, optional = true }
+strict-num           = { workspace = true, optional = true, public = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true, optional = true, public = true }
+typenum              = { workspace = true, optional = true, public = true }
+uom                  = { workspace = true, optional = true, public = true }
+validated            = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "bcf"
-path = "main.rs"
+path = "bcf.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -28,8 +28,11 @@ rasm-drawing         = { workspace = true }
 rasm-testing         = { workspace = true }
 rstest               = { workspace = true }
 similar-asserts      = { workspace = true }
-thiserror            = { workspace = true }
+derive_more          = { workspace = true }
+typed-path           = { workspace = true }
+typed_floats         = { workspace = true }
 uom                  = { workspace = true }
+uuid                 = { workspace = true }
 zip                  = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

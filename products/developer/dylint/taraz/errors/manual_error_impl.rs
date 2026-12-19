@@ -25,7 +25,11 @@ use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt as _
 use rustc_trait_selection::traits::{Obligation, ObligationCause};
 use rustc_type_ir::elaborate::elaborate;
 
-use crate::{accessed_field, emit, expanded_externally, parameter, path};
+use crate::bodies::parameter;
+use crate::definitions::path;
+use crate::origins::expanded_externally;
+use crate::places::accessed_field;
+use crate::report::emit;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

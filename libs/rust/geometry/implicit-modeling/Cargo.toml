@@ -23,7 +23,6 @@ thiserror    = { workspace = true }
 derive-where = { workspace = true }
 itertools    = { workspace = true }
 nalgebra     = { workspace = true, public = true }
-statrs       = { workspace = true }
 fidget       = { workspace = true, public = true }
 fidget-jit   = { workspace = true, public = true }
 fidget-core  = { workspace = true, public = true }

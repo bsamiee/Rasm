@@ -5,7 +5,7 @@ use std::sync::Arc;
 use hayro_syntax::object::dict::keys;
 use hayro_syntax::object::{self, Array, Dict, Name};
 use kurbo::{Affine, Point, Rect, Shape, Vec2};
-use lopdf::{Dictionary, Object, StringFormat, decode_text_string, dictionary, text_string};
+use lopdf::{Dictionary, Object, ObjectId, StringFormat, decode_text_string, dictionary, text_string};
 use rasm_drawing::pages::{self, Page, Scale, Viewport};
 use uom::si::f64::Length;
 use uom::si::length::{Units, point_computer};
@@ -39,8 +39,9 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
         let factor = format.get::<f64>(keys::C).filter(|factor| factor.is_normal())?;
         Some(text(format.get::<object::String<'_>>(keys::U)?).and_then(|label| unit_length(&label).map(|unit| (factor, unit))))
     };
-    let page = crate::page(document, index)?;
-    let (frame, _) = crate::frame(page);
+    let page = document.page(index)?;
+    let (frame, _) = crate::document::frame(page);
+    let user = frame.inverse();
     page.raw()
         .get::<Array<'_>>(keys::VP)
         .into_iter()
@@ -73,23 +74,23 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
                     Validated::from(measure.get::<object::String<'_>>(keys::R).map(text).transpose()),
                     |(horizontal, vertical, unit), name, ratio| Measure {
                         area: frame.transform_rect_bbox(Rect::new(x0, y0, x1, y1)),
-                        model: Affine::scale_non_uniform((x1 - x0).signum() * horizontal, (y1 - y0).signum() * vertical).pre_translate(-origin.to_vec2()) * frame.inverse(),
+                        model: Affine::scale_non_uniform((x1 - x0).signum() * horizontal, (y1 - y0).signum() * vertical).pre_translate(-origin.to_vec2()) * user,
                         unit,
                         name,
                         ratio,
                     },
                 )
-                .map_err(Subject::Page(index).located())
-                .ok()
-                .map_err(PdfError::Refused)
         })
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<Validated<Vec<_>, _>>()
+        .map_err(Subject::Page(index).located())
+        .ok()
+        .map_err(PdfError::Refused)
 }
 
 #[must_use]
 pub fn locate(measures: &[Measure], point: Point) -> Option<&Measure> { measures.iter().rfind(|measure| measure.area.contains(point)) }
 
-pub(crate) fn write<I>(structure: &mut lopdf::Document, pages: I, selected: Units) -> Result<(), PdfError>
+pub(crate) fn write<I>(structure: &mut lopdf::Document, sheets: &[ObjectId], pages: I, selected: Units) -> Result<(), PdfError>
 where I: IntoIterator<Item: Borrow<Page>> {
     let (short, full) = (selected.abbreviation(), selected.singular());
     let measured = unit_length(full)?;
@@ -104,8 +105,7 @@ where I: IntoIterator<Item: Borrow<Page>> {
         ..0.0 => [high, low],
         _ => [low, high],
     };
-    let sheets = structure.page_iter().collect::<Vec<_>>();
-    iter::zip(sheets, pages).try_for_each(|(id, page)| {
+    iter::zip(sheets, pages).try_for_each(|(&id, page)| {
         let Page { size, unit: length, viewports, .. } = page.borrow();
         let user = Affine::FLIP_Y.then_translate(Vec2::new(0.0, size.height)).then_scale(length.get::<point_computer>());
         let scale = (**length / measured).get::<ratio::ratio>();

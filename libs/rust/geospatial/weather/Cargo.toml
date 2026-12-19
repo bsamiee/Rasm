@@ -33,21 +33,19 @@ jiff                 = { workspace = true, public = true }
 gauss-quad           = { workspace = true }
 nalgebra             = { workspace = true, public = true }
 ndarray              = { workspace = true, public = true }
-ndarray-interp       = { workspace = true, public = true }
 statrs               = { workspace = true }
 basin                = { workspace = true, public = true }
 uom                  = { workspace = true, public = true }
 grib                 = { workspace = true, public = true }
 solar-positioning    = { workspace = true, public = true }
 thermalcomfort       = { workspace = true, public = true }
-rasm-site            = { workspace = true, public = true }
-rasm-solar-geometry  = { workspace = true, public = true }
+rasm-site            = { workspace = true, public = true, features = ["solar"] }
 
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
 default   = ["proximity"]
-proximity = ["rasm-solar-geometry/proximity"]
+proximity = ["rasm-site/solar-exposure"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

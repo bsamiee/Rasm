@@ -8,17 +8,21 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::Ty;
 
-use crate::{Access, Place, Renderings, access, associated_trait, constructed, displayed, emit, expanded_externally, is_text, paths, place};
+use crate::bodies::constructed;
+use crate::definitions::{associated_trait, paths};
+use crate::origins::expanded_externally;
+use crate::places::{Access, Place, access, place};
+use crate::renderings::{Renderings, displayed};
+use crate::report::emit;
+use crate::types::is_text;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     identifiers: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["uuid::Uuid", "uuid::fmt::Hyphenated", "uuid::fmt::Simple", "uuid::fmt::Urn", "uuid::fmt::Braced"]),
     format_args: FormatArgsStorage = shared.format_args.clone(),
     renderings: Renderings = shared.renderings.clone(),
 }; STRINGIFIED_UUID: "text fields of local structs set from a `Uuid` rendered to text");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

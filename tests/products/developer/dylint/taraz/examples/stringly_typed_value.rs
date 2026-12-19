@@ -220,7 +220,6 @@ fn uri(xot: &Xot, name: NameId) -> bool { Xot::uri_str(xot, name) == VISUALIZATI
 fn prefix(xot: &Xot, prefix: PrefixId) -> bool { xot.prefix_str(prefix) == "bcf" } //~ stringly_typed_value PrefixId
 
 fn label_after_read(xot: &Xot, prefix: PrefixId) -> &'static str {
-    //~^ single_reader
     black_box(xot.prefix_str(prefix));
     "Recorded"
 }

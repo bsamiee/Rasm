@@ -10,7 +10,9 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, GenericArg};
 use rustc_span::{Ident, Span};
 
-use crate::{Access, access, emit, expanded_externally, workspace_def};
+use crate::origins::{expanded_externally, workspace_def};
+use crate::places::{Access, access};
+use crate::report::emit;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -35,10 +35,11 @@ newtype-uuid         = { workspace = true, public = true }
 uuid                 = { workspace = true, public = true }
 url                  = { workspace = true, public = true }
 xot                  = { workspace = true, public = true }
-typed-path           = { workspace = true }
+typed-path           = { workspace = true, public = true }
 zip                  = { workspace = true, public = true }
 sha2                 = { workspace = true }
 nalgebra             = { workspace = true, public = true }
+typed_floats         = { workspace = true, public = true }
 uom                  = { workspace = true, public = true }
 color                = { workspace = true, public = true }
 imagesize            = { workspace = true }

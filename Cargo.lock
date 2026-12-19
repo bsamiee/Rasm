@@ -325,6 +325,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b26ef1abb587d09002f7f3167b3fffc877cbcbb4639fb6c1a701579b4510757a"
 dependencies = [
+ "num-complex 0.4.6",
  "paste",
 ]
 
@@ -351,12 +352,6 @@ checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
 dependencies = [
  "rustversion",
 ]
-
-[[package]]
-name = "archery"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33ca55ee147b1926dbea904f50fe4902494e97bc742205abbbf10c709e43815f"
 
 [[package]]
 name = "arg_enum_proc_macro"
@@ -1537,6 +1532,20 @@ dependencies = [
  "io-extras",
  "io-lifetimes 3.0.2",
  "rustix",
+]
+
+[[package]]
+name = "cap-tempfile"
+version = "4.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "038b3f6a5d4b5641b1bb99d638eb7a22013de84f81c528d8930de06d7383fbd5"
+dependencies = [
+ "cap-std",
+ "rand 0.9.5",
+ "rustix",
+ "rustix-linux-procfs",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2820,7 +2829,6 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "rasm-cli",
  "rasm-mcp",
- "rasm-process",
  "rasm-telemetry",
  "reqwest",
  "rmcp",
@@ -2852,15 +2860,17 @@ dependencies = [
  "clap",
  "derang",
  "derive_more",
+ "either",
  "fs-err",
- "nonempty-collections",
+ "futures",
+ "itertools 0.16.0",
  "rasm-testing",
  "rmcp",
  "rstest",
  "serde_json",
  "sysinfo",
- "thiserror 2.0.21",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -3813,9 +3823,9 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "fidget"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69298d7641ec13971a5359ab20961a92482eab6201c7a89a1372a4ceac1f6987"
+checksum = "15a475629e7a342abaad6515e2b7fcd46c30a33f225c8728eb5e3442fd017c43"
 dependencies = [
  "document-features",
  "fidget-core",
@@ -3827,9 +3837,9 @@ dependencies = [
 
 [[package]]
 name = "fidget-core"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b72374bb0a76f138aacd08b0611de2154cbb5eea0cf8251b11ed7bf3447e9a58"
+checksum = "2de741ddbcf52808002ef7171a6c6f59abae7b203169497830da62e00d18581a"
 dependencies = [
  "facet",
  "getrandom 0.2.17",
@@ -3840,16 +3850,15 @@ dependencies = [
  "rand 0.10.5",
  "rayon",
  "serde",
- "strum 0.28.0",
  "thiserror 2.0.21",
  "workspace-hack",
 ]
 
 [[package]]
 name = "fidget-jit"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a26c5c6c91f9b913b265c4c9888ff73ee7dfa93e169b295799e63cbe128b1fed"
+checksum = "a4f301df6508edd8c323d0ed6ef6b82fe6bd2e3ba561b69754138827b10709f3"
 dependencies = [
  "arrayvec",
  "dynasmrt",
@@ -3862,9 +3871,9 @@ dependencies = [
 
 [[package]]
 name = "fidget-mesh"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d69e5b061d296f0eadec87045a64c208da2209e1f43565684db2c2761bcb1017"
+checksum = "3f8ccb4e72cd7beb9b435dc2ebf08922638895c6b56d7d65927df630fc022ebf"
 dependencies = [
  "arrayvec",
  "fidget-core",
@@ -3877,9 +3886,9 @@ dependencies = [
 
 [[package]]
 name = "fidget-shapes"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d1951ccdff08fbc701421091a00b8799d0cbf10b87cc87a8d16075d3ad2f564"
+checksum = "b28b589e94cc4000220f4713d7fc344d1af1c4229bf7df7dc118a89bb77a42f9"
 dependencies = [
  "enum-map",
  "facet",
@@ -4745,14 +4754,14 @@ dependencies = [
 
 [[package]]
 name = "grib"
-version = "0.21.0"
+version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c68cbe605613e8342a907f37238b2afa462b6cac34ed55208c440cdb65db26ca"
+checksum = "c2b0486840c610393083c1216b194ac33a38f33c59ede8869c43b2fb645a2808"
 dependencies = [
  "grib-build",
  "grib-template-derive",
  "grib-template-helpers",
- "hayro-jpeg2000 0.5.0",
+ "hayro-jpeg2000 0.6.0",
  "num",
  "num_enum",
  "png",
@@ -4772,12 +4781,11 @@ dependencies = [
 
 [[package]]
 name = "grib-template-derive"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e1f95458c26919298b7c77ae19b413d2a12b7a71bc273fd5c98539fad3a84ad"
+checksum = "8869a9c10fa0f8df7f70a6cecfa3d104ff5932362cc0b8188edeed39f33a47f0"
 dependencies = [
  "csv",
- "grib-template-helpers",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -4785,9 +4793,9 @@ dependencies = [
 
 [[package]]
 name = "grib-template-helpers"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de618a2278e11c9ea1fa93143f47ca876751803e1d8dcf92b20aad96eaef1dd6"
+checksum = "055d5d563219a62a4e15062289b549e0e67614a6938d82f6d607dbef81510747"
 
 [[package]]
 name = "group"
@@ -5180,15 +5188,6 @@ name = "hayro-jpeg2000"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "122c5f834c37a2260b9c851bb8be685cf539b2a8b94b704a931ef7d2525d5835"
-
-[[package]]
-name = "hayro-jpeg2000"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e5e5f2b3de970707fc22fd956d8f44211602939d5e4588603afa919cb7b3740"
-dependencies = [
- "fearless_simd 1.3.0",
-]
 
 [[package]]
 name = "hayro-jpeg2000"
@@ -5916,27 +5915,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
-name = "imbl"
-version = "7.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f57620c9602ad7ade7ff5ab28d93b44d1de60fa7950e5f361ddeb2993af109e"
-dependencies = [
- "archery",
- "equivalent",
- "imbl-sized-chunks",
- "rand_core 0.9.5",
- "rand_xoshiro",
- "version_check",
- "wide 0.7.33",
-]
-
-[[package]]
-name = "imbl-sized-chunks"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a0813be332553f857953298749fa19549e8b61b80589757c29b4e2a804fa9c6"
-
-[[package]]
 name = "imgref"
 version = "1.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6126,6 +6104,16 @@ name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+
+[[package]]
+name = "iri-string"
+version = "0.7.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63dd64ed620602c31575791a8799dec37451f7787ac6c191be72d74719caa4b4"
+dependencies = [
+ "memchr",
+ "serde",
+]
 
 [[package]]
 name = "ironcalc"
@@ -7152,9 +7140,9 @@ dependencies = [
 
 [[package]]
 name = "manifold-rust"
-version = "0.19.8"
+version = "0.19.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "581bc53a6ec394eadd1a5fa5b79a67c74d445beab5024353aac2d407335e059c"
+checksum = "2d01746bc201f21888889ceb91ceb415f7003385418d1d0766a7306baa10bebe"
 dependencies = [
  "clipper2-rust",
  "dashu-int 0.5.1",
@@ -7265,14 +7253,11 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "percent-encoding",
  "rasm-cli",
- "rasm-http",
  "rasm-mcp",
- "rasm-process",
  "rasm-telemetry",
  "rmcp",
  "serde",
  "serde_json",
- "strum 0.28.0",
  "sysexits",
  "thiserror 2.0.21",
  "tokio",
@@ -7288,7 +7273,9 @@ name = "mcp-muxer-tests"
 version = "0.0.0"
 dependencies = [
  "backon",
+ "camino",
  "clap",
+ "derive_more",
  "fs-err",
  "futures",
  "itertools 0.16.0",
@@ -7298,6 +7285,7 @@ dependencies = [
  "nonempty-collections",
  "opentelemetry-semantic-conventions",
  "rasm-cli",
+ "rasm-mcp",
  "rasm-telemetry",
  "rasm-testing",
  "reqwest",
@@ -7308,8 +7296,8 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sysinfo",
- "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -8164,30 +8152,6 @@ dependencies = [
  "realfft",
  "rustfft",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ndarray-interp"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18a7b5c99c8993e67501e620ba3d231aff1d62b13fa7f362fe6564069d67b9ea"
-dependencies = [
- "ndarray 0.17.2",
- "num-traits",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ndrustfft"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a8c5f22a37698329b47c2522c609d3262ebc5bec14918e1f6c841c6523665ae"
-dependencies = [
- "ndarray 0.17.2",
- "num-traits",
- "realfft",
- "rustdct",
- "rustfft",
 ]
 
 [[package]]
@@ -9087,16 +9051,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e6eb142958d64335fb0e345c5b9ead2ecd6fc438c307e9d7d3c4fd428dbaf12"
 dependencies = [
  "libm",
-]
-
-[[package]]
-name = "papaya"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da2442474a9404698c42509b8967f437249dbc7b50493e83020333d3943ec0ae"
-dependencies = [
- "equivalent",
- "seize",
 ]
 
 [[package]]
@@ -10139,17 +10093,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "projjson"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23915cadf994ff5be20c111f5a152eb208ee40fd42b82bec9722dbc69fa1a1bc"
-dependencies = [
- "num-traits",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "proptest"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10558,15 +10501,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rand_xoshiro"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f703f4665700daf5512dcca5f43afa6af89f09db47fb56be587f80636bda2d41"
-dependencies = [
- "rand_core 0.9.5",
-]
-
-[[package]]
 name = "rangemap"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10595,7 +10529,6 @@ dependencies = [
  "newtype-uuid",
  "nonempty-collections",
  "parquet",
- "serde",
  "serde_arrow",
  "serde_core",
  "serde_with",
@@ -10613,6 +10546,7 @@ dependencies = [
  "arrow",
  "arrow-schema",
  "bytes",
+ "derive_more",
  "futures",
  "jiff 1.1.1",
  "newtype-uuid",
@@ -10622,9 +10556,7 @@ dependencies = [
  "rasm-arrow",
  "rstest",
  "serde",
- "serde_arrow",
  "serde_with",
- "thiserror 2.0.21",
  "tokio",
  "uom",
  "uuid",
@@ -10653,6 +10585,7 @@ dependencies = [
  "strum 0.28.0",
  "thiserror 2.0.21",
  "typed-path",
+ "typed_floats",
  "uom",
  "url",
  "uuid",
@@ -10666,6 +10599,7 @@ name = "rasm-bcf-tests"
 version = "0.0.0"
 dependencies = [
  "color",
+ "derive_more",
  "enum-map",
  "indexmap 2.15.0",
  "insta",
@@ -10680,8 +10614,10 @@ dependencies = [
  "rasm-testing",
  "rstest",
  "similar-asserts",
- "thiserror 2.0.21",
+ "typed-path",
+ "typed_floats",
  "uom",
+ "uuid",
  "zip",
 ]
 
@@ -10711,7 +10647,6 @@ name = "rasm-bench-ai"
 version = "0.0.0"
 dependencies = [
  "axum",
- "backon",
  "bytes",
  "clap",
  "criterion",
@@ -10719,21 +10654,30 @@ dependencies = [
  "derang",
  "futures",
  "gungraun",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "itertools 0.16.0",
  "mcp-muxer",
+ "memchr",
+ "nix",
+ "opentelemetry-semantic-conventions",
  "rand 0.10.5",
  "rasm-bench",
  "rasm-mcp",
+ "rasm-testing",
  "reqwest",
  "rmcp",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sse-stream",
  "strum 0.28.0",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "url",
  "validated",
@@ -10756,6 +10700,7 @@ dependencies = [
  "serde",
  "serde_with",
  "strum 0.28.0",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -10778,6 +10723,7 @@ dependencies = [
  "linesweeper",
  "lopdf",
  "merman",
+ "merman-export",
  "nonempty-collections",
  "pdf_oxide",
  "rand 0.10.5",
@@ -10797,34 +10743,6 @@ dependencies = [
  "typst-kit",
  "typst-layout",
  "umya-spreadsheet",
- "uom",
-]
-
-[[package]]
-name = "rasm-bench-drawing"
-version = "0.0.0"
-dependencies = [
- "enum-map",
- "gungraun",
- "indexmap 2.15.0",
- "itertools 0.16.0",
- "kurbo",
- "linebender_resource_handle",
- "linesweeper",
- "nalgebra",
- "nonempty-collections",
- "parlance",
- "parry3d-f64",
- "rand 0.10.5",
- "rasm-bench",
- "rasm-drafting",
- "rasm-drawing",
- "rasm-drawing-views",
- "rasm-mesh",
- "rust_decimal",
- "strum 0.28.0",
- "typed_floats",
- "typst-assets",
  "uom",
 ]
 
@@ -10877,7 +10795,6 @@ dependencies = [
  "rasm-bench",
  "rasm-proximity",
  "rasm-site",
- "rasm-solar-geometry",
  "rasm-weather",
  "strict-num 0.2.0",
  "strum 0.28.0",
@@ -10886,25 +10803,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "rasm-bench-graphs"
+name = "rasm-bench-graphics"
 version = "0.0.0"
 dependencies = [
- "criterion",
- "dugong",
  "enum-map",
  "gungraun",
+ "indexmap 2.15.0",
  "itertools 0.16.0",
  "kurbo",
- "manatee",
- "petgraph",
- "quick-xml 0.42.0",
+ "linebender_resource_handle",
+ "linesweeper",
+ "nalgebra",
+ "nonempty-collections",
+ "parlance",
+ "parry3d-f64",
  "rand 0.10.5",
  "rasm-bench",
- "rasm-dependency-graph",
- "rasm-graph-layout",
- "rasm-network-analysis",
+ "rasm-drafting",
+ "rasm-drawing",
+ "rasm-mesh",
+ "rust_decimal",
  "strum 0.28.0",
  "typed_floats",
+ "typst-assets",
  "uom",
 ]
 
@@ -10931,34 +10852,12 @@ dependencies = [
  "strum 0.28.0",
  "typed_floats",
  "uom",
+ "uuid",
  "zip",
 ]
 
 [[package]]
-name = "rasm-bench-network"
-version = "0.0.0"
-dependencies = [
- "axum",
- "bytes",
- "criterion",
- "futures",
- "gungraun",
- "http-body-util",
- "hyper",
- "hyper-util",
- "itertools 0.16.0",
- "rand 0.10.5",
- "rasm-bench",
- "rasm-http",
- "strum 0.28.0",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "validated",
-]
-
-[[package]]
-name = "rasm-bench-numerics"
+name = "rasm-bench-mathematics"
 version = "0.0.0"
 dependencies = [
  "average",
@@ -10966,9 +10865,14 @@ dependencies = [
  "criterion",
  "datasketches",
  "diffsol",
+ "dugong",
+ "enum-map",
  "good_lp",
  "gungraun",
+ "indexmap 2.15.0",
  "itertools 0.16.0",
+ "kurbo",
+ "manatee",
  "nalgebra",
  "ndarray 0.17.2",
  "nonempty-collections",
@@ -10976,12 +10880,13 @@ dependencies = [
  "num-dual",
  "nuts-rs",
  "petgraph",
+ "quick-xml 0.42.0",
  "rand 0.10.5",
  "rasm-bench",
  "rasm-dynamic-simulation",
+ "rasm-graphs",
  "rasm-numerical-analysis",
  "rasm-optimization",
- "rasm-regression",
  "rasm-signal-processing",
  "rasm-stats",
  "rayon",
@@ -10992,10 +10897,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "rasm-bench-runtime"
+name = "rasm-bench-observability"
 version = "0.0.0"
 dependencies = [
- "futures",
  "gungraun",
  "itertools 0.16.0",
  "opentelemetry",
@@ -11006,13 +10910,11 @@ dependencies = [
  "prost 0.14.6",
  "rand 0.10.5",
  "rasm-bench",
- "rasm-process",
  "rasm-telemetry",
  "serde",
  "serde_json",
  "strum 0.28.0",
  "thiserror 2.0.21",
- "tokio",
  "tracing",
  "tracing-subscriber",
 ]
@@ -11030,14 +10932,16 @@ dependencies = [
  "nix",
  "rand 0.10.5",
  "rasm-bench",
- "rasm-console",
+ "rasm-cli",
  "rasm-telemetry",
- "rasm-tui",
+ "rasm-testing",
  "ratatui",
+ "rustix",
  "serde",
  "serde_json",
  "strum 0.28.0",
  "sysexits",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing-subscriber",
@@ -11049,31 +10953,59 @@ name = "rasm-cli"
 version = "0.1.0"
 dependencies = [
  "annotate-snippets",
+ "anstream",
+ "anstyle",
+ "bstr",
  "camino",
  "clap",
  "clap_complete",
  "clap_mangen",
  "colorchoice-clap",
+ "comfy-table",
+ "crossterm",
+ "csv",
  "derive_more",
  "dirs 7.0.0",
  "enum-map",
  "fs-err",
  "futures",
+ "futures-channel",
  "futures-core",
  "heck",
+ "indexmap 2.15.0",
+ "inquire",
  "itertools 0.16.0",
+ "minus",
+ "nix",
  "nonempty-collections",
  "opentelemetry",
+ "opentelemetry-semantic-conventions",
+ "process-wrap",
  "rasm-telemetry",
+ "ratatui",
+ "ratatui-core",
+ "rustix",
+ "serde",
+ "serde-content",
  "serde_core",
+ "serde_json",
  "serde_path_to_error",
+ "socket2",
  "strum 0.28.0",
  "sysexits",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-indicatif",
+ "tracing-log",
+ "tracing-subscriber",
+ "tui-logger",
  "validated",
+ "windows 0.101.0",
+ "yoke",
 ]
 
 [[package]]
@@ -11082,6 +11014,9 @@ version = "0.0.0"
 dependencies = [
  "camino",
  "clap",
+ "crossterm",
+ "csv",
+ "derive_more",
  "fs-err",
  "futures",
  "insta",
@@ -11091,6 +11026,7 @@ dependencies = [
  "rasm-cli",
  "rasm-telemetry",
  "rasm-testing",
+ "ratatui",
  "rstest",
  "serde",
  "serde_json",
@@ -11099,93 +11035,11 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-test",
  "toml 1.2.3+spec-1.1.0",
+ "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "rasm-console"
-version = "0.1.0"
-dependencies = [
- "anstream",
- "anstyle",
- "clap",
- "comfy-table",
- "crossterm",
- "csv",
- "derive_more",
- "futures",
- "indexmap 2.15.0",
- "inquire",
- "itertools 0.16.0",
- "minus",
- "nonempty-collections",
- "rasm-cli",
- "rasm-telemetry",
- "serde",
- "serde-content",
- "serde_json",
- "sysexits",
- "thiserror 2.0.21",
- "tokio",
- "tracing-indicatif",
- "tracing-subscriber",
- "validated",
-]
-
-[[package]]
-name = "rasm-console-tests"
-version = "0.0.0"
-dependencies = [
- "clap",
- "csv",
- "futures",
- "insta",
- "nix",
- "rasm-console",
- "rasm-telemetry",
- "rasm-testing",
- "rstest",
- "serde",
- "serde_json",
- "sysexits",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "rasm-dependency-graph"
-version = "0.1.0"
-dependencies = [
- "derive-where",
- "derive_more",
- "either",
- "enum-map",
- "itertools 0.16.0",
- "nonempty-collections",
- "num-traits",
- "petgraph",
- "rustworkx-core",
- "thiserror 2.0.21",
- "validated",
-]
-
-[[package]]
-name = "rasm-dependency-graph-tests"
-version = "0.0.0"
-dependencies = [
- "enum-map",
- "itertools 0.16.0",
- "nonempty-collections",
- "petgraph",
- "proptest",
- "proptest-state-machine",
- "rasm-dependency-graph",
- "rasm-testing",
- "rstest",
- "thiserror 2.0.21",
+ "vt100 0.18.1",
 ]
 
 [[package]]
@@ -11227,6 +11081,7 @@ dependencies = [
  "approx 0.7.0",
  "color",
  "colorgrad",
+ "derive_more",
  "enum-map",
  "indexmap 2.15.0",
  "insta",
@@ -11244,10 +11099,9 @@ dependencies = [
  "rust_decimal",
  "stacksafe",
  "strict-num 0.2.0",
- "thiserror 2.0.21",
  "ttf-parser",
  "typed_floats",
- "typst-kit",
+ "typst-assets",
  "uom",
 ]
 
@@ -11258,17 +11112,23 @@ dependencies = [
  "color",
  "derive_more",
  "enum-map",
- "geo",
- "geo-types",
+ "i_overlay",
  "itertools 0.16.0",
  "kurbo",
  "linebender_resource_handle",
  "linesweeper",
+ "manifold-rust",
+ "nalgebra",
  "nonempty-collections",
  "nutype",
  "parlance",
+ "parry3d-f64",
+ "rasm-mesh",
+ "rasm-proximity",
  "rayon",
+ "rstar 0.14.0",
  "smallvec 1.16.6",
+ "spade",
  "stacksafe",
  "strict-num 0.2.0",
  "thiserror 2.0.21",
@@ -11284,66 +11144,22 @@ version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
  "color",
- "itertools 0.16.0",
- "kurbo",
- "linebender_resource_handle",
- "linesweeper",
- "nonempty-collections",
- "parlance",
- "proptest",
- "rasm-drawing",
- "rstest",
- "stacksafe",
- "thiserror 2.0.21",
- "typed_floats",
- "uom",
-]
-
-[[package]]
-name = "rasm-drawing-views"
-version = "0.1.0"
-dependencies = [
  "derive_more",
  "enum-map",
  "itertools 0.16.0",
  "kurbo",
+ "linebender_resource_handle",
  "linesweeper",
  "manifold-rust",
  "nalgebra",
  "nonempty-collections",
- "parry3d-f64",
- "rasm-drawing",
- "rasm-mesh",
- "rasm-proximity",
- "rayon",
- "spade",
- "stacksafe",
- "thiserror 2.0.21",
- "typed_floats",
- "uom",
- "validated",
-]
-
-[[package]]
-name = "rasm-drawing-views-tests"
-version = "0.0.0"
-dependencies = [
- "approx 0.7.0",
- "color",
- "enum-map",
- "itertools 0.16.0",
- "kurbo",
- "linesweeper",
- "manifold-rust",
- "nalgebra",
- "nonempty-collections",
+ "parlance",
  "parry3d-f64",
  "proptest",
  "rasm-drawing",
- "rasm-drawing-views",
  "rasm-mesh",
  "rstest",
- "thiserror 2.0.21",
+ "stacksafe",
  "typed_floats",
  "uom",
 ]
@@ -11379,6 +11195,7 @@ dependencies = [
  "acadrust",
  "approx 0.7.0",
  "color",
+ "derive_more",
  "kurbo",
  "linesweeper",
  "nonempty-collections",
@@ -11389,7 +11206,6 @@ dependencies = [
  "rstest",
  "stacksafe",
  "strict-num 0.2.0",
- "thiserror 2.0.21",
  "typed_floats",
  "uom",
 ]
@@ -11406,12 +11222,13 @@ dependencies = [
  "faer",
  "fmi",
  "fmi-schema",
+ "fs-err",
  "itertools 0.16.0",
  "nalgebra",
  "nonempty-collections",
  "nutype",
  "petgraph",
- "rasm-dependency-graph",
+ "rasm-graphs",
  "rayon",
  "thiserror 2.0.21",
  "typenum",
@@ -11424,6 +11241,7 @@ name = "rasm-dynamic-simulation-tests"
 version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
+ "derive_more",
  "diffsol",
  "nalgebra",
  "nonempty-collections",
@@ -11432,7 +11250,6 @@ dependencies = [
  "rasm-dynamic-simulation",
  "rasm-testing",
  "rstest",
- "thiserror 2.0.21",
  "uom",
 ]
 
@@ -11444,6 +11261,7 @@ dependencies = [
  "faer",
  "itertools 0.16.0",
  "nalgebra",
+ "nlopt",
  "nonempty-collections",
  "petgraph",
  "rasm-optimization",
@@ -11460,103 +11278,77 @@ version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
  "bounded-integer",
+ "derive_more",
  "itertools 0.16.0",
  "nalgebra",
  "nlopt",
  "nonempty-collections",
+ "num-dual",
  "proptest",
  "rasm-form-finding",
  "rasm-optimization",
  "rasm-stats",
  "rstest",
- "thiserror 2.0.21",
  "typed_floats",
 ]
 
 [[package]]
-name = "rasm-graph-layout"
+name = "rasm-graphs"
 version = "0.1.0"
 dependencies = [
+ "derive-where",
  "derive_more",
  "dugong",
  "dugong-graphlib",
  "either",
+ "enum-map",
+ "indexmap 2.15.0",
  "itertools 0.16.0",
  "kurbo",
+ "leiden-rs",
  "manatee",
+ "nalgebra",
  "nonempty-collections",
+ "num-traits",
  "nutype",
+ "ordered-float",
  "petgraph",
  "quick-xml 0.42.0",
+ "rayon",
+ "rustworkx-core",
+ "smallvec 1.16.6",
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
  "typenum",
  "uom",
+ "validated",
 ]
 
 [[package]]
-name = "rasm-graph-layout-tests"
+name = "rasm-graphs-tests"
 version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
+ "derive_more",
  "dugong",
+ "enum-map",
  "itertools 0.16.0",
  "kurbo",
+ "leiden-rs",
  "manatee",
+ "nalgebra",
  "nonempty-collections",
  "petgraph",
  "proptest",
- "rasm-graph-layout",
+ "proptest-state-machine",
+ "rasm-graphs",
+ "rasm-testing",
  "roxmltree",
  "rstest",
  "strict-num 0.2.0",
- "thiserror 2.0.21",
  "typed_floats",
  "uom",
-]
-
-[[package]]
-name = "rasm-http"
-version = "0.1.0"
-dependencies = [
- "axum",
- "derive_more",
- "futures",
- "futures-core",
- "http",
- "jiff 1.1.1",
- "nonempty-collections",
- "opentelemetry-semantic-conventions",
- "sysexits",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "rasm-http-tests"
-version = "0.0.0"
-dependencies = [
- "axum",
- "bytes",
- "futures",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "nonempty-collections",
- "rasm-http",
- "rstest",
- "sysexits",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tracing",
- "tracing-test",
- "validated",
 ]
 
 [[package]]
@@ -11606,6 +11398,7 @@ dependencies = [
  "approx 0.7.0",
  "color",
  "data-encoding",
+ "derive_more",
  "gauss-quad",
  "indexmap 2.15.0",
  "itertools 0.16.0",
@@ -11621,7 +11414,6 @@ dependencies = [
  "rstest",
  "serde_json",
  "sha2",
- "thiserror 2.0.21",
  "tokio",
  "uom",
  "url",
@@ -11641,7 +11433,6 @@ dependencies = [
  "nalgebra",
  "parry3d-f64",
  "rayon",
- "statrs",
  "thiserror 2.0.21",
 ]
 
@@ -11650,6 +11441,7 @@ name = "rasm-implicit-modeling-tests"
 version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
+ "derive_more",
  "fidget",
  "itertools 0.16.0",
  "nalgebra",
@@ -11657,7 +11449,6 @@ dependencies = [
  "proptest",
  "rasm-implicit-modeling",
  "rstest",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -11665,6 +11456,7 @@ name = "rasm-mcp"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "axum",
  "bytes",
  "data-encoding",
  "derive-where",
@@ -11672,6 +11464,9 @@ dependencies = [
  "form_urlencoded",
  "futures",
  "futures-core",
+ "http",
+ "http-body-util",
+ "iri-string",
  "itertools 0.16.0",
  "jiff 1.1.1",
  "jsonschema",
@@ -11680,7 +11475,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-semantic-conventions",
  "percent-encoding",
- "rasm-process",
+ "rasm-cli",
  "rasm-telemetry",
  "rmcp",
  "serde",
@@ -11689,7 +11484,6 @@ dependencies = [
  "serde_path_to_error",
  "serde_urlencoded",
  "strsim 0.11.1",
- "strum 0.28.0",
  "sysexits",
  "thiserror 2.0.21",
  "tokio",
@@ -11706,7 +11500,9 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bytes",
+ "derive_more",
  "futures",
+ "http",
  "itertools 0.16.0",
  "jiff 1.1.1",
  "proptest",
@@ -11721,10 +11517,11 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sysexits",
- "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tracing",
+ "tracing-test",
  "uuid",
 ]
 
@@ -11754,6 +11551,7 @@ version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
  "bounded-integer",
+ "derive_more",
  "itertools 0.16.0",
  "manifold-rust",
  "meshopt",
@@ -11763,43 +11561,8 @@ dependencies = [
  "rasm-mesh",
  "rstest",
  "strict-num 0.2.0",
- "thiserror 2.0.21",
  "typed_floats",
  "uom",
-]
-
-[[package]]
-name = "rasm-network-analysis"
-version = "0.1.0"
-dependencies = [
- "derive_more",
- "indexmap 2.15.0",
- "itertools 0.16.0",
- "leiden-rs",
- "nalgebra",
- "nonempty-collections",
- "ordered-float",
- "petgraph",
- "rayon",
- "rustworkx-core",
- "thiserror 2.0.21",
- "typed_floats",
- "validated",
-]
-
-[[package]]
-name = "rasm-network-analysis-tests"
-version = "0.0.0"
-dependencies = [
- "approx 0.7.0",
- "leiden-rs",
- "nalgebra",
- "petgraph",
- "proptest",
- "rasm-network-analysis",
- "rstest",
- "thiserror 2.0.21",
- "typed_floats",
 ]
 
 [[package]]
@@ -11820,13 +11583,13 @@ dependencies = [
  "nonempty-collections",
  "num-complex 0.4.6",
  "num-dual",
- "num-traits",
  "nutype",
  "ordered-float",
  "rasm-stats",
  "rayon",
  "serde",
  "spade",
+ "statrs",
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
@@ -11838,6 +11601,7 @@ name = "rasm-numerical-analysis-tests"
 version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
+ "derive_more",
  "nalgebra",
  "ndarray 0.17.2",
  "nonempty-collections",
@@ -11846,8 +11610,8 @@ dependencies = [
  "rasm-numerical-analysis",
  "rasm-stats",
  "rstest",
+ "statrs",
  "strict-num 0.2.0",
- "thiserror 2.0.21",
  "typed_floats",
 ]
 
@@ -11867,7 +11631,6 @@ dependencies = [
  "nutype",
  "openblas-src",
  "ordered-float",
- "rasm-stats",
  "rayon",
  "thiserror 2.0.21",
  "typed_floats",
@@ -11881,6 +11644,7 @@ dependencies = [
  "approx 0.7.0",
  "bounded-integer",
  "clarabel",
+ "derive_more",
  "good_lp",
  "itertools 0.16.0",
  "nalgebra",
@@ -11888,9 +11652,7 @@ dependencies = [
  "nonempty-collections",
  "proptest",
  "rasm-optimization",
- "rasm-stats",
  "rstest",
- "thiserror 2.0.21",
  "typed_floats",
 ]
 
@@ -11906,11 +11668,11 @@ dependencies = [
  "fast_image_resize",
  "fontdb 0.23.0",
  "hayro 0.10.0",
+ "hayro-interpret 0.10.0",
  "hayro-svg 0.10.0",
  "hayro-syntax 0.10.0",
  "image",
  "image-compare",
- "imbl",
  "indexmap 2.15.0",
  "itertools 0.16.0",
  "jiff 1.1.1",
@@ -11930,6 +11692,7 @@ dependencies = [
  "reqwest",
  "rsa",
  "secrecy",
+ "smallvec 1.16.6",
  "stacksafe",
  "strict-num 0.2.0",
  "strum 0.28.0",
@@ -11950,6 +11713,7 @@ version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
  "color",
+ "derive_more",
  "fontdb 0.23.0",
  "hayro-syntax 0.10.0",
  "image-compare",
@@ -11961,6 +11725,7 @@ dependencies = [
  "lopdf",
  "moxcms 0.9.3",
  "nonempty-collections",
+ "pdf-writer",
  "pdf_oxide",
  "proptest",
  "rand 0.10.5",
@@ -11975,7 +11740,6 @@ dependencies = [
  "secrecy",
  "skrifa 0.50.0",
  "strict-num 0.2.0",
- "thiserror 2.0.21",
  "tiff",
  "tokio",
  "typed_floats",
@@ -11992,12 +11756,12 @@ dependencies = [
  "either",
  "fixedbitset",
  "geo-types",
- "imbl",
  "itertools 0.16.0",
  "nalgebra",
  "nonempty-collections",
  "num-complex 0.4.6",
  "spade",
+ "static_aabb2d_index",
  "thiserror 2.0.21",
  "typed_floats",
  "validated",
@@ -12009,6 +11773,7 @@ version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
  "cavalier_contours",
+ "derive_more",
  "geo",
  "geo-types",
  "itertools 0.16.0",
@@ -12017,57 +11782,16 @@ dependencies = [
  "rasm-planar-geometry",
  "rstest",
  "spade",
- "thiserror 2.0.21",
  "typed_floats",
-]
-
-[[package]]
-name = "rasm-process"
-version = "0.1.0"
-dependencies = [
- "derive_more",
- "futures",
- "itertools 0.16.0",
- "memchr",
- "nix",
- "opentelemetry-semantic-conventions",
- "process-wrap",
- "rustix",
- "socket2",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "rasm-process-tests"
-version = "0.0.0"
-dependencies = [
- "clap",
- "fs-err",
- "futures",
- "nix",
- "proptest",
- "rasm-process",
- "rasm-testing",
- "rstest",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-test",
 ]
 
 [[package]]
 name = "rasm-proximity"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
  "derive-where",
  "derive_more",
  "glamx",
- "itertools 0.16.0",
  "kiddo",
  "nalgebra",
  "nonempty-collections",
@@ -12084,6 +11808,7 @@ name = "rasm-proximity-tests"
 version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
+ "derive_more",
  "itertools 0.16.0",
  "nalgebra",
  "nonempty-collections",
@@ -12095,46 +11820,6 @@ dependencies = [
  "rasm-testing",
  "rayon",
  "rstest",
- "thiserror 2.0.21",
- "typed_floats",
-]
-
-[[package]]
-name = "rasm-regression"
-version = "0.1.0"
-dependencies = [
- "almost",
- "basin",
- "faer",
- "itertools 0.16.0",
- "nalgebra",
- "nonempty-collections",
- "num-dual",
- "rasm-numerical-analysis",
- "rasm-stats",
- "rayon",
- "serde",
- "statrs",
- "thiserror 2.0.21",
- "typed_floats",
- "validated",
-]
-
-[[package]]
-name = "rasm-regression-tests"
-version = "0.0.0"
-dependencies = [
- "approx 0.7.0",
- "nalgebra",
- "nonempty-collections",
- "num-dual",
- "proptest",
- "rasm-numerical-analysis",
- "rasm-regression",
- "rasm-stats",
- "rstest",
- "statrs",
- "thiserror 2.0.21",
  "typed_floats",
 ]
 
@@ -12143,16 +11828,16 @@ name = "rasm-signal-processing"
 version = "0.1.0"
 dependencies = [
  "apodize",
+ "average",
  "biquad",
- "faer",
  "itertools 0.16.0",
  "ndarray 0.17.2",
  "ndarray-conv",
- "ndrustfft",
  "num-complex 0.4.6",
  "nutype",
  "rayon",
  "realfft",
+ "rustdct",
  "rustfft",
  "thiserror 2.0.21",
  "typenum",
@@ -12180,22 +11865,27 @@ name = "rasm-site"
 version = "0.1.0"
 dependencies = [
  "derive_more",
+ "fs-err",
+ "gauss-quad",
  "geo",
  "geo-types",
  "geographiclib-rs",
  "itertools 0.16.0",
  "jiff 1.1.1",
  "nalgebra",
+ "ndarray 0.17.2",
  "nonempty-collections",
  "nutype",
+ "parry3d-f64",
  "proj",
  "proj-sys",
- "projjson",
+ "rasm-proximity",
+ "rayon",
  "serde",
- "serde_core",
- "serde_json",
- "serde_path_to_error",
+ "solar-positioning",
+ "strict-num 0.2.0",
  "thiserror 2.0.21",
+ "typed_floats",
  "typenum",
  "uom",
  "validated",
@@ -12206,58 +11896,24 @@ name = "rasm-site-tests"
 version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
+ "derive_more",
+ "gauss-quad",
+ "geo",
  "geo-types",
  "geographiclib-rs",
  "itertools 0.16.0",
- "nalgebra",
- "proptest",
- "rasm-site",
- "rstest",
- "thiserror 2.0.21",
- "uom",
-]
-
-[[package]]
-name = "rasm-solar-geometry"
-version = "0.1.0"
-dependencies = [
- "derive_more",
- "gauss-quad",
- "itertools 0.16.0",
- "jiff 1.1.1",
- "nalgebra",
- "ndarray 0.17.2",
- "nonempty-collections",
- "rasm-proximity",
- "rasm-site",
- "rayon",
- "rstar 0.14.0",
- "solar-positioning",
- "strict-num 0.2.0",
- "thiserror 2.0.21",
- "typed_floats",
- "uom",
-]
-
-[[package]]
-name = "rasm-solar-geometry-tests"
-version = "0.0.0"
-dependencies = [
- "approx 0.7.0",
- "gauss-quad",
  "jiff 1.1.1",
  "nalgebra",
  "ndarray 0.17.2",
  "nonempty-collections",
  "parry3d-f64",
+ "proj",
  "proptest",
  "rasm-proximity",
  "rasm-site",
- "rasm-solar-geometry",
  "rstest",
  "solar-positioning",
  "strict-num 0.2.0",
- "thiserror 2.0.21",
  "typed_floats",
  "uom",
 ]
@@ -12268,13 +11924,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "average",
+ "dashu",
  "datasketches",
  "derive_more",
  "itertools 0.16.0",
  "nalgebra",
  "nonempty-collections",
  "num-complex 0.4.6",
- "num-dual",
+ "num-traits",
  "nuts-rs",
  "nutype",
  "rand 0.10.5",
@@ -12298,6 +11955,7 @@ dependencies = [
  "approx 0.7.0",
  "average",
  "datasketches",
+ "derive_more",
  "itertools 0.16.0",
  "nalgebra",
  "nonempty-collections",
@@ -12309,7 +11967,6 @@ dependencies = [
  "rstest",
  "serde_json",
  "serde_path_to_error",
- "thiserror 2.0.21",
  "typed_floats",
 ]
 
@@ -12327,7 +11984,7 @@ dependencies = [
  "enum-map",
  "file-id",
  "fs-err",
- "futures",
+ "indexmap 2.15.0",
  "itertools 0.16.0",
  "jiff 1.1.1",
  "libproc",
@@ -12350,7 +12007,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-appender",
  "tracing-core",
  "tracing-log",
  "tracing-opentelemetry",
@@ -12364,12 +12020,14 @@ version = "0.0.0"
 dependencies = [
  "camino",
  "clap",
+ "derive_more",
  "enum-map",
  "fs-err",
  "jiff 1.1.1",
  "log",
  "nonempty-collections",
  "opentelemetry",
+ "opentelemetry-proto",
  "opentelemetry_sdk",
  "proptest",
  "rasm-telemetry",
@@ -12393,6 +12051,7 @@ name = "rasm-testing"
 version = "0.0.0"
 dependencies = [
  "futures",
+ "spin",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -12406,65 +12065,7 @@ dependencies = [
  "rasm-testing",
  "rstest",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "rasm-tui"
-version = "0.1.0"
-dependencies = [
- "anstream",
- "anstyle",
- "clap",
- "crossterm",
- "derive_more",
- "futures",
- "futures-channel",
- "futures-core",
- "itertools 0.16.0",
- "nonempty-collections",
- "opentelemetry-semantic-conventions",
- "rasm-cli",
- "rasm-telemetry",
- "ratatui",
- "ratatui-core",
- "rustix",
- "serde",
- "sysexits",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tracing",
- "tracing-log",
- "tui-logger",
- "validated",
-]
-
-[[package]]
-name = "rasm-tui-tests"
-version = "0.0.0"
-dependencies = [
- "clap",
- "crossterm",
- "derive_more",
- "futures",
- "nix",
- "proptest",
- "rasm-telemetry",
- "rasm-tui",
- "ratatui",
- "rstest",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sysexits",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
- "vt100 0.18.1",
 ]
 
 [[package]]
@@ -12472,6 +12073,7 @@ name = "rasm-typst"
 version = "0.1.0"
 dependencies = [
  "cap-std",
+ "cap-tempfile",
  "derive_more",
  "ecow",
  "indexmap 2.15.0",
@@ -12481,7 +12083,6 @@ dependencies = [
  "merman-export",
  "merman-model",
  "opentelemetry-semantic-conventions",
- "papaya",
  "png",
  "rayon",
  "read-fonts 0.47.0",
@@ -12514,6 +12115,7 @@ name = "rasm-typst-tests"
 version = "0.0.0"
 dependencies = [
  "cap-std",
+ "derive_more",
  "fs-err",
  "hayro-syntax 0.10.0",
  "indexmap 2.15.0",
@@ -12530,8 +12132,8 @@ dependencies = [
  "rstest",
  "serde",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
+ "toml 1.2.3+spec-1.1.0",
  "typst",
  "typst-bundle",
  "typst-kit",
@@ -12557,10 +12159,8 @@ dependencies = [
  "jiff 1.1.1",
  "nalgebra",
  "ndarray 0.17.2",
- "ndarray-interp",
  "nonempty-collections",
  "rasm-site",
- "rasm-solar-geometry",
  "rayon",
  "serde",
  "serde_with",
@@ -12579,6 +12179,7 @@ dependencies = [
  "approx 0.7.0",
  "bounded-integer",
  "csv",
+ "derive_more",
  "itertools 0.16.0",
  "jiff 1.1.1",
  "nalgebra",
@@ -12588,12 +12189,10 @@ dependencies = [
  "proptest",
  "rasm-proximity",
  "rasm-site",
- "rasm-solar-geometry",
  "rasm-weather",
  "rstest",
  "strict-num 0.2.0",
  "thermalcomfort",
- "thiserror 2.0.21",
  "typed_floats",
  "uom",
 ]
@@ -12602,6 +12201,7 @@ dependencies = [
 name = "rasm-workbooks"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "calamine",
  "derive_more",
  "ironcalc",
@@ -12612,6 +12212,7 @@ dependencies = [
  "rust_xlsxwriter",
  "secrecy",
  "serde_core",
+ "serde_path_to_error",
  "thiserror 2.0.21",
  "umya-spreadsheet",
  "zip",
@@ -12622,6 +12223,7 @@ name = "rasm-workbooks-tests"
 version = "0.0.0"
 dependencies = [
  "calamine",
+ "derive_more",
  "ironcalc",
  "jiff 1.1.1",
  "msoffice-crypto",
@@ -12631,7 +12233,6 @@ dependencies = [
  "rust_xlsxwriter",
  "secrecy",
  "serde",
- "thiserror 2.0.21",
  "umya-spreadsheet",
 ]
 
@@ -13151,9 +12752,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.14.0"
+version = "3.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a06d302d2b11ffd3eba944bad952c2acf98cc0b94bbe4f892fec3400bacd109b"
+checksum = "e0bd0df65c02a8f9ea22a93879a9dffb1636f1ec5fb248b932067c1f2d7e7e50"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -13176,7 +12777,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
- "sha2",
  "sse-stream",
  "thiserror 2.0.21",
  "tokio",
@@ -13192,9 +12792,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp-macros"
-version = "3.14.0"
+version = "3.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb56facdba9ee409a2c1a251513a14f49620cfc2abc1827734bc86f25518f752"
+checksum = "9a56cadc8545b7f9a7e68a544a35da53bbed24a8c23a36720a3fbbe128292c4f"
 dependencies = [
  "darling 0.24.1",
  "proc-macro2",
@@ -13430,6 +13030,7 @@ version = "0.106.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aaa3476bc9f6fa85789163b4f7ee65b25c984aa1d5f5db19a48371c8fa72174f"
 dependencies = [
+ "jiff 1.1.1",
  "zip",
 ]
 
@@ -13659,15 +13260,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
-name = "safe_arch"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
-dependencies = [
- "bytemuck",
-]
-
-[[package]]
 name = "safetensors"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13835,16 +13427,6 @@ checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
 dependencies = [
  "core-foundation-sys",
  "libc",
-]
-
-[[package]]
-name = "seize"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -14161,7 +13743,7 @@ dependencies = [
  "approx 0.5.1",
  "num-complex 0.4.6",
  "num-traits",
- "wide 1.8.0",
+ "wide",
 ]
 
 [[package]]
@@ -14668,12 +14250,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "symlink"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7973cce6668464ea31f176d85b13c7ab3bba2cb3b77a2ed26abd7801688010a"
-
-[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14897,6 +14473,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-semantic-conventions",
+ "petgraph",
  "rayon",
  "rmcp",
  "schemars 1.2.3",
@@ -15446,19 +15023,6 @@ dependencies = [
  "pin-project-lite",
  "tracing-attributes",
  "tracing-core",
-]
-
-[[package]]
-name = "tracing-appender"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "050686193eb999b4bb3bc2acfa891a13da00f79734704c4b8b4ef1a10b368a3c"
-dependencies = [
- "crossbeam-channel",
- "symlink",
- "thiserror 2.0.21",
- "time",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -16210,20 +15774,20 @@ checksum = "8f20bdbfc9915686faa18fb5bbe8b4552778505defbf9f12289beefbc44092a6"
 [[package]]
 name = "umya-spreadsheet"
 version = "4.0.0"
-source = "git+https://github.com/MathNya/umya-spreadsheet?rev=e14032bc282a6d0707f704d2d70f1e1677583458#e14032bc282a6d0707f704d2d70f1e1677583458"
+source = "git+https://github.com/MathNya/umya-spreadsheet?rev=1fba1b2ef936a75711cbce2890c6e66c6be0e864#1fba1b2ef936a75711cbce2890c6e66c6be0e864"
 dependencies = [
  "aes",
  "base64 0.22.1",
  "byteorder",
  "cbc",
  "cfb 0.14.0",
- "chrono",
+ "document-features",
  "encoding_rs",
  "fancy-regex 0.18.0",
  "hmac",
  "html5gum",
  "imagesize 0.14.0",
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "md-5",
  "num-traits",
  "phf 0.14.0",
@@ -17060,16 +16624,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "wide"
-version = "0.7.33"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ce5da8ecb62bcd8ec8b7ea19f69a51275e91299be594ea5cc6ef7819e16cd03"
-dependencies = [
- "bytemuck",
- "safe_arch",
 ]
 
 [[package]]

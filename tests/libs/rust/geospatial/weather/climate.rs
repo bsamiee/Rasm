@@ -1,14 +1,13 @@
 use core::assert_matches;
 use core::num::NonZero;
-use core::range::Range;
 
 use approx::assert_abs_diff_eq;
+use jiff::civil;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, civil};
 use proptest::{prop_assert, property_test};
-use rasm_site::{Elevation, Place, Position};
+use rasm_weather::climate::{DegreeDayMethod, DegreeDays, Profile, Statistic, Terrain, wind};
 use rasm_weather::epw::{Day, Kind};
-use rasm_weather::{Defect, DegreeDayMethod, DegreeDays, Hour, Hours, Profile, Refusal, Statistic, Terrain, WeatherError, wind};
+use rasm_weather::{Hour, HourDefect, Hours, Refusal, WeatherError};
 use rstest::rstest;
 use thermalcomfort::environment::{RunningMeanOutdoorTemperatureOptions, ScaleWindSpeedLogError};
 use uom::si::angle::degree;
@@ -20,24 +19,15 @@ use uom::si::thermodynamic_temperature::degree_celsius;
 use uom::si::time::hour;
 use uom::si::velocity::meter_per_second;
 
-use crate::Failure;
+use crate::errors::Failure;
+use crate::fixtures::{reading, station};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FIXTURES]
 
-pub(super) fn place(latitude: f64) -> Result<Place, Failure> {
-    Ok(Place { position: Position::try_new(Angle::new::<degree>(latitude), Angle::new::<degree>(0.0))?, elevation: Elevation::try_new(Length::new::<meter>(0.0))?, zone: TimeZone::UTC })
-}
-
-pub(super) fn reading(date: civil::Date, start_hour: i8, duration_hours: i64, temperature: Option<f64>) -> Result<Hour, Failure> {
-    let start = TimeZone::UTC.to_timestamp(date.at(start_hour, 0, 0, 0))?;
-    Ok(Hour { interval: Range { start, end: start.checked_add(SignedDuration::from_hours(duration_hours))? }, dry_bulb: temperature.map(ThermodynamicTemperature::new::<degree_celsius>), .. })
-}
-
 fn series(readings: &[(i8, i8, i64, Option<f64>)]) -> Result<Hours, Failure> {
-    let records = readings.iter().map(|&(day, start, duration, temperature)| reading(civil::Date::new(2024, 1, day)?, start, duration, temperature)).collect::<Result<Vec<_>, _>>()?;
-    Ok(Hours::try_new(place(40.0)?, records)?)
+    station(40.0, readings.iter().map(|&(day, start, duration, temperature)| reading(civil::Date::new(2024, 1, day)?, start, duration, temperature)))
 }
 
 // --- [SUMMARIES]
@@ -72,20 +62,17 @@ fn summary_refuses_quantiles_outside_closed_probability_interval(#[case] probabi
 fn summary_rejects_nonfinite_values_returned_by_field_selector() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0)), (1, 1, 1, Some(20.0))])?;
     let got = hours.summary(|_, _| Some(()), |_| Some(Ratio::new::<ratio>(f64::INFINITY)), Statistic::Mean);
-    let expected = [Refusal::Hour { index: 0, defect: Defect::NonFinite }, Refusal::Hour { index: 1, defect: Defect::NonFinite }];
+    let expected = [Refusal::Hour { index: 0, defect: HourDefect::NonFinite }, Refusal::Hour { index: 1, defect: HourDefect::NonFinite }];
     assert_matches!(got, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
     Ok(())
 }
 
 #[test]
 fn integral_multiplies_intensity_by_seconds_of_coverage() -> Result<(), Failure> {
-    let records = [(1, 0, 1, Some(100.0)), (1, 1, 2, Some(250.0)), (1, 3, 1, None), (2, 0, 1, Some(80.0))]
-        .into_iter()
-        .map(|(day, start, duration, intensity)| -> Result<_, Failure> {
-            Ok(Hour { global_irradiance: intensity.map(HeatFluxDensity::new::<watt_per_square_meter>), ..reading(civil::Date::new(2024, 1, day)?, start, duration, None)? })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let got = Hours::try_new(place(40.0)?, records)?.integral(|date, _| Some(date.day()), |record| record.global_irradiance)?;
+    let records = [(1, 0, 1, Some(100.0)), (1, 1, 2, Some(250.0)), (1, 3, 1, None), (2, 0, 1, Some(80.0))].into_iter().map(|(day, start, duration, intensity)| -> Result<_, jiff::Error> {
+        Ok(Hour { global_irradiance: intensity.map(HeatFluxDensity::new::<watt_per_square_meter>), ..reading(civil::Date::new(2024, 1, day)?, start, duration, None)? })
+    });
+    let got = station(40.0, records)?.integral(|date, _| Some(date.day()), |record| record.global_irradiance)?;
     assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
     assert_abs_diff_eq!(got[&1].value, 2_160_000.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(got[&2].value, 288_000.0, epsilon = 1.0e-8);
@@ -127,7 +114,7 @@ fn signed_difference_of_degree_hours_is_integrated_deviation_from_base(
 #[test]
 fn daily_aggregation_refuses_missing_temperature_in_included_days() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0)), (1, 1, 3, None), (2, 0, 1, None)])?;
-    let expected = [Refusal::Hour { index: 1, defect: Defect::Incomplete }, Refusal::Hour { index: 2, defect: Defect::Incomplete }];
+    let expected = [Refusal::Hour { index: 1, defect: HourDefect::Incomplete }, Refusal::Hour { index: 2, defect: HourDefect::Incomplete }];
     let degree_days_result = hours.degree_days(Some, ThermodynamicTemperature::new::<degree_celsius>(20.0), DegreeDays::Heating, DegreeDayMethod::Integration);
     let running_mean_result = hours.running_mean(NonZero::<usize>::MIN, RunningMeanOutdoorTemperatureOptions::default());
     assert_matches!(degree_days_result, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
@@ -181,23 +168,25 @@ fn running_mean_refuses_invalid_decay(#[case] alpha: f64) -> Result<(), Failure>
 
 // --- [TYPICAL]
 
+fn climate_day(date: civil::Date, [temperature, irradiance, humidity, speed]: [f64; 4]) -> Result<Hour, jiff::Error> {
+    Ok(Hour {
+        flags: Some(date.year().to_string()),
+        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(irradiance)),
+        relative_humidity: Some(Ratio::new::<ratio>(humidity)),
+        wind_speed: Some(Velocity::new::<meter_per_second>(speed)),
+        ..reading(date, 0, 24, Some(temperature))?
+    })
+}
+
 #[test]
 fn typical_year_applies_fs_ranking_before_secondary_wind_selection() -> Result<(), Failure> {
-    let records = (2020_i16..=2024)
-        .zip([6.0, 5.0, 1.0, 9.0, 9.0])
-        .flat_map(|(year, speed)| (1..=12).flat_map(move |month| (1..=7).map(move |day| (year, month, day, speed))))
-        .map(|(year, month, day, speed)| -> Result<_, Failure> {
+    let records = (2020_i16..=2024).zip([6.0, 5.0, 1.0, 9.0, 9.0]).flat_map(|(year, speed)| (1..=12).flat_map(move |month| (1..=7).map(move |day| (year, month, day, speed)))).map(
+        |(year, month, day, speed)| {
             let value = f64::from((year - 2020) * 10 + i16::from(day));
-            Ok(Hour {
-                flags: Some(year.to_string()),
-                global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(value * 10.0)),
-                relative_humidity: Some(Ratio::new::<ratio>(value / 100.0)),
-                wind_speed: Some(Velocity::new::<meter_per_second>(speed)),
-                ..reading(civil::Date::new(year, month, day)?, 0, 24, Some(value))?
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let (selected, _) = Hours::try_new(place(40.0)?, records)?.typical(2030)?;
+            climate_day(civil::Date::new(year, month, day)?, [value, value * 10.0, value / 100.0, speed])
+        },
+    );
+    let (selected, _) = station(40.0, records)?.typical(2030)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(
         rows.iter().map(|record| (TimeZone::UTC.to_datetime(record.interval.start).date(), record.flags.as_deref())).collect::<Vec<_>>(),
@@ -208,19 +197,8 @@ fn typical_year_applies_fs_ranking_before_secondary_wind_selection() -> Result<(
 
 #[test]
 fn typical_year_breaks_identical_climate_and_wind_ties_by_earliest_candidate() -> Result<(), Failure> {
-    let records = (2020..=2022)
-        .flat_map(|year| (1..=12).map(move |month| (year, month)))
-        .map(|(year, month)| -> Result<_, Failure> {
-            Ok(Hour {
-                flags: Some(year.to_string()),
-                global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(170.0)),
-                relative_humidity: Some(Ratio::new::<ratio>(0.6)),
-                wind_speed: Some(Velocity::new::<meter_per_second>(5.0)),
-                ..reading(civil::Date::new(year, month, 1)?, 0, 24, Some(18.0))?
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let (selected, _) = Hours::try_new(place(40.0)?, records)?.typical(2030)?;
+    let records = (2020..=2022).flat_map(|year| (1..=12).map(move |month| (year, month))).map(|(year, month)| climate_day(civil::Date::new(year, month, 1)?, [18.0, 170.0, 0.6, 5.0]));
+    let (selected, _) = station(40.0, records)?.typical(2030)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(rows.iter().map(|record| record.flags.as_deref()).collect::<Vec<_>>(), [Some("2020"); 12]);
     Ok(())
@@ -233,9 +211,8 @@ fn typical_and_extreme_weeks_follow_hemisphere(#[case] latitude: f64, #[case] ex
     let records = (1_i8..=12)
         .zip([0.0, 1.0, 5.0, 6.0, 7.0, 10.0, 11.0, 12.0, 7.0, 6.0, 5.0, 2.0])
         .flat_map(|(month, temperature)| (1..=7).map(move |day| (month, day, temperature)))
-        .map(|(month, day, temperature)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(temperature)))
-        .collect::<Result<Vec<_>, _>>()?;
-    let (_, periods) = Hours::try_new(place(latitude)?, records)?.typical(2030)?;
+        .map(|(month, day, temperature)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(temperature)));
+    let (_, periods) = station(latitude, records)?.typical(2030)?;
     assert_eq!(
         periods.iter().map(|period| (period.kind, period.days)).collect::<Vec<_>>(),
         expected.map(|(kind, month)| (kind, core::range::RangeInclusive { start: Day::Date { month, day: 1 }, last: Day::Date { month, day: 7 } }))
@@ -255,9 +232,8 @@ fn typical_year_preserves_february_29_only_when_destination_has_it(#[case] year:
             })
                 .map(move |day| (month, day))
         })
-        .map(|(month, day)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(f64::from(day))))
-        .collect::<Result<Vec<_>, _>>()?;
-    let (selected, _) = Hours::try_new(place(40.0)?, records)?.typical(year)?;
+        .map(|(month, day)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(f64::from(day))));
+    let (selected, _) = station(40.0, records)?.typical(year)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(
         rows.iter().map(|record| TimeZone::UTC.to_datetime(record.interval.start).date()).collect::<Vec<_>>(),
@@ -293,11 +269,10 @@ fn rose_bins_duration_at_speed_and_direction_boundaries() -> Result<(), Failure>
         (10, 1, None, Some(90.0)),
     ]
     .into_iter()
-    .map(|(start, duration, speed, heading)| -> Result<_, Failure> {
+    .map(|(start, duration, speed, heading)| -> Result<_, jiff::Error> {
         Ok(Hour { wind_speed: speed.map(Velocity::new::<meter_per_second>), wind_direction: heading.map(Angle::new::<degree>), ..reading(civil::Date::new(2024, 1, 1)?, start, duration, None)? })
-    })
-    .collect::<Result<Vec<_>, _>>()?;
-    let got = Hours::try_new(place(40.0)?, records)?.rose(|_, _| Some(()), const { NonZero::new(4).unwrap() }, &[1.0, 3.0, 5.0].map(Velocity::new::<meter_per_second>))?;
+    });
+    let got = station(40.0, records)?.rose(|_, _| Some(()), const { NonZero::new(4).unwrap() }, &[1.0, 3.0, 5.0].map(Velocity::new::<meter_per_second>))?;
     let wind_rose = &got[&()];
     assert_eq!(wind_rose.frequency.dim(), (4, 3));
     assert_abs_diff_eq!(wind_rose.calm.get::<hour>(), 1.0, epsilon = 1.0e-9);

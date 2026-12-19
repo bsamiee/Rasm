@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "dwg"
-path = "main.rs"
+path = "dwg.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ rasm-dwg             = { workspace = true }
 rstest               = { workspace = true }
 stacksafe            = { workspace = true }
 strict-num           = { workspace = true }
-thiserror            = { workspace = true }
+derive_more          = { workspace = true }
 typed_floats         = { workspace = true }
 uom                  = { workspace = true }
 

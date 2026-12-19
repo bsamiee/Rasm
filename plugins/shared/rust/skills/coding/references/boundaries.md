@@ -237,36 +237,23 @@ pub struct Args {
 - Child command lines are one trailing `Vec<OsString>`, and every word after the first positional reaches the child, flags included
 - Flags selecting a fixed value are that value's `Option` (`#[arg(long, num_args = 0..=1, default_missing_value = "6")] level: Option<u8>`)
 
-Settings files layer over field defaults, a later file replacing a value and merging a table by key, and one decode of the merge names a refused key:
+Decode an ordinary TOML file directly into the type its consumer needs. Serde owns field defaults, names and unknown fields.
 
 ```rust
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    pub listen: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
-    pub timeout: SignedDuration = SignedDuration::from_secs(30),
+    pub listen: Option<SocketAddr>,
+    pub timeout: Option<SignedDuration>,
 }
 
-pub fn settings(files: Vec<Table>) -> Result<Settings, serde_path_to_error::Error<toml::de::Error>> { serde_path_to_error::deserialize(layered(files)) }
-
-#[must_use]
-pub fn layered(tables: impl IntoIterator<Item = Table>) -> Table {
-    tables
-        .into_iter()
-        .flatten()
-        .into_grouping_map()
-        .reduce(|below, _, above| match (below, above) {
-            (Value::Table(below), Value::Table(above)) => layered([below, above]).into(),
-            (_, above) => above,
-        })
-        .into_iter()
-        .collect()
-}
+let settings = toml::from_str::<Settings>(text)?;
 ```
 
-Each file parses through `toml::from_str::<Table>`, and a syntax error names its line and column:
-- `settings(Vec::new())` returns each field's default
-- `timeout = "5m"` decodes through `SignedDuration`'s own format, and `timeout = 5` reports `timeout`
+- Keep file loading optional for a command that also runs without configuration
+- When several errors can occur in one source, `toml::de::DeTable::parse_recoverable` returns the table and every parse error. Keep the file with its borrowed values and byte spans. `yoke::Yoke` can own both when the document must outlive the read
+- Merge tables by key where the contract calls for it. A scalar or array replaces the entire earlier value, including any descendant origins
+- Follow `serde_path_to_error` through the parsed values only when a diagnostic needs a location. Never parse again or build a second tree for diagnostics
 
 ## [06]-[ADDRESSES]
 

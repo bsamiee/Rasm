@@ -77,11 +77,10 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
             suite.comparable().benchmarks.flatMap(({ metrics }) => Record.toEntries(metrics)),
             ([metric, series]) => (Suite.isTiming(metric, series) ? Result.succeed(series) : Result.fail(series)),
         );
-        const pairs = Policy.pairsFor(Number.sumAll(timing.map(({ samples }) => 1 + globalThis.Number(this.tailRatio > 0 && samples.length >= TAIL_SAMPLES))), this.alpha);
-        const rounds = Array.match(
-            counts.filter(statisticalCount).map(({ rounds: held }) => held?.length ?? 1),
-            { onEmpty: () => 0, onNonEmpty: (held) => Math.ceil(Policy.roundsFor(held.length, this.alpha) / Array.min(held, Number.Order)) },
-        );
+        const countsPerRound = counts.filter(statisticalCount).map(({ rounds }) => rounds?.length ?? 1);
+        const family = countsPerRound.length + Number.sumAll(timing.map(({ samples }) => 1 + globalThis.Number(this.tailRatio > 0 && samples.length >= TAIL_SAMPLES)));
+        const pairs = Array.isReadonlyArrayEmpty(timing) ? 0 : Policy.pairsFor(family, this.alpha);
+        const rounds = Array.match(countsPerRound, { onEmpty: () => 0, onNonEmpty: (held) => Math.ceil(Policy.roundsFor(family, this.alpha) / Array.min(held, Number.Order)) });
         return Number.max(1, Number.max(pairs, rounds));
     }
 

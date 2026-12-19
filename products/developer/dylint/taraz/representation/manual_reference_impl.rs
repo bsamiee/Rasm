@@ -9,13 +9,14 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, Ty};
 
-use crate::{accessed_field, associated_trait, emit, expanded_externally, exported, generated};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(MANUAL_REFERENCE_IMPL: "manual `AsRef` or `AsMut` impls on crate-private newtypes that `derive_more` supplies");
+use crate::definitions::associated_trait;
+use crate::origins::{expanded_externally, exported, generated};
+use crate::places::accessed_field;
+use crate::report::emit;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(MANUAL_REFERENCE_IMPL: "manual `AsRef` or `AsMut` impls on crate-private newtypes that `derive_more` supplies");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {

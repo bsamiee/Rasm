@@ -8,13 +8,12 @@ use rustc_hir::{BorrowKind, Expr, ExprKind, Mutability};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 
-use crate::{emit, expanded_externally, suggest};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(QUALIFIED_CLONE: "`Clone::clone` called through a type or trait path on a shared borrow of its receiver, which method syntax resolves to the same impl");
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(QUALIFIED_CLONE: "`Clone::clone` called through a type or trait path on a shared borrow of its receiver, which method syntax resolves to the same impl");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

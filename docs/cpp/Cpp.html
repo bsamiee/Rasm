@@ -1,0 +1,1299 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>C++ — C++26 revised DIS · C++29 working draft</title>
+        <style>
+        :root {
+            color-scheme: light dark;
+            --ink: #19232e;
+            --sub: #556375;
+            --line: #dfe4e8;
+            --paper: #fff;
+            --side: #f7f8f9;
+            --code: #f4f6f8;
+            --accent: #005f68;
+            --on: #e0efef;
+            --kw: #7b338b;
+            --func: #1e5686;
+            --lit: #864311;
+            --bar: 3.9rem;
+            --mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+            --nav: 18rem;
+        }
+        @media (prefers-color-scheme: dark) { :root { --ink: #e3e8ee; --sub: #a1adbc; --line: #323a44; --paper: #14191f; --side: #171f26; --code: #1b232d; --accent: #70d6cf; --on: #193d41; --kw: #d5a3f5; --func: #90c7ff; --lit: #f0bd86; } }
+        * { box-sizing: border-box; }
+        html { scroll-padding-top: calc(var(--bar) + 1.6rem); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
+        body { margin: 0; }
+        button, input { font: inherit; color: inherit; }
+        button, a { cursor: pointer; }
+        a { color: var(--accent); text-underline-offset: 0.17em; text-decoration-thickness: 0.06em; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); }
+        a:hover { text-decoration-color: currentColor; }
+        a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        header { position: sticky; top: 0; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); }
+        .bar, .frame { max-width: 84rem; margin: auto; }
+        .bar { height: var(--bar); display: flex; align-items: center; gap: 1rem; padding: 0 1.6rem; }
+        h1 { font-size: 1.3rem; letter-spacing: -0.035em; margin: 0; font-weight: 680; }
+        h1 a { color: inherit; text-decoration: none; }
+        .version { font-size: 0.78rem; color: var(--sub); font-variant-numeric: tabular-nums; }
+        .bar button, .bar .source, .close { border: 1px solid var(--line); background: var(--side); padding: 0.48rem 0.7rem; border-radius: 6px; font-size: 0.82rem; text-decoration: none; color: var(--sub); white-space: nowrap; }
+        #find { margin-left: auto; display: flex; gap: 1.7rem; align-items: center; }
+        kbd { font: 0.8rem var(--mono); color: var(--accent); }
+        .bar button:hover, .bar .source:hover, .close:hover { background: var(--on); color: var(--accent); }
+        .menu { display: none; }
+        .frame { display: grid; grid-template-columns: var(--nav) minmax(0, 1fr); align-items: start; }
+        nav { position: sticky; top: var(--bar); max-height: calc(100dvh - var(--bar)); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 1.4rem 1rem 2rem 1.1rem; }
+        nav a { display: grid; grid-template-columns: 1.55rem auto; align-items: baseline; font-size: 0.83rem; line-height: 1.38; text-decoration: none; gap: 0.18rem; padding: 0.46rem 0.56rem; color: var(--sub); border-radius: 5px; }
+        nav a:hover { color: var(--ink); background: var(--side); }
+        nav a[aria-current] { background: var(--on); color: var(--accent); font-weight: 570; }
+        nav span, .num { font: 500 0.76rem var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+        .group { margin: 1.15rem 0 0.36rem 0.58rem; font-size: 0.66rem; letter-spacing: 0.12em; font-weight: 670; text-transform: uppercase; color: var(--sub); }
+        .group:first-child { margin-top: 0.24rem; }
+        main { border-inline-start: 1px solid var(--line); padding: 2.1rem clamp(1.6rem, 4vw, 4.1rem) 7rem; min-width: 0; line-height: 1.63; font-size: 1rem; overflow-wrap: anywhere; }
+        main p, main li { max-width: 82ch; }
+        main p { margin: 0.85rem 0 1.1rem; }
+        main section.level2 + section.level2 { border-top: 1px solid var(--line); padding-top: 2.4rem; margin-top: 3.2rem; }
+        .level2 { min-width: 0; }
+        h2, h3, h4 { line-height: 1.22; text-wrap: balance; }
+        h2 { font-size: clamp(1.68rem, 2.8vw, 2.32rem); margin: 0 0 1.15rem; font-weight: 650; letter-spacing: -0.042em; }
+        h2 a, h3 a { color: inherit; text-decoration: none; }
+        h2 a:hover, h3 a:hover { color: var(--accent); }
+        .num { font-size: 0.85rem; vertical-align: 0.26em; margin-right: 0.8rem; }
+        h3 { font-size: 1.23rem; letter-spacing: -0.022em; margin: 2.2rem 0 0.65rem; font-weight: 630; }
+        h2 + .level3 h3 { margin-top: 1.4rem; }
+        h4 { font-size: 1.04rem; margin: 1.6rem 0 0.5rem; }
+        ul, ol { padding-left: 1.35rem; }
+        li + li { margin-top: 0.6rem; }
+        strong { font-weight: 645; }
+        code { font-family: var(--mono); font-size: 0.88em; line-height: 1.36; font-variant-ligatures: none; }
+        p code, td code, li code, h3 code { color: var(--accent); background: var(--code); border-radius: 3px; padding: 0.07em 0.22em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+        pre { background: var(--code); margin: 1rem 0 1.4rem; overflow: auto; border: 1px solid var(--line); border-radius: 7px; tab-size: 4; padding: 1.1rem 1.26rem; font: 0.865rem/1.58 var(--mono); scrollbar-width: thin; }
+        pre code { font-size: inherit; line-height: inherit; white-space: pre; }
+        .kw, .cf, .im, .bu, .at { color: var(--kw); }
+        .fu, .pp, .dt, .ex, .ot { color: var(--func); }
+        .st, .ch, .ss, .vs, .sc { color: var(--accent); }
+        .dv, .fl, .cn, .bn { color: var(--lit); }
+        .co, .do, .op { color: var(--sub); }
+        .kw, .cf { font-weight: 590; }
+        .grid { overflow: auto; margin: 1.3rem 0 1.65rem; }
+        table { border-collapse: collapse; width: 100%; font-size: 0.91rem; line-height: 1.51; }
+        thead { background: var(--side); font-size: 0.78rem; color: var(--sub); }
+        th, td { text-align: left; vertical-align: top; padding: 0.62rem 0.72rem; border-bottom: 1px solid var(--line); }
+        th { font-weight: 625; }
+        td:first-child { width: 26%; font-weight: 550; color: var(--ink); }
+        td:first-child code { font-size: 0.92em; }
+        td p { margin: 0; }
+        tbody tr:hover { background: var(--side); }
+        .sources { font-size: 0.86rem; line-height: 1.8; }
+        .sources a { white-space: normal; }
+        dialog { background: var(--paper); border: 1px solid var(--line); color: inherit; padding: 0; border-radius: 10px; box-shadow: 0 12px 60px #0003; max-width: min(43rem, 94vw); width: 100%; margin: 9dvh auto auto; max-height: 80dvh; }
+        dialog::backdrop { background: #14263065; }
+        .query { display: flex; align-items: center; gap: 0.6rem; padding: 0.92rem 1.05rem; border-bottom: 1px solid var(--line); }
+        #q { flex: 1; min-width: 0; font-size: 1.02rem; border: none; background: none; line-height: 1.7; }
+        #q:focus-visible { outline: none; }
+        .query:focus-within { box-shadow: inset 0 -2px var(--accent); }
+        #hits { max-height: 62dvh; overflow: auto; padding: 0.5rem; overscroll-behavior: contain; }
+        #hits a { display: block; padding: 0.72rem 0.83rem; color: var(--ink); font-size: 0.91rem; line-height: 1.45; border-radius: 5px; text-decoration: none; overflow-wrap: anywhere; }
+        #hits a:hover, #hits a:focus-visible { background: var(--on); }
+        #hits small { display: block; color: var(--accent); margin-bottom: 0.17rem; font-weight: 560; }
+        #hits p { padding: 0 0.8rem; }
+        mark { color: inherit; background: var(--on); }
+        .hit { outline: 2px solid var(--accent); outline-offset: 0.28rem; }
+        @media (max-width: 900px) { :root { --nav: 14.5rem; } .bar { gap: 0.7rem; padding: 0 1rem; } nav { padding-inline: 0.5rem; } main { padding-inline: 1.5rem; } .version { font-size: 0.7rem; } }
+        @media (max-width: 750px) {
+            :root { --bar: 3.45rem; }
+            .bar { gap: 0.48rem; padding: 0 0.85rem; }
+            h1 { font-size: 1.09rem; }
+            .version, kbd { display: none; }
+            .bar button, .bar .source { font-size: 0.76rem; padding: 0.45rem 0.55rem; }
+            .menu { display: block; }
+            .frame { display: block; }
+            nav { display: none; position: fixed; top: var(--bar); inset-inline: 0; background: var(--paper); border-bottom: 1px solid var(--line); box-shadow: 0 10px 20px #0001; z-index: 2; padding: 1rem; }
+            nav.open { display: block; }
+            main { border: 0; padding: 1.55rem 1.08rem 5rem; font-size: 0.97rem; }
+            h2 { font-size: 1.72rem; }
+            h3 { font-size: 1.15rem; }
+            pre { font-size: 0.79rem; padding: 0.95rem; }
+            td, th { padding: 0.48rem; font-size: 0.855rem; }
+            td:first-child { width: 32%; }
+            table:has(th:nth-child(3)) { min-width: 34rem; }
+            .num { margin-right: 0.5rem; }
+        }
+        @media (max-width: 420px) { .bar .source { display: block; } .bar { gap: 0.36rem; padding: 0 0.56rem; } .bar button, .bar .source { font-size: 0.75rem; padding: 0.37rem 0.4rem; } h1 { font-size: 1.01rem; } .bar h1 { min-width: 0; } }
+        @media print {
+            html { color-scheme: light; }
+            nav, .bar button, .bar .source, dialog { display: none !important; }
+            header { position: static; }
+            .frame { display: block; }
+            main { padding: 1rem 0; border: 0; font-size: 10pt; }
+            pre, pre code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8pt; }
+            h2, h3, tr { break-inside: avoid; }
+            h2, h3 { break-after: avoid; }
+            .grid, pre { overflow: visible; }
+            table { font-size: 9pt; }
+        }
+        #mode { font-size: 0.75rem; font-weight: 600; color: var(--accent); }
+        #hits.index { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); align-content: start; }
+        #hits.index a { border-bottom: 1px solid var(--line); border-radius: 0; padding: 0.72rem; }
+        #hits.index small { font-size: 0.68rem; line-height: 1.3; color: var(--sub); }
+        #hits.index b { display: block; color: var(--accent); font-size: 0.86rem; font-weight: 580; line-height: 1.4; }
+        #hits.index a:hover b { color: var(--ink); }
+        #hits a:focus-visible { outline-offset: -2px; }
+        header h1 { line-height: 1.15; }
+        .menu { flex: none; }
+        @media (min-width: 751px) and (max-width: 940px) { .bar .version { max-width: 15rem; line-height: 1.25; } }
+        @media print { .listing, .grid { break-before: auto; } * { box-shadow: none; } }
+        </style>
+    </head>
+    <body id="top">
+        <header><div class="bar">
+                <button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
+                <h1><a href="#top">C++</a></h1>
+                <span class="version">C++26 revised DIS · C++29 working draft</span>
+                <button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
+                <button type="button" class="source" aria-haspopup="dialog" id="terms">Index</button>
+            </div></header>
+        <div class="frame">
+            <nav id="contents" aria-label="Contents">
+                <div class="group">Callables and representations</div><a href="#closure-state-and-callable-types"><span>01</span><div>Closure state and callable types</div></a>
+                <a href="#template-identity-viability-and-specialization"><span>02</span><div>Template identity, viability, and specialization</div></a>
+                <a href="#algebraic-decisions-and-expression-representations"><span>03</span><div>Algebraic decisions and expression representations</div></a>
+                <div class="group">Traversal and lifetime</div><a href="#traversal-cardinality-and-failure"><span>04</span><div>Traversal, cardinality, and failure</div></a>
+                <a href="#views-layout-mappings-and-lane-evaluation"><span>05</span><div>Views, layout mappings, and lane evaluation</div></a>
+                <a href="#object-lifetime-ownership-and-storage-reuse"><span>06</span><div>Object lifetime, ownership, and storage reuse</div></a>
+                <div class="group">Staging and execution</div><a href="#declaration-driven-code-and-constant-evaluation"><span>07</span><div>Declaration-driven code and constant evaluation</div></a>
+                <a href="#coroutines-sender-expressions-and-completion-ownership"><span>08</span><div>Coroutines, sender expressions, and completion ownership</div></a>
+                <a href="#modules-and-abi-boundaries"><span>09</span><div>Modules and ABI boundaries</div></a>
+                <a href="#attributes-diagnostics-and-optimizer-contracts"><span>10</span><div>Attributes, diagnostics, and optimizer contracts</div></a>
+                <div class="group">Standards and toolchains</div><a href="#revised-c26-draft-international-standard"><span>11</span><div>Revised C++26 Draft International Standard</div></a>
+                <a href="#c29-working-draft-features-and-active-proposals"><span>12</span><div>C++29 working-draft features and active proposals</div></a>
+                <a href="#toolchain-and-library-availability"><span>13</span><div>Toolchain and library availability</div></a>
+            </nav>
+            <main>
+                <section id="closure-state-and-callable-types" class="level2">
+                    <h2><span class="num">01</span> <a href="#closure-state-and-callable-types">Closure state and callable types</a></h2>
+                    <p><code>[&amp;]</code> grants implicit reference capture where the language requires capture. Implicit capture is syntactic and can include a potentially referenced entity in a discarded <code>if constexpr</code> arm. For capture analysis, <code>typeid</code> does not provide the ordinary
+                        unevaluated-operand exclusion. Returning the closure, storing it, or suspending its coroutine can extend use past the life of the captured entity. With a reference variable, reference capture follows the referent's lifetime. Simple copy capture of a reference to an object stores a copy of the
+                        referred-to object. <code>[value = ref]</code> deduces a value member and <code>[&amp;value = ref]</code> preserves the borrow. A copy of a span, reference wrapper, cursor, or coroutine handle still carries its original dependency. A nested lambda's capture depends on how the immediately
+                        enclosing lambda captured that entity. <a href="https://eel.is/c++draft/expr.prim.lambda.capture">Lambda captures</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Form</th>
+                                    <th>Contract</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>[]</code></td>
+                                    <td>No local captures. Eligible closures have a function-pointer conversion and an empty capture list gives a structural closure type</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[=]</code>, <code>[&amp;, key]</code>, <code>[=, &amp;cache]</code></td>
+                                    <td>Default capture with per-entity exceptions. Implicit <code>this</code> capture under <code>[=]</code> is deprecated</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[this]</code>, <code>[*this]</code></td>
+                                    <td>Pointer to the original object or a copied enclosing object. The copy follows that object's copy semantics</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[...held = std::forward&lt;T&gt;(input)]</code>, <code>[&amp;...held = input]</code></td>
+                                    <td>A pack of stored values or a pack of borrows. A simple-capture expansion puts the ellipsis after the name in <code>[input...]</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>[]&lt;class T&gt; requires C&lt;T&gt; (T&amp;&amp; x) requires D&lt;T&gt;</code></td>
+                                    <td>Explicit template head and trailing associated constraint. <code>auto</code> parameters append invented template parameters</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[](this auto&amp;&amp; self, auto&amp;&amp; x)</code></td>
+                                    <td>Explicit object parameter deduces the receiver's category and qualification and gives recursive closures a name</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[state]() mutable</code></td>
+                                    <td>Makes the implicit call operator nonconst and permits changes to its captured copy</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[](auto x) static</code></td>
+                                    <td>Static call operator with an empty capture list and no object parameter</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[] [[nodiscard]] (auto x)</code></td>
+                                    <td>Front attribute appertains to the call operator. Back attributes at their grammar position appertain to its function type</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[]() consteval</code></td>
+                                    <td>Every immediate invocation must satisfy constant evaluation. Pointers to immediate functions have restricted escape</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[]() noexcept -&gt; decltype(auto)</code></td>
+                                    <td>Exception guarantee and expression-based return deduction. <code>return (member);</code> can return a reference where <code>return member;</code> returns its declared type</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>An explicit object member function uses its first parameter to express the receiver contract. Its address has ordinary function-pointer type, and it cannot be virtual or use trailing cv/ref qualifiers. A lambda with an explicit object parameter cannot be <code>mutable</code> and loses the
+                        implicit captureless conversion to function pointer. A generic captureless lambda under the applicable rules has a conversion function template. A generic or non-generic lambda can use <code>constexpr</code>, <code>consteval</code>, or conditional <code>noexcept(noexcept(expression))</code>
+                        under the respective rules. <a href="https://eel.is/c++draft/expr.prim.lambda.closure">Closure and conversion grammar</a>, <a href="https://wg21.link/P0847R7">Explicit object member functions</a>, <a href="https://wg21.link/P1169R4">Static call operators</a>.</p>
+                    <p>A reusable bound argument set can let its receiver category determine which operations can borrow and which can consume. Pass the operation at invocation time so the same stored state serves multiple protocols.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;functional&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;utility&gt;</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span><span class="op">...</span> Input<span class="op">&gt;</span>
+<span class="kw">auto</span> bind_arguments<span class="op">(</span>Input<span class="op">&amp;&amp;...</span> input<span class="op">)</span> <span class="op">{</span>
+    <span class="cf">return</span> <span class="op">[...</span>held <span class="op">=</span> <span class="bu">std::</span>forward<span class="op">&lt;</span>Input<span class="op">&gt;(</span>input<span class="op">)]</span>
+        <span class="op">&lt;</span><span class="kw">class</span> Operation<span class="op">&gt;(</span><span class="kw">this</span> <span class="kw">auto</span><span class="op">&amp;&amp;</span> self<span class="op">,</span> Operation<span class="op">&amp;&amp;</span> operation<span class="op">)</span> <span class="op">-&gt;</span> <span class="kw">decltype</span><span class="op">(</span><span class="kw">auto</span><span class="op">)</span>
+        <span class="kw">requires</span> <span class="kw">requires</span> <span class="op">{</span>
+            <span class="bu">std::</span>invoke<span class="op">(</span><span class="bu">std::</span>forward<span class="op">&lt;</span>Operation<span class="op">&gt;(</span>operation<span class="op">),</span>
+                        <span class="bu">std::</span>forward_like<span class="op">&lt;</span><span class="kw">decltype</span><span class="op">(</span>self<span class="op">)&gt;(</span>held<span class="op">)...);</span>
+        <span class="op">}</span>
+    <span class="op">{</span>
+        <span class="cf">return</span> <span class="bu">std::</span>invoke<span class="op">(</span><span class="bu">std::</span>forward<span class="op">&lt;</span>Operation<span class="op">&gt;(</span>operation<span class="op">),</span>
+                           <span class="bu">std::</span>forward_like<span class="op">&lt;</span><span class="kw">decltype</span><span class="op">(</span>self<span class="op">)&gt;(</span>held<span class="op">)...);</span>
+    <span class="op">};</span>
+<span class="op">}</span></code></pre></div>
+                    <p>A binder containing a <code>std::unique_ptr&lt;T&gt;</code> accepts a <code>const std::unique_ptr&lt;T&gt;&amp;</code> observer through a const lvalue and a by-value consumer through an rvalue. An rvalue call makes consumption possible. The implementation of the operation determines whether a
+                        move occurs, and the same binder can still be named afterward. A consumer returning a reference into temporary bound state can dangle. A sink and a reusable decorator need different return and retention contracts. For a decorator observing the stored result after invocation, constrain invocation
+                        of the observer with the actual stored type and category, commonly <code>const std::decay_t&lt;std::invoke_result_t&lt;F&amp;, X&gt;&gt;&amp;</code>. Deal separately with <code>void</code>, returned borrows, and prvalues whose type is immovable. Returning a named materialized result can require
+                        a move even when initial construction enjoyed guaranteed elision. <a href="https://eel.is/c++draft/func.invoke">Invocation</a>, <a href="https://eel.is/c++draft/forward"><code>forward_like</code></a>, <a href="https://eel.is/c++draft/class.copy.elision">Copy elision</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Representation</th>
+                                    <th>Ownership and dispatch</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Constrained callable parameter</td>
+                                    <td>Concrete callable participates in overload resolution and specialization. The caller or parameter-passing form owns its state</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::function_ref&lt;R(Args...)&gt;</code></td>
+                                    <td>C++26 borrowed erased call target. A wrapper copy carries the same borrowed callable lifetime</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::move_only_function</code>, <code>std::copyable_function</code></td>
+                                    <td>Owning erased callables with qualified signatures. Calling without a target violates a precondition</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::function</code></td>
+                                    <td>Legacy copyable ownership with <code>bad_function_call</code> for an empty call. Its const call operator can invoke a mutable target</td>
+                                </tr>
+                                <tr>
+                                    <td>Object pointer and entry function</td>
+                                    <td>Explicit erased context protocol. The disposer and ABI determine ownership and calling convention</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>Erase at a boundary where signature stability or instantiation cost justifies it. Call overhead, allocation, and code duplication are independent costs. A virtual call can devirtualize when the receiver is provable. An erased call can avoid allocation for an eligible small target while still
+                        producing an indirect branch. <code>std::invoke</code> handles callable objects, pointer-to-member operations, and <code>std::reference_wrapper</code> through one protocol. <code>std::invoke_r&lt;R&gt;</code> adds an explicit result conversion and <code>void</code> handling. <a
+                            href="https://eel.is/c++draft/func.wrap">Callable wrappers</a>, <a href="https://eel.is/c++draft/func.invoke">Invocation and result conversion</a>.</p>
+                </section>
+                <section id="template-identity-viability-and-specialization" class="level2">
+                    <h2><span class="num">02</span> <a href="#template-identity-viability-and-specialization">Template identity, viability, and specialization</a></h2>
+                    <p>Deduction, candidate viability, and ordering are distinct. <code>std::type_identity_t&lt;T&gt;</code> makes a parameter a non-deduced context, so a second operand can convert after the first fixes <code>T</code>. A constrained candidate drops out when its dependent requirement substitutes
+                        invalidly in immediate context. Instantiating a side-effecting helper declaration or a body can still cause a hard error. A <code>requires</code> expression evaluates dependent requirements in lexical order. A nondependent invalid expression outside a templated declaration remains ill-formed. <a
+                            href="https://eel.is/c++draft/temp.deduct">Deduction rules</a>, <a href="https://eel.is/c++draft/expr.prim.req">Requires expressions</a>, <a href="https://wg21.link/P4149R1">Immediate context</a>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;concepts&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;type_traits&gt;</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> T<span class="op">&gt;</span>
+<span class="kw">concept</span> Encodable <span class="op">=</span> <span class="kw">requires</span><span class="op">(</span><span class="at">const</span> T<span class="op">&amp;</span> value<span class="op">)</span> <span class="op">{</span> encode<span class="op">(</span>value<span class="op">);</span> <span class="op">};</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> T<span class="op">&gt;</span>
+<span class="kw">concept</span> FixedEncoding <span class="op">=</span> Encodable<span class="op">&lt;</span>T<span class="op">&gt;</span> <span class="op">&amp;&amp;</span> <span class="kw">requires</span> <span class="op">{</span>
+    <span class="kw">typename</span> <span class="bu">std::</span>integral_constant<span class="op">&lt;</span><span class="kw">decltype</span><span class="op">(</span>T<span class="op">::</span>encoded_extent<span class="op">),</span> T<span class="op">::</span>encoded_extent<span class="op">&gt;;</span>
+<span class="op">};</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span><span class="op">...</span> T<span class="op">&gt;</span> <span class="kw">requires</span> <span class="op">(</span>Encodable<span class="op">&lt;</span>T<span class="op">&gt;</span> <span class="op">&amp;&amp;</span> <span class="op">...)</span>
+<span class="dt">void</span> write_record<span class="op">(</span><span class="at">const</span> T<span class="op">&amp;...</span> fields<span class="op">);</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span><span class="op">...</span> T<span class="op">&gt;</span> <span class="kw">requires</span> <span class="op">(</span>FixedEncoding<span class="op">&lt;</span>T<span class="op">&gt;</span> <span class="op">&amp;&amp;</span> <span class="op">...)</span>
+<span class="dt">void</span> write_record<span class="op">(</span><span class="at">const</span> T<span class="op">&amp;...</span> fields<span class="op">);</span></code></pre></div>
+                    <p>The second overload can prepare one fixed-layout buffer. C++26 fold-expanded constraints can order the overloads via the shared <code>Encodable</code> atom, provided the expansions have the required compatible pack structure. Earlier modes can treat each fold as a single unrelated atom. Copying
+                        <code>requires(const T&amp; value) { encode(value); }</code> into a second concept loses atomic identity even if both expressions accept the same arguments. Requiring <code>T::encoded_extent</code> as a constant template argument establishes compile-time usability. The format still owns its
+                        unit, admissible extent, and field alignment laws. <a href="https://eel.is/c++draft/temp.constr.atomic">Atomic constraints</a>, <a href="https://eel.is/c++draft/temp.constr.order">Subsumption</a>, <a href="https://wg21.link/P2963R3">Fold-expanded constraints</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Mechanism</th>
+                                    <th>Selection boundary</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Class or variable template partial specialization</td>
+                                    <td>Decomposes an entire representation family such as <code>std::span&lt;Element, Extent&gt;</code></td>
+                                </tr>
+                                <tr>
+                                    <td>Function template overload</td>
+                                    <td>Enters candidate selection independently. An explicit function specialization supplies a definition for a selected specialization</td>
+                                </tr>
+                                <tr>
+                                    <td><code>if constexpr</code></td>
+                                    <td>Discards an implementation arm in a dependent specialization. Overloads can change viability, result, and exception guarantee before a body is instantiated</td>
+                                </tr>
+                                <tr>
+                                    <td>Deduction guide</td>
+                                    <td>Chooses the class template specialization before initialization of the actual object. A guide is no constructor</td>
+                                </tr>
+                                <tr>
+                                    <td>Policy parameter</td>
+                                    <td>Caller selects an orthogonal algorithm, accessor, or layout explicitly</td>
+                                </tr>
+                                <tr>
+                                    <td>Hidden friend and ADL</td>
+                                    <td>Associates an unqualified operation with the argument's type. Ordinary lookup and dependent ADL have separate lookup points</td>
+                                </tr>
+                                <tr>
+                                    <td>Customization point object</td>
+                                    <td>Protocol fixes candidate selection, constraints, and fallbacks. <code>ranges::begin</code> and <code>ranges::iter_move</code> use distinct specified rules</td>
+                                </tr>
+                                <tr>
+                                    <td><code>extern template</code></td>
+                                    <td>Suppresses eligible implicit instantiations while an explicit instantiation definition supplies the specialization elsewhere</td>
+                                </tr>
+                                <tr>
+                                    <td>Concept and variable-template template parameters</td>
+                                    <td>P2841 extends template-template parameter kinds in C++26. It permits delegation of a template family even when the family itself denotes a concept or variable</td>
+                                </tr>
+                                <tr>
+                                    <td><code>if consteval</code></td>
+                                    <td>Splits execution by manifest constant evaluation and provides an immediate function context in its true arm</td>
+                                </tr>
+                                <tr>
+                                    <td>Immediate escalation</td>
+                                    <td>A qualifying function specialization can become immediate by using a value from an immediate call that cannot satisfy the ordinary constant-expression requirement</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>Alias templates have no partial specialization mechanism. Put decomposition in the class or variable template that owns the relation. Avoid probing an incomplete type when a concept could acquire a different truth value once its definition is visible, since satisfaction for the same atomic
+                        constraint and template arguments must remain consistent. <a href="https://eel.is/c++draft/temp.spec.partial">Partial specialization</a>, <a href="https://eel.is/c++draft/temp.expl.spec">Template specialization</a>, <a href="https://eel.is/c++draft/temp.constr">Constraints</a>, <a
+                            href="https://eel.is/c++draft/temp.deduct.guide">Deduction guides</a>, <a href="https://wg21.link/P2564R3">Immediate functions</a>, <a href="https://wg21.link/P2841R7">Expanded template parameter kinds</a>.</p>
+                    <p>A constant template parameter turns a value into specialization identity. Canonicalization belongs before the boundary. For a tiled kernel, <code>Tile{16, 4}</code> and <code>Tile{16, 4}</code> describe one instantiation independent of caller. Adding a source label or an address to <code
+                        >Tile</code> can create another instantiation with identical machine behavior. A class-type parameter names a template parameter object. Structural eligibility historically derives from public, nonmutable structural bases and members of a literal class. Equivalence uses the language's memberwise
+                        rules, independent of a supplied <code>operator==</code>. Captureless closure values can also select policies, and distinct lambda expressions have distinct closure types. <a href="https://eel.is/c++draft/temp.param">Template parameters</a>, <a href="https://eel.is/c++draft/temp.type">Template
+                            argument equivalence</a>.</p>
+                    <p>P3861R1 in the revised DIS designates <code>basic_string_view</code>, <code>span</code>, and qualifying <code>tuple</code>, <code>optional</code>, and <code>variant</code> specializations as structural. The exposition of identity is the API contract. <code>span</code> and <code
+                        >basic_string_view</code> compare pointer and length for specialization identity. Two separately stored equal character arrays can therefore produce two different template arguments. An owned array of characters inside a structural class gives content-based identity without that pointer
+                        distinction. Optional references encode referent identity, tuple references compare referents by identity, and variant equivalence includes its index and the active value's equivalence. Designation still leaves constant-expression, pointer-target, and library support requirements in force. <a
+                            href="https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3861r1.pdf">P3861R1 revised DIS wording</a>, <a href="https://eel.is/c++draft/temp.arg.nontype">Constant template arguments</a>.</p>
+                </section>
+                <section id="algebraic-decisions-and-expression-representations" class="level2">
+                    <h2><span class="num">03</span> <a href="#algebraic-decisions-and-expression-representations">Algebraic decisions and expression representations</a></h2>
+                    <p>A closed sum makes each phase own its state. A transition computes an instruction before performing an effect. Give the result cases their legal payloads too, so a caller cannot accidentally combine a successful commit with its old cursor. The request identifier is an authority to update a slot
+                        even when the payload carries a separate data revision.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;expected&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;variant&gt;</span>
+
+<span class="kw">struct</span> RequestId <span class="op">{</span>
+    <span class="bu">std::</span>uint64_t value<span class="op">;</span>
+    <span class="dt">bool</span> <span class="kw">operator</span><span class="op">==(</span><span class="at">const</span> RequestId<span class="op">&amp;)</span> <span class="at">const</span> <span class="op">=</span> <span class="cf">default</span><span class="op">;</span>
+<span class="op">};</span>
+
+<span class="kw">struct</span> Revision <span class="op">{</span> <span class="bu">std::</span>uint64_t value<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> Snapshot <span class="op">{</span> Revision revision<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> LoadError <span class="op">{</span> <span class="dt">int</span> code<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> Ready <span class="op">{</span> Revision current<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> Pending <span class="op">{</span> Revision current<span class="op">;</span> RequestId request<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> Cancel <span class="op">{</span> RequestId request<span class="op">;</span> <span class="op">};</span>
+
+<span class="kw">struct</span> Finished <span class="op">{</span>
+    RequestId request<span class="op">;</span>
+    <span class="bu">std::</span>expected<span class="op">&lt;</span>Snapshot<span class="op">,</span> LoadError<span class="op">&gt;</span> outcome<span class="op">;</span>
+<span class="op">};</span>
+
+<span class="kw">struct</span> Retain <span class="op">{};</span>
+<span class="kw">struct</span> Restore <span class="op">{</span> Ready next<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> Publish <span class="op">{</span> Snapshot snapshot<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> Report <span class="op">{</span> Ready next<span class="op">;</span> LoadError error<span class="op">;</span> <span class="op">};</span>
+
+<span class="kw">using</span> Phase <span class="op">=</span> <span class="bu">std::</span>variant<span class="op">&lt;</span>Ready<span class="op">,</span> Pending<span class="op">&gt;;</span>
+<span class="kw">using</span> Event <span class="op">=</span> <span class="bu">std::</span>variant<span class="op">&lt;</span>Cancel<span class="op">,</span> Finished<span class="op">&gt;;</span>
+<span class="kw">using</span> Decision <span class="op">=</span> <span class="bu">std::</span>variant<span class="op">&lt;</span>Retain<span class="op">,</span> Restore<span class="op">,</span> Publish<span class="op">,</span> Report<span class="op">&gt;;</span>
+
+<span class="kw">constexpr</span> <span class="kw">auto</span> transition<span class="op">(</span><span class="at">const</span> Phase<span class="op">&amp;</span> phase<span class="op">,</span> <span class="at">const</span> Event<span class="op">&amp;</span> event<span class="op">)</span> <span class="op">-&gt;</span> Decision <span class="op">{</span>
+    <span class="kw">struct</span> Decide <span class="op">{</span>
+        <span class="kw">constexpr</span> <span class="kw">auto</span> <span class="kw">operator</span><span class="op">()(</span>Ready<span class="op">,</span> Cancel<span class="op">)</span> <span class="at">const</span> <span class="op">-&gt;</span> Decision <span class="op">{</span> <span class="cf">return</span> Retain<span class="op">{};</span> <span class="op">}</span>
+        <span class="kw">constexpr</span> <span class="kw">auto</span> <span class="kw">operator</span><span class="op">()(</span>Ready<span class="op">,</span> <span class="at">const</span> Finished<span class="op">&amp;)</span> <span class="at">const</span> <span class="op">-&gt;</span> Decision <span class="op">{</span> <span class="cf">return</span> Retain<span class="op">{};</span> <span class="op">}</span>
+
+        <span class="kw">constexpr</span> <span class="kw">auto</span> <span class="kw">operator</span><span class="op">()(</span>Pending current<span class="op">,</span> Cancel event<span class="op">)</span> <span class="at">const</span> <span class="op">-&gt;</span> Decision <span class="op">{</span>
+            <span class="cf">return</span> current<span class="op">.</span>request <span class="op">==</span> event<span class="op">.</span>request
+                <span class="op">?</span> Decision<span class="op">{</span>Restore<span class="op">{</span>Ready<span class="op">{</span>current<span class="op">.</span>current<span class="op">}}}</span>
+                <span class="op">:</span> Decision<span class="op">{</span>Retain<span class="op">{}};</span>
+        <span class="op">}</span>
+
+        <span class="kw">constexpr</span> <span class="kw">auto</span> <span class="kw">operator</span><span class="op">()(</span>Pending current<span class="op">,</span> <span class="at">const</span> Finished<span class="op">&amp;</span> event<span class="op">)</span> <span class="at">const</span> <span class="op">-&gt;</span> Decision <span class="op">{</span>
+            <span class="cf">return</span> current<span class="op">.</span>request <span class="op">!=</span> event<span class="op">.</span>request
+                <span class="op">?</span> Decision<span class="op">{</span>Retain<span class="op">{}}</span>
+                <span class="op">:</span> event<span class="op">.</span>outcome
+                    <span class="op">?</span> Decision<span class="op">{</span>Publish<span class="op">{*</span>event<span class="op">.</span>outcome<span class="op">}}</span>
+                    <span class="op">:</span> Decision<span class="op">{</span>Report<span class="op">{</span>Ready<span class="op">{</span>current<span class="op">.</span>current<span class="op">},</span> event<span class="op">.</span>outcome<span class="op">.</span>error<span class="op">()}};</span>
+        <span class="op">}</span>
+    <span class="op">};</span>
+    <span class="cf">return</span> <span class="bu">std::</span>visit<span class="op">(</span>Decide<span class="op">{},</span> phase<span class="op">,</span> event<span class="op">);</span>
+<span class="op">}</span></code></pre></div>
+                    <p><code>std::visit</code> checks every phase × event combination. Explicit overloads expose missing cases when the domain grows, subject to conversions that can make a new alternative invocable. A commit interpreter derives its resulting revision from the published snapshot. Retaining the phase is
+                        a distinct result, so ignoring an obsolete completion leaves the in-flight request intact. Associate identifiers with an owner generation or never recycle a number while an old completion can arrive. A variant can become <code>valueless_by_exception()</code> when changing to an alternative whose
+                        construction throws. Design the domain's permitted operations and alternative moves to fit its failure model. A static protocol can instead expose <code>Prepared::start() &amp;&amp; -&gt; Running</code> and <code>Running::finish() &amp;&amp;</code>, transferring an owned capability at each step.
+                        Rvalue qualification still leaves moved-from object semantics to the type. <a href="https://eel.is/c++draft/variant">Variant modifiers and visitation</a>, <a href="https://wg21.link/P0847R7">Explicit object parameters</a>.</p>
+                    <p>A tagless-final encoding makes a rule polymorphic over the representation of its expressions. A native interpreter returns closures that inline into the kernel. A rendering interpreter offers typed diagnostics. A further interpreter can construct a deep embedding for rewrites, serialization, or
+                        code generation. The expression algebra enforces operand and result sorts before any interpreter runs.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;cmath&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;format&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;string&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;string_view&gt;</span>
+
+<span class="kw">struct</span> Sample <span class="op">{</span> <span class="dt">double</span> previous<span class="op">;</span> <span class="dt">double</span> current<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> Voltage <span class="op">{</span> <span class="dt">double</span> volts<span class="op">;</span> <span class="op">};</span>
+<span class="kw">struct</span> Predicate <span class="op">{</span> <span class="dt">bool</span> matches<span class="op">;</span> <span class="op">};</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> Sort<span class="op">,</span> <span class="kw">class</span> Read<span class="op">&gt;</span>
+<span class="kw">struct</span> Kernel <span class="op">{</span>
+    <span class="op">[[</span><span class="at">no_unique_address</span><span class="op">]]</span> Read read<span class="op">;</span>
+    <span class="kw">auto</span> <span class="kw">operator</span><span class="op">()(</span><span class="at">const</span> Sample<span class="op">&amp;</span> sample<span class="op">)</span> <span class="at">const</span> <span class="op">-&gt;</span> Sort <span class="op">{</span> <span class="cf">return</span> read<span class="op">(</span>sample<span class="op">);</span> <span class="op">}</span>
+<span class="op">};</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> Sort<span class="op">&gt;</span>
+<span class="kw">struct</span> Text <span class="op">{</span> <span class="bu">std::</span>string expression<span class="op">;</span> <span class="op">};</span>
+
+<span class="kw">struct</span> Native <span class="op">{</span>
+    <span class="at">static</span> <span class="kw">auto</span> field<span class="op">(</span><span class="dt">double</span> Sample<span class="op">::*</span>field<span class="op">,</span> <span class="bu">std::</span>string_view<span class="op">)</span> <span class="op">{</span>
+        <span class="kw">auto</span> read <span class="op">=</span> <span class="op">[</span>field<span class="op">](</span><span class="at">const</span> Sample<span class="op">&amp;</span> row<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> Voltage<span class="op">{</span>row<span class="op">.*</span>field<span class="op">};</span> <span class="op">};</span>
+        <span class="cf">return</span> Kernel<span class="op">&lt;</span>Voltage<span class="op">,</span> <span class="kw">decltype</span><span class="op">(</span>read<span class="op">)&gt;{</span>read<span class="op">};</span>
+    <span class="op">}</span>
+
+    <span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> Left<span class="op">,</span> <span class="kw">class</span> Right<span class="op">&gt;</span>
+    <span class="at">static</span> <span class="kw">auto</span> subtract<span class="op">(</span>Kernel<span class="op">&lt;</span>Voltage<span class="op">,</span> Left<span class="op">&gt;</span> left<span class="op">,</span> Kernel<span class="op">&lt;</span>Voltage<span class="op">,</span> Right<span class="op">&gt;</span> right<span class="op">)</span> <span class="op">{</span>
+        <span class="kw">auto</span> read <span class="op">=</span> <span class="op">[</span>left<span class="op">,</span> right<span class="op">](</span><span class="at">const</span> Sample<span class="op">&amp;</span> row<span class="op">)</span> <span class="op">{</span>
+            <span class="cf">return</span> Voltage<span class="op">{</span>left<span class="op">(</span>row<span class="op">).</span>volts <span class="op">-</span> right<span class="op">(</span>row<span class="op">).</span>volts<span class="op">};</span>
+        <span class="op">};</span>
+        <span class="cf">return</span> Kernel<span class="op">&lt;</span>Voltage<span class="op">,</span> <span class="kw">decltype</span><span class="op">(</span>read<span class="op">)&gt;{</span>read<span class="op">};</span>
+    <span class="op">}</span>
+
+    <span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> Read<span class="op">&gt;</span>
+    <span class="at">static</span> <span class="kw">auto</span> exceeds<span class="op">(</span>Kernel<span class="op">&lt;</span>Voltage<span class="op">,</span> Read<span class="op">&gt;</span> input<span class="op">,</span> Voltage limit<span class="op">)</span> <span class="op">{</span>
+        <span class="kw">auto</span> read <span class="op">=</span> <span class="op">[</span>input<span class="op">,</span> limit<span class="op">](</span><span class="at">const</span> Sample<span class="op">&amp;</span> row<span class="op">)</span> <span class="op">{</span>
+            <span class="cf">return</span> Predicate<span class="op">{</span><span class="bu">std::</span>abs<span class="op">(</span>input<span class="op">(</span>row<span class="op">).</span>volts<span class="op">)</span> <span class="op">&gt;</span> limit<span class="op">.</span>volts<span class="op">};</span>
+        <span class="op">};</span>
+        <span class="cf">return</span> Kernel<span class="op">&lt;</span>Predicate<span class="op">,</span> <span class="kw">decltype</span><span class="op">(</span>read<span class="op">)&gt;{</span>read<span class="op">};</span>
+    <span class="op">}</span>
+<span class="op">};</span>
+
+<span class="kw">struct</span> Describe <span class="op">{</span>
+    <span class="at">static</span> <span class="kw">auto</span> field<span class="op">(</span><span class="dt">double</span> Sample<span class="op">::*,</span> <span class="bu">std::</span>string_view name<span class="op">)</span> <span class="op">-&gt;</span> Text<span class="op">&lt;</span>Voltage<span class="op">&gt;</span> <span class="op">{</span>
+        <span class="cf">return</span> <span class="op">{</span><span class="bu">std::</span>string<span class="op">{</span>name<span class="op">}};</span>
+    <span class="op">}</span>
+
+    <span class="at">static</span> <span class="kw">auto</span> subtract<span class="op">(</span>Text<span class="op">&lt;</span>Voltage<span class="op">&gt;</span> left<span class="op">,</span> Text<span class="op">&lt;</span>Voltage<span class="op">&gt;</span> right<span class="op">)</span> <span class="op">-&gt;</span> Text<span class="op">&lt;</span>Voltage<span class="op">&gt;</span> <span class="op">{</span>
+        <span class="cf">return</span> <span class="op">{</span><span class="bu">std::</span>format<span class="op">(</span><span class="st">&quot;(</span><span class="sc">{}</span><span class="st"> - </span><span class="sc">{}</span><span class="st">)&quot;</span><span class="op">,</span> left<span class="op">.</span>expression<span class="op">,</span> right<span class="op">.</span>expression<span class="op">)};</span>
+    <span class="op">}</span>
+
+    <span class="at">static</span> <span class="kw">auto</span> exceeds<span class="op">(</span>Text<span class="op">&lt;</span>Voltage<span class="op">&gt;</span> input<span class="op">,</span> Voltage limit<span class="op">)</span> <span class="op">-&gt;</span> Text<span class="op">&lt;</span>Predicate<span class="op">&gt;</span> <span class="op">{</span>
+        <span class="cf">return</span> <span class="op">{</span><span class="bu">std::</span>format<span class="op">(</span><span class="st">&quot;abs</span><span class="sc">{}</span><span class="st"> &gt; </span><span class="sc">{}</span><span class="st"> V&quot;</span><span class="op">,</span> input<span class="op">.</span>expression<span class="op">,</span> limit<span class="op">.</span>volts<span class="op">)};</span>
+    <span class="op">}</span>
+<span class="op">};</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> Algebra<span class="op">&gt;</span>
+<span class="kw">auto</span> step_change<span class="op">(</span>Voltage limit<span class="op">)</span> <span class="op">{</span>
+    <span class="cf">return</span> Algebra<span class="op">::</span>exceeds<span class="op">(</span>
+        Algebra<span class="op">::</span>subtract<span class="op">(</span>
+            Algebra<span class="op">::</span>field<span class="op">(&amp;</span>Sample<span class="op">::</span>current<span class="op">,</span> <span class="st">&quot;current&quot;</span><span class="op">),</span>
+            Algebra<span class="op">::</span>field<span class="op">(&amp;</span>Sample<span class="op">::</span>previous<span class="op">,</span> <span class="st">&quot;previous&quot;</span><span class="op">)),</span>
+        limit<span class="op">);</span>
+<span class="op">}</span></code></pre></div>
+                    <p><code>step_change&lt;Native&gt;({0.2})({0.1, 0.4})</code> produces <code>Predicate{true}</code>. <code>step_change&lt;Describe&gt;({0.2})</code> produces <code>abs(current - previous) &gt; 0.2 V</code>. A predicate cannot feed <code>subtract</code> even under text interpretation, and <code
+                        >Native</code> can compose kernels with unrelated closure types. An expression template can instead keep operation nodes as a nested type and delay evaluation until its destination is known. A transpose assigned into overlapping storage needs a materialization barrier because its earlier writes
+                        can clobber later reads. A rewrite that reassociates floating-point operations also needs permission to change rounding, exceptional cases, or signed-zero behavior. <a href="https://eel.is/c++draft/temp">Class and function templates</a>, <a href="https://eel.is/c++draft/expr.pre">Floating-point
+                            evaluation</a>, <a href="https://eigen.tuxfamily.org/dox/group__TopicAliasing.html">Eigen aliasing and materialization</a>.</p>
+                </section>
+                <section id="traversal-cardinality-and-failure" class="level2">
+                    <h2><span class="num">04</span> <a href="#traversal-cardinality-and-failure">Traversal, cardinality, and failure</a></h2>
+                    <p>View composition chooses when work executes and what references mean. <code>transform(decode) | filter(accepted)</code> can call <code>decode</code> during search, then call it again on dereference. <code>views::cache_latest</code> addresses repeated dereference by storing the current result and
+                        providing single-pass traversal. Iterator copying, advancing, and sharing then obey the caching view's rules. A view can model <code>borrowed_range</code> while borrowing elements from an unrelated owner that later dies. A filter iterator can depend on the parent view's predicate even when the
+                        base range's iterator is borrowed. <a href="https://eel.is/c++draft/range.adaptors">Range adaptors</a>, <a href="https://wg21.link/P3138R5">Cache latest</a>, <a href="https://eel.is/c++draft/range.range">Borrowed ranges</a>, <a href="https://eel.is/c++draft/range.dangling">Dangling
+                            result</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Expression</th>
+                                    <th>Evaluation or representation law</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>ranges::min_element(records, {}, &amp;Reading::volts)</code></td>
+                                    <td>Projection participates in comparison while the result still identifies the source record</td>
+                                </tr>
+                                <tr>
+                                    <td><code>views::zip</code>, <code>views::zip_transform</code></td>
+                                    <td>Terminate at the shortest input. Equality of lengths is a separate domain invariant</td>
+                                </tr>
+                                <tr>
+                                    <td><code>views::adjacent&lt;N&gt;</code>, <code>views::pairwise</code></td>
+                                    <td>Expose overlapping positions. A crossing operation owns whether its result denotes a sample or interpolation</td>
+                                </tr>
+                                <tr>
+                                    <td><code>views::chunk_by</code></td>
+                                    <td>Groups consecutive runs using adjacent pairs. Global grouping needs an ordering guarantee or a keyed reduction</td>
+                                </tr>
+                                <tr>
+                                    <td><code>views::concat(v1, v2)</code></td>
+                                    <td>Joins heterogeneous ranges subject to a common-reference contract and category constraints</td>
+                                </tr>
+                                <tr>
+                                    <td><code>views::as_input</code></td>
+                                    <td>Makes a range single-pass at an adaptor boundary. Earlier C++26 drafts used <code>to_input</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>ranges::fold_left</code>, <code>fold_left_with_iter</code></td>
+                                    <td>Preserve left-to-right accumulation. The second also returns the final iterator or its dangling substitute</td>
+                                </tr>
+                                <tr>
+                                    <td><code>inclusive_scan</code>, <code>exclusive_scan</code></td>
+                                    <td>Materialize prefix aggregates with inclusive or exclusive boundaries and specified regrouping freedom</td>
+                                </tr>
+                                <tr>
+                                    <td><code>transform_reduce</code></td>
+                                    <td>Permits regrouping and permutation under its generalized-sum law. The operation must support combinations of partial values and transformed elements</td>
+                                </tr>
+                                <tr>
+                                    <td><code>ranges::to&lt;Container&gt;</code></td>
+                                    <td>Materialization gives reusable owned elements when the destination element type owns them</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>A weighted mean has the merge state <code>{weighted_sum, total_weight}</code> and identity <code>{0, 0}</code> under componentwise addition. Divide only when eliminating the aggregate to a result. Taking a mean of partition means gives incorrect weights. Even the mathematically associative
+                        combine can vary under IEEE floating-point regrouping. A deterministic merge tree and a compensated accumulator address different numerical requirements. For sparse or unbounded data, choose between runs, indexed accumulation, hash grouping, ordered maps, and sort-plus-reduce based on the input
+                        ordering, retained state, and output ordering. <a href="https://eel.is/c++draft/numeric.ops">Numeric operations and regrouping</a>, <a href="https://eel.is/c++draft/alg.fold">Range fold</a>, <a href="https://wg21.link/P2542R8">C++26 concat</a>, <a href="https://wg21.link/P3828R1">Rename to
+                            as_input</a>.</p>
+                    <p><code>decode(bytes).and_then(normalize).transform(render)</code> sequences <code>expected</code> results without nesting. <code>and_then</code> requires a compatible error type and <code>transform_error</code> changes the error representation. <code>or_else</code> can recover or change the error
+                        channel while preserving the value type. Receiver categories govern the forwarding of held values and errors. <code>value_or(build_default())</code> evaluates its argument regardless of presence. <code>optional::or_else</code> defers a fallback returning an optional. A fold with an <code
+                        >expected</code> accumulator can suppress subsequent business operations after an error while still advancing the source. A terminating driver, search, or push consumer must own short-circuiting of the traversal itself. <a href="https://eel.is/c++draft/expected.object.monadic">Expected monadic
+                            operations</a>, <a href="https://eel.is/c++draft/optional.monadic">Optional monadic operations</a>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;functional&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;ranges&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;utility&gt;</span>
+
+<span class="kw">enum</span> <span class="kw">class</span> Demand <span class="op">{</span> more<span class="op">,</span> stop <span class="op">};</span>
+
+<span class="kw">auto</span> filter_map<span class="op">(</span><span class="kw">auto</span> decode<span class="op">,</span> <span class="kw">auto</span> sink<span class="op">)</span> <span class="op">{</span>
+    <span class="cf">return</span> <span class="op">[</span>decode <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>decode<span class="op">),</span> sink <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>sink<span class="op">)]</span>
+        <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;&amp;</span> raw<span class="op">)</span> <span class="at">mutable</span> <span class="op">-&gt;</span> Demand <span class="op">{</span>
+        <span class="kw">auto</span> value <span class="op">=</span> <span class="bu">std::</span>invoke<span class="op">(</span>decode<span class="op">,</span> <span class="bu">std::</span>forward<span class="op">&lt;</span><span class="kw">decltype</span><span class="op">(</span>raw<span class="op">)&gt;(</span>raw<span class="op">));</span>
+        <span class="cf">return</span> value <span class="op">?</span> <span class="bu">std::</span>invoke<span class="op">(</span>sink<span class="op">,</span> <span class="op">*</span><span class="bu">std::</span>move<span class="op">(</span>value<span class="op">))</span> <span class="op">:</span> Demand<span class="op">::</span>more<span class="op">;</span>
+    <span class="op">};</span>
+<span class="op">}</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="bu">std::</span>ranges::input_range Source<span class="op">,</span> <span class="kw">class</span> Sink<span class="op">&gt;</span>
+<span class="kw">auto</span> consume<span class="op">(</span>Source<span class="op">&amp;&amp;</span> source<span class="op">,</span> Sink<span class="op">&amp;&amp;</span> sink<span class="op">)</span> <span class="op">-&gt;</span> Demand <span class="op">{</span>
+    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;&amp;</span> value <span class="op">:</span> source<span class="op">)</span> <span class="op">{</span>
+        <span class="cf">if</span> <span class="op">(</span><span class="bu">std::</span>invoke<span class="op">(</span>sink<span class="op">,</span> <span class="bu">std::</span>forward<span class="op">&lt;</span><span class="kw">decltype</span><span class="op">(</span>value<span class="op">)&gt;(</span>value<span class="op">))</span> <span class="op">==</span> Demand<span class="op">::</span>stop<span class="op">)</span> <span class="op">{</span>
+            <span class="cf">return</span> Demand<span class="op">::</span>stop<span class="op">;</span>
+        <span class="op">}</span>
+    <span class="op">}</span>
+    <span class="cf">return</span> Demand<span class="op">::</span>more<span class="op">;</span>
+<span class="op">}</span></code></pre></div>
+                    <p>The consumer adapter changes emitted values and keeps evaluation to one decode per delivered source value. The driver advances, dereferences, and stops once the sink has enough. Returning <code>Demand::stop</code> prevents acquisition of the following element. Giving the adapter an <code
+                        >expected</code> decoder without changing its contract would silently discard failures, so make the error an emitted alternative or make it a terminal outcome when failure carries information. A decoder producing references must honor the source's next-increment invalidation. <a
+                            href="https://eel.is/c++draft/range.refinements">Input range requirements</a>, <a href="https://eel.is/c++draft/stmt.ranged">Range-based for</a>.</p>
+                </section>
+                <section id="views-layout-mappings-and-lane-evaluation" class="level2">
+                    <h2><span class="num">05</span> <a href="#views-layout-mappings-and-lane-evaluation">Views, layout mappings, and lane evaluation</a></h2>
+                    <p><code>std::mdspan&lt;Element, Extents, Layout, Accessor&gt;</code> separates logical shape, mapping of indices to offsets, and access through a data handle. <code>layout_right</code> makes the rightmost index contiguous and <code>layout_left</code> makes the leftmost contiguous. With indices
+                        <code>[frame, channel]</code>, those choices express interleaved and planar storage without changing the coordinates. <code>layout_stride</code> permits explicitly strided unique mappings. Padded layouts can preserve a known unit-stride dimension and a known or dynamic spacing between rows.
+                        <code>required_span_size()</code> reports the mapping's offset-domain extent. <code>is_unique()</code> speaks to collision within the mapping, <code>is_exhaustive()</code> to holes, and <code>is_strided()</code> to constant stride in each dimension. Disjointness between views is a separate
+                        storage guarantee. <a href="https://eel.is/c++draft/mdspan">Multidimensional span and mapping requirements</a>, <a href="https://wg21.link/P2642R6">Padded layouts</a>, <a href="https://wg21.link/P2897R7">Aligned accessor</a>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;cstddef&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;functional&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;mdspan&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;ranges&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;variant&gt;</span>
+
+<span class="kw">using</span> FrameShape <span class="op">=</span> <span class="bu">std::</span>dextents<span class="op">&lt;</span><span class="bu">std::</span>size_t<span class="op">,</span> <span class="dv">2</span><span class="op">&gt;;</span>
+<span class="kw">using</span> Frames <span class="op">=</span> <span class="bu">std::</span>variant<span class="op">&lt;</span>
+    <span class="bu">std::</span>mdspan<span class="op">&lt;</span><span class="at">const</span> <span class="dt">float</span><span class="op">,</span> FrameShape<span class="op">,</span> <span class="bu">std::</span>layout_right<span class="op">&gt;,</span>
+    <span class="bu">std::</span>mdspan<span class="op">&lt;</span><span class="at">const</span> <span class="dt">float</span><span class="op">,</span> FrameShape<span class="op">,</span> <span class="bu">std::</span>layout_left<span class="op">&gt;&gt;;</span>
+
+<span class="kw">auto</span> channel_energy<span class="op">(</span><span class="at">const</span> Frames<span class="op">&amp;</span> frames<span class="op">,</span> <span class="bu">std::</span>size_t channel<span class="op">)</span> <span class="op">-&gt;</span> <span class="dt">double</span> <span class="op">{</span>
+    <span class="cf">return</span> <span class="bu">std::</span>visit<span class="op">([</span>channel<span class="op">](</span><span class="kw">auto</span> source<span class="op">)</span> <span class="op">{</span>
+        <span class="at">const</span> <span class="kw">auto</span> lane <span class="op">=</span> <span class="bu">std::</span>submdspan<span class="op">(</span>source<span class="op">,</span> <span class="bu">std::</span>full_extent<span class="op">,</span> channel<span class="op">);</span>
+        <span class="cf">return</span> <span class="bu">std::</span>ranges::fold_left<span class="op">(</span>
+            <span class="bu">std::</span>views::iota<span class="op">(</span><span class="bu">std::</span>size_t<span class="op">{</span><span class="dv">0</span><span class="op">},</span> lane<span class="op">.</span>extent<span class="op">(</span><span class="dv">0</span><span class="op">))</span>
+                <span class="op">|</span> <span class="bu">std::</span>views::transform<span class="op">([</span>lane<span class="op">](</span><span class="bu">std::</span>size_t index<span class="op">)</span> <span class="op">{</span>
+                      <span class="at">const</span> <span class="dt">double</span> value <span class="op">=</span> lane<span class="op">[</span>index<span class="op">];</span>
+                      <span class="cf">return</span> value <span class="op">*</span> value<span class="op">;</span>
+                  <span class="op">}),</span>
+            <span class="fl">0.0</span><span class="op">,</span> <span class="bu">std::</span>plus<span class="op">&lt;&gt;{});</span>
+    <span class="op">},</span> frames<span class="op">);</span>
+<span class="op">}</span></code></pre></div>
+                    <p>The layout dispatch runs once. The indexed <code>submdspan</code> reduces rank, rebases the data handle through the accessor's offset policy, and derives the slice mapping under its preservation rules. A planar lane can keep unit-stride access, while an interleaved lane traverses a stride tied to
+                        channel count. Shaping external bytes and establishing storage size, alignment, channel bounds, and lifetime belong where the view is admitted. The example assumes a valid source and channel. The reduction preserves its numerical accumulation order. A layout-specific vector path needs permission
+                        to change that order and must respect the load function's contiguity and alignment constraints. <a href="https://eel.is/c++draft/mdspan.sub">Submdspan semantics</a>, <a href="https://eel.is/c++draft/alg.fold">Range folds</a>.</p>
+                    <p><code>std::constant_wrapper</code> lets slice values carry compile-time evidence through ordinary function arguments. With current C++26 naming, <code>std::range_slice{std::cw&lt;0zu&gt;, std::cw&lt;4zu&gt;}</code> describes the first four indices and preserves a static result extent. The
+                        analogous slice with runtime bounds produces a dynamic result extent even when the runtime values happen to be zero and four. <code>std::extent_slice</code> takes offset, number of retained positions, and stride. <code>std::range_slice</code> instead takes a half-open interval and optional
+                        stride. Their canonicalization derives the output mapping and can retain contiguous or padded layout properties. <a href="https://eel.is/c++draft/const.wrap.class">Constant wrapper</a>, <a href="https://eel.is/c++draft/mdspan.sub">Submdspan slicing and extent deduction</a>.</p>
+                    <p><code>std::simd::vec&lt;T, N&gt;</code> and its mask type express static lane widths, elementwise computation, and masked selection. Native width can vary with the target and chosen ABI. Keep target-specific types behind source or binary boundaries that can consistently select the target. Tail
+                        handling needs a partial load/store, a valid masked operation, or a scalar remainder. An aligned load's flag is a precondition on the address. A gather over interleaved data can erase the expected throughput gain through memory traffic. <code>std::linalg</code> expresses BLAS-style operations
+                        through multidimensional views and execution-policy customization. A transposed mapping, a packed matrix, and a lazy element expression have different traffic and aliasing behavior. <a href="https://eel.is/c++draft/simd.syn">SIMD synopsis and load/store</a>, <a
+                            href="https://wg21.link/P1673R13">Linear algebra</a>, <a href="https://gcc.gnu.org/gcc-16/changes.html">GCC 16.2 implementation series</a>.</p>
+                </section>
+                <section id="object-lifetime-ownership-and-storage-reuse" class="level2">
+                    <h2><span class="num">06</span> <a href="#object-lifetime-ownership-and-storage-reuse">Object lifetime, ownership, and storage reuse</a></h2>
+                    <p>Storage, object lifetime, and identity are independent facts about a reusable slot. A live object can occupy the same address that a stale handle once addressed. Generation counters distinguish logical incarnations when storage is reused. Destruction of an object ends lifetime before its address
+                        is recycled. A replacement of the same type can be addressed through existing pointers only when the transparent-replacement conditions apply. Subobject cases and potentially overlapping storage require special attention. <a href="https://eel.is/c++draft/basic.life">Object lifetime</a>, <a
+                            href="https://eel.is/c++draft/basic.memobj">Object creation and representation</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Operation</th>
+                                    <th>Required guarantee</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>construct_at</code> and <code>destroy_at</code></td>
+                                    <td>Start and end typed lifetime in supplied storage under the respective construction and destruction rules</td>
+                                </tr>
+                                <tr>
+                                    <td>Placement new</td>
+                                    <td>Selects allocation and constructs at the returned address. Capacity and alignment for ordinary placement remain caller obligations</td>
+                                </tr>
+                                <tr>
+                                    <td>Implicit object creation</td>
+                                    <td>Specified operations can implicitly create implicit-lifetime objects. Non-implicit-lifetime subobjects still need construction</td>
+                                </tr>
+                                <tr>
+                                    <td><code>start_lifetime_as&lt;T&gt;</code> and <code>start_lifetime_as_array&lt;T&gt;</code></td>
+                                    <td>Begin lifetime over appropriately aligned allocated storage under C++23 rules for eligible types. Representation and object-size constraints remain</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::launder</code></td>
+                                    <td>Returns a usable pointer to an existing object of the required type when reachability holds</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::bit_cast&lt;T&gt;</code> and <code>std::as_bytes</code></td>
+                                    <td>Distinguish conversion of value representation from access to representation bytes. Neither performs byte-order conversion, format parsing, or portable ABI serialization</td>
+                                </tr>
+                                <tr>
+                                    <td>Pointer-interconvertibility</td>
+                                    <td>Permits certain address-preserving pointer reinterpretations among objects and subobjects under specific structural conditions</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[no_unique_address]]</code></td>
+                                    <td>Marks a potentially overlapping member. Empty-member placement and reuse of tail padding can affect ABI</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::assume_aligned&lt;N&gt;</code></td>
+                                    <td>Supplies optimizer information for a returned pointer after its alignment is established</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::is_sufficiently_aligned&lt;N&gt;</code></td>
+                                    <td>C++26 addresses a dynamic alignment question before selecting an over-aligned access path</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::allocation_result</code>, <code>allocate_at_least</code></td>
+                                    <td>Report actual capacity granted with an allocation. Growth policy can consume that extra capacity</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::uses_allocator_construction_args</code></td>
+                                    <td>Derives allocator-aware constructors and propagates through eligible pairs</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::out_ptr</code>, <code>std::inout_ptr</code></td>
+                                    <td>Give a C API a pointer slot and publish the resulting ownership on adapter destruction. Transfer and freeing of the old pointer follow that API's contract</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::start_lifetime(T&amp;)</code> and <code>std::is_within_lifetime</code></td>
+                                    <td>C++26 starts lifetime for an eligible implicit-lifetime aggregate without initializing its values and provides an immediate query under constant-evaluation rules</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::atomic_ref</code></td>
+                                    <td>Atomic access to an extant adequately aligned object under access exclusivity and lifetime rules</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>A protocol decoder must establish alignment, an appropriate lifetime and valid representations before presenting typed storage. Cross-endian or independently versioned records need dedicated decoding even when native and external sizes happen to match. <code>std::byteswap</code> reverses bytes of
+                        an eligible integer and <code>std::endian</code> exposes the native byte order. <code>std::bit_ceil</code> has a representability precondition and <code>std::has_single_bit</code> expresses power-of-two membership. Trivial copyability gives particular byte-copy guarantees. C++26 dropped the
+                        previously adopted trivial-relocation proposal, so move-plus-destroy and bytewise relocation still need their respective contracts. Clang's <code>__builtin_trivially_relocate</code> has an implementation-specific contract and can precede a future standard library facility. <a
+                            href="https://eel.is/c++draft/obj.lifetime">Explicit lifetime management</a>, <a href="https://eel.is/c++draft/bit">Bit manipulation</a>, <a href="https://clang.llvm.org/docs/LanguageExtensions.html#builtin-trivially-relocate">Clang relocation builtin</a>, <a
+                            href="https://wg21.link/P3920R0">Trivial relocation removal</a>, <a href="https://wg21.link/P4197R0">Trivial relocation design questions</a>.</p>
+                    <p>Allocation policy travels independently from value or identity semantics. <code>pmr::polymorphic_allocator</code> dispatches through a resource that must outlive its users' allocations. <code>monotonic_buffer_resource::release()</code> invalidates its storage even when owners remain alive, and
+                        element destructors belong to the containing objects. Move assignment of an allocator-aware container can require elementwise moves when allocators differ and propagation forbids transferring the old storage. A <code>unique_ptr</code> owns pointer disposal, <code>indirect&lt;T&gt;</code> owns a
+                        deep-copyable value, and <code>polymorphic&lt;T&gt;</code> also preserves a copyable dynamic concrete model. <code>inplace_vector&lt;T,N&gt;</code> directly owns bounded storage with variable size. <code>hive&lt;T&gt;</code> uses blocks and reuses erased slots with distinct reference, iterator,
+                        and ordering guarantees. <a href="https://eel.is/c++draft/allocator.requirements">Allocator requirements</a>, <a href="https://eel.is/c++draft/mem.res">Memory resources</a>, <a href="https://wg21.link/P3019R14">Value-like ownership</a>, <a href="https://eel.is/c++draft/inplace.vector">Inplace
+                            vector</a>, <a href="https://eel.is/c++draft/hive">Hive</a>.</p>
+                    <p>An owning accessor can permit borrowing on <code>const &amp;</code> and delete a <code>const &amp;&amp;</code> overload. Helpers accepting <code>const&amp;</code> can still pass a temporary indirectly, and a successful call cannot preserve iterators across mutation. A view's referent owner, the
+                        range or accessor object, and the invalidating operation are separate sources of obligations. A throwing close or commit needs a caller-visible operation while a destructor performs the unfinished-resource cleanup it can guarantee. The rule of zero works where member types naturally express deep
+                        copy, shared identity, transfer, or immobility. A custom destructor can suppress an implicit move. <a href="https://eel.is/c++draft/special">Special member functions</a>, <a href="https://eel.is/c++draft/basic.life">Object lifetime</a>, <a href="https://eel.is/c++draft/util.smartptr">Smart
+                            pointers</a>, <a href="https://clang.llvm.org/docs/LifetimeSafety.html">Clang lifetime analysis</a>.</p>
+                </section>
+                <section id="declaration-driven-code-and-constant-evaluation" class="level2">
+                    <h2><span class="num">07</span> <a href="#declaration-driven-code-and-constant-evaluation">Declaration-driven code and constant evaluation</a></h2>
+                    <p>A typed member descriptor keeps a stable external name independent of source rename and lets each member retain its own type. <code>std::apply</code> unpacks a heterogeneous tuple of descriptors. A comma fold over void expressions sequences visits and ensures built-in comma semantics. A named
+                        pointer-to-member is compiler-checked and <code>std::invoke</code> uses the actual object type. A reflection-based exporter can derive the names when declaration spelling really is the external contract. Generated tables are warranted for runtime indexing or indirect dispatch. Direct expansion
+                        can keep the call and type visible to the optimizer. <a href="https://eel.is/c++draft/tuple.apply">Tuple application</a>, <a href="https://eel.is/c++draft/expr.prim.fold">Fold expressions</a>, <a href="https://eel.is/c++draft/func.invoke">Invocation</a>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;cstddef&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;functional&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;utility&gt;</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> Record<span class="op">,</span> <span class="kw">class</span> Emit<span class="op">&gt;</span>
+<span class="kw">constexpr</span> <span class="dt">void</span> emit_fields<span class="op">(</span>Record<span class="op">&amp;</span> record<span class="op">,</span> Emit<span class="op">&amp;&amp;</span> <span class="ex">emit</span><span class="op">)</span> <span class="op">{</span>
+    <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[...</span>fields<span class="op">]</span> <span class="op">=</span> record<span class="op">;</span>
+    <span class="op">(</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">void</span><span class="op">&gt;(</span><span class="bu">std::</span>invoke<span class="op">(</span><span class="ex">emit</span><span class="op">,</span> fields<span class="op">)),</span> <span class="op">...);</span>
+<span class="op">}</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="bu">std::</span>size_t Index<span class="op">,</span> <span class="kw">class</span><span class="op">...</span> Item<span class="op">&gt;</span>
+<span class="kw">constexpr</span> <span class="kw">decltype</span><span class="op">(</span><span class="kw">auto</span><span class="op">)</span> forward_field<span class="op">(</span>Item<span class="op">&amp;&amp;...</span> item<span class="op">)</span> <span class="op">{</span>
+    <span class="cf">return</span> <span class="bu">std::</span>forward<span class="op">&lt;</span>Item<span class="op">...[</span>Index<span class="op">]&gt;(</span>item<span class="op">...[</span>Index<span class="op">]);</span>
+<span class="op">}</span></code></pre></div>
+                    <p>A structured-binding pack decomposes what the tuple protocol, aggregate-like member binding, or arrays expose. Bit-fields resist binding to ordinary references. Pack indexing selects one type or expression at a constant index. It preserves the selected object category when forwarding and can
+                        expose a temporary lifetime to the caller. In a structured-binding condition, <code>if (auto [position, accepted] = result)</code> tests the hidden decomposition object's contextual bool conversion. That distinction permits a type to decompose into arbitrary fields while owning the decision
+                        independently. <a href="https://wg21.link/P1061R10">Structured-binding packs</a>, <a href="https://wg21.link/P2662R3">Pack indexing</a>, <a href="https://wg21.link/P0963R3">Structured binding as a condition</a>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;meta&gt;</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> Record<span class="op">,</span> <span class="kw">class</span> Emit<span class="op">&gt;</span>
+<span class="dt">void</span> export_members<span class="op">(</span><span class="at">const</span> Record<span class="op">&amp;</span> record<span class="op">,</span> Emit<span class="op">&amp;&amp;</span> <span class="ex">emit</span><span class="op">)</span> <span class="op">{</span>
+    <span class="kw">constexpr</span> <span class="kw">auto</span> members <span class="op">=</span> <span class="bu">std::</span>define_static_array<span class="op">(</span>
+        <span class="bu">std::</span>meta::nonstatic_data_members_of<span class="op">(</span>
+            <span class="op">^^</span>Record<span class="op">,</span> <span class="bu">std::</span>meta::access_context::current<span class="op">()));</span>
+    <span class="kw">template</span> <span class="cf">for</span> <span class="op">(</span><span class="kw">constexpr</span> <span class="kw">auto</span> member <span class="op">:</span> members<span class="op">)</span> <span class="op">{</span>
+        <span class="ex">emit</span><span class="op">(</span><span class="bu">std::</span>meta::identifier_of<span class="op">(</span>member<span class="op">),</span> record<span class="op">.[:</span>member<span class="op">:]);</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+                    <p>Reflection queries consume <code>std::meta::info</code> values at compile time. The access context determines what the query sees. Moving a query into a friend or member changes which fields are included. <code>std::define_static_array</code> promotes eligible compile-time results to static
+                        storage so the expansion can hold a constant span after the query's transient allocation is released. Every instantiated body sees one constant declaration identity. An enumerating expansion can instead take heterogeneous braced expressions, and a destructuring expansion accepts a tuple-like
+                        source. An iterating expansion over reflected elements requires its constant source and implementation support. <a href="https://wg21.link/P2996R13">Reflection</a>, <a href="https://wg21.link/P1306R5">Expansion statements</a>, <a href="https://wg21.link/P3491R3">Static storage promotion</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Facility</th>
+                                    <th>Representation decision</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>^^entity</code> and <code>[:reflection:]</code></td>
+                                    <td>Reflects what language lookup names. A splice injects use of that entity into the surrounding grammatical context</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::meta::substitute</code></td>
+                                    <td>Produces the reflection of a template specialization from reflected arguments</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::meta::extract&lt;T&gt;</code></td>
+                                    <td>Obtains a reflected value under the requested type's extraction rules</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::meta::define_aggregate</code> and <code>data_member_spec</code></td>
+                                    <td>Complete a generated class from member descriptions. Member specifications can express eligible layout choices</td>
+                                </tr>
+                                <tr>
+                                    <td>Annotation reflection</td>
+                                    <td>Associates semantic metadata with declarations, such as a stable external field ID or omission policy</td>
+                                </tr>
+                                <tr>
+                                    <td>Base subobject splicing</td>
+                                    <td>Selects a reflected base subobject even where lookup or conversion alone cannot identify the intended subobject</td>
+                                </tr>
+                                <tr>
+                                    <td>Parameter reflection</td>
+                                    <td>Exposes declarations in a function parameter list, independent of runtime argument values</td>
+                                </tr>
+                                <tr>
+                                    <td>Selectively transparent using-declarator</td>
+                                    <td>P4466R2 permits reflection through selected namespace using-declarators. Inline and unnamed nesting can be transparent under the paper's namespace and attachment rules</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>P4466R2 addresses namespace re-export patterns used to build <code>import std;</code>, including implementations that present <code>std::basic_string</code> through a using-declarator. Importing a member into a derived class or a name from an unrelated ordinary namespace remains a different case.
+                        P3861R1's structural library types simplify composing constant metadata, but a reflected name's pointer identity and text identity remain distinct. A versioned external format can derive typed access through a splice and obtain its stable wire ID from an annotation. Large heterogeneous schemas
+                        can yield substantial compile-time work even when they emit compact runtime code. <a href="https://wg21.link/P4466R2">Selective transparency</a>, <a href="https://wg21.link/P3861R1">Structural library types</a>, <a href="https://wg21.link/P3394R4">Annotation reflection</a>, <a
+                            href="https://wg21.link/P3293R3">Base splicing</a>, <a href="https://wg21.link/P3096R12">Parameter reflection</a>.</p>
+                    <p>C++26 expands the evaluator's vocabulary with constexpr placement new, constrained casts from <code>void*</code>, exception handling during constant evaluation when the exception is handled within the evaluation, and more constexpr container and algorithm operations. Transient allocation can
+                        support sorting a schema and deduplicating metadata. Its storage still must satisfy the constant-expression lifetime rules. A generated <code>static_assert</code> message is a constant expression with the specified <code>size()</code> and <code>data()</code> operations. <code>#embed</code>
+                        supplies file bytes as preprocessing tokens and supports standard parameters such as <code>limit</code>, <code>prefix</code>, <code>suffix</code>, and <code>if_empty</code>. The C++29 working draft adds <code>offset</code>. Embedded resource dependencies belong in the build graph, and
+                        byte-format semantics still govern interpretation of the resource. <a href="https://eel.is/c++draft/expr.const">Constant expression rules</a>, <a href="https://wg21.link/P2747R2">Constexpr placement new</a>, <a href="https://wg21.link/P3068R6">Constexpr exceptions</a>, <a
+                            href="https://wg21.link/P2741R3">User-generated static assertions</a>, <a href="https://wg21.link/P1967R14">Resource inclusion</a>, <a href="https://wg21.link/P3540R3">Embed offset</a>.</p>
+                </section>
+                <section id="coroutines-sender-expressions-and-completion-ownership" class="level2">
+                    <h2><span class="num">08</span> <a href="#coroutines-sender-expressions-and-completion-ownership">Coroutines, sender expressions, and completion ownership</a></h2>
+                    <p>A coroutine's return type selects a promise via <code>std::coroutine_traits</code>. <code>co_await</code> can first route the expression through <code>promise.await_transform</code> and then select <code>operator co_await</code>. Its awaiter separates readiness, suspension, and resumption. <code
+                        >await_suspend</code> can return <code>void</code>, <code>bool</code>, or a coroutine handle to express different transfer behavior. Suspension precedes that call, so publishing a handle can permit another thread to resume and destroy the frame before <code>await_suspend</code> finishes.
+                        Ownership must allow that race at the point of publication. <code>initial_suspend</code> and <code>final_suspend</code> define the coroutine's entry and completion boundaries. Frame allocation can be elided under the stated conditions. <a
+                            href="https://eel.is/c++draft/dcl.fct.def.coroutine">Coroutine definitions</a>, <a href="https://eel.is/c++draft/expr.await">Await expressions</a>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;generator&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;ranges&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;vector&gt;</span>
+
+<span class="kw">struct</span> Node <span class="op">{</span>
+    <span class="bu">std::</span>vector<span class="op">&lt;</span>Node<span class="op">&gt;</span> children<span class="op">;</span>
+    <span class="dt">double</span> peak<span class="op">;</span>
+<span class="op">};</span>
+
+<span class="kw">auto</span> terminal_nodes<span class="op">(</span><span class="at">const</span> Node<span class="op">&amp;</span> node<span class="op">)</span> <span class="op">-&gt;</span> <span class="bu">std::</span>generator<span class="op">&lt;</span><span class="at">const</span> Node<span class="op">&amp;&gt;</span> <span class="op">{</span>
+    <span class="cf">if</span> <span class="op">(</span>node<span class="op">.</span>children<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span>
+        <span class="cf">co_yield</span> node<span class="op">;</span>
+    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span>
+        <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> Node<span class="op">&amp;</span> child <span class="op">:</span> node<span class="op">.</span>children<span class="op">)</span> <span class="op">{</span>
+            <span class="cf">co_yield</span> <span class="bu">std::</span>ranges::elements_of<span class="op">(</span>terminal_nodes<span class="op">(</span>child<span class="op">));</span>
+        <span class="op">}</span>
+    <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">auto</span> terminal_nodes<span class="op">(</span><span class="at">const</span> Node<span class="op">&amp;&amp;)</span> <span class="op">-&gt;</span> <span class="bu">std::</span>generator<span class="op">&lt;</span><span class="at">const</span> Node<span class="op">&amp;&gt;</span> <span class="op">=</span> <span class="kw">delete</span><span class="op">;</span></code></pre></div>
+                    <p>Nested <code>elements_of</code> delegates to a child generator and flattens its yielded references. The tree must outlive iteration and stay structurally stable across suspension. Deleting the direct temporary overload helps at the API boundary, and a helper still needs to carry the same
+                        dependence. A graph version needs a cycle policy, and deep recursion can retain a frame chain. An immediately invoked capturing coroutine lambda can have its closure die as the call expression completes. Ownership by value in coroutine parameters puts the owning objects in the frame. Copying a
+                        span, reference parameter, or implicit object pointer still leaves a borrow. <code>std::generator</code> is a C++23 library feature shipped by libstdc++ beginning with GCC 14. libc++ continues to track P2502 as incomplete. <a href="https://eel.is/c++draft/coro.generator">Recursive generator</a>,
+                        <a href="https://gcc.gnu.org/gcc-14/changes.html">GCC 14 release changes</a>, <a href="https://libcxx.llvm.org/Status/Cxx23.html">libc++ C++23 status</a>.</p>
+                    <p>A sender describes permitted completion signatures in an environment. <code>connect</code> binds it to a receiver to construct operation state, and <code>start</code> starts that state. Some senders can complete synchronously from <code>start</code>, so an ownership protocol that initializes
+                        callbacks or publishes state afterward can race even on one thread. <code>then</code> transforms a value completion and can translate a thrown invocation into error completion. <code>let_value</code> derives a child sender from incoming values, connects it, and starts it. The values passed to
+                        the continuation are available through its operation-state lifetime under the algorithm's rules. <code>starts_on</code> changes where work starts and <code>continues_on</code> transfers completion. <code>when_all</code> coordinates multiple child operations and stop propagation. <a
+                            href="https://eel.is/c++draft/exec">Senders and receivers</a>, <a href="https://eel.is/c++draft/exec.then">Then</a>, <a href="https://eel.is/c++draft/exec.let">Let adaptors</a>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;execution&gt;</span>
+<span class="pp">#include </span><span class="im">&lt;utility&gt;</span>
+
+<span class="kw">template</span><span class="op">&lt;</span><span class="kw">class</span> Source<span class="op">,</span> <span class="kw">class</span> Decode<span class="op">,</span> <span class="kw">class</span> Upload<span class="op">,</span> <span class="kw">class</span> Destination<span class="op">&gt;</span>
+<span class="kw">auto</span> decode_and_upload<span class="op">(</span>Source<span class="op">&amp;&amp;</span> source<span class="op">,</span> Decode decode<span class="op">,</span> Upload upload<span class="op">,</span>
+                       Destination delivery<span class="op">)</span> <span class="op">{</span>
+    <span class="cf">return</span> <span class="bu">std::</span>forward<span class="op">&lt;</span>Source<span class="op">&gt;(</span>source<span class="op">)</span>
+        <span class="op">|</span> <span class="bu">std::</span>execution::then<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>decode<span class="op">))</span>
+        <span class="op">|</span> <span class="bu">std::</span>execution::let_value<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>upload<span class="op">))</span>
+        <span class="op">|</span> <span class="bu">std::</span>execution::continues_on<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>delivery<span class="op">));</span>
+<span class="op">}</span></code></pre></div>
+                    <p>The source defines the read operation. <code>decode</code> returns the data for a new upload sender. <code>upload</code> accepts the decoded lvalue held in operation state and returns that child sender. If the decoder returns <code>expected&lt;Decoded, Error&gt;</code>, the expected object is
+                        delivered through <code>set_value</code> unless another step explicitly routes its failure. A stopped completion expresses a distinct terminal outcome, with request handling governed by the particular scheduler or operation. A cancellation racing with publication needs an ownership or
+                        linearization decision about whether a result is installed. <code>jthread</code> destruction can request stop and join, which can deadlock when the joining thread supplies progress that the worker needs. <a href="https://eel.is/c++draft/exec">Completion signatures and stop</a>, <a
+                            href="https://eel.is/c++draft/thread.jthread.class">Joining threads</a>, <a href="https://eel.is/c++draft/thread.stoptoken">Stop tokens</a>.</p>
+                    <p>P4453R1 gives <code>execution::task</code> a way to obtain a separately supplied scheduler allocator through <code>get_scheduler_allocator(env)</code>, with fallback to the environment's <code>get_allocator</code> query. When the environment already supplies the correct scheduler type, the task
+                        directly initializes it from that object. Erasing a scheduler, allocating a coroutine frame, and allocating a scheduler backend's internal state remain distinct allocation sites. The frame allocation protocol uses the coroutine's allocator argument convention. Backend storage and its replacement
+                        interface have their own contract. The <code>std::execution</code> example uses revised draft names. NVIDIA stdexec offers an independent implementation with its own revision and namespace, while libc++ tracks the standard sender framework as incomplete. <a href="https://wg21.link/P4453R1">Task
+                            allocator revision</a>, <a href="https://wg21.link/P2079R10">Parallel scheduler replacement</a>, <a href="https://github.com/NVIDIA/stdexec">NVIDIA stdexec</a>, <a href="https://libcxx.llvm.org/Status/Cxx26.html">libc++ C++26 status</a>.</p>
+                    <p>Acquire/release publication and memory reclamation answer different questions. An acquire load observing a release publication gets the required happens-before relationship for preceding initialization. Shared ownership can keep a snapshot alive, while separately mutable pointees still need
+                        synchronization. Hazard pointers couple a reader's candidate observation to a protection record so unlinking and destruction can proceed separately. Read-copy update delays reclamation across a grace period for preexisting readers. A caller that needs a resource retired with its container needs
+                        an explicit reclamation boundary, such as the C++29 hazard-pointer cohort. <a href="https://eel.is/c++draft/atomics.order">Atomic ordering</a>, <a href="https://eel.is/c++draft/saferecl">Safe reclamation</a>, <a href="https://wg21.link/P3427R9">Synchronous hazard-pointer reclamation</a>.</p>
+                </section>
+                <section id="modules-and-abi-boundaries" class="level2">
+                    <h2><span class="num">09</span> <a href="#modules-and-abi-boundaries">Modules and ABI boundaries</a></h2>
+                    <p>A module interface exports declarations. Named module attachment affects reachability and linkage. <code>module;</code> starts a global module fragment for textual dependencies and macro configuration. <code>export import</code> re-exports an interface. Interface and implementation partitions
+                        belong to the same named module and have distinct visibility rules. A private module fragment requires a primary interface that is the only unit of that module. Header units retain specified macro import behavior and differ from named modules. Clang module maps specify the separate Clang modules
+                        extension. <a href="https://eel.is/c++draft/module">Standard module grammar and linkage</a>, <a href="https://clang.llvm.org/docs/StandardCPlusPlusModules.html">Clang standard modules</a>, <a href="https://clang.llvm.org/docs/Modules.html">Clang module maps</a>.</p>
+                    <p>A BMI or PCM is compiler-specific input to a dependent compilation. The compiled module interface and object code can be separately emitted artifacts. Dependency scanning determines producer order from imports, allowing changes to the interface set to propagate through module build edges. <code
+                        >import std;</code> adds a standard-library module unit, whose tooling support depends on the compiler, library distribution, and build system. A rebuilt interface can preserve source compatibility while exposing changed machine layout or mangling to binary clients. Module attachment, export,
+                        ELF or Mach-O symbol visibility, mangling, and versioned binary compatibility have their own contracts. Inline namespaces or ABI tags can distinguish names. Pimpl can hide size and alignment of the implementation, while the public vtable shape, exception policy, allocator expectations, and
+                        lifetime protocol still matter. <a href="https://cmake.org/cmake/help/latest/manual/cmake-cxxmodules.7.html">CMake module dependency scanning</a>, <a href="https://itanium-cxx-abi.github.io/cxx-abi/abi.html">Itanium C++ ABI</a>, <a href="https://libcxx.llvm.org/ABIGuarantees.html">libc++ ABI
+                            guarantees</a>.</p>
+                    <p>For a stable plugin boundary, a C-linkage entry function can return a sized, versioned record of function pointers and an opaque context with its own disposer. A producer can extend the record after the agreed prefix. Each side respects the negotiated layout and lifetime, and releases native
+                        allocations through the side that created them. <code>extern "C"</code> supplies language linkage. A signature using that linkage can still use C++ types. Portable data layout, exception behavior, and allocation strategy are separate ABI decisions. <a
+                            href="https://eel.is/c++draft/dcl.link">Language linkage</a>, <a href="https://itanium-cxx-abi.github.io/cxx-abi/abi.html#layout">Itanium ABI data layout</a>.</p>
+                </section>
+                <section id="attributes-diagnostics-and-optimizer-contracts" class="level2">
+                    <h2><span class="num">10</span> <a href="#attributes-diagnostics-and-optimizer-contracts">Attributes, diagnostics, and optimizer contracts</a></h2>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Declaration or flag</th>
+                                    <th>Effect</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>[[nodiscard("reason")]]</code></td>
+                                    <td>Requests a diagnostic on eligible discarded results, including designated types returned by value</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[assume(condition)]]</code></td>
+                                    <td>Permits optimizer reasoning from a stated condition. The operand is unevaluated, and reaching a false assumption has undefined behavior</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[likely]]</code>, <code>[[unlikely]]</code></td>
+                                    <td>Provide relative likelihood information on statements and labels. CFG and profile treatment remain implementation choices</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[indeterminate]]</code></td>
+                                    <td>C++26 makes the initial bytes of applicable automatic storage indeterminate instead of erroneous. A read still follows the corresponding uninitialized-value rules</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[clang::lifetimebound]]</code></td>
+                                    <td>Records a result or constructed object's lifetime dependence on a parameter or receiver for diagnostic use</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[clang::lifetime_capture_by(...)]]</code>, <code>[[clang::noescape]]</code></td>
+                                    <td>Communicate retention by an identified recipient or promise a pointer argument does not escape</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-Wlifetime-safety-permissive</code></td>
+                                    <td>Enables the high-confidence subset of Clang's intra-procedural analysis. Experimental invalidation and destructor-use diagnostics have separate flags</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[clang::nonblocking]]</code>, <code>[[clang::nonallocating]]</code></td>
+                                    <td>Qualify function effect assertions for analysis under <code>-Wfunction-effects</code>. Indirect calls need a function type carrying sufficient evidence</td>
+                                </tr>
+                                <tr>
+                                    <td><code>capability</code>, <code>scoped_lockable</code>, <code>requires_capability</code>, <code>guarded_by</code></td>
+                                    <td>Clang models acquisition, release, guarding, and required dynamic capabilities under <code>-Wthread-safety</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[clang::trivial_abi]]</code></td>
+                                    <td>Allows alternative calling convention and destructor responsibilities for eligible records, changing the ABI boundary</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[clang::matrix_type(R, C)]]</code>, <code>-fenable-matrix</code></td>
+                                    <td>Clang's fixed-shape matrix type and the flag for its native language extension</td>
+                                </tr>
+                                <tr>
+                                    <td><code>__has_extension(cxx_type_aware_allocators)</code></td>
+                                    <td>Clang exposes support for P2719-style type-aware allocation, with <code>std::type_identity&lt;T&gt;</code> leading the size and alignment arguments. Constrained allocation and matching deallocation participate in overload selection</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-Rpass=loop-vectorize</code>, <code>-Rpass-missed=loop-vectorize</code>, <code>-Rpass-analysis=loop-vectorize</code></td>
+                                    <td>Clang reports vectorizer decisions, candidate failures, and explanatory observations</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-ffp-contract=…</code>, <code>-ffast-math</code></td>
+                                    <td>Control floating contraction and broader algebraic permissions. Fused and reassociated arithmetic can change value and exception semantics</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>Lifetime annotations describe dependencies while an owner and invalidation protocol enforce them. An annotated borrowed accessor can still outlive a temporary through an unmodeled call chain. An effect annotation carries its force across an indirect call only when the type and frontend preserve
+                        the effect. A nonallocating invocation can still be reached through an allocating wrapper, and destruction of captures can perform separate work. <a href="https://eel.is/c++draft/dcl.attr">Standard attributes</a>, <a href="https://clang.llvm.org/docs/AttributeReference.html">Clang
+                            attributes</a>, <a href="https://clang.llvm.org/docs/LifetimeSafety.html">Lifetime safety</a>, <a href="https://clang.llvm.org/docs/FunctionEffectAnalysis.html">Function effect analysis</a>, <a href="https://clang.llvm.org/docs/ThreadSafetyAnalysis.html">Thread safety annotations</a>, <a
+                            href="https://clang.llvm.org/docs/MatrixTypes.html">Clang matrix types</a>, <a href="https://clang.llvm.org/docs/CXXTypeAwareAllocators.html">Clang type-aware allocation</a>, <a href="https://clang.llvm.org/docs/UsersManual.html">Clang optimization and floating options</a>.</p>
+                    <p>Trunk Clang documents <code>__builtin_sort_pack</code> and <code>__builtin_dedup_pack</code> for synthesizing canonical type sets in templates. The deduplicator preserves first occurrence, while sorting uses Clang's <code>__builtin_type_order</code>. Use the resulting pack where its
+                        implementation supports expansion, such as a template argument list or base specifiers. A type set can normalize a purely internal cache key. Reindexing variant alternatives or a serialized discriminant changes an externally observable identity, and compiler ordering is an unsuitable persistence
+                        format. <code>__builtin_structured_binding_size(T)</code> finds the decomposition arity in substitution contexts. A tuple-like type can report its arity through <code>tuple_size</code> while still failing the actual <code>tuple_element</code> or <code>get</code> protocol. <a
+                            href="https://clang.llvm.org/docs/LanguageExtensions.html#builtin-type-aliases">Clang builtin type aliases and trait primitives</a>, <a href="https://clang.llvm.org/docs/ReleaseNotes.html">Clang trunk release notes</a>.</p>
+                </section>
+                <section id="revised-c26-draft-international-standard" class="level2">
+                    <h2><span class="num">11</span> <a href="#revised-c26-draft-international-standard">Revised C++26 Draft International Standard</a></h2>
+                    <p>On 19 December 2026, ISO/IEC 14882:2024 is the published C++23 edition. The first C++26 Draft International Standard ballot failed in October. WG21's Búzios motions revised the draft, and N5067 called a virtual plenary for 18 December to finalize it. N5071 records changes in DIS Version 2 and
+                        distinguishes motions made only to N5070, the C++29 working draft. The revised DIS raises <code>__cplusplus</code> from <code>202603L</code> to <code>202611L</code>. Individual toolchains can still expose an earlier reporting value or individual components from a later working draft. <a
+                            href="https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5069.pdf">WG21 report on the ballot</a>, <a href="https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5067.pdf">Virtual plenary notice</a>, <a href="https://open-std.org/JTC1/SC22/WG21/docs/papers/2026/n5071.html">N5071
+                            editor's report</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Change in DIS Version 2</th>
+                                    <th>Practical consequence</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>P4451R2 always-enforced label</td>
+                                    <td><code>pre&lt;std::contracts::controls::enforced&gt;(condition)</code>, <code>post&lt;std::contracts::controls::enforced&gt;(result : condition)</code>, and <code>contract_assert&lt;std::contracts::controls::enforced&gt;(condition);</code> use an ordinary-lookup, nondependent
+                                        control specifier</td>
+                                </tr>
+                                <tr>
+                                    <td>P4453R1 scheduler allocation</td>
+                                    <td><code>get_scheduler_allocator</code> gives type-erased scheduler construction an environment-specific allocator path separate from coroutine-frame allocation</td>
+                                </tr>
+                                <tr>
+                                    <td>P3861R1 standard structural types</td>
+                                    <td>Templates can use certain standard views and vocabulary values as constant template arguments, with specialized equivalence rules</td>
+                                </tr>
+                                <tr>
+                                    <td>P4466R2 transparent using-declarators</td>
+                                    <td>Reflection follows certain namespace re-exports, including intended standard-library module patterns</td>
+                                </tr>
+                                <tr>
+                                    <td>P4488R0 issues 3241 and 3242</td>
+                                    <td>Revises static-storage side-effect wording and states the exact-overlap and same-type requirements for reading an overlapping object in an assignment. <a href="https://wg21.link/P4488R0">Core issue resolutions</a></td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>Contracts distinguish ignore, observe, enforce, and quick-enforce semantics. Observe can continue after handler return. Enforce terminates after the handler returns. Quick-enforce terminates without invoking it. The always-enforced control limits evaluation to terminating semantics, subject to
+                        the specified exception for notional constant-initializability evaluation. It needs the declaration from <code>&lt;contracts&gt;</code> or <code>import std;</code>. Broader source-level assertion controls remain proposed in P3400, while P3097R3 virtual-function contracts entered the C++29
+                        working draft. The editor assigned <code>__cpp_contracts</code> values <code>202502L</code> for the baseline, <code>202611L</code> for the revised DIS, and <code>202612L</code> for virtual contracts. GCC 16's <code>-fcontracts</code> and <code>-fcontract-evaluation-semantic=</code> support a
+                        baseline implementation, and GCC 17 development tracks the enforced label. Clang's status lists both contract papers unimplemented. <a href="https://wg21.link/P2900R14">Contract assertions</a>, <a href="https://wg21.link/P4451R2">Enforced control</a>, <a href="https://wg21.link/P3400R5">Proposed
+                            generalized controls</a>, <a href="https://wg21.link/P3097R3">Virtual contracts</a>, <a href="https://gcc.gnu.org/onlinedocs/gcc-16.2.0/gcc/C_002b_002b-Dialect-Options.html">GCC 16.2 dialect options</a>, <a href="https://gcc.gnu.org/projects/cxx-status.html">GCC status</a>, <a
+                            href="https://clang.llvm.org/cxx_status.html">Clang status</a>.</p>
+                </section>
+                <section id="c29-working-draft-features-and-active-proposals" class="level2">
+                    <h2><span class="num">12</span> <a href="#c29-working-draft-features-and-active-proposals">C++29 working-draft features and active proposals</a></h2>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Adopted motion</th>
+                                    <th>Design and availability</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>outer: for (…)</code> with <code>break outer;</code> or <code>continue outer;</code></td>
+                                    <td>Selects an enclosing statement and can transfer from a nested expansion to an outer loop. GCC 17 reports support. Clang 24 reports partial support with limits on duplicate labels in a function and labels in expansion statements. <a
+                                            href="https://wg21.link/P3568R4">P3568R4</a></td>
+                                </tr>
+                                <tr>
+                                    <td>Deduced return types for defaulted operators</td>
+                                    <td><code>decltype(auto) operator=(const Value&amp;) = default;</code> deduces <code>Value&amp;</code>. <code>auto</code> can deduce the result of defaulted equality, and synthesized assignment retains its required return contract. GCC and Clang list the paper unimplemented. <a
+                                            href="https://wg21.link/P2952R5">P2952R5</a></td>
+                                </tr>
+                                <tr>
+                                    <td><code>0o…</code> and <code>0O…</code> octal prefix</td>
+                                    <td>Explicit octal spelling joins the existing leading-zero form. GCC 17 tracks <code>__cpp_0o_octals &gt;= 202611L</code>. Clang 24 lists no support. <a href="https://wg21.link/P0085R5">P0085R5</a></td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::ranges::any_view</code></td>
+                                    <td>C++29 chooses the erased range's traversal category, copyability, sizing, borrowability, reference, rvalue reference, and difference type at its public boundary. A caller asking for random access cannot supply an input-only source. libc++ tracks it as open. <a
+                                            href="https://wg21.link/P3411R7">P3411R7</a></td>
+                                </tr>
+                                <tr>
+                                    <td><code>views::slice</code></td>
+                                    <td>Half-open slicing expressed through <code>drop</code> and <code>take</code> with the applicable specialization paths and clamping behavior. libc++ tracks it as open. <a href="https://wg21.link/P3216R6">P3216R6</a></td>
+                                </tr>
+                                <tr>
+                                    <td><code>optional::get_ptr</code></td>
+                                    <td>Returns the address of a held value or bound referent, or null for absence. For owning optional, the pointer follows the contained object's lifetime. libc++ 24 development records completion. <a href="https://wg21.link/P4189R0">P4189R0</a></td>
+                                </tr>
+                                <tr>
+                                    <td>Hazard pointer cohorts</td>
+                                    <td><code>retire_to_cohort</code> associates retirement with a reclamation boundary. The cohort destructor waits through its specified reclamation protocol, so a deleter can depend on a resource that outlives the cohort. libc++ tracks it as open. <a
+                                            href="https://wg21.link/P3427R9">P3427R9</a></td>
+                                </tr>
+                                <tr>
+                                    <td><code>transform_sender</code> wording for <code>let_*</code></td>
+                                    <td>Simplifies how sender constructors expose children for destructuring while controlling operation-state ownership. P4354R0 removes the need for the interim dummy-tag transformation strategy. libc++ tracks it as open. <a href="https://wg21.link/P4354R0">P4354R0</a></td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::clmul</code> and widening carry-less product</td>
+                                    <td>The scalar operation computes the low part of the polynomial product over binary coefficients. The widening operation exposes both parts. Useful for binary prefix parity and bit interleaving. libc++ 24 tracks scalar work as implemented and SIMD overloads as incomplete. <a
+                                            href="https://wg21.link/P3642R8">P3642R8</a></td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>Earlier Brno motions add other useful forms. Template-name pack indexing selects a template from a pack before supplying its arguments. Clang 24 partially implements P3670R4 with mangling still incomplete and GCC lists it unimplemented. A compound requirement <code>{ invoke() }
+                            noexcept(RequireNoThrow) -&gt; std::same_as&lt;Result&gt;;</code> permits a potentially-throwing expression when the boolean is false. GCC 17 implements P3822R2 and upstream Clang lists it unimplemented. P4101R1 reworks the immediate boundary around consteval-only <strong>values</strong>,
+                        allowing objects with a reflection-capable type when their actual held values meet the rules. This can make a generic constexpr function using an immediate dispatch table escalate appropriately. GCC 17 implements that defect-report change and Clang lists it as open. <a
+                            href="https://wg21.link/P3670R4">Template-name indexing</a>, <a href="https://wg21.link/P3822R2">Conditional compound requirements</a>, <a href="https://wg21.link/P4101R1">Consteval-only values</a>, <a href="https://gcc.gnu.org/projects/cxx-status.html#cxx29">GCC C++29 status</a>, <a
+                            href="https://clang.llvm.org/cxx_status.html#cxx2d">Clang C++2d status</a>.</p>
+                    <p>Brno also adopted designated initialization of bases, defaulted postfix increment and decrement, revised defaulted assignment restrictions, and the coroutine change allowing a promise to declare both <code>return_value</code> and <code>return_void</code> when the relevant coroutine form uses the
+                        appropriate operation. GCC 17 and Clang 24 distribute these changes differently. Pointer provenance, invalid pointer operations, and pointer values after lifetime end received separate defect-report motions. A portable layout abstraction depends on which conversions preserve a usable pointer and
+                        which operations may inspect its value after the pointed-to object's lifetime ends. <a href="https://wg21.link/P2287R6">Designated bases</a>, <a href="https://wg21.link/P3668R4">Defaulted postfix</a>, <a href="https://wg21.link/P2953R5">Defaulted assignment</a>, <a
+                            href="https://wg21.link/P3950R1">Promise return operations</a>, <a href="https://wg21.link/P2434R5">Provenance</a>, <a href="https://wg21.link/P3347R6">Invalid pointer operations</a>, <a href="https://wg21.link/P2414R12">Lifetime-end pointers</a>.</p>
+                    <p>Pattern matching with <code>match</code> and <code>case</code> in P2688R6 remains proposed. Its guarded decomposition can address dispatch that presently lives in visitors, overloads, and explicit projections. Relocation work after P3920R0 remains a design discussion with materially different
+                        lifetime and layout proposals. These papers are separate from motions listed in N5071. The C++29 draft and current implementation tables also include defect reports that can change prior language modes. <a href="https://wg21.link/P2688R6">Pattern matching proposal</a>, <a
+                            href="https://wg21.link/P4197R0">Relocation design survey</a>, <a href="https://open-std.org/JTC1/SC22/WG21/docs/papers/2026/n5071.html">Búzios motions</a>, <a href="https://libcxx.llvm.org/Status/Cxx29.html">libc++ C++29 status</a>.</p>
+                </section>
+                <section id="toolchain-and-library-availability" class="level2">
+                    <h2><span class="num">13</span> <a href="#toolchain-and-library-availability">Toolchain and library availability</a></h2>
+                    <p>December releases include LLVM 23.1.8 and Xcode 27.3. GCC 16.2 is the current GCC release series update and Visual Studio 2026 18.12 ships MSVC Build Tools 14.52. LLVM 24 and GCC 17 status rows refer to development versions. A dialect flag selects a grammar and language mode. A library feature
+                        also requires the intended standard library, its headers and configuration, and compatible link and deployment runtimes. In MSVC, <code>/Zc:__cplusplus</code> requests a conforming value for <code>__cplusplus</code>, while <code>_MSVC_LANG</code> reports the selected mode. Check feature-level
+                        <code>__cpp_*</code> and <code>__cpp_lib_*</code> macros at their relevant revisions. Library feature-test macros are provided through <code>&lt;version&gt;</code> and the feature's header when specified. <a href="https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.8">LLVM 23.1.8</a>,
+                        <a href="https://developer.apple.com/news/releases/release-20261214h">Xcode 27.3</a>, <a href="https://gcc.gnu.org/gcc-16/">GCC 16 series</a>, <a href="https://learn.microsoft.com/visualstudio/releases/">Visual Studio release notes</a>, <a
+                            href="https://learn.microsoft.com/cpp/build/reference/zc-cplusplus">MSVC <code>/Zc:__cplusplus</code></a>, <a href="https://isocpp.org/std/standing-documents/sd-6-sg10-feature-test-recommendations">SD-6 feature tests</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Mode or implementation</th>
+                                    <th>Feature scope</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>GCC 16.2 with <code>-std=c++26 -freflection</code></td>
+                                    <td>Released P2996-family reflection and expansion statements. Some cleanup revisions and revised using-declarator support first appear in GCC 17 development</td>
+                                </tr>
+                                <tr>
+                                    <td>Clang <code>-std=c++2c</code></td>
+                                    <td>Pack indexing in 19, structured-binding packs and conditions in 21, expansion statements in 23 with iterating form incomplete. No upstream P2996 baseline is listed</td>
+                                </tr>
+                                <tr>
+                                    <td>Clang 24 development</td>
+                                    <td><code>#embed</code> in C++26 mode, constexpr virtual inheritance, consume ordering changes, and P3861R1 frontend support. The accompanying libc++ P3861R1 row is still open</td>
+                                </tr>
+                                <tr>
+                                    <td>Apple Clang and Xcode libc++</td>
+                                    <td>Apple publishes a separate support table. Pack indexing is listed from Xcode 16.3 and binding packs from 26.4. ABI and API availability are tied to Apple's library and deployment target</td>
+                                </tr>
+                                <tr>
+                                    <td>GCC 17 <code>-std=c++29</code> and Clang <code>-std=c++2d</code></td>
+                                    <td>Partial C++29 implementations. GCC 17 documents <code>bit_reverse</code> and <code>bit_expand</code> in its library and C++26 support for <code>start_lifetime</code> and constexpr <code>format</code>. <a href="https://gcc.gnu.org/gcc-17/changes.html">GCC 17 development
+                                            changes</a></td>
+                                </tr>
+                                <tr>
+                                    <td>MSVC <code>/std:c++latest</code></td>
+                                    <td>Enables implemented preview changes, with further flags for particular features such as <code>/Zc:cmath</code> for much of C++26 constexpr <code>&lt;cmath&gt;</code> in 14.52</td>
+                                </tr>
+                                <tr>
+                                    <td>Bloomberg reflection fork</td>
+                                    <td>Independent experimental Clang baseline with its own paper revisions and installation instructions</td>
+                                </tr>
+                                <tr>
+                                    <td>libc++ <code>-fexperimental-library</code></td>
+                                    <td>Selects exposed experimental components, including trunk <code>&lt;rcu&gt;</code>. Header access, linked code, and compatibility across releases follow the library's experimental policy</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p class="sources"><a href="https://gcc.gnu.org/projects/cxx-status.html">GCC language status</a>, <a href="https://clang.llvm.org/cxx_status.html">Clang language status</a>, <a href="https://developer.apple.com/xcode/cpp/">Apple implementation table</a>, <a
+                            href="https://learn.microsoft.com/cpp/overview/visual-cpp-language-conformance">MSVC conformance</a>, <a href="https://learn.microsoft.com/en-us/cpp/overview/what-s-new-for-msvc?view=msvc-180">MSVC 14.52 changes</a>, <a href="https://github.com/bloomberg/clang-p2996">Bloomberg reflection
+                            implementation</a>, <a href="https://libcxx.llvm.org/UserDocumentation.html#experimental-features">libc++ experimental library policy</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Library capability</th>
+                                    <th>Status and interface</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>optional&lt;T&amp;&gt;</code></td>
+                                    <td>GCC 16 and libc++ 22 record implementations. Assignment rebinds. C++26 optional range support is a separate facility, tracked as experimental in libc++ 22</td>
+                                </tr>
+                                <tr>
+                                    <td><code>function_ref</code> and <code>copyable_function</code></td>
+                                    <td>GCC 16 lists both. libc++ records <code>function_ref</code> complete for 24 and <code>copyable_function</code> open</td>
+                                </tr>
+                                <tr>
+                                    <td><code>simd</code>, <code>inplace_vector</code>, <code>indirect</code>, <code>polymorphic</code></td>
+                                    <td>GCC 16 lists experimental implementations. libc++ has open rows for the corresponding papers</td>
+                                </tr>
+                                <tr>
+                                    <td><code>hive</code> and <code>linalg</code></td>
+                                    <td>Adopted C++26 facilities with open libc++ implementation work</td>
+                                </tr>
+                                <tr>
+                                    <td><code>views::concat</code> and <code>views::cache_latest</code></td>
+                                    <td>libc++ 23 lists concatenation complete. Caching remains open</td>
+                                </tr>
+                                <tr>
+                                    <td><code>span::at</code>, <code>saturating_add</code>, <code>dynamic_format</code></td>
+                                    <td>Bounded access, saturation, and an explicit runtime format-string path. libc++ 23 records the C++26 saturation and format renames. Earlier implementations can use <code>add_sat</code> and <code>runtime_format</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>constant_wrapper&lt;V&gt;</code> and <code>std::cw&lt;V&gt;</code></td>
+                                    <td>Carry a constant value through an ordinary argument type. A slice can receive a static extent through <code>cw&lt;4&gt;</code> and preserve it in the resulting type. GCC 16 implements an earlier form and later paper rows specify revisions</td>
+                                </tr>
+                                <tr>
+                                    <td><code>view_interface::at()</code> and <code>optional::get_ptr</code></td>
+                                    <td>C++29 changes tracked as implemented in libc++ 24 development</td>
+                                </tr>
+                                <tr>
+                                    <td><code>std::execution</code> and hazard pointers</td>
+                                    <td>Adopted C++26 facilities with open libc++ implementation work</td>
+                                </tr>
+                                <tr>
+                                    <td><code>&lt;rcu&gt;</code></td>
+                                    <td>libc++ 24 development lists experimental support under <code>-fexperimental-library</code></td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p class="sources"><a href="https://gcc.gnu.org/gcc-16/changes.html">GCC 16 library changes</a>, <a href="https://libcxx.llvm.org/Status/Cxx26.html">libc++ C++26 tracker</a>, <a href="https://libcxx.llvm.org/Status/Cxx29.html">libc++ C++29 tracker</a>, <a href="https://wg21.link/P4052R0">Saturation
+                            rename</a>, <a href="https://wg21.link/P3953R3">Dynamic format</a>, <a href="https://eel.is/c++draft/const.wrap.class">Constant wrapper</a>, <a href="https://wg21.link/P3982R2">C++26 slicing forms</a>.</p>
+                </section>
+            </main>
+        </div>
+        <dialog aria-label="Search this reference"><div class="query"><label for="q" id="mode">Search</label><input id="q" type="search" aria-label="Search terms, syntax and code" placeholder="Search terms, syntax and code" autocomplete="off" spellcheck="false"><button
+                    type="button"
+                    class="close">Close</button></div><div id="hits"></div></dialog>
+        <script>
+        const pick = selector => document.querySelector(selector)
+const all = selector => Array.from(document.querySelectorAll(selector))
+const menu = pick('.menu'), nav = pick('nav'), dialog = pick('dialog'), input = pick('#q'), hits = pick('#hits')
+const pages = all('main .level2'), links = all('nav a')
+const fold = text => text.normalize('NFKC').toLowerCase()
+const compact = node => node.textContent.replace(/\s+/g,' ').trim()
+const entries = all('main h2,main h3,main h4,main p,main tr,main pre,main li')
+    .filter(node => !node.closest('thead') && !(node.matches('p') && node.closest('li,td')))
+    .map((node,i) => {
+        const group = node.closest('section') || node.closest('main')
+        const title = compact(group.querySelector('h2,h3')).replace(/^\d+\s+/,'')
+        const label = node.matches('tr') ? Array.from(node.cells,compact).join('  ·  ') : compact(node)
+        node.id ||= 'entry-' + i
+        return {node,title,label,text:fold(label),term:fold(compact(node.querySelector('td') || node))}
+    })
+const glossary = "constraint normalization|constraint subsumption|argument-dependent lookup|object lifetime|reference collapsing|coroutine frame|fold expression|deducing this|capture default|init-capture|closure type|materialization|hidden friend|customization point object|deduction guide|structural type|template parameter object|substitution failure|pack indexing|splicing|template for|explicit object parameter|placeholder|type erasure|expression templates|borrowed range|forwarding reference|await_transform|sender|receiver|completion signatures|partial specialization|metafunction|object representation|trivial relocation|immediate function|tag dispatch|accessor policy"
+const byNode = new Map(entries.map(entry => [entry.node,entry]))
+const normalize = word => fold(word).replace(/^[^\p{L}\p{N}]+/u,'') || word
+const catalog = new Map()
+const indexTerm = (word,entry) => entry && word.length > 0 && word.length < 93 && !catalog.has(fold(word)) && catalog.set(fold(word),{...entry,word})
+all('main h3,main h4,main tr td:first-child,main p strong,main li strong').forEach(item => {
+    const owner = byNode.get(item.closest('p,tr,li,h3,h4')) || byNode.get(item.closest('tr,li'))
+    const word = compact(item).replace(/[.。]$/u,'')
+    word.split(' · ').forEach(s => indexTerm(s,owner))
+})
+glossary.split('|').forEach(word => indexTerm(word,entries.find(e => e.text.includes(fold(word)))))
+const terms = Array.from(catalog.values()).sort((a,b) => normalize(a.word).localeCompare(normalize(b.word),'en'))
+const mode = () => hits.classList.contains('index')
+const matchScore = (e, query) => e.term === query ? 0 : e.term.startsWith(query) ? 1 : e.text.includes(query) ? 2 : 3
+const results = query => {
+    const tokens = query.split(/\s+/)
+    const matches = label => tokens.every(t => label.includes(t))
+    return mode() ? terms.filter(e => matches(fold(e.word+' '+e.title))) :
+        query ? entries.filter(e => matches(e.text)).sort((a,b) => matchScore(a,query)-matchScore(b,query)) :
+        entries.filter(e => e.node.matches('h2'))
+}
+const show = () => {
+    const query = fold(input.value.trim())
+    const found = results(query).map(({node,title,label,text,word}) => {
+        const link = document.createElement('a'), section = document.createElement('small')
+        const start = Math.max(0,text.indexOf(query.split(' ')[0])-39)
+        link.href = '#' + node.id
+        section.textContent = title
+        const excerpt = (start ? '…' : '') + label.slice(start,start+170) + (label.length > start+170 ? '…' : '')
+        word ? link.append(Object.assign(document.createElement('b'),{textContent:word}),section) :
+            node.matches('h2,h3,h4') ? link.append(label) : link.append(section,excerpt)
+        link.addEventListener('click',() => {
+            dialog.close()
+            pick('.hit')?.classList.remove('hit')
+            node.classList.add('hit')
+            window.setTimeout(() => node.classList.remove('hit'),2000)
+        })
+        return link
+    })
+    hits.replaceChildren(...(found.length ? found : [Object.assign(document.createElement('p'),{textContent:'No matches'})]))
+    hits.scrollTop = 0
+}
+const toggle = open => {
+    menu.setAttribute('aria-expanded',String(open))
+    nav.classList.toggle('open',open)
+}
+const search = (index=false) => {
+    toggle(false)
+    input.value = index === mode() ? input.value : ''
+    hits.classList.toggle('index',index)
+    pick('#mode').textContent = index ? 'Index' : 'Search'
+    input.placeholder = index ? 'Filter terms and syntax' : 'Find terms, syntax and code'
+    show()
+    dialog.open || dialog.showModal()
+    input.focus()
+    input.select()
+}
+const activate = link => {
+    nav.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    link.setAttribute('aria-current','location')
+    const top = link.offsetTop-nav.scrollTop
+    const outside = top < 0 || top+link.offsetHeight > nav.clientHeight
+    outside && (nav.scrollTop = link.offsetTop - nav.clientHeight/2)
+}
+const current = () => {
+    const threshold = pick('header').offsetHeight+60
+    const i = Math.max(0,pages.findLastIndex(s => s.getBoundingClientRect().top <= threshold))
+    const link = links[i]
+    link && !link.hasAttribute('aria-current') && activate(link)
+}
+pick('#find').addEventListener('click',() => search())
+pick('#terms').addEventListener('click',() => search(true))
+pick('.close').addEventListener('click',() => dialog.close())
+menu.addEventListener('click',() => toggle(!nav.classList.contains('open')))
+nav.addEventListener('click',event => event.target.closest('a') && toggle(false))
+input.addEventListener('input',show)
+input.addEventListener('keydown',event => {
+    event.key === 'Enter' && (event.preventDefault(),hits.querySelector('a')?.click())
+    event.key === 'ArrowDown' && (event.preventDefault(),hits.querySelector('a')?.focus())
+})
+hits.addEventListener('keydown',event => {
+    event.key === 'ArrowDown' && (event.preventDefault(),event.target.nextElementSibling?.focus())
+    event.key === 'ArrowUp' && (event.preventDefault(),(event.target.previousElementSibling || input).focus())
+})
+dialog.addEventListener('click',event => event.target === dialog && dialog.close())
+document.addEventListener('keydown',event => {
+    const shortcut = ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') || (event.key === '/' && !dialog.open)
+    shortcut && (event.preventDefault(),search())
+    event.key === 'Escape' && toggle(false)
+})
+window.addEventListener('scroll',current,{passive:true})
+current()
+        </script>
+    </body>
+</html>

@@ -29,11 +29,12 @@ Integer conversions follow what holds of the value, and `as` serves enum discrim
 
 `usize` has no `From` to or from `u32` and `u64`, and those conversions take the `*_cast` row their value meets. Casts hiding a conversion take its row:
 
-| [INDEX] | [FOUND]                                                         | [REBUILD]                                       |
-| :-----: | :-------------------------------------------------------------- | :---------------------------------------------- |
-|  [01]   | `count as usize`, `index as u32` between integers               | Row the value meets                             |
-|  [02]   | `nalgebra::convert::<i64, f64>(value)`, `simba` primitive casts | `value as f64`, or `f64::from` where it exists  |
-|  [03]   | Integer operands cast apart (`a as f64 - b as f64`)             | Integer math cast once (`a.abs_diff(b) as f64`) |
+| [INDEX] | [FOUND]                                           | [REBUILD]                                                                    |
+| :-----: | :------------------------------------------------ | :--------------------------------------------------------------------------- |
+|  [01]   | `count as usize`, `index as u32` between integers | Row the value meets                                                          |
+|  [02]   | Primitive casts via `nalgebra` or `simba`         | `value as f64`, or `f64::from` where it exists                               |
+|  [03]   | Distance between integer positions                | `a.abs_diff(b) as f64`                                                       |
+|  [04]   | Directed unsigned displacement                    | `a.checked_signed_diff(b)` or widen both to a signed type before subtracting |
 
 ## [02]-[FLOATS]
 
@@ -46,7 +47,7 @@ Float code takes its order, conversions, and formulas from std and package membe
 - Floats become integers through `to_int_checked` mapped to a refusal for input, `to_int_strict` for a proved range, `to_int_saturating` for a clamp
 - Float-to-integer conversions truncate toward zero, and a value read as rounded passes through `round`, `floor`, or `ceil` first
 - Generic float-to-integer bodies bound `f64: FloatToInt<T>` under `convert_float_to_int`
-- Reductions over finite values whose exact bits no reader fixes take `algebraic_*` operators, which reassociate, vectorize, and can differ per call
+- Use ordinary arithmetic for bounds and branch decisions. `algebraic_*` permits NaN from finite inputs and can vary across calls
 - Whole arrays reduce through `ndarray` `sum` and `dot`, and `core::simd` lanes enter beside the benchmark showing their gain
 - Wrapped values (an angle, a longitude) take `rem_euclid`, where `%` keeps the dividend's sign
 - `Unit::try_new_and_get` returns a direction with its norm, and `None` for a norm at or below the caller's threshold
@@ -131,7 +132,7 @@ Numerical methods a package implements (roots, integrals, factorizations, transf
 - Fourier transform outputs are unnormalized, and code scales a forward then inverse round trip by `1 / len`
 - Spatial indexes hold each point's position in the slice they were built from, and results join back to records through it
 
-Sparse systems solved for many value sets over one pattern analyze the pattern once:
+Reuse symbolic analysis while the nonzero pattern stays fixed. Reuse the numerical factor while only the right-hand sides change.
 
 ```rust
 #[derive(Debug)]
@@ -147,15 +148,15 @@ impl Pattern {
         Ok(Self { symbolic: SymbolicLlt::try_new(structure.as_ref(), Side::Lower)?, structure, order })
     }
 
-    pub fn solved(&self, values: &[f64], rhs: &Col<f64>) -> Result<Col<f64>, LltError> {
-        Ok(Llt::try_new_with_symbolic(self.symbolic.clone(), SparseColMat::new_from_argsort(self.structure.clone(), &self.order, values).map_err(LltError::Generic)?.as_ref(), Side::Lower)?.solve(rhs))
+    pub fn factor(&self, values: &[f64]) -> Result<Llt<usize, f64>, LltError> {
+        let matrix = SparseColMat::new_from_argsort(self.structure.clone(), &self.order, values)?;
+        Llt::try_new_with_symbolic(self.symbolic.clone(), matrix.as_ref(), Side::Lower)
     }
 }
 ```
 
-`Pattern::new` sorts entry positions and runs symbolic Cholesky analysis once, and `solved` factors each value set numerically alone:
-- `solved` places `values` through the stored `Argsort`, and `values` follow the order of `entries`
+- Supply `values` in the original order of `entries`. The stored permutation maps them to the sparse columns
 - `new_from_argsort` panics on a `values` length other than the entry count, and callers refuse a value set of another length first
 - `SymbolicLlt` clones share one analysis through an `Arc`
-- `faer::linalg::solvers::Solve` supplies `solve`
+- `Solve::solve_in_place` reuses the right-hand side. Low-level APIs can reuse factor storage and scratch across value sets
 - Value sets that are not positive definite return `LltError::Numeric`, and `LltError::Generic` holds an allocation failure

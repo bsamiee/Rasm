@@ -5,13 +5,11 @@ use rustc_hir::{ImplItem, ImplItemKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_span::{Ident, MacroKind};
 
-use crate::emit;
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(RENAMED_FUNCTION_PARAMS_IN_MACRO: "trait impl methods a local `macro_rules!` expands with parameters the trait names differently");
+use crate::report::emit;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(RENAMED_FUNCTION_PARAMS_IN_MACRO: "trait impl methods a local `macro_rules!` expands with parameters the trait names differently");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx ImplItem<'tcx>) {

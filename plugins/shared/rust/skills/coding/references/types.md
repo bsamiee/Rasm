@@ -123,7 +123,7 @@ pub fn resolved(fallback: Retry, stated: Job) -> Job<Retry> { Job { retry: state
 
 ## [05]-[TYPESTATE]
 
-Records hold what every state shares over a parameter defaulting to the sum of states, and each transition is one `From` impl over a state and its event:
+Keep shared fields on the record. Put each transition on its source state so the event determines the result type.
 
 ```rust
 #[derive(Debug, Clone, From, TryInto)]
@@ -137,32 +137,30 @@ pub enum State {
 pub struct Order<S = State> {
     pub id: Id<Order>,
     pub lines: NEVec<Line>,
-    pub state: S,
+    pub mut(self) state: S,
 }
 
-impl<S> Order<S> {
+impl Order<Placed> {
     #[must_use]
-    pub fn advanced<T, E>(self, event: E) -> Order<T>
-    where T: From<(S, E)> {
-        Order { state: (self.state, event).into(), ..self }
+    pub fn pay(self, receipt: Receipt) -> Order<Paid> {
+        Order { state: Paid { placed: self.state.at, receipt }, ..self }
     }
+}
 
+impl Order {
     pub fn narrowed<T>(self) -> Result<Order<T>, Self>
-    where T: TryFrom<S, Error = TryIntoError<S>> {
+    where T: TryFrom<State, Error = TryIntoError<State>> {
         match T::try_from(self.state) {
             Ok(state) => Ok(Order { state, ..self }),
             Err(refused) => Err(Order { state: refused.input, ..self }),
         }
     }
 }
-
-impl From<(Placed, Receipt)> for Paid {
-    fn from((Placed { at }, receipt): (Placed, Receipt)) -> Self { Self { placed: at, receipt } }
-}
 ```
 
-`Placed { at }` and `Paid { placed, receipt }` are the state records, and `stored.narrowed::<Placed>().map(|placed| placed.advanced::<Paid, _>(receipt))` returns an `Order<Paid>`, or the stored order unchanged:
-- `advanced` accepts each pair an impl joins, and a paid order has no successor
+`stored.narrowed::<Placed>().map(|placed| placed.pay(receipt))` returns a paid order or the original order.
+
+- Only `Order<Placed>` accepts payment. `T: From<(S, E)>` also accepts the tuple as a new state through `From<T> for T`
 - `narrowed` returns an order in another state whole as its `Err`, its state read back from the `input` field of `derive_more`'s `TryIntoError`
 - Operations valid in one state take its type alone (`fn refund(order: &Order<Paid>, ..)`)
 - Stores and consumers reading the state at each use hold `Order`, its default `State` matched once

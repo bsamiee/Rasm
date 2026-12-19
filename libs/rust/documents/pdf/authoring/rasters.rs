@@ -1,3 +1,4 @@
+use core::cell::OnceCell;
 use core::iter;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -15,10 +16,10 @@ use tiff::decoder::ifd::Value;
 use tiff::decoder::{Decoder, DecodingResult, Limits};
 use tiff::tags::{PlanarConfiguration, ResolutionUnit, Tag};
 use tiff::{ColorType, TiffError, TiffFormatError, TiffResult, TiffUnsupportedError};
-use uom::si::f64::{Length, Ratio};
+use uom::si::f64::Length;
 use uom::si::length::{centimeter, inch, point_computer};
-use uom::si::ratio::ratio;
 
+use crate::proofs::per_point;
 use crate::{PdfError, Refusal};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -48,7 +49,7 @@ impl CustomImage for Frame {
 }
 
 pub(crate) enum Raster {
-    Encoded { image: Image, bytes: Arc<[u8]> },
+    Encoded { image: Image, bytes: Arc<[u8]>, pixels: OnceCell<RgbaImage> },
     Frame(Frame),
     Pixels(RgbaImage),
 }
@@ -58,7 +59,9 @@ pub(crate) enum Raster {
 pub(crate) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
     let encoded = |read: fn(Data, bool) -> Result<Image, String>| {
         let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes.clone());
-        read(shared.into(), false).map(|image| Raster::Encoded { image, bytes: bytes.clone() }).map_err(|message| PdfError::Named { name: message.into(), refusal: Refusal::Decode })
+        read(shared.into(), false)
+            .map(|image| Raster::Encoded { image, bytes: bytes.clone(), pixels: OnceCell::new() })
+            .map_err(|message| PdfError::Named { name: message.into(), refusal: Refusal::Decode })
     };
     match image::guess_format(bytes)? {
         ImageFormat::Tiff => frames(bytes)?.next().0.map(|(_, raster)| raster),
@@ -114,11 +117,12 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             (DecodingResult::U16(wide), 16) => Ok((wide.iter().flat_map(|sample| sample.to_be_bytes()).collect(), BitsPerComponent::Sixteen)),
             _ => Err(TiffUnsupportedError::UnsupportedBitsPerChannel(depth)),
         }?;
-        let (color_channel, alpha_channel) = if pixel == painted {
-            (bytes.into(), None)
-        } else {
-            let halves = bytes.chunks_exact(pixel).map(|samples| samples.split_at(painted));
-            (halves.clone().flat_map(|(colors, _)| colors).copied().collect::<Vec<u8>>().into(), Some(halves.flat_map(|(_, alphas)| alphas).copied().collect::<Vec<u8>>().into()))
+        let (color_channel, alpha_channel) = match pixel {
+            stride if stride == painted => (bytes.into(), None),
+            stride => {
+                let halves = bytes.chunks_exact(stride).map(|samples| samples.split_at(painted));
+                (halves.clone().flat_map(|(colors, _)| colors).copied().collect::<Vec<u8>>().into(), Some(halves.flat_map(|(_, alphas)| alphas).copied().collect::<Vec<u8>>().into()))
+            }
         };
         Ok((Size::new(across, down), Raster::Frame(Frame { color_channel, alpha_channel, bits_per_component, size, icc_profile, color_space })))
     };
@@ -135,23 +139,37 @@ pub(crate) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> 
         Raster::Pixels(pixels) => pixels.dimensions(),
     };
     cap.map_or((width, height), |density| {
-        let limited = |pixels: u32, paper: f64| {
-            let measure: Ratio = Length::new::<point_computer>(paper) * *density;
-            measure.get::<ratio>().ceil().to_int_saturating::<u32>().clamp(1, pixels.max(1))
-        };
+        let scale = per_point(density);
+        let limited = |pixels: u32, paper: f64| (paper * scale).ceil().to_int_saturating::<u32>().clamp(1, pixels.max(1));
         (limited(width, placed.width), limited(height, placed.height))
     })
 }
 
 pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut Resizer) -> Result<Image, PdfError> {
+    fn encoded(bytes: Vec<u8>) -> Data {
+        #[cfg(target_endian = "little")]
+        let bytes = {
+            let mut payload = bytes;
+            payload.as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.reverse());
+            payload
+        };
+        Data::from(bytes)
+    }
+    let mut rgba = |source: &RgbaImage| {
+        let pixels = match source.dimensions() {
+            dimensions if dimensions == (across, down) => source.as_raw().clone(),
+            _ => {
+                let mut pixels = RgbaImage::new(across, down);
+                resizer.resize(source, &mut pixels, None::<&ResizeOptions>)?;
+                pixels.into_raw()
+            }
+        };
+        Ok::<_, PdfError>(Image::from_rgba8(pixels, across, down))
+    };
     match raster {
         Raster::Encoded { image, .. } if image.size() == (across, down) => Ok(image.clone()),
-        Raster::Encoded { bytes, .. } => image(&Raster::Pixels(image::load_from_memory(bytes)?.into_rgba8()), (across, down), resizer),
-        Raster::Pixels(source) => {
-            let mut pixels = RgbaImage::new(across, down);
-            resizer.resize(source, &mut pixels, None::<&ResizeOptions>)?;
-            Ok(Image::from_rgba8(pixels.into_raw(), across, down))
-        }
+        Raster::Encoded { bytes, pixels, .. } => rgba(pixels.get_or_try_init(|| image::load_from_memory(bytes).map(image::DynamicImage::into_rgba8))?),
+        Raster::Pixels(source) => rgba(source),
         Raster::Frame(held) => {
             let (width, height) = held.size;
             let mut scaled = |pixel_type: PixelType, samples: &[u8]| -> Result<Vec<u8>, PdfError> {
@@ -170,7 +188,7 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
                     BitsPerComponent::Eight => scaled(byte, channel.as_ref()).map(Data::from),
                     BitsPerComponent::Sixteen => {
                         let samples = channel.as_ref().as_chunks::<2>().0.iter().copied().map(u16::from_be_bytes).collect::<Vec<_>>();
-                        Ok(Data::from(bytemuck::cast_slice::<_, u16>(&scaled(word, bytemuck::cast_slice(&samples))?).iter().copied().flat_map(u16::to_be_bytes).collect::<Vec<_>>()))
+                        scaled(word, bytemuck::cast_slice(&samples)).map(encoded)
                     }
                 }
             };

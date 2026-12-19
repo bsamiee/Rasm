@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "testing"
-path = "main.rs"
+path = "testing.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -17,7 +17,6 @@ fs-err       = { workspace = true, features = ["tokio"] }
 rasm-testing = { workspace = true }
 rstest       = { workspace = true }
 tempfile     = { workspace = true }
-thiserror    = { workspace = true }
 tokio        = { workspace = true, features = ["macros", "rt"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------

@@ -14,7 +14,10 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{Ty, TyKind, TypeVisitableExt as _};
 use rustc_span::Symbol;
 
-use crate::{emit, expanded_externally, helper_arguments, is_text, item_path, paths, pointee, result_parts};
+use crate::definitions::{helper_arguments, item_path, paths};
+use crate::origins::expanded_externally;
+use crate::report::emit;
+use crate::types::{is_text, pointee, result_parts};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

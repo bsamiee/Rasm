@@ -1,29 +1,37 @@
+use std::collections::BTreeSet;
+
 use hayro_syntax::object::dict::keys::{FORM, RESOURCES, SUBTYPE, XOBJECT};
 use lopdf::{Dictionary, Object, ObjectId};
 use pdf_oxide::editor::DocumentEditor;
 
+use crate::objects::{entry, nested};
 use crate::{Document, PdfError};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn edited<T>(document: &Document, edit: impl FnOnce(&mut DocumentEditor) -> pdf_oxide::Result<T>) -> Result<(Document, T), PdfError> {
-    let mut editor = crate::editor(document)?;
+    let mut editor = document.editor()?;
     let outcome = edit(&mut editor)?;
-    Ok((crate::sealed(document, editor.save_to_bytes()?)?, outcome))
+    Ok((document.sealed(editor.save_to_bytes()?)?, outcome))
 }
 
-#[stacksafe::stacksafe]
-fn forms(structure: &lopdf::Document, resources: &Dictionary, found: imbl::OrdSet<ObjectId>) -> Result<imbl::OrdSet<ObjectId>, lopdf::Error> {
-    crate::nested(structure, resources, &[XOBJECT])?.into_iter().flat_map(Dictionary::iter).try_fold(found, |found, (_, object)| match structure.dereference(object)? {
-        (Some(id), Object::Stream(form)) if !found.contains(&id) && matches!(crate::entry(structure, &form.dict, SUBTYPE)?, Some(Object::Name(subtype)) if subtype == FORM) =>
-            crate::nested(structure, &form.dict, &[RESOURCES])?.into_iter().try_fold(found.update(id), |found, held| forms(structure, held, found)),
-        _ => Ok(found),
-    })
+fn forms<'source>(structure: &lopdf::Document, roots: impl IntoIterator<Item = Result<&'source Dictionary, lopdf::Error>>) -> Result<BTreeSet<ObjectId>, lopdf::Error> {
+    #[stacksafe::stacksafe]
+    fn visit(structure: &lopdf::Document, resources: &Dictionary, found: &mut BTreeSet<ObjectId>) -> Result<(), lopdf::Error> {
+        nested(structure, resources, &[XOBJECT])?.into_iter().flat_map(Dictionary::iter).try_for_each(|(_, object)| match structure.dereference(object)? {
+            (Some(id), Object::Stream(form)) if matches!(entry(structure, &form.dict, SUBTYPE)?, Some(Object::Name(subtype)) if subtype == FORM) && found.insert(id) =>
+                nested(structure, &form.dict, &[RESOURCES])?.into_iter().try_for_each(|held| visit(structure, held, found)),
+            _ => Ok(()),
+        })
+    }
+    let mut found = BTreeSet::new();
+    roots.into_iter().try_for_each(|root| visit(structure, root?, &mut found))?;
+    Ok(found)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) mod annotations;
-pub(crate) mod assembly;
-pub(crate) mod overlay;
-pub(crate) mod signing;
+pub mod annotations;
+pub mod assembly;
+pub mod overlay;
+pub mod signing;

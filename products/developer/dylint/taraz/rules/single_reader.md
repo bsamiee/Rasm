@@ -1,18 +1,14 @@
 # [SINGLE_READER]
 
-Reports crate-private free items and inherent methods with one reference site when their declarations can move to the reader.
+Reports a private function, inherent method, constant, or static when its single expression can move to its only reference site.
 
 ## [01]-[REASON]
 
-One reference can use the item where it is read. Distinct references can share one definition, including references within the same function.
+Inline a calculation at its only use. Distinct sites can share a definition even inside the same function.
 
-Local enum dispatch can select separate implementations in the same module. Each implementation owns the callbacks and functions that carry out its branch.
+Local bindings, statement sequences, loops, and explicit unsafe blocks keep their own scope and evaluation order. A decision over a workspace enum belongs with its operation. Resource release and dispatch across foreign operations also keep their definition.
 
-Scopes that own a local recursive function keep it alongside the operation that invokes it.
-
-Inherent methods that coordinate distinct foreign operations stay with the type that owns their cleanup.
-
-Items read once inside a closure stay where moving their body to that read nests the reader past the 3 levels of `NESTED_LOGIC`, as no rewrite removes the level of a callback its owner runs the step in (`send_modify(|state| state.heard(event))`).
+The rule uses the authored body inside an async function's generated future. It counts the nesting at every candidate reference, including a direct call. Keep the definition when its body and destination would exceed the limit in `NESTED_LOGIC`.
 
 ## [02]-[REWRITE]
 

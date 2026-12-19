@@ -1,13 +1,20 @@
-use core::iter;
-use std::io::{self, BufRead as _, BufReader, PipeReader, PipeWriter, Write as _};
-use std::process::{Child, Command, Stdio};
+use core::fmt;
+use std::io::{self, Read as _};
+use std::process::Stdio;
 
+use csv::StringRecord;
+use futures::{TryStreamExt as _, stream};
 use itertools::iproduct;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest, must};
-use serde::{Deserialize, Serialize};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench_terminal::records::Record;
+use serde::Deserializer as _;
+use serde::de::{Error as _, IgnoredAny, SeqAccess, Visitor};
 use strum::{IntoStaticStr, VariantArray};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::process::{ChildStdin, ChildStdout};
+use tokio::time::timeout;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+use super::{Peer, RESPONSE_LIMIT};
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -17,107 +24,107 @@ enum Format {
 }
 
 impl Format {
-    fn parsed(self, response: &io::Result<Vec<u8>>) -> Result<(&[u8], Vec<Record>), Refused> {
-        let written = response.as_ref().or_refuse("records stream back")?;
-        let parsed = match self {
-            Self::Csv => csv::ReaderBuilder::new()
-                .has_headers(false)
-                .from_reader(written.as_slice())
-                .deserialize::<(usize, String, usize, String)>()
-                .map(|row| row.map(|(id, label, height, unit)| Record { id, label, dimension: Dimension { height, unit } }).or_refuse("CSV row decodes"))
-                .collect::<Result<Vec<Record>, _>>(),
-            Self::Json => decoded(&[b"[".as_slice(), written.strip_prefix(b"  },").or_refuse("JSON response opens on the prior record's close")?, b"  }]".as_slice()].concat(), "JSON records decode"),
-        }?;
-        Ok((written, parsed))
+    fn record_lines(self) -> serde_json::Result<usize> {
+        match self {
+            Self::Csv => Ok(1),
+            Self::Json => serde_json::to_string_pretty(&Record::new(0)).map(|wire| wire.lines().count()),
+        }
+    }
+
+    fn decoded(self, written: &[u8], count: usize) -> Result<(), Refused> {
+        match self {
+            Self::Csv => {
+                let mut rows = csv::ReaderBuilder::new().has_headers(false).from_reader(written);
+                let mut row = StringRecord::new();
+                (0..count).try_for_each(|id| {
+                    Refused::unless(rows.read_record(&mut row).or_refuse("CSV row reads")?, "one parsed record per requested record")?;
+                    let record: Record<&str> = row.deserialize(None).or_refuse("CSV row decodes")?;
+                    Refused::unless(record.agrees(id), "parsed output equals the records")
+                })?;
+                Refused::unless(!rows.read_record(&mut row).or_refuse("CSV row reads")?, "one parsed record per requested record")
+            }
+            Self::Json => {
+                let records = written.strip_prefix(b"  },").or_refuse("JSON response opens on the prior record's close")?;
+                let source = b"[".as_slice().chain(records).chain(b"  }]".as_slice());
+                let mut json = serde_json::Deserializer::from_reader(source);
+                json.deserialize_seq(Records(count)).and_then(|()| json.end()).or_refuse("JSON records decode and equal the requested records")
+            }
+        }
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+struct Records(usize);
 
-const LABELS: [&str; 4] = ["梁", "سطح", "עמוד", "床,\"slab\""];
-const FOLDER: &str = env!("CARGO_TARGET_TMPDIR");
+impl<'de> Visitor<'de> for Records {
+    type Value = ();
 
-// --- [MODELS] --------------------------------------------------------------------------
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { write!(formatter, "{} requested records in order", self.0) }
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
-struct Dimension {
-    height: usize,
-    unit: String,
+    fn visit_seq<A>(self, mut seq: A) -> Result<(), A::Error>
+    where A: SeqAccess<'de> {
+        (0..self.0).try_for_each(|id| match seq.next_element::<Record<String>>()? {
+            Some(record) if record.agrees(id) => Ok(()),
+            Some(record) => Err(A::Error::custom(format_args!("unexpected record {record:?} at index {id}"))),
+            None => Err(A::Error::invalid_length(id, &self)),
+        })?;
+        match seq.next_element::<IgnoredAny>()? {
+            None => Ok(()),
+            Some(_) => Err(A::Error::invalid_length(self.0 + 1, &self)),
+        }
+    }
 }
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
-struct Record {
-    id: usize,
-    label: String,
-    dimension: Dimension,
-}
-
-impl Record {
-    fn new(id: usize) -> Self { Self { id, label: LABELS[id % LABELS.len()].to_owned(), dimension: Dimension { height: 100 + id % 997, unit: "mm".to_owned() } } }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Peer {
-    child: Child,
-    request: PipeWriter,
-    response: PipeReader,
-    command: Vec<u8>,
+struct Session {
+    request: ChildStdin,
+    response: BufReader<ChildStdout>,
+    count: usize,
+    command: String,
     lines: usize,
     format: Format,
-    expected: Vec<Record>,
+    peer: Peer,
 }
 
-impl Drop for Peer {
-    fn drop(&mut self) { drop(self.child.kill().and_then(|()| self.child.wait())); }
+impl Session {
+    fn open(format: Format, count: usize) -> io::Result<Self> {
+        let mut peer = Peer::spawn(env!("CARGO_BIN_EXE_console-peer"), |command| {
+            _ = command.args(["--format", format.into()]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        })?;
+        let (mut request, response) = peer.child.stdin.take().zip(peer.child.stdout.take()).ok_or(io::ErrorKind::BrokenPipe)?;
+        let mut response = BufReader::new(response);
+        let lines = format.record_lines().map_err(io::Error::other)?;
+        let priming = lines + usize::from(matches!(format, Format::Csv));
+        peer.runtime.block_on(exchange(&mut request, &mut response, b"1\n", priming))?;
+        Ok(Self { request, response, count, command: format!("{count}\n"), lines: lines * count, format, peer })
+    }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn exchange(mut request: &PipeWriter, response: &PipeReader, command: &[u8], lines: usize) -> io::Result<Vec<u8>> {
-    let mut reader = BufReader::new(response);
-    request.write_all(command)?;
-    iter::repeat_n((), lines).try_fold(Vec::new(), |mut written, ()| {
-        reader.read_until(b'\n', &mut written).and_then(|read| match read {
-            0 => Err(io::ErrorKind::UnexpectedEof.into()),
-            _ => Ok(written),
-        })
+async fn exchange(request: &mut ChildStdin, response: &mut BufReader<ChildStdout>, command: &[u8], lines: usize) -> io::Result<Vec<u8>> {
+    let mut written = Vec::new();
+    let receiving = stream::try_unfold((lines, response, &mut written), async |(remaining, reader, buffer)| match remaining {
+        0 => Ok(None),
+        _ => match reader.read_until(b'\n', buffer).await? {
+            0 => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+            _ => Ok(Some(((), (remaining - 1, reader, buffer)))),
+        },
     })
+    .try_collect::<()>();
+    timeout(RESPONSE_LIMIT, async {
+        request.write_all(command).await?;
+        receiving.await
+    })
+    .await??;
+    Ok(written)
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    Case::new(
+pub(super) fn cases() -> impl Iterator<Item = Case> {
+    Case::stateful(
         iproduct!(Format::VARIANTS, [1_024, 131_072]),
         |(&format, records)| Id::new("console-run", format.into(), Size::new(records, "records")),
-        |(&format, records)| {
-            let (response, written) = must(io::pipe());
-            let (requested, request) = must(io::pipe());
-            let child = must(
-                Command::new(env!("CARGO_BIN_EXE_console-peer"))
-                    .args(["--log-target", "stderr", "--log-level", "off", "--sdk-disabled", "true", "--color", "never", "--format", format.into()])
-                    .env_clear()
-                    .envs([("HOME", FOLDER), ("TMPDIR", FOLDER)])
-                    .current_dir(FOLDER)
-                    .stdin(requested)
-                    .stdout(written)
-                    .stderr(Stdio::null())
-                    .spawn(),
-            );
-            let count = must(usize::try_from(records));
-            let lines = match format {
-                Format::Csv => 1,
-                Format::Json => must(serde_json::to_string_pretty(&Record::new(0))).lines().count(),
-            };
-            must(exchange(&request, &response, b"1\n", lines + usize::from(matches!(format, Format::Csv))));
-            Peer { child, request, response, command: format!("{count}\n").into_bytes(), lines: lines * count, format, expected: Vec::from_fn(count, Record::new) }
-        },
-        |peer| exchange(&peer.request, &peer.response, &peer.command, peer.lines),
-        |peer, response| {
-            let (written, parsed) = peer.format.parsed(response)?;
-            Refused::equal(parsed.len(), peer.expected.len(), "one parsed record per requested record")?;
-            Refused::unless(parsed == peer.expected, "parsed output equals the records").map(|()| digest([written]))
+        |(&format, records)| must(Session::open(format, must(usize::try_from(records)))),
+        |session| session.peer.runtime.block_on(exchange(&mut session.request, &mut session.response, session.command.as_bytes(), session.lines)),
+        |session, response| {
+            let written = response.as_ref().or_refuse("records stream back")?;
+            session.format.decoded(written, session.count).map(|()| digest([written]))
         },
     )
     .map(Case::pooled)

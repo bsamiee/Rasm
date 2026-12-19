@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "workbooks"
-path = "main.rs"
+path = "workbooks.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ rstest           = { workspace = true }
 rust_xlsxwriter  = { workspace = true }
 secrecy          = { workspace = true }
 serde            = { workspace = true }
-thiserror        = { workspace = true }
+derive_more      = { workspace = true }
 umya-spreadsheet = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

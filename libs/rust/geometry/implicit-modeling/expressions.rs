@@ -8,9 +8,9 @@ use fidget::shapes::Blend;
 use fidget::var::Var;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Affine3, Matrix3, Point3, Vector3};
-use statrs::statistics::{Data, OrderStatistics as _};
 
-use crate::{Evaluation, Field, ImplicitError, Shape, sample};
+use crate::sampling::sample;
+use crate::{Evaluation, Field, ImplicitError, Shape};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,21 +63,54 @@ impl UnitCell {
 pub fn lattice(kind: Lattice, cell: UnitCell) -> Tree { nodal(kind).remap_affine(cell.phase) }
 
 pub fn solid(evaluation: &Evaluation<'_>, kind: Lattice, cell: UnitCell, form: Form, density: impl Into<Tree>, resolution: NonZero<u16>) -> Result<Tree, ImplicitError> {
+    let nodal = nodal(kind);
     let tree = match form {
-        Form::Network => nodal(kind),
-        Form::Sheet => nodal(kind).abs(),
+        Form::Network => nodal,
+        Form::Sheet => nodal.abs(),
     };
-    let count = NonZero::<u32>::from(resolution).get();
+    let count = resolution.get();
     let step = TAU / f64::from(count);
     let grid = iproduct!(0..count, 0..count, 0..count).map(|(x, y, z)| Point3::new(x, y, z).map(|index| (f64::from(index) + 0.5) * step));
-    let mut levels = Data::new(sample::<f64>(&Shape::from(Field { origin: Point3::origin(), tree: tree.clone() }), evaluation, grid)?);
-    let base = levels.quantile(0.0).cast::<f32>();
-    let scaled = Tree::constant(f32::from(resolution.get())) * density;
+    let mut levels = sample::<f64>(&Shape::from(Field { origin: Point3::origin(), tree: tree.clone() }), evaluation, grid)?;
+    let mut knots = vec![0.0; usize::from(count) + 1];
+    let (min, max) = levels.iter().copied().minmax_by(f64::total_cmp).into_option().unwrap_or_default();
+    knots[0] = min.cast::<f32>();
+    knots[usize::from(count)] = max.cast::<f32>();
+    let interior = &mut knots[1..usize::from(count)];
+    let stride = usize::from(count).pow(2);
+    match evaluation.threads {
+        None => quantiles(&mut levels, interior, 1, stride, count, usize::MAX),
+        Some(pool) => pool.run(|| quantiles(&mut levels, interior, 1, stride, count, evaluation.batch.get())),
+    }
+    let scaled = Tree::from(f32::from(count)) * density;
     Ok(tree.remap_affine(cell.phase)
-        - (0..=resolution.get())
-            .map(|knot| (knot, levels.quantile(f64::from(knot) / f64::from(count)).cast::<f32>()))
-            .array_windows()
-            .fold(Tree::constant(base), |graded, [(knot, low), (_, high)]| graded + (high - low) * (scaled.clone() - f32::from(knot)).max(0.0_f32).min(1.0_f32)))
+        - (0..count).zip(knots.array_windows()).fold(Tree::from(knots[0]), |graded, (knot, &[low, high])| graded + (high - low) * scaled.sub(f32::from(knot)).max(0.0_f32).min(1.0_f32)))
+}
+
+fn quantiles(levels: &mut [f64], knots: &mut [f32], first: u16, stride: usize, count: u16, parallel_threshold: usize) {
+    let middle = knots.len() / 2;
+    let (lower_knots, remaining) = knots.split_at_mut(middle);
+    remaining.split_first_mut().into_iter().for_each(|(slot, upper_knots)| {
+        let rank = (middle + 1) * stride;
+        let (preceding, upper, _) = levels.select_nth_unstable_by(rank, f64::total_cmp);
+        let lower = preceding.iter().copied().max_by(f64::total_cmp).unwrap_or(*upper);
+        let knot = first + middle.strict_cast::<u16>();
+        let fraction = (1.0 + f64::from(knot) / f64::from(count)) / 3.0;
+        *slot = fraction.mul_add(*upper - lower, lower).cast::<f32>();
+        let size = levels.len();
+        let (below, above) = levels.split_at_mut(rank);
+        let mut left = || quantiles(below, lower_knots, first, stride, count, parallel_threshold);
+        let mut right = || quantiles(above, upper_knots, knot + 1, stride, count, parallel_threshold);
+        match size {
+            size if size > parallel_threshold => {
+                rayon::join(left, right);
+            }
+            _ => {
+                left();
+                right();
+            }
+        }
+    });
 }
 
 #[must_use]

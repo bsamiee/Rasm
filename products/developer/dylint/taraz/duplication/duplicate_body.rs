@@ -1,5 +1,6 @@
 use core::ops::ControlFlow;
 use core::{iter, mem};
+use std::rc::Rc;
 
 use clippy_utils::res::MaybeQPath as _;
 use clippy_utils::source::snippet;
@@ -21,13 +22,17 @@ use rustc_trait_selection::regions::test_region_obligations;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 use rustc_type_ir::Upcast as _;
 
-use super::{Bodies, ordered_groups, owner, substitute_types};
-use crate::{constructed, derived_impl, emit, expanded_externally, impl_owner, is_error, item_path, literal_or_const, parameter};
+use crate::bodies::{constructed, literal_or_const, parameter};
+use crate::definitions::{impl_owner, item_path};
+use crate::duplication::equivalence::{Bodies, ordered_groups, owner, substitute_types};
+use crate::origins::{derived_impl, expanded_externally};
+use crate::report::emit;
+use crate::types::is_error;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(|_, _| Pass<'tcx> {
-    bodies: Bodies<'tcx>,
+lint!(|_, shared| Pass<'tcx> {
+    bodies: Rc<Bodies<'tcx>> = shared.bodies.clone(),
 };
     DUPLICATE_BODY: "functions and methods that repeat the body and signature of another function",
     PARAMETERIZABLE_BODY: "functions that repeat another function's body with other literals or constants, or with one other type",
@@ -132,25 +137,24 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         fn clustered<T>(
             tcx: TyCtxt<'_>,
-            buckets: impl Iterator<Item = Vec<LocalDefId>>,
+            mut buckets: impl Iterator<Item = Vec<LocalDefId>>,
             mut varied: impl FnMut(LocalDefId, LocalDefId) -> Option<T>,
         ) -> impl Iterator<Item = (Vec<LocalDefId>, Option<T>)>
         where
             T: Clone + PartialEq,
         {
             let expansion = move |function: LocalDefId| tcx.def_span(function).macro_backtrace().last().and_then(|expansion| expansion.macro_def_id);
-            let mut pending = buckets.enumerate().flat_map(|(bucket, functions)| functions.into_iter().map(move |function| (bucket, function))).collect::<Vec<_>>();
+            let mut pending = Vec::new();
             iter::from_fn(move || {
-                let &(bucket, root) = pending.first()?;
+                let root = pending.first().copied().or_else(|| {
+                    pending.extend(buckets.find(|functions| !functions.is_empty())?);
+                    pending.first().copied()
+                })?;
                 let written = expansion(root);
                 let mut shared = None;
                 let mut joins = |found: T| *shared.get_or_insert_with(|| found.clone()) == found;
-                let functions = pending
-                    .extract_if(..pending.partition_point(|&(held, _)| held == bucket), |&mut (_, function)| {
-                        function == root || (written.is_none() || expansion(function) != written) && varied(root, function).is_some_and(&mut joins)
-                    })
-                    .map(|(_, function)| function)
-                    .collect();
+                let functions =
+                    pending.extract_if(.., |&mut function| function == root || (written.is_none() || expansion(function) != written) && varied(root, function).is_some_and(&mut joins)).collect();
                 Some((functions, shared))
             })
         }
@@ -166,13 +170,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let tcx = cx.tcx;
             let (earlier_contract, later_contract) =
                 (owner(tcx, earlier) == owner(tcx, later) && substantive(tcx, earlier)).then(|| bodies.callable(tcx, earlier).zip(bodies.callable(tcx, later)))??;
-            let [from_types, to_types] = [&earlier_contract, &later_contract]
-                .map(|contract| contract.signature.skip_binder().inputs_and_output.iter().flat_map(Ty::walk).filter_map(GenericArg::as_type).filter(|held| held.is_adt()).collect::<FxIndexSet<_>>());
+            let [from_types, to_types] = [earlier_contract.declaration.0, later_contract.declaration.0]
+                .map(|signature| signature.skip_binder().inputs_and_output.iter().flat_map(Ty::walk).filter_map(GenericArg::as_type).filter(|held| held.is_adt()).collect::<FxIndexSet<_>>());
             let swapped = |from: Ty<'tcx>, to: Ty<'tcx>| move |held: Ty<'tcx>| (held == to).then_some(from);
-            let (from, to) = (&from_types - &to_types).into_iter().sorted_by_key(|held| held.walk().count()).cartesian_product(&to_types - &from_types).find(|&(from, to)| {
-                from.ty_adt_def() != to.ty_adt_def()
-                    && substitute_types(tcx, (later_contract.signature, later_contract.clauses), swapped(from, to)) == (earlier_contract.signature, earlier_contract.clauses)
-            })?;
+            let (from, to) = (&from_types - &to_types)
+                .into_iter()
+                .sorted_by_key(|held| held.walk().count())
+                .cartesian_product(&to_types - &from_types)
+                .find(|&(from, to)| from.ty_adt_def() != to.ty_adt_def() && substitute_types(tcx, later_contract.declaration, swapped(from, to)) == earlier_contract.declaration)?;
             let symbolic = Ty::new_param(tcx, 0, Symbol::intern("S"));
             let ctor_of = |held: Ty<'tcx>, adt: Ty<'tcx>| matches!(*held.kind(), ty::FnDef(ctor, _) if adt.ty_adt_def().is_some_and(|built| built.did() == tcx.parent(ctor)));
             bodies.equal(
@@ -272,15 +277,21 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         let mut compared = FxHashMap::default();
         let groups = clustered(tcx, ordered_groups(functions.iter().map(|(function, contract)| (contract, *function))).map(|(_, bucket)| bucket), |kept, function| {
             let differences = bodies.equal(cx, kept, function, literal_difference, |first, second| first == second)?;
-            compared.entry((kept, function)).insert_entry(differences).get().is_empty().then_some(())
+            match &differences {
+                [] => Some(()),
+                _ => {
+                    compared.insert((kept, function), differences);
+                    None
+                }
+            }
         })
         .collect::<Vec<_>>();
         groups.iter().filter(|(group, _)| matches!(group, [first, _, ..] if !is_const_evaluatable(tcx, tcx.typeck(*first), value(tcx, *first)))).for_each(|(group, _)| _ = duplicated(cx, group));
         let distinct = groups.iter().filter_map(|(group, _)| group.first()).collect::<FxHashSet<_>>();
-        let shaped = functions.iter().filter(|(function, _)| distinct.contains(function)).map(|(function, contract)| {
+        let shaped = functions.iter().filter(|(function, _)| distinct.contains(function)).map(|&(function, contract)| {
             let mut hasher = SpanlessHash::new(cx);
-            hasher.hash_body(tcx.hir_body_owned_by(*function).id());
-            ((hasher.finish(), contract.attributes), *function)
+            hasher.hash_body(tcx.hir_body_owned_by(function).id());
+            ((hasher.finish(), contract.attributes), function)
         });
         let names = |listed: &[LocalDefId]| listify(listed, |&function| format!("`{}`", item_path(cx, function.to_def_id())));
         let representatives = groups.iter().filter_map(|(group, _)| group.first()).filter_map(|&root| Some((bodies.callable(tcx, root)?, root)));

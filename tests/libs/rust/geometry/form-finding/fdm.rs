@@ -1,153 +1,151 @@
 use core::iter;
 
 use approx::assert_abs_diff_eq;
-use nalgebra::{DVector, Point3, Vector3};
+use itertools::Itertools as _;
+use nalgebra::{DVector, DVectorView, Point3, Vector3};
+use nonempty_collections::NEVec;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
-use rasm_form_finding::{Network, Node, densities};
+use rasm_form_finding::{Form, FormError, Network, Node, densities};
 use rstest::rstest;
 
-use crate::{Failure, GroundedNet, grounded_network};
+use crate::errors::Failure;
+use crate::fixtures::{GroundedNet, chain_network, grounded_network, nodal_residuals, span_network, star_network};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[test]
-fn two_span_point_loaded_cable_matches_closed_form() -> Result<(), Failure> {
+fn two_span_point_loaded_cable_matches_closed_form() -> Result<(), NEVec<FormError>> {
     let (density, load) = (4.5, 6.0);
-    let network = Network::new(
-        vec![Node::Support(Point3::new(-1.0, 0.0, 0.0)), Node::Free { position: Point3::origin(), load: Vector3::new(0.0, 0.0, -load) }, Node::Support(Point3::new(1.0, 0.0, 0.0))],
-        vec![[0, 1], [1, 2]],
-    )?;
-    let form = densities::equilibrium(&network, DVector::from_vec(vec![density, density]).as_view())?;
+    let network = span_network(Point3::origin(), Vector3::z() * -load)?;
+    let form = densities::equilibrium(&network, [density; 2].as_slice().into())?;
     let expected_z = -load / (2.0 * density);
     let expected_len = 1.0_f64.hypot(expected_z);
     assert_abs_diff_eq!(form.positions[1].coords.as_slice(), [0.0, 0.0, expected_z].as_slice(), epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.lengths[0], expected_len, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.forces[0], density * expected_len, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.reactions[0].as_slice(), [-density, 0.0, load * 0.5].as_slice(), epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.reactions[2].as_slice(), [density, 0.0, load * 0.5].as_slice(), epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.reactions[1].as_slice(), [0.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-12);
+    assert_abs_diff_eq!(form.lengths.as_slice(), [expected_len; 2].as_slice(), epsilon = 1.0e-12);
+    assert_abs_diff_eq!(form.forces.as_slice(), [density * expected_len; 2].as_slice(), epsilon = 1.0e-12);
+    let reactions = [Vector3::new(-density, 0.0, load * 0.5), Vector3::zeros(), Vector3::new(density, 0.0, load * 0.5)];
+    form.reactions.iter().zip_eq(reactions).for_each(|(actual, expected)| {
+        assert_abs_diff_eq!(actual.as_slice(), expected.as_slice(), epsilon = 1.0e-12);
+    });
     Ok(())
 }
 
 #[rstest]
 #[case::hanging_tension(2.0, 1.5)]
 #[case::funicular_compression(-2.0, 1.5)]
-fn discrete_parabolic_funicular_matches_exact_quadratic(#[case] density: f64, #[case] load: f64) -> Result<(), Failure> {
-    let interior = 5_usize;
-    let nodes = (0..=interior + 1)
-        .map(|index| match index {
-            0 => Node::Support(Point3::new(0.0, 0.0, 0.0)),
-            last if last == interior + 1 => Node::Support(Point3::new(6.0, 0.0, 0.0)),
-            _ => Node::Free { position: Point3::origin(), load: Vector3::new(0.0, 0.0, -load) },
-        })
-        .collect();
-    let edges: Vec<[usize; 2]> = (0..=interior).map(|index| [index, index + 1]).collect();
-    let network = Network::new(nodes, edges)?;
-    let form = densities::equilibrium(&network, DVector::from_element(interior + 1, density).as_view())?;
-    assert_eq!(form.positions.len(), 7);
-    iter::zip([1.0, 2.0, 3.0, 4.0, 5.0], form.positions.iter().skip(1)).for_each(|(forward, position)| {
-        let backward = 6.0 - forward;
-        let expected_z = -(load / (2.0 * density)) * forward * backward;
-        assert_abs_diff_eq!(position.x, forward, epsilon = 1.0e-12);
-        assert_abs_diff_eq!(position.z, expected_z, epsilon = 1.0e-12);
+fn discrete_parabolic_funicular_matches_exact_quadratic(#[case] density: f64, #[case] load: f64) -> Result<(), NEVec<FormError>> {
+    let spans = 6_u16;
+    let width = f64::from(spans);
+    let free = Node::Free { position: Point3::origin(), load: Vector3::z() * -load };
+    let nodes = iter::once(Node::Support(Point3::origin())).chain(iter::repeat_n(free, usize::from(spans - 1))).chain([Node::Support(Point3::new(width, 0.0, 0.0))]);
+    let network = chain_network(nodes)?;
+    let form = densities::equilibrium(&network, DVector::from_element(usize::from(spans), density).as_view())?;
+    assert_eq!(form.positions.len(), usize::from(spans + 1));
+    let expected = (0..=spans).map(f64::from).map(|x| Point3::new(x, 0.0, -(load / (2.0 * density)) * x * (width - x)));
+    form.positions.iter().zip_eq(expected).for_each(|(position, expected)| {
+        assert_abs_diff_eq!(position.coords.as_slice(), expected.coords.as_slice(), epsilon = 1.0e-12);
     });
+    assert_abs_diff_eq!(form.reactions[0].z, load * (width - 1.0) * 0.5, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(form.reactions[usize::from(spans)].z, form.reactions[0].z, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(form.reactions[0].x, -density, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(form.reactions[usize::from(spans)].x, density, epsilon = 1.0e-12);
     Ok(())
 }
 
 #[test]
-fn harmonic_saddle_with_asymmetric_densities_has_exact_center() -> Result<(), Failure> {
+fn harmonic_saddle_with_asymmetric_densities_has_exact_center() -> Result<(), NEVec<FormError>> {
     let corners = [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 1.0), Point3::new(2.0, 2.0, 0.0), Point3::new(0.0, 2.0, 1.0)];
-    let weights = [1.0, 2.0, 3.0, 4.0];
-    let nodes = corners.into_iter().map(Node::Support).chain(iter::once(Node::Free { position: Point3::origin(), load: Vector3::zeros() })).collect();
-    let network = Network::new(nodes, vec![[0, 4], [1, 4], [2, 4], [3, 4]])?;
-    let form = densities::equilibrium(&network, DVector::from_column_slice(&weights).as_view())?;
-    let expected = Vector3::new(1.0, 1.4, 0.6);
-    assert_abs_diff_eq!(form.positions[4].coords.as_slice(), expected.as_slice(), epsilon = 1.0e-12);
+    let network = star_network(corners, Vector3::zeros())?;
+    let form = densities::equilibrium(&network, [1.0, 2.0, 3.0, 4.0].as_slice().into())?;
+    assert_abs_diff_eq!(form.positions[corners.len()].coords.as_slice(), [1.0, 1.4, 0.6].as_slice(), epsilon = 1.0e-12);
     Ok(())
 }
 
 #[test]
-fn all_support_network_preserves_positions_and_computes_exact_edge_reactions() -> Result<(), Failure> {
-    let network = Network::new(vec![Node::Support(Point3::new(0.0, 0.0, 0.0)), Node::Support(Point3::new(3.0, 4.0, 0.0))], vec![[0, 1]])?;
-    let form = densities::equilibrium(&network, DVector::from_vec(vec![2.0]).as_view())?;
-    assert_eq!(form.positions, vec![Point3::origin(), Point3::new(3.0, 4.0, 0.0)]);
+fn all_support_network_preserves_positions_and_computes_exact_edge_reactions() -> Result<(), NEVec<FormError>> {
+    let positions = [Point3::origin(), Point3::new(3.0, 4.0, 0.0)];
+    let network = chain_network(positions.map(Node::Support))?;
+    let form = densities::equilibrium(&network, [2.0].as_slice().into())?;
+    assert_eq!(form.positions, positions);
     assert_abs_diff_eq!(form.lengths[0], 5.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(form.forces[0], 10.0, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.reactions[0].as_slice(), [-6.0, -8.0, 0.0].as_slice(), epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.reactions[1].as_slice(), [6.0, 8.0, 0.0].as_slice(), epsilon = 1.0e-12);
+    let reaction = Vector3::new(6.0, 8.0, 0.0);
+    form.reactions.iter().zip_eq([-reaction, reaction]).for_each(|(actual, expected)| {
+        assert_abs_diff_eq!(actual.as_slice(), expected.as_slice(), epsilon = 1.0e-12);
+    });
     Ok(())
 }
 
 #[property_test]
 fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strategy = grounded_network()] net: GroundedNet, #[strategy = 0.4_f64..4.5] scale: f64) -> Result<(), TestCaseError> {
-    let network = Network::new(net.nodes.clone(), net.edges.clone()).map_err(Failure::from)?;
-    let values = DVector::from_vec(net.densities.clone());
-    let form = densities::equilibrium(&network, values.as_view()).map_err(Failure::from)?;
+    let GroundedNet { nodes, edges, densities } = net;
+    let network = Network::new(nodes, edges).map_err(Failure::from)?;
+    let values = DVectorView::from(densities.as_slice());
+    let form = densities::equilibrium(&network, values).map_err(Failure::from)?;
+    let [node_count, edge_count] = [network.nodes.len(), network.edges.len()];
+    prop_assert_eq!([form.positions.len(), form.reactions.len(), form.lengths.len(), form.forces.len()], [node_count, node_count, edge_count, edge_count]);
 
-    prop_assert_eq!(form.positions.len(), net.nodes.len());
-    prop_assert_eq!(form.reactions.len(), net.nodes.len());
-    prop_assert_eq!(form.lengths.len(), net.edges.len());
-    prop_assert_eq!(form.forces.len(), net.edges.len());
-    net.edges.iter().enumerate().try_for_each(|(edge_index, &[start, end])| {
-        let span = form.positions[start] - form.positions[end];
-        let length = span.norm();
-        prop_assert!((form.lengths[edge_index] - length).abs() < 1.0e-10, "length matches edge span");
-        let expected_force = values[edge_index] * length;
-        prop_assert!((form.forces[edge_index] - expected_force).abs() < 1.0e-9, "force equals q*L");
-        Ok::<(), TestCaseError>(())
+    network.edges.iter().enumerate().try_for_each(|(edge, &[start, end])| {
+        let length = (form.positions[start] - form.positions[end]).norm();
+        prop_assert!((form.lengths[edge] - length).abs() < 1.0e-10, "length matches edge span at edge {edge}");
+        prop_assert!(values[edge].mul_add(-length, form.forces[edge]).abs() < 1.0e-9, "force equals q*L at edge {edge}");
+        Ok(())
     })?;
 
-    let (total_force, total_moment) = net.nodes.iter().enumerate().try_fold((Vector3::zeros(), Vector3::zeros()), |(force_acc, moment_acc), (index, &node)| {
-        let internal = iter::zip(&net.edges, values.iter())
-            .filter_map(|(&[start, end], &density)| match index {
-                slot if slot == start => Some((form.positions[start] - form.positions[end]) * density),
-                slot if slot == end => Some((form.positions[end] - form.positions[start]) * density),
-                _ => None,
-            })
-            .sum::<Vector3<f64>>();
+    let residuals = nodal_residuals(&network, &form);
+    let (total_force, total_moment) = network.nodes.iter().enumerate().try_fold((Vector3::zeros(), Vector3::zeros()), |(force, moment), (index, &node)| {
+        let residual = residuals.column(index);
+        prop_assert!((form.reactions[index] - residual).norm() < 1.0e-10, "node {index} reports its signed force imbalance");
         let external = match node {
             Node::Support(position) => {
                 prop_assert_eq!(form.positions[index], position);
-                prop_assert!((form.reactions[index] - internal).norm() < 1.0e-10, "support {index} balances incident members");
-                Vector3::zeros()
+                form.reactions[index]
             }
             Node::Free { load, .. } => {
-                prop_assert!((load - internal).norm() < 1.0e-10, "free node {index} in nodal equilibrium");
-                prop_assert!(form.reactions[index].norm() < 1.0e-10, "free node {index} carries no support reaction");
+                prop_assert!(residual.norm() < 1.0e-10, "free node {index} balances its applied load");
                 load
             }
         };
-        let net_nodal = form.reactions[index] + external;
-        Ok::<_, TestCaseError>((force_acc + net_nodal, moment_acc + form.positions[index].coords.cross(&net_nodal)))
+        Ok::<_, TestCaseError>((force + external, moment + form.positions[index].coords.cross(&external)))
     })?;
     prop_assert!(total_force.norm() < 1.0e-9, "global force balance: {total_force:?}");
     prop_assert!(total_moment.norm() < 1.0e-9, "global moment balance: {total_moment:?}");
 
-    let unloaded_nodes: Vec<Node> = net
+    let unloaded_nodes = network
         .nodes
         .iter()
-        .map(|&node| match node {
-            Node::Support(pos) => Node::Support(pos),
+        .copied()
+        .map(|node| match node {
+            Node::Support(_) => node,
             Node::Free { position, .. } => Node::Free { position, load: Vector3::zeros() },
         })
         .collect();
-    let unloaded = Network::new(unloaded_nodes, net.edges).map_err(Failure::from)?;
-    let base = densities::equilibrium(&unloaded, values.as_view()).map_err(Failure::from)?;
-    let scaled_values = &values * scale;
-    let scaled = densities::equilibrium(&unloaded, scaled_values.as_view()).map_err(Failure::from)?;
-    prop_assert_eq!(base.positions.len(), net.nodes.len());
-    prop_assert_eq!(scaled.positions.len(), net.nodes.len());
-    iter::zip(&base.positions, &scaled.positions).try_for_each(|(first, second)| {
-        prop_assert!((first - second).norm() < 1.0e-9, "unloaded form invariant under uniform density scaling");
+    let unloaded = Network::new(unloaded_nodes, network.edges.clone()).map_err(Failure::from)?;
+    let mut unloaded_workspace = densities::Workspace::new(&unloaded)?;
+    let harmonic = unloaded_workspace.positions(values).map_err(Failure::from)?.to_vec();
+    let scaled_values = values * scale;
+    let scaled_harmonic = unloaded_workspace.positions(scaled_values.as_view()).map_err(Failure::from)?;
+    harmonic.iter().zip_eq(scaled_harmonic).try_for_each(|(base, scaled)| {
+        prop_assert!((base - scaled).norm() < 1.0e-9, "unloaded form is invariant under uniform density scaling");
         Ok(())
+    })?;
+
+    let mut loaded_workspace = densities::Workspace::new(&network)?;
+    [(scale, scaled_values.as_view()), (1.0, values)].into_iter().try_for_each(|(factor, weights)| {
+        let positions = loaded_workspace.positions(weights).map_err(Failure::from)?;
+        positions.iter().zip_eq(&harmonic).zip_eq(&form.positions).try_for_each(|((actual, &harmonic_position), loaded)| {
+            let expected = harmonic_position + (loaded - harmonic_position) / factor;
+            prop_assert!((actual - expected).norm() < 1.0e-9, "load displacement scales inversely with density at factor {factor}");
+            Ok(())
+        })
     })
 }
 
 #[test]
-fn empty_network_is_an_empty_equilibrium() -> Result<(), Failure> {
+fn empty_network_is_an_empty_equilibrium() -> Result<(), NEVec<FormError>> {
     let network = Network::new(Vec::new(), Vec::new())?;
-    let form = densities::equilibrium(&network, DVector::zeros(0).as_view())?;
-    assert_eq!(form, rasm_form_finding::Form { positions: Vec::new(), forces: DVector::zeros(0), lengths: DVector::zeros(0), reactions: Vec::new() });
+    let form = densities::equilibrium(&network, [].as_slice().into())?;
+    assert_eq!(form, Form { positions: Vec::new(), forces: DVector::zeros(0), lengths: DVector::zeros(0), reactions: Vec::new() });
     Ok(())
 }

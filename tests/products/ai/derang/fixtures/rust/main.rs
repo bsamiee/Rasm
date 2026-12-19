@@ -3,6 +3,7 @@ use std::io::{self, BufRead as _, Write as _};
 use std::process;
 
 use clap::Parser;
+use either::Either;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,11 +19,20 @@ struct Arguments {
 fn main() -> io::Result<()> {
     let names = ["ada", "grace", "linus"];
     let Arguments { paced } = Arguments::parse();
-    paced.then(|| writeln!(io::stdout(), "{}", process::id())).transpose()?;
-    let mut input = paced.then(|| io::stdin().lock().lines());
-    iter::from_fn(|| input.as_mut().map_or(Some(Ok(())), |lines| lines.next().map(|line| line.map(drop)))).enumerate().try_for_each(|(value, received)| {
+    let mut output = io::stdout().lock();
+    let steps = match paced.then(|| io::stdin().lock()) {
+        Some(mut input) => {
+            writeln!(output, "{}", process::id())?;
+            Either::Left(iter::from_fn(move || match input.skip_until(b'\n') {
+                Ok(0) => None,
+                read => Some(read.map(drop)),
+            }))
+        }
+        None => Either::Right(iter::repeat_with(|| Ok(()))),
+    };
+    steps.enumerate().try_for_each(|(step_index, received)| {
         received?;
-        let following = value + names.len();
-        writeln!(io::stdout(), "{following}")
+        let following = step_index + names.len();
+        writeln!(output, "{following}")
     })
 }

@@ -15,7 +15,11 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{AdtDef, Ty};
 use rustc_span::{Span, Symbol};
 
-use crate::{Gate, emit, expanded_externally, generated, impl_owner, path, paths, signature, suggest};
+use crate::definitions::{impl_owner, path, paths};
+use crate::gate::Gate;
+use crate::origins::{expanded_externally, generated};
+use crate::report::{emit, suggest};
+use crate::types::signature;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

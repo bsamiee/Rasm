@@ -30,27 +30,26 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-bounded-integer     = { workspace = true }
-criterion           = { workspace = true }
-gauss-quad          = { workspace = true }
-geo-types           = { workspace = true }
-geographiclib-rs    = { workspace = true }
-gungraun            = { workspace = true }
-itertools           = { workspace = true }
-jiff                = { workspace = true }
-nalgebra            = { workspace = true }
-ndarray             = { workspace = true }
-parry3d-f64         = { workspace = true }
-rand                = { workspace = true }
-rasm-bench          = { workspace = true }
-rasm-proximity      = { workspace = true }
-rasm-site           = { workspace = true }
-rasm-solar-geometry = { workspace = true, features = ["proximity"] }
-rasm-weather        = { workspace = true }
-strict-num          = { workspace = true }
-strum               = { workspace = true }
-typed_floats        = { workspace = true }
-uom                 = { workspace = true }
+bounded-integer  = { workspace = true }
+criterion        = { workspace = true }
+gauss-quad       = { workspace = true }
+geo-types        = { workspace = true }
+geographiclib-rs = { workspace = true }
+gungraun         = { workspace = true }
+itertools        = { workspace = true }
+jiff             = { workspace = true }
+nalgebra         = { workspace = true }
+ndarray          = { workspace = true }
+parry3d-f64      = { workspace = true }
+rand             = { workspace = true }
+rasm-bench       = { workspace = true }
+rasm-proximity   = { workspace = true }
+rasm-site        = { workspace = true, features = ["solar-exposure"] }
+rasm-weather     = { workspace = true }
+strict-num       = { workspace = true }
+strum            = { workspace = true }
+typed_floats     = { workspace = true }
+uom              = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

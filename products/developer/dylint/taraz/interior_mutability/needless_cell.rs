@@ -11,9 +11,12 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::{Ident, Span};
 
-use crate::{emit, expanded_externally, resolve};
+use crate::bodies::receiver_and_arguments;
+use crate::definitions::resolve;
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     operations: FxHashMap<DefId, bool> = resolve(
@@ -31,8 +34,6 @@ lint!(|tcx, _| Pass {
     locals: FxHashMap<BodyId, FxIndexMap<HirId, (HirId, Span, Ident)>> = FxHashMap::default(),
     captures: FxHashMap<LocalDefId, UnordSet<HirId>> = FxHashMap::default(),
 }; NEEDLESS_CELL: "uncaptured local cells over copyable values used only for native value access and replacement");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {
@@ -62,10 +63,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     ExprKind::AddrOf(..) => Some((parent, get_parent_expr(cx, parent)?)),
                     _ => Some((expr, parent)),
                 })
-                .and_then(|(receiver, call)| match call.kind {
-                    ExprKind::MethodCall(_, owner, arguments, _) | ExprKind::Call(_, [owner, arguments @ ..]) if owner.hir_id == receiver.hir_id && !expanded_externally(cx, call.span) =>
-                        Some((arguments, *self.operations.get(&fn_def_id(cx, call)?)?)),
-                    _ => None,
+                .and_then(|(receiver, call)| {
+                    let (_, owner, arguments) = receiver_and_arguments(call)?;
+                    let replacement = *self.operations.get(&fn_def_id(cx, call)?)?;
+                    (owner.hir_id == receiver.hir_id && !expanded_externally(cx, call.span)).then_some((arguments, replacement))
                 })
                 .is_some_and(|(arguments, replacement)| !replacement || !is_local_used(cx, arguments, binding))
         {

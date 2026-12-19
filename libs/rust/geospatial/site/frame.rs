@@ -1,12 +1,11 @@
 use geo::AffineTransform;
-use geo_types::{Coord, Point};
 use nalgebra::{Isometry3, Matrix4, Point3, Translation3, UnitQuaternion, Vector3};
 use uom::si::angle::radian;
-use uom::si::f64::{Angle, Length, Ratio};
+use uom::si::f64::{Angle, Ratio};
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 
-use crate::crs::{Context, Crs, Factors, Transformation};
+use crate::crs::{Context, Crs, Factors};
 use crate::{Elevation, Position, SiteError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,7 +26,7 @@ pub enum Scale {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Toward {
+pub enum Direction {
     Grid,
     Site,
 }
@@ -50,33 +49,29 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn from_anchor(crs: Crs, anchor: Anchor, north: North, rotation: Angle, scale: Scale) -> Result<Self, SiteError> {
-        let (unit, factors) = crs.factors()?;
-        let unit = unit.get::<meter>();
+    pub fn from_anchor(crs: Crs, anchor: Anchor, north: North, rotation: Angle, scale: Scale, context: Context<'_>) -> Result<Self, SiteError> {
+        let projection = crs.projection(context)?;
+        let units = projection.units();
         let anchor = match anchor {
             Anchor::Grid(grid) => grid,
-            Anchor::Site { position, elevation } => {
-                let Point(Coord { x, y }) = Transformation::new(Crs::WGS84, crs.clone(), Context::default())?.apply(position.0)?;
-                Point3::new(x, y, elevation.get::<meter>() / unit)
-            }
+            Anchor::Site { position, elevation } => projection.grid_position(position, elevation)?,
         };
         let refused = || SiteError::Anchor { anchor, rotation, scale };
         anchor.iter().all(|coordinate| coordinate.is_finite()).ok_or_else(refused)?;
-        let factors = factors(anchor)?;
+        let factors = projection.factors(anchor)?;
         let horizontal = match scale {
             Scale::Grid => 1.0,
             Scale::Ground => factors.parallel_scale.get::<ratio>() * factors.elevation_scale.get::<ratio>(),
             Scale::Stated(stated) => stated.get::<ratio>(),
-        } / unit;
-        let turn = match north {
-            North::Grid => rotation.get::<radian>(),
-            North::True => rotation.get::<radian>() + factors.meridian_convergence.get::<radian>(),
         };
-        let stretch = Vector3::new(horizontal, horizontal, unit.recip());
-        let elevation = Elevation::try_new(Length::new::<meter>(anchor.z * unit))
-            .ok()
-            .filter(|_| turn.is_finite() && stretch.iter().all(|factor| factor.is_normal() && factor.is_sign_positive()))
-            .ok_or_else(refused)?;
+        let turn = match north {
+            North::Grid => rotation,
+            North::True => rotation + factors.meridian_convergence,
+        }
+        .get::<radian>();
+        let vertical = projection.vertical_unit();
+        let stretch = Vector3::new(horizontal / units.easting.get::<meter>(), horizontal / units.northing.get::<meter>(), vertical.get::<meter>().recip());
+        let elevation = Elevation::try_new(vertical * anchor.z).ok().filter(|_| horizontal > 0.0 && turn.is_finite() && stretch.iter().all(|factor| factor.is_normal())).ok_or_else(refused)?;
         Ok(Self { crs, isometry: Isometry3::from_parts(Translation3::from(anchor.coords), UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn)), scale: stretch, factors, elevation })
     }
 
@@ -84,15 +79,16 @@ impl Frame {
     pub fn true_north(&self) -> UnitQuaternion<f64> { UnitQuaternion::from_axis_angle(&Vector3::z_axis(), self.factors.meridian_convergence.get::<radian>()) * self.isometry.rotation.inverse() }
 
     #[must_use]
-    pub fn matrix(&self, toward: Toward) -> Matrix4<f64> {
+    pub fn matrix(&self, toward: Direction) -> Matrix4<f64> {
+        let Isometry3 { rotation, translation } = self.isometry;
         match toward {
-            Toward::Grid => self.isometry.to_homogeneous().prepend_nonuniform_scaling(&self.scale),
-            Toward::Site => self.isometry.inverse().to_homogeneous().append_nonuniform_scaling(&self.scale.map(f64::recip)),
+            Direction::Grid => rotation.to_homogeneous().append_nonuniform_scaling(&self.scale).append_translation(&translation.vector),
+            Direction::Site => rotation.inverse().to_homogeneous().prepend_nonuniform_scaling(&self.scale.map(f64::recip)).prepend_translation(&-translation.vector),
         }
     }
 
     #[must_use]
-    pub fn affine(&self, toward: Toward) -> AffineTransform<f64> {
+    pub fn affine(&self, toward: Direction) -> AffineTransform<f64> {
         let matrix = self.matrix(toward);
         AffineTransform::new(matrix.m11, matrix.m12, matrix.m14, matrix.m21, matrix.m22, matrix.m24)
     }

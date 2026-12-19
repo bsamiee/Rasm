@@ -8,9 +8,12 @@ use rustc_hir::{Expr, ExprKind, Node};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 
-use crate::{associated_trait, emit, expanded_externally, item_path, paths, receiver_and_arguments};
+use crate::bodies::receiver_and_arguments;
+use crate::definitions::{associated_trait, item_path, paths};
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     readers: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["std::env::args", "std::env::args_os"]),
@@ -25,8 +28,6 @@ lint!(|tcx, _| Pass {
         "slice::first", "slice::last", "slice::get", "slice::split_first", "slice::split_last", "slice::contains", "core::iter::Peekable::peek", "alloc::vec::Vec::pop",
     ]),
 }; MANUAL_ARGUMENT_PARSING: "manual reads of individual process arguments");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

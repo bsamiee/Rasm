@@ -11,6 +11,8 @@
 
     <PropertyGroup Label="Debuggee">
         <OutputType>Exe</OutputType>
+        <DebugSymbols>true</DebugSymbols>
+        <Optimize>false</Optimize>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

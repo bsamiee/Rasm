@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Metal — MSL 4.1 · Metal 4 · Apple GPUs</title>
+        <style>
+        :root {
+            color-scheme: light dark;
+            --ink: #19232e;
+            --sub: #556375;
+            --line: #dfe4e8;
+            --paper: #fff;
+            --side: #f7f8f9;
+            --code: #f4f6f8;
+            --accent: #005f68;
+            --on: #e0efef;
+            --kw: #7b338b;
+            --func: #1e5686;
+            --lit: #864311;
+            --bar: 3.9rem;
+            --mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+            --nav: 18rem;
+        }
+        @media (prefers-color-scheme: dark) { :root { --ink: #e3e8ee; --sub: #a1adbc; --line: #323a44; --paper: #14191f; --side: #171f26; --code: #1b232d; --accent: #70d6cf; --on: #193d41; --kw: #d5a3f5; --func: #90c7ff; --lit: #f0bd86; } }
+        * { box-sizing: border-box; }
+        html { scroll-padding-top: calc(var(--bar) + 1.6rem); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
+        body { margin: 0; }
+        button, input { font: inherit; color: inherit; }
+        button, a { cursor: pointer; }
+        a { color: var(--accent); text-underline-offset: 0.17em; text-decoration-thickness: 0.06em; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); }
+        a:hover { text-decoration-color: currentColor; }
+        a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        header { position: sticky; top: 0; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); }
+        .bar, .frame { max-width: 84rem; margin: auto; }
+        .bar { height: var(--bar); display: flex; align-items: center; gap: 1rem; padding: 0 1.6rem; }
+        h1 { font-size: 1.3rem; letter-spacing: -0.035em; margin: 0; font-weight: 680; }
+        h1 a { color: inherit; text-decoration: none; }
+        .version { font-size: 0.78rem; color: var(--sub); font-variant-numeric: tabular-nums; }
+        .bar button, .bar .source, .close { border: 1px solid var(--line); background: var(--side); padding: 0.48rem 0.7rem; border-radius: 6px; font-size: 0.82rem; text-decoration: none; color: var(--sub); white-space: nowrap; }
+        #find { margin-left: auto; display: flex; gap: 1.7rem; align-items: center; }
+        kbd { font: 0.8rem var(--mono); color: var(--accent); }
+        .bar button:hover, .bar .source:hover, .close:hover { background: var(--on); color: var(--accent); }
+        .menu { display: none; }
+        .frame { display: grid; grid-template-columns: var(--nav) minmax(0, 1fr); align-items: start; }
+        nav { position: sticky; top: var(--bar); max-height: calc(100dvh - var(--bar)); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 1.4rem 1rem 2rem 1.1rem; }
+        nav a { display: grid; grid-template-columns: 1.55rem auto; align-items: baseline; font-size: 0.83rem; line-height: 1.38; text-decoration: none; gap: 0.18rem; padding: 0.46rem 0.56rem; color: var(--sub); border-radius: 5px; }
+        nav a:hover { color: var(--ink); background: var(--side); }
+        nav a[aria-current] { background: var(--on); color: var(--accent); font-weight: 570; }
+        nav span, .num { font: 500 0.76rem var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+        .group { margin: 1.15rem 0 0.36rem 0.58rem; font-size: 0.66rem; letter-spacing: 0.12em; font-weight: 670; text-transform: uppercase; color: var(--sub); }
+        .group:first-child { margin-top: 0.24rem; }
+        main { border-inline-start: 1px solid var(--line); padding: 2.1rem clamp(1.6rem, 4vw, 4.1rem) 7rem; min-width: 0; line-height: 1.63; font-size: 1rem; overflow-wrap: anywhere; }
+        main p, main li { max-width: 82ch; }
+        main p { margin: 0.85rem 0 1.1rem; }
+        main section.level2 + section.level2 { border-top: 1px solid var(--line); padding-top: 2.4rem; margin-top: 3.2rem; }
+        .level2 { min-width: 0; }
+        h2, h3, h4 { line-height: 1.22; text-wrap: balance; }
+        h2 { font-size: clamp(1.68rem, 2.8vw, 2.32rem); margin: 0 0 1.15rem; font-weight: 650; letter-spacing: -0.042em; }
+        h2 a, h3 a { color: inherit; text-decoration: none; }
+        h2 a:hover, h3 a:hover { color: var(--accent); }
+        .num { font-size: 0.85rem; vertical-align: 0.26em; margin-right: 0.8rem; }
+        h3 { font-size: 1.23rem; letter-spacing: -0.022em; margin: 2.2rem 0 0.65rem; font-weight: 630; }
+        h2 + .level3 h3 { margin-top: 1.4rem; }
+        h4 { font-size: 1.04rem; margin: 1.6rem 0 0.5rem; }
+        ul, ol { padding-left: 1.35rem; }
+        li + li { margin-top: 0.6rem; }
+        strong { font-weight: 645; }
+        code { font-family: var(--mono); font-size: 0.88em; line-height: 1.36; font-variant-ligatures: none; }
+        p code, td code, li code, h3 code { color: var(--accent); background: var(--code); border-radius: 3px; padding: 0.07em 0.22em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+        pre { background: var(--code); margin: 1rem 0 1.4rem; overflow: auto; border: 1px solid var(--line); border-radius: 7px; tab-size: 4; padding: 1.1rem 1.26rem; font: 0.865rem/1.58 var(--mono); scrollbar-width: thin; }
+        pre code { font-size: inherit; line-height: inherit; white-space: pre; }
+        .kw, .cf, .im, .bu, .at { color: var(--kw); }
+        .fu, .pp, .dt, .ex, .ot { color: var(--func); }
+        .st, .ch, .ss, .vs, .sc { color: var(--accent); }
+        .dv, .fl, .cn, .bn { color: var(--lit); }
+        .co, .do, .op { color: var(--sub); }
+        .kw, .cf { font-weight: 590; }
+        .grid { overflow: auto; margin: 1.3rem 0 1.65rem; }
+        table { border-collapse: collapse; width: 100%; font-size: 0.91rem; line-height: 1.51; }
+        thead { background: var(--side); font-size: 0.78rem; color: var(--sub); }
+        th, td { text-align: left; vertical-align: top; padding: 0.62rem 0.72rem; border-bottom: 1px solid var(--line); }
+        th { font-weight: 625; }
+        td:first-child { width: 26%; font-weight: 550; color: var(--ink); }
+        td:first-child code { font-size: 0.92em; }
+        td p { margin: 0; }
+        tbody tr:hover { background: var(--side); }
+        .sources { font-size: 0.86rem; line-height: 1.8; }
+        .sources a { white-space: normal; }
+        dialog { background: var(--paper); border: 1px solid var(--line); color: inherit; padding: 0; border-radius: 10px; box-shadow: 0 12px 60px #0003; max-width: min(43rem, 94vw); width: 100%; margin: 9dvh auto auto; max-height: 80dvh; }
+        dialog::backdrop { background: #14263065; }
+        .query { display: flex; align-items: center; gap: 0.6rem; padding: 0.92rem 1.05rem; border-bottom: 1px solid var(--line); }
+        #q { flex: 1; min-width: 0; font-size: 1.02rem; border: none; background: none; line-height: 1.7; }
+        #q:focus-visible { outline: none; }
+        .query:focus-within { box-shadow: inset 0 -2px var(--accent); }
+        #hits { max-height: 62dvh; overflow: auto; padding: 0.5rem; overscroll-behavior: contain; }
+        #hits a { display: block; padding: 0.72rem 0.83rem; color: var(--ink); font-size: 0.91rem; line-height: 1.45; border-radius: 5px; text-decoration: none; overflow-wrap: anywhere; }
+        #hits a:hover, #hits a:focus-visible { background: var(--on); }
+        #hits small { display: block; color: var(--accent); margin-bottom: 0.17rem; font-weight: 560; }
+        #hits p { padding: 0 0.8rem; }
+        mark { color: inherit; background: var(--on); }
+        .hit { outline: 2px solid var(--accent); outline-offset: 0.28rem; }
+        @media (max-width: 900px) { :root { --nav: 14.5rem; } .bar { gap: 0.7rem; padding: 0 1rem; } nav { padding-inline: 0.5rem; } main { padding-inline: 1.5rem; } .version { font-size: 0.7rem; } }
+        @media (max-width: 750px) {
+            :root { --bar: 3.45rem; }
+            .bar { gap: 0.48rem; padding: 0 0.85rem; }
+            h1 { font-size: 1.09rem; }
+            .version, kbd { display: none; }
+            .bar button, .bar .source { font-size: 0.76rem; padding: 0.45rem 0.55rem; }
+            .menu { display: block; }
+            .frame { display: block; }
+            nav { display: none; position: fixed; top: var(--bar); inset-inline: 0; background: var(--paper); border-bottom: 1px solid var(--line); box-shadow: 0 10px 20px #0001; z-index: 2; padding: 1rem; }
+            nav.open { display: block; }
+            main { border: 0; padding: 1.55rem 1.08rem 5rem; font-size: 0.97rem; }
+            h2 { font-size: 1.72rem; }
+            h3 { font-size: 1.15rem; }
+            pre { font-size: 0.79rem; padding: 0.95rem; }
+            td, th { padding: 0.48rem; font-size: 0.855rem; }
+            td:first-child { width: 32%; }
+            table:has(th:nth-child(3)) { min-width: 34rem; }
+            .num { margin-right: 0.5rem; }
+        }
+        @media (max-width: 420px) { .bar .source { display: block; } .bar { gap: 0.36rem; padding: 0 0.56rem; } .bar button, .bar .source { font-size: 0.75rem; padding: 0.37rem 0.4rem; } h1 { font-size: 1.01rem; } .bar h1 { min-width: 0; } }
+        @media print {
+            html { color-scheme: light; }
+            nav, .bar button, .bar .source, dialog { display: none !important; }
+            header { position: static; }
+            .frame { display: block; }
+            main { padding: 1rem 0; border: 0; font-size: 10pt; }
+            pre, pre code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8pt; }
+            h2, h3, tr { break-inside: avoid; }
+            h2, h3 { break-after: avoid; }
+            .grid, pre { overflow: visible; }
+            table { font-size: 9pt; }
+        }
+        #mode { font-size: 0.75rem; font-weight: 600; color: var(--accent); }
+        #hits.index { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); align-content: start; }
+        #hits.index a { border-bottom: 1px solid var(--line); border-radius: 0; padding: 0.72rem; }
+        #hits.index small { font-size: 0.68rem; line-height: 1.3; color: var(--sub); }
+        #hits.index b { display: block; color: var(--accent); font-size: 0.86rem; font-weight: 580; line-height: 1.4; }
+        #hits.index a:hover b { color: var(--ink); }
+        #hits a:focus-visible { outline-offset: -2px; }
+        header h1 { line-height: 1.15; }
+        .menu { flex: none; }
+        @media (min-width: 751px) and (max-width: 940px) { .bar .version { max-width: 15rem; line-height: 1.25; } }
+        @media print { .listing, .grid { break-before: auto; } * { box-shadow: none; } }
+        </style>
+    </head>
+    <body id="top">
+        <header><div class="bar">
+                <button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
+                <h1><a href="#top">Metal</a></h1>
+                <span class="version">MSL 4.1 · Metal 4 · Apple GPUs</span>
+                <button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
+                <button type="button" class="source" aria-haspopup="dialog" id="terms">Index</button>
+            </div></header>
+        <div class="frame">
+            <nav id="contents" aria-label="Contents">
+                <div class="group">Specialization and resource ABI</div><a href="#language-runtime-and-device-contracts"><span>01</span><div>Language, runtime, and device contracts</div></a>
+                <a href="#address-spaces-object-lifetime-and-entry-point-abi"><span>02</span><div>Address spaces, object lifetime, and entry-point ABI</div></a>
+                <a href="#qualified-templates-captures-and-resource-specialization"><span>03</span><div>Qualified templates, captures, and resource specialization</div></a>
+                <a href="#storage-layout-residency-and-pass-lowering"><span>04</span><div>Storage layout, residency, and pass lowering</div></a>
+                <div class="group">SIMD and synchronization</div><a href="#simd-participation-stable-scatter-and-ordered-reductions"><span>05</span><div>SIMD participation, stable scatter, and ordered reductions</div></a>
+                <a href="#persistent-kernels-and-memory-publication"><span>06</span><div>Persistent kernels and memory publication</div></a>
+                <div class="group">Graphics and tensor programs</div><a href="#sampling-fragment-locality-and-generated-geometry"><span>07</span><div>Sampling, fragment locality, and generated geometry</div></a>
+                <a href="#ray-traversal-and-shading-continuations"><span>08</span><div>Ray traversal and shading continuations</div></a>
+                <a href="#cooperative-matrices-tensor-views-and-block-scaling"><span>09</span><div>Cooperative matrices, tensor views, and block scaling</div></a>
+                <a href="#online-softmax-and-split-attention"><span>10</span><div>Online softmax and split attention</div></a>
+                <a href="#model-execution-and-temporal-state"><span>11</span><div>Model execution and temporal state</div></a>
+                <div class="group">Compilation and numerics</div><a href="#compiler-phases-linkage-and-gpu-artifacts"><span>12</span><div>Compiler phases, linkage, and GPU artifacts</div></a>
+                <a href="#floating-point-contracts-and-observation"><span>13</span><div>Floating-point contracts and observation</div></a>
+            </nav>
+            <main>
+                <section id="language-runtime-and-device-contracts" class="level2">
+                    <h2><span class="num">01</span> <a href="#language-runtime-and-device-contracts">Language, runtime, and device contracts</a></h2>
+                    <p>As of December 19, 2026, Xcode 27.3 build <code>27C47</code> is a public release. MSL 4.1 targets the Apple silicon OS 27 generation with <code>-std=metal4.1</code> or <code>MTLCompileOptions.languageVersion = .version4_1</code>. <code>__METAL_VERSION__</code> is <code>410</code> in that mode.
+                        The macOS 27.4 beta is a separate OS release. Metal Shader Converter 4.0 is a separate tool in beta. <a href="https://developer.apple.com/news/releases/release-20261214h">Xcode 27.3 release</a>, <a href="https://developer.apple.com/news/releases/release-20261215d">macOS 27.4 beta</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=21">MSL version options</a>, <a href="https://developer.apple.com/metal/shader-converter/">Metal Shader Converter</a>.</p>
+                    <p>Choose the language mode, deployment target, command model, hardware feature, and pipeline geometry separately. MSL 4.1 generic pointers and ordered atomics require Apple7 or later and can be used through either the Metal 3 or Metal 4 command model. <code>supportsFamily(.metal4)</code> queries
+                        the Metal 4 model. The October 2026 feature tables give these Apple-family boundaries. <a href="https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=2">Feature tables</a>, <a
+                            href="https://developer.apple.com/documentation/metal/detecting-gpu-features-and-metal-software-versions">Detecting GPU features</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>First Apple family</th>
+                                    <th>Consequence for a compiled pipeline</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Apple6</td>
+                                    <td>SIMD vote and permutation operations precede the SIMD reduction and matrix facilities</td>
+                                </tr>
+                                <tr>
+                                    <td>Apple7</td>
+                                    <td>SIMD reductions, scans and matrix operations, mesh shading, Metal 4 argument tables and tensors</td>
+                                </tr>
+                                <tr>
+                                    <td>Apple8</td>
+                                    <td>SIMD shift-and-fill, placement-backed sparse depth/stencil across the family, and some macOS 64-bit atomic min/max operations</td>
+                                </tr>
+                                <tr>
+                                    <td>Apple9</td>
+                                    <td>Full listed 64-bit atomics, indirect acceleration-structure builds, indirect mesh arguments and mesh ICB commands</td>
+                                </tr>
+                                <tr>
+                                    <td>Apple10</td>
+                                    <td>Sampler LOD bias and min/max reduction, universal texture compression and GPU neural acceleration for supported TensorOps combinations</td>
+                                </tr>
+                                <tr>
+                                    <td>Apple11</td>
+                                    <td>M6, compute shader forward-progress guarantees, FP32 denormals and NaN/Inf-preserving vertex interpolation. New RGB formats are limited to texture buffers without shader-write usage</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>Read <code>threadExecutionWidth</code>, <code>maxTotalThreadsPerThreadgroup</code>, <code>requiredThreadsPerThreadgroup</code>, and <code>staticThreadgroupMemoryLength</code> from the applicable pipeline or descriptor when deriving a launch. Query fine-grained properties including <code
+                        >supportsBCTextureCompression</code>, <code>supports32BitFloatFiltering</code>, and <code>supportsPlacementSparse</code> where the tables make support device-specific. <a href="https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=6">GPU feature tables and footnotes</a>, <a
+                            href="https://developer.apple.com/documentation/metal/calculating-threadgroup-and-grid-sizes">Compute grid sizes</a>.</p>
+                </section>
+                <section id="address-spaces-object-lifetime-and-entry-point-abi" class="level2">
+                    <h2><span class="num">02</span> <a href="#address-spaces-object-lifetime-and-entry-point-abi">Address spaces, object lifetime, and entry-point ABI</a></h2>
+                    <p>A pointer or reference includes its pointee's address space. <code>const device T*</code> is a read-only path to buffer storage. <code>constant T&amp;</code> names the distinct read-only address space used for constant data. Stage pointers still declare a specific address space. MSL 4.1 helper
+                        parameters <code>T*</code> and <code>T&amp;</code> can refer to <code>thread</code>, <code>threadgroup</code>, or <code>device</code>. <code>constant</code>, <code>threadgroup_imageblock</code>, <code>object_data</code>, and <code>ray_data</code> remain explicit. An unqualified member function's
+                        <code>this</code> also changes from <code>thread</code> in MSL 4.0 to generic in 4.1. The trailing <code>thread</code> in <code>float evaluate() const thread</code> preserves the original constraint. <code>-Wmetal-addr-spaces</code> under <code>-std=metal4.0</code> finds declarations affected by
+                        the change. When the compiler cannot prove the space, such as through dynamic linkage, resolving it can introduce a runtime branch. <a href="https://developer.apple.com/documentation/metal/writing-reusable-gpu-functions-with-generic-pointers">Apple generic pointer migration and performance</a>,
+                        <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=118">MSL address spaces</a>.</p>
+                    <p>A concrete pointer implicitly widens to a generic pointer. A narrowing <code>static_cast&lt;device T*&gt;(p)</code> requires a device-space provenance witness from the caller. <code>addrspace_cast&lt;device T*&gt;(p)</code> returns null on a mismatch. Placement <code>new (storage) device
+                            Record{...}</code> starts an object's lifetime in caller-provided aligned storage. The placement overloads in <code>&lt;metal_common&gt;</code> cover <code>thread</code>, <code>threadgroup</code>, and <code>device</code>. Construction grants no synchronization or ownership of the allocation.
+                        To construct one object in shared scratch, designate the constructing invocation and publish to the other participants at a suitable barrier. General allocating <code>new</code> and <code>delete</code>, RTTI, inheritance, virtual dispatch, and exceptions remain outside the restricted C++17
+                        grammar. <a href="https://developer.apple.com/documentation/metal/writing-reusable-gpu-functions-with-generic-pointers">Generic pointer casts</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=200">MSL placement new</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=13">MSL language restrictions</a>.</p>
+                    <p>A merge operation that reads two generic <code>const Partial*</code> pointers can accept local values, shared scratch, or device partials in any combination. If the merge only consumes the record's fields, return the merged value to the caller and let the schedule choose where to store it. A
+                        function that issues a device-only atomic must instead take a <code>device</code> pointer or recover one under a concrete provenance constraint. Loading a record by value also lets the implementation call a <code>const thread</code> member on the local copy.</p>
+                    <p>Separate <code>device</code> buffer arguments to a qualified graphics or compute function must designate disjoint ranges. For an in-place algorithm, derive all views from one bound argument and order conflicting accesses in the algorithm. MSL 3.1 global bindings and the Apple silicon 3.2
+                        extension to dynamic libraries and separately compiled functions have different aliasing rules and explicit binding locations. Use fixed-width fields at the host boundary. <code>size_t</code> and <code>ptrdiff_t</code> belong in internal index calculations, since the stage ABI excludes them from
+                        arguments and their records. <code>metal::uniform&lt;T&gt;</code> from <code>&lt;metal_uniform&gt;</code> promises draw- or dispatch-wide agreement for an eligible value. SIMD-group uniformity is insufficient for that promise. <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=134">MSL stage arguments</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=194">Global bindings</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=57">Uniform types</a>.</p>
+                    <p><code>[[buffer(N)]]</code>, <code>[[texture(N)]]</code>, and <code>[[sampler(N)]]</code> select independent slot namespaces. Argument-buffer member <code>[[id(N)]]</code> selects a member binding. <code>[[threadgroup(N)]]</code> selects host-sized threadgroup scratch. Vertex <code
+                        >[[attribute(N)]]</code> consumes vertex-descriptor decoding through <code>[[stage_in]]</code>. A pointer load follows MSL layout directly. <code>[[position]]</code> is clip-space at vertex output and raster-space at fragment input. <code>[[color(N)]]</code>, <code>[[depth(any)]]</code>, <code
+                        >[[early_fragment_tests]]</code>, and <code>[[invariant]]</code> participate in stage-specific rules. Early fragment tests exclude a shader-produced depth or stencil result. <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=135">Stage arguments and
+                            attributes</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=126">Fragment execution and invariance</a>.</p>
+                </section>
+                <section id="qualified-templates-captures-and-resource-specialization" class="level2">
+                    <h2><span class="num">03</span> <a href="#qualified-templates-captures-and-resource-specialization">Qualified templates, captures, and resource specialization</a></h2>
+                    <p>MSL 2.2 introduced qualified templates for stages including <code>vertex</code>, <code>fragment</code>, <code>kernel</code>, and <code>visible</code>. <code>template [[host_name("export")]] kernel void f&lt;T, N&gt;(…);</code> explicitly instantiates the existing implementation and emits its
+                        export. <code>template &lt;&gt;</code> supplies an explicit specialization. Use distinct <code>host_name</code> strings for distinct instantiations. A qualified function template without an explicit instantiation supplies no host entry point. MSL 4 <code>[[user_annotation("…")]]</code> supplies
+                        reflection metadata through <code>MTLFunction.userAnnotation</code>. An instantiation inherits the annotation unless it declares its own. <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=132">Qualified templates and host names</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=133">Function annotations</a>.</p>
+                    <p>A separable binomial stencil has three independent choices. The pipeline chooses the stored component type and axis. The tap pack describes the finite support in source order. The reader implements addressing and returns a working FP32 value. The helper can consume other readers without
+                        incorporating texture semantics, bindings, or edge behavior into its arithmetic.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;metal_stdlib&gt;</span>
+
+<span class="kw">template</span> <span class="op">&lt;</span><span class="dt">int</span> Tap<span class="op">&gt;</span>
+<span class="at">static</span> <span class="kw">inline</span> <span class="dt">float</span> tap_weight<span class="op">()</span> <span class="op">{</span>
+    <span class="cf">return</span> Tap <span class="op">==</span> <span class="dv">0</span> <span class="op">?</span> <span class="fl">6.0</span><span class="bu">f</span> <span class="op">:</span> Tap <span class="op">==</span> <span class="op">-</span><span class="dv">1</span> <span class="op">||</span> Tap <span class="op">==</span> <span class="dv">1</span> <span class="op">?</span> <span class="fl">4.0</span><span class="bu">f</span> <span class="op">:</span> <span class="fl">1.0</span><span class="bu">f</span><span class="op">;</span>
+<span class="op">}</span>
+
+<span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Read<span class="op">,</span> <span class="dt">int</span><span class="op">...</span> Tap<span class="op">&gt;</span>
+<span class="at">static</span> <span class="kw">inline</span> float4 binomial<span class="op">(</span>Read read<span class="op">,</span> metal<span class="op">::</span>integer_sequence<span class="op">&lt;</span><span class="dt">int</span><span class="op">,</span> Tap<span class="op">...&gt;)</span> <span class="op">{</span>
+    <span class="cf">return</span> <span class="op">((...</span> <span class="op">+</span> <span class="op">(</span>tap_weight<span class="op">&lt;</span>Tap<span class="op">&gt;()</span> <span class="op">*</span> read<span class="op">(</span>Tap<span class="op">)))</span> <span class="op">*</span> <span class="op">(</span><span class="fl">1.0</span><span class="bu">f</span> <span class="op">/</span> <span class="fl">16.0</span><span class="bu">f</span><span class="op">));</span>
+<span class="op">}</span>
+
+<span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Component<span class="op">,</span> <span class="kw">typename</span> Pixel<span class="op">,</span> <span class="dt">bool</span> AlongX<span class="op">&gt;</span>
+<span class="op">[[</span><span class="at">kernel</span><span class="op">,</span><span class="at"> user_annotation</span><span class="op">(</span><span class="st">&quot;binomial&quot;</span><span class="op">)]]</span> <span class="dt">void</span> blur<span class="op">(</span>
+    metal<span class="op">::</span>texture2d<span class="op">&lt;</span>Component<span class="op">,</span> metal<span class="op">::</span>access<span class="op">::</span>read<span class="op">&gt;</span> source <span class="op">[[</span><span class="at">texture</span><span class="op">(</span><span class="dv">0</span><span class="op">)]],</span>
+    metal<span class="op">::</span>texture2d<span class="op">&lt;</span>Component<span class="op">,</span> metal<span class="op">::</span>access<span class="op">::</span>write<span class="op">&gt;</span> destination <span class="op">[[</span><span class="at">texture</span><span class="op">(</span><span class="dv">1</span><span class="op">)]],</span>
+    uint2 id <span class="op">[[</span><span class="at">thread_position_in_grid</span><span class="op">]])</span>
+<span class="op">{</span>
+    <span class="kw">constexpr</span> metal<span class="op">::</span>sampler edge<span class="op">(</span>metal<span class="op">::</span>coord<span class="op">::</span>pixel<span class="op">,</span> metal<span class="op">::</span>address<span class="op">::</span>clamp_to_edge<span class="op">);</span>
+    <span class="kw">constexpr</span> int2 axis <span class="op">=</span> AlongX <span class="op">?</span> int2<span class="op">(</span><span class="dv">1</span><span class="op">,</span> <span class="dv">0</span><span class="op">)</span> <span class="op">:</span> int2<span class="op">(</span><span class="dv">0</span><span class="op">,</span> <span class="dv">1</span><span class="op">);</span>
+    <span class="at">const</span> <span class="kw">auto</span> read <span class="op">=</span> <span class="op">[&amp;](</span><span class="dt">int</span> tap<span class="op">)</span> <span class="op">-&gt;</span> float4 <span class="op">{</span>
+        <span class="cf">return</span> float4<span class="op">(</span>source<span class="op">.</span>read<span class="op">(</span>edge<span class="op">,</span> int2<span class="op">(</span>id<span class="op">),</span> axis <span class="op">*</span> tap<span class="op">));</span>
+    <span class="op">};</span>
+    destination<span class="op">.</span>write<span class="op">(</span>Pixel<span class="op">(</span>binomial<span class="op">(</span>read<span class="op">,</span> metal<span class="op">::</span>integer_sequence<span class="op">&lt;</span><span class="dt">int</span><span class="op">,</span> <span class="op">-</span><span class="dv">2</span><span class="op">,</span> <span class="op">-</span><span class="dv">1</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">2</span><span class="op">&gt;{})),</span> id<span class="op">);</span>
+<span class="op">}</span>
+
+<span class="kw">template</span> <span class="op">[[</span><span class="at">host_name</span><span class="op">(</span><span class="st">&quot;blur_x_half&quot;</span><span class="op">)]]</span> kernel <span class="dt">void</span> blur<span class="op">&lt;</span>half<span class="op">,</span> half4<span class="op">,</span> <span class="kw">true</span><span class="op">&gt;(</span>
+    metal<span class="op">::</span>texture2d<span class="op">&lt;</span>half<span class="op">,</span> metal<span class="op">::</span>access<span class="op">::</span>read<span class="op">&gt;,</span>
+    metal<span class="op">::</span>texture2d<span class="op">&lt;</span>half<span class="op">,</span> metal<span class="op">::</span>access<span class="op">::</span>write<span class="op">&gt;,</span> uint2<span class="op">);</span>
+<span class="kw">template</span> <span class="op">[[</span><span class="at">host_name</span><span class="op">(</span><span class="st">&quot;blur_y_float&quot;</span><span class="op">)]]</span> kernel <span class="dt">void</span> blur<span class="op">&lt;</span><span class="dt">float</span><span class="op">,</span> float4<span class="op">,</span> <span class="kw">false</span><span class="op">&gt;(</span>
+    metal<span class="op">::</span>texture2d<span class="op">&lt;</span><span class="dt">float</span><span class="op">,</span> metal<span class="op">::</span>access<span class="op">::</span>read<span class="op">&gt;,</span>
+    metal<span class="op">::</span>texture2d<span class="op">&lt;</span><span class="dt">float</span><span class="op">,</span> metal<span class="op">::</span>access<span class="op">::</span>write<span class="op">&gt;,</span> uint2<span class="op">);</span></code></pre></div>
+                    <p>The dispatch covers the destination exactly and supplies equal source and destination extents, disjoint storage, compatible formats, and coordinates within the signed range. <code>read(edge, int2, int2, uint)</code> is an MSL 4.1 discrete read with sampler addressing, an integer offset, and an
+                        optional mip level. For earlier language modes, a reader can clamp the coordinate explicitly and use <code>read(uint2)</code>. <code>block_read&lt;2, 1&gt;</code> and <code>block_read&lt;1, 2&gt;</code> load supported adjacent texels into <code>block_color</code> on eligible views. Sparse
+                        variants carry residency information. <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=251">Integer-coordinate and block reads</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=243">Block dimensions</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Form</th>
+                                    <th>Representation and evaluation</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>[&amp;](int tap) -&gt; float4 { … }</code></td>
+                                    <td>Default reference capture. The named borrow remains valid through the synchronous call in <code>blur</code>. Returning a closure that borrows locals from a completed factory leaves those captures dangling</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[read, center](auto i) { … }</code></td>
+                                    <td>Value captures and generic call operator. Returning it from a centering factory preserves captures by value. A copied handle preserves the original resource identity and depends on its lifetime</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[storage = source](uint i) { return float(storage[i]); }</code></td>
+                                    <td>Init-capture stores the device pointer value in the closure. Pointer and pointee have independent lifetimes</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[=, &amp;scratch](uint i) { … }</code></td>
+                                    <td>Default by-value capture with an explicit reference capture of <code>scratch</code>. Copying the closure preserves the borrow</td>
+                                </tr>
+                                <tr>
+                                    <td><code>const auto [sum, squared] = moments;</code></td>
+                                    <td>C++17 structured binding projects the fields of an aggregate result. Sum and second moment can be carried as one reduction value and normalized with the count afterwards</td>
+                                </tr>
+                                <tr>
+                                    <td><code>(... + e)</code> and <code>(e + ...)</code></td>
+                                    <td>Unary left and right folds generate different association trees. <code>(float4(0) + ... + e)</code> makes the empty-pack identity explicit. Math mode still governs whether grouping survives lowering</td>
+                                </tr>
+                                <tr>
+                                    <td><code>if constexpr (p)</code></td>
+                                    <td>Discards the unselected dependent branch for the concrete template arguments. It can choose an implementation that changes types or static temporary shape</td>
+                                </tr>
+                                <tr>
+                                    <td><code>test ? load() : fallback</code></td>
+                                    <td>Evaluates just the selected operand per lane. <code>metal::select(a, b, mask)</code> selects already evaluated operands, and <code>metal::mix</code> interpolates by a numerical weight</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>Lambdas are available from MSL 3.2. A closure argument gives the compiler a concrete callable to inline. Increasing the pack length increases expansion and can increase register pressure. A dynamic support can reuse the reader in a bounded loop. A fixed tree for a floating-point fold requires a
+                        compatible math contract. A divergent range predicate can serialize paths for different active lanes even though it prevents the invalid load for each individual lane. <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=12">MSL grammar</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=200">Common selection functions</a>.</p>
+                    <p>A two-pass separable support of width <code>K</code> uses <code>2K</code> tap evaluations per output and transfers an intermediate image. The per-axis FP16 pipeline also rounds the intermediate. A cooperative tile can keep the horizontal results in FP32 scratch and reuse them vertically. For
+                        output tile <code>W × H</code> and radius <code>R</code>, a fused implementation needs a source footprint of <code>(W + 2R) × (H + 2R)</code> and a horizontal intermediate of <code>W × (H + 2R)</code> before reuse or rolling storage. Its barriers and scratch compete with register and threadgroup
+                        residency. A direct two-dimensional kernel can win for short supports if texture cache reuse offsets the extra arithmetic. Derive the schedules from the same separable operator and choose intermediate precision deliberately.</p>
+                    <section id="specialization-and-call-boundaries" class="level3">
+                        <h3><a href="#specialization-and-call-boundaries">Specialization and call boundaries</a></h3>
+                        <div class="grid"><table>
+                                <thead>
+                                    <tr>
+                                        <th>Decision point</th>
+                                        <th>Mechanism and constraint</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td>Source instantiation</td>
+                                        <td>Template types and non-type parameters determine representation, tile shape, and generated expressions</td>
+                                    </tr>
+                                    <tr>
+                                        <td>Function specialization</td>
+                                        <td><code>constant bool detail_on [[function_constant(0)]]</code> specializes a compiled declaration. <code>[[texture(1), function_constant(detail_on)]]</code> makes the slot conditional for the variant</td>
+                                    </tr>
+                                    <tr>
+                                        <td>Static linkage</td>
+                                        <td>Linked private functions or a stitch graph fix the composition when building a library or pipeline</td>
+                                    </tr>
+                                    <tr>
+                                        <td>Dynamic linkage</td>
+                                        <td>A Metal dynamic library supplies eligible code and linkage metadata. A pipeline-linked <code>visible_function_table&lt;Signature&gt;</code> enables indexed selection at execution</td>
+                                    </tr>
+                                    <tr>
+                                        <td>Command encoding</td>
+                                        <td>Uniform records, argument-table contents, sampler state, and legal dispatch dimensions select per-operation data</td>
+                                    </tr>
+                                    <tr>
+                                        <td>Invocation</td>
+                                        <td>A lane-varying tag, predicate, or function ID selects an operation from runtime information</td>
+                                    </tr>
+                                </tbody>
+                            </table></div>
+                        <p><code>MTLFunctionConstantValues</code> supplies a value with the declared type and index to library function creation. The host can lower one material variant into both the specialization constants and its required bindings. A variant enabling detail sampling binds its detail texture. A
+                            variant omitting it can leave that slot absent. Function constants can remove code and supported interface entries after front-end type formation. Cache the resulting pipeline by concrete stage functions and constants, linked code, render and vertex descriptors, sample count, and device
+                            scope. <a href="https://developer.apple.com/documentation/metal/using-function-specialization-to-build-pipeline-variants">Apple function specialization sample</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=164">MSL function constants</a>.</p>
+                        <p><code>[[stitchable]]</code> implies <code>[[visible]]</code> and adds stitching metadata. An <code>MTLFunctionStitchingGraph</code> composes calls with input nodes, value edges, and explicit control dependencies. A scene-linear adaptation can feed both a highlight compression node and a
+                            reconstruction node. Share the adaptation node in the graph and keep the host's scene-linear and display-encoded values distinct before lowering them to identical shader vector types. Signature matching is structural and cannot express that color-space invariant. For runtime material
+                            selection, obtain function handles from the linked pipeline, populate a signature-compatible visible function table, and retain the reachable functions and resources for its use. Grouping coherent materials can trade indirect, divergent calls for fewer specialized draws. <code
+                            >intersection_function_table</code> has a separate traversal ABI. <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=128">MSL visible and stitchable functions</a>, <a
+                                href="https://developer.apple.com/documentation/metal/mtlfunctionstitchinggraph">Function stitching graph</a>, <a href="https://developer.apple.com/documentation/metal/mtlvisiblefunctiontable">Visible function tables</a>, <a
+                                href="https://developer.apple.com/documentation/swiftui/view-graphics-and-rendering">SwiftUI shader effects</a>.</p>
+                    </section>
+                </section>
+                <section id="storage-layout-residency-and-pass-lowering" class="level2">
+                    <h2><span class="num">04</span> <a href="#storage-layout-residency-and-pass-lowering">Storage layout, residency, and pass lowering</a></h2>
+                    <p>Use access patterns to choose representation. A culling pass can stream an array of <code>float4</code> bounding spheres from a structure of arrays and leave material and transform storage untouched. A hit-group consumer can gather the retained fields by compacted index. AoSoA gives groups of
+                        lanes dense fields for tiled work while retaining entity blocks. Coalescing, cache lines, alignment, and reuse determine the realized traffic. Compute the bytes for each hot access before changing the whole scene layout. <a href="https://developer.apple.com/videos/play/tech-talks/111373/">Apple
+                            shader performance guidance</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Representation</th>
+                                    <th>ABI consequence</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>float3</code> and <code>packed_float3</code></td>
+                                    <td><code>float3</code> has size and alignment 16. Packed form has size 12 and alignment 4. Convert packed storage to working vectors on load</td>
+                                </tr>
+                                <tr>
+                                    <td><code>float3x3</code></td>
+                                    <td>Three aligned columns occupy 48 bytes. A packed row-major matrix needs explicit interpretation or conversion</td>
+                                </tr>
+                                <tr>
+                                    <td>Shared record</td>
+                                    <td>Match field offsets, widths, alignment and array stride. An imported C declaration avoids native Swift tail-padding reuse. A texture handle and its pixel representation have separate ABIs</td>
+                                </tr>
+                                <tr>
+                                    <td>Vertex descriptor</td>
+                                    <td>Describes fetch format, offset, stride and step rate. The decoded shader varying can have greater width or alignment than the stored attribute</td>
+                                </tr>
+                                <tr>
+                                    <td>Argument buffer</td>
+                                    <td>MSL record with resource references, populated using <code>MTLArgumentEncoder</code> or the supported Tier 2 GPU-address and resource-ID encoding. Independently make the referenced allocations available</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTL4ArgumentTable</code></td>
+                                    <td>Holds addresses and resource IDs at host-indexed slots. A slot can address an argument-buffer record. Encoding snapshots entries while resource bytes remain live</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p class="sources"><a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=24">MSL size and alignment</a>, <a href="https://developer.apple.com/documentation/metal/improving-cpu-performance-by-using-argument-buffers">Argument buffers</a>, <a
+                            href="https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api">Metal 4 argument tables</a>.</p>
+                    <p>Bind an address, keep its backing allocation resident, retain its owner, and order access to its contents. Each operation has a different lifetime. <code>MTLResidencySet.commit()</code> publishes membership for a queue or command-buffer residency set. Include indirect resources and heap
+                        allocations, and hold staging slices and transients until dependent work completes. Commit feedback can retire a submission's <code>MTL4CommandAllocator</code> storage and keep it separate from a reusable <code>MTL4CommandBuffer</code>. Cancellation of a CPU consumer leaves recorded or submitted
+                        GPU accesses in effect. Drawables follow the presentation lifecycle. <a href="https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api">Metal 4 recording and residency</a>, <a
+                            href="https://developer.apple.com/documentation/metal/simplifying-gpu-resource-management-with-residency-sets">Residency sets</a>.</p>
+                    <p>A pass planner identifies a use by root allocation, touched bytes or texture subresources, stage, and access mode. Two views of a mip or two buffer slices in the same placement heap can overlap despite different handles. Read–read overlap is independent. Read-after-write, write-after-read, and
+                        write-after-write edges require suitable ordering. Track the last physical reader before assigning an aliasing allocation. Memoryless attachments can stay in tile memory for a supported render pass, with a stored or resolved target for external consumers. Private resources can use staging
+                        transfers. CPU-visible shared ranges still need ordered reuse. Managed resources, where supported, need the prescribed CPU modification and GPU synchronization operations. <a href="https://developer.apple.com/documentation/metal/resource-fundamentals">Resource fundamentals</a>, <a
+                            href="https://developer.apple.com/documentation/metal/choosing-a-resource-storage-mode-for-apple-gpus">Storage modes</a>, <a href="https://developer.apple.com/documentation/metal/resource-synchronization">Resource synchronization</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Producer → consumer</th>
+                                    <th>Mechanism</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Lanes within one SIMD group</td>
+                                    <td>Shuffle or broadcast exchanges registers. <code>simdgroup_barrier</code> orders the selected shared memory for the group</td>
+                                </tr>
+                                <tr>
+                                    <td>Threads within one threadgroup</td>
+                                    <td><code>threadgroup_barrier</code> with appropriate <code>mem_flags</code>. MSL 4.1 adds memory order and memory thread scope without expanding the set of executing participants</td>
+                                </tr>
+                                <tr>
+                                    <td>Dispatch → dispatch in one Metal 4 compute pass</td>
+                                    <td><code>encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)</code> between encoded dispatches</td>
+                                </tr>
+                                <tr>
+                                    <td>Pass → pass in one Metal 4 queue</td>
+                                    <td>Fence update and wait for a specific dependency, or producer/consumer queue barrier with stage and visibility scope</td>
+                                </tr>
+                                <tr>
+                                    <td>Queue → queue</td>
+                                    <td><code>MTLEvent</code> for eligible same-device work. <code>MTLSharedEvent</code> also supports supported CPU, cross-device and process synchronization</td>
+                                </tr>
+                                <tr>
+                                    <td>Attachment → later fragment</td>
+                                    <td>Use current-pixel or tile-local operations within their scope. A consumer requiring completion of the entire prior fragment stage needs a separate render pass and the dependency across it</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p>Metal 4 queues require application-managed hazards. A queue's submission order still permits overlap. For automatic exposure, radiance-to-luminance is a value transform inside the tile reduction. Tile summaries and the merged exposure have physical buffer edges. Retain the radiance allocation
+                        through tone mapping, order the exposure-producing dispatch before its fragment consumer, and use separate aliases only after all observers retire. A stitch graph can compose the local tone operation inside that fragment stage. <a
+                            href="https://developer.apple.com/documentation/metal/synchronizing-stages-within-a-pass">Synchronization within a pass</a>, <a href="https://developer.apple.com/documentation/metal/synchronizing-passes-with-producer-barriers">Producer barriers</a>, <a
+                            href="https://developer.apple.com/documentation/metal/synchronizing-passes-with-a-fence">Fences</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=215">MSL shader barriers</a>.</p>
+                </section>
+                <section id="simd-participation-stable-scatter-and-ordered-reductions" class="level2">
+                    <h2><span class="num">05</span> <a href="#simd-participation-stable-scatter-and-ordered-reductions">SIMD participation, stable scatter, and ordered reductions</a></h2>
+                    <p><code>dispatchThreads</code> gives an exact grid and can create partial edge threadgroups. <code>dispatchThreadgroups</code> supplies uniform groups and permits identity padding when cooperation needs a full shape. <code>[[threads_per_threadgroup]]</code> and <code
+                        >[[simdgroups_per_threadgroup]]</code> report actual group geometry. Their <code>dispatch_</code> forms report nominal geometry for fixed per-group output strides. Indexing group summaries with each group's actual count can cause a partial group's writes to overlap earlier ones. <code
+                        >[[threads_per_simdgroup]]</code> reports width, while <code>metal::simd_sum(1u)</code> counts current participants. <code>[[thread_execution_width]]</code> is the deprecated MSL attribute. <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=157">MSL compute
+                            execution and geometry</a>.</p>
+                    <p><code>simd_is_first()</code> elects the first active lane. <code>simd_ballot</code> preserves absolute lane positions and <code>simd_prefix_exclusive_sum(uint(predicate))</code> assigns a dense rank. <code>simd_shuffle</code> requires a valid participating source lane, including in XOR butterfly
+                        trees. A quad shuffle or broadcast exchanges a narrower set suitable for compatible derivative work. A collective in a divergent branch communicates among its active invocations. Place a collective before the divergent branch when it must summarize the whole group. Every live invocation in a
+                        threadgroup must participate in the same dynamic threadgroup barriers. On Apple silicon a thread that ends stops blocking the barrier, yet early exits still lose any loads or contributions owed to the remaining threads. <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=216">MSL barrier participation</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=217">SIMD and quad collectives</a>.</p>
+                    <p>Stable compaction decomposes a destination into the sum of three exclusive ranks. The lane ranks within its SIMD group, the SIMD group ranks within its threadgroup, and the threadgroup ranks within the grid. The following first pass computes the first two and exports threadgroup populations. Pad
+                        uniformly with zero contributions, use a one-dimensional shape, and choose a group size whose number of SIMD groups is at most its SIMD width. The host binds one <code>uint</code> per SIMD group to dynamic scratch with its byte count rounded up to a 16-byte multiple.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;metal_stdlib&gt;</span>
+
+<span class="kw">struct</span> Bounds <span class="op">{</span>
+    packed_float3 center<span class="op">;</span>
+    <span class="dt">float</span> radius<span class="op">;</span>
+<span class="op">};</span>
+
+<span class="op">[[</span><span class="at">kernel</span><span class="op">]]</span> <span class="dt">void</span> rank_visible<span class="op">(</span>
+    <span class="at">const</span> device Bounds<span class="op">*</span> bounds <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">0</span><span class="op">)]],</span>
+    device <span class="ex">uint</span><span class="op">*</span> ranks <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">1</span><span class="op">)]],</span>
+    device <span class="ex">uint</span><span class="op">*</span> populations <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">2</span><span class="op">)]],</span>
+    constant float4<span class="op">&amp;</span> plane <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">3</span><span class="op">)]],</span>
+    constant <span class="ex">uint</span><span class="op">&amp;</span> count <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">4</span><span class="op">)]],</span>
+    threadgroup <span class="ex">uint</span><span class="op">*</span> offsets <span class="op">[[</span><span class="at">threadgroup</span><span class="op">(</span><span class="dv">0</span><span class="op">)]],</span>
+    <span class="ex">uint</span> at <span class="op">[[</span><span class="at">thread_position_in_grid</span><span class="op">]],</span>
+    <span class="ex">uint</span> tile <span class="op">[[</span><span class="at">threadgroup_position_in_grid</span><span class="op">]],</span>
+    <span class="ex">uint</span> subgroup <span class="op">[[</span><span class="at">simdgroup_index_in_threadgroup</span><span class="op">]],</span>
+    <span class="ex">uint</span> subgroups <span class="op">[[</span><span class="at">simdgroups_per_threadgroup</span><span class="op">]],</span>
+    <span class="ex">uint</span> lane <span class="op">[[</span><span class="at">thread_index_in_simdgroup</span><span class="op">]])</span>
+<span class="op">{</span>
+    <span class="at">const</span> <span class="kw">auto</span> visible <span class="op">=</span> <span class="op">[&amp;](</span><span class="ex">uint</span> i<span class="op">)</span> <span class="op">{</span>
+        <span class="at">const</span> Bounds sphere <span class="op">=</span> bounds<span class="op">[</span>i<span class="op">];</span>
+        <span class="cf">return</span> metal<span class="op">::</span>dot<span class="op">(</span>plane<span class="op">.</span>xyz<span class="op">,</span> float3<span class="op">(</span>sphere<span class="op">.</span>center<span class="op">))</span> <span class="op">+</span> plane<span class="op">.</span>w <span class="op">&gt;=</span> <span class="op">-</span>sphere<span class="op">.</span>radius<span class="op">;</span>
+    <span class="op">};</span>
+    <span class="at">const</span> <span class="ex">uint</span> keep <span class="op">=</span> at <span class="op">&lt;</span> count <span class="op">?</span> <span class="ex">uint</span><span class="op">(</span>visible<span class="op">(</span>at<span class="op">))</span> <span class="op">:</span> <span class="dv">0</span><span class="bu">u</span><span class="op">;</span>
+    <span class="at">const</span> <span class="ex">uint</span> rank <span class="op">=</span> metal<span class="op">::</span>simd_prefix_exclusive_sum<span class="op">(</span>keep<span class="op">);</span>
+    <span class="at">const</span> <span class="ex">uint</span> population <span class="op">=</span> metal<span class="op">::</span>simd_sum<span class="op">(</span>keep<span class="op">);</span>
+    <span class="cf">if</span> <span class="op">(</span>metal<span class="op">::</span>simd_is_first<span class="op">())</span> <span class="op">{</span>
+        offsets<span class="op">[</span>subgroup<span class="op">]</span> <span class="op">=</span> population<span class="op">;</span>
+    <span class="op">}</span>
+    metal<span class="op">::</span>threadgroup_barrier<span class="op">(</span>metal<span class="op">::</span>mem_flags<span class="op">::</span>mem_threadgroup<span class="op">);</span>
+    <span class="cf">if</span> <span class="op">(</span>subgroup <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span>
+        <span class="at">const</span> <span class="ex">uint</span> items <span class="op">=</span> lane <span class="op">&lt;</span> subgroups <span class="op">?</span> offsets<span class="op">[</span>lane<span class="op">]</span> <span class="op">:</span> <span class="dv">0</span><span class="bu">u</span><span class="op">;</span>
+        <span class="at">const</span> <span class="ex">uint</span> base <span class="op">=</span> metal<span class="op">::</span>simd_prefix_exclusive_sum<span class="op">(</span>items<span class="op">);</span>
+        <span class="at">const</span> <span class="ex">uint</span> total <span class="op">=</span> metal<span class="op">::</span>simd_sum<span class="op">(</span>items<span class="op">);</span>
+        <span class="cf">if</span> <span class="op">(</span>lane <span class="op">&lt;</span> subgroups<span class="op">)</span> <span class="op">{</span>
+            offsets<span class="op">[</span>lane<span class="op">]</span> <span class="op">=</span> base<span class="op">;</span>
+        <span class="op">}</span>
+        <span class="cf">if</span> <span class="op">(</span>lane <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span>
+            populations<span class="op">[</span>tile<span class="op">]</span> <span class="op">=</span> total<span class="op">;</span>
+        <span class="op">}</span>
+    <span class="op">}</span>
+    metal<span class="op">::</span>threadgroup_barrier<span class="op">(</span>metal<span class="op">::</span>mem_flags<span class="op">::</span>mem_threadgroup<span class="op">);</span>
+    <span class="cf">if</span> <span class="op">(</span>at <span class="op">&lt;</span> count<span class="op">)</span> <span class="op">{</span>
+        ranks<span class="op">[</span>at<span class="op">]</span> <span class="op">=</span> keep <span class="op">?</span> offsets<span class="op">[</span>subgroup<span class="op">]</span> <span class="op">+</span> rank <span class="op">:</span> <span class="bn">0xffffffff</span><span class="bu">u</span><span class="op">;</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+                    <p>The plane has a unit normal and bounds have nonnegative radii. Use distinct argument ranges and a count whose valid ranks fit below the sentinel. Exclusive-scan <code>populations</code> in source order and add the appropriate scanned base in a later scatter with the same tile partition.
+                        Recursively scan large summary arrays and propagate higher-level bases back down. Scatter source indices when the consumer only needs indirection. For a stable radix pass, assign a rank among lanes with the same digit, scan per-digit tile counts, then add a digit base from the total histogram. A
+                        single per-SIMD <code>atomic_fetch_add_explicit</code> followed by <code>simd_broadcast_first</code> can reserve space with much less global work when scheduling-dependent cross-group order is acceptable. <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=223">MSL SIMD examples</a>, <a href="https://developer.apple.com/documentation/metal/mtlcomputecommandencoder/setthreadgroupmemorylength%28_%3Aindex%3A%29">Dynamic threadgroup memory</a>.</p>
+                </section>
+                <section id="persistent-kernels-and-memory-publication" class="level2">
+                    <h2><span class="num">06</span> <a href="#persistent-kernels-and-memory-publication">Persistent kernels and memory publication</a></h2>
+                    <p>A grid-stride loop covers a static partition. A persistent grid claims irregular work from a shared source, amortizes scheduling across short tasks, and must represent queue exhaustion, outstanding producers, and reclamation. <code>[[forward_progress_usage(automatic)]]</code>, <code>weak</code>,
+                        and <code>simdgroup_parallel</code> select scheduling assumptions about impeded progress. An explicit <code>MTLForwardProgressUsage</code> on the pipeline descriptor takes precedence over an explicit shader choice. The Xcode 27.3 compiler accepts <code>[[kernel, persistent]]</code> on a
+                        persistent kernel. With OS 27 pipeline tuning, <code>optimizeForPersistentKernel</code> and <code>recommendedPersistentThreadgroupsPerGrid(forThreadsPerThreadgroup:)</code> tie the resident grid to the compiled pipeline and launch shape. <code>.weak</code> is incompatible with persistent
+                        optimization. <code>#pragma METAL contention_relief</code> uses <code>default</code>, <code>automatic</code>, or <code>none</code>. The pipeline supplies the default, and separately compiled functions retain their own setting. Treat Apple11 compute forward-progress guarantees in the feature
+                        tables as a separate device contract. A grid-wide spin rendezvous needs an independently established progress contract for every participant. <a href="https://developer.apple.com/documentation/metal/mtlforwardprogressusage">Forward-progress modes</a>, <a
+                            href="https://developer.apple.com/documentation/metal/mtlcomputepipelinedescriptor/optimizeforpersistentkernel">Persistent kernel optimization</a>, <a href="https://developer.apple.com/documentation/metal/mtl4computepipelinedescriptor/contentionrelief">Contention relief</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=6">Forward-progress device availability</a>.</p>
+                    <p>Reservation claims a slot, publication makes its initialized payload visible, and retirement makes the slot reusable. A relaxed atomic increment suffices for a unique reservation. Ordered publication in MSL 4.1 writes the coherent data before a release store. A consumer that observes the same
+                        generation through the matching acquire can read it. The following helper keeps the data and epoch in <code>coherent(device)</code> storage and pairs each order with <code>mem_device</code>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;metal_stdlib&gt;</span>
+
+<span class="kw">struct</span> Observation <span class="op">{</span>
+    <span class="ex">uint</span> value<span class="op">;</span>
+    <span class="dt">bool</span> available<span class="op">;</span>
+<span class="op">};</span>
+
+<span class="at">static</span> <span class="kw">inline</span> <span class="dt">void</span> publish<span class="op">(</span>
+    coherent<span class="op">(</span>device<span class="op">)</span> device <span class="ex">uint</span><span class="op">*</span> values<span class="op">,</span>
+    coherent<span class="op">(</span>device<span class="op">)</span> device metal<span class="op">::</span>atomic_uint<span class="op">*</span> epochs<span class="op">,</span>
+    <span class="ex">uint</span> at<span class="op">,</span> <span class="ex">uint</span> generation<span class="op">,</span> <span class="ex">uint</span> value<span class="op">)</span>
+<span class="op">{</span>
+    values<span class="op">[</span>at<span class="op">]</span> <span class="op">=</span> value<span class="op">;</span>
+    metal<span class="op">::</span>atomic_store_explicit<span class="op">(</span>epochs <span class="op">+</span> at<span class="op">,</span> generation<span class="op">,</span>
+        metal<span class="op">::</span>memory_order_release<span class="op">,</span> metal<span class="op">::</span>mem_flags<span class="op">::</span>mem_device<span class="op">);</span>
+<span class="op">}</span>
+
+<span class="at">static</span> <span class="kw">inline</span> Observation observe<span class="op">(</span>
+    coherent<span class="op">(</span>device<span class="op">)</span> <span class="at">const</span> device <span class="ex">uint</span><span class="op">*</span> values<span class="op">,</span>
+    coherent<span class="op">(</span>device<span class="op">)</span> <span class="at">const</span> device metal<span class="op">::</span>atomic_uint<span class="op">*</span> epochs<span class="op">,</span>
+    <span class="ex">uint</span> at<span class="op">,</span> <span class="ex">uint</span> generation<span class="op">)</span>
+<span class="op">{</span>
+    <span class="at">const</span> <span class="ex">uint</span> seen <span class="op">=</span> metal<span class="op">::</span>atomic_load_explicit<span class="op">(</span>epochs <span class="op">+</span> at<span class="op">,</span>
+        metal<span class="op">::</span>memory_order_acquire<span class="op">,</span> metal<span class="op">::</span>mem_flags<span class="op">::</span>mem_device<span class="op">);</span>
+    <span class="cf">return</span> seen <span class="op">==</span> generation <span class="op">?</span> Observation<span class="op">{</span>values<span class="op">[</span>at<span class="op">],</span> <span class="kw">true</span><span class="op">}</span> <span class="op">:</span> Observation<span class="op">{</span><span class="dv">0</span><span class="bu">u</span><span class="op">,</span> <span class="kw">false</span><span class="op">};</span>
+<span class="op">}</span></code></pre></div>
+                    <p>Initialize epochs to an unpublished value and lease each slot to one producer per generation. Distinguish rollover from an old live generation and hold each payload until its last reader retires. A permitted observer can defer missing work instead of waiting. An ordered later dispatch is the
+                        completion boundary when the consumer needs every producer's result. Coherent textures use <code>memory_coherence_device</code> where supported. A read–write texture's <code>fence()</code> gives the specified same-invocation ordering through that texture. <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=123">Coherence qualifiers</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=300">Acquire/release memory model</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=303">Ordered atomic signatures</a>.</p>
+                </section>
+                <section id="sampling-fragment-locality-and-generated-geometry" class="level2">
+                    <h2><span class="num">07</span> <a href="#sampling-fragment-locality-and-generated-geometry">Sampling, fragment locality, and generated geometry</a></h2>
+                    <p>Disentangle sampling footprint from the texture's backing representation. <code>access::sample</code> enables eligible filtering, <code>access::read</code> addresses discrete texels, and <code>access::read_write</code> exposes a different read and store contract. <code>sample(...,
+                            level(lod))</code> specifies a mip, while <code>gradient2d</code> supplies the transformed footprint when implicit derivatives would be invalid in divergent control flow. <code>gather</code> returns the selected component across the filter neighborhood. <code>sample_compare</code> filters
+                        depth comparisons instead of comparing a filtered depth. <code>coord::pixel</code> and <code>coord::normalized</code> fix the unit system, and clamp-to-edge, zero, and border policies change the operator at its support boundary. Apple10 sampler <code>lodBias</code> and min/max <code
+                        >reductionMode</code> apply only to the supported sampling setup. Nearest or unmipmapped configurations can bypass reduction. <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=46">MSL sampler settings</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=237">Texture operations</a>, <a href="https://developer.apple.com/documentation/metal/mtlsamplerdescriptor/reductionmode">Sampler reduction constraints</a>.</p>
+                    <p>A <code>[[color(N)]]</code> framebuffer fetch observes the current attachment location. <code>imageblock&lt;T, imageblock_layout::explicit&gt;</code> describes programmable per-pixel tile state, while implicit layout derives it from attachments. Raster-order groups give the specified ordering to
+                        competing accesses at the same pixel. For bounded order-independent transparency, maintain depth-ranked nearest fragments and accumulate an approximate far tail separately. Ordered insertion makes the retained depth set independent of arrival order when ties have a defined rule. Eviction without
+                        a tail loses far coverage. Composite premultiplied linear values back-to-front with <code>src + dst * (1 - src.a)</code>. Budget imageblock storage per sample and tile. A resolved target loses information needed by algorithms that require a particular MSAA sample. A rasterization-rate map
+                        changes the relationship between logical display positions and physical attachment addresses. Texture view pools change view creation costs while the views still share the backing allocation. <a
+                            href="https://developer.apple.com/documentation/metal/implementing-order-independent-transparency-with-image-blocks">Imageblock transparency sample</a>, <a href="https://developer.apple.com/documentation/metal/mtlrasterizationratemap">Rasterization-rate maps</a>, <a
+                            href="https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api">Metal 4 texture view pools</a>.</p>
+                    <p>A compacted visible meshlet stream can feed an indirect object dispatch. Let a small bounds pass classify candidates and leave detailed geometry and materials in independent storage. The <code>[[object]]</code> stage passes a bounded <code>object_data</code> payload and uses <code
+                        >mesh_grid_properties.set_threadgroups_per_grid</code> to emit mesh threadgroups. Omitting the call emits no groups. <code>[[mesh]]</code> cooperatively populates <code>mesh&lt;V, P, MaxV, MaxP, topology::triangle&gt;</code> through <code>set_vertex</code>, <code>set_index</code>, <code
+                        >set_primitive</code>, and <code>set_primitive_count</code>. Compile the size bounds into the layout and quantify occupancy effects across selected meshlet sizes. A later <code>MTLIndirectCommandBuffer</code> consumer reads command storage and follows addresses to geometry, materials and
+                        pipelines. The command generation dependency and the lifetime of those addresses both survive CPU encoding. Legacy tessellation belongs to the Metal 3 model in the feature table. Mesh render pipelines have special restrictions on ray tracing and function-pointer linkage. <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=74">MSL mesh types and limits</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=130">Object and mesh functions</a>, <a
+                            href="https://developer.apple.com/documentation/metal/compute-passes">ICBs and compute passes</a>, <a href="https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=6">Mesh capability footnotes</a>.</p>
+                    <p>Vertex pulling derives addresses using <code>[[vertex_id]]</code> or <code>[[instance_id]]</code> and suits encoded geometry that a vertex descriptor cannot express. Per-view amplification adds output mappings for viewports and layers. <code>[[flat]]</code> transports a primitive's selected
+                        value. <code>[[center_perspective]]</code>, <code>[[centroid_perspective]]</code>, and <code>[[sample_no_perspective]]</code> distinguish where interpolation runs and whether it corrects perspective. Where supported, <code>[[barycentric_coord]]</code> and <code
+                        >metal::vertex_value&lt;T&gt;</code> expose weights and the original per-vertex values for explicit interpolation. Transport per-primitive classification in a primitive record when it belongs to the mesh rather than a vertex varying. <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=73">MSL barycentrics and per-vertex inputs</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=176">Interpolation attributes</a>.</p>
+                </section>
+                <section id="ray-traversal-and-shading-continuations" class="level2">
+                    <h2><span class="num">08</span> <a href="#ray-traversal-and-shading-continuations">Ray traversal and shading continuations</a></h2>
+                    <p><code>MTLPrimitiveAccelerationStructureDescriptor</code> defines geometry, while <code>MTLInstanceAccelerationStructureDescriptor</code> defines transforms, masks, flags and instance routing offsets. <code>MTL4IndirectInstanceAccelerationStructureDescriptor</code> lets a GPU-generated instance
+                        stream supply addresses for an eligible build. Refit preserves topology within the descriptor contract, rebuild can change it, and compaction copies into sized storage after a size query. Primitive payloads embedded in the structure trade larger builds and residency for fewer dependent metadata
+                        reads. A procedural bounding box must conservatively enclose its primitive. Its intersection function reports a distance in the traversal ray's original parameterization. <a href="https://developer.apple.com/documentation/metal/ray-tracing-with-acceleration-structures">Acceleration
+                            structures</a>, <a href="https://developer.apple.com/documentation/metal/improving-ray-tracing-data-access-using-per-primitive-data">Per-primitive data</a>, <a href="https://developer.apple.com/videos/play/wwdc2023/10128/">Acceleration structure performance</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Mechanism</th>
+                                    <th>Callable contract</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>intersector&lt;instancing, triangle_data&gt;</code></td>
+                                    <td>Traverses compatible structures and provides the result fields associated with the tags</td>
+                                </tr>
+                                <tr>
+                                    <td><code>intersection_query&lt;...&gt;</code></td>
+                                    <td>Exposes candidate iteration and explicit commitment. Keep persistent effects tied to the committed result where required</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[intersection(triangle, triangle_data, instancing)]]</code></td>
+                                    <td>Candidate acceptance for triangles. The tagged table controls the callable ABI. A compatible triangle function can return <code>bool</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[intersection(bounding_box, ...)]]</code></td>
+                                    <td>Runs a procedural test. Result attributes <code>[[accept_intersection]]</code> and <code>[[distance]]</code> describe acceptance and the hit parameter</td>
+                                </tr>
+                                <tr>
+                                    <td><code>[[payload]]</code> in <code>ray_data</code></td>
+                                    <td>Carries traversal-supplied data across candidate calls. Mutation during a rejected candidate can persist</td>
+                                </tr>
+                                <tr>
+                                    <td><code>intersectionFunctionTableOffset</code></td>
+                                    <td>Shape and instance routing select candidate functions. Keep linked functions and reachable resources valid for traversal</td>
+                                </tr>
+                                <tr>
+                                    <td><code>function_id</code> and <code>get_function_id()</code></td>
+                                    <td>MSL 4.1 adds the result field and reference accessor when <code>intersection_function_buffer</code> is among the tags</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p class="sources"><a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=60">MSL acceleration-structure and traversal types</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=64">MSL result and result-reference
+                            types</a>.</p>
+                    <p>A visibility ray can request any accepted hit and classify opaque geometry so traversal can bypass programmable acceptance. A closest-hit ray produces a surface interaction with geometric and shading frames, barycentrics, material identity, and texture footprints or explicit LOD. Reuse that
+                        record for static material specialization or a linked visible-function table. A wavefront schedule can compact and sort continuations by material to recover coherent shading. A megakernel avoids continuation writes, extra passes and sorting, while live ray and shading state can lower occupancy.
+                        The work distribution, payload bytes, and cache reuse determine where a boundary pays.</p>
+                </section>
+                <section id="cooperative-matrices-tensor-views-and-block-scaling" class="level2">
+                    <h2><span class="num">09</span> <a href="#cooperative-matrices-tensor-views-and-block-scaling">Cooperative matrices, tensor views, and block scaling</a></h2>
+                    <p>A native matrix is a per-invocation value. <code>simdgroup_float8x8</code> and <code>simdgroup_half8x8</code> distribute fragments over a SIMD group. <code>simdgroup_load</code>, <code>simdgroup_store</code>, and <code>simdgroup_multiply_accumulate</code> define the supported mapping between
+                        memory and fragments. Avoid assuming a lane-element layout. TensorOps describes a larger cooperative operation across its specified execution scope and can keep an output fragment distributed until an epilogue consumes it. <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=212">MSL SIMD-group matrices</a>, <a href="https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf">Metal Performance Primitives</a>.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Representation</th>
+                                    <th>Consequence</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>tensor&lt;device T, dextents&lt;int, R&gt;, tensor_handle&gt;</code></td>
+                                    <td>Non-owning view with runtime extents and an external descriptor. Use <code>extents</code> to express static dimensions where the operation can specialize</td>
+                                </tr>
+                                <tr>
+                                    <td><code>tensor_inline</code></td>
+                                    <td>Stores the descriptor in the view. The payload still belongs to its original allocation</td>
+                                </tr>
+                                <tr>
+                                    <td><code>tensor_offset</code> and <code>.slice(...)</code></td>
+                                    <td>A handle can carry origin offsets. A slice changes local coordinates and can express static subview extents. Quantized planes impose origin and size alignment</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTLTensorExtents</code></td>
+                                    <td>Innermost dimension first. Row-major M×K uses <code>[K, M]</code> and strides in elements, so padding appears in the second stride</td>
+                                </tr>
+                                <tr>
+                                    <td><code>tensor_blockwise</code></td>
+                                    <td>MSL 4.1 tensor tag for auxiliary block scaling. Legal element/scale combinations, block axes and packing belong to the operand type and operator contract</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTLTensorBufferAttachments</code></td>
+                                    <td>Data and auxiliary planes can have separate backing allocations and offsets. Keep both planes resident and include both in resource dependencies</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTLTensorPlaneTypeScales</code></td>
+                                    <td>OS 27 scale plane uses <code>MTLTensorDataTypeMetalFloat8UE8M0</code> and block factors <code>[32, 1, …]</code> for the documented representation</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p class="sources"><a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=86">MSL tensor types and tags</a>, <a href="https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=17">Tensor limits and packed layout alignment</a>, <a
+                            href="https://developer.apple.com/videos/play/wwdc2026/330/">Apple block-scale example</a>.</p>
+                    <p>One output tile owns a row band of A, a column band of B, and the full K reduction for that region. Shape and cooperative scope are template inputs. Origin is a runtime function of the output threadgroup coordinate. The three slices preserve the underlying strides.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;MetalPerformancePrimitives/MetalPerformancePrimitives.h&gt;</span>
+
+<span class="op">[[</span><span class="at">kernel</span><span class="op">]]</span> <span class="dt">void</span> product_tiles<span class="op">(</span>
+    metal<span class="op">::</span>tensor<span class="op">&lt;</span>device <span class="dt">float</span><span class="op">,</span> metal<span class="op">::</span>dextents<span class="op">&lt;</span><span class="dt">int</span><span class="op">,</span> <span class="dv">2</span><span class="op">&gt;&gt;</span> a <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">0</span><span class="op">)]],</span>
+    metal<span class="op">::</span>tensor<span class="op">&lt;</span>device <span class="dt">float</span><span class="op">,</span> metal<span class="op">::</span>dextents<span class="op">&lt;</span><span class="dt">int</span><span class="op">,</span> <span class="dv">2</span><span class="op">&gt;&gt;</span> b <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">1</span><span class="op">)]],</span>
+    metal<span class="op">::</span>tensor<span class="op">&lt;</span>device <span class="dt">float</span><span class="op">,</span> metal<span class="op">::</span>dextents<span class="op">&lt;</span><span class="dt">int</span><span class="op">,</span> <span class="dv">2</span><span class="op">&gt;&gt;</span> c <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">2</span><span class="op">)]],</span>
+    uint2 tile <span class="op">[[</span><span class="at">threadgroup_position_in_grid</span><span class="op">]])</span>
+<span class="op">{</span>
+    <span class="kw">constexpr</span> <span class="kw">auto</span> descriptor <span class="op">=</span> mpp<span class="op">::</span>tensor_ops<span class="op">::</span>matmul2d_descriptor<span class="op">(</span><span class="dv">16</span><span class="op">,</span> <span class="dv">32</span><span class="op">);</span>
+    <span class="at">const</span> int2 origin <span class="op">=</span> int2<span class="op">(</span>tile<span class="op">)</span> <span class="op">*</span> int2<span class="op">(</span>descriptor<span class="op">.</span>n<span class="op">,</span> descriptor<span class="op">.</span>m<span class="op">);</span>
+    <span class="kw">auto</span> lhs <span class="op">=</span> a<span class="op">.</span>slice<span class="op">(</span><span class="dv">0</span><span class="op">,</span> origin<span class="op">.</span>y<span class="op">);</span>
+    <span class="kw">auto</span> rhs <span class="op">=</span> b<span class="op">.</span>slice<span class="op">(</span>origin<span class="op">.</span>x<span class="op">,</span> <span class="dv">0</span><span class="op">);</span>
+    <span class="kw">auto</span> result <span class="op">=</span> c<span class="op">.</span>slice<span class="op">(</span>origin<span class="op">.</span>x<span class="op">,</span> origin<span class="op">.</span>y<span class="op">);</span>
+    mpp<span class="op">::</span>tensor_ops<span class="op">::</span>matmul2d<span class="op">&lt;</span>descriptor<span class="op">,</span> metal<span class="op">::</span>execution_simdgroups<span class="op">&lt;</span><span class="dv">4</span><span class="op">&gt;&gt;{}.</span>run<span class="op">(</span>lhs<span class="op">,</span> rhs<span class="op">,</span> result<span class="op">);</span>
+<span class="op">}</span></code></pre></div>
+                    <p>Bind A <code>[K, M]</code>, B <code>[N, K]</code>, and C <code>[N, M]</code> through their <code>MTLTensor.gpuResourceID</code> at the corresponding argument-table buffer slots. Use full groups of four SIMD groups, the pipeline's required shape, and supported edge slices. For structured K
+                        blocking, <code>multiply_accumulate</code> retains prior contributions while <code>multiply</code> overwrites. A split-K schedule writes partial outputs and merges them when M and N leave too few independent tiles. A cooperative output can instead stay resident through bias, activation,
+                        conversion or layout epilogues. Keeping a second result live through a long epilogue can spill or reduce occupancy. Morton tile traversal improves neighborhood locality without imposing execution order. <code>interleave(ushort2) -&gt; uint</code> and <code>deinterleave(uint) -&gt; ushort2</code>
+                        supply MSL 4.1 bit interleaving, with corresponding 8- and 32-bit component overloads. <a href="https://developer.apple.com/documentation/metal/running-inline-ml-operations-in-a-shader-with-metal-4">Apple inline TensorOps sample</a>, <a
+                            href="https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf#page=6">MPP tiling and epilogues</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=202">MSL integer functions</a>.</p>
+                    <p>The acceleration envelope depends on operation, element types, layouts and cooperating scope. Apple M5 and A19 GPU neural accelerators are distinct from the Neural Engine selected by some model workloads. <code>int4b_format</code> and <code>uint4b_format</code> arrive for tensors with SDK 26.4.
+                        MSL 4.1 adds <code>int2b_format</code>, <code>uint2b_format</code>, <code>metal_fp4_e2m1_format</code>, <code>metal_fp8_e4m3_format</code>, and <code>metal_fp8_e5m2_format</code> to the documented formats. Scalar access to packed payloads uses the declared packing granularity. <code
+                        >metal_fp8_ue8m0_format</code> supplies an unsigned exponent-only scale. Transposing a view without transforming the scale indexing can move the block interpretation to the wrong logical axis, corrupting results even when data and scale allocation sizes are correct. <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=87">MSL format and tensor tables</a>, <a href="https://developer.apple.com/videos/play/tech-talks/111432/">TensorOps acceleration on M5 and A19</a>.</p>
+                </section>
+                <section id="online-softmax-and-split-attention" class="level2">
+                    <h2><span class="num">10</span> <a href="#online-softmax-and-split-attention">Online softmax and split attention</a></h2>
+                    <p>For a nonempty interval of finite logits <code>xᵢ</code> and values <code>vᵢ</code>, store <code>m = max(xᵢ)</code>, <code>d = Σ exp(xᵢ − m)</code>, and <code>n = Σ exp(xᵢ − m) vᵢ</code>. For two intervals set <code>m = max(mₐ,mᵦ)</code>, scale both parts by their <code>exp(mᵢ − m)</code>, then
+                        add. The representation supports the same operation for tiled folding, SIMD or threadgroup reduction, and split-KV combining. Use an explicit empty state for fully masked splits. The combine is associative in real arithmetic. Distinct trees and math modes change the rounded result.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;metal_stdlib&gt;</span>
+
+<span class="kw">struct</span> SoftmaxPartial <span class="op">{</span>
+    <span class="dt">float</span> maximum<span class="op">;</span>
+    <span class="dt">float</span> denominator<span class="op">;</span>
+    float4 numerator<span class="op">;</span>
+<span class="op">};</span>
+
+<span class="at">static</span> <span class="kw">inline</span> SoftmaxPartial merge<span class="op">(</span>SoftmaxPartial a<span class="op">,</span> SoftmaxPartial b<span class="op">)</span> <span class="op">{</span>
+    <span class="cf">if</span> <span class="op">(</span>a<span class="op">.</span>denominator <span class="op">==</span> <span class="fl">0.0</span><span class="bu">f</span> <span class="op">||</span> b<span class="op">.</span>denominator <span class="op">==</span> <span class="fl">0.0</span><span class="bu">f</span><span class="op">)</span> <span class="op">{</span>
+        <span class="cf">return</span> a<span class="op">.</span>denominator <span class="op">==</span> <span class="fl">0.0</span><span class="bu">f</span> <span class="op">?</span> b <span class="op">:</span> a<span class="op">;</span>
+    <span class="op">}</span>
+    <span class="at">const</span> <span class="dt">float</span> maximum <span class="op">=</span> metal<span class="op">::</span>max<span class="op">(</span>a<span class="op">.</span>maximum<span class="op">,</span> b<span class="op">.</span>maximum<span class="op">);</span>
+    <span class="at">const</span> <span class="dt">float</span> a_scale <span class="op">=</span> metal<span class="op">::</span>exp<span class="op">(</span>a<span class="op">.</span>maximum <span class="op">-</span> maximum<span class="op">);</span>
+    <span class="at">const</span> <span class="dt">float</span> b_scale <span class="op">=</span> metal<span class="op">::</span>exp<span class="op">(</span>b<span class="op">.</span>maximum <span class="op">-</span> maximum<span class="op">);</span>
+    <span class="cf">return</span> <span class="op">{</span>
+        maximum<span class="op">,</span>
+        metal<span class="op">::</span>fma<span class="op">(</span>a_scale<span class="op">,</span> a<span class="op">.</span>denominator<span class="op">,</span> b_scale <span class="op">*</span> b<span class="op">.</span>denominator<span class="op">),</span>
+        metal<span class="op">::</span>fma<span class="op">(</span>float4<span class="op">(</span>a_scale<span class="op">),</span> a<span class="op">.</span>numerator<span class="op">,</span> b_scale <span class="op">*</span> b<span class="op">.</span>numerator<span class="op">)</span>
+    <span class="op">};</span>
+<span class="op">}</span>
+
+<span class="op">[[</span><span class="at">kernel</span><span class="op">]]</span> <span class="dt">void</span> combine_attention_splits<span class="op">(</span>
+    <span class="at">const</span> device SoftmaxPartial<span class="op">*</span> partials <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">0</span><span class="op">)]],</span>
+    device float4<span class="op">*</span> output <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">1</span><span class="op">)]],</span>
+    constant <span class="ex">uint</span><span class="op">&amp;</span> split_count <span class="op">[[</span><span class="at">buffer</span><span class="op">(</span><span class="dv">2</span><span class="op">)]],</span>
+    <span class="ex">uint</span> row <span class="op">[[</span><span class="at">thread_position_in_grid</span><span class="op">]])</span>
+<span class="op">{</span>
+    <span class="at">const</span> device SoftmaxPartial<span class="op">*</span> first <span class="op">=</span> partials <span class="op">+</span> <span class="dt">size_t</span><span class="op">(</span>row<span class="op">)</span> <span class="op">*</span> split_count<span class="op">;</span>
+    SoftmaxPartial merged<span class="op">{</span><span class="fl">0.0</span><span class="bu">f</span><span class="op">,</span> <span class="fl">0.0</span><span class="bu">f</span><span class="op">,</span> float4<span class="op">(</span><span class="fl">0.0</span><span class="bu">f</span><span class="op">)};</span>
+    <span class="cf">for</span> <span class="op">(</span><span class="ex">uint</span> split <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> split <span class="op">&lt;</span> split_count<span class="op">;</span> <span class="op">++</span>split<span class="op">)</span> <span class="op">{</span>
+        merged <span class="op">=</span> merge<span class="op">(</span>merged<span class="op">,</span> first<span class="op">[</span>split<span class="op">]);</span>
+    <span class="op">}</span>
+    output<span class="op">[</span>row<span class="op">]</span> <span class="op">=</span> merged<span class="op">.</span>denominator <span class="op">&gt;</span> <span class="fl">0.0</span><span class="bu">f</span>
+        <span class="op">?</span> merged<span class="op">.</span>numerator <span class="op">/</span> merged<span class="op">.</span>denominator <span class="op">:</span> float4<span class="op">(</span><span class="fl">0.0</span><span class="bu">f</span><span class="op">);</span>
+<span class="op">}</span></code></pre></div>
+                    <p>Dispatch exactly one invocation per row and provide a complete interval of partials for each. Normalize only after combining. Two splits with maxima <code>log(2)</code> and <code>0</code>, denominators <code>1</code> and <code>1</code>, and scalar numerators <code>3</code> and <code>9</code>
+                        produce <code>(3 + 9/2) / (1 + 1/2) = 5</code>. Averaging the independently normalized outputs gives <code>6</code>. Downstream normalization can retain <code>m + log(d)</code> for nonempty rows. In a wider combine, perform a SIMD maximum over valid split maxima before summing the rescaled
+                        denominators and numerators. Specify NaN and infinity semantics separately when such logits are admissible. <a href="https://arxiv.org/abs/2205.14135">FlashAttention formulation</a>, <a href="https://arxiv.org/abs/1805.02867">Online softmax</a>.</p>
+                    <p>For prefill, tile QK, cull fully masked causal tiles, apply element masks at the boundary, and carry the rescaled value sum into the V product. For decode with one query row, independent K/V splits can recover parallelism at the cost of partial traffic and another combine. Specialize QK depth and
+                        V width independently. Strided views and distinct prefix/suffix cache segments can preserve layout while masks use logical token positions. A register or cooperative-tensor epilogue can consume the normalized result before writing it. The live fragments, score masks, softmax state, and output
+                        determine occupancy after fusion removes the full Q×K intermediate. <a href="https://github.com/ml-explore/mlx/blob/v0.33.0/mlx/backend/metal/scaled_dot_product_attention.cpp">MLX Metal attention dispatch</a>, <a href="https://developer.apple.com/videos/play/wwdc2026/330/">TensorOps shader
+                            integration</a>.</p>
+                </section>
+                <section id="model-execution-and-temporal-state" class="level2">
+                    <h2><span class="num">11</span> <a href="#model-execution-and-temporal-state">Model execution and temporal state</a></h2>
+                    <p><code>MPSMatrixMultiplication</code> evaluates <code>C = α op(A) op(B) + β C</code> over matrix descriptors with byte strides. MPSGraph consumes an operator graph. In-shader Metal Performance Primitives can keep a cooperative intermediate in the producer, while the Metal 4 machine-learning
+                        encoder schedules a compiled model on the GPU timeline and lets the system select the execution engine. Use that boundary for larger trained networks, and use TensorOps for supported local operations whose inputs and outputs can stay in one shader. <a
+                            href="https://developer.apple.com/documentation/metalperformanceshaders/mpsmatrixmultiplication">MPS matrix multiplication</a>, <a href="https://developer.apple.com/documentation/metal/running-a-machine-learning-model-on-the-gpu-timeline">Metal model execution</a>, <a
+                            href="https://developer.apple.com/videos/play/wwdc2026/359/">Real-time neural rendering</a>.</p>
+                    <p><code>metal-package-builder</code> prepares a Core ML model for compilation into a Metal library. Select the model export through <code>MTL4LibraryFunctionDescriptor</code> and specialize dynamic input dimensions in <code>MTL4MachineLearningPipelineDescriptor</code>. Reflect <code
+                        >MTLTensorBinding</code> for each index, shape, datatype and layout. The feature table lists additional stride constraints for <code>MTLTensorUsageMachineLearning</code>, with unit innermost stride and the prescribed alignment on the next dimension. Lease a heap sized by <code
+                        >intermediatesHeapSize</code> through <code>dispatchNetwork(intermediatesHeap:)</code> and order consuming stages after <code>MTLStageMachineLearning</code>. Cache concrete pipelines by model and specialized shapes. A learned tone mapper's exposure convention, channel layout, transfer domain,
+                        history and temporary heap occupy distinct contracts. Recurrent outputs are dependencies of the next frame even when the old inference scratch can be reused. <a href="https://developer.apple.com/documentation/metal/mtl4machinelearningcommandencoder">Metal ML encoder</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=17">Tensor feature limits</a>.</p>
+                    <p>MetalFX neural denoising and temporal upscaling consume history, motion, jitter, depth and exposure in effect-specific formats and units. A camera cut or discontinuous projection requires the designated history reset. OS 27's redesigned MetalFX temporal upscaler uses Neural Engine and GPU Neural
+                        Accelerators on supported M5 Pro and M5 Max paths. Device support, effect descriptors, and MSL version determine different aspects of availability. <a href="https://developer.apple.com/wwdc26/guides/metal/">WWDC26 Metal guide</a>, <a
+                            href="https://developer.apple.com/videos/play/wwdc2026/359/">Temporal rendering inputs</a>.</p>
+                </section>
+                <section id="compiler-phases-linkage-and-gpu-artifacts" class="level2">
+                    <h2><span class="num">12</span> <a href="#compiler-phases-linkage-and-gpu-artifacts">Compiler phases, linkage, and GPU artifacts</a></h2>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Input or artifact</th>
+                                    <th>Decision it records</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>metal -c</code> and <code>metal -S -emit-llvm</code></td>
+                                    <td>AIR object and textual IR forms. Inspect address-space lowering, inlined policies, register-independent expressions and surviving calls</td>
+                                </tr>
+                                <tr>
+                                    <td><code>.metallib</code></td>
+                                    <td>Linked shader library containing functions and metadata. Library load can leave pipeline linking and GPU translation to a later phase</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTL4SpecializedFunctionDescriptor</code></td>
+                                    <td>Library function plus function constants for the concrete variant</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTL4StaticLinkingDescriptor</code>, <code>MTL4PipelineStageDynamicLinkingDescriptor</code></td>
+                                    <td>Link inputs and dynamic callables for eligible stages. Include linked code identity in the pipeline key</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTL4PipelineOptions.shaderReflection</code></td>
+                                    <td>Reflection for the resulting pipeline. Use indices, offsets, alignment, and size to interpret an interface whose reflected names are shared across variants</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTLPixelFormatUnspecialized</code>, <code>MTL4BlendStateUnspecialized</code></td>
+                                    <td>Attachment fields reserved for flexible pipeline specialization. Derive each variant from the original and fill only deferred fields</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTL4PipelineDataSetSerializer</code></td>
+                                    <td>Capture descriptors, binaries, or both. Serialize an archive or the pipeline script used by <code>metal-tt</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTL4Archive</code>, <code>MTL4CompilerTaskOptions.lookupArchives</code></td>
+                                    <td>Supply compatible compiled GPU functions at pipeline creation. Coverage depends on the actual descriptors, variants, target and archive contents</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p class="sources"><a href="https://developer.apple.com/documentation/metal/metal-libraries">Metal libraries</a>, <a href="https://developer.apple.com/documentation/metal/using-the-metal-4-compilation-api">Metal 4 compiler API</a>, <a
+                            href="https://developer.apple.com/documentation/metal/mtl4pipelinedatasetserializer">Pipeline serialization</a>, <a href="https://developer.apple.com/documentation/metal/mtl4compiler/newrenderpipelinestatebyspecializationwithdescriptor%3Apipeline%3Acompletionhandler%3A">Flexible render
+                            pipeline specialization</a>.</p>
+                    <div class="listing"><pre
+                            class="sourceCode bash"><code class="sourceCode bash"><span class="ex">xcrun</span> <span class="at">-sdk</span> macosx metal <span class="at">-std</span><span class="op">=</span>metal4.1 <span class="at">-mmacosx-version-min</span><span class="op">=</span>27.0 <span class="at">-S</span> <span class="at">-emit-llvm</span> kernels.metal <span class="at">-o</span> kernels.ll
+<span class="ex">xcrun</span> <span class="at">-sdk</span> macosx metal <span class="at">-std</span><span class="op">=</span>metal4.1 <span class="at">-mmacosx-version-min</span><span class="op">=</span>27.0 <span class="at">-c</span> kernels.metal <span class="at">-o</span> kernels.air
+<span class="ex">xcrun</span> <span class="at">-sdk</span> macosx metallib kernels.air <span class="at">-o</span> kernels.metallib
+<span class="ex">xcrun</span> <span class="at">-sdk</span> macosx metal-tt kernels.metallib pipelines.mtlp-json <span class="at">-target</span> air64-apple-macosx27.0 <span class="at">-o</span> pipelines.binary.metallib</code></pre></div>
+                    <p>Keep source flags and runtime <code>MTLCompileOptions</code> equivalent for a given shader contract. <code>--config</code> can share driver options across translation units, with <code>&lt;CFGDIR&gt;</code> paths relative to the config. <code>metal-source -flatbuffers=json</code> extracts
+                        serialized pipeline scripts and library IR from compatible archives. <code>metal-lipo -archs</code> enumerates architecture slices. For target code inspection, <code>metal-tt -arch</code> selects a concrete architecture from a pipeline description, and <code>metal-objdump -h -s
+                            --section=__compute</code> exposes the compiled compute section. MSL 2.4 permits recursive calls in compute. A tail-looking recurrence can contain real calls in AIR and consume a stack. Inspect the lowered recurrence and favor a bounded iterative schedule when recursion adds no
+                        representational value. <a href="https://developer.apple.com/documentation/metal/compiling-binary-archives-from-a-custom-configuration-script">Apple custom pipeline scripts</a>, <a
+                            href="https://developer.apple.com/documentation/metal/creating-binary-archives-from-device-built-pipeline-state-objects">Harvesting archived pipelines</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=19">Compiler and linker options</a>, <a
+                            href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=13">Compute recursion</a>.</p>
+                    <p>Metal Shader Converter 4.0 beta translates DXIL through <code>metal-shaderconverter</code> or <code>libmetalirconverter</code>. The beta adds two-dimensional compute derivatives and enables NaN/Inf optimization by default. The 3.1 line added the converter library on iOS, and 3 added function
+                        constants, framebuffer fetch and intersection function buffers. The documented full runtime baseline combines Tier 2 argument buffers with macOS 14 or iOS 17. Preserve the translated resource ABI and account for changed derivative and special-value assumptions in the pipeline key and algorithm.
+                        <a href="https://developer.apple.com/metal/shader-converter/">Metal Shader Converter download and version history</a>.</p>
+                </section>
+                <section id="floating-point-contracts-and-observation" class="level2">
+                    <h2><span class="num">13</span> <a href="#floating-point-contracts-and-observation">Floating-point contracts and observation</a></h2>
+                    <p>Arithmetic rewrites, transcendental approximation, narrowing casts, and texture stores have independent controls. A compensated transform depends on a sequence of rounded operations. An explicit <code>metal::fma</code> supplies a single rounding. Distributed reduction order and storage conversion
+                        remain separate from either control.</p>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Control</th>
+                                    <th>Effect</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>-fmetal-math-mode=fast</code></td>
+                                    <td>Permits reciprocal substitution, reassociation, aggressive contraction and assumptions excluding NaN, Inf and signed zero</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-fmetal-math-mode=relaxed</code></td>
+                                    <td>Retains the specified NaN and Inf behavior while allowing transforms that can erase the rounding residual in a compensated sum</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-fmetal-math-mode=safe</code></td>
+                                    <td>Preserves arithmetic grouping against unsafe reassociation. Handles contraction within expressions under the scoped contraction setting</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-fmetal-math-fp32-functions=precise</code></td>
+                                    <td>Selects precise FP32 functions independently of mode. <code>metal::fast::</code> and <code>metal::precise::</code> explicitly select eligible per-call implementations</td>
+                                </tr>
+                                <tr>
+                                    <td><code>#pragma METAL fp math_mode(safe)</code> and <code>#pragma METAL fp contract(off)</code></td>
+                                    <td>Apply local expression policy. An independently defined helper retains its own policy. <code>contract(on)</code> permits within-statement contraction and <code>contract(fast)</code> permits cross-statement contraction</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-fmetal-rtz-fp-conversion</code></td>
+                                    <td>Changes eligible MSL 4.1 narrowing conversions from nearest-even to toward-zero. Host source compilation uses <code>MTLCompileOptions.floatingPointConversionRoundingMode</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>-ftexture-write-rounding-mode=native|rte|rtz</code></td>
+                                    <td>Controls texture-store rounding for supported format and GPU combinations. It operates after shader arithmetic and type conversion</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-fpreserve-invariance</code> and <code>[[invariant]]</code></td>
+                                    <td>Preserve specified vertex calculations across compatible pipelines at the cost of restrictions on transformation</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-fmax-total-threads-per-threadgroup=N</code> and <code>[[max_total_threads_per_threadgroup(N)]]</code></td>
+                                    <td>Supply a translation or function bound. The shader attribute takes precedence for that function</td>
+                                </tr>
+                                <tr>
+                                    <td><code>-frequired-threads-per-threadgroup=X,Y,Z</code> and <code>[[required_threads_per_threadgroup(X,Y,Z)]]</code></td>
+                                    <td>Specify an exact shape. The shader and pipeline descriptor requirements must agree where both supply it</td>
+                                </tr>
+                                <tr>
+                                    <td><code>as_type&lt;T&gt;(value)</code></td>
+                                    <td>Reinterprets a compatible bit representation. A numerical conversion would instead change that representation</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p class="sources"><a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=15">MSL compilation and floating-point modes</a>, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=127">Geometry constraints</a>, <a
+                            href="https://developer.apple.com/documentation/metal/mtlcompileoptions">Host compiler options</a>.</p>
+                    <p>TwoSum returns the rounded sum and a residual under nearest-even arithmetic, with no overflow and with the required behavior for subnormal values. For <code>a = 16777216</code> and <code>b = 1</code>, the residual is <code>1</code> even though the rounded sum equals <code>a</code>. Reassociation
+                        can erase the residual. For a product, <code>metal::fma(a, b, -product)</code> can recover the residual of a separately rounded product under the corresponding numerical assumptions. <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=205">MSL function
+                            accuracy and arithmetic</a>, <a href="https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=6">GPU family denormal support</a>.</p>
+                    <div class="listing"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span class="pp">#include </span><span class="im">&lt;metal_stdlib&gt;</span>
+
+<span class="kw">struct</span> CompensatedSum <span class="op">{</span>
+    <span class="dt">float</span> rounded<span class="op">;</span>
+    <span class="dt">float</span> residual<span class="op">;</span>
+<span class="op">};</span>
+
+<span class="at">static</span> <span class="kw">inline</span> CompensatedSum two_sum<span class="op">(</span><span class="dt">float</span> a<span class="op">,</span> <span class="dt">float</span> b<span class="op">)</span> <span class="op">{</span>
+<span class="pp">#pragma METAL fp math_mode(safe)</span>
+<span class="pp">#pragma METAL fp contract(off)</span>
+    <span class="at">const</span> <span class="dt">float</span> rounded <span class="op">=</span> a <span class="op">+</span> b<span class="op">;</span>
+    <span class="at">const</span> <span class="dt">float</span> b_rounded <span class="op">=</span> rounded <span class="op">-</span> a<span class="op">;</span>
+    <span class="cf">return</span> <span class="op">{</span>rounded<span class="op">,</span> <span class="op">(</span>a <span class="op">-</span> <span class="op">(</span>rounded <span class="op">-</span> b_rounded<span class="op">))</span> <span class="op">+</span> <span class="op">(</span>b <span class="op">-</span> b_rounded<span class="op">)};</span>
+<span class="op">}</span></code></pre></div>
+                    <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Observation</th>
+                                    <th>What to compare</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>AIR and target GPU output</td>
+                                    <td>Surviving calls, uniform work lifted into a constant program, unrolling, conversion sequence and addressed spaces for the same specialization and architecture</td>
+                                </tr>
+                                <tr>
+                                    <td>Shader cost graph and counters</td>
+                                    <td>Load/store traffic, active lanes, measured register and threadgroup usage, spills, occupancy and the actual limiter after fusion</td>
+                                </tr>
+                                <tr>
+                                    <td><code>MTL4CounterHeap</code> and commit feedback</td>
+                                    <td>Named GPU timestamps, overlap and end-to-end latency. Resolve counters with the documented CPU or blit-stage ordering. Overlapping stage intervals are unsuitable for additive timing</td>
+                                </tr>
+                                <tr>
+                                    <td><code>gpucapture</code> and <code>gpudebug</code> on macOS 27</td>
+                                    <td>Capture a workload, navigate a <code>.gputrace</code>, inspect resources and pipeline state, and compare dependency and replay evidence. Source-aware debugging uses line/source records such as <code>-gline-tables-only</code> and <code>-frecord-sources</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>metalperftrace</code> and Metal system trace</td>
+                                    <td>Inspect historical performance metrics or CPU/GPU scheduling, and distinguish cold compilation, submission overhead and steady-state GPU work</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                    <p class="sources"><a href="https://developer.apple.com/metal/tools/">Metal developer tools</a>, <a href="https://developer.apple.com/documentation/xcode/debugging-with-interactive-command-line-tools">Interactive <code>gpudebug</code> commands</a>, <a
+                            href="https://developer.apple.com/videos/play/wwdc2026/388/?time=497">Metal performance trace workflow</a>, <a href="https://developer.apple.com/documentation/metal/mtl4commandbuffer/resolvecounterheap%28_%3Arange%3Abuffer%3Afencetowait%3Afencetoupdate%3A%29">Counter heap resolution</a>.</p>
+                </section>
+            </main>
+        </div>
+        <dialog aria-label="Search this reference"><div class="query"><label for="q" id="mode">Search</label><input id="q" type="search" aria-label="Search terms, syntax and code" placeholder="Search terms, syntax and code" autocomplete="off" spellcheck="false"><button
+                    type="button"
+                    class="close">Close</button></div><div id="hits"></div></dialog>
+        <script>
+        const pick = selector => document.querySelector(selector)
+const all = selector => Array.from(document.querySelectorAll(selector))
+const menu = pick('.menu'), nav = pick('nav'), dialog = pick('dialog'), input = pick('#q'), hits = pick('#hits')
+const pages = all('main .level2'), links = all('nav a')
+const fold = text => text.normalize('NFKC').toLowerCase()
+const compact = node => node.textContent.replace(/\s+/g,' ').trim()
+const entries = all('main h2,main h3,main h4,main p,main tr,main pre,main li')
+    .filter(node => !node.closest('thead') && !(node.matches('p') && node.closest('li,td')))
+    .map((node,i) => {
+        const group = node.closest('section') || node.closest('main')
+        const title = compact(group.querySelector('h2,h3')).replace(/^\d+\s+/,'')
+        const label = node.matches('tr') ? Array.from(node.cells,compact).join('  ·  ') : compact(node)
+        node.id ||= 'entry-' + i
+        return {node,title,label,text:fold(label),term:fold(compact(node.querySelector('td') || node))}
+    })
+const glossary = "threadgroup memory|tile shading|stencil|function constant|explicit instantiation|template specialization|address space|capture|host_name|SIMD group|forward progress|memory ordering|simdgroup_matrix|tensor operation|stable compaction|active mask|prefix sum|barrier|pipeline specialization|stitching|binary archive|residency set|hazard tracking|ray traversal|bandwidth|tile memory|occupancy|persistent work|texture view|barycentric|shader converter|indirect command|active lanes|cooperative matrix|log-sum-exp"
+const byNode = new Map(entries.map(entry => [entry.node,entry]))
+const normalize = word => fold(word).replace(/^[^\p{L}\p{N}]+/u,'') || word
+const catalog = new Map()
+const indexTerm = (word,entry) => entry && word.length > 0 && word.length < 93 && !catalog.has(fold(word)) && catalog.set(fold(word),{...entry,word})
+all('main h3,main h4,main tr td:first-child,main p strong,main li strong').forEach(item => {
+    const owner = byNode.get(item.closest('p,tr,li,h3,h4')) || byNode.get(item.closest('tr,li'))
+    const word = compact(item).replace(/[.。]$/u,'')
+    word.split(' · ').forEach(s => indexTerm(s,owner))
+})
+glossary.split('|').forEach(word => indexTerm(word,entries.find(e => e.text.includes(fold(word)))))
+const terms = Array.from(catalog.values()).sort((a,b) => normalize(a.word).localeCompare(normalize(b.word),'en'))
+const mode = () => hits.classList.contains('index')
+const matchScore = (e, query) => e.term === query ? 0 : e.term.startsWith(query) ? 1 : e.text.includes(query) ? 2 : 3
+const results = query => {
+    const tokens = query.split(/\s+/)
+    const matches = label => tokens.every(t => label.includes(t))
+    return mode() ? terms.filter(e => matches(fold(e.word+' '+e.title))) :
+        query ? entries.filter(e => matches(e.text)).sort((a,b) => matchScore(a,query)-matchScore(b,query)) :
+        entries.filter(e => e.node.matches('h2'))
+}
+const show = () => {
+    const query = fold(input.value.trim())
+    const found = results(query).map(({node,title,label,text,word}) => {
+        const link = document.createElement('a'), section = document.createElement('small')
+        const start = Math.max(0,text.indexOf(query.split(' ')[0])-39)
+        link.href = '#' + node.id
+        section.textContent = title
+        const excerpt = (start ? '…' : '') + label.slice(start,start+170) + (label.length > start+170 ? '…' : '')
+        word ? link.append(Object.assign(document.createElement('b'),{textContent:word}),section) :
+            node.matches('h2,h3,h4') ? link.append(label) : link.append(section,excerpt)
+        link.addEventListener('click',() => {
+            dialog.close()
+            pick('.hit')?.classList.remove('hit')
+            node.classList.add('hit')
+            window.setTimeout(() => node.classList.remove('hit'),2000)
+        })
+        return link
+    })
+    hits.replaceChildren(...(found.length ? found : [Object.assign(document.createElement('p'),{textContent:'No matches'})]))
+    hits.scrollTop = 0
+}
+const toggle = open => {
+    menu.setAttribute('aria-expanded',String(open))
+    nav.classList.toggle('open',open)
+}
+const search = (index=false) => {
+    toggle(false)
+    input.value = index === mode() ? input.value : ''
+    hits.classList.toggle('index',index)
+    pick('#mode').textContent = index ? 'Index' : 'Search'
+    input.placeholder = index ? 'Filter terms and syntax' : 'Find terms, syntax and code'
+    show()
+    dialog.open || dialog.showModal()
+    input.focus()
+    input.select()
+}
+const activate = link => {
+    nav.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    link.setAttribute('aria-current','location')
+    const top = link.offsetTop-nav.scrollTop
+    const outside = top < 0 || top+link.offsetHeight > nav.clientHeight
+    outside && (nav.scrollTop = link.offsetTop - nav.clientHeight/2)
+}
+const current = () => {
+    const threshold = pick('header').offsetHeight+60
+    const i = Math.max(0,pages.findLastIndex(s => s.getBoundingClientRect().top <= threshold))
+    const link = links[i]
+    link && !link.hasAttribute('aria-current') && activate(link)
+}
+pick('#find').addEventListener('click',() => search())
+pick('#terms').addEventListener('click',() => search(true))
+pick('.close').addEventListener('click',() => dialog.close())
+menu.addEventListener('click',() => toggle(!nav.classList.contains('open')))
+nav.addEventListener('click',event => event.target.closest('a') && toggle(false))
+input.addEventListener('input',show)
+input.addEventListener('keydown',event => {
+    event.key === 'Enter' && (event.preventDefault(),hits.querySelector('a')?.click())
+    event.key === 'ArrowDown' && (event.preventDefault(),hits.querySelector('a')?.focus())
+})
+hits.addEventListener('keydown',event => {
+    event.key === 'ArrowDown' && (event.preventDefault(),event.target.nextElementSibling?.focus())
+    event.key === 'ArrowUp' && (event.preventDefault(),(event.target.previousElementSibling || input).focus())
+})
+dialog.addEventListener('click',event => event.target === dialog && dialog.close())
+document.addEventListener('keydown',event => {
+    const shortcut = ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') || (event.key === '/' && !dialog.open)
+    shortcut && (event.preventDefault(),search())
+    event.key === 'Escape' && toggle(false)
+})
+window.addEventListener('scroll',current,{passive:true})
+current()
+        </script>
+    </body>
+</html>

@@ -9,7 +9,7 @@ arguments: [target, concern]
 
 Reduction rebuilds logic until each fact and operation sits once, at the source stating it: language, standard library, host, package, or upstream declaration. Models hold valid states alone: construction excludes invalid ones, no guard rechecks them, and boundaries validate foreign input once. Domain logic is pure and expression-oriented, dependent steps bind and independent steps combine, one parameterized form replaces families differing by one value, values derive from variables already holding them, and logic walks its input once with keyed lookups.
 
-Targets are files, folders, or packages, and every pass leaves them with simpler logic behind a narrower public API, without losing capability. Strings deciding behavior become logic over typed values, loose constants go to their source, hand-rolled logic goes to the package or host member doing its job, many weak shapes become fewer richer objects, dead code goes, wrappers and helpers go with the rebuild of their callers and upstream, scattered exports collapse to one name per concept, and ragged nesting becomes one flat chain. Language references add each language's reduction mechanisms with its package and host reads, and findings need no reference row.
+Reduce code and public paths while preserving every capability. Decode strings once, derive values at their source and use the host or package operation directly. Remove forwarding and repeated work. Language references describe the tools and APIs for each target.
 
 [REFERENCES]:
 - [01]-[TYPESCRIPT](references/typescript.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of TypeScript and JavaScript targets
@@ -159,7 +159,7 @@ Types follow states listed first, independent facts forming product types, exclu
 ### [07.3]-[PASS_THROUGH]
 
 Indirection adds no fact, and its body or value belongs at its caller:
-- Helper, at any caller count -> callers and the source that should hand them its result rebuilt, helper deleted, never its body pasted into each
+- Helper forwarding arguments -> callers use the operation directly. Keep a named algorithm, resource scope or recovery decision even with one caller
 - Helper restating host, package, or tree member -> duplicated-logic finding, never inlined first
 - Wrapper calling one member unchanged -> direct call to the member
 - Local read once restating value or name -> value at its reader
@@ -192,12 +192,12 @@ Literals and facts with no source chosen take one or go, never through constants
 
 ### [07.6]-[NESTING]
 
-Nesting counts levels of logic readers hold open, in any language. Data literals, schema declarations, and markup trees count for none, and logic inside their callbacks counts, single-expression closures without a branch counting none. Ragged depth (stepping in, back, and in again) writes step chains as trees, and passes rebuild it into one flat chain. Each level takes the first rebuild that holds:
+Trace decisions and traversals through callbacks, branches and loops. Separate the lifetime of a resource from the work performed while it is held. For each operation:
 1. Name each level by its verb (decode, look up, choose, apply)
 2. Remove steps changing no value later steps read and no observable effect
 3. Replace level with member performing it
-4. Restate dependent steps (unwrap inside unwrap, failure handling per step) as one flat chain, and combine independent steps
-5. Turn decisions over more than one evaluated value into one tuple match, inner conditions into arm guards, loops in loops into one pipeline
+4. Chain dependent steps that stop for the same reason
+5. Match values already available together. Keep conditional work in its arm and repeated lookups in an index when the same inputs recur
 6. Move decisions every caller repeats into callee signature, and rebuild each caller
 
 Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation, and resource scope.
@@ -205,14 +205,14 @@ Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation
 ### [07.7]-[EXPORTS]
 
 Exports state capability once, under one name per concept, at the narrowest visibility level its readers need:
-- Alias, re-export, or forward -> readers on the declaring module
-- Export no package entry lists -> package-internal, or file-private where its own file reads it alone
-- Operations exported one by one beside their concept's object -> members of the object, or file-private where one reader holds them
+- Forwarding with no change to visibility, stability or caller ergonomics -> readers on the declaring module
+- Implementation detail -> narrowest visibility that includes its readers
+- Operations on one receiver -> methods where the language supports them. Group independent operations in their owning module
 - Exported constant or string constant -> derived at each reader from its source, or file-private
 - Readers re-deriving unexported type -> type exported once, each re-derivation deleted
 - Repeated exports for one capability -> export its owner, sharing a name when callers need both type and value
 - Export letting readers change module state -> module-private, readers on its operations
-- Dependency row after its last import goes -> removed, catalog row kept
+- Dependency after its last use -> remove the package entry and any unused catalog entry
 
 ### [07.8]-[NAMES]
 
@@ -238,8 +238,8 @@ Files and folders hold one concept and one role each, as placement decides what 
 
 Passes hold to these limits:
 - Findings: the picked form is gone from every target file, and no finding of another category stands in its place
-- Exports: one more only where it deletes re-derivations in more than one reader
+- Exports: each public path gives callers a distinct operation, type or choice
 - Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, new type, untyped read, or missing case
-- Moves: a declaration moved to the file its visibility needs counts as a rebuild where entry exports fall
+- Moves: account for changes in reach, ownership and work separately from file moves
 
 Scratch notes go once the session's last pass commits.

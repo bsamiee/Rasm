@@ -1,0 +1,127 @@
+#![feature(default_field_values)]
+
+use core::num::NonZero;
+use core::ops::ControlFlow;
+use std::io;
+use std::process::ExitCode;
+
+use clap::Parser;
+use clap::builder::Styles;
+use crossterm::event::{Event, KeyCode, KeyModifiers};
+use futures::stream;
+use rasm_cli::tui::{Action, Binding, Effects, Input, Mode, Program, ScreenError};
+use rasm_telemetry::process::{self, Filter};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::widgets::Paragraph;
+use tokio::runtime::Builder;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, derive_more::Display)]
+#[display(rename_all = "kebab-case")]
+enum Command {
+    Mark,
+    Fail,
+    Stop,
+    OverrideQuit,
+    OverrideHelp,
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Parser)]
+#[command(name = "tui-fixture")]
+struct Args {
+    #[arg(long)]
+    override_bindings: bool,
+    #[arg(long, default_value_t = 0)]
+    history_count: usize,
+}
+
+struct Fixture {
+    filter: Filter,
+    keys: Vec<Binding<Command>>,
+    marker: &'static str,
+    history_count: usize,
+}
+
+impl Fixture {
+    fn new(Args { override_bindings, history_count }: Args, filter: Filter) -> Self {
+        let row = |code, modifiers, action| Binding { code, modifiers, action: Action::Program(action) };
+        let mut keys = Vec::from([
+            row(KeyCode::Char('m'), KeyModifiers::NONE, Command::Mark),
+            row(KeyCode::Char('p'), KeyModifiers::NONE, Command::Fail),
+            row(KeyCode::Char('q'), KeyModifiers::NONE, Command::Stop),
+        ]);
+        keys.extend(
+            override_bindings.then_some([row(KeyCode::Char('c'), KeyModifiers::CONTROL, Command::OverrideQuit), row(KeyCode::F(1), KeyModifiers::NONE, Command::OverrideHelp)]).into_iter().flatten(),
+        );
+        Self { filter, keys, marker: "starting", history_count }
+    }
+}
+
+impl Program for Fixture {
+    type Action = Command;
+    type Item = ();
+    type Error = ScreenError;
+
+    const HISTORY: NonZero<usize> = NonZero::new(256).unwrap();
+    const MODES: &'static [Mode] = &[Mode::Mouse, Mode::Focus];
+
+    fn keys(&self) -> &[Binding<Self::Action>] { &self.keys }
+
+    fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &Effects<Self::Item, Self::Error>) -> ControlFlow<Result<(), Self::Error>> {
+        match input {
+            Input::End => {
+                (0..self.history_count).for_each(|index| tracing::info!(history = index, "history"));
+                tracing::info!("held-session-record");
+                ControlFlow::Continue("ready")
+            }
+            Input::Action(Command::Mark) => effects.spawn(stream::once(core::future::ready(Ok(())))).map_or_else(|error| ControlFlow::Break(Err(error)), |()| ControlFlow::Continue(self.marker)),
+            Input::Item(()) => {
+                tracing::debug!("debug-session-record");
+                ControlFlow::Continue("marked")
+            }
+            #[expect(clippy::panic, reason = "Command::Fail deliberately panics to verify terminal restoration and telemetry flush on panic")]
+            Input::Action(Command::Fail) => panic!("fixture deliberate panic"),
+            Input::Action(Command::Stop) => ControlFlow::Break(Ok(())),
+            Input::Action(Command::OverrideQuit) => ControlFlow::Continue("overrode-quit"),
+            Input::Action(Command::OverrideHelp) => ControlFlow::Continue("overrode-help"),
+            Input::Event(Event::Key(key)) if key.modifiers.contains(KeyModifiers::SHIFT) => ControlFlow::Continue(match key.code {
+                KeyCode::Up => "unbound-up",
+                KeyCode::Down => "unbound-down",
+                KeyCode::PageUp => "unbound-older",
+                KeyCode::PageDown => "unbound-newer",
+                KeyCode::End => "unbound-newest",
+                _ => "unbound-shift",
+            }),
+            Input::Event(_) | Input::Tick(_) => ControlFlow::Continue(self.marker),
+        }
+        .map_continue(|marker| self.marker = marker)
+    }
+
+    fn view(&mut self, frame: &mut Frame<'_>, area: Rect, _styles: &Styles) {
+        frame.render_widget(Paragraph::new(format!("fixture:{} | level:{} | body:{}", self.marker, self.filter.level(), area.height)), area);
+    }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+fn main() -> ExitCode {
+    let detached = cfg_select! {
+        unix => nix::unistd::setsid().map(|_leader| ()).map_err(io::Error::from),
+        _ => io::Result::Ok(()),
+    };
+    detached.map_or_else(
+        |source| sysexits::ExitCode::from(source).into(),
+        |()| {
+            rasm_cli::tui::run(
+                process::Program { scopes: vec![(module_path!(), None)], .. },
+                tracing_subscriber::layer::Identity::new(),
+                |_: &Args| Builder::new_current_thread(),
+                async |invocation| Ok((Fixture::new(invocation.args, invocation.filter), stream::empty())),
+            )
+        },
+    )
+}

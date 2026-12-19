@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "ifc"
-path = "main.rs"
+path = "ifc.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ reqwest              = { workspace = true }
 rstest               = { workspace = true }
 serde_json           = { workspace = true }
 sha2                 = { workspace = true }
-thiserror            = { workspace = true }
+derive_more          = { workspace = true }
 tokio                = { workspace = true, features = ["macros", "rt"] }
 uom                  = { workspace = true }
 url                  = { workspace = true }

@@ -55,9 +55,8 @@ opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
 tracing-subscriber                 = { workspace = true }
 clap                               = { workspace = true }
-rasm-cli                           = { workspace = true }
-rasm-mcp                           = { workspace = true, features = ["app", "stdio"] }
-rasm-process                       = { workspace = true }
+rasm-cli                           = { workspace = true, features = ["command", "process"] }
+rasm-mcp                           = { workspace = true, features = ["routing", "stdio"] }
 rasm-telemetry                     = { workspace = true, features = ["process"] }
 
 [target."cfg(unix)".dependencies]

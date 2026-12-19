@@ -12,14 +12,14 @@ use rustc_middle::ty::{FieldDef, VariantDef};
 use rustc_parse_format::{ParseMode, Parser, Piece, Position};
 use rustc_span::{Span, Symbol};
 
-use super::derives;
-use crate::{emit, expanded_externally, helper_arguments};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(SOURCE_IN_ERROR_MESSAGE: "`#[error(\"..\")]` messages that print the variant's `#[source]`, `#[from]`, or `source` field");
+use crate::definitions::helper_arguments;
+use crate::errors::classification::derives;
+use crate::origins::expanded_externally;
+use crate::report::emit;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(SOURCE_IN_ERROR_MESSAGE: "`#[error(\"..\")]` messages that print the variant's `#[source]`, `#[from]`, or `source` field");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {

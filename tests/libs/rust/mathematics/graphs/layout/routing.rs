@@ -1,0 +1,159 @@
+use core::iter;
+use core::panic::Location;
+
+use approx::assert_abs_diff_eq;
+use itertools::Itertools as _;
+use kurbo::{BezPath, ParamCurve as _, PathEl, Point, Rect, Shape as _, Vec2};
+use manatee::{Anchor, NoopWorkControl};
+use petgraph::stable_graph::{EdgeIndex, NodeIndex};
+use rasm_graphs::layout::{CurveStyle, Interpolation, Shape, force};
+use rstest::rstest;
+use strict_num::NormalizedF64;
+
+use super::{Failure, canvas_encloses, endpoints, extent, graph};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[track_caller]
+fn on_boundary(shape: Shape, frame: Rect, point: Point) {
+    let delta = point - frame.center();
+    let (xx, yy) = ((delta.x / (frame.width() / 2.0)).abs(), (delta.y / (frame.height() / 2.0)).abs());
+    let boundary = match shape {
+        Shape::Rectangle => xx.max(yy),
+        Shape::Ellipse => xx.hypot(yy),
+        Shape::Diamond => xx + yy,
+    };
+    assert_abs_diff_eq!(boundary, 1.0, epsilon = 5.0e-4);
+}
+
+#[rstest]
+#[case::rectangle(Shape::Rectangle)]
+#[case::ellipse(Shape::Ellipse)]
+#[case::diamond(Shape::Diamond)]
+fn routed_endpoints_lie_on_shape_outline_including_loops(#[case] shape: Shape) -> Result<(), Failure> {
+    let mut graph = graph(2, [(0, 1), (0, 0)])?;
+    let [source, target] = [0, 1].map(NodeIndex::new);
+    graph[source].shape = shape;
+    graph[target].shape = shape;
+    let [outgoing, self_loop] = [0, 1].map(EdgeIndex::new);
+    let label = extent(12.0, 8.0)?;
+    let drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { label: Some(label), .. }, graph)?;
+    let (start, finish) = endpoints(&drawing.graph[outgoing].path)?;
+    on_boundary(shape, drawing.graph[source].frame, start);
+    on_boundary(shape, drawing.graph[target].frame, finish);
+    let (loop_start, loop_finish) = endpoints(&drawing.graph[self_loop].path)?;
+    on_boundary(shape, drawing.graph[source].frame, loop_start);
+    on_boundary(shape, drawing.graph[source].frame, loop_finish);
+    assert!(loop_start.distance(loop_finish) > 1.0e-6, "self-loop has distinct endpoints");
+    let frame = drawing.graph[source].frame;
+    assert!(drawing.graph[self_loop].path.bounding_box().x1 > frame.x1, "loop extends beyond the node");
+    canvas_encloses(&drawing);
+    Ok(())
+}
+
+#[test]
+fn opposite_anchor_ports_are_exact_edge_endpoints() -> Result<(), Failure> {
+    let graph = graph(2, [(0, 1)])?;
+    let [source, target] = [0, 1].map(NodeIndex::new);
+    let drawing =
+        force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { source_anchor: Some(Anchor::Right), target_anchor: Some(Anchor::Top), .. }, graph)?;
+    let (start, finish) = endpoints(&drawing.graph[EdgeIndex::new(0)].path)?;
+    let (source_frame, target_frame) = (drawing.graph[source].frame, drawing.graph[target].frame);
+    assert_eq!(start, Point::new(source_frame.x1, source_frame.center().y));
+    assert_eq!(finish, Point::new(target_frame.center().x, target_frame.y0));
+    Ok(())
+}
+
+#[rstest]
+#[case::even(&[-45.0, -15.0, 15.0, 45.0])]
+#[case::odd(&[-30.0, 0.0, 30.0])]
+fn parallel_and_reversed_edges_fan_symmetrically(#[case] expected: &[f64]) -> Result<(), Failure> {
+    let graph = graph(2, [(0, 1), (1, 0)].into_iter().cycle().take(expected.len()))?;
+    let [source, target] = [0, 1].map(NodeIndex::new);
+    let drawing = force::layout(
+        &force::Options { control_point_step_size: 30.0.try_into()?, .. },
+        &mut NoopWorkControl,
+        |_, weight| *weight,
+        |_, ()| force::Edge { curve_style: CurveStyle::Segments, .. },
+        graph,
+    )?;
+    let (from, to) = (drawing.graph[source].frame.center(), drawing.graph[target].frame.center());
+    let normal = (to - from).normalize().turn_90();
+    let midpoint = from.midpoint(to);
+    let offsets = drawing
+        .graph
+        .edge_weights()
+        .map(|edge| match edge.path.elements() {
+            [PathEl::MoveTo(_), PathEl::LineTo(bend), PathEl::LineTo(_)] => Ok((*bend - midpoint).dot(normal)),
+            [PathEl::MoveTo(_), PathEl::LineTo(_)] => Ok(0.0),
+            _ => Err(Failure::Missing(Location::caller())),
+        })
+        .process_results(|offsets| offsets.sorted_by(f64::total_cmp).collect::<Vec<_>>())?;
+    assert_eq!(offsets.len(), expected.len(), "one fan offset per parallel edge");
+    assert_abs_diff_eq!(offsets.as_slice(), expected, epsilon = 1.0e-6);
+    Ok(())
+}
+
+fn looping(interpolation: Interpolation) -> Result<BezPath, Failure> {
+    let mut drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { interpolation, .. }, graph(1, [(0, 0)])?)?;
+    Ok(drawing.graph.remove_edge(EdgeIndex::new(0)).ok_or(Location::caller())?.path)
+}
+
+fn linear_points() -> Result<Vec<Point>, Failure> {
+    looping(Interpolation::Linear)?
+        .elements()
+        .iter()
+        .map(|element| match element {
+            PathEl::MoveTo(point) | PathEl::LineTo(point) => Ok(*point),
+            _ => Err(Failure::Missing(Location::caller())),
+        })
+        .collect()
+}
+
+#[track_caller]
+fn near(actual: Point, expected: Point) {
+    assert_abs_diff_eq!(actual.x, expected.x, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(actual.y, expected.y, epsilon = 1.0e-7);
+}
+
+#[test]
+fn d3_basis_controls_match_uniform_cubic_bspline() -> Result<(), Failure> {
+    let points = linear_points()?;
+    let basis = looping(Interpolation::Basis)?;
+    let mut segments = basis.segments();
+    let &[first, second] = points.first_chunk().ok_or(Location::caller())?;
+    let lead = segments.next().ok_or(Location::caller())?;
+    near(lead.start(), first);
+    near(lead.end(), Point::ORIGIN + (first.to_vec2() * 5.0 + second.to_vec2()) / 6.0);
+    let last = *points.last().ok_or(Location::caller())?;
+    points.iter().copied().chain([last]).array_windows().try_for_each(|[before, middle, after]| {
+        let cubic = segments.next().ok_or(Location::caller())?.to_cubic();
+        let (before, middle, after) = (before.to_vec2(), middle.to_vec2(), after.to_vec2());
+        near(cubic.p1, Point::ORIGIN + (2.0 * before + middle) / 3.0);
+        near(cubic.p2, Point::ORIGIN + (before + 2.0 * middle) / 3.0);
+        near(cubic.p3, Point::ORIGIN + (before + 4.0 * middle + after) / 6.0);
+        Ok::<_, Failure>(())
+    })?;
+    let [tail] = segments.collect_array().ok_or(Location::caller())?;
+    near(tail.end(), last);
+    Ok(())
+}
+
+#[rstest]
+#[case::catmull_rom(0.0)]
+#[case::half_tension(0.5)]
+#[case::linear_limit(1.0)]
+fn cardinal_matches_catmull_rom_tangent_control_points(#[case] tension: f64) -> Result<(), Failure> {
+    let points = linear_points()?;
+    let curve = looping(Interpolation::Cardinal(NormalizedF64::new(tension).ok_or(Location::caller())?))?;
+    let tangents = iter::once(Vec2::ZERO).chain(points.array_windows().map(|&[before, _, after]| (after - before) * ((1.0 - tension) / 6.0))).chain([Vec2::ZERO]);
+    assert_eq!(curve.segments().count(), points.len() - 1, "one segment for each pair of vertices");
+    itertools::izip!(curve.segments(), points.array_windows(), tangents.array_windows()).for_each(|(segment, &[from, to], [start, finish])| {
+        let cubic = segment.to_cubic();
+        near(cubic.p0, from);
+        near(cubic.p1, from + start);
+        near(cubic.p2, to - finish);
+        near(cubic.p3, to);
+    });
+    Ok(())
+}

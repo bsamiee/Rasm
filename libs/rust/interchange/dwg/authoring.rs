@@ -1,0 +1,231 @@
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use acadrust::entities::{EntityType, Hatch, HatchPattern, HatchPatternLine, HatchPatternType};
+use acadrust::tables::{Layer, LayerFlags, LineType, LineTypeElement, TextStyle};
+use acadrust::{CadDocument, Color, DxfVersion, Handle, LineWeight, Transparency, Vector2};
+use color::Rgba8;
+use kurbo::{Affine, Point, Vec2};
+use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use parlance::{FontFamily, FontFamilyName};
+use rasm_drawing::regions::Region;
+use rasm_drawing::strokes::Alignment;
+use rasm_drawing::{Element, Placement, PositiveLength, Visibility, cleanup, pages};
+use strict_num::NormalizedF64;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use uom::si::angle::radian;
+use uom::si::length::millimeter;
+use validated::Validated;
+
+use crate::curves::NOISE;
+use crate::{CadError, Operation, Refusal, Subject, Unit, curves, text};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Authoring {
+    pub tolerance: StrictlyPositiveFinite,
+    pub unit: Unit = Unit::Millimeters,
+    pub version: DxfVersion = DxfVersion::AC1032,
+}
+
+impl Authoring {
+    pub fn author_layers(&self, layers: Vec<pages::Layer>, unit: PositiveLength) -> Result<CadDocument, NEVec<CadError>> {
+        let mut document = self.document();
+        let owner = document.header.model_space_block_handle;
+        self.write_layers(&mut document, (owner, "Model"), layers, unit).map(|_| document)
+    }
+
+    #[must_use]
+    pub(crate) fn document(&self) -> CadDocument {
+        let mut document = CadDocument::with_version(self.version);
+        document.header.insertion_units = self.unit as i16;
+        document.header.measurement = self.unit.measurement() as i16;
+        document
+    }
+
+    pub(crate) fn write_layers(
+        &self,
+        document: &mut CadDocument,
+        (owner, space): (Handle, &str),
+        layers: impl IntoIterator<Item = pages::Layer>,
+        unit: PositiveLength,
+    ) -> Result<Vec<Handle>, NEVec<CadError>> {
+        let frame = Affine::scale(self.unit.coordinates(*unit));
+        let space = Arc::<str>::from(space);
+        layers
+            .into_iter()
+            .map(|pages::Layer { name, print, view, elements }| -> Result<Handle, NEVec<CadError>> {
+                let (off, is_plottable) = (matches!(view, Visibility::Hidden), matches!(print, Visibility::Visible));
+                let handle = match document.layers.get_mut(&name) {
+                    Some(layer) => {
+                        layer.flags.off = off;
+                        layer.is_plottable = is_plottable;
+                        layer.handle
+                    }
+                    None => {
+                        let handle = document.allocate_handle();
+                        document.layers.add_or_replace(Layer { handle, flags: LayerFlags { off, ..LayerFlags::default() }, is_plottable, ..Layer::new(&*name) });
+                        handle
+                    }
+                };
+                document.reserve_entities(elements.len());
+                elements
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, element)| {
+                        let subject = Subject::Element { space: space.clone(), layer: name.clone(), index };
+                        write_element(document, element, (owner, &space, &name), (frame, unit), self.tolerance, &subject)
+                    })
+                    .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
+                    .collect::<Validated<(), _>>()
+                    .ok()
+                    .map(|()| handle)
+            })
+            .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
+            .collect::<Validated<Vec<_>, _>>()
+            .ok()
+    }
+}
+
+#[stacksafe::stacksafe]
+fn write_element(
+    document: &mut CadDocument,
+    element: Element,
+    (owner, space, layer): (Handle, &Arc<str>, &str),
+    (frame, unit): (Affine, PositiveLength),
+    tolerance: StrictlyPositiveFinite,
+    subject: &Subject,
+) -> Result<(), NEVec<CadError>> {
+    #[stacksafe::stacksafe]
+    fn masked(element: &Element) -> bool {
+        match element {
+            Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => true,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } => false,
+            Element::Clip { elements, .. } => elements.iter().any(masked),
+        }
+    }
+    let refusing = |reason| NEVec::new(CadError::Refused { subject: subject.clone(), reason });
+    let misshapen = |source| NEVec::new(CadError::Geometry { subject: subject.clone(), source });
+    let dxf_color = |color: &rasm_drawing::Color, opacity: NormalizedF64| match color {
+        rasm_drawing::Color::Srgb(srgb) => {
+            let Rgba8 { r, g, b, .. } = srgb.to_rgba8();
+            Ok((Color::from_rgb(r, g, b), Transparency::from_percent(1.0 - opacity.get())))
+        }
+        rasm_drawing::Color::Cmyk(_) | rasm_drawing::Color::Spot { .. } => Err(refusing(Refusal::DeviceColor)),
+    };
+    let weighted = |width: PositiveFinite| {
+        let millimeters = (*unit * width.get()).get::<millimeter>();
+        (u8::MIN..=LineWeight::Default.to_dwg_index())
+            .map(LineWeight::from_dwg_index)
+            .filter_map(|weight| weight.millimeters().map(|candidate| (weight, (candidate - millimeters).abs())))
+            .min_by(|(_, left), (_, right)| left.total_cmp(right))
+            .map_or(LineWeight::Default, |(weight, _)| weight)
+    };
+    let placed = |region: &Region| Placement::try_new(frame).and_then(|placement| region.transform(placement)).map_err(misshapen);
+    let emit = |target: &mut CadDocument, mut entity: EntityType, (color, transparency): (Color, Transparency), line_weight: LineWeight, linetype: Option<&(String, Handle)>| {
+        let common = entity.common_mut();
+        common.owner_handle = owner;
+        layer.clone_into(&mut common.layer);
+        common.color = color;
+        common.transparency = transparency;
+        common.line_weight = line_weight;
+        linetype.into_iter().for_each(|(name, handle)| {
+            common.linetype.clone_from(name);
+            common.linetype_handle = Some(*handle);
+        });
+        target.add_entity(entity).map(drop).map_err(|source| NEVec::new(CadError::Drawing { operation: Operation::Layout(space.clone()), source }))
+    };
+    let hatched = |target, region: &Region, hatch, colored, weight| {
+        let region = placed(region)?;
+        emit(target, EntityType::Hatch(Box::new(Hatch { paths: curves::loops(&region), ..hatch })), colored, weight, None)
+    };
+    let lettered = |target: &mut CadDocument, text: &rasm_drawing::text::Text, color: &rasm_drawing::Color, opacity: NormalizedF64| {
+        let colored = dxf_color(color, opacity)?;
+        let (entity, style) = text::written(text, frame);
+        (!target.text_styles.contains(&style.name)).then(|| {
+            let handle = target.allocate_handle();
+            target.text_styles.add_or_replace(TextStyle { handle, ..style });
+        });
+        emit(target, entity, colored, LineWeight::ByLayer, None)
+    };
+    match element {
+        Element::Stroke { path, pen, linetype } => {
+            let colored = dxf_color(&pen.color, pen.opacity)?;
+            let named = linetype
+                .map(|linetype| -> Result<(String, Handle), NEVec<CadError>> {
+                    let offset = match linetype.alignment {
+                        Alignment::Start { dash_offset } => dash_offset.get(),
+                        Alignment::Center | Alignment::Corners { .. } => 0.0,
+                    };
+                    let scale = frame.determinant().abs().sqrt();
+                    let lengths = curves::signed(&linetype.dashes, offset).map(|length| length * scale);
+                    let held = document.line_types.iter().find(|entry| !entry.is_complex() && entry.elements.iter().map(|dash| dash.length).eq(lengths.clone()));
+                    let held = held.map(|entry| (entry.name.clone(), entry.handle));
+                    held.map_or_else(
+                        || {
+                            let handle = document.allocate_handle();
+                            let name = format!("LT{handle:X}");
+                            let elements = lengths.map(|length| LineTypeElement { length, complex: None }).collect::<Vec<_>>();
+                            let entry = LineType { handle, pattern_length: elements.iter().map(|dash| dash.length.abs()).sum(), elements, ..LineType::new(name.clone()) };
+                            document.line_types.add(entry).map_err(|source| CadError::Drawing { operation: Operation::Table(name.clone()), source })?;
+                            Ok((name, handle))
+                        },
+                        Ok,
+                    )
+                })
+                .transpose()?;
+            let weight = weighted(pen.width);
+            let mut path = path.into_inner();
+            path.apply_affine(frame);
+            curves::curves(&path).try_for_each(|entity| emit(document, entity, colored, weight, named.as_ref()))
+        }
+        Element::Fill { region, color, opacity } => hatched(document, &region, Hatch::solid(), dxf_color(&color, opacity)?, LineWeight::ByLayer),
+        Element::Hatch { region, pattern, placement, pen } => {
+            let colored = dxf_color(&pen.color, pen.opacity)?;
+            let drawing = frame * *placement;
+            let [across_x, across_y, up_x, up_y, _, _] = drawing.as_coeffs();
+            let (across, up) = (Vec2::new(across_x, across_y), Vec2::new(up_x, up_y));
+            let similar = across.dot(up).abs() <= NOISE * across.hypot2() && almost::equal_with(across.hypot2(), up.hypot2(), NOISE);
+            let (linear, scale) = similar.then(|| (drawing.with_translation(Vec2::ZERO), drawing.determinant().abs().sqrt())).ok_or_else(|| refusing(Refusal::Skew))?;
+            let lines = pattern
+                .families
+                .iter()
+                .map(|family| {
+                    let angle = family.angle.get::<radian>();
+                    let along = (linear * Point::new(angle.cos(), angle.sin())).to_vec2();
+                    let (origin, offset) = (drawing * family.origin, linear * (Affine::rotate(angle) * family.delta.to_point()));
+                    HatchPatternLine {
+                        angle: along.atan2(),
+                        base_point: Vector2::new(origin.x, origin.y),
+                        offset: Vector2::new(offset.x, offset.y),
+                        dash_lengths: family.dashes.as_ref().map_or_default(|dashes| curves::signed(dashes, 0.0).map(|length| length * scale).collect()),
+                    }
+                })
+                .collect::<Vec<_>>();
+            let hatch = Hatch::with_pattern(HatchPattern { lines, ..HatchPattern::new("USER") });
+            hatched(document, &region, Hatch { pattern_type: HatchPatternType::UserDefined, ..hatch }, colored, weighted(pen.width))
+        }
+        Element::Text { text, color, opacity } => lettered(document, &text, &color, opacity),
+        Element::Glyphs { run, color, opacity } => lettered(
+            document,
+            &rasm_drawing::text::Text {
+                content: run.text,
+                family: FontFamily::Single(FontFamilyName::Named(Cow::Owned(run.family.to_string()))),
+                size: run.size,
+                placement: run.placement,
+                target: run.target,
+                ..
+            },
+            &color,
+            opacity,
+        ),
+        Element::Placed { .. } => Err(refusing(Refusal::Content)),
+        Element::Clip { elements, .. } if elements.iter().any(masked) => Err(refusing(Refusal::Clipped)),
+        Element::Clip { region, keep, elements } => cleanup::clip(elements, &region, keep, tolerance)
+            .map_err(|errors| errors.into_nonempty_iter().map(|source| CadError::Geometry { subject: subject.clone(), source }).collect::<NEVec<_>>())?
+            .into_iter()
+            .map(|clipped| write_element(document, clipped, (owner, space, layer), (frame, unit), tolerance, subject))
+            .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
+            .collect::<Validated<(), _>>()
+            .ok(),
+    }
+}
