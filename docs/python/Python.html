@@ -1,0 +1,1805 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python — CPython 3.15.3 · 3.16.0a3</title>
+<style>
+:root{color-scheme:light dark;--ink:#19232e;--sub:#556375;--line:#dfe4e8;--paper:#fff;--side:#f7f8f9;--code:#f4f6f8;--accent:#005f68;--on:#e0efef;--kw:#7b338b;--func:#1e5686;--lit:#864311;--bar:3.9rem;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;--nav:18rem}
+@media(prefers-color-scheme:dark){:root{--ink:#e3e8ee;--sub:#a1adbc;--line:#323a44;--paper:#14191f;--side:#171f26;--code:#1b232d;--accent:#70d6cf;--on:#193d41;--kw:#d5a3f5;--func:#90c7ff;--lit:#f0bd86}}
+*{box-sizing:border-box}html{scroll-padding-top:calc(var(--bar) + 1.6rem);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:var(--paper);color:var(--ink);-webkit-text-size-adjust:100%}
+body{margin:0}button,input{font:inherit;color:inherit}button,a{cursor:pointer}a{color:var(--accent);text-underline-offset:.17em;text-decoration-thickness:.06em;text-decoration-color:color-mix(in srgb,currentColor 50%,transparent)}a:hover{text-decoration-color:currentColor}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}header{position:sticky;top:0;z-index:3;background:var(--paper);border-bottom:1px solid var(--line)}.bar,.frame{max-width:84rem;margin:auto}.bar{height:var(--bar);display:flex;align-items:center;gap:1rem;padding:0 1.6rem}h1{font-size:1.3rem;letter-spacing:-.035em;margin:0;font-weight:680}h1 a{color:inherit;text-decoration:none}.version{font-size:.78rem;color:var(--sub);font-variant-numeric:tabular-nums}.bar button,.bar .source,.close{border:1px solid var(--line);background:var(--side);padding:.48rem .7rem;border-radius:6px;font-size:.82rem;text-decoration:none;color:var(--sub);white-space:nowrap}#find{margin-left:auto;display:flex;gap:1.7rem;align-items:center}kbd{font: .8rem var(--mono);color:var(--accent)}.bar button:hover,.bar a.source:hover,.close:hover{background:var(--on);color:var(--accent)}.menu{display:none}
+.frame{display:grid;grid-template-columns:var(--nav) minmax(0,1fr);align-items:start}nav{position:sticky;top:var(--bar);max-height:calc(100dvh - var(--bar));overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:1.4rem 1rem 2rem 1.1rem}nav a{display:grid;grid-template-columns:1.55rem auto;align-items:baseline;font-size:.83rem;line-height:1.38;text-decoration:none;gap:.18rem;padding:.46rem .56rem;color:var(--sub);border-radius:5px}nav a:hover{color:var(--ink);background:var(--side)}nav a[aria-current]{background:var(--on);color:var(--accent);font-weight:570}nav span,.num{font:500 .76rem var(--mono);font-variant-numeric:tabular-nums;color:var(--accent)}.group{margin:1.15rem 0 .36rem .58rem;font-size:.66rem;letter-spacing:.12em;font-weight:670;text-transform:uppercase;color:var(--sub)}.group:first-child{margin-top:.24rem}
+main{border-inline-start:1px solid var(--line);padding:2.1rem clamp(1.6rem,4vw,4.1rem) 7rem;min-width:0;line-height:1.63;font-size:1rem;overflow-wrap:anywhere}main p,main li{max-width:82ch}main p{margin:.85rem 0 1.1rem}main section.level2+section.level2{border-top:1px solid var(--line);padding-top:2.4rem;margin-top:3.2rem}.level2{min-width:0}h2,h3,h4{line-height:1.22;text-wrap:balance}h2{font-size:clamp(1.68rem,2.8vw,2.32rem);margin:0 0 1.15rem;font-weight:650;letter-spacing:-.042em}h2 a,h3 a{color:inherit;text-decoration:none}h2 a:hover,h3 a:hover{color:var(--accent)}.num{font-size:.85rem;vertical-align:.26em;margin-right:.8rem}h3{font-size:1.23rem;letter-spacing:-.022em;margin:2.2rem 0 .65rem;font-weight:630}h2+.level3 h3{margin-top:1.4rem}h4{font-size:1.04rem;margin:1.6rem 0 .5rem}ul,ol{padding-left:1.35rem}li+li{margin-top:.6rem}strong{font-weight:645}code{font-family:var(--mono);font-size:.88em;line-height:1.36;font-variant-ligatures:none}p code,td code,li code,h3 code{color:var(--accent);background:var(--code);border-radius:3px;padding:.07em .22em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+pre{background:var(--code);margin:1rem 0 1.4rem;overflow:auto;border:1px solid var(--line);border-radius:7px;tab-size:4;padding:1.1rem 1.26rem;font: .865rem/1.58 var(--mono);scrollbar-width:thin}pre code{font-size:inherit;line-height:inherit;white-space:pre}.kw,.cf,.im,.bu,.at{color:var(--kw)}.fu,.pp,.dt,.ex,.ot{color:var(--func)}.st,.ch,.ss,.vs,.sc{color:var(--accent)}.dv,.fl,.cn,.bn{color:var(--lit)}.co,.do,.op{color:var(--sub)}.kw,.cf{font-weight:590}
+.grid{overflow:auto;margin:1.3rem 0 1.65rem}table{border-collapse:collapse;width:100%;font-size:.91rem;line-height:1.51}thead{background:var(--side);font-size:.78rem;color:var(--sub)}th,td{text-align:left;vertical-align:top;padding:.62rem .72rem;border-bottom:1px solid var(--line)}th{font-weight:625}td:first-child{width:26%;font-weight:550;color:var(--ink)}td:first-child code{font-size:.92em}td p{margin:0}tbody tr:hover{background:var(--side)}.sources{font-size:.86rem;line-height:1.8}.sources a{white-space:normal}
+dialog{background:var(--paper);border:1px solid var(--line);color:inherit;padding:0;border-radius:10px;box-shadow:0 12px 60px #0003;max-width:min(43rem,94vw);width:100%;margin:9dvh auto auto;max-height:80dvh}dialog::backdrop{background:#14263065}.query{display:flex;align-items:center;gap:.6rem;padding:.92rem 1.05rem;border-bottom:1px solid var(--line)}#q{flex:1;min-width:0;font-size:1.02rem;border:none;background:none;line-height:1.7}#q:focus-visible{outline:none}.query:focus-within{box-shadow:inset 0 -2px var(--accent)}#hits{max-height:62dvh;overflow:auto;padding:.5rem;overscroll-behavior:contain}#hits a{display:block;padding:.72rem .83rem;color:var(--ink);font-size:.91rem;line-height:1.45;border-radius:5px;text-decoration:none;overflow-wrap:anywhere}#hits a:hover,#hits a:focus-visible{background:var(--on)}#hits small{display:block;color:var(--accent);margin-bottom:.17rem;font-weight:560}#hits p{padding:0 .8rem}mark{color:inherit;background:var(--on)}.hit{outline:2px solid var(--accent);outline-offset:.28rem}
+@media(max-width:900px){:root{--nav:14.5rem}.bar{gap:.7rem;padding:0 1rem}nav{padding-inline:.5rem}main{padding-inline:1.5rem}.version{font-size:.7rem}}
+@media(max-width:750px){:root{--bar:3.45rem}.bar{gap:.48rem;padding:0 .85rem}h1{font-size:1.09rem}.version,kbd{display:none}.bar button,.bar .source{font-size:.76rem;padding:.45rem .55rem}.menu{display:block}.frame{display:block}nav{display:none;position:fixed;top:var(--bar);inset-inline:0;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 10px 20px #0001;z-index:2;padding:1rem}nav.open{display:block}main{border:0;padding:1.55rem 1.08rem 5rem;font-size:.97rem}h2{font-size:1.72rem}h3{font-size:1.15rem}pre{font-size:.79rem;padding:.95rem}td,th{padding:.48rem;font-size:.855rem}td:first-child{width:32%}table:has(th:nth-child(3)){min-width:34rem}.num{margin-right:.5rem}}
+@media(max-width:420px){.bar .source{display:none}}
+@media print{html{color-scheme:light}nav,.bar button,.bar .source,dialog{display:none!important}header{position:static}.frame{display:block}main{padding:1rem 0;border:0;font-size:10pt}pre,pre code{white-space:pre-wrap;overflow-wrap:anywhere;font-size:8pt}h2,h3,tr{break-inside:avoid}h2,h3{break-after:avoid}.grid,pre{overflow:visible}table{font-size:9pt}}
+</style>
+</head>
+<body id="top">
+<header><div class="bar">
+<button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
+<h1><a href="#top">Python</a></h1>
+<span class="version">CPython 3.15.3 · 3.16.0a3</span>
+<button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
+<a class="source" href="Python.md">Markdown</a>
+</div></header>
+<div class="frame">
+<nav id="contents" aria-label="Contents">
+<div class="group">Program structure</div><a href="#descriptor-bound-query-compilation"><span>01</span>Descriptor-bound query compilation</a>
+<a href="#callable-and-type-form-polymorphism"><span>02</span>Callable and type-form polymorphism</a>
+<a href="#protocol-dispatch-and-subscription"><span>03</span>Protocol dispatch and subscription</a>
+<a href="#descriptors-and-signature-transforms"><span>04</span>Descriptors and signature transforms</a>
+<a href="#class-construction-and-open-dispatch"><span>05</span>Class construction and open dispatch</a>
+<a href="#structural-contracts-and-narrowing"><span>06</span>Structural contracts and narrowing</a>
+<a href="#domain-sums-and-wire-derivation"><span>07</span>Domain sums and wire derivation</a>
+<div class="group">Evaluation</div><a href="#folds-scans-and-dependency-relations"><span>08</span>Folds, scans, and dependency relations</a>
+<a href="#generator-pipelines-and-transducers"><span>09</span>Generator pipelines and transducers</a>
+<a href="#result-algebra-and-effect-interpretation"><span>10</span>Result algebra and effect interpretation</a>
+<a href="#structured-concurrency-and-backpressure"><span>11</span>Structured concurrency and backpressure</a>
+<div class="group">Runtime and ABI</div><a href="#threading-and-isolation"><span>12</span>Threading and isolation</a>
+<a href="#compiler-and-execution-machinery"><span>13</span>Compiler and execution machinery</a>
+<a href="#representation-and-buffer-cost"><span>14</span>Representation and buffer cost</a>
+<a href="#native-extension-contracts"><span>15</span>Native extension contracts</a>
+<div class="group">Language releases</div><a href="#deferred-imports-and-structured-literals"><span>16</span>Deferred imports and structured literals</a>
+<a href="#stable-315-representation-and-execution"><span>17</span>Stable 3.15 representation and execution</a>
+<a href="#python-316-alpha-semantics"><span>18</span>Python 3.16 alpha semantics</a>
+</nav>
+<main>
+<section id="descriptor-bound-query-compilation" class="level2">
+<h2><span class="num">01</span> <a href="#descriptor-bound-query-compilation">Descriptor-bound query compilation</a></h2>
+<p>An external table supplies column order. A declaration supplies domain names and decoding functions. An expression supplies predicate structure. Bind names to offsets once, then evaluate rows under that specialization. The same field has a class-level meaning for expression construction and an instance-level meaning for direct record access.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Callable, Mapping
+<span class="im">from</span> dataclasses <span class="im">import</span> dataclass
+<span class="im">from</span> functools <span class="im">import</span> partial
+<span class="im">from</span> operator <span class="im">import</span> le
+<span class="im">from</span> typing <span class="im">import</span> Self, overload
+
+<span class="bu">type</span> Cells <span class="op">=</span> <span class="bu">tuple</span>[<span class="bu">str</span>, ...]
+<span class="bu">type</span> Layout <span class="op">=</span> Mapping[<span class="bu">str</span>, <span class="bu">int</span>]
+<span class="bu">type</span> Kernel <span class="op">=</span> Callable[[Cells], <span class="bu">bool</span>]
+
+<span class="kw">def</span> conjunction(left: Kernel, right: Kernel, <span class="op">/</span>) <span class="op">-&gt;</span> Kernel:
+    <span class="cf">return</span> <span class="kw">lambda</span> cells: left(cells) <span class="kw">and</span> right(cells)
+
+<span class="at">@dataclass</span>(frozen<span class="op">=</span><span class="va">True</span>, slots<span class="op">=</span><span class="va">True</span>)
+<span class="kw">class</span> Criterion:
+    lower: Callable[[Layout], Kernel]
+
+    <span class="kw">def</span> <span class="fu">__and__</span>(<span class="va">self</span>, other: Criterion, <span class="op">/</span>) <span class="op">-&gt;</span> Criterion:
+        <span class="cf">return</span> Criterion(
+            <span class="kw">lambda</span> layout: conjunction(<span class="va">self</span>.lower(layout), other.lower(layout))
+        )
+
+<span class="at">@dataclass</span>(frozen<span class="op">=</span><span class="va">True</span>, slots<span class="op">=</span><span class="va">True</span>)
+<span class="kw">class</span> Row:
+    cells: Cells
+    layout: Layout
+
+<span class="kw">class</span> Field[T]:
+    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, decode: Callable[[<span class="bu">str</span>], T], <span class="op">/</span>) <span class="op">-&gt;</span> <span class="va">None</span>:
+        <span class="va">self</span>.decode <span class="op">=</span> decode
+
+    <span class="kw">def</span> <span class="fu">__set_name__</span>(<span class="va">self</span>, owner: <span class="bu">type</span>, name: <span class="bu">str</span>) <span class="op">-&gt;</span> <span class="va">None</span>:
+        <span class="va">self</span>.name <span class="op">=</span> name
+
+    <span class="at">@overload</span>
+    <span class="kw">def</span> <span class="fu">__get__</span>(<span class="va">self</span>, instance: <span class="va">None</span>, owner: <span class="bu">type</span>, <span class="op">/</span>) <span class="op">-&gt;</span> Self: ...
+
+    <span class="at">@overload</span>
+    <span class="kw">def</span> <span class="fu">__get__</span>(<span class="va">self</span>, instance: Row, owner: <span class="bu">type</span> <span class="op">|</span> <span class="va">None</span> <span class="op">=</span> <span class="va">None</span>, <span class="op">/</span>) <span class="op">-&gt;</span> T: ...
+
+    <span class="kw">def</span> <span class="fu">__get__</span>(<span class="va">self</span>, instance: Row <span class="op">|</span> <span class="va">None</span>, owner: <span class="bu">type</span> <span class="op">|</span> <span class="va">None</span> <span class="op">=</span> <span class="va">None</span>, <span class="op">/</span>) <span class="op">-&gt;</span> Self <span class="op">|</span> T:
+        <span class="cf">return</span> <span class="va">self</span> <span class="cf">if</span> instance <span class="kw">is</span> <span class="va">None</span> <span class="cf">else</span> <span class="va">self</span>.decode(instance.cells[instance.layout[<span class="va">self</span>.name]])
+
+    <span class="kw">def</span> accepts(<span class="va">self</span>, predicate: Callable[[T], <span class="bu">bool</span>], <span class="op">/</span>) <span class="op">-&gt;</span> Criterion:
+        <span class="kw">def</span> lower(layout: Layout) <span class="op">-&gt;</span> Kernel:
+            offset, decode <span class="op">=</span> layout[<span class="va">self</span>.name], <span class="va">self</span>.decode
+            <span class="cf">return</span> <span class="kw">lambda</span> cells: predicate(decode(cells[offset]))
+
+        <span class="cf">return</span> Criterion(lower)
+
+<span class="kw">class</span> Sample(Row):
+    <span class="va">__slots__</span> <span class="op">=</span> ()
+
+    exposure <span class="op">=</span> Field(<span class="bu">float</span>)
+    band <span class="op">=</span> Field(<span class="bu">str</span>)
+
+<span class="kw">def</span> has_prefix(prefix: <span class="bu">str</span>, value: <span class="bu">str</span>, <span class="op">/</span>) <span class="op">-&gt;</span> <span class="bu">bool</span>:
+    <span class="cf">return</span> value.startswith(prefix)
+
+layout <span class="op">=</span> <span class="bu">frozendict</span>((name, index) <span class="cf">for</span> index, name <span class="kw">in</span> <span class="bu">enumerate</span>((<span class="st">&quot;band&quot;</span>, <span class="st">&quot;exposure&quot;</span>)))
+criterion <span class="op">=</span> Sample.exposure.accepts(partial(le, <span class="fl">1.5</span>)) <span class="op">&amp;</span> Sample.band.accepts(
+    partial(has_prefix, <span class="st">&quot;near&quot;</span>)
+)
+emit <span class="op">=</span> criterion.lower(layout)
+retained <span class="op">=</span> <span class="bu">tuple</span>(<span class="bu">filter</span>(emit, ((<span class="st">&quot;near-infrared&quot;</span>, <span class="st">&quot;2.75&quot;</span>), (<span class="st">&quot;infrared&quot;</span>, <span class="st">&quot;3.50&quot;</span>))))</code></pre></div>
+<p><code>Sample.exposure</code> gives a <code>Field[float]</code> and <code>Sample(cells, layout).exposure</code> gives a float. A checker can reject a text predicate on the numeric field. <code>__set_name__</code> derives the layout key from the declaration. Lowering binds offsets 1 and 0 into two composed kernels. Filtering retains only <code>("near-infrared", "2.75")</code>. Each row executes the compiled short-circuiting predicate without dispatch over field names or creation of a row wrapper. The layout is a bind-time input. Row values remain execution-time inputs. Reordering external columns changes the layout rather than the query, and a missing field raises while binding the plan. Invalid numeric cells raise when the kernel actually reaches them.</p>
+<p>This is <strong>specialization by closure</strong> and a <strong>shallow embedded DSL</strong>. Each criterion is already an executable lowering operation. It composes without allocating an AST or traversing a node type at execution. A reified syntax tree becomes useful when operations such as normalization, query explanation, distributive rewrites, backend selection, or extraction of shared subexpressions need inspectable structure. The law for reordering predicates includes observability. Replacing <code>a and b</code> with <code>b and a</code> can change which invalid cell fails first, despite equal results on valid rows. Common subexpression reuse also changes decoding counts. State whether decoders are total over admitted inputs before optimizing by algebraic equivalence.</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Construct</th>
+<th>Structural role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Descriptor binding</td>
+<td>Control class-level declaration and instance-level evaluation with one typed member</td>
+</tr>
+<tr>
+<td>Binding-time analysis</td>
+<td>Assign layout and backend choices before the per-row call</td>
+</tr>
+<tr>
+<td>Staged lowering</td>
+<td>Turn a declaration into a specialized executable while still retaining a value-level plan</td>
+</tr>
+<tr>
+<td>Deep embedding</td>
+<td>Reify operations as nodes for transformations and multiple backends</td>
+</tr>
+<tr>
+<td>Shallow embedding</td>
+<td>Compose denotations directly and avoid traversal of an intermediate tree</td>
+</tr>
+<tr>
+<td>Residual program</td>
+<td>Evaluate only the operations that depend on the input at execution</td>
+</tr>
+<tr>
+<td>Predicate pushdown</td>
+<td>Move selection toward the source subject to equivalent null and error semantics</td>
+</tr>
+<tr>
+<td>Common subexpression elimination</td>
+<td>Share decoding or conversion under the relevant purity and lifetime contract</td>
+</tr>
+</tbody>
+</table></div>
+<p>The descriptor protocol defines the dual lookup. It supplies the same structural affordance used by SQLAlchemy instrumented attributes and hybrids, where built class expressions and instance values are different interpretations. <a href="https://docs.python.org/3.15/howto/descriptor.html">Python descriptor protocol</a> · <a href="https://docs.sqlalchemy.org/en/21/orm/extensions/hybrid.html">SQLAlchemy hybrid descriptors</a></p>
+</section>
+<section id="callable-and-type-form-polymorphism" class="level2">
+<h2><span class="num">02</span> <a href="#callable-and-type-form-polymorphism">Callable and type-form polymorphism</a></h2>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Callable
+<span class="im">from</span> typing <span class="im">import</span> TypeForm
+
+<span class="kw">def</span> observed[<span class="op">**</span>P, R](
+    invoke: Callable[P, R], <span class="op">/</span>, <span class="op">*</span>, report: Callable[[<span class="bu">float</span>], <span class="va">None</span>]
+) <span class="op">-&gt;</span> Callable[P, R]:
+    ...
+
+<span class="kw">def</span> decode[T](shape: TypeForm[T], raw: <span class="bu">bytes</span>, <span class="op">/</span>) <span class="op">-&gt;</span> T:
+    ...</code></pre></div>
+<p><code>...</code> is a placeholder body in these signatures. Type parameters between square brackets on a definition are native Python syntax from 3.12. <code>P</code> represents a parameter specification and <code>R</code> represents a return type. <code>TypeForm</code> arrives in the 3.15 standard library. <code>decode(list[int], b"[1,2]")</code> spells a runtime type form and yields a statically inferred <code>list[int]</code> in a checker supporting it. The implementation still needs a codec that supports the forms it accepts. The annotations establish the published relationship. A decoder supplies the actual behavior. <a href="https://peps.python.org/pep-0695/">PEP 695</a> · <a href="https://typing.python.org/en/latest/spec/type-forms.html">Typing specification for type forms</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Spelling</th>
+<th>Name</th>
+<th>Read it as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>def pick[T](items: Iterable[T]) -&gt; T:</code></td>
+<td>Generic function</td>
+<td>A caller supplies one element type preserved in the answer</td>
+</tr>
+<tr>
+<td><code>[T: SupportsIndex]</code></td>
+<td>Upper bound</td>
+<td>Every admitted type supports integer indexing conversion</td>
+</tr>
+<tr>
+<td><code>[T: (str, bytes)]</code></td>
+<td>Value constraints</td>
+<td>The function uses one member of a specific family</td>
+</tr>
+<tr>
+<td><code>[T = str]</code></td>
+<td>Type parameter default</td>
+<td>An omitted type argument defaults to string</td>
+</tr>
+<tr>
+<td><code>[**P, R]</code></td>
+<td>Parameter specification</td>
+<td>Preserve all the wrapped callable's parameters</td>
+</tr>
+<tr>
+<td><code>[*Ts]</code></td>
+<td>Variadic type parameters</td>
+<td>Preserve a sequence of positional types</td>
+</tr>
+<tr>
+<td><code>obj, /, *, limit</code></td>
+<td>Parameter kinds</td>
+<td>The subject is positional and limit must be named</td>
+</tr>
+<tr>
+<td><code>T | None</code></td>
+<td>Union</td>
+<td>The result is a T or the absence value</td>
+</tr>
+<tr>
+<td><code>type Job = Local | Remote</code></td>
+<td>Type alias statement</td>
+<td>Give a domain name to a union of cases</td>
+</tr>
+<tr>
+<td><code>Annotated[int, constraint]</code></td>
+<td>Metadata</td>
+<td>A named consumer can interpret a constraint on integers</td>
+</tr>
+<tr>
+<td><code>x := parser(text)</code></td>
+<td>Assignment expression</td>
+<td>Bind a value while evaluating the containing expression</td>
+</tr>
+</tbody>
+</table></div>
+<p>A bound keeps a more precise subtype where inference permits. In <code>def clone[T: Copyable](value: T) -&gt; T</code>, the caller can get its particular input type back if the implementation can honor that promise. A constrained variable chooses one declared constraint, so a subclass of <code>str</code> can be promoted to <code>str</code>. <code>def join[T: (str, bytes)](left: T, right: T) -&gt; T</code> expresses a same-family operation that rejects mixing text and bytes statically. A parameter annotated <code>str | bytes</code> by itself expresses independent membership and allows mixed pairs. <a href="https://typing.python.org/en/latest/spec/generics.html">Typing specification for generics</a> · <a href="https://peps.python.org/pep-0696/">PEP 696 type defaults</a></p>
+<section id="higher-order-signature-preservation" class="level3">
+<h3><a href="#higher-order-signature-preservation">Higher-order signature preservation</a></h3>
+<p><code>Callable[[int], bytes]</code> is enough for a positional encoding step. A callable protocol can specify names, overloads, variadic parameters, properties, and keyword-only requirements. Capture a whole signature with <code>ParamSpec</code>. Use <code>Concatenate</code> when the runtime wrapper prepends a positional dependency. A <code>TypeVarTuple</code> preserves positional types in an argument tuple, such as a set of axes that survives a transformation. These mechanisms describe different relationships.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Callable
+<span class="im">from</span> typing <span class="im">import</span> Protocol
+
+<span class="kw">class</span> Encoder(Protocol):
+    <span class="kw">def</span> <span class="fu">__call__</span>(<span class="va">self</span>, value: <span class="bu">int</span>, <span class="op">/</span>, <span class="op">*</span>, signed: <span class="bu">bool</span>) <span class="op">-&gt;</span> <span class="bu">bytes</span>: ...
+
+<span class="kw">def</span> invoke[<span class="op">*</span>Ts, R](
+    operation: Callable[[<span class="op">*</span>Ts], R], operands: <span class="bu">tuple</span>[<span class="op">*</span>Ts], <span class="op">/</span>
+) <span class="op">-&gt;</span> R:
+    <span class="cf">return</span> operation(<span class="op">*</span>operands)</code></pre></div>
+<p>A <code>tuple[int, str]</code> sent to <code>invoke</code> demands a callable accepting those two positional types in order. A fixed <code>tuple[int, ...]</code> promises any number of integers. A function that only reads a sequence normally accepts a covariant read interface such as <code>Sequence[T]</code>. A mutable <code>list[T]</code> is invariant because a consumer reading and writing animals could insert a dog into a collection of cats. A <code>Protocol</code> property can expose a covariant value where a writable attribute forces invariance. <a href="https://typing.python.org/en/latest/spec/callables.html#callback-protocols">Callable protocols</a> · <a href="https://peps.python.org/pep-0646/">Variadic generics</a> · <a href="https://typing.python.org/en/latest/spec/generics.html#variance">Variance</a></p>
+<p>A dependency-injecting decorator can take <code>Callable[Concatenate[Context, P], R]</code> and publish <code>Callable[P, R]</code>. That erases one initial positional dependency from the public signature while preserving positional-only and keyword-only details in <code>P</code>. An injected keyword with a fixed name can collide with a named member already present in <code>P</code>, and the typing specification deliberately lacks a general keyword-concatenation operator. <code>functools.Placeholder</code> fills fixed positional holes at runtime and has a distinct call contract. For a public decorator, reconcile the inferred static signature and the introspected runtime signature because <code>wraps</code> otherwise exposes the original callable through <code>__wrapped__</code>. <a href="https://peps.python.org/pep-0612/">PEP 612</a> · <a href="https://docs.python.org/3.15/library/functools.html#functools.Placeholder">Partial application</a></p>
+</section>
+</section>
+<section id="protocol-dispatch-and-subscription" class="level2">
+<h2><span class="num">03</span> <a href="#protocol-dispatch-and-subscription">Protocol dispatch and subscription</a></h2>
+<p>Implicit special-method lookup starts at the type and ordinarily bypasses instance attribute lookup. Setting an instance attribute named <code>__len__</code> changes an explicit attribute read and leaves <code>len(instance)</code> governed by its type. Subscription has a similar type-level dispatch boundary, and class subscription can dispatch through the metaclass. <a href="https://docs.python.org/3.15/reference/datamodel.html#special-method-lookup">Special-method lookup</a></p>
+<section id="an-indexer-that-preserves-a-view" class="level3">
+<h3><a href="#an-indexer-that-preserves-a-view">An indexer that preserves a view</a></h3>
+<p>The example represents regularly spaced frame numbers. Delegate subscripting to <code>range</code>, which already handles negative indices, strides, and normalization for slicing.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Iterator, Sequence
+<span class="im">from</span> dataclasses <span class="im">import</span> dataclass
+<span class="im">from</span> operator <span class="im">import</span> index
+<span class="im">from</span> typing <span class="im">import</span> SupportsIndex, overload
+
+<span class="at">@dataclass</span>(frozen<span class="op">=</span><span class="va">True</span>, slots<span class="op">=</span><span class="va">True</span>)
+<span class="kw">class</span> Frames(Sequence[<span class="bu">int</span>]):
+    numbers: <span class="bu">range</span>
+
+    <span class="kw">def</span> <span class="fu">__len__</span>(<span class="va">self</span>) <span class="op">-&gt;</span> <span class="bu">int</span>:
+        <span class="cf">return</span> <span class="bu">len</span>(<span class="va">self</span>.numbers)
+
+    <span class="kw">def</span> <span class="fu">__iter__</span>(<span class="va">self</span>) <span class="op">-&gt;</span> Iterator[<span class="bu">int</span>]:
+        <span class="cf">return</span> <span class="bu">iter</span>(<span class="va">self</span>.numbers)
+
+    <span class="at">@overload</span>
+    <span class="kw">def</span> <span class="fu">__getitem__</span>(<span class="va">self</span>, key: SupportsIndex, <span class="op">/</span>) <span class="op">-&gt;</span> <span class="bu">int</span>: ...
+
+    <span class="at">@overload</span>
+    <span class="kw">def</span> <span class="fu">__getitem__</span>(<span class="va">self</span>, key: <span class="bu">slice</span>, <span class="op">/</span>) <span class="op">-&gt;</span> Frames: ...
+
+    <span class="kw">def</span> <span class="fu">__getitem__</span>(<span class="va">self</span>, key: SupportsIndex <span class="op">|</span> <span class="bu">slice</span>, <span class="op">/</span>) <span class="op">-&gt;</span> <span class="bu">int</span> <span class="op">|</span> Frames:
+        <span class="cf">return</span> Frames(<span class="va">self</span>.numbers[key]) <span class="cf">if</span> <span class="bu">isinstance</span>(key, <span class="bu">slice</span>) <span class="cf">else</span> <span class="va">self</span>.numbers[index(key)]</code></pre></div>
+<p><code>Frames(range(10, 20, 2))[-1]</code> produces <code>18</code>. Taking <code>[1:4:2]</code> produces a <code>Frames</code> over <code>range(12, 18, 4)</code>, which yields <code>12, 16</code>. The representation stores arithmetic parameters with fixed cardinality and avoids constructing a list of frame numbers. <code>SupportsIndex</code> accepts values with the lossless integer conversion protocol. <code>int(key)</code> would admit inputs such as a floating value and assign a different meaning to indexing. A valid sequence subscription that lies outside the region raises <code>IndexError</code>. A mapping uses <code>KeyError</code> to report an absent key. <a href="https://docs.python.org/3.15/library/stdtypes.html#ranges">Range objects</a> · <a href="https://docs.python.org/3.15/reference/datamodel.html#emulating-container-types">Emulating containers</a></p>
+<p>Subscription on a class can involve <code>__class_getitem__</code> and generic alias creation, while subscription on an instance usually means obtaining a member. A metaclass defining <code>__getitem__</code> takes precedence over <code>__class_getitem__</code>. <code>Color["BLUE"]</code> is member lookup on an enum class. <code>list[int]</code> is a runtime generic alias carrying type information. Its presence alone places no constraints on the values accepted by a list instance. <a href="https://docs.python.org/3.15/reference/datamodel.html#class-getitem-versus-getitem">Class subscription</a></p>
+</section>
+<section id="keep-the-algebra-visible" class="level3">
+<h3><a href="#keep-the-algebra-visible">Keep the algebra visible</a></h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Protocol</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>a + b</code>, <code>b + a</code></td>
+<td><code>__add__</code>, <code>__radd__</code></td>
+<td>Unsupported operand types return <code>NotImplemented</code></td>
+</tr>
+<tr>
+<td><code>a += b</code></td>
+<td><code>__iadd__</code></td>
+<td>State whether it mutates an alias or rebinds</td>
+</tr>
+<tr>
+<td><code>a == b</code>, <code>hash(a)</code></td>
+<td><code>__eq__</code>, <code>__hash__</code></td>
+<td>Equal objects must hash equally</td>
+</tr>
+<tr>
+<td><code>bool(a)</code></td>
+<td><code>__bool__</code>, then <code>__len__</code></td>
+<td>Truth denotes a named property of the domain</td>
+</tr>
+<tr>
+<td><code>item in a</code></td>
+<td><code>__contains__</code> and iteration fallbacks</td>
+<td>State equality, lookup cost, and consumption</td>
+</tr>
+<tr>
+<td><code>os.fspath(a)</code></td>
+<td><code>__fspath__</code></td>
+<td>Supply the platform path encoding boundary</td>
+</tr>
+<tr>
+<td><code>memoryview(a)</code></td>
+<td>Buffer protocol</td>
+<td>State format, shape, writable access, and lifetime</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>NotImplemented</code> is a singleton used by binary operators to let the interpreter try the other operand's implementation or a fallback. <code>NotImplementedError</code> raises immediately. Rich comparison has its own reflection rules, and a right operand whose type is a proper subclass can receive priority. <code>is</code> tests identity and matters for singleton sentinels, while <code>==</code> can run user code. A dictionary key needs a stable hash while stored. A frozen outer record containing a mutable value still exposes the contained value, and equality or hashing of arrays brings array-specific semantics. <a href="https://docs.python.org/3.15/reference/datamodel.html#emulating-numeric-types">Numeric emulation</a> · <a href="https://docs.python.org/3.15/reference/datamodel.html#object.__hash__">Hash semantics</a></p>
+</section>
+</section>
+<section id="descriptors-and-signature-transforms" class="level2">
+<h2><span class="num">04</span> <a href="#descriptors-and-signature-transforms">Descriptors and signature transforms</a></h2>
+<p>A <strong>descriptor</strong> is an object installed on a class whose type implements <code>__get__</code>, <code>__set__</code>, or <code>__delete__</code>. A property is a descriptor. A function stored on a class is a non-data descriptor and binds an instance on access. A method obtained from <code>meter.read</code> retains its receiver. <code>staticmethod</code> returns the underlying object without binding a receiver. <code>classmethod</code> binds the actual class through which access occurs. <a href="https://docs.python.org/3.15/howto/descriptor.html">Descriptor guide</a></p>
+<p>A non-data descriptor supplies <code>__get__</code> alone. A data descriptor supplies <code>__set__</code> or <code>__delete__</code> and gains precedence over instance dictionary entries. A slot is mediated by a member descriptor, with storage in the instance layout instead of its dictionary. The same access syntax can therefore mean a bound method, a cached key, or a fixed-offset field without changing client code.</p>
+<section id="lookup-precedence" class="level3">
+<h3><a href="#lookup-precedence">Lookup precedence</a></h3>
+<p>For ordinary <code>obj.name</code> lookup, a data descriptor in the class hierarchy wins over an instance dictionary entry. An instance dictionary entry wins over a non-data descriptor or an ordinary class attribute. When lookup raises <code>AttributeError</code>, normal attribute syntax can proceed to <code>__getattr__</code>. A data descriptor defines assignment or deletion behavior, even when the implementation simply raises. <code>property</code> is a data descriptor. <code>cached_property</code> uses non-data descriptor behavior to cache into the instance dictionary. It needs that dictionary, and concurrent first accesses can compute its value more than once. A slots-only record can represent a cache in an explicit slot or keep memoization outside the record. <a href="https://docs.python.org/3.15/howto/descriptor.html#overview-of-descriptor-invocation">Descriptor lookup</a> · <a href="https://docs.python.org/3.15/library/functools.html#functools.cached_property">Cached property</a></p>
+<p><code>__getattribute__</code> runs on every ordinary attribute access. Code inside it normally delegates through <code>super().__getattribute__</code> or <code>object.__getattribute__</code>. Reading <code>self.name</code> inside the override can recurse. For tools that inspect declarations without running normal lookup machinery, <code>inspect.getattr_static</code> can return the descriptor object itself. Descriptors on classes can have richer behavior than ordinary fields. SQLAlchemy's instrumented attributes can build expressions on class access and interact with instance state on object access. <a href="https://docs.python.org/3.15/reference/datamodel.html#customizing-attribute-access">Python data model for attribute access</a> · <a href="https://docs.python.org/3.15/library/inspect.html#inspect.getattr_static">Static attribute inspection</a> · <a href="https://docs.sqlalchemy.org/en/21/orm/internals.html#sqlalchemy.orm.InstrumentedAttribute">SQLAlchemy instrumented attributes</a></p>
+</section>
+<section id="preserve-a-callable-when-decorating-it" class="level3">
+<h3><a href="#preserve-a-callable-when-decorating-it">Preserve a callable when decorating it</a></h3>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Callable
+<span class="im">from</span> functools <span class="im">import</span> wraps
+<span class="im">from</span> time <span class="im">import</span> perf_counter
+
+<span class="kw">def</span> timed[<span class="op">**</span>P, T](
+    operation: Callable[P, T], <span class="op">/</span>, <span class="op">*</span>, record: Callable[[<span class="bu">float</span>], <span class="va">None</span>]
+) <span class="op">-&gt;</span> Callable[P, T]:
+    <span class="at">@wraps</span>(operation)
+    <span class="kw">def</span> run(<span class="op">*</span>args: P.args, <span class="op">**</span>kwargs: P.kwargs) <span class="op">-&gt;</span> T:
+        start <span class="op">=</span> perf_counter()
+        <span class="cf">try</span>:
+            <span class="cf">return</span> operation(<span class="op">*</span>args, <span class="op">**</span>kwargs)
+        <span class="cf">finally</span>:
+            record(perf_counter() <span class="op">-</span> start)
+
+    <span class="cf">return</span> run</code></pre></div>
+<p>Wrapping a function that accepts <code>path, /, *, strict</code> keeps the same call contract for a typed caller. <code>wraps</code> supplies metadata and <code>__wrapped__</code> for runtime tools. It leaves the wrapper implementation as <code>*args, **kwargs</code>. Some tools follow <code>__wrapped__</code>, while others need a documented signature or their own integration. The measurement includes a failed call. The recording callback is specified as non-raising because a callback that throws in the <code>finally</code> suite could obscure the original failure. To measure an async call, put the <code>await</code> inside an async wrapper. Timing a plain callable that creates a coroutine measures its allocation rather than its scheduled operation. <a href="https://docs.python.org/3.15/library/functools.html#functools.wraps">Function wrappers</a> · <a href="https://peps.python.org/pep-0612/">ParamSpec</a> · <a href="https://docs.python.org/3.15/library/asyncio-task.html">Coroutines and tasks</a></p>
+<p>For <code>@outer(settings)</code> above <code>@inner</code>, Python evaluates decorator expressions top to bottom when executing the definition. It applies the resulting callables inside out, equivalent to binding the final name to <code>outer(settings)(inner(original))</code>. This controls whether a registry sees the original callable or the wrapped one. A decorator applied to a generator function runs when the function is defined, and a wrapper called around generator creation still needs to own iteration if its effect should cover consumption. <a href="https://docs.python.org/3.15/reference/compound_stmts.html#function-definitions">Function definitions</a></p>
+</section>
+</section>
+<section id="class-construction-and-open-dispatch" class="level2">
+<h2><span class="num">05</span> <a href="#class-construction-and-open-dispatch">Class construction and open dispatch</a></h2>
+<p>Class declarations execute against a namespace produced by the metaclass, then pass through name binding, subclass hooks, and decorators. Moving a transform across those stages changes the information available to it and the object its consumers observe.</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Event</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Annotated</code> metadata</td>
+<td>Consumer reads a type</td>
+<td>Codec constraints, descriptions, adapters</td>
+</tr>
+<tr>
+<td>Class decorator</td>
+<td>A class statement has built a class</td>
+<td>Derive methods or register one explicit declaration</td>
+</tr>
+<tr>
+<td><code>__set_name__</code></td>
+<td>Class creation names a member</td>
+<td>Bind per-field descriptor metadata</td>
+</tr>
+<tr>
+<td><code>__init_subclass__</code></td>
+<td>A subclass is created</td>
+<td>Enforce a family convention or register descendants</td>
+</tr>
+<tr>
+<td><code>__prepare__</code></td>
+<td>Before class-body execution</td>
+<td>Supply a class namespace with special behavior</td>
+</tr>
+<tr>
+<td>Metaclass <code>__new__</code></td>
+<td>After the class body, before class creation finishes</td>
+<td>Transform members and control the class object</td>
+</tr>
+<tr>
+<td><code>@dataclass_transform</code></td>
+<td>Static analysis</td>
+<td>Describe generated record behavior to a checker</td>
+</tr>
+<tr>
+<td>Build-time generation</td>
+<td>Packaging or development</td>
+<td>Produce inspectable source or stub declarations</td>
+</tr>
+</tbody>
+</table></div>
+<p>When constructing a class, Python resolves bases and chooses a metaclass compatible with all bases. It prepares the namespace, executes the body, and calls the metaclass to make the class. Normal <code>type.__new__</code> invokes <code>__set_name__</code> and the appropriate inherited <code>__init_subclass__</code>. Class decorators apply afterward. A subclass hook can consume its own class keyword and forward remaining keywords with <code>super().__init_subclass__(**kwargs)</code> so multiple cooperating base classes compose. A metaclass implementing <code>__new__</code> must preserve the compiler's <code>__classcell__</code> when forwarding a namespace to <code>type.__new__</code> because zero-argument <code>super()</code> needs that cell. Metaclass conflicts signal a disagreement over who controls type creation. <a href="https://docs.python.org/3.15/reference/datamodel.html#customizing-class-creation">Creating classes</a> · <a href="https://peps.python.org/pep-0487/">PEP 487</a></p>
+<p>A subclass can consume a class keyword and contribute its implementation to a process-local registry. With <code>class WebP(Encoder, media_type="image/webp")</code>, the class object and its declared key are available to <code>Encoder.__init_subclass__</code> before decorators apply. Duplicate handling, import discovery, and reload policy belong to the registry. Distribution entry points support discovery independently of which provider modules have executed. An explicit registry value permits different application instances to bind different providers. <a href="https://peps.python.org/pep-0487/">PEP 487</a> · <a href="https://packaging.python.org/en/latest/specifications/entry-points/">Entry points</a></p>
+<p><code>@dataclass</code> performs runtime transformation and exposes generated methods. <code>@dataclass_transform</code> advertises to typing tools that a decorator, base, or metaclass presents a dataclass-like contract. It leaves actual initialization, field defaults, and runtime validation to the transform implementation. For a published SDK, make runtime inspection, checker-visible signatures, generated documentation, and constructor behavior agree. Code generation can be the smallest solution when a host owns thousands of declarations or a native extension needs a usable stub. <a href="https://docs.python.org/3.15/library/dataclasses.html">Dataclasses</a> · <a href="https://typing.python.org/en/latest/spec/dataclasses.html">Dataclass transforms</a></p>
+<section id="generated-signatures-and-runtime-schemas" class="level3">
+<h3><a href="#generated-signatures-and-runtime-schemas">Generated signatures and runtime schemas</a></h3>
+<p>A library can derive a constructor, keyword contract, and decoder from one annotated declaration. A <code>@dataclass_transform</code> on a decorator gives the checker the generated dataclass signature. A runtime builder still must produce it. Using <code>dataclasses.dataclass(slots=True)</code> creates a replacement class, because Python cannot bolt instance slots onto an already built class. Register and return that replacement. A registry that captures the original type through an earlier <code>__init_subclass__</code> can retain an entirely different class identity. A zero-argument <code>super()</code> method closing over an original class and reused by a replacement has the same identity concern. <a href="https://typing.python.org/en/latest/spec/dataclasses.html">PEP 681 transform semantics</a> · <a href="https://docs.python.org/3.15/library/dataclasses.html#dataclasses.dataclass">Slotted dataclasses</a></p>
+</section>
+<section id="case-elimination-and-open-registration" class="level3">
+<h3><a href="#case-elimination-and-open-registration">Case elimination and open registration</a></h3>
+<p>A closed domain union favors adding <strong>operations</strong>. Define another function matching the same cases. Adding a new case sends you back to every exhaustive consumer. An open protocol favors adding <strong>implementations</strong>. A new transport can satisfy an existing consumer without changing the consumer. <code>functools.singledispatch</code> provides open runtime dispatch on the type of the first argument, and its registry can support separately declared implementations. If the decision concerns both values, a record's type and a feature flag, express that through a match or a table whose keys state the full decision. <code>@overload</code> contributes static signatures and the final concrete function supplies runtime behavior. <a href="https://docs.python.org/3.15/library/functools.html#functools.singledispatch">Single dispatch</a> · <a href="https://typing.python.org/en/latest/spec/overload.html">Typing overload specification</a></p>
+</section>
+</section>
+<section id="structural-contracts-and-narrowing" class="level2">
+<h2><span class="num">06</span> <a href="#structural-contracts-and-narrowing">Structural contracts and narrowing</a></h2>
+<p><code>@runtime_checkable</code> uses static attribute lookup to perform a coarse membership check on a structural protocol. It freezes the set of member names at protocol creation and leaves signatures and behavior to static analysis and the implementation. The runtime and static domains can therefore differ, including for a proxy that synthesizes members with <code>__getattr__</code>. <a href="https://typing.python.org/en/latest/spec/protocol.html">Protocol specification</a> · <a href="https://docs.python.org/3.15/library/typing.html#typing.runtime_checkable">Runtime-checkable protocols</a></p>
+<p>A <code>read_at(offset, size) -&gt; bytes</code> protocol leaves short-read semantics, offset bounds, and effect ownership to the contract. Returning immutable bytes transfers a retainable result. A context manager offering a borrowed memoryview creates a release interval, and a checker cannot prove the underlying storage remains stable during that interval. The implementation owns release and copying. <a href="https://docs.python.org/3.15/library/contextlib.html">Context managers</a> · <a href="https://docs.python.org/3.15/c-api/buffer.html">Buffer protocol</a></p>
+<section id="narrow-inputs-and-preserve-relationships" class="level3">
+<h3><a href="#narrow-inputs-and-preserve-relationships">Narrow inputs and preserve relationships</a></h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Promise</th>
+<th>Example use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>object</code></td>
+<td>A value whose operations need proving</td>
+<td>Input before runtime narrowing</td>
+</tr>
+<tr>
+<td><code>TypeIs[T]</code></td>
+<td>A sound partition by a subtype</td>
+<td>A predicate dividing both matching and remaining cases</td>
+</tr>
+<tr>
+<td><code>TypeGuard[T]</code></td>
+<td>A guarantee on the true branch</td>
+<td>Narrow an invariant <code>list[object]</code> after examining its items</td>
+</tr>
+<tr>
+<td><code>Literal</code> and overloads</td>
+<td>Selected arguments determine result type</td>
+<td>Named modes with meaningfully different types</td>
+</tr>
+<tr>
+<td><code>Self</code></td>
+<td>Return or accept the receiver's concrete type</td>
+<td>Constructors and fluent methods preserving subclasses</td>
+</tr>
+<tr>
+<td><code>TypedDict</code></td>
+<td>Named key shape</td>
+<td>Decode dictionaries or publish keyword bundles</td>
+</tr>
+<tr>
+<td><code>Unpack[Options]</code></td>
+<td>Expose TypedDict keys as keyword parameters</td>
+<td>Forward a shared named settings contract</td>
+</tr>
+<tr>
+<td><code>Never</code></td>
+<td>No possible value</td>
+<td>Witness an exhaustive branch</td>
+</tr>
+<tr>
+<td><code>TypeForm[T]</code></td>
+<td>Type description assignable to T</td>
+<td>Runtime schema decoders with typed results</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>TypeIs[T]</code> narrows both branches and requires a valid subtype of the input. Using it for “an integer greater than zero” is unsound when <code>T</code> is <code>int</code>, because a false result still leaves integers. <code>TypeGuard[int]</code> can express a one-sided conclusion. The checker trusts the predicate's annotation. If a mutable list can change through another alias, checking its elements now gives no guarantee about its contents after an intervening call or await. Snapshot or design around a stable input when the rest of the operation relies on the proof. <a href="https://typing.python.org/en/latest/spec/narrowing.html">Type narrowing specification</a> · <a href="https://peps.python.org/pep-0742/">PEP 742</a></p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> typing <span class="im">import</span> NotRequired, ReadOnly, TypedDict, Unpack
+
+<span class="kw">class</span> ReadOptions(TypedDict, closed<span class="op">=</span><span class="va">True</span>):
+    timeout: <span class="bu">float</span>
+    verify_size: NotRequired[<span class="bu">bool</span>]
+
+<span class="kw">class</span> Measurements(TypedDict, extra_items<span class="op">=</span>ReadOnly[<span class="bu">float</span>]):
+    duration: <span class="bu">float</span>
+
+<span class="kw">def</span> summarize(<span class="op">**</span>options: Unpack[ReadOptions]) <span class="op">-&gt;</span> <span class="bu">tuple</span>[<span class="bu">float</span>, <span class="bu">bool</span>]:
+    <span class="cf">return</span> options[<span class="st">&quot;timeout&quot;</span>], options.get(<span class="st">&quot;verify_size&quot;</span>, <span class="va">True</span>)</code></pre></div>
+<p>A missing <code>verify_size</code> key differs from a present key with value <code>None</code>. <code>ReadOnly</code> specifies a static restriction on writing a key through a TypedDict view. <code>closed=True</code> defines a type without additional keys. An <code>extra_items</code> type makes remaining keys predictable when the domain deliberately admits extension. An ordinary Python call can still pass more keywords to the example and runtime behavior follows its body. Put runtime decoding at the entry point when input arrives from outside the typed program. <a href="https://typing.python.org/en/latest/spec/typeddict.html">TypedDict specification</a> · <a href="https://typing.python.org/en/latest/spec/callables.html#unpack-for-keyword-arguments">Typed keyword arguments</a></p>
+</section>
+<section id="annotation-evaluation-lifecycle" class="level3">
+<h3><a href="#annotation-evaluation-lifecycle">Annotation evaluation lifecycle</a></h3>
+<p>In 3.14 and later, ordinary annotations are deferred. <code>annotationlib.get_annotations</code> can request values, unresolved forward references, or strings. <code>typing.get_type_hints(..., include_extras=True)</code> asks for a typing-oriented interpretation while preserving metadata such as <code>Annotated</code>. The older future import uses stringized annotations. A class being built can be annotated with its own name before that name is bound at module level. An eager schema collector invoked while the class is being decorated can encounter the unresolved name even on a runtime with deferred annotations. A framework can collect declarations as forward references, then resolve once the graph of classes has been built.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> annotationlib <span class="im">import</span> Format, get_annotations
+
+<span class="kw">def</span> follow(node: Node) <span class="op">-&gt;</span> Node:
+    <span class="cf">return</span> node.<span class="bu">next</span>
+
+pending <span class="op">=</span> get_annotations(follow, <span class="bu">format</span><span class="op">=</span>Format.FORWARDREF)
+
+<span class="kw">class</span> Node:
+    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, <span class="bu">next</span>: Node, <span class="op">/</span>) <span class="op">-&gt;</span> <span class="va">None</span>:
+        <span class="va">self</span>.<span class="bu">next</span> <span class="op">=</span> <span class="bu">next</span>
+
+resolved <span class="op">=</span> get_annotations(follow, <span class="bu">format</span><span class="op">=</span>Format.VALUE)</code></pre></div>
+<p><code>pending</code> contains forward references and <code>resolved</code> contains runtime class objects. Accessing annotations of arbitrary objects can execute code. Documentation generators, schema processors, and IDE integrations have different needs, so select a format and trust model for the operation they perform. A type alias created with <code>type</code> is also a runtime object with a lazily evaluated value. Passing an alias such as <code>type Token = int | str</code> as the second argument to <code>isinstance</code> fails. A supported runtime union written directly as <code>int | str</code> works for that check, while subscripted generics have their own runtime limitations. <a href="https://docs.python.org/3.15/library/annotationlib.html">Annotation introspection</a> · <a href="https://docs.python.org/3.15/reference/simple_stmts.html#the-type-statement">Type aliases</a> · <a href="https://docs.python.org/3.15/library/stdtypes.html#types-union">Runtime union checks</a></p>
+</section>
+</section>
+<section id="domain-sums-and-wire-derivation" class="level2">
+<h2><span class="num">07</span> <a href="#domain-sums-and-wire-derivation">Domain sums and wire derivation</a></h2>
+<p>A case family separates its representation, wire discrimination, and operation algebra. A tagged decoding boundary can resolve those distinctions from one declaration and leave the planner pure. Publish stable wire tags when a type's source name can change independently of the interchange model.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> dataclasses <span class="im">import</span> dataclass
+<span class="im">from</span> typing <span class="im">import</span> Annotated, assert_never, final
+
+<span class="im">import</span> msgspec
+
+<span class="bu">type</span> Frame <span class="op">=</span> Annotated[<span class="bu">int</span>, msgspec.Meta(ge<span class="op">=</span><span class="dv">0</span>)]
+
+<span class="at">@final</span>
+<span class="kw">class</span> Local(msgspec.Struct, frozen<span class="op">=</span><span class="va">True</span>, kw_only<span class="op">=</span><span class="va">True</span>, tag<span class="op">=</span><span class="st">&quot;local&quot;</span>, tag_field<span class="op">=</span><span class="st">&quot;kind&quot;</span>):
+    frame: Frame
+
+<span class="at">@final</span>
+<span class="kw">class</span> Remote(msgspec.Struct, frozen<span class="op">=</span><span class="va">True</span>, kw_only<span class="op">=</span><span class="va">True</span>, tag<span class="op">=</span><span class="st">&quot;remote&quot;</span>, tag_field<span class="op">=</span><span class="st">&quot;kind&quot;</span>):
+    frame: Frame
+    queue: <span class="bu">str</span>
+
+<span class="bu">type</span> Request <span class="op">=</span> Local <span class="op">|</span> Remote
+
+<span class="at">@dataclass</span>(frozen<span class="op">=</span><span class="va">True</span>, slots<span class="op">=</span><span class="va">True</span>)
+<span class="kw">class</span> Render:
+    frame: <span class="bu">int</span>
+
+<span class="at">@dataclass</span>(frozen<span class="op">=</span><span class="va">True</span>, slots<span class="op">=</span><span class="va">True</span>)
+<span class="kw">class</span> Enqueue:
+    queue: <span class="bu">str</span>
+    frame: <span class="bu">int</span>
+
+<span class="bu">type</span> Operation <span class="op">=</span> Render <span class="op">|</span> Enqueue
+
+<span class="kw">def</span> plan(request: Request, <span class="op">/</span>) <span class="op">-&gt;</span> Operation:
+    <span class="cf">match</span> request:
+        <span class="cf">case</span> Local(frame<span class="op">=</span>frame):
+            <span class="cf">return</span> Render(frame)
+        <span class="cf">case</span> Remote(frame<span class="op">=</span>frame, queue<span class="op">=</span>queue):
+            <span class="cf">return</span> Enqueue(queue, frame)
+        <span class="cf">case</span> _ <span class="im">as</span> remaining:
+            assert_never(remaining)
+
+decoder <span class="op">=</span> msgspec.json.Decoder(Request)
+operation <span class="op">=</span> plan(decoder.decode(<span class="st">b&#39;{&quot;kind&quot;:&quot;remote&quot;,&quot;frame&quot;:0,&quot;queue&quot;:&quot;preview&quot;}&#39;</span>))</code></pre></div>
+<p>The decoder chooses <code>Remote</code> and reads the nonnegative frame number <code>0</code> and queue <code>preview</code>. The planner produces <code>Enqueue("preview", 0)</code>. An unknown tag fails in the decoder and a new union case asks the checker to revisit the planner. <code>assert_never</code> also raises if reached at runtime. It can be omitted when the configured checker already requires exhaustive matches. <code>final</code> asks a checker to reject inheritance and does not seal the runtime class. Explicit tag literals keep a public wire value stable across source renames. A private format free to evolve can derive the tag from the declaration. <a href="https://msgspec.dev/structs#tagged-unions">msgspec tagged unions</a> · <a href="https://msgspec.dev/constraints">msgspec constraints</a> · <a href="https://typing.python.org/en/latest/guides/unreachable.html">Exhaustiveness reasoning</a></p>
+<p><code>msgspec.Struct</code> constructors trust the values supplied to them. Decode or convert at the boundary to enforce declared field constraints. Cross-field invariants, for example a range whose starting frame must precede its end, can belong to a domain constructor or a record's post-initialization hook when every construction path must enforce them. Modeling a fallible constructor through a named outcome gives callers a structured rejection case. Use <code>copy.replace</code> or the record package's replacement operation for field changes. An enclosing record can be frozen while its children remain mutable. <a href="https://msgspec.dev/structs">Structs</a> · <a href="https://docs.python.org/3.15/library/copy.html">Copy and replacement</a></p>
+<section id="distinguish-omission-empty-and-refusal" class="level3">
+<h3><a href="#distinguish-omission-empty-and-refusal">Distinguish omission, empty, and refusal</a></h3>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python">OMITTED <span class="op">=</span> sentinel(<span class="st">&quot;OMITTED&quot;</span>)
+
+<span class="kw">def</span> apply_label(
+    previous: <span class="bu">str</span> <span class="op">|</span> <span class="va">None</span>, submitted: <span class="bu">str</span> <span class="op">|</span> <span class="va">None</span> <span class="op">|</span> OMITTED, <span class="op">/</span>
+) <span class="op">-&gt;</span> <span class="bu">str</span> <span class="op">|</span> <span class="va">None</span>:
+    <span class="cf">return</span> previous <span class="cf">if</span> submitted <span class="kw">is</span> OMITTED <span class="cf">else</span> submitted</code></pre></div>
+<p>On Python 3.15, <code>sentinel()</code> creates a distinct value with a meaningful representation. PEP 661 uses the sentinel symbol itself as a singleton type. Bind it once at a module name. Passing <code>OMITTED</code> keeps the prior label, <code>None</code> clears it, and <code>""</code> sets an empty label. Each intent is observable. Omission in serialized input still needs a representation or codec support, for example a missing key distinguished from JSON <code>null</code>. If a caller always receives the pair together, publish one record instead of two optional fields. <a href="https://peps.python.org/pep-0661/">Sentinel specification</a></p>
+<p>Pattern matching keeps the case and its extraction together. A bare name in a pattern captures, so matching a named constant uses a dotted value such as <code>Status.COMPLETE</code>, or a guard involving identity. A class pattern matches through <code>isinstance</code> semantics and reads attributes, which can trigger descriptors. Positional fields rely on <code>__match_args__</code>. Keyword patterns decouple extraction from declaration order. Sequence patterns permit starred extraction, with the rest becoming a list, and exclude string-like objects such as <code>str</code> and <code>bytes</code>. Mapping patterns can match selected keys in a larger mapping. A guard executes only after structural matching and does not make a case exhaustive in general. <a href="https://docs.python.org/3.15/reference/compound_stmts.html#the-match-statement">Structural pattern matching reference</a></p>
+</section>
+<section id="model-identity-and-order-as-choices" class="level3">
+<h3><a href="#model-identity-and-order-as-choices">Model identity and order as choices</a></h3>
+<p>A file path and a render ID can both be strings but serve different purposes. <code>NewType</code> gives a static nominal distinction at no extra wrapper allocation. Use a frozen <code>FrameKey</code> record when equality, decomposition, serialization, or construction rules belong to that value at runtime. Make ordering explicit. A workflow may sort by scheduled time and then by submission sequence, while two jobs remain distinct even if those values agree. Dataclass ordering derives lexicographic field order and can accidentally publish an incidental declaration order as a domain rule. For sorting under a caller-selected policy, a <code>key</code> function represents the projection.</p>
+<p>Python 3.15's <code>frozendict</code> is a shallow immutable mapping, while <code>MappingProxyType</code> is a read-only live view of another mapping. Snapshot sharing and persistent updates have distinct allocation and identity contracts. <a href="https://peps.python.org/pep-0814/">PEP 814</a> · <a href="https://docs.python.org/3.15/library/types.html#types.MappingProxyType">Mapping proxy</a> · <a href="https://github.com/MagicStack/immutables">Python immutables implementation</a></p>
+</section>
+</section>
+<section id="folds-scans-and-dependency-relations" class="level2">
+<h2><span class="num">08</span> <a href="#folds-scans-and-dependency-relations">Folds, scans, and dependency relations</a></h2>
+<p>A structural traversal chooses which information remains observable. A fold eliminates structure into an algebra, a scan retains successive states, and a short-circuiting consumer stops advancing the source. Replacing an explicit accumulator with callback syntax preserves the original work and cost unless the new operation makes a different traversal possible.</p>
+<section id="adjacent-state-changes" class="level3">
+<h3><a href="#adjacent-state-changes">Adjacent state changes</a></h3>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Iterable, Iterator
+<span class="im">from</span> itertools <span class="im">import</span> accumulate, pairwise
+
+<span class="kw">def</span> threshold_crossings(
+    readings: Iterable[<span class="bu">int</span>], threshold: <span class="bu">int</span>, <span class="op">/</span>
+) <span class="op">-&gt;</span> Iterator[<span class="bu">int</span>]:
+    totals <span class="op">=</span> accumulate(readings, initial<span class="op">=</span><span class="dv">0</span>)
+    <span class="cf">return</span> (
+        position
+        <span class="cf">for</span> position, (before, after) <span class="kw">in</span> <span class="bu">enumerate</span>(pairwise(totals), start<span class="op">=</span><span class="dv">1</span>)
+        <span class="cf">if</span> before <span class="op">&lt;</span> threshold <span class="op">&lt;=</span> after
+    )</code></pre></div>
+<p>For <code>[3, 5, -2, 4]</code> and threshold <code>7</code>, <code>accumulate</code> emits <code>0, 3, 8, 6, 10</code>. <code>pairwise</code> supplies adjacent states and the predicate emits positions <code>2</code> and <code>4</code>. A caller using <code>next(threshold_crossings(readings, 7), None)</code> consumes just enough source to produce <code>2</code>. A caller asking for <code>tuple(...)</code> consumes the whole source and stores the matches. A reduction to the final total would discard the crossings. A list of all prefix totals would make an unnecessary intermediate when only adjacent states matter. <a href="https://docs.python.org/3.15/library/itertools.html">Iterator algebra</a></p>
+<p>Numerical choice changes semantic guarantees. <code>sum</code> is a standard reduction and can use algorithmic improvements for built-in number types. <code>math.fsum</code> tracks partial sums to improve floating-point accuracy. Sequential left folds, tree reductions, and reordered parallel reductions can yield different results with floating-point addition. An associative combination is what enables regrouping mathematically. Specify stability, rounding, reduction order, and accumulator dtype when the result feeds a scientific or financial model. <a href="https://docs.python.org/3.15/library/functions.html#sum">Built-in sum</a> · <a href="https://docs.python.org/3.15/library/math.html#math.fsum">Accurate float summation</a></p>
+</section>
+<section id="dependency-graphs-and-readiness" class="level3">
+<h3><a href="#dependency-graphs-and-readiness">Dependency graphs and readiness</a></h3>
+<p>If jobs declare prerequisites, a sequence of special-case “render first” branches encodes a hidden directed graph. Pass the predecessor relation to <code>graphlib.TopologicalSorter</code>. A serial plan can read its static order. A parallel scheduler can publish a ready group, wait for actual completion, and call <code>done</code> only for predecessors that succeeded under the domain's rule. Independent nodes can have multiple valid orders. A caller requiring replayable output has to choose a stable tie-break explicitly. A cycle is a different outcome from an empty graph. <a href="https://docs.python.org/3.15/library/graphlib.html">TopologicalSorter</a></p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> graphlib <span class="im">import</span> TopologicalSorter
+
+dependencies <span class="op">=</span> {
+    <span class="st">&quot;compose&quot;</span>: {<span class="st">&quot;preview&quot;</span>, <span class="st">&quot;caption&quot;</span>},
+    <span class="st">&quot;preview&quot;</span>: {<span class="st">&quot;read&quot;</span>},
+    <span class="st">&quot;caption&quot;</span>: {<span class="st">&quot;read&quot;</span>},
+    <span class="st">&quot;read&quot;</span>: <span class="bu">set</span>(),
+}
+
+sorter <span class="op">=</span> TopologicalSorter(dependencies)
+sorter.prepare()
+first_ready <span class="op">=</span> sorter.get_ready()
+sorter.done(<span class="op">*</span>first_ready)
+next_ready <span class="op">=</span> <span class="bu">tuple</span>(<span class="bu">sorted</span>(sorter.get_ready()))</code></pre></div>
+<p><code>read</code> is the first ready node. When it finishes, <code>next_ready</code> contains <code>caption</code> and <code>preview</code>. <code>compose</code> can run only after both are done. The ready relation is an algorithm over the input. The scheduler separately owns worker limits, deadlines, cancellation, and output ordering. For recursive trees, ask for a <strong>catamorphism</strong>, commonly exposed as a tree fold. Each parent receives its own value and the already computed child answers. For a DAG, specify whether identity shares a child's computation and what memory budget applies to memoization. CPython has a recursion limit and Python functions receive no tail-call elimination. Use a worklist for unbounded depth. <a href="https://docs.python.org/3.15/library/sys.html#sys.getrecursionlimit">Python recursion limits</a></p>
+</section>
+</section>
+<section id="generator-pipelines-and-transducers" class="level2">
+<h2><span class="num">09</span> <a href="#generator-pipelines-and-transducers">Generator pipelines and transducers</a></h2>
+<p>An <strong>iterable</strong> can produce an iterator. An <strong>iterator</strong> advances on <code>next</code> and is exhausted after its source ends. A generator call produces an iterator backed by a suspended function. A generator expression evaluates its leftmost iterable expression and creates that iterator immediately. Later stages remain suspended. A parameter typed <code>Iterable[T]</code> can receive an iterator, so callers cannot assume replay. A <code>Collection[T]</code> supplies sizing and containment along with iteration. If replay is part of a contract, describe a snapshot or take an iterator factory. <a href="https://docs.python.org/3.15/reference/expressions.html#generator-expressions">Generator expressions</a> · <a href="https://docs.python.org/3.15/library/collections.abc.html">Collections ABCs</a></p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Iterable, Iterator
+<span class="im">from</span> itertools <span class="im">import</span> chain, islice
+
+<span class="kw">def</span> labels(rows: Iterable[<span class="bu">str</span>], <span class="op">/</span>) <span class="op">-&gt;</span> Iterator[<span class="bu">str</span>]:
+    <span class="cf">return</span> (
+        label
+        <span class="cf">for</span> row <span class="kw">in</span> rows
+        <span class="cf">for</span> part <span class="kw">in</span> row.split(<span class="st">&quot;,&quot;</span>)
+        <span class="cf">if</span> (label <span class="op">:=</span> part.strip())
+    )
+
+rows <span class="op">=</span> [<span class="st">&quot; shadow, midtone&quot;</span>, <span class="st">&quot;&quot;</span>, <span class="st">&quot;highlight, paper&quot;</span>]
+first_three <span class="op">=</span> <span class="bu">tuple</span>(islice(labels(rows), <span class="dv">3</span>))
+
+chunks <span class="op">=</span> (row.split(<span class="st">&quot;,&quot;</span>) <span class="cf">for</span> row <span class="kw">in</span> rows)
+flattened <span class="op">=</span> chain.from_iterable(chunks)</code></pre></div>
+<p>The first terminal read yields <code>shadow</code>, <code>midtone</code>, and <code>highlight</code>. It advances the source through the row containing <code>highlight</code>, and that row's <code>split</code> already made both chunks. Pull laziness at one boundary says nothing about work within a row. <code>chain.from_iterable</code> pulls each group as needed. In contrast, <code>chain(*chunks)</code> expands the argument list first and can perform the outer traversal before iteration starts. Repeated tuple concatenation in a fold copies an increasing prefix and can go quadratic. A single comprehension followed by freezing, or a locally owned list builder, preserves linear accumulation. <a href="https://docs.python.org/3.15/library/itertools.html#itertools.chain">Iterator algebra</a></p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python">groups <span class="op">=</span> ((<span class="st">&quot;a&quot;</span>, <span class="st">&quot;b&quot;</span>), (), (<span class="st">&quot;c&quot;</span>,))
+eager <span class="op">=</span> [<span class="op">*</span>group <span class="cf">for</span> group <span class="kw">in</span> groups]
+lazy <span class="op">=</span> (<span class="op">*</span>group <span class="cf">for</span> group <span class="kw">in</span> groups)
+defaults <span class="op">=</span> ({<span class="st">&quot;count&quot;</span>: <span class="dv">3</span>}, {<span class="st">&quot;enabled&quot;</span>: <span class="va">True</span>}, {<span class="st">&quot;count&quot;</span>: <span class="dv">0</span>})
+merged <span class="op">=</span> {<span class="op">**</span>layer <span class="cf">for</span> layer <span class="kw">in</span> defaults}</code></pre></div>
+<p>Python 3.15 comprehension unpacking makes flat map explicit. The list gives <code>["a", "b", "c"]</code>, and the generator yields the same sequence. The mapping result gives count <code>0</code> because later keys win. In a 3.13 host, express the list with <code>[item for group in groups for item in group]</code>, or use <code>chain.from_iterable</code>. A starred expression as a call argument obeys different rules from a starred comprehension element. <a href="https://peps.python.org/pep-0798/">PEP 798</a></p>
+<section id="generator-suspension-and-delegation" class="level3">
+<h3><a href="#generator-suspension-and-delegation">Generator suspension and delegation</a></h3>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Generator, Iterable
+
+<span class="kw">def</span> chunks(rows: Iterable[<span class="bu">bytes</span>], <span class="op">/</span>) <span class="op">-&gt;</span> Generator[<span class="bu">bytes</span>, <span class="va">None</span>, <span class="bu">int</span>]:
+    count <span class="op">=</span> <span class="dv">0</span>
+    <span class="cf">for</span> row <span class="kw">in</span> rows:
+        count <span class="op">+=</span> <span class="bu">len</span>(row)
+        <span class="cf">yield</span> row
+    <span class="cf">return</span> count
+
+<span class="kw">def</span> report_rows(rows: Iterable[<span class="bu">bytes</span>], <span class="op">/</span>) <span class="op">-&gt;</span> Generator[<span class="bu">bytes</span>, <span class="va">None</span>, <span class="bu">int</span>]:
+    count <span class="op">=</span> <span class="cf">yield</span> <span class="cf">from</span> chunks(rows)
+    <span class="cf">return</span> count</code></pre></div>
+<p>For <code>[b"abc", b"de"]</code>, <code>report_rows</code> yields two buffers and its completion carries integer <code>5</code>. A normal <code>for</code> observes only the buffers. <code>yield from</code> delegates yielded values, sending and throwing when supported, and can read the subgenerator's returned value. The type parameters of <code>Generator[Yield, Send, Return]) name those three channels. The send type is contravariant. </code>yield from<code>belongs to synchronous generators. Async generators yield values via</code>async for<code>and use</code>aclose` for explicit early finalization. <a href="https://docs.python.org/3.15/reference/expressions.html#yield-expressions">Yield expressions</a> · <a href="https://peps.python.org/pep-0380/">PEP 380 delegation</a> · <a href="https://docs.python.org/3.15/library/contextlib.html#contextlib.aclosing">Async generator finalization</a></p>
+<p>For a generator with an open resource in its frame, early termination matters. If a caller reads one line and forgets the generator, cleanup timing can depend on references and interpreter behavior. Put ownership outside the iterator by accepting an already open source inside a context, or give the caller a context manager that guarantees close on exit. <code>itertools.tee</code> buffers items until lagging consumers catch up. <code>groupby</code> supplies adjacent runs whose groups share one input cursor. <code>sorted</code> needs its input before it can produce the first value. Pipeline cost includes every buffer and consumer, including the terminal operation. <a href="https://docs.python.org/3.15/library/contextlib.html">Context managers</a> · <a href="https://docs.python.org/3.15/library/itertools.html#itertools.tee">Iterator buffering</a></p>
+</section>
+<section id="transducers-move-transformations-into-the-sink" class="level3">
+<h3><a href="#transducers-move-transformations-into-the-sink">Transducers move transformations into the sink</a></h3>
+<p>A pull pipeline composes operations that take and return iterables. A <strong>transducer</strong> composes operations that transform a reducing step. A reducing step takes an accumulated state and an item, then returns the next state. A mapping transducer applies its projection before forwarding one item to the downstream reducer. A filtering transducer forwards zero or one item. The same composition can drive a numeric reduction or a collection builder using a different reducing step.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Callable
+<span class="im">from</span> functools <span class="im">import</span> <span class="bu">reduce</span>
+
+<span class="bu">type</span> Step[S, A] <span class="op">=</span> Callable[[S, A], S]
+
+<span class="kw">def</span> mapping[S, A, B](project: Callable[[A], B], sink: Step[S, B], <span class="op">/</span>) <span class="op">-&gt;</span> Step[S, A]:
+    <span class="cf">return</span> <span class="kw">lambda</span> state, item: sink(state, project(item))
+
+<span class="kw">def</span> selecting[S, A](keep: Callable[[A], <span class="bu">bool</span>], sink: Step[S, A], <span class="op">/</span>) <span class="op">-&gt;</span> Step[S, A]:
+    <span class="cf">return</span> <span class="kw">lambda</span> state, item: sink(state, item) <span class="cf">if</span> keep(item) <span class="cf">else</span> state
+
+<span class="kw">def</span> add(state: <span class="bu">int</span>, item: <span class="bu">int</span>, <span class="op">/</span>) <span class="op">-&gt;</span> <span class="bu">int</span>:
+    <span class="cf">return</span> state <span class="op">+</span> item
+
+<span class="kw">def</span> square(item: <span class="bu">int</span>, <span class="op">/</span>) <span class="op">-&gt;</span> <span class="bu">int</span>:
+    <span class="cf">return</span> item <span class="op">*</span> item
+
+<span class="kw">def</span> positive(item: <span class="bu">int</span>, <span class="op">/</span>) <span class="op">-&gt;</span> <span class="bu">bool</span>:
+    <span class="cf">return</span> item <span class="op">&gt;</span> <span class="dv">0</span>
+
+total <span class="op">=</span> <span class="bu">reduce</span>(selecting(positive, mapping(square, add)), (<span class="op">-</span><span class="dv">2</span>, <span class="dv">0</span>, <span class="dv">3</span>, <span class="dv">4</span>), <span class="dv">0</span>)</code></pre></div>
+<p>The reducing step ignores <code>-2, 0</code>, squares <code>3, 4</code>, and reaches <code>25</code>. Filtering outside mapping applies the predicate before projection. Reverse the order and <code>-2</code> produces a positive square. The implementation is a minimal step transformation. A full transducer protocol can carry completion and early termination, needed for a partially filled partition and for take-first stopping. <code>functools.reduce</code> calls across the whole input and does not provide a reduced-state signal to short-circuit. Python callback overhead can dominate a fused data flow, and a generator expression with <code>sum</code> often states a single sink more directly. Use a transducer when transformations genuinely need to be independent of source and sink, with a stated completion protocol. <a href="https://clojure.org/reference/transducers">Clojure transducer reference</a> · <a href="https://docs.python.org/3.15/library/functools.html#functools.reduce">Python reduce</a></p>
+</section>
+</section>
+<section id="result-algebra-and-effect-interpretation" class="level2">
+<h2><span class="num">10</span> <a href="#result-algebra-and-effect-interpretation">Result algebra and effect interpretation</a></h2>
+<p>A pipeline over <code>Result[T, E]</code> distinguishes a pure projection <code>T → U</code>, a dependent fallible operation <code>T → Result[U, F]</code>, and an error translation <code>E → F</code>. Independent validation has different algebra. It may need an error combination operation and a stable order even when individual values fail. Python exceptions unwind intervening frames, including context managers, while a result stays an ordinary value until code interprets it.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Mapping
+<span class="im">from</span> dataclasses <span class="im">import</span> dataclass
+<span class="im">from</span> functools <span class="im">import</span> partial
+
+<span class="im">from</span> expression <span class="im">import</span> Error, Ok, Result, effect
+
+<span class="at">@dataclass</span>(frozen<span class="op">=</span><span class="va">True</span>, slots<span class="op">=</span><span class="va">True</span>)
+<span class="kw">class</span> Unavailable:
+    queue: <span class="bu">str</span>
+
+<span class="at">@dataclass</span>(frozen<span class="op">=</span><span class="va">True</span>, slots<span class="op">=</span><span class="va">True</span>)
+<span class="kw">class</span> QuotaExceeded:
+    available: <span class="bu">int</span>
+    required: <span class="bu">int</span>
+
+<span class="bu">type</span> Rejection <span class="op">=</span> Unavailable <span class="op">|</span> QuotaExceeded
+
+<span class="kw">def</span> allowance(limits: Mapping[<span class="bu">str</span>, <span class="bu">int</span>], queue: <span class="bu">str</span>, <span class="op">/</span>) <span class="op">-&gt;</span> Result[<span class="bu">int</span>, Unavailable]:
+    <span class="cf">match</span> limits.get(queue):
+        <span class="cf">case</span> <span class="va">None</span>:
+            <span class="cf">return</span> Error(Unavailable(queue))
+        <span class="cf">case</span> available:
+            <span class="cf">return</span> Ok(available)
+
+<span class="kw">def</span> remaining(required: <span class="bu">int</span>, available: <span class="bu">int</span>, <span class="op">/</span>) <span class="op">-&gt;</span> Result[<span class="bu">int</span>, QuotaExceeded]:
+    <span class="cf">return</span> (
+        Ok(available <span class="op">-</span> required)
+        <span class="cf">if</span> required <span class="op">&lt;=</span> available
+        <span class="cf">else</span> Error(QuotaExceeded(available, required))
+    )
+
+<span class="kw">def</span> reserve(
+    limits: Mapping[<span class="bu">str</span>, <span class="bu">int</span>], queue: <span class="bu">str</span>, frames: <span class="bu">int</span>, <span class="op">/</span>
+) <span class="op">-&gt;</span> Result[<span class="bu">int</span>, Rejection]:
+    <span class="cf">return</span> allowance(limits, queue).bind(partial(remaining, frames))
+
+<span class="at">@effect.result</span>[<span class="bu">int</span>, Rejection]()
+<span class="kw">def</span> reserve_twice(
+    limits: Mapping[<span class="bu">str</span>, <span class="bu">int</span>], queue: <span class="bu">str</span>, first: <span class="bu">int</span>, second: <span class="bu">int</span>, <span class="op">/</span>
+):
+    available <span class="op">=</span> <span class="cf">yield</span> <span class="cf">from</span> allowance(limits, queue)
+    after_first <span class="op">=</span> <span class="cf">yield</span> <span class="cf">from</span> remaining(first, available)
+    <span class="cf">return</span> (<span class="cf">yield</span> <span class="cf">from</span> remaining(second, after_first))</code></pre></div>
+<p>With a <code>preview</code> allowance of 10, the request for 7 followed by 5 returns <code>Error(QuotaExceeded(3, 5))</code>. A missing queue returns <code>Unavailable</code> without computing either debit. A successful evaluation returns a new allowance. The effect builder interprets the generator's send, yield, completion, and error channel, and is part of Expression 7.0.0. The effect interpreter is selected by the library decorator. To commit the debit under concurrence, pass the pure decision into a store's transaction, atomic compare-and-swap, or serialized actor. A prior read and a subsequent write outside that boundary can grant the same capacity twice. <a href="https://github.com/dbrattli/Expression/blob/v7.0.0/expression/effect/result.py">Expression 7.0.0 result builder</a> · <a href="https://github.com/dbrattli/Expression/blob/v7.0.0/expression/core/result.py">Expression result cases</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Law or boundary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>map</code></td>
+<td>Preserve the case and apply a total projection to success</td>
+</tr>
+<tr>
+<td><code>bind</code></td>
+<td>Apply a dependent fallible continuation and flatten its result</td>
+</tr>
+<tr>
+<td><code>map_error</code></td>
+<td>Translate one error vocabulary into another</td>
+</tr>
+<tr>
+<td><code>sequence</code></td>
+<td>Rearrange a collection of outcomes into an outcome of collected values</td>
+</tr>
+<tr>
+<td><code>traverse</code></td>
+<td>Combine mapping and sequencing while specifying evaluation order</td>
+</tr>
+<tr>
+<td>Applicative accumulation</td>
+<td>Evaluate independent fields and combine their failures</td>
+</tr>
+<tr>
+<td><code>Result[Option[T], E]</code></td>
+<td>Preserve absence as a successful observation</td>
+</tr>
+<tr>
+<td><code>ExceptionGroup.split</code></td>
+<td>Partition failures while preserving nested group structure</td>
+</tr>
+<tr>
+<td><code>except*</code></td>
+<td>Handle matching leaves and propagate an unhandled remainder</td>
+</tr>
+<tr>
+<td><code>raise ... from ...</code></td>
+<td>Translate an exception while preserving explicit cause</td>
+</tr>
+<tr>
+<td><code>BaseException.add_note</code></td>
+<td>Associate diagnostic text with failure without wrapping its type</td>
+</tr>
+<tr>
+<td>Idempotency key</td>
+<td>Identify repeat submissions at the operation's owning boundary</td>
+</tr>
+<tr>
+<td>Compensation</td>
+<td>Apply a domain reversal for an already committed external effect</td>
+</tr>
+</tbody>
+</table></div>
+<p>A read can return <code>Ok(None)</code> when the resource is absent, <code>Ok(value)</code> when it was found, and <code>Error(Unreadable(...))</code> when the observation failed. Converting all three to <code>None</code> erases the reason a caller needs to decide whether to retry. An aggregate parser can collect multiple independent field errors, but a frame list may depend on the project being decoded first. Model that dependency with bind and accumulate within the stages that actually commute. Translate only exceptions whose meaning belongs to the boundary. Broad <code>except Exception</code> can flatten implementation failures into misleading domain outcomes. <a href="https://peps.python.org/pep-0654/">PEP 654</a> · <a href="https://peps.python.org/pep-0678/">PEP 678</a></p>
+<section id="resource-acquisition-and-unwinding" class="level3">
+<h3><a href="#resource-acquisition-and-unwinding">Resource acquisition and unwinding</a></h3>
+<p><code>contextlib.ExitStack</code> owns a dynamic set of release operations and unwinds in reverse order. <code>AsyncExitStack</code> can combine sync and async acquisitions. Transfer ownership with <code>pop_all</code> only after each required acquisition succeeds. A generator context manager's single <code>yield</code> separates acquisition from cleanup. An exception from its body is thrown back at the yield point, and catching it without re-raising can suppress it. Async resource cleanup can require bounded shielding if it awaits in a scope where cancellation is active. <a href="https://docs.python.org/3.15/library/contextlib.html">Context management utilities</a> · <a href="https://anyio.readthedocs.io/en/stable/cancellation.html">AnyIO cancellation and shielding</a></p>
+</section>
+</section>
+<section id="structured-concurrency-and-backpressure" class="level2">
+<h2><span class="num">11</span> <a href="#structured-concurrency-and-backpressure">Structured concurrency and backpressure</a></h2>
+<p>Structured concurrency gives child tasks a lexical owner. A child failure in an <code>asyncio.TaskGroup</code> cancels siblings and joins them before propagating an exception group. A normal exit joins children too. Expected per-item rejections belong in values if one rejection should leave sibling work running. Await order, completion order, submission order, and retirement order are independent API choices. Gathering all tasks inside a group can still hold unbounded work if all input is scheduled up front. <a href="https://docs.python.org/3.15/library/asyncio-task.html#task-groups">Task groups</a></p>
+<p>A fixed-size worker pool has one producer and a fixed number of workers. A bounded stream regulates how far input consumption gets ahead. Each worker owns its receive handle. The result dictionary retains completed values by index and is sorted only after the group joins.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Awaitable, Callable, Iterable
+<span class="im">from</span> anyio <span class="im">import</span> create_memory_object_stream, create_task_group, fail_after
+
+<span class="cf">async</span> <span class="kw">def</span> ordered_map[A, B](
+    source: Iterable[A],
+    project: Callable[[A], Awaitable[B]],
+    <span class="op">/</span>,
+    <span class="op">*</span>,
+    workers: <span class="bu">int</span>,
+    <span class="bu">buffer</span>: <span class="bu">int</span>,
+    seconds: <span class="bu">float</span>,
+) <span class="op">-&gt;</span> <span class="bu">tuple</span>[B, ...]:
+    sender, receiver <span class="op">=</span> create_memory_object_stream[<span class="bu">tuple</span>[<span class="bu">int</span>, A]](<span class="bu">buffer</span>)
+    results: <span class="bu">dict</span>[<span class="bu">int</span>, B] <span class="op">=</span> {}
+
+    <span class="cf">async</span> <span class="kw">def</span> produce() <span class="op">-&gt;</span> <span class="va">None</span>:
+        <span class="cf">async</span> <span class="cf">with</span> sender:
+            <span class="cf">for</span> entry <span class="kw">in</span> <span class="bu">enumerate</span>(source):
+                <span class="cf">await</span> sender.send(entry)
+
+    <span class="cf">async</span> <span class="kw">def</span> consume() <span class="op">-&gt;</span> <span class="va">None</span>:
+        <span class="cf">async</span> <span class="cf">with</span> receiver.clone() <span class="im">as</span> inbox:
+            <span class="cf">async</span> <span class="cf">for</span> index, value <span class="kw">in</span> inbox:
+                results[index] <span class="op">=</span> <span class="cf">await</span> project(value)
+
+    <span class="cf">with</span> fail_after(seconds):
+        <span class="cf">async</span> <span class="cf">with</span> receiver, create_task_group() <span class="im">as</span> group:
+            <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(workers):
+                group.start_soon(consume)
+            group.start_soon(produce)
+
+    <span class="cf">return</span> <span class="bu">tuple</span>(results[index] <span class="cf">for</span> index <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(results)))</code></pre></div>
+<p>This contract takes a positive worker count and an in-memory finite source that can advance cheaply. For source <code>(A, B, C)</code> with two workers and one buffered slot, the producer can fill two active operations and one queued job. It may also hold one item at a pending send. Fast <code>B</code> can finish first, while output remains in input order. If input raises or a worker fails, the group owns cancellation. Values already written by an external side effect can survive that cancellation, so a caller needing atomicity still supplies a transaction or an idempotent operation. If ordered streaming replaces tuple output, bound the <strong>reorder window</strong> separately. A slow first item can keep every subsequent result buffered even with a bounded job queue. <a href="https://anyio.readthedocs.io/en/stable/streams.html">AnyIO streams</a> · <a href="https://anyio.readthedocs.io/en/stable/tasks.html">AnyIO tasks</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Ownership or scheduling constraint</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Coroutine object</td>
+<td>Suspended execution produced by calling an async function</td>
+</tr>
+<tr>
+<td>Task</td>
+<td>Scheduler-owned execution of a coroutine with cancellation state</td>
+</tr>
+<tr>
+<td>Future</td>
+<td>Promise completed by a producer that can differ from the waiting task</td>
+</tr>
+<tr>
+<td>Cancellation checkpoint</td>
+<td>A potential suspension or delivery point, subject to runtime policy</td>
+</tr>
+<tr>
+<td>AnyIO cancel scope</td>
+<td>Cancellation applies throughout a lexical scope</td>
+</tr>
+<tr>
+<td><code>asyncio.timeout_at</code></td>
+<td>Deadline on the event loop's monotonic clock</td>
+</tr>
+<tr>
+<td><code>TaskGroup.start</code></td>
+<td>AnyIO readiness handshake with <code>task_status.started()</code></td>
+</tr>
+<tr>
+<td><code>create_memory_object_stream(0)</code></td>
+<td>Rendezvous with a receiver and no buffered capacity</td>
+</tr>
+<tr>
+<td><code>CapacityLimiter</code></td>
+<td>Bound simultaneous borrowers, independent of queued task count</td>
+</tr>
+<tr>
+<td><code>ContextVar</code></td>
+<td>Task context binding with explicit propagation semantics</td>
+</tr>
+<tr>
+<td><code>Task.cancelling()</code></td>
+<td>Number of pending cancellation requests in asyncio</td>
+</tr>
+<tr>
+<td><code>shield</code></td>
+<td>Separate a protected operation from cancellation of its waiter</td>
+</tr>
+<tr>
+<td><code>asyncio.eager_task_factory</code></td>
+<td>Execute a coroutine synchronously until its first blocking point</td>
+</tr>
+<tr>
+<td><code>asyncio.capture_call_graph</code></td>
+<td>Inspect async await relationships exposed by the runtime</td>
+</tr>
+<tr>
+<td><code>asyncio.Runner(eager_tasks=...)</code></td>
+<td>Alpha 3.16 execution setting that changes startup ordering</td>
+</tr>
+</tbody>
+</table></div>
+<p>Asyncio cancellation usually injects <code>CancelledError</code> once per request when the task can receive it. AnyIO's level cancellation can raise at each checkpoint while the scope remains cancelled. A broad retry loop that catches cancellation can spin or prevent task-group teardown. Cancellation of an awaiting task and interruption of the blocking operation behind it are separate events. A worker thread that started a blocking native function can continue beyond cancellation of the awaiter. AnyIO's <code>to_thread.run_sync</code> makes that choice explicit through <code>abandon_on_cancel</code>. A child process can support stronger termination boundaries, with explicit process cleanup and result semantics. <a href="https://anyio.readthedocs.io/en/stable/cancellation.html">AnyIO cancellation semantics</a> · <a href="https://anyio.readthedocs.io/en/stable/threads.html">AnyIO worker threads</a> · <a href="https://docs.python.org/3.15/library/asyncio-task.html#eager-task-factory">Asyncio eager scheduling</a></p>
+<p>Task-local context propagates a binding, while an object inside that binding may still be shared. For request instrumentation, store immutable request identity and use token-based restoration, including the 3.14 context-manager form <code>with variable.set(value):</code>. A mutable dictionary stored as a <code>ContextVar</code> value needs its own ownership rule. <code>asyncio.to_thread</code> propagates the current context into the worker. It does not make changes to worker bindings visible back to the parent. <a href="https://docs.python.org/3.15/library/contextvars.html">Context variables</a> · <a href="https://docs.python.org/3.15/library/asyncio-task.html#asyncio.to_thread">Asyncio thread offloading</a></p>
+</section>
+<section id="threading-and-isolation" class="level2">
+<h2><span class="num">12</span> <a href="#threading-and-isolation">Threading and isolation</a></h2>
+<p>A CPython virtual machine, interpreter state, OS thread, and process are separate units. Use the one that owns the difference you need. An event loop overlaps waiting. Native vectorized work can release the GIL and already run in parallel on an ordinary build. A free-threaded build can run Python work in shared-address-space threads without a process-wide interpreter lock. Subinterpreters isolate their Python runtime state within one process. Processes isolate address spaces and typically require serialization or explicit shared memory. <a href="https://docs.python.org/3.15/howto/free-threading-python.html">Free threading</a> · <a href="https://docs.python.org/3.15/library/concurrent.interpreters.html">Multiple interpreters</a> · <a href="https://docs.python.org/3.15/library/concurrent.futures.html">Executors</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Execution model</th>
+<th>Communication</th>
+<th>Cost or invariant</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Async task group</td>
+<td>Shared event-loop objects</td>
+<td>Cooperative checkpoints and one join scope</td>
+</tr>
+<tr>
+<td><code>ThreadPoolExecutor</code></td>
+<td>Shared references</td>
+<td>Protect shared invariants, and account for GIL state</td>
+</tr>
+<tr>
+<td><code>InterpreterPoolExecutor</code></td>
+<td>Serialized calls and results</td>
+<td>Isolated imports and interpreter-compatible extensions</td>
+</tr>
+<tr>
+<td><code>ProcessPoolExecutor</code></td>
+<td>Pickle or explicit shared memory</td>
+<td>Address space boundary, start method, importable callables</td>
+</tr>
+<tr>
+<td><code>concurrent.interpreters.create_queue</code></td>
+<td>Runtime-supported shareable objects</td>
+<td>Separate capacity and sharing semantics</td>
+</tr>
+<tr>
+<td><code>multiprocessing.shared_memory</code></td>
+<td>Explicit shared bytes</td>
+<td>One owner for release and unlink, explicit layout</td>
+</tr>
+<tr>
+<td><code>Executor.map(buffersize=...)</code></td>
+<td>Bounded outstanding ordered results</td>
+<td>Slow early results impose head-of-line blocking</td>
+</tr>
+<tr>
+<td><code>as_completed</code></td>
+<td>Completion-ordered futures</td>
+<td>Submission still needs an independent bound</td>
+</tr>
+</tbody>
+</table></div>
+<p>Free threading was experimental in 3.13 and became officially supported as an optional build in 3.14 under PEP 779. CPython 3.15 exposes the capability as <code>sys.abi_info.free_threaded</code>. On a running CPython, <code>sysconfig.get_config_var("Py_GIL_DISABLED")</code> identifies the build capability and <code>sys._is_gil_enabled()</code> reports the current GIL state. A free-threaded build may run with the GIL enabled, including after importing a C extension that does not declare free-threading support. CPython provides <code>-X gil=0</code> and <code>PYTHON_GIL=0</code> for a build that supports free threading. Setting them does not make an arbitrary native module's global state safe for parallel access. <a href="https://peps.python.org/pep-0779/">PEP 779</a> · <a href="https://docs.python.org/3.15/howto/free-threading-python.html#identifying-free-threaded-python">Runtime and build detection</a></p>
+<p>The interpreter uses internal synchronization on containers to maintain implementation invariants. The application owns compound operations. <code>cache.setdefault(key, build(key))</code> evaluates <code>build(key)</code> before the method call, even when an existing value wins. <code>if key not in cache: cache[key] = ...</code> is a check-then-act sequence in both build modes. If exactly one expensive computation should occur per key, publish a promise per key under a short lock and let the producer compute outside it, with completion and failure delivered to every waiter. Cache methods can be thread-safe while individual function calls still execute more than once. <a href="https://docs.python.org/3.15/howto/free-threading-python.html#thread-safety">Free-threaded thread safety</a> · <a href="https://docs.python.org/3.15/library/functools.html#functools.lru_cache">Caching and concurrent misses</a></p>
+<p>PEP 703 combines biased reference counting with other changes, including deferred reference accounting and concurrent-safe object access. In biased counting, an owning thread can update thread-local counts while shared references use atomic paths. Some objects are immortalized, and free-threaded container or allocation strategies change memory use. A refcount observed during debugging has implementation meaning. It conveys neither exclusive ownership nor a usable inter-thread synchronization condition. Separate <strong>thread-safe</strong>, <strong>free-threading compatible</strong>, <strong>subinterpreter compatible</strong>, and <strong>reentrant</strong> as four contracts. A C extension can publish per-interpreter module state and still race inside one interpreter. It can protect its own state from threads and still keep process-global data that defeats subinterpreter isolation. <a href="https://peps.python.org/pep-0703/">PEP 703</a> · <a href="https://docs.python.org/3.15/howto/isolating-extensions.html">Extension module isolation</a></p>
+<p>Platforms matter. <code>fork</code> duplicates a process with only its calling thread continuing in the child, while inherited locks may reflect state from vanished threads. <code>spawn</code> starts a fresh interpreter and imports code. <code>forkserver</code> delegates process creation to a server. In Python 3.14, <code>fork</code> ceased to be the default start method on any platform. Ask the application to supply a multiprocessing context when it owns the choice. For short jobs, the serialized call and immutable data copies can cost more than useful computation. Batch by data locality and arithmetic intensity. <a href="https://docs.python.org/3.15/library/multiprocessing.html#contexts-and-start-methods">Multiprocessing start methods</a></p>
+</section>
+<section id="compiler-and-execution-machinery" class="level2">
+<h2><span class="num">13</span> <a href="#compiler-and-execution-machinery">Compiler and execution machinery</a></h2>
+<p>CPython's PEG grammar produces an AST. Symbol-table construction classifies lexical bindings, then the compiler lowers to instructions, builds and optimizes a control-flow graph, and assembles code objects with position and exception metadata. Those code objects execute in frames. Runtime compilation and specialization use the observed operand types and execution paths, independently of static type hints. A checker can prove the return type while the interpreter still observes dynamic operands at runtime. <a href="https://devguide.python.org/internals/compiler/">CPython compiler internals</a> · <a href="https://github.com/python/cpython/blob/v3.16.0a3/Python/compile.c">CPython 3.16a3 compiler source</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Construct</th>
+<th>Mechanism</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PEG cut <code>~</code></td>
+<td>Commit to a grammar alternative after enough input identifies it</td>
+</tr>
+<tr>
+<td>Soft keyword</td>
+<td>Parser recognizes the token in a selected grammatical position</td>
+</tr>
+<tr>
+<td><code>ast.parse(feature_version=...)</code></td>
+<td>Best-effort older grammar parsing with the current parser</td>
+</tr>
+<tr>
+<td><code>ast.PyCF_OPTIMIZED_AST</code></td>
+<td>Obtain AST subject to the requested compiler optimization level</td>
+</tr>
+<tr>
+<td><code>ast.NodeTransformer</code></td>
+<td>Replace visited nodes and preserve required source positions</td>
+</tr>
+<tr>
+<td><code>ast.copy_location</code></td>
+<td>Preserve attribution when rewriting an expression</td>
+</tr>
+<tr>
+<td><code>ast.fix_missing_locations</code></td>
+<td>Fill missing locations before compiling constructed nodes</td>
+</tr>
+<tr>
+<td><code>symtable.symtable</code></td>
+<td>Inspect lexical classifications independent of runtime bindings</td>
+</tr>
+<tr>
+<td>Cell variable</td>
+<td>Local binding captured by a nested scope</td>
+</tr>
+<tr>
+<td>Free variable</td>
+<td>Binding resolved through an enclosing lexical scope</td>
+</tr>
+<tr>
+<td>Annotation scope</td>
+<td>Scope rules governing type parameters and deferred type expressions</td>
+</tr>
+<tr>
+<td><code>co_positions()</code></td>
+<td>Source spans associated with bytecode instructions</td>
+</tr>
+<tr>
+<td><code>co_lines()</code></td>
+<td>Bytecode ranges associated with source lines</td>
+</tr>
+<tr>
+<td><code>frame.f_locals</code></td>
+<td>3.13+ optimized-scope proxy with write-through semantics</td>
+</tr>
+<tr>
+<td><code>locals()</code> in optimized scopes</td>
+<td>Snapshot of bindings on each call in 3.13+</td>
+</tr>
+<tr>
+<td>Adaptive specialization</td>
+<td>Cache a guarded fast path after runtime observation</td>
+</tr>
+<tr>
+<td>Quickening</td>
+<td>Replace generic instructions with faster runtime forms</td>
+</tr>
+<tr>
+<td>Deoptimization</td>
+<td>Fall back when a speculative condition ceases to hold</td>
+</tr>
+<tr>
+<td>Inline cache</td>
+<td>Instruction-associated storage for counters and lookup information</td>
+</tr>
+<tr>
+<td>Superinstruction</td>
+<td>Combined instruction reducing dispatch overhead</td>
+</tr>
+<tr>
+<td>Micro-op trace</td>
+<td>Lowered sequence used by tier-two execution and the JIT</td>
+</tr>
+<tr>
+<td>Copy-and-patch</td>
+<td>Compose native code from stencils with patched operands and targets</td>
+</tr>
+<tr>
+<td>Tail-call interpreter</td>
+<td>Dispatch handlers through C tail calls</td>
+</tr>
+<tr>
+<td><code>vectorcall</code></td>
+<td>Pass arguments in a vector with separate keyword names</td>
+</tr>
+<tr>
+<td><code>sys.monitoring.set_local_events</code></td>
+<td>Enable execution events for selected code objects</td>
+</tr>
+</tbody>
+</table></div>
+<p>The distinction between a <strong>lexical scope</strong> and a separately executed code object matters. In CPython 3.12+, list, set and dict comprehensions inline into their surrounding code. The compiler saves, shadows, and restores the iteration variable, including across exceptions. A generator expression still needs resumable execution. In 3.16, the symbol table explicitly reports <code>INLINED_COMPREHENSION</code> as a lexical scope without a new compilation unit. Static tools can use that structure instead of inferring scope from the presence of a nested code object. <a href="https://peps.python.org/pep-0709/">PEP 709</a> · <a href="https://docs.python.org/3.16/whatsnew/3.16.html#symtable">3.16 symbol-table changes</a></p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> dis <span class="im">import</span> get_instructions
+
+<span class="kw">def</span> samples(counts: <span class="bu">tuple</span>[<span class="bu">int</span>, ...], <span class="op">/</span>) <span class="op">-&gt;</span> <span class="bu">list</span>[<span class="bu">int</span>]:
+    <span class="cf">return</span> [sample <span class="op">+</span> <span class="dv">1</span> <span class="cf">for</span> sample <span class="kw">in</span> counts]
+
+<span class="kw">def</span> specialized() <span class="op">-&gt;</span> <span class="bu">tuple</span>[<span class="bu">str</span>, ...]:
+    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">40</span>):
+        samples((<span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">3</span>))
+    <span class="cf">return</span> <span class="bu">tuple</span>(instruction.opname <span class="cf">for</span> instruction <span class="kw">in</span> get_instructions(samples, adaptive<span class="op">=</span><span class="va">True</span>))</code></pre></div>
+<p>Representative 3.15 forms include <code>LOAD_FAST_AND_CLEAR</code> around the comprehension scope, <code>FOR_ITER_TUPLE</code> for the tuple, specialized integer addition through <code>BINARY_OP_ADD_INT</code>, and an exception-table handler that restores the old binding. Exact adaptive opcodes vary by build and execution history. Changing the workload to heterogeneous operands can reduce specialization opportunities. A tracer requiring opcode sequences to match a fixed listing is coupled to CPython internals and may also perturb the execution it measures. <a href="https://docs.python.org/3.15/library/dis.html">Disassembly API</a> · <a href="https://github.com/python/cpython/blob/v3.15.3/Python/bytecodes.c">3.15.3 instruction definitions</a> · <a href="https://peps.python.org/pep-0659/">PEP 659</a></p>
+<p><code>vectorcall</code> reduces calling overhead by passing an array of object pointers and keyword names, avoiding mandatory creation of a positional tuple and keyword dictionary. Descriptor fast paths can pass an explicit receiver without allocating a bound method for the immediate call. Capturing the method as a value still has its own binding and lifetime contract. <code>LOAD_ATTR</code> specialization can depend on type or dictionary version tags, so replacing class attributes or shared module bindings can invalidate cached assumptions. <a href="https://docs.python.org/3.15/c-api/call.html">Call protocol</a> · <a href="https://peps.python.org/pep-0590/">PEP 590</a></p>
+<section id="dispatch-specialization-and-native-code" class="level3">
+<h3><a href="#dispatch-specialization-and-native-code">Dispatch, specialization, and native code</a></h3>
+<p>The tier-one specializing interpreter, the optional tail-call-dispatch build, and the experimental JIT solve different problems. The tail-call build changes C interpreter dispatch and leaves Python recursion semantics intact. Configure it with <code>--with-tail-call-interp</code> where the compiler and target support it. In 3.15 the experimental JIT adds actual execution tracing, broader trace coverage, basic register allocation, and LLVM 21 stencil generation at build time. A compatible CPython source build can select <code>--enable-experimental-jit=yes</code> or <code>--enable-experimental-jit=yes-off</code>. The latter enables the JIT only with runtime opt-in. <code>sys._jit.is_available()</code>, <code>.is_enabled()</code>, and <code>.is_active()</code> distinguish the build, process policy, and current frame execution. Reading <code>.is_active()</code> on a hot path can change the program the optimizer sees. <a href="https://docs.python.org/3.15/whatsnew/3.15.html#upgraded-experimental-jit-compiler">3.15 JIT changes</a> · <a href="https://github.com/python/cpython/blob/v3.15.3/Tools/jit/README.md">JIT build documentation</a> · <a href="https://docs.python.org/3.15/library/sys.html#sys._jit">JIT runtime API</a></p>
+<p>3.15's <code>profiling.sampling</code> captures stack samples. <code>profiling.tracing</code> records calls deterministically. <code>sys.monitoring</code> can instrument a code object around selected events, such as <code>PY_START</code>, <code>PY_RESUME</code>, <code>PY_YIELD</code>, <code>PY_RETURN</code>, and two branch directions. Distinguish time awaiting a dependency, runnable time, native work outside Python frames, and Python execution. A wall-clock profile and a CPU profile can both correctly rank different functions first. <a href="https://docs.python.org/3.15/library/profiling.html">Profiling in 3.15</a> · <a href="https://docs.python.org/3.15/library/sys.monitoring.html">Monitoring events</a></p>
+</section>
+</section>
+<section id="representation-and-buffer-cost" class="level2">
+<h2><span class="num">14</span> <a href="#representation-and-buffer-cost">Representation and buffer cost</a></h2>
+<p>Reference counting and cyclic collection answer different questions. A suspended generator frame can keep a large source alive without a cycle. An exception's traceback can retain the frame, locals, and buffers. A cache can keep an entire argument graph through its key. A memoryview can keep an exporter alive while describing a tiny offset region. Releasing a Python reference, freeing an allocation, and returning resident pages to the OS are three separate events.</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>__slots__</code></td>
+<td>Layout-backed fields, inherited dictionary or weakref support can still be present</td>
+</tr>
+<tr>
+<td><code>weakref_slot=True</code></td>
+<td>Allow weak references on a slots dataclass without a dictionary</td>
+</tr>
+<tr>
+<td><code>weakref.WeakMethod</code></td>
+<td>Track a bound method's owner independently of a temporary method object</td>
+</tr>
+<tr>
+<td><code>weakref.finalize</code></td>
+<td>Follow object lifetime without holding a bound callback that retains the object</td>
+</tr>
+<tr>
+<td>Cyclic GC tracking</td>
+<td>Discover unreachable object cycles beyond refcount decrements</td>
+</tr>
+<tr>
+<td><code>gc.freeze</code></td>
+<td>Move tracked objects to a permanent generation, relevant to fork copy-on-write behavior</td>
+</tr>
+<tr>
+<td><code>tracemalloc</code></td>
+<td>Attribute traced allocations to Python frames, with snapshot comparisons</td>
+</tr>
+<tr>
+<td><code>sys.getsizeof</code></td>
+<td>Shallow per-object size, not transitive graph size or native footprint</td>
+</tr>
+<tr>
+<td>Buffer exporter</td>
+<td>Owns bytes plus metadata and permits compatible consumer views</td>
+</tr>
+<tr>
+<td><code>Py_buffer</code></td>
+<td>Base pointer with length, format, item size, shape, strides and indirection</td>
+</tr>
+<tr>
+<td>PEP 688</td>
+<td>Python-level <code>__buffer__</code> and <code>__release_buffer__</code> hooks</td>
+</tr>
+<tr>
+<td>Strided view</td>
+<td>Offset and stride describe logical order without copying data</td>
+</tr>
+<tr>
+<td>Contiguity</td>
+<td>Native consumer's expected memory order and stride constraints</td>
+</tr>
+<tr>
+<td><code>bytearray.take_bytes</code></td>
+<td>3.15 consumption operation producing immutable bytes</td>
+</tr>
+<tr>
+<td><code>numpy.frombuffer</code></td>
+<td>Zero-copy numeric interpretation when the exporter permits it</td>
+</tr>
+<tr>
+<td>NumPy advanced indexing</td>
+<td>Produces a copy of selected elements</td>
+</tr>
+<tr>
+<td>NumPy basic slicing</td>
+<td>Returns an array view</td>
+</tr>
+<tr>
+<td>DLPack</td>
+<td>Device-aware tensor interchange with its own ownership conventions</td>
+</tr>
+<tr>
+<td>Arrow C Data Interface</td>
+<td>Exchange columnar buffers and metadata using release callbacks</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>sys.getsizeof(small_view)</code> measures the view object. A twenty-byte slice of a multi-gigabyte allocation could keep all backing storage alive. A read-only view prohibits writes through that view, while another alias can still write. A writable NumPy view can target noncontiguous or overlapping regions depending on its strides. Specify lifetime and mutation at the owning API. For unbounded input, a copy of the small retained result can cost less memory than preserving a large backing allocation across calls. <a href="https://docs.python.org/3.15/library/stdtypes.html#memory-views">Python memory views</a> · <a href="https://docs.python.org/3.15/c-api/buffer.html">Python buffer protocol</a> · <a href="https://numpy.org/doc/2.5/user/basics.copies.html">NumPy copies and views</a> · <a href="https://arrow.apache.org/docs/format/CDataInterface.html">Arrow C Data Interface</a></p>
+<section id="consume-a-writable-buffer" class="level3">
+<h3><a href="#consume-a-writable-buffer">Consume a writable buffer</a></h3>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> codecs <span class="im">import</span> decode
+
+payload <span class="op">=</span> <span class="bu">bytearray</span>(<span class="st">b&quot;caption</span><span class="ch">\n</span><span class="st">rest&quot;</span>)
+boundary <span class="op">=</span> payload.index(<span class="st">b&quot;</span><span class="ch">\n</span><span class="st">&quot;</span>) <span class="op">+</span> <span class="dv">1</span>
+first <span class="op">=</span> payload.take_bytes(boundary)
+text <span class="op">=</span> decode(first, <span class="st">&quot;utf-8&quot;</span>)
+remainder <span class="op">=</span> payload.take_bytes()</code></pre></div>
+<p>The first consume returns <code>b"caption\n"</code> and retains <code>b"rest"</code> in the mutable buffer. The second empties it. The API provides consumption semantics and can eliminate a copy when its implementation can take ownership of compatible storage. An outstanding exported buffer constrains resizing, and consuming an arbitrary prefix can still copy or move data. In a high-throughput delimiter parser, maintain a start cursor, consume complete regions, and compact after an explicit threshold when the downstream lifetime permits. Repeated front removal on a rolling buffer and one new view per record have different copy and allocation profiles. <a href="https://docs.python.org/3.15/whatsnew/3.15.html#changed-built-in-types">3.15 bytearray changes</a></p>
+</section>
+<section id="shape-stride-and-working-set" class="level3">
+<h3><a href="#shape-stride-and-working-set">Shape, stride, and working set</a></h3>
+<p>NumPy broadcasting describes compatible logical shapes and can avoid copying repeated inputs, but chained ufuncs can still allocate full intermediate outputs. A dtype conversion can copy even when a reshape is a view. A transposition usually changes strides, while later reshape operations may need contiguous storage. A calculation of every pairwise difference using <code>a[:, None] - b[None, :]</code> constructs a matrix of size <code>len(a) × len(b)</code>. For a nearest-neighbor query over sorted one-dimensional samples, a binary search per query can preserve the relevant comparison without constructing the matrix. For a true pairwise reduction, block over rows and write partial summaries into an output buffer. <a href="https://numpy.org/doc/2.5/user/basics.broadcasting.html">NumPy broadcasting</a> · <a href="https://numpy.org/doc/2.5/reference/ufuncs.html">NumPy ufunc output</a></p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> Buffer
+
+<span class="im">import</span> numpy <span class="im">as</span> np
+
+<span class="kw">def</span> weighted_rows(
+    encoded: Buffer, weights: np.ndarray, <span class="op">/</span>, <span class="op">*</span>, width: <span class="bu">int</span>
+) <span class="op">-&gt;</span> np.ndarray:
+    rows <span class="op">=</span> np.frombuffer(encoded, dtype<span class="op">=</span><span class="st">&quot;&lt;f4&quot;</span>).reshape((<span class="op">-</span><span class="dv">1</span>, width))
+    <span class="cf">return</span> np.einsum(<span class="st">&quot;ij,j-&gt;i&quot;</span>, rows, weights, dtype<span class="op">=</span>np.float64)</code></pre></div>
+<p>The caller supplies Float32 little-endian bytes with an element count divisible by width and a vector of that width. <code>frombuffer</code> borrows the source and <code>reshape</code> can describe the resulting contiguous view. The contraction produces one Float64 result per row, with Float64 calculation requested. A plain <code>(rows * weights).sum(axis=1)</code> can allocate the product of the same shape as <code>rows</code>. The contraction's arithmetic order and use of a backend are part of the library behavior. Specify tolerances or a reduction scheme for reproducibility. If <code>encoded</code> owns a mutable buffer shared with a producer, the operation needs immutable ownership, an explicit synchronization boundary, or a snapshot before contraction. <a href="https://numpy.org/doc/2.5/reference/generated/numpy.frombuffer.html">NumPy frombuffer</a> · <a href="https://numpy.org/doc/2.5/reference/generated/numpy.einsum.html">NumPy einsum</a></p>
+</section>
+</section>
+<section id="native-extension-contracts" class="level2">
+<h2><span class="num">15</span> <a href="#native-extension-contracts">Native extension contracts</a></h2>
+<p>Extension authors manage ownership along four dimensions. A <strong>strong reference</strong> keeps a Python object alive. An <strong>attached thread state</strong> associates an OS thread with the relevant interpreter. A <strong>buffer export</strong> owns access to a memory layout for a release interval. A <strong>module instance</strong> owns state that can differ across interpreters or independent imports. ABI compatibility says which compiled artifact loads. Each of the other dimensions has its own lifetime and concurrency rules.</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Interface</th>
+<th>Boundary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Py_NewRef</code></td>
+<td>Create an owned reference to an object already held safely</td>
+</tr>
+<tr>
+<td><code>PyList_GetItemRef</code></td>
+<td>Get a strong reference without a borrowed-reference race</td>
+</tr>
+<tr>
+<td><code>PyDict_GetItemRef</code></td>
+<td>Distinguish found, absent, and failure while returning owned access</td>
+</tr>
+<tr>
+<td><code>PyDict_Next</code></td>
+<td>Free-threaded iteration requires appropriate external synchronization</td>
+</tr>
+<tr>
+<td><code>Py_BEGIN_CRITICAL_SECTION</code></td>
+<td>Protect grouped C access to an object under free threading</td>
+</tr>
+<tr>
+<td><code>Py_BEGIN_ALLOW_THREADS</code></td>
+<td>Detach thread state around native work</td>
+</tr>
+<tr>
+<td><code>Py_buffer</code> and <code>PyBuffer_Release</code></td>
+<td>Pin an exported layout and relinquish it exactly once</td>
+</tr>
+<tr>
+<td><code>PyBytesWriter_Create</code></td>
+<td>Start constructing immutable bytes without exposing an incomplete object</td>
+</tr>
+<tr>
+<td><code>PyBytesWriter_Finish</code></td>
+<td>Transfer a finished byte sequence to Python</td>
+</tr>
+<tr>
+<td><code>PyBytesWriter_Discard</code></td>
+<td>Release writer ownership after failure</td>
+</tr>
+<tr>
+<td><code>Py_mod_exec</code></td>
+<td>Execute initialization for an already created module instance</td>
+</tr>
+<tr>
+<td><code>PyModule_GetState</code></td>
+<td>Reach module-owned storage rather than a process-global</td>
+</tr>
+<tr>
+<td><code>PyType_FromModuleAndSpec</code></td>
+<td>Define a heap type associated with its owning module</td>
+</tr>
+<tr>
+<td><code>Py_mod_multiple_interpreters</code></td>
+<td>Declare supported interpreter isolation modes</td>
+</tr>
+<tr>
+<td><code>Py_mod_gil</code></td>
+<td>Declare whether an extension requires GIL protection</td>
+</tr>
+<tr>
+<td><code>PyModExport_&lt;name&gt;</code></td>
+<td>3.15 export hook returning unified <code>PySlot</code> declarations</td>
+</tr>
+<tr>
+<td><code>Py_mod_abi</code></td>
+<td>Advertise ABI information to the module loader</td>
+</tr>
+<tr>
+<td><code>PyInterpreterView</code></td>
+<td>Reference interpreter identity without extending its lifetime</td>
+</tr>
+<tr>
+<td><code>PyInterpreterGuard</code></td>
+<td>Guard interpreter lifetime across native work</td>
+</tr>
+<tr>
+<td><code>PyThreadState_EnsureFromView</code></td>
+<td>Attach to a still-live interpreter and report failure to enter</td>
+</tr>
+<tr>
+<td><code>PyThreadState_Release</code></td>
+<td>Balance successful thread-state entry and restore previous state</td>
+</tr>
+<tr>
+<td><code>PyUnstable_*</code></td>
+<td>Publicly named interface with weaker version-stability guarantees</td>
+</tr>
+<tr>
+<td><code>Py_LIMITED_API</code></td>
+<td>Select a minimum <code>abi3</code> API</td>
+</tr>
+<tr>
+<td><code>Py_TARGET_ABI3T</code></td>
+<td>Select a minimum free-threaded stable ABI</td>
+</tr>
+<tr>
+<td><code>abi3t</code></td>
+<td>3.15 stable ABI for compatible free-threaded extension builds</td>
+</tr>
+</tbody>
+</table></div>
+<p>Consider a background native decoder with a Python completion callback. Store decoder configuration in per-module state. Hold an owned callback reference. While running pure native code, detach Python thread state if the execution path permits it. To deliver the callback, attach to the intended interpreter, using the new lifecycle API where available, and handle orderly shutdown when re-entry fails. If mutable Python input is borrowed through a buffer, the exporter keeps the layout valid until release. It may still permit concurrent mutation. If the algorithm reads those bytes concurrently, own an immutable snapshot or synchronize with writers. An extension that stores borrowed item references from a shared list outside a lock can race even if it releases its own callback correctly. <a href="https://docs.python.org/3.15/howto/free-threading-extensions.html">Free-threaded extension guide</a> · <a href="https://peps.python.org/pep-0788/">Interpreter finalization API</a> · <a href="https://peps.python.org/pep-0782/">PyBytesWriter</a></p>
+<p>Stable ABI targets span compatible CPython minors and retain platform constraints. A build can target both <code>abi3</code> and <code>abi3t</code> by using the required Limited APIs. The latter imposes stricter access rules, including opaque structures in places previously open to field access. A wheel tag declares compatibility and has to match the binary actually built. Linking a platform library adds another independent dependency. The extension module API's oldest supported Python, free-threaded support, interpreter-state discipline, and deployment platform all belong in the release contract. <a href="https://docs.python.org/3.15/c-api/stable.html">Stable ABI documentation</a> · <a href="https://peps.python.org/pep-0803/">PEP 803</a> · <a href="https://peps.python.org/pep-0820/">PEP 820</a> · <a href="https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/">Wheel platform tags</a></p>
+</section>
+<section id="deferred-imports-and-structured-literals" class="level2">
+<h2><span class="num">16</span> <a href="#deferred-imports-and-structured-literals">Deferred imports and structured literals</a></h2>
+<p><code>lazy import package</code> and <code>lazy from package import member</code> can place loading on the first use of the local binding in 3.15. This moves module initialization, missing-dependency failure, and side effects together. An early <code>from</code> import in ordinary code reads a target from its source module immediately. A lazy binding read from outside the importing module can trigger resolution too. Registering plugins by import side effect makes the application's available providers depend on the set of realized imports. Discovery through distribution metadata has an independent lifecycle, with loading only when the entry point resolves.</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Lifetime and resolution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ModuleSpec</code></td>
+<td>Finder's name, loader, origin, and package state contract</td>
+</tr>
+<tr>
+<td>Meta-path finder</td>
+<td>Resolves a module spec before path-based loading</td>
+</tr>
+<tr>
+<td><code>Loader.create_module</code></td>
+<td>Optional override for allocating a module object</td>
+</tr>
+<tr>
+<td><code>Loader.exec_module</code></td>
+<td>Executes module initialization after insertion into the cache</td>
+</tr>
+<tr>
+<td><code>sys.modules</code></td>
+<td>Module object cache and partially initialized imports during cycles</td>
+</tr>
+<tr>
+<td><code>lazy import</code></td>
+<td>Explicit deferred loading from module-level code</td>
+</tr>
+<tr>
+<td><code>Import.is_lazy</code> and <code>ImportFrom.is_lazy</code></td>
+<td>AST flag for preserving deferred import syntax in transformations</td>
+</tr>
+<tr>
+<td><code>__lazy_modules__</code></td>
+<td>Declarative legacy-compatible list of imports eligible for deferral</td>
+</tr>
+<tr>
+<td><code>-X lazy_imports=none</code></td>
+<td>Force eager loading when isolating ordering failures</td>
+</tr>
+<tr>
+<td><code>-X lazy_imports=all</code></td>
+<td>Broaden eligibility process-wide for diagnostics or controlled use</td>
+</tr>
+<tr>
+<td><code>sys.set_lazy_imports_filter</code></td>
+<td>Decide deferral per importer, requested name, and fromlist</td>
+</tr>
+<tr>
+<td><code>-X importtime=2</code></td>
+<td>Include import timings and cache-hit provenance</td>
+</tr>
+<tr>
+<td><code>importlib.metadata.entry_points</code></td>
+<td>Discover providers from distribution metadata</td>
+</tr>
+<tr>
+<td><code>.start</code></td>
+<td>3.15 site startup callable declarations</td>
+</tr>
+<tr>
+<td><code>py.typed</code></td>
+<td>PEP 561 marker for a distribution publishing typed package code</td>
+</tr>
+</tbody>
+</table></div>
+<p>Modes <code>normal</code>, <code>none</code>, and <code>all</code> select deferral policy. An explicit lazy import is a module-level construct, and contexts that must catch its initial failure require ordinary eager import. Star imports are ineligible. Interacting with raw namespace dictionaries and import introspection can expose lazy objects, so tools that depend on exact module lookup require version-aware handling. A 3.13 parser cannot read the new syntax even inside an unreachable branch. A compatible design can defer through an import inside a function or choose a module boundary whose source matches the host. <a href="https://peps.python.org/pep-0810/">PEP 810</a> · <a href="https://docs.python.org/3.15/reference/import.html">Import system</a> · <a href="https://docs.python.org/3.15/using/cmdline.html">Command-line switches</a></p>
+<p>A <code>.start</code> file holds startup callable references of the form <code>package.module:callable</code>. The interpreter processes path extensions before invoking entries. A matching <code>.start</code> disables executable lines in its same-base-name <code>.pth</code> while path entries continue working. The startup mechanism differs from application discovery via entry points, which occurs when the application asks. Executable <code>.pth</code> lines enter the 3.15 verbose-warning path, and 3.16 broadens the warning during the removal schedule. <a href="https://peps.python.org/pep-0829/">PEP 829</a> · <a href="https://docs.python.org/3.16/whatsnew/3.16.html#pending-removal-in-python-3-18">3.16 pending removals</a></p>
+<section id="retain-interpolation-provenance" class="level3">
+<h3><a href="#retain-interpolation-provenance">Retain interpolation provenance</a></h3>
+<p>A 3.14+ template string evaluates interpolation expressions at creation, captures their values, expression labels, conversion specifiers and format specs, and returns an immutable <code>Interpolation</code> sequence with surrounding literal segments inside a <code>Template</code>. Rendering can be deferred. Contained Python objects remain ordinary references. Iterating a template omits empty literal segments, whereas <code>template.strings</code> includes those positions and always has one more element than <code>.interpolations</code>. A renderer that requires exact positional relationships can zip <code>strings[:-1]</code> with interpolations and append the final literal.</p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> dataclasses <span class="im">import</span> dataclass
+<span class="im">from</span> string.templatelib <span class="im">import</span> Template
+
+<span class="at">@dataclass</span>(frozen<span class="op">=</span><span class="va">True</span>, slots<span class="op">=</span><span class="va">True</span>)
+<span class="kw">class</span> Event:
+    literal_segments: <span class="bu">tuple</span>[<span class="bu">str</span>, ...]
+    fields: <span class="bu">tuple</span>[<span class="bu">tuple</span>[<span class="bu">str</span>, <span class="bu">object</span>], ...]
+
+<span class="kw">def</span> capture(template: Template, <span class="op">/</span>) <span class="op">-&gt;</span> Event:
+    fields <span class="op">=</span> <span class="bu">tuple</span>(
+        (part.expression, part.value)
+        <span class="cf">for</span> part <span class="kw">in</span> template.interpolations
+    )
+    <span class="cf">return</span> Event(template.strings, fields)
+
+frame, elapsed <span class="op">=</span> <span class="dv">12</span>, <span class="fl">0.034</span>
+observed <span class="op">=</span> capture(<span class="ss">t&quot;frame </span><span class="sc">{</span>frame<span class="sc">}</span><span class="ss"> took </span><span class="sc">{</span>elapsed<span class="sc">:.3f}</span><span class="ss">s&quot;</span>)</code></pre></div>
+<p>The event stores <code>("frame ", " took ", "s")</code> and retains the integer and the original float. A renderer wanting <code>0.034</code> as text can use the interpolation's format metadata directly from the <code>Template</code>. This event shape intentionally retains fields as typed values, and does not retain formatting requests. If the caller mutates a captured object afterward, a later renderer can observe the mutation. If program semantics require an immutable historical event, capture stable domain fields during construction. <code>Interpolation.expression</code> is source text, which can contain expressions whose spelling is independent of stable event field IDs. <a href="https://peps.python.org/pep-0750/">PEP 750</a> · <a href="https://docs.python.org/3.15/library/string.templatelib.html">Template runtime objects</a></p>
+</section>
+</section>
+<section id="stable-315-representation-and-execution" class="level2">
+<h2><span class="num">17</span> <a href="#stable-315-representation-and-execution">Stable 3.15 representation and execution</a></h2>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>json.loads(array_hook=tuple, object_pairs_hook=frozendict)</code></td>
+<td>Construct immutable JSON containers recursively during decode</td>
+</tr>
+<tr>
+<td><code>frozendict</code></td>
+<td>Preserve insertion order for iteration and order independence for equality and hash</td>
+</tr>
+<tr>
+<td><code>frozendict | dict</code></td>
+<td>Right operand wins when both operands are a <code>dict</code> or <code>frozendict</code></td>
+</tr>
+<tr>
+<td><code>sentinel("NAME")</code></td>
+<td>Name singleton absence semantics without conflating falsy values</td>
+</tr>
+<tr>
+<td><code>TypeForm[T]</code></td>
+<td>Type the result dependency for a decoder receiving a runtime type expression</td>
+</tr>
+<tr>
+<td><code>@disjoint_base</code></td>
+<td>Inform static tools that distinct native object layouts have no common subclass</td>
+</tr>
+<tr>
+<td><code>TypedDict(..., extra_items=...)</code></td>
+<td>Type the open part of a fixed per-key schema</td>
+</tr>
+<tr>
+<td><code>except OSError, TimeoutError:</code></td>
+<td>3.14+ unparenthesized multiple types when there is no <code>as</code> target</td>
+</tr>
+<tr>
+<td><code>except* (DecodeError, ValueError) as group:</code></td>
+<td>Match group leaves and bind the matched subgroup</td>
+</tr>
+<tr>
+<td><code>[*part for part in source]</code></td>
+<td>Eager flattening with 3.15 comprehension unpacking</td>
+</tr>
+<tr>
+<td><code>(*part for part in source)</code></td>
+<td>Lazy flattening with the same grammar extension</td>
+</tr>
+<tr>
+<td><code>{**layer for layer in source}</code></td>
+<td>Merge mappings in iteration order with last-key precedence</td>
+</tr>
+<tr>
+<td><code>threading.serialize_iterator</code></td>
+<td>Share one cursor and deliver each item to one caller</td>
+</tr>
+<tr>
+<td><code>@threading.synchronized_iterator</code></td>
+<td>Wrap each new iterator in serialized access</td>
+</tr>
+<tr>
+<td><code>threading.concurrent_tee</code></td>
+<td>Broadcast the full sequence through independent concurrent iterators, retaining lag</td>
+</tr>
+<tr>
+<td><code>bytearray.take_bytes(n)</code></td>
+<td>Consume a front segment into an immutable byte result</td>
+</tr>
+<tr>
+<td><code>functools.Placeholder</code></td>
+<td>3.14+ positional holes in partial application after a fixed middle argument</td>
+</tr>
+<tr>
+<td><code>functools.partialmethod</code></td>
+<td>Bind a method policy while preserving descriptor binding</td>
+</tr>
+<tr>
+<td><code>sys.abi_info</code></td>
+<td>Inspect free-threading, pointer width, debug build, and byte order separately</td>
+</tr>
+<tr>
+<td><code>-X importtime=2</code></td>
+<td>Separate realizations and cache hits when measuring import startup</td>
+</tr>
+<tr>
+<td><code>math.fmax</code> and <code>math.fmin</code></td>
+<td>Coalesce one missing NaN operand, with dual-NaN and signed-zero details</td>
+</tr>
+<tr>
+<td><code>math.isnormal</code> and <code>math.issubnormal</code></td>
+<td>Distinguish finite normal and subnormal numbers for numerical control</td>
+</tr>
+<tr>
+<td><code>math.signbit</code></td>
+<td>Access the floating-point sign, including negative zero</td>
+</tr>
+<tr>
+<td><code>unicodedata.iter_graphemes</code></td>
+<td>Iterate grapheme clusters rather than individual code points</td>
+</tr>
+<tr>
+<td><code>compression.zstd.ZstdDecompressor</code></td>
+<td>Incremental optional 3.14+ backend with explicit frame and buffering state</td>
+</tr>
+<tr>
+<td><code>profiling.sampling</code></td>
+<td>Sample task and thread activity with a distinct cost from call tracing</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>frozendict</code> permits mutable values but hashes only when every key and value supports hashing. With the standard 3.15 JSON hooks, container immutability composes recursively. <code>object_pairs_hook</code> receives the original ordered pairs before a dict has collapsed duplicate keys. A canonicalization contract has to choose how to handle duplicate keys before freezing, as preserving insertion order does not make mapping equality order-sensitive. With a large number of point updates, a persistent HAMT shares internal nodes across versions, while building successive flat immutable mappings requires a different allocation budget. <a href="https://docs.python.org/3.15/whatsnew/3.15.html">Python 3.15 features</a> · <a href="https://docs.python.org/3.15/library/json.html">JSON hooks</a> · <a href="https://peps.python.org/pep-0814/">PEP 814</a> · <a href="https://github.com/MagicStack/immutables">Python immutables HAMT</a></p>
+<p><code>@disjoint_base</code> communicates a restriction on the intersection of two nominal class families. Consider native classes <code>A</code> and <code>B</code> that both establish independent C object layouts. Ordinary Python multiple inheritance can combine some classes whose capabilities otherwise look unrelated. When the native layouts make that combination impossible, disjoint bases give a checker an explicit reason an overload intersection or a narrowing branch is empty. The decorator does not impose a layout or seal a runtime hierarchy. <a href="https://peps.python.org/pep-0800/">PEP 800</a></p>
+<p>Serialized iteration and broadcasting solve different collection ownership problems. A serialized cursor can feed parallel workers without a queue if a safe next call suffices. Advancing one shared cursor serializes execution inside its next call. <code>concurrent_tee</code> gives every branch every item, and memory grows with the slowest branch's backlog. A fixed worker group can use one bounded queue when exactly one worker should own each input, while independent branches requiring replay need an explicit retention or dropping policy. <a href="https://docs.python.org/3.15/library/threading.html#iterator-synchronization">3.15 iterator synchronization</a></p>
+</section>
+<section id="python-316-alpha-semantics" class="level2">
+<h2><span class="num">18</span> <a href="#python-316-alpha-semantics">Python 3.16 alpha semantics</a></h2>
+<p>CPython <strong>3.15.3</strong> is the stable feature-series release as of <strong>December 19, 2026</strong>. <strong>3.16.0a3</strong>, published December 15, is the newest development release on that date. 3.16 final is scheduled for October 5, 2027. Alpha implementation, final PEP status, language release, checker support, and wheel availability are distinct. <a href="https://www.python.org/downloads/">Python releases</a> · <a href="https://www.python.org/downloads/release/python-3160a3/">3.16.0a3 release</a> · <a href="https://peps.python.org/pep-0826/">PEP 826 schedule</a></p>
+<section id="null-coalescing-is-a-control-flow-operation" class="level3">
+<h3><a href="#null-coalescing-is-a-control-flow-operation">Null coalescing is a control-flow operation</a></h3>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="kw">def</span> effective(window, override, inherited, <span class="op">/</span>):
+    <span class="cf">return</span> override.get(window) ?? inherited.get(window) ?? <span class="dv">8</span></code></pre></div>
+<p>The 3.16a3 parser emits <code>BoolOp(op=Coalesce(), values=[...])</code>. The left operand evaluates once. A value of <code>0</code> short-circuits the entire expression and survives. Only <code>None</code> advances to the next operand. The precedence is below <code>or</code> and above the conditional expression, so <code>local or default ?? 8</code> means <code>(local or default) ?? 8</code>. Unlike a function taking two values, the operator defers evaluation of its right operand. PEP 824 specifies identity semantics and rejects user-overload hooks. <code>??=</code> and <code>operator.coalesce</code> are outside the shipped feature. <code>?.</code> and <code>?[]</code> belong to the separate draft PEP 823. PEP 505 is deferred. <a href="https://peps.python.org/pep-0824/">PEP 824</a> · <a href="https://peps.python.org/pep-0823/">PEP 823</a> · <a href="https://peps.python.org/pep-0505/">PEP 505</a></p>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">import</span> ast
+
+tree <span class="op">=</span> ast.parse(<span class="st">&quot;local ?? parent ?? default&quot;</span>, mode<span class="op">=</span><span class="st">&quot;eval&quot;</span>)</code></pre></div>
+<p>A transformation that lowers this operator to nested conditional expressions must preserve both short-circuiting and single evaluation. For instance, expanding <code>get() ?? default()</code> into <code>get() if get() is not None else default()</code> runs the left call twice in the present case. A portable lowering can bind the left value once and branch on identity before evaluating the rest. A code formatter or visitor that lumps every <code>BoolOp</code> into truth-test logic changes behavior for falsy values and custom <code>__bool__</code>. <a href="https://docs.python.org/3.16/whatsnew/3.16.html#pep-824-none-coalescing-operator">3.16 expression changes</a> · <a href="https://github.com/python/cpython/blob/v3.16.0a3/Grammar/python.gram">3.16a3 grammar</a></p>
+</section>
+<section id="alpha-3-language-and-runtime-changes" class="level3">
+<h3><a href="#alpha-3-language-and-runtime-changes">Alpha 3 language and runtime changes</a></h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Implemented state</th>
+<th>Consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>memoryview[:, 1:3]</code></td>
+<td>3.16a3 multidimensional subview</td>
+<td>Arbitrary compatible selections can preserve shared storage</td>
+</tr>
+<tr>
+<td><code>memoryview.cast(..., order="F")</code></td>
+<td>3.16a3 column-major view construction</td>
+<td>Distinguish logical axes from physical storage</td>
+</tr>
+<tr>
+<td><code>memoryview</code> subview assignment</td>
+<td>3.16a3 writable views</td>
+<td>Shape and element layout compatibility matter</td>
+</tr>
+<tr>
+<td><code>re</code> nested sets</td>
+<td>3.16 alpha standard library</td>
+<td>Difference <code>--</code>, intersection <code>&amp;&amp;</code>, and union <code>||</code> are real grammar</td>
+</tr>
+<tr>
+<td><code>\p{Lu}</code> and <code>\P{...}</code></td>
+<td>3.16 alpha standard library</td>
+<td>Unicode property predicates over characters</td>
+</tr>
+<tr>
+<td><code>weakref.ref(frame)</code></td>
+<td>3.16a3</td>
+<td>Debugger metadata can avoid retaining an otherwise dead frame</td>
+</tr>
+<tr>
+<td><code>copyreg.Proxy</code></td>
+<td>3.16 alpha</td>
+<td>Reduce objects with weak references while preserving strong ownership elsewhere</td>
+</tr>
+<tr>
+<td><code>iter(read, stop_value=..., stop_exception=...)</code></td>
+<td>3.16 alpha</td>
+<td>Stop a pull source by value, raised exception, or both</td>
+</tr>
+<tr>
+<td><code>aiter(receive, stop_value=..., stop_exception=...)</code></td>
+<td>3.16 alpha</td>
+<td>Await a callable with the same termination policy</td>
+</tr>
+<tr>
+<td><code>anext(it, default)</code> internals</td>
+<td>3.16 alpha coroutine implementation</td>
+<td>Await relationships appear in async introspection</td>
+</tr>
+<tr>
+<td><code>symtable.symtable(AST, ...)</code></td>
+<td>3.16 alpha</td>
+<td>Derive scopes directly from a transformed AST</td>
+</tr>
+<tr>
+<td><code>SymbolTableType.INLINED_COMPREHENSION</code></td>
+<td>3.16 alpha</td>
+<td>Report lexical scopes without invented nested functions</td>
+</tr>
+<tr>
+<td><code>PyListBuilder_AppendSteal</code></td>
+<td>3.16 alpha Limited API</td>
+<td>Construct unpublished lists with explicit reference transfer</td>
+</tr>
+<tr>
+<td><code>PyDict_AsFrozenDictAndClear</code></td>
+<td>3.16 alpha Limited API</td>
+<td>Freeze a mutable dictionary builder into a new value and consume its contents</td>
+</tr>
+<tr>
+<td><code>PyUnicodeWriter</code></td>
+<td>3.16 alpha Limited API expansion</td>
+<td>Build strings without mutating published Unicode objects</td>
+</tr>
+<tr>
+<td><code>PyType_ClearCache</code></td>
+<td>3.16 alpha no-op</td>
+<td>Type attribute caches are now per-type</td>
+</tr>
+<tr>
+<td>Pool <code>imap(..., buffersize=...)</code></td>
+<td>3.16 alpha</td>
+<td>Backpressure based on submitted work awaiting yield</td>
+</tr>
+<tr>
+<td><code>asyncio.Runner(eager_tasks=...)</code></td>
+<td>3.16 alpha</td>
+<td>Eager execution becomes an explicit runner configuration</td>
+</tr>
+<tr>
+<td><code>uuid.uuid4</code> and <code>uuid.uuid7</code></td>
+<td>3.16 C implementations</td>
+<td>Generation path changes while UUID values retain standard semantics</td>
+</tr>
+<tr>
+<td><code>repr()</code> and <code>str()</code> result coercion</td>
+<td>3.16 alpha</td>
+<td>Final result is exact <code>str</code> even from a subclass return</td>
+</tr>
+<tr>
+<td>CPython Apple platform builds</td>
+<td>Alpha build support</td>
+<td>tvOS, watchOS, visionOS outside formal platform tiers at alpha 3</td>
+</tr>
+</tbody>
+</table></div>
+<p>A subview of a <code>2 × 4</code> byte row-major view selected with <code>[:, 1:3]</code> represents shape <code>(2, 2)</code> with row stride 4. Logical order visits bytes at offsets 1, 2, 5, and 6. A C consumer demanding contiguous storage can refuse the export or request a copy. The multidimensional feature expands representable views while retaining the distinction between a view and its consumer's format contract. In 3.15 the corresponding multi-axis slice route raises <code>NotImplementedError</code>. A portable design can expose views through NumPy where its dependency and version fit. <a href="https://docs.python.org/3.16/whatsnew/3.16.html#other-language-changes">3.16 memoryview changes</a></p>
+<p><code>re.compile(r"[\p{Lu}&amp;&amp;[^A-Z]]")</code> describes uppercase letters outside the ASCII uppercase range in 3.16. This is a character class predicate and leaves grapheme segmentation and normalization to their own operations. <code>unicodedata.iter_graphemes</code> in 3.15 iterates Unicode grapheme clusters. In text pipelines, key by code points, normalized forms, or graphemes according to the operation. A combining mark followed by an uppercase character, and a normalized sequence that renders the same glyphs, can produce different class matches when interpreted code point by code point. Python 3.15 also changes the default encoding policy toward UTF-8 via PEP 686 while retaining explicit encodings for data formats with a different contract. <a href="https://docs.python.org/3.16/whatsnew/3.16.html#re">3.16 regular expressions</a> · <a href="https://docs.python.org/3.15/library/unicodedata.html">3.15 Unicode data</a> · <a href="https://peps.python.org/pep-0686/">PEP 686</a></p>
+</section>
+<section id="callable-iteration" class="level3">
+<h3><a href="#callable-iteration">Callable iteration</a></h3>
+<div class="listing"><pre class="sourceCode python"><code class="sourceCode python"><span class="im">from</span> collections.abc <span class="im">import</span> AsyncIterator, Awaitable, Callable
+
+<span class="kw">def</span> received[T](
+    receive: Callable[[], Awaitable[T]], closed: <span class="bu">type</span>[<span class="pp">Exception</span>], <span class="op">/</span>
+) <span class="op">-&gt;</span> AsyncIterator[T]:
+    <span class="cf">return</span> <span class="bu">aiter</span>(receive, stop_exception<span class="op">=</span>closed)</code></pre></div>
+<p>The 3.16 callable form of <code>aiter</code> moves a one-message receive operation plus its end condition into an async iterator. The synchronous peer adds keyword <code>stop_value</code> and <code>stop_exception</code> to callable iteration. Define the terminator narrowly. Coercing a broad transport failure into exhaustion claims that the stream finished normally. Deadline cancellation remains exceptional under a specific close exception. In 3.15, the async form takes an asynchronous iterable, and converting a callable requires an explicit async generator or library adapter. <a href="https://docs.python.org/3.16/whatsnew/3.16.html#other-language-changes">3.16 iterator changes</a></p>
+</section>
+<section id="unpublished-native-builders" class="level3">
+<h3><a href="#unpublished-native-builders">Unpublished native builders</a></h3>
+<p><code>PyListBuilder</code> allows an extension to acquire, extend, finish, or discard unpublished list storage. This gives a free-threaded build the opportunity to avoid locking on every append to a list with no other observers. The non-stealing and stealing APIs differ in ownership of each object pointer. Once a result is published, use the ordinary synchronization and reference rules. <code>PyDict_AsFrozenDictAndClear</code> offers the same architectural shape for a mutable accumulation phase followed by an immutable value, and <code>PyUnicodeWriter</code> extends that discipline to text under the Limited API. Alpha symbol availability still depends on release and target ABI, and the generated distribution tag must describe the actual minimum build. <a href="https://docs.python.org/3.16/whatsnew/3.16.html#c-api-changes">3.16 C API changes</a> · <a href="https://docs.python.org/3.16/c-api/list.html">List builder ownership</a> · <a href="https://docs.python.org/3.16/c-api/dict.html">Frozen dictionary C API</a></p>
+</section>
+</section>
+
+</main>
+</div>
+<dialog aria-label="Search this reference"><div class="query"><input id="q" type="search" aria-label="Search terms, syntax and code" placeholder="Search terms, syntax and code" autocomplete="off" spellcheck="false"><button type="button" class="close">Close</button></div><div id="hits"></div></dialog>
+<script>
+const pick = selector => document.querySelector(selector)
+const all = selector => Array.from(document.querySelectorAll(selector))
+const menu = pick('.menu'), nav = pick('nav'), dialog = pick('dialog'), input = pick('#q'), hits = pick('#hits')
+const pages = all('main .level2'), links = all('nav a')
+const fold = text => text.normalize('NFKC').toLowerCase()
+const compact = node => node.textContent.replace(/\s+/g,' ').trim()
+const entries = all('main h2,main h3,main p,main tr,main pre,main li').filter(node => !node.closest('thead') && !(node.matches('p') && node.closest('li,td'))).map((node,i) => {
+    const group = node.closest('section'), title = compact(group.querySelector('h2,h3'))
+    const label = node.matches('tr') ? Array.from(node.cells,compact).join('  ·  ') : compact(node)
+    node.id ||= 'entry-' + i
+    return {node,title,label,text:fold(label),term:fold(compact(node.querySelector('td') || node))}
+})
+const matchScore = (e, query) => e.term === query ? 0 : e.term.startsWith(query) ? 1 : e.text.includes(query) ? 2 : 3
+const show = () => {
+    const query = fold(input.value.trim()), terms = query.split(/\s+/)
+    const results = query ? entries.filter(e => terms.every(t => e.text.includes(t))).sort((a,b) => matchScore(a,query)-matchScore(b,query)) : entries.filter(e => e.node.matches('h2'))
+    const links = results.map(({node,title,label,text}) => {
+        const link = document.createElement('a'), section = document.createElement('small')
+        const start = Math.max(0,text.indexOf(terms[0])-39)
+        link.href = '#' + node.id
+        section.textContent = title
+        node.matches('h2,h3') || link.append(section)
+        link.append((start ? '…' : '') + label.slice(start,start+170) + (label.length > start+170 ? '…' : ''))
+        link.addEventListener('click', () => {
+            dialog.close()
+            pick('.hit')?.classList.remove('hit')
+            node.classList.add('hit')
+            window.setTimeout(() => node.classList.remove('hit'),2000)
+        })
+        return link
+    })
+    hits.replaceChildren(...(links.length ? links : [Object.assign(document.createElement('p'),{textContent:'No matches'})]))
+    hits.scrollTop = 0
+}
+const toggle = open => {
+    menu.setAttribute('aria-expanded',String(open))
+    nav.classList.toggle('open',open)
+}
+const search = () => {
+    toggle(false)
+    show()
+    dialog.showModal()
+    input.focus()
+    input.select()
+}
+const current = () => {
+    const threshold = pick('header').offsetHeight+60
+    const i = Math.max(0,pages.findLastIndex(s => s.getBoundingClientRect().top <= threshold))
+    const link = links[i]
+    link.hasAttribute('aria-current') || (() => {
+        nav.querySelector('[aria-current]')?.removeAttribute('aria-current')
+        link.setAttribute('aria-current','location')
+        const top = link.offsetTop-nav.scrollTop
+        ;(top < 0 || top+link.offsetHeight > nav.clientHeight) && (nav.scrollTop = link.offsetTop - nav.clientHeight/2)
+    })()
+}
+pick('#find').addEventListener('click',search)
+pick('.close').addEventListener('click',() => dialog.close())
+menu.addEventListener('click',() => toggle(!nav.classList.contains('open')))
+nav.addEventListener('click',event => event.target.closest('a') && toggle(false))
+input.addEventListener('input',show)
+input.addEventListener('keydown',event => {
+    event.key === 'Enter' && (event.preventDefault(), hits.querySelector('a')?.click())
+    event.key === 'ArrowDown' && (event.preventDefault(), hits.querySelector('a')?.focus())
+})
+dialog.addEventListener('click',event => event.target === dialog && dialog.close())
+document.addEventListener('keydown',event => {
+    const shortcut = ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') || (event.key === '/' && !dialog.open)
+    shortcut && (event.preventDefault(),search())
+    event.key === 'Escape' && toggle(false)
+})
+window.addEventListener('scroll',current,{passive:true})
+current()
+</script>
+</body>
+</html>

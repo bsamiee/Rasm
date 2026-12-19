@@ -1,0 +1,1892 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swift — Swift 6.4 · 6.5 development</title>
+<style>
+:root{color-scheme:light dark;--ink:#19232e;--sub:#556375;--line:#dfe4e8;--paper:#fff;--side:#f7f8f9;--code:#f4f6f8;--accent:#005f68;--on:#e0efef;--kw:#7b338b;--func:#1e5686;--lit:#864311;--bar:3.9rem;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;--nav:18rem}
+@media(prefers-color-scheme:dark){:root{--ink:#e3e8ee;--sub:#a1adbc;--line:#323a44;--paper:#14191f;--side:#171f26;--code:#1b232d;--accent:#70d6cf;--on:#193d41;--kw:#d5a3f5;--func:#90c7ff;--lit:#f0bd86}}
+*{box-sizing:border-box}html{scroll-padding-top:calc(var(--bar) + 1.6rem);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:var(--paper);color:var(--ink);-webkit-text-size-adjust:100%}
+body{margin:0}button,input{font:inherit;color:inherit}button,a{cursor:pointer}a{color:var(--accent);text-underline-offset:.17em;text-decoration-thickness:.06em;text-decoration-color:color-mix(in srgb,currentColor 50%,transparent)}a:hover{text-decoration-color:currentColor}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}header{position:sticky;top:0;z-index:3;background:var(--paper);border-bottom:1px solid var(--line)}.bar,.frame{max-width:84rem;margin:auto}.bar{height:var(--bar);display:flex;align-items:center;gap:1rem;padding:0 1.6rem}h1{font-size:1.3rem;letter-spacing:-.035em;margin:0;font-weight:680}h1 a{color:inherit;text-decoration:none}.version{font-size:.78rem;color:var(--sub);font-variant-numeric:tabular-nums}.bar button,.bar .source,.close{border:1px solid var(--line);background:var(--side);padding:.48rem .7rem;border-radius:6px;font-size:.82rem;text-decoration:none;color:var(--sub);white-space:nowrap}#find{margin-left:auto;display:flex;gap:1.7rem;align-items:center}kbd{font: .8rem var(--mono);color:var(--accent)}.bar button:hover,.bar a.source:hover,.close:hover{background:var(--on);color:var(--accent)}.menu{display:none}
+.frame{display:grid;grid-template-columns:var(--nav) minmax(0,1fr);align-items:start}nav{position:sticky;top:var(--bar);max-height:calc(100dvh - var(--bar));overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:1.4rem 1rem 2rem 1.1rem}nav a{display:grid;grid-template-columns:1.55rem auto;align-items:baseline;font-size:.83rem;line-height:1.38;text-decoration:none;gap:.18rem;padding:.46rem .56rem;color:var(--sub);border-radius:5px}nav a:hover{color:var(--ink);background:var(--side)}nav a[aria-current]{background:var(--on);color:var(--accent);font-weight:570}nav span,.num{font:500 .76rem var(--mono);font-variant-numeric:tabular-nums;color:var(--accent)}.group{margin:1.15rem 0 .36rem .58rem;font-size:.66rem;letter-spacing:.12em;font-weight:670;text-transform:uppercase;color:var(--sub)}.group:first-child{margin-top:.24rem}
+main{border-inline-start:1px solid var(--line);padding:2.1rem clamp(1.6rem,4vw,4.1rem) 7rem;min-width:0;line-height:1.63;font-size:1rem;overflow-wrap:anywhere}main p,main li{max-width:82ch}main p{margin:.85rem 0 1.1rem}main section.level2+section.level2{border-top:1px solid var(--line);padding-top:2.4rem;margin-top:3.2rem}.level2{min-width:0}h2,h3,h4{line-height:1.22;text-wrap:balance}h2{font-size:clamp(1.68rem,2.8vw,2.32rem);margin:0 0 1.15rem;font-weight:650;letter-spacing:-.042em}h2 a,h3 a{color:inherit;text-decoration:none}h2 a:hover,h3 a:hover{color:var(--accent)}.num{font-size:.85rem;vertical-align:.26em;margin-right:.8rem}h3{font-size:1.23rem;letter-spacing:-.022em;margin:2.2rem 0 .65rem;font-weight:630}h2+.level3 h3{margin-top:1.4rem}h4{font-size:1.04rem;margin:1.6rem 0 .5rem}ul,ol{padding-left:1.35rem}li+li{margin-top:.6rem}strong{font-weight:645}code{font-family:var(--mono);font-size:.88em;line-height:1.36;font-variant-ligatures:none}p code,td code,li code,h3 code{color:var(--accent);background:var(--code);border-radius:3px;padding:.07em .22em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+pre{background:var(--code);margin:1rem 0 1.4rem;overflow:auto;border:1px solid var(--line);border-radius:7px;tab-size:4;padding:1.1rem 1.26rem;font: .865rem/1.58 var(--mono);scrollbar-width:thin}pre code{font-size:inherit;line-height:inherit;white-space:pre}.kw,.cf,.im,.bu,.at{color:var(--kw)}.fu,.pp,.dt,.ex,.ot{color:var(--func)}.st,.ch,.ss,.vs,.sc{color:var(--accent)}.dv,.fl,.cn,.bn{color:var(--lit)}.co,.do,.op{color:var(--sub)}.kw,.cf{font-weight:590}
+.grid{overflow:auto;margin:1.3rem 0 1.65rem}table{border-collapse:collapse;width:100%;font-size:.91rem;line-height:1.51}thead{background:var(--side);font-size:.78rem;color:var(--sub)}th,td{text-align:left;vertical-align:top;padding:.62rem .72rem;border-bottom:1px solid var(--line)}th{font-weight:625}td:first-child{width:26%;font-weight:550;color:var(--ink)}td:first-child code{font-size:.92em}td p{margin:0}tbody tr:hover{background:var(--side)}.sources{font-size:.86rem;line-height:1.8}.sources a{white-space:normal}
+dialog{background:var(--paper);border:1px solid var(--line);color:inherit;padding:0;border-radius:10px;box-shadow:0 12px 60px #0003;max-width:min(43rem,94vw);width:100%;margin:9dvh auto auto;max-height:80dvh}dialog::backdrop{background:#14263065}.query{display:flex;align-items:center;gap:.6rem;padding:.92rem 1.05rem;border-bottom:1px solid var(--line)}#q{flex:1;min-width:0;font-size:1.02rem;border:none;background:none;line-height:1.7}#q:focus-visible{outline:none}.query:focus-within{box-shadow:inset 0 -2px var(--accent)}#hits{max-height:62dvh;overflow:auto;padding:.5rem;overscroll-behavior:contain}#hits a{display:block;padding:.72rem .83rem;color:var(--ink);font-size:.91rem;line-height:1.45;border-radius:5px;text-decoration:none;overflow-wrap:anywhere}#hits a:hover,#hits a:focus-visible{background:var(--on)}#hits small{display:block;color:var(--accent);margin-bottom:.17rem;font-weight:560}#hits p{padding:0 .8rem}mark{color:inherit;background:var(--on)}.hit{outline:2px solid var(--accent);outline-offset:.28rem}
+@media(max-width:900px){:root{--nav:14.5rem}.bar{gap:.7rem;padding:0 1rem}nav{padding-inline:.5rem}main{padding-inline:1.5rem}.version{font-size:.7rem}}
+@media(max-width:750px){:root{--bar:3.45rem}.bar{gap:.48rem;padding:0 .85rem}h1{font-size:1.09rem}.version,kbd{display:none}.bar button,.bar .source{font-size:.76rem;padding:.45rem .55rem}.menu{display:block}.frame{display:block}nav{display:none;position:fixed;top:var(--bar);inset-inline:0;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 10px 20px #0001;z-index:2;padding:1rem}nav.open{display:block}main{border:0;padding:1.55rem 1.08rem 5rem;font-size:.97rem}h2{font-size:1.72rem}h3{font-size:1.15rem}pre{font-size:.79rem;padding:.95rem}td,th{padding:.48rem;font-size:.855rem}td:first-child{width:32%}table:has(th:nth-child(3)){min-width:34rem}.num{margin-right:.5rem}}
+@media(max-width:420px){.bar .source{display:none}}
+@media print{html{color-scheme:light}nav,.bar button,.bar .source,dialog{display:none!important}header{position:static}.frame{display:block}main{padding:1rem 0;border:0;font-size:10pt}pre,pre code{white-space:pre-wrap;overflow-wrap:anywhere;font-size:8pt}h2,h3,tr{break-inside:avoid}h2,h3{break-after:avoid}.grid,pre{overflow:visible}table{font-size:9pt}}
+</style>
+</head>
+<body id="top">
+<header><div class="bar">
+<button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
+<h1><a href="#top">Swift</a></h1>
+<span class="version">Swift 6.4 · 6.5 development</span>
+<button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
+<a class="source" href="Swift.md">Markdown</a>
+</div></header>
+<div class="frame">
+<nav id="contents" aria-label="Contents">
+<div class="group">Program structure</div><a href="#tagless-final-and-fused-consumers"><span>01</span>Tagless final and fused consumers</a>
+<a href="#elaboration-through-builders-and-macros"><span>02</span>Elaboration through builders and macros</a>
+<a href="#polymorphism-and-type-identity"><span>03</span>Polymorphism and type identity</a>
+<a href="#packs-and-value-generics"><span>04</span>Packs and value generics</a>
+<a href="#state-and-capability-algebra"><span>05</span>State and capability algebra</a>
+<a href="#traversal-and-expression-costs"><span>06</span>Traversal and expression costs</a>
+<div class="group">Ownership and effects</div><a href="#typed-effects-and-failure"><span>07</span>Typed effects and failure</a>
+<a href="#ownership-and-lifetime-dependencies"><span>08</span>Ownership and lifetime dependencies</a>
+<a href="#accessors-and-storage-projection"><span>09</span>Accessors and storage projection</a>
+<a href="#allocation-and-collection-architecture"><span>10</span>Allocation and collection architecture</a>
+<div class="group">Isolation and execution</div><a href="#isolation-and-region-transfer"><span>11</span>Isolation and region transfer</a>
+<a href="#cancellation-registration-and-time"><span>12</span>Cancellation, registration, and time</a>
+<a href="#async-streams-and-executors"><span>13</span>Async streams and executors</a>
+<div class="group">Compiler and evolution</div><a href="#constraint-solving-sil-and-resilience"><span>14</span>Constraint solving, SIL, and resilience</a>
+<a href="#arc-and-foreign-abi"><span>15</span>ARC and foreign ABI</a>
+<a href="#toolchains-and-availability"><span>16</span>Toolchains and availability</a>
+<a href="#evolution-frontier"><span>17</span>Evolution frontier</a>
+</nav>
+<main>
+<section id="tagless-final-and-fused-consumers" class="level2">
+<h2><span class="num">01</span> <a href="#tagless-final-and-fused-consumers">Tagless final and fused consumers</a></h2>
+<p>A final encoding puts each operation in an algebra and makes a composed description polymorphic in the interpretation. It avoids allocating a syntax tree for the closure interpreter while permitting a plan interpreter to construct a representation deliberately. The expression below fixes the algebra's set of primitives after protocol publication, while new compositions and new interpreters remain independently extensible. The protocol parameter selects an entire interpretation once. <code>Criterion</code>'s generic requirement substitutes an <code>Algebra.Clause</code> at every intermediate node and keeps the same result type throughout.</p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">struct</span> Measurement <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">temperature</span><span class="op">:</span> Double
+    <span class="kw">let</span> <span class="va">signal</span><span class="op">:</span> Double
+    <span class="kw">let</span> <span class="va">usable</span><span class="op">:</span> Bool
+<span class="op">}</span>
+
+<span class="kw">struct</span> Metric<span class="op">:</span> <span class="dt">Sendable</span> <span class="op">{</span>
+    <span class="kw">enum</span> Column<span class="op">:</span> <span class="dt">Sendable</span> <span class="op">{</span> <span class="cf">case</span> temperature<span class="op">,</span> signal <span class="op">}</span>
+
+    <span class="kw">let</span> <span class="va">column</span><span class="op">:</span> Column
+    <span class="kw">let</span> <span class="va">read</span><span class="op">:</span> KeyPath<span class="op">&lt;</span>Measurement<span class="op">,</span> Double<span class="op">&gt;</span> <span class="op">&amp;</span> Sendable
+
+    <span class="kw">static</span> <span class="kw">let</span> <span class="va">temperature</span> <span class="op">=</span> Self<span class="op">(</span>column<span class="op">:</span> <span class="op">.</span>temperature<span class="op">,</span> read<span class="op">:</span> \<span class="op">.</span>temperature<span class="op">)</span>
+    <span class="kw">static</span> <span class="kw">let</span> <span class="va">signal</span> <span class="op">=</span> Self<span class="op">(</span>column<span class="op">:</span> <span class="op">.</span>signal<span class="op">,</span> read<span class="op">:</span> \<span class="op">.</span>signal<span class="op">)</span>
+<span class="op">}</span>
+
+<span class="kw">protocol</span> FilterAlgebra <span class="op">{</span>
+    associatedtype Clause
+
+    <span class="kw">func</span> <span class="fu">atLeast</span><span class="op">(</span><span class="va">_</span> <span class="va">metric</span><span class="op">:</span> <span class="dt">Metric</span><span class="op">,</span> <span class="va">_</span> <span class="va">value</span><span class="op">:</span> <span class="dt">Double</span><span class="op">)</span> -&gt; <span class="fu">Clause</span>
+    <span class="kw">func</span> <span class="fu">usable</span><span class="op">()</span> -&gt; <span class="fu">Clause</span>
+    <span class="kw">func</span> <span class="fu">both</span><span class="op">(</span><span class="va">_</span> <span class="va">left</span><span class="op">:</span> <span class="dt">Clause</span><span class="op">,</span> <span class="va">_</span> <span class="va">right</span><span class="op">:</span> <span class="dt">Clause</span><span class="op">)</span> -&gt; <span class="fu">Clause</span>
+<span class="op">}</span>
+
+<span class="kw">protocol</span> Criterion <span class="op">{</span>
+    <span class="kw">func</span> <span class="fu">interpreted</span><span class="op">&lt;</span><span class="dt">A</span><span class="op">:</span> <span class="dt">FilterAlgebra</span><span class="op">&gt;(</span><span class="kw">as</span> <span class="va">algebra</span><span class="op">:</span> <span class="dt">A</span><span class="op">)</span> -&gt; <span class="fu">A</span><span class="op">.</span><span class="fu">Clause</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> Threshold<span class="op">:</span> <span class="dt">Criterion</span> <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">metric</span><span class="op">:</span> Metric
+    <span class="kw">let</span> <span class="va">lowerBound</span><span class="op">:</span> Double
+
+    <span class="kw">func</span> <span class="fu">interpreted</span><span class="op">&lt;</span><span class="dt">A</span><span class="op">:</span> <span class="dt">FilterAlgebra</span><span class="op">&gt;(</span><span class="kw">as</span> <span class="va">algebra</span><span class="op">:</span> <span class="dt">A</span><span class="op">)</span> -&gt; <span class="fu">A</span><span class="op">.</span><span class="fu">Clause</span> <span class="op">{</span>
+        algebra<span class="op">.</span>atLeast<span class="op">(</span>metric<span class="op">,</span> lowerBound<span class="op">)</span>
+    <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> Usable<span class="op">:</span> <span class="dt">Criterion</span> <span class="op">{</span>
+    <span class="kw">func</span> <span class="fu">interpreted</span><span class="op">&lt;</span><span class="dt">A</span><span class="op">:</span> <span class="dt">FilterAlgebra</span><span class="op">&gt;(</span><span class="kw">as</span> <span class="va">algebra</span><span class="op">:</span> <span class="dt">A</span><span class="op">)</span> -&gt; <span class="fu">A</span><span class="op">.</span><span class="fu">Clause</span> <span class="op">{</span>
+        algebra<span class="op">.</span>usable<span class="op">()</span>
+    <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> Both<span class="op">&lt;</span><span class="dt">L</span><span class="op">:</span> <span class="dt">Criterion</span>, <span class="dt">R</span><span class="op">:</span> <span class="dt">Criterion</span><span class="op">&gt;:</span> <span class="dt">Criterion</span> <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">left</span><span class="op">:</span> L
+    <span class="kw">let</span> <span class="va">right</span><span class="op">:</span> R
+
+    <span class="kw">func</span> <span class="fu">interpreted</span><span class="op">&lt;</span><span class="dt">A</span><span class="op">:</span> <span class="dt">FilterAlgebra</span><span class="op">&gt;(</span><span class="kw">as</span> <span class="va">algebra</span><span class="op">:</span> <span class="dt">A</span><span class="op">)</span> -&gt; <span class="fu">A</span><span class="op">.</span><span class="fu">Clause</span> <span class="op">{</span>
+        algebra<span class="op">.</span>both<span class="op">(</span>left<span class="op">.</span>interpreted<span class="op">(</span><span class="kw">as</span><span class="op">:</span> algebra<span class="op">),</span> right<span class="op">.</span>interpreted<span class="op">(</span><span class="kw">as</span><span class="op">:</span> algebra<span class="op">))</span>
+    <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> Evaluator<span class="op">:</span> <span class="dt">FilterAlgebra</span> <span class="op">{</span>
+    <span class="kw">typealias</span> Clause <span class="op">=</span> <span class="op">(</span>Measurement<span class="op">)</span> <span class="op">-&gt;</span> Bool
+
+    <span class="kw">func</span> <span class="fu">atLeast</span><span class="op">(</span><span class="va">_</span> <span class="va">metric</span><span class="op">:</span> <span class="dt">Metric</span><span class="op">,</span> <span class="va">_</span> <span class="va">value</span><span class="op">:</span> <span class="dt">Double</span><span class="op">)</span> -&gt; <span class="fu">Clause</span> <span class="op">{</span>
+        <span class="op">{</span> $<span class="dv">0</span><span class="op">[</span>keyPath<span class="op">:</span> metric<span class="op">.</span>read<span class="op">]</span> <span class="op">&gt;=</span> value <span class="op">}</span>
+    <span class="op">}</span>
+
+    <span class="kw">func</span> <span class="fu">usable</span><span class="op">()</span> -&gt; <span class="fu">Clause</span> <span class="op">{</span> <span class="op">{</span> $<span class="fl">0.</span>usable <span class="op">}</span> <span class="op">}</span>
+
+    <span class="kw">func</span> <span class="fu">both</span><span class="op">(</span><span class="va">_</span> <span class="va">left</span><span class="op">:</span> @<span class="dt">escaping</span> <span class="va">Clause</span><span class="op">,</span> <span class="va">_</span> <span class="va">right</span><span class="op">:</span> @<span class="dt">escaping</span> <span class="va">Clause</span><span class="op">)</span> -&gt; <span class="fu">Clause</span> <span class="op">{</span>
+        <span class="op">{</span> left<span class="op">(</span>$<span class="dv">0</span><span class="op">)</span> <span class="op">&amp;&amp;</span> right<span class="op">(</span>$<span class="dv">0</span><span class="op">)</span> <span class="op">}</span>
+    <span class="op">}</span>
+<span class="op">}</span>
+
+indirect <span class="kw">enum</span> Plan <span class="op">{</span>
+    <span class="cf">case</span> atLeast<span class="op">(</span>Metric<span class="op">.</span>Column<span class="op">,</span> bound<span class="op">:</span> Double<span class="op">)</span>
+    <span class="cf">case</span> usable
+    <span class="cf">case</span> both<span class="op">(</span>Self<span class="op">,</span> Self<span class="op">)</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> Planner<span class="op">:</span> <span class="dt">FilterAlgebra</span> <span class="op">{</span>
+    <span class="kw">func</span> <span class="fu">atLeast</span><span class="op">(</span><span class="va">_</span> <span class="va">metric</span><span class="op">:</span> <span class="dt">Metric</span><span class="op">,</span> <span class="va">_</span> <span class="va">value</span><span class="op">:</span> <span class="dt">Double</span><span class="op">)</span> -&gt; <span class="fu">Plan</span> <span class="op">{</span> <span class="op">.</span>atLeast<span class="op">(</span>metric<span class="op">.</span>column<span class="op">,</span> bound<span class="op">:</span> value<span class="op">)</span> <span class="op">}</span>
+    <span class="kw">func</span> <span class="fu">usable</span><span class="op">()</span> -&gt; <span class="fu">Plan</span> <span class="op">{</span> <span class="op">.</span>usable <span class="op">}</span>
+    <span class="kw">func</span> <span class="fu">both</span><span class="op">(</span><span class="va">_</span> <span class="va">left</span><span class="op">:</span> <span class="dt">Plan</span><span class="op">,</span> <span class="va">_</span> <span class="va">right</span><span class="op">:</span> <span class="dt">Plan</span><span class="op">)</span> -&gt; <span class="fu">Plan</span> <span class="op">{</span> <span class="op">.</span>both<span class="op">(</span>left<span class="op">,</span> right<span class="op">)</span> <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">func</span> <span class="fu">admission</span><span class="op">(</span><span class="va">minimumSignal</span><span class="op">:</span> <span class="dt">Double</span><span class="op">)</span> -&gt; <span class="fu">some</span> <span class="fu">Criterion</span> <span class="op">{</span>
+    Both<span class="op">(</span>left<span class="op">:</span> Usable<span class="op">(),</span> right<span class="op">:</span> Threshold<span class="op">(</span>metric<span class="op">:</span> <span class="op">.</span>signal<span class="op">,</span> lowerBound<span class="op">:</span> minimumSignal<span class="op">))</span>
+<span class="op">}</span>
+
+<span class="kw">let</span> <span class="va">policy</span> <span class="op">=</span> admission<span class="op">(</span>minimumSignal<span class="op">:</span> <span class="fl">0.8</span><span class="op">)</span>
+<span class="kw">let</span> <span class="va">accepts</span> <span class="op">=</span> policy<span class="op">.</span>interpreted<span class="op">(</span><span class="kw">as</span><span class="op">:</span> Evaluator<span class="op">())</span>
+<span class="kw">let</span> <span class="va">remotePlan</span> <span class="op">=</span> policy<span class="op">.</span>interpreted<span class="op">(</span><span class="kw">as</span><span class="op">:</span> Planner<span class="op">())</span></code></pre></div>
+<p>The evaluator accepts <code>(temperature: 19, signal: 0.81, usable: true)</code>, rejects any record with <code>usable = false</code> without reading its signal, and rejects <code>NaN</code> through the ordered comparison. The planner emits <code>.both(.usable, .atLeast(.signal, bound: 0.8))</code>, which can be normalized and rendered by a backend with bound parameters. Equality between interpretations is a domain law. A backend admitting nullable signals must give them the evaluator’s rejection behavior, and a backend applying a different <code>NaN</code> ordering must normalize them or reject that filter. <code>Metric</code> pairs the storage identifier and projection once. A production public API can make metric construction private and expose every legitimate metric through declarations, so a caller cannot accidentally pair the temperature column with the signal key path.</p>
+<p>The final encoding has a fixed result family through <code>A.Clause</code>, effectively an associated result for one logical sort. A family of typed numeric, Boolean and optional clauses would need separate associated slots, constrained representations, or a generic syntax type Swift can name without general higher-kinded associated type constructors. A new primitive modifies the algebra and every interpreter, while a new composition merely conforms to <code>Criterion</code>. An initial encoding gives optimizers and serializers one concrete tree to transform. A final encoding specializes access through conformance and lets the optimized interpreter skip the tree. A hybrid keeps the final façade and uses a tree only in interpreters that need inspection. Swift compiler docs describe the underlying generic substitutions and witness use, rather than guaranteeing devirtualization or closure elimination at every call site. <a href="https://download.swift.org/docs/assets/generics.pdf">Implementing Swift Generics</a>, <a href="https://github.com/swiftlang/swift-foundation/tree/main/Sources/FoundationEssentials/Predicate">Swift Foundation Predicate</a></p>
+<section id="contravariant-inputs-and-product-accumulators" class="level3">
+<h3><a href="#contravariant-inputs-and-product-accumulators">Contravariant inputs and product accumulators</a></h3>
+<p>A transducer can be stated as a transformation on a step function, independent of the destination state. Swift can retain its state type as a generic parameter on each combinator. A product of consumers fans out one input into separate accumulators in one traversal. This bounded form omits completion and early-termination effects, which require an additional protocol if they are part of the contract.</p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">struct</span> Reduction<span class="op">&lt;</span><span class="dt">Input</span>, <span class="dt">State</span><span class="op">&gt;</span> <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">start</span><span class="op">:</span> <span class="op">()</span> <span class="op">-&gt;</span> State
+    <span class="kw">let</span> <span class="va">step</span><span class="op">:</span> <span class="op">(</span><span class="cf">inout</span> State<span class="op">,</span> Input<span class="op">)</span> <span class="op">-&gt;</span> Void
+
+    <span class="kw">func</span> <span class="fu">contramap</span><span class="op">&lt;</span><span class="dt">Source</span><span class="op">&gt;(</span><span class="va">_</span> <span class="va">project</span><span class="op">:</span> @<span class="dt">escaping</span> (<span class="va">Source</span><span class="op">)</span> -&gt; <span class="fu">Input</span><span class="op">)</span> <span class="op">-&gt;</span> Reduction<span class="op">&lt;</span>Source<span class="op">,</span> State<span class="op">&gt;</span> <span class="op">{</span>
+        Reduction<span class="op">&lt;</span>Source<span class="op">,</span> State<span class="op">&gt;(</span>start<span class="op">:</span> start<span class="op">,</span> step<span class="op">:</span> <span class="op">{</span> step<span class="op">(&amp;</span>$<span class="dv">0</span><span class="op">,</span> project<span class="op">(</span>$<span class="dv">1</span><span class="op">))</span> <span class="op">})</span>
+    <span class="op">}</span>
+
+    <span class="kw">func</span> <span class="fu">accepting</span><span class="op">(</span><span class="va">_</span> <span class="va">predicate</span><span class="op">:</span> @<span class="dt">escaping</span> (<span class="va">Input</span><span class="op">)</span> -&gt; <span class="fu">Bool</span><span class="op">)</span> <span class="op">-&gt;</span> Self <span class="op">{</span>
+        Self<span class="op">(</span>start<span class="op">:</span> start<span class="op">,</span> step<span class="op">:</span> <span class="op">{</span> state<span class="op">,</span> input <span class="cf">in</span>
+            <span class="cf">switch</span> predicate<span class="op">(</span>input<span class="op">)</span> <span class="op">{</span>
+            <span class="cf">case</span> <span class="kw">true</span><span class="op">:</span> step<span class="op">(&amp;</span>state<span class="op">,</span> input<span class="op">)</span>
+            <span class="cf">case</span> <span class="kw">false</span><span class="op">:</span> <span class="op">()</span>
+            <span class="op">}</span>
+        <span class="op">})</span>
+    <span class="op">}</span>
+
+    <span class="kw">func</span> <span class="fu">paired</span><span class="op">&lt;</span><span class="dt">Other</span><span class="op">&gt;(</span><span class="va">with</span> <span class="va">other</span><span class="op">:</span> <span class="dt">Reduction</span>&lt;<span class="va">Input</span><span class="op">,</span> <span class="va">Other</span>&gt;<span class="op">)</span> -&gt; <span class="fu">Reduction</span><span class="op">&lt;</span><span class="dt">Input</span>, (<span class="dt">State</span>, <span class="dt">Other</span>)<span class="op">&gt;</span> <span class="op">{</span>
+        Reduction<span class="op">&lt;</span>Input<span class="op">,</span> <span class="op">(</span>State<span class="op">,</span> Other<span class="op">)&gt;(</span>start<span class="op">:</span> <span class="op">{</span> <span class="op">(</span>start<span class="op">(),</span> other<span class="op">.</span>start<span class="op">())</span> <span class="op">},</span> step<span class="op">:</span> <span class="op">{</span> pair<span class="op">,</span> input <span class="cf">in</span>
+            step<span class="op">(&amp;</span>pair<span class="fl">.0</span><span class="op">,</span> input<span class="op">)</span>
+            other<span class="op">.</span>step<span class="op">(&amp;</span>pair<span class="fl">.1</span><span class="op">,</span> input<span class="op">)</span>
+        <span class="op">})</span>
+    <span class="op">}</span>
+
+    <span class="kw">func</span> <span class="fu">consume</span><span class="op">(</span><span class="va">_</span> <span class="va">input</span><span class="op">:</span> <span class="dt">some</span> <span class="va">Sequence</span>&lt;<span class="va">Input</span>&gt;<span class="op">)</span> -&gt; <span class="fu">State</span> <span class="op">{</span>
+        input<span class="op">.</span>reduce<span class="op">(</span>into<span class="op">:</span> start<span class="op">(),</span> step<span class="op">)</span>
+    <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">let</span> <span class="va">count</span> <span class="op">=</span> Reduction<span class="op">&lt;</span>Double<span class="op">,</span> Int<span class="op">&gt;(</span>start<span class="op">:</span> <span class="op">{</span> <span class="dv">0</span> <span class="op">},</span> step<span class="op">:</span> <span class="op">{</span> count<span class="op">,</span> _ <span class="cf">in</span> count <span class="op">+=</span> <span class="dv">1</span> <span class="op">})</span>
+<span class="kw">let</span> <span class="va">sum</span> <span class="op">=</span> Reduction<span class="op">&lt;</span>Double<span class="op">,</span> Double<span class="op">&gt;(</span>start<span class="op">:</span> <span class="op">{</span> <span class="dv">0</span> <span class="op">},</span> step<span class="op">:</span> <span class="op">{</span> sum<span class="op">,</span> value <span class="cf">in</span> sum <span class="op">+=</span> value <span class="op">})</span>
+<span class="kw">let</span> <span class="va">admittedSignals</span> <span class="op">=</span> count<span class="op">.</span>paired<span class="op">(</span>with<span class="op">:</span> sum<span class="op">).</span>contramap<span class="op">(</span>\Measurement<span class="op">.</span>signal<span class="op">).</span>accepting<span class="op">(</span>accepts<span class="op">)</span></code></pre></div>
+<p>For accepted signal values <code>0.90</code> and <code>0.80</code>, interspersed with an unusable <code>0.99</code>, <code>admittedSignals.consume</code> produces <code>(2, 1.7)</code> up to floating-point rounding. Placement of <code>accepting</code> determines the level of the predicate. Placing it before <code>contramap</code> would filter <code>Double</code>. After it, filtering still sees the full source measurement. The projection and predicate each run once per eligible record because composition wraps the paired consumer from outside. There is no projected array and no duplicate pass over a single-use sequence. <code>start</code> is a factory so different calls cannot mistakenly reuse a reference accumulator unless the supplied factory itself does so. A true short-circuiting reducer requires a <code>ControlFlow</code>-style sum for the step result and a driver that stops pulling, while a stateful stage such as stable deduplication needs its own state product. A parallel reduction additionally needs a valid combine operation. Ordinary floating-point addition is sensitive to grouping, so a design promising deterministic totals must specify order or use a different numerical strategy. <a href="https://github.com/swiftlang/swift/blob/swift-6.4.4-RELEASE/stdlib/public/core/Sequence.swift">Swift Sequence implementation</a>, <a href="https://github.com/apple/swift-algorithms">Swift Algorithms</a></p>
+</section>
+</section>
+<section id="elaboration-through-builders-and-macros" class="level2">
+<h2><span class="num">02</span> <a href="#elaboration-through-builders-and-macros">Elaboration through builders and macros</a></h2>
+<p>A result builder belongs at the construction seam. A block can elaborate to a static product, a runtime heterogeneous plan, or a fused executable value. Those outputs have different costs. A builder returning <code>[Pass]</code> via repeated prefix concatenation may become quadratic. A variadic generic conjunction can preserve types and defer execution but may enlarge the specialization graph. A tree-building builder can make preflight inspectable and keep observable effects outside construction. Pass values in a <code>buildExpression</code> overload must already represent <strong>descriptions</strong> if deferred execution is a requirement, because an expression argument evaluates before <code>buildExpression</code> receives it. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0289-result-builders.md">SE-0289 result builders</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0348-buildpartialblock.md">SE-0348 <code>buildPartialBlock</code></a></p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="at">@resultBuilder</span>
+<span class="kw">struct</span> CriteriaBuilder <span class="op">{</span>
+    <span class="kw">static</span> <span class="kw">func</span> <span class="fu">buildPartialBlock</span><span class="op">&lt;</span><span class="dt">First</span><span class="op">:</span> <span class="dt">Criterion</span><span class="op">&gt;(</span><span class="va">first</span><span class="op">:</span> <span class="dt">First</span><span class="op">)</span> -&gt; <span class="fu">First</span> <span class="op">{</span> first <span class="op">}</span>
+
+    <span class="kw">static</span> <span class="kw">func</span> <span class="fu">buildPartialBlock</span><span class="op">&lt;</span><span class="dt">Accumulated</span><span class="op">:</span> <span class="dt">Criterion</span>, <span class="dt">Next</span><span class="op">:</span> <span class="dt">Criterion</span><span class="op">&gt;(</span>
+        <span class="va">accumulated</span><span class="op">:</span> <span class="dt">Accumulated</span><span class="op">,</span>
+        <span class="va">next</span><span class="op">:</span> <span class="dt">Next</span>
+    <span class="op">)</span> -&gt; <span class="fu">Both</span><span class="op">&lt;</span><span class="dt">Accumulated</span>, <span class="dt">Next</span><span class="op">&gt;</span> <span class="op">{</span>
+        Both<span class="op">(</span>left<span class="op">:</span> accumulated<span class="op">,</span> right<span class="op">:</span> next<span class="op">)</span>
+    <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">func</span> <span class="fu">criteria</span><span class="op">&lt;</span><span class="dt">Description</span><span class="op">:</span> <span class="dt">Criterion</span><span class="op">&gt;(</span>
+    @<span class="va">CriteriaBuilder</span> <span class="va">_</span> <span class="va">description</span><span class="op">:</span> <span class="op">()</span> <span class="op">-&gt;</span> <span class="dt">Description</span>
+<span class="op">)</span> -&gt; <span class="fu">Description</span> <span class="op">{</span>
+    description<span class="op">()</span>
+<span class="op">}</span>
+
+<span class="kw">func</span> <span class="fu">admission</span><span class="op">(</span><span class="va">minimumSignal</span><span class="op">:</span> <span class="dt">Double</span><span class="op">,</span> <span class="va">minimumTemperature</span><span class="op">:</span> <span class="dt">Double</span><span class="op">)</span> -&gt; <span class="fu">some</span> <span class="fu">Criterion</span> <span class="op">{</span>
+    criteria <span class="op">{</span>
+        Usable<span class="op">()</span>
+        Threshold<span class="op">(</span>metric<span class="op">:</span> <span class="op">.</span>signal<span class="op">,</span> lowerBound<span class="op">:</span> minimumSignal<span class="op">)</span>
+        Threshold<span class="op">(</span>metric<span class="op">:</span> <span class="op">.</span>temperature<span class="op">,</span> lowerBound<span class="op">:</span> minimumTemperature<span class="op">)</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+<p>The block elaborates to <code>Both&lt;Both&lt;Usable, Threshold&gt;, Threshold&gt;</code>. The language does not implicitly supply dynamic loops or branch forms, which the builder can expose when they fit the intended representation. A dynamic loop combined with <code>buildArray</code> introduces a homogeneous array of partial components. <code>buildEither</code> can preserve alternative types in a sum <code>Choice&lt;Left, Right&gt;</code> while <code>buildOptional</code> can encode absence through an identity clause. <code>buildLimitedAvailability</code> is the seam for an availability-specific result that could otherwise escape through its concrete type. An existential can absorb that type difference at the cost of erasing concrete structure. Swift 6.5’s or future release branches can implement newer inference rules independently of builder hooks, so consult the exact proposal status for generic-placeholder changes. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0566-infer-result-builder-generics.md">SE-0566 result-builder generic inference</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>buildExpression</code></td>
+<td>Introduces context and lifts expression types into builder components. Overload shape controls inference at each statement.</td>
+</tr>
+<tr>
+<td><code>buildPartialBlock(first:)</code></td>
+<td>Initializes the accumulated typed product from the first component.</td>
+</tr>
+<tr>
+<td><code>buildPartialBlock(accumulated:next:)</code></td>
+<td>Folds left through statements. Choosing <code>Both</code> makes a nested left-associated static representation.</td>
+</tr>
+<tr>
+<td><code>buildEither(first:)</code> / <code>second:</code></td>
+<td>Introduce branch alternatives. One concrete enclosing type can describe both possible runtime branches.</td>
+</tr>
+<tr>
+<td><code>buildOptional</code></td>
+<td>Handles an absent branch. Its empty interpretation should match the algebra’s identity.</td>
+</tr>
+<tr>
+<td><code>buildArray</code></td>
+<td>Handles <code>for</code> in a builder and receives a homogeneous array of components.</td>
+</tr>
+<tr>
+<td><code>buildFinalResult</code></td>
+<td>Lowers the accumulated component to the declared output and can change representation.</td>
+</tr>
+<tr>
+<td><code>buildLimitedAvailability</code></td>
+<td>Transforms an availability-specific component before it leaves its guarded context.</td>
+</tr>
+<tr>
+<td>Freestanding expression macro</td>
+<td><code>#name(...)</code> expands in an expression position under the macro’s declared result contract.</td>
+</tr>
+<tr>
+<td>Freestanding declaration macro</td>
+<td><code>#name(...)</code> introduces declarations in its context. Introduced names form part of its API.</td>
+</tr>
+<tr>
+<td><code>@attached(peer)</code></td>
+<td>Produces companion declarations in the annotated declaration’s scope.</td>
+</tr>
+<tr>
+<td><code>@attached(member)</code></td>
+<td>Produces members of an annotated declaration, subject to the role’s context and named declarations.</td>
+</tr>
+<tr>
+<td><code>@attached(memberAttribute)</code></td>
+<td>Adds attributes to members, often used to compose with other accessor or member expansions.</td>
+</tr>
+<tr>
+<td><code>@attached(accessor)</code></td>
+<td>Produces accessors for an annotated declaration. Storage and initialization behavior can change with the accessors.</td>
+</tr>
+<tr>
+<td><code>@attached(extension)</code></td>
+<td>Produces extensions, often adding a conformance and its witnesses. Its declared conformance capabilities matter for type checking.</td>
+</tr>
+<tr>
+<td><code>names: named(...)</code>, <code>prefixed(...)</code>, <code>suffixed(...)</code>, <code>arbitrary</code></td>
+<td>Describe generated declaration names, affecting member lookup and tooling. Broad arbitrary lookup can cost more than a bounded declaration list.</td>
+</tr>
+<tr>
+<td><code>MacroExpansionContext.makeUniqueName</code></td>
+<td>Provides a generated name suitable for a private expansion helper. Generated names should not masquerade as stable public API.</td>
+</tr>
+<tr>
+<td><code>#externalMacro(module:type:)</code></td>
+<td>Binds a declaration to its compiler plug-in implementation. The implementation works on syntax and expansion context.</td>
+</tr>
+<tr>
+<td><code>DeclSyntax</code> / <code>ExprSyntax</code></td>
+<td>SwiftSyntax nodes preserve syntactic structure. SwiftSyntax does not provide arbitrary semantic type queries over the client program.</td>
+</tr>
+<tr>
+<td><code>SwiftDiagnostics</code></td>
+<td>Expansion-time diagnostics and fix-its tied to source syntax. The expanded program still undergoes normal type checking.</td>
+</tr>
+<tr>
+<td><code>@propertyWrapper</code></td>
+<td>Value-level storage/access transformation instantiated as part of the property’s owner.</td>
+</tr>
+<tr>
+<td><code>wrappedValue</code> / <code>projectedValue</code></td>
+<td>Ordinary surface and alternate <code>$property</code> access path. They may have different type, mutability, and lifetime.</td>
+</tr>
+<tr>
+<td><code>@Observable</code></td>
+<td>Observation macro synthesizes access tracking and mutation instrumentation around members. It does not by itself choose an actor or make every access concurrently safe.</td>
+</tr>
+<tr>
+<td><code>@ObservationIgnored</code></td>
+<td>Excludes a property from generated observation tracking. Use for storage that does not independently determine observed state.</td>
+</tr>
+</tbody>
+</table></div>
+<p>An attached macro that synthesizes tag-based <code>Codable</code> has a better division of labor when the enum declaration is the schema, the attribute supplies only deviations, and expansion emits ordinary <code>switch</code> witnesses and key definitions. SwiftSyntax can reject an ambiguous tag declaration based on syntax and point at both source alternatives. Type constraints on payload <code>Codable</code> conformance should appear in the emitted declaration so the compiler proves them. Macro expansion and runtime data migration are separate stages. A generated key change can alter a persistent wire format just as easily as a handwritten key change. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0382-expression-macros.md">SE-0382 expression macros</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0389-attached-macros.md">SE-0389 attached macros</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0402-extension-macros.md">SE-0402 extension macros</a>, <a href="https://github.com/swiftlang/swift-syntax">SwiftSyntax</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0395-observability.md">SE-0395 Observation</a></p>
+</section>
+<section id="polymorphism-and-type-identity" class="level2">
+<h2><span class="num">03</span> <a href="#polymorphism-and-type-identity">Polymorphism and type identity</a></h2>
+<p>Swift has no general higher-kinded associated type constructors. Primary associated type syntax instead binds ordinary witnesses in use-site constraints, allowing a structural relation to survive either opaque abstraction or existential erasure.</p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">protocol</span> Reader<span class="op">&lt;</span><span class="dt">Value</span><span class="op">&gt;</span> <span class="op">{</span>
+    associatedtype Value
+
+    <span class="kw">func</span> <span class="fu">read</span><span class="op">()</span> -&gt; <span class="fu">Value</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> Fixed<span class="op">&lt;</span><span class="dt">Value</span><span class="op">&gt;:</span> <span class="dt">Reader</span> <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">value</span><span class="op">:</span> Value
+
+    <span class="kw">func</span> <span class="fu">read</span><span class="op">()</span> -&gt; <span class="fu">Value</span> <span class="op">{</span> value <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> MappedReader<span class="op">&lt;</span><span class="dt">Base</span><span class="op">:</span> <span class="dt">Reader</span>, <span class="dt">Value</span><span class="op">&gt;:</span> <span class="dt">Reader</span> <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">base</span><span class="op">:</span> Base
+    <span class="kw">let</span> <span class="va">transform</span><span class="op">:</span> <span class="op">(</span>Base<span class="op">.</span>Value<span class="op">)</span> <span class="op">-&gt;</span> Value
+
+    <span class="kw">func</span> <span class="fu">read</span><span class="op">()</span> -&gt; <span class="fu">Value</span> <span class="op">{</span> transform<span class="op">(</span>base<span class="op">.</span>read<span class="op">())</span> <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">extension</span> Reader <span class="op">{</span>
+    <span class="kw">func</span> <span class="fu">mapped</span><span class="op">&lt;</span><span class="dt">Output</span><span class="op">&gt;(</span><span class="va">_</span> <span class="va">transform</span><span class="op">:</span> @<span class="dt">escaping</span> (<span class="va">Value</span><span class="op">)</span> -&gt; <span class="fu">Output</span><span class="op">)</span> <span class="op">-&gt;</span> some Reader<span class="op">&lt;</span>Output<span class="op">&gt;</span> <span class="op">{</span>
+        MappedReader<span class="op">(</span>base<span class="op">:</span> <span class="kw">self</span><span class="op">,</span> transform<span class="op">:</span> transform<span class="op">)</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+<p><code>Fixed(value: "moss").mapped(\.count)</code> returns a reader whose value is <code>Int</code>. Reading it returns <code>4</code>. The associated type of <code>Fixed</code> and the input of <code>MappedReader.transform</code> are equal by construction. <code>MappedReader</code> holds its source as its concrete generic type. The <code>some</code> result hides representation from the caller, who still has its stable identity and the <code>Output</code> witness. A second <code>mapped</code> builds another composition. If transformations must be sendable or must preserve isolation, add their appropriate constraints at the API you need. A stored <code>@escaping</code> transformation can capture mutable state and run each time <code>read()</code> is called. The abstraction promises deferred evaluation. Caching would be an additional policy with its own identity and synchronization. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0244-opaque-result-types.md">SE-0244 opaque result types</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0346-light-weight-same-type-syntax.md">SE-0346 primary associated types</a></p>
+<section id="four-ways-to-choose-a-concrete-implementation" class="level3">
+<h3><a href="#four-ways-to-choose-a-concrete-implementation">Four ways to choose a concrete implementation</a></h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Who picks</th>
+<th>What stays available</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>func f&lt;R: Reader&gt;(_ r: R)</code></td>
+<td>Caller, by argument, for each invocation</td>
+<td>Concrete identity and relationships among all appearances of <code>R</code></td>
+</tr>
+<tr>
+<td><code>func f(_ r: some Reader&lt;Int&gt;)</code></td>
+<td>Caller, for that argument</td>
+<td>The compiler has identity and knows <code>Value == Int</code>. A second independent <code>some</code> parameter can differ</td>
+</tr>
+<tr>
+<td><code>func make() -&gt; some Reader&lt;Int&gt;</code></td>
+<td>Implementation of <code>make</code></td>
+<td>One underlying type for the declaration and generic substitutions, hidden behind the stated constraints</td>
+</tr>
+<tr>
+<td><code>let r: any Reader&lt;Int&gt;</code></td>
+<td>Whichever implementation is stored at runtime</td>
+<td><code>Value == Int</code> and any callable requirements the existential exposes</td>
+</tr>
+</tbody>
+</table></div>
+<p>For a dynamic list such as <code>[any Reader&lt;Int&gt;]</code>, store a <code>Fixed&lt;Int&gt;</code> and any mapped reader producing <code>Int</code>. Reading either returns an <code>Int</code> through its conformance. Appending a <code>Reader&lt;String&gt;</code> fails. Passing one existential to a generic function may <strong>implicitly open</strong> it for that call. The compiler treats the contained value as some particular conformer and carries that identity as far as it can. Unrelated containers do not automatically open to the same type. An invariant generic result containing the opened type also may be unable to escape, because a bare existential cannot represent every such generic relationship. A single opened <code>any Equatable</code> is not permission to compare it to another dynamically chosen <code>any Equatable</code> of unknown concrete type. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0335-existential-any.md">SE-0335 existential <code>any</code></a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0352-implicit-open-existentials.md">SE-0352 implicitly opened existentials</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0353-constrained-existential-types.md">SE-0353 constrained existentials</a></p>
+<p>When a constructor chooses between different concrete types in two ordinary branches, decide whether the domain is closed. A <code>ReaderMode</code> enum can conform to <code>Reader</code> once, store distinct payloads, and switch in its witness. Both branches then construct the same concrete enum type, so an opaque result fits. A plug-in registry whose implementations grow independently usually needs an existential. Use manual erasure when you have an extra behavior to provide, such as a normalization rule, an adapted associated type relationship, or a specific stable interface for storage. A wrapper whose only role is to delegate every requirement may duplicate what <code>any</code> already supplies.</p>
+<p>A protocol <strong>requirement</strong> gets a witness in the conformance. Methods declared only in an extension are statically selected from the available type information. Consider a default method <code>summary()</code> in <code>extension Reader</code>, and a concrete <code>Fixed.summary()</code> with the same signature. A caller through a generic <code>R: Reader</code> sees the extension operation unless <code>summary()</code> is a requirement of <code>Reader</code>. Then the conformance can witness it with an implementation and dispatch through the witness. This is where claims of “extensible” should turn into an explicit list of override points. Keep default implementations on genuinely derived behavior and put each required variation in the protocol. <a href="https://docs.swift.org/swift-book/documentation/the-swift-programming-language/protocols/">Swift protocols</a></p>
+</section>
+<section id="conditional-conformance-and-protocol-refinement" class="level3">
+<h3><a href="#conditional-conformance-and-protocol-refinement">Conditional conformance and protocol refinement</a></h3>
+<p><code>extension CacheKey: Hashable where Value: Hashable</code> makes <code>Hashable</code> available when the stored value can support it. Conditional conformance is a promise about a type family. Overloading a concrete member for <code>where Value: Hashable</code> adds an operation for a subset of that family. It does not make the whole type conform. Protocol refinement such as <code>RandomAccessCollection: BidirectionalCollection</code> strengthens both contract and algorithmic opportunities. Asking for <code>RandomAccessCollection</code> buys constant-time index displacement, which APIs such as binary partition search can use. Asking for <code>Collection</code> alone buys repeatable traversal and reusable indices. A <code>Sequence</code> can consume an input and need no repeatable traversal. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0143-conditional-conformances.md">SE-0143 conditional conformances</a>, <a href="https://github.com/swiftlang/swift/blob/swift-6.4.4-RELEASE/stdlib/public/core/Collection.swift">Swift Collection source</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T.Type</code> and <code>T.self</code></td>
+<td>Metatype type and concrete metatype expression respectively.</td>
+</tr>
+<tr>
+<td><code>(any P).Type</code></td>
+<td>Metatype of the existential container. Its value is <code>(any P).self</code>.</td>
+</tr>
+<tr>
+<td><code>any P.Type</code></td>
+<td>Existential for metatypes of concrete conforming types. Each instance can identify a different conformer.</td>
+</tr>
+</tbody>
+</table></div>
+</section>
+</section>
+<section id="packs-and-value-generics" class="level2">
+<h2><span class="num">04</span> <a href="#packs-and-value-generics">Packs and value generics</a></h2>
+<p>An ordinary generic <code>T</code> varies a type. <code>[T]</code> varies the runtime count of elements with the same static type. A parameter pack <code>each T</code> varies the number and types of generic inputs while preserving the identity of each position. An integer generic varies a compile-time value. Reach for each only when that axis matters.</p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">struct</span> Field<span class="op">&lt;</span><span class="dt">Root</span>, <span class="dt">Value</span><span class="op">&gt;</span> <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">path</span><span class="op">:</span> KeyPath<span class="op">&lt;</span>Root<span class="op">,</span> Value<span class="op">&gt;</span>
+
+    <span class="kw">func</span> <span class="fu">read</span><span class="op">(</span><span class="va">_</span> <span class="va">root</span><span class="op">:</span> <span class="dt">Root</span><span class="op">)</span> -&gt; <span class="fu">Value</span> <span class="op">{</span> root<span class="op">[</span>keyPath<span class="op">:</span> path<span class="op">]</span> <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">func</span> <span class="fu">readFields</span><span class="op">&lt;</span><span class="dt">Root</span>, <span class="dt">each</span> <span class="dt">Value</span><span class="op">&gt;(</span>
+    <span class="va">_</span> <span class="va">root</span><span class="op">:</span> <span class="dt">Root</span><span class="op">,</span>
+    <span class="va">_</span> <span class="va">fields</span><span class="op">:</span> <span class="dt">repeat</span> <span class="va">Field</span>&lt;<span class="va">Root</span><span class="op">,</span> <span class="va">each</span> <span class="va">Value</span>&gt;
+<span class="op">)</span> -&gt; <span class="op">(</span><span class="va">repeat</span> <span class="va">each</span> <span class="va">Value</span><span class="op">)</span> <span class="op">{</span>
+    <span class="op">(</span><span class="cf">repeat</span> <span class="op">(</span>each fields<span class="op">).</span>read<span class="op">(</span>root<span class="op">))</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> Tile <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">name</span><span class="op">:</span> String
+    <span class="kw">let</span> <span class="va">samples</span><span class="op">:</span> Int
+    <span class="kw">let</span> <span class="va">opaque</span><span class="op">:</span> Bool
+<span class="op">}</span>
+
+<span class="kw">let</span> <span class="va">tile</span> <span class="op">=</span> Tile<span class="op">(</span>name<span class="op">:</span> <span class="st">&quot;north&quot;</span><span class="op">,</span> samples<span class="op">:</span> <span class="dv">64</span><span class="op">,</span> opaque<span class="op">:</span> <span class="kw">true</span><span class="op">)</span>
+<span class="kw">let</span> <span class="va">fields</span> <span class="op">=</span> readFields<span class="op">(</span>tile<span class="op">,</span> Field<span class="op">(</span>path<span class="op">:</span> \<span class="op">.</span>name<span class="op">),</span> Field<span class="op">(</span>path<span class="op">:</span> \<span class="op">.</span>samples<span class="op">),</span> Field<span class="op">(</span>path<span class="op">:</span> \<span class="op">.</span>opaque<span class="op">))</span></code></pre></div>
+<p>The result is <code>(String, Int, Bool)</code>, with values <code>("north", 64, true)</code>. A second call can ask for two fields. Each expansion substitutes one element type in its matching expression. The expansion evaluates its operand for every pack position. It may call a generated specialization or a generic implementation, as decided by the compiler. A <code>repeat</code> expansion involving two packs in the same pattern implies a common shape. Pair fields with transforms of matching input type under one expansion when the relation belongs in the signature. A tuple with an expansion can carry a pack-shaped result, while <code>[Any]</code> loses the positional relationships and relies on casts at recovery. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0393-parameter-packs.md">SE-0393 value and type parameter packs</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0398-variadic-types.md">SE-0398 variadic types</a></p>
+<p>Pack iteration means applying a common operation to each position where the local is generic over that position. A loop can return when it encounters a failure, or append every error and continue. A tuple expansion is a natural way to <strong>produce</strong> a tuple. Pack iteration is a natural way to execute a common check, short-circuit, or accumulate a homogeneous summary from heterogeneous inputs. A pack-shaped <code>combine&lt;each Value, E: Error&gt;(_ results: repeat Result&lt;each Value, E&gt;)</code> can use <code>for result in repeat each results</code> to gather failures in argument order. If no failures exist, <code>(repeat try (each results).get())</code> reconstructs the success tuple. The sweep is what makes accumulation possible. A single expansion of <code>try .get()</code> would fail at the first throwing position. The second sweep visits already materialized results and does not rerun the work that produced them. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0408-pack-iteration.md">SE-0408 pack iteration</a></p>
+<p>A <strong>value generic</strong> relates dimensions when the caller knows them statically. <code>InlineArray&lt;4, Float&gt;</code> carries its count as part of its type. The spelling <code>[4 of Float]</code> names the same kind of fixed-size storage. <code>InlineArray</code> places element storage inline in its own representation. It can live in a heap-allocated object, so inline means relative to its enclosing value. A generic <code>let count: Int</code> allows you to repeat the same dimension in the input and output type. The supported integer-generic grammar is smaller than general dependent types. Avoid assuming a type can spell an arbitrary product of two size parameters. If an extent arrives from a file at runtime, carry it in a value and use an appropriate dynamic buffer or a separate conversion at a known size boundary. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0452-integer-generic-parameters.md">SE-0452 integer generic parameters</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0453-vector.md">SE-0453 InlineArray</a></p>
+<p>The experimental <code>LiteralExpressions</code> flag extends selected compiler-evaluated integer contexts, including raw enum values and section initializers, to a restricted grammar of integer literals, integer operators and references to other eligible constants. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0531-literal-expressions.md">SE-0531 Literal Expressions</a></p>
+</section>
+<section id="state-and-capability-algebra" class="level2">
+<h2><span class="num">05</span> <a href="#state-and-capability-algebra">State and capability algebra</a></h2>
+<p>A runtime transition relation over <code>(Phase, Event)</code> can encode dependent payloads, a legal-domain projection, and a typed refusal in one exhaustive expression. An effects interpreter can execute the result without a second copy of the transition table.</p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">struct</span> Report<span class="op">:</span> <span class="dt">Sendable</span> <span class="op">{</span>
+    <span class="kw">enum</span> Phase<span class="op">:</span> <span class="dt">Equatable</span><span class="op">,</span> <span class="dt">Sendable</span> <span class="op">{</span>
+        <span class="cf">case</span> draft
+        <span class="cf">case</span> published<span class="op">(</span>revision<span class="op">:</span> Int<span class="op">)</span>
+        <span class="cf">case</span> withdrawn<span class="op">(</span>previousRevision<span class="op">:</span> Int<span class="op">,</span> reason<span class="op">:</span> String<span class="op">)</span>
+    <span class="op">}</span>
+
+    <span class="kw">enum</span> Event<span class="op">:</span> <span class="dt">Equatable</span><span class="op">,</span> <span class="dt">Sendable</span> <span class="op">{</span>
+        <span class="cf">case</span> publish<span class="op">(</span>revision<span class="op">:</span> Int<span class="op">)</span>
+        <span class="cf">case</span> withdraw<span class="op">(</span>reason<span class="op">:</span> String<span class="op">)</span>
+    <span class="op">}</span>
+
+    <span class="kw">struct</span> Refusal<span class="op">:</span> <span class="dt">Error</span> <span class="op">{</span>
+        <span class="kw">let</span> <span class="va">phase</span><span class="op">:</span> Phase
+        <span class="kw">let</span> <span class="va">event</span><span class="op">:</span> Event
+    <span class="op">}</span>
+
+    <span class="kw">let</span> <span class="va">title</span><span class="op">:</span> String
+    <span class="kw">let</span> <span class="va">phase</span><span class="op">:</span> Phase
+
+    <span class="kw">func</span> <span class="fu">applying</span><span class="op">(</span><span class="va">_</span> <span class="va">event</span><span class="op">:</span> <span class="dt">Event</span><span class="op">)</span> <span class="kw">throws</span><span class="op">(</span><span class="va">Refusal</span><span class="op">)</span> -&gt; <span class="fu">Self</span> <span class="op">{</span>
+        <span class="kw">let</span> <span class="va">next</span><span class="op">:</span> Phase <span class="op">=</span> <span class="cf">switch</span> <span class="op">(</span>phase<span class="op">,</span> event<span class="op">)</span> <span class="op">{</span>
+        <span class="cf">case</span> <span class="kw">let</span> (.<span class="va">draft</span><span class="op">,</span> <span class="op">.</span>publish<span class="op">(</span>revision<span class="op">))</span> <span class="kw">where</span> revision <span class="op">&gt;</span> <span class="dv">0</span><span class="op">:</span>
+            <span class="op">.</span>published<span class="op">(</span>revision<span class="op">:</span> revision<span class="op">)</span>
+        <span class="cf">case</span> <span class="kw">let</span> (.<span class="va">published</span><span class="op">(</span>revision<span class="op">),</span> <span class="op">.</span>withdraw<span class="op">(</span>reason<span class="op">)):</span>
+            <span class="op">.</span>withdrawn<span class="op">(</span>previousRevision<span class="op">:</span> revision<span class="op">,</span> reason<span class="op">:</span> reason<span class="op">)</span>
+        <span class="kw">default</span><span class="op">:</span>
+            <span class="kw">throw</span> Refusal<span class="op">(</span>phase<span class="op">:</span> phase<span class="op">,</span> event<span class="op">:</span> event<span class="op">)</span>
+        <span class="op">}</span>
+        <span class="kw">return</span> Self<span class="op">(</span>title<span class="op">:</span> title<span class="op">,</span> phase<span class="op">:</span> next<span class="op">)</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+<p>A withdrawal from revision <code>12</code> carries that revision into its destination state. A draft withdrawal returns typed refusal containing the rejected edge. To return a plan, give each successful transition a product of destination and effects. Its interpreter owns commit, retries, and reconciliation.</p>
+<p>The <code>default</code> arm encodes a uniform policy for all other combinations. If adding a new phase should force every transition to be reconsidered at compile time, enumerate the rejected rows as explicit patterns. In a cross-product of states and events, grouped patterns can express the uniform rows while retaining exhaustiveness. <code>@unknown default</code> serves a separate purpose with imported resilient enums. It handles future cases while preserving diagnostics for known unhandled ones. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0380-if-switch-expressions.md">SE-0380 if and switch expressions</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0192-non-exhaustive-enums.md">SE-0192 non-exhaustive enums</a></p>
+<section id="put-the-phase-in-the-type-when-the-caller-already-knows-it" class="level3">
+<h3><a href="#put-the-phase-in-the-type-when-the-caller-already-knows-it">Put the phase in the type when the caller already knows it</a></h3>
+<p>A dynamic sum works for a report loaded from disk in any phase. A phantom stage works for a caller building a batch in a known order. Here the stage is a type parameter without a corresponding stored field.</p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">enum</span> Collecting <span class="op">{}</span>
+<span class="kw">enum</span> Finished <span class="op">{}</span>
+
+<span class="kw">struct</span> Batch<span class="op">&lt;</span><span class="dt">Stage</span><span class="op">&gt;:</span> <span class="op">~</span>Copyable <span class="op">{</span>
+    <span class="kw">private</span> <span class="kw">var</span> <span class="va">rows</span><span class="op">:</span> <span class="op">[</span>String<span class="op">]</span>
+
+    <span class="kw">private</span> <span class="kw">init</span><span class="op">(</span>rows<span class="op">:</span> <span class="op">[</span>String<span class="op">])</span> <span class="op">{</span> <span class="kw">self</span><span class="op">.</span>rows <span class="op">=</span> rows <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">extension</span> Batch <span class="kw">where</span> Stage <span class="op">==</span> Collecting <span class="op">{</span>
+    <span class="kw">init</span><span class="op">()</span> <span class="op">{</span> <span class="kw">self</span><span class="op">.</span><span class="kw">init</span><span class="op">(</span>rows<span class="op">:</span> <span class="op">[])</span> <span class="op">}</span>
+
+    <span class="kw">mutating</span> <span class="kw">func</span> <span class="fu">append</span><span class="op">(</span><span class="va">_</span> <span class="va">row</span><span class="op">:</span> <span class="dt">String</span><span class="op">)</span> <span class="op">{</span> rows<span class="op">.</span>append<span class="op">(</span>row<span class="op">)</span> <span class="op">}</span>
+
+    consuming <span class="kw">func</span> <span class="fu">finish</span><span class="op">()</span> -&gt; <span class="fu">Batch</span><span class="op">&lt;</span><span class="dt">Finished</span><span class="op">&gt;</span> <span class="op">{</span>
+        Batch<span class="op">&lt;</span>Finished<span class="op">&gt;(</span>rows<span class="op">:</span> rows<span class="op">)</span>
+    <span class="op">}</span>
+<span class="op">}</span>
+
+<span class="kw">extension</span> Batch <span class="kw">where</span> Stage <span class="op">==</span> Finished <span class="op">{</span>
+    consuming <span class="kw">func</span> <span class="fu">intoRows</span><span class="op">()</span> -&gt; [<span class="fu">String</span>] <span class="op">{</span> rows <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+<p><code>finish()</code> changes the stage in its result, and <code>consuming</code> ends use of this noncopyable instance. The caller can create a second collecting batch intentionally. It cannot take the old instance back after finishing it or append to the finished one. A hypothetical <code>struct Batch&lt;Stage&gt;</code> with default copyability would still restrict methods by stage, while leaving a copied collecting value usable. Value copyability is a separate design decision from state modeling. Use the noncopyable variant when duplicate authority over a resource or transition would be a bug. Keep the enum when runtime case inspection, snapshotting, or editing many records is the point.</p>
+</section>
+<section id="name-the-invariant-and-its-scope" class="level3">
+<h3><a href="#name-the-invariant-and-its-scope">Name the invariant and its scope</a></h3>
+<p>A <code>PageNumber</code> says every instance satisfies its numeric range. A <code>Tagged&lt;Report, UUID&gt;</code> says a report ID cannot accidentally be supplied where a user ID goes. It does not establish that a given report ID exists in a database. A generation-tagged handle can detect slot reuse in an arena at runtime. If a handle also needs identity for a particular arena instance, store that arena identity or use a scoped view. A phantom type such as <code>Handle&lt;Kind&gt;</code> distinguishes kinds at compile time while two separate arenas of the same kind still share their static type. <a href="https://github.com/pointfreeco/swift-tagged">Swift Tagged</a></p>
+<p>The same distinction applies to a key path. <code>WritableKeyPath&lt;Document, Value&gt;</code> proves the types at either end of the path. It says nothing about whether a document is editable under a given business policy. Encode stable structural facts in types. Supply current, reversible, or external facts to the operation that owns the decision. A typed primitive with a private initializer is only as strong as all entry points, including decoding. When a raw value must be nonzero, a decoding path must create it through the same construction policy. An autogenerated decoder stores decoded fields directly unless the type or its representation changes that behavior. <a href="https://developer.apple.com/documentation/foundation/encoding-and-decoding-custom-types">Swift encoding custom types</a></p>
+</section>
+</section>
+<section id="traversal-and-expression-costs" class="level2">
+<h2><span class="num">06</span> <a href="#traversal-and-expression-costs">Traversal and expression costs</a></h2>
+<p>Lazy operators defer per-element work and can repeat it on subsequent traversal. A fused reduction pays one traversal and its accumulator’s storage. A stable top <code>k</code> needs a tie-breaker plus a bounded selection structure or a full sort when <code>k</code> approaches input size. Grouping materializes key-indexed storage when it must support later random access. <a href="https://github.com/apple/swift-algorithms">Swift Algorithms</a>, <a href="https://github.com/apple/swift-collections/tree/main/Sources/HeapModule">Swift Collections Heap</a></p>
+<section id="recursion-schemes" class="level3">
+<h3><a href="#recursion-schemes">Recursion schemes</a></h3>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift">indirect <span class="kw">enum</span> Query <span class="op">{</span>
+    <span class="cf">case</span> text<span class="op">(</span>String<span class="op">)</span>
+    <span class="cf">case</span> negated<span class="op">(</span>Query<span class="op">)</span>
+    <span class="cf">case</span> all<span class="op">([</span>Query<span class="op">])</span>
+
+    <span class="kw">func</span> <span class="fu">folded</span><span class="op">&lt;</span><span class="dt">Output</span><span class="op">&gt;(</span>
+        <span class="va">text</span><span class="op">:</span> <span class="op">(</span><span class="dt">String</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="dt">Output</span><span class="op">,</span>
+        <span class="va">negated</span><span class="op">:</span> <span class="op">(</span><span class="dt">Output</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="dt">Output</span><span class="op">,</span>
+        <span class="va">all</span><span class="op">:</span> <span class="op">(</span>[<span class="dt">Output</span>]<span class="op">)</span> <span class="op">-&gt;</span> <span class="dt">Output</span>
+    <span class="op">)</span> -&gt; <span class="fu">Output</span> <span class="op">{</span>
+        <span class="cf">switch</span> <span class="kw">self</span> <span class="op">{</span>
+        <span class="cf">case</span> <span class="kw">let</span> .<span class="va">text</span><span class="op">(</span>term<span class="op">):</span> text<span class="op">(</span>term<span class="op">)</span>
+        <span class="cf">case</span> <span class="kw">let</span> .<span class="va">negated</span><span class="op">(</span>child<span class="op">):</span> negated<span class="op">(</span>child<span class="op">.</span>folded<span class="op">(</span>text<span class="op">:</span> text<span class="op">,</span> negated<span class="op">:</span> negated<span class="op">,</span> all<span class="op">:</span> all<span class="op">))</span>
+        <span class="cf">case</span> <span class="kw">let</span> .<span class="va">all</span><span class="op">(</span>children<span class="op">):</span> all<span class="op">(</span>children<span class="op">.</span>map <span class="op">{</span> $<span class="fl">0.</span>folded<span class="op">(</span>text<span class="op">:</span> text<span class="op">,</span> negated<span class="op">:</span> negated<span class="op">,</span> all<span class="op">:</span> all<span class="op">)</span> <span class="op">})</span>
+        <span class="op">}</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+<p>A <strong>fold</strong> interprets the recursion in the input, one case at a time. With <code>text</code> returning <code>1</code>, <code>negated</code> adding <code>1</code>, and <code>all</code> adding one to the maximum depth of its children, <code>.all([.text("moss"), .negated(.text("fern"))])</code> returns <code>3</code>. A renderer over the same tree instead returns text for the two terms, brackets the negation as needed, and joins the children. An <strong>unfold</strong> generates a sequence or tree from state and a next-step operation, such as pulling pages until a cursor becomes <code>nil</code>. A <strong>scan</strong> returns the intermediate accumulations. A <strong>traverse</strong> applies a fallible, asynchronous, or other effectful function across a structure and returns the resulting shape or effect failure policy. A <strong>zip</strong> aligns positions and commonly stops at the shorter input. Say if a length mismatch is a domain failure.</p>
+<p>The fold above eagerly calls all child interpretations before passing their outputs to <code>all</code>. A Boolean interpreter that should stop on the first false child needs a short-circuiting visitor or a different fold algebra. Replacing <code>all</code> with an arbitrary closure does not undo the work already done by <code>map</code>. For large depth, use an explicit stack and a documented traversal order. A custom array-backed tree with parent or child indices may also avoid a recursively retained object chain. Choose recursion when the domain bounds depth. Choose an explicit worklist when input controls depth or resumable traversal matters.</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>What the caller needs</th>
+<th>Shape to request</th>
+<th>Cost or invariant to name</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Samples in timed windows</td>
+<td>Lazy count windows, or a stateful time-window operator</td>
+<td>Index category, tail behavior, and whether overlap duplicates work</td>
+</tr>
+<tr>
+<td>Runs with the same adjacent key</td>
+<td>Adjacent chunking</td>
+<td>Equal keys separated by another key form distinct runs</td>
+</tr>
+<tr>
+<td>One group per key globally</td>
+<td>Grouping into a dictionary or ordered dictionary</td>
+<td>Distinct-key memory, output order, and failure on invalid keys</td>
+</tr>
+<tr>
+<td>First location in sorted data</td>
+<td>Partition point or binary search</td>
+<td>Monotonic predicate and indexed random access for logarithmic steps</td>
+</tr>
+<tr>
+<td>Several top candidates</td>
+<td>Bounded heap, or full sort when many items are returned</td>
+<td><code>O(n log k)</code> selection, then ordering selected results, with tie policy</td>
+</tr>
+<tr>
+<td>Content backed by another owner</td>
+<td><code>Substring</code>, <code>ArraySlice</code>, or <code>Span</code></td>
+<td>Retained backing storage for ordinary slices, scoped lifetime for a span</td>
+</tr>
+<tr>
+<td>Text highlighting after normalization</td>
+<td>Source-range mapping with an explicit index space</td>
+<td>Original <code>String.Index</code> positions and the unit used by the matching engine</td>
+</tr>
+</tbody>
+</table></div>
+<p>Case folding and normalization can expand or merge text. Store a provenance mapping from normalized ranges back to original indices, then compose it with the match ranges. Swift <code>String.Index</code>, Unicode scalar offsets, UTF-8 offsets, UTF-16 offsets, and grapheme clusters inhabit different coordinate systems. Pick a representation once at the boundary, then preserve it through the algorithm. <a href="https://docs.swift.org/swift-book/documentation/the-swift-programming-language/stringsandcharacters/">Swift Strings and Characters</a></p>
+</section>
+</section>
+<section id="typed-effects-and-failure" class="level2">
+<h2><span class="num">07</span> <a href="#typed-effects-and-failure">Typed effects and failure</a></h2>
+<p>Typed throws is strong when caller and callee share a recovery vocabulary. A small parser can throw <code>.missingVersion</code>, <code>.invalidVersion</code>, or <code>.unsupportedVersion</code>. The caller can switch on the concrete error type and decide which case is repairable. A general host integration may need to propagate errors from frameworks or new plug-ins as <code>any Error</code>. A library that promises one domain error can wrap a foreign error with enough context to preserve its cause. Converting every error to a string deletes structure. Turning every error into a public variant can couple the caller to private implementation details. Draw the boundary where recovery behavior changes. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0413-typed-throws.md">SE-0413 typed throws</a></p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">enum</span> NumberError<span class="op">:</span> <span class="dt">Error</span><span class="op">,</span> <span class="dt">Equatable</span> <span class="op">{</span>
+    <span class="cf">case</span> badNumber<span class="op">(</span>String<span class="op">)</span>
+    <span class="cf">case</span> outOfRange<span class="op">(</span>Int<span class="op">)</span>
+<span class="op">}</span>
+
+<span class="kw">func</span> <span class="fu">level</span><span class="op">(</span><span class="va">_</span> <span class="va">text</span><span class="op">:</span> <span class="dt">String</span><span class="op">)</span> <span class="kw">throws</span><span class="op">(</span><span class="va">NumberError</span><span class="op">)</span> -&gt; <span class="fu">Int</span> <span class="op">{</span>
+    <span class="cf">switch</span> Int<span class="op">(</span>text<span class="op">)</span> <span class="op">{</span>
+    <span class="cf">case</span> <span class="kw">let</span> <span class="va">value</span><span class="op">?</span> <span class="kw">where</span> <span class="op">(</span><span class="fl">0.</span><span class="op">.</span><span class="fl">.100</span><span class="op">).</span>contains<span class="op">(</span>value<span class="op">):</span> value
+    <span class="cf">case</span> <span class="kw">let</span> <span class="va">value</span><span class="op">?:</span> <span class="kw">throw</span> <span class="op">.</span>outOfRange<span class="op">(</span>value<span class="op">)</span>
+    <span class="cf">case</span> <span class="kw">nil</span><span class="op">:</span> <span class="kw">throw</span> <span class="op">.</span>badNumber<span class="op">(</span>text<span class="op">)</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+<p><code>level("120")</code> throws <code>.outOfRange(120)</code> and <code>level("?")</code> throws <code>.badNumber("?")</code>. An erased error can preserve the underlying value for a dynamic cast but loses static exhaustiveness. A generic effect parameter can preserve the original effect through one layer. <code>Failure == Never</code> is the nonthrowing specialization. Widening from one concrete cause to several sources requires a deliberate sum type or an erased open set.</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>throws(E)</code></td>
+<td>Function effect whose error type is statically part of the contract. Changes to a public error type can affect caller exhaustiveness.</td>
+</tr>
+<tr>
+<td><code>throws(any Error)</code></td>
+<td>Open error effect. Interoperation with unknown implementation errors and common middleware.</td>
+</tr>
+<tr>
+<td><code>throws(Never)</code></td>
+<td>Empty error effect. A call requires no error handler or <code>try</code>.</td>
+</tr>
+<tr>
+<td><code>rethrows</code></td>
+<td>Conditional effect tied to invoking throwing parameters under language restrictions. A generic <code>throws(E)</code> additionally names the type and can preserve it through data.</td>
+</tr>
+<tr>
+<td><code>do throws(E)</code></td>
+<td>Gives an explicit thrown error type to statements in a <code>do</code> block, useful for closure inference and error patterns.</td>
+</tr>
+<tr>
+<td><code>catch let failure as E</code></td>
+<td>Dynamic discrimination of an erased failure. An unmatched error needs a propagation or handling path.</td>
+</tr>
+<tr>
+<td><code>catch .variant(let payload)</code></td>
+<td>Pattern dispatch when the concrete error type and case are known. Catch guards can leave values unhandled.</td>
+</tr>
+<tr>
+<td><code>Result&lt;Success, Failure&gt;</code></td>
+<td>Reifies one outcome as ordinary data for deferred observation, storage, parallel collection, or aggregation.</td>
+</tr>
+<tr>
+<td><code>Result(catching:)</code></td>
+<td>Captures a throwing function while preserving its failure parameter. Async overloads arrived in Swift 6.4.</td>
+</tr>
+<tr>
+<td><code>Result.get()</code></td>
+<td>Moves the stored failure back into <code>throws(Failure)</code> when consumed according to the applicable overload.</td>
+</tr>
+<tr>
+<td>Applicative accumulation</td>
+<td>Independent fields each produce an outcome. Collect all failures before constructing the aggregate product.</td>
+</tr>
+<tr>
+<td>Error precedence</td>
+<td>Ordering rule for concurrent or layered errors. Completion order, input order, and domain priority give different output.</td>
+</tr>
+<tr>
+<td>Error reconciliation</td>
+<td>Combine primary and cleanup outcomes. Four input pairs exist even when the success of cleanup is <code>Void</code>.</td>
+</tr>
+<tr>
+<td><code>CancellationError</code></td>
+<td>Conventional thrown cancellation signal. <code>Task.cancel()</code> sets cooperative state. The API determines its failure channel.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A four-case reconciliation closes a subtle resource bug. If both the main operation and cleanup fail, throwing from cleanup alone replaces the primary cause. If cleanup failure is discarded, a successful operation can be reported while its user-visible commit failed. A tuple switch over <code>(Result&lt;Value, E&gt;, Result&lt;Void, E&gt;)</code> models all four outcomes and can call an injected <code>(E, E) -&gt; E</code> only on dual failure. <code>withTaskCancellationShield</code> keeps an already-cancelled task from short-circuiting the async cleanup region. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0504-task-cancellation-shields.md">SE-0504 cancellation shields</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0530-async-result-support.md">SE-0530 async Result</a></p>
+<section id="preserve-failures-at-a-concurrent-join" class="level3">
+<h3><a href="#preserve-failures-at-a-concurrent-join">Preserve failures at a concurrent join</a></h3>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">protocol</span> Loader<span class="op">&lt;</span><span class="dt">Value</span>, <span class="dt">Failure</span><span class="op">&gt;:</span> <span class="dt">Sendable</span> <span class="op">{</span>
+    associatedtype Value<span class="op">:</span> Sendable
+    associatedtype Failure<span class="op">:</span> Error
+
+    <span class="kw">func</span> <span class="fu">load</span><span class="op">()</span> <span class="fu">async</span> <span class="kw">throws</span><span class="op">(</span><span class="va">Failure</span><span class="op">)</span> -&gt; <span class="fu">Value</span>
+<span class="op">}</span>
+
+<span class="kw">func</span> <span class="fu">loadBothCaptured</span><span class="op">&lt;</span><span class="dt">L</span><span class="op">:</span> <span class="dt">Loader</span>, <span class="dt">R</span><span class="op">:</span> <span class="dt">Loader</span><span class="op">&gt;(</span>
+    <span class="va">_</span> <span class="va">left</span><span class="op">:</span> <span class="dt">L</span><span class="op">,</span>
+    <span class="va">_</span> <span class="va">right</span><span class="op">:</span> <span class="dt">R</span>
+<span class="op">)</span> <span class="fu">async</span> <span class="kw">throws</span><span class="op">(</span><span class="va">L</span>.<span class="va">Failure</span><span class="op">)</span> -&gt; <span class="op">(</span><span class="va">left</span><span class="op">:</span> <span class="dt">L</span>.<span class="va">Value</span><span class="op">,</span> <span class="va">right</span><span class="op">:</span> <span class="dt">R</span>.<span class="va">Value</span><span class="op">)</span>
+<span class="kw">where</span> <span class="fu">L</span><span class="op">.</span><span class="fu">Failure</span> <span class="op">==</span> R<span class="op">.</span>Failure <span class="op">{</span>
+    <span class="cf">async</span> <span class="kw">let</span> <span class="va">first</span> <span class="op">=</span> Result<span class="op">(</span>catching<span class="op">:</span> left<span class="op">.</span>load<span class="op">)</span>
+    <span class="cf">async</span> <span class="kw">let</span> <span class="va">second</span> <span class="op">=</span> Result<span class="op">(</span>catching<span class="op">:</span> right<span class="op">.</span>load<span class="op">)</span>
+    <span class="kw">let</span> (<span class="va">a</span><span class="op">,</span> b<span class="op">)</span> <span class="op">=</span> <span class="cf">await</span> <span class="op">(</span>first<span class="op">,</span> second<span class="op">)</span>
+    <span class="kw">return</span> <span class="op">(</span><span class="cf">try</span> a<span class="op">.</span><span class="kw">get</span><span class="op">(),</span> <span class="cf">try</span> b<span class="op">.</span><span class="kw">get</span><span class="op">())</span>
+<span class="op">}</span></code></pre></div>
+<p>The two <code>Loader</code> witnesses can differ in success type and share <code>Failure</code>. The throwing operations become <code>Result</code> inside their respective children, so the join preserves each concrete failure channel without relying on throw-type inference at the <code>async let</code> read. Both children are observed before the left-first error policy runs. A first-failure policy requires different control flow. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0317-async-let.md">SE-0317 async let</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0530-async-result-support.md">SE-0530 async Result</a></p>
+</section>
+</section>
+<section id="ownership-and-lifetime-dependencies" class="level2">
+<h2><span class="num">08</span> <a href="#ownership-and-lifetime-dependencies">Ownership and lifetime dependencies</a></h2>
+<p>Identity, uniqueness, mutability, lifetime, and isolation are independent. A <code>Span&lt;Int&gt;</code> can be copied as a view while it remains dependent on its storage. A unique owning box can outlive the binding that created it if its ownership moves. A borrowed class instance may still denote shared mutable state. Noncopyability prevents the duplication of that Swift value, and a separately exposed native handle may still alias the resource. Swift’s access checker governs exclusivity to locations. Its ownership system governs uses of values. Nonescapability preserves dependencies on an origin. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0390-noncopyable-structs-and-enums.md">SE-0390 noncopyable structs and enums</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0446-non-escapable.md">SE-0446 nonescapable types</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0447-span-access-shared-contiguous-storage.md">SE-0447 spans</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~Copyable</code></td>
+<td>Suppression of implicit <code>Copyable</code>. A struct or enum can model a uniquely owned capability. A generic declaration can accept both families.</td>
+</tr>
+<tr>
+<td>Conditional <code>Copyable</code></td>
+<td>Makes a generic wrapper copyable only for the payload types satisfying the conformance requirements.</td>
+</tr>
+<tr>
+<td><code>borrowing</code></td>
+<td>Callee gains a nonconsuming parameter use. Explicit duplication may still be possible when the type is <code>Copyable</code>.</td>
+</tr>
+<tr>
+<td><code>consuming</code></td>
+<td>Callee takes ownership. A copyable argument can be implicitly copied when the caller still uses it.</td>
+</tr>
+<tr>
+<td><code>consume</code></td>
+<td>Ends use of that binding by moving its current value. Consuming one field can partially initialize a containing value until the field is replaced.</td>
+</tr>
+<tr>
+<td><code>copy</code></td>
+<td>Explicitly requests a copy of a copyable value. A byte-for-byte duplication is a separate representation property.</td>
+</tr>
+<tr>
+<td><code>inout</code></td>
+<td>Exclusive mutable access plus writeback semantics. A computed property can use a temporary when the accessor supplies no direct mutable projection.</td>
+</tr>
+<tr>
+<td><code>borrowing func</code></td>
+<td>Receiver is used without being consumed, subject to what its members and storage allow.</td>
+</tr>
+<tr>
+<td><code>consuming func</code></td>
+<td>Receiver ownership becomes the method’s responsibility, enabling a terminal operation or a phase transformation.</td>
+</tr>
+<tr>
+<td><code>~Escapable</code></td>
+<td>Suppresses the default. A dependent value may be returned only under an allowed dependence. An unconstrained <code>Any</code> box loses the guarantee.</td>
+</tr>
+<tr>
+<td>Lifetime dependence</td>
+<td>Associates a result with one or more sources. The call site checks whether the result outlives them.</td>
+</tr>
+<tr>
+<td><code>@lifetime(borrow source)</code> / <code>@_lifetime(borrow source)</code></td>
+<td>Borrow dependence preserves the result’s single origin. Swift library interfaces can serialize different spellings behind <code>LifetimeDependence</code>, <code>Lifetimes</code> and related feature guards. Custom source authoring remains toolchain-dependent.</td>
+</tr>
+<tr>
+<td><code>@_lifetime(copy source)</code></td>
+<td>Experimental propagation of source dependencies when a view is derived from another view. Avoids claiming a borrow of an intermediate binding when ownership depends on its origin.</td>
+</tr>
+<tr>
+<td>Scoped callback</td>
+<td>Temporarily lends a projection through a nonescaping closure. Its result can remain generic even while access to the lent storage is bounded.</td>
+</tr>
+<tr>
+<td><code>Span&lt;Element&gt;</code></td>
+<td>Bounded, non-owning view of initialized contiguous elements. The underlying owner remains alive for the view.</td>
+</tr>
+<tr>
+<td><code>MutableSpan&lt;Element&gt;</code></td>
+<td>Exclusive mutable view over initialized elements. Conversions and storage accesses remain specific to its owner and lifetime.</td>
+</tr>
+<tr>
+<td><code>OutputSpan&lt;Element&gt;</code></td>
+<td>Tracks initialization of output storage so initialization and destruction know which elements are live.</td>
+</tr>
+<tr>
+<td><code>RawSpan</code></td>
+<td>Byte-oriented view for parsing and contiguous raw data. Endianness and document encoding still belong to the protocol.</td>
+</tr>
+<tr>
+<td><code>MutableRawSpan</code></td>
+<td>Modifies bytes under a bounded exclusive access. Raw storage can have stronger invariants when it backs an already typed value.</td>
+</tr>
+<tr>
+<td><code>UTF8Span</code></td>
+<td>A UTF-8-specific view with validity-related APIs. Byte offsets still differ from grapheme positions.</td>
+</tr>
+<tr>
+<td><code>Ref&lt;Value&gt;</code></td>
+<td>Swift 6.4 first-class borrowed projection to a value. It carries lifetime constraints when stored or passed.</td>
+</tr>
+<tr>
+<td><code>MutableRef&lt;Value&gt;</code></td>
+<td>First-class mutable projection with exclusivity. Treat its scope as part of the API.</td>
+</tr>
+<tr>
+<td><code>Optional.take()</code></td>
+<td>Extracts the stored value and leaves <code>nil</code>. Handy for ownership transfer from a container or exchange slot.</td>
+</tr>
+<tr>
+<td><code>Optional</code> borrowing access</td>
+<td>Swift 6.4 allows inspecting or updating a noncopyable payload without consuming the entire optional through the newly introduced forms.</td>
+</tr>
+<tr>
+<td><code>BitwiseCopyable</code></td>
+<td>Storage can be copied bitwise under the language’s contract. Valid bit patterns, endianness and stable wire layout remain separate.</td>
+</tr>
+<tr>
+<td><code>ConvertibleFromBytes</code></td>
+<td>Opts into safe interpretation by the 6.4 raw-span loading family. Each load still has a bounds contract.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A four-byte fixed header illustrates the split between malformed input and a memory bug. The caller supplies an initialized slice. The decoder defines wire order, requires the four bytes, and produces an owned scalar that can escape the input.</p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="kw">enum</span> FrameError<span class="op">:</span> <span class="dt">Error</span> <span class="op">{</span>
+    <span class="cf">case</span> missingHeader<span class="op">(</span>actualBytes<span class="op">:</span> Int<span class="op">)</span>
+    <span class="cf">case</span> unsupportedVersion<span class="op">(</span>UInt8<span class="op">)</span>
+<span class="op">}</span>
+
+<span class="kw">struct</span> FrameHeader<span class="op">:</span> <span class="dt">Equatable</span> <span class="op">{</span>
+    <span class="kw">let</span> <span class="va">version</span><span class="op">:</span> UInt8
+    <span class="kw">let</span> <span class="va">flags</span><span class="op">:</span> UInt8
+    <span class="kw">let</span> <span class="va">payloadCount</span><span class="op">:</span> UInt16
+<span class="op">}</span>
+
+<span class="kw">func</span> <span class="fu">decodeHeader</span><span class="op">(</span><span class="va">_</span> <span class="va">bytes</span><span class="op">:</span> <span class="dt">Span</span>&lt;<span class="va">UInt8</span>&gt;<span class="op">)</span> <span class="kw">throws</span><span class="op">(</span><span class="va">FrameError</span><span class="op">)</span> -&gt; <span class="fu">FrameHeader</span> <span class="op">{</span>
+    <span class="cf">switch</span> bytes<span class="op">.</span>count <span class="op">{</span>
+    <span class="cf">case</span> <span class="op">..&lt;</span><span class="dv">4</span><span class="op">:</span> <span class="kw">throw</span> <span class="op">.</span>missingHeader<span class="op">(</span>actualBytes<span class="op">:</span> bytes<span class="op">.</span>count<span class="op">)</span>
+    <span class="kw">default</span><span class="op">:</span>
+        <span class="cf">switch</span> bytes<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">{</span>
+        <span class="cf">case</span> <span class="dv">1</span><span class="op">:</span> FrameHeader<span class="op">(</span>version<span class="op">:</span> <span class="dv">1</span><span class="op">,</span> flags<span class="op">:</span> bytes<span class="op">[</span><span class="dv">1</span><span class="op">],</span> payloadCount<span class="op">:</span> UInt16<span class="op">(</span>bytes<span class="op">[</span><span class="dv">2</span><span class="op">])</span> <span class="op">&lt;&lt;</span> <span class="dv">8</span> <span class="op">|</span> UInt16<span class="op">(</span>bytes<span class="op">[</span><span class="dv">3</span><span class="op">]))</span>
+        <span class="cf">case</span> <span class="kw">let</span> <span class="va">version</span><span class="op">:</span> <span class="kw">throw</span> <span class="op">.</span>unsupportedVersion<span class="op">(</span>version<span class="op">)</span>
+        <span class="op">}</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+<p>Input <code>01 80 01 02</code> yields <code>version = 1</code>, <code>flags = 128</code>, and <code>payloadCount = 258</code>. A buffer of length three yields the specified domain error before a subscript. This function validates the header width and version, while a full frame decoder must compare payload length to the remaining bytes before creating a payload view. If decoding returned a borrowed payload span, its result would need the source lifetime through a suitable span operation, dependent result, or scoped callback. A parser over memory-mapped data must ensure the mapped owner remains live even when parsing is conceptually pure. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0507-borrow-accessors.md">SE-0507 borrow/mutate accessors</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0519-ref-mutableref-types.md">SE-0519 Ref and MutableRef</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0525-rawspan-safe-loading-api.md">SE-0525 safe raw span loading</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0532-optional-noncopyable-improvements.md">SE-0532 noncopyable Optional improvements</a></p>
+</section>
+<section id="accessors-and-storage-projection" class="level2">
+<h2><span class="num">09</span> <a href="#accessors-and-storage-projection">Accessors and storage projection</a></h2>
+<p>Copy-in/copy-out access can be correct yet expensive. A getter that returns an array followed by a setter may make uniqueness fail while the temporary and backing storage are both references to the same buffer, forcing a copy. A mutable projection can hand the caller a directly exclusive view of the element and perform writeback at the right level. Separately, a borrowing projection can expose a noncopyable field for reading. New accessor spellings make these implementations part of source semantics, where older code often used underscore-prefixed forms. <a href="https://forums.swift.org/t/prospective-vision-accessors/76707">Accessors vision</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0474-yielding-accessors.md">SE-0474 yielding accessors</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0507-borrow-accessors.md">SE-0507 borrow and mutate</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>get async throws(E)</code></td>
+<td>Effectful read. Available for appropriate read-only members rather than a general async mutable accessor.</td>
+</tr>
+<tr>
+<td><code>mutating get</code></td>
+<td>A value read mutates its receiver, usually affecting access on a <code>let</code> binding.</td>
+</tr>
+<tr>
+<td><code>nonmutating set</code></td>
+<td>Writes without mutating the enclosing value binding, often via an interior reference or an external storage mechanism.</td>
+</tr>
+<tr>
+<td><code>yielding borrow</code></td>
+<td>Coroutine accessor yields a borrowed value. Implementation can do pre- and post-yield work under the borrow.</td>
+</tr>
+<tr>
+<td><code>yielding mutate</code></td>
+<td>Coroutine accessor yields unique mutable access. Useful for scoped writeback or cleanup.</td>
+</tr>
+<tr>
+<td><code>_read</code></td>
+<td>Older underscored borrowing-coroutine spelling, found in library source. It is a distinct maturity tier from the standardized spelling.</td>
+</tr>
+<tr>
+<td><code>_modify</code></td>
+<td>Older underscored yielding mutable accessor used in standard collections and wrappers.</td>
+</tr>
+<tr>
+<td><code>borrow</code></td>
+<td>Introduced in Swift 6.4 for direct borrowing access. It suits projections whose storage dependency can be delivered without a post-yield continuation.</td>
+</tr>
+<tr>
+<td><code>mutate</code></td>
+<td>Introduced in Swift 6.4 for direct mutable access to backing storage. Use yielding access when the provider has deferred work.</td>
+</tr>
+<tr>
+<td><code>init</code> accessor</td>
+<td>Initializes backing storage for a property that participates in definite initialization. It can translate between a public façade and private stored fields.</td>
+</tr>
+<tr>
+<td><code>@storageRestrictions</code></td>
+<td>Declares which stored variables an <code>init</code> accessor initializes or accesses. Initialization order remains observable to the definite-initialization analysis.</td>
+</tr>
+<tr>
+<td>Writeback</td>
+<td>Reconciliation after mutable access ends, for example storing a modified computed field into another representation.</td>
+</tr>
+<tr>
+<td>Access path</td>
+<td>Chain of projections from root to field. Every step can strengthen, materialize, or cut off the next access.</td>
+</tr>
+<tr>
+<td>Overlapping <code>inout</code></td>
+<td>Two simultaneous exclusive accesses alias storage. Swift diagnoses or dynamically traps depending on proof available.</td>
+</tr>
+<tr>
+<td><code>swap(&amp;a[i], &amp;a[j])</code></td>
+<td>May overlap one array variable even at distinct indices. <code>swapAt</code> is the array’s operation expressing both indices under one access.</td>
+</tr>
+<tr>
+<td>Static exclusivity</td>
+<td>Compile-time proof or diagnostic for access that the compiler can see.</td>
+</tr>
+<tr>
+<td>Dynamic exclusivity</td>
+<td>Runtime tracking for access whose aliasing cannot be established statically.</td>
+</tr>
+<tr>
+<td>Interior mutability</td>
+<td>Mutation behind a reference or synchronization boundary. A <code>let</code> binding to the wrapper alone does not freeze referents.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A noncopyable handle arena can expose <code>read&lt;Output: ~Copyable&gt;(_ key: Handle, _ use: (borrowing Value) -&gt; Output) throws(LookupError) -&gt; Output</code>. A mutating counterpart can temporarily take the payload, give exclusive mutable access and write it back. Extending the mutating body to <code>throws(E)</code> requires writeback on failure. Slot generation rejects keys after reuse, while arena identity rejects a key from another arena even if its slot and generation coincide. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0176-enforce-exclusive-access-to-memory.md">SE-0176 exclusive access</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0400-init-accessors.md">SE-0400 init accessors</a></p>
+</section>
+<section id="allocation-and-collection-architecture" class="level2">
+<h2><span class="num">10</span> <a href="#allocation-and-collection-architecture">Allocation and collection architecture</a></h2>
+<p>Choose a representation by the actual topology of ownership and traversal. Multiple retained snapshots favor COW or persistent storage. Growable exclusive storage fits <code>UniqueArray</code>. Statically known extent fits <code>InlineArray</code>. The fixed runtime-extent <code>RigidArray</code> of SE-0527 is a distinct design with more limited public exposure. Each API has different constraints on index, element transport, contiguity and lifetime. A small view can retain a large base. A lazily traversed sequence can still allocate in its transforms. The cost model belongs to the whole path from owner to consumer. <a href="https://www.swift.org/blog/swift-6.4-released/">Swift 6.4 memory and collection additions</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0527-rigidarray-uniquearray.md">SE-0527 RigidArray and UniqueArray</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Iterable</code></td>
+<td>Swift 6.4 borrowing iteration surface for modern owners and views. On Apple platforms its public interface is available in the OS 27 generation, with reparenting and lifetime support. A conformer can preserve both element ownership and typed <code>Failure</code>.</td>
+</tr>
+<tr>
+<td><code>BorrowingIteratorProtocol&lt;Element, Failure&gt;</code></td>
+<td>Supplies borrowed element projections. A consumer must account for validity across advancement or iterator destruction.</td>
+</tr>
+<tr>
+<td><code>ContiguousArray</code></td>
+<td>Contiguous native storage representation and predictable native element path, with a different bridging contract from <code>Array</code>.</td>
+</tr>
+<tr>
+<td><code>InlineArray</code></td>
+<td>Inline fixed-size storage whose extent is an integer generic argument. Copies can move the element payload itself.</td>
+</tr>
+<tr>
+<td><code>RigidArray</code> / <code>_RigidArray</code></td>
+<td>SE-0527 fixed runtime-extent owner for noncopyable elements. Xcode 27.3 exposes <code>_RigidArray</code> as internal in the standard-library interface. Public proposal syntax alone does not make it a supported public type on that SDK.</td>
+</tr>
+<tr>
+<td><code>UniqueArray</code></td>
+<td>Exclusive growable allocation for copyable or noncopyable elements. A growth can still reallocate and move elements.</td>
+</tr>
+<tr>
+<td><code>UniqueBox</code></td>
+<td>Unique heap object holding a value, including a move-only value, without shared-reference ARC semantics for the box.</td>
+</tr>
+<tr>
+<td><code>isKnownUniquelyReferenced</code></td>
+<td>Conditional query of strong uniqueness for COW implementation. A true result under aliased concurrent access does not license unsynchronized mutation.</td>
+</tr>
+<tr>
+<td><code>reserveCapacity</code></td>
+<td>Changes growth behavior without changing logical count. Cost can include allocation and movement before any append.</td>
+</tr>
+<tr>
+<td>Geometric growth</td>
+<td>Amortizes repeated append. A growth step can remain linear in current element count.</td>
+</tr>
+<tr>
+<td><code>withContiguousStorageIfAvailable</code></td>
+<td>Conditional contiguous storage access, scoped through a callback. The result indicates capability of the actual representation.</td>
+</tr>
+<tr>
+<td><code>UnsafeBufferPointer</code></td>
+<td>Borrowed pointer and count with externally upheld lifetime and initialization. Respect its scoped construction and optimization-dependent checking.</td>
+</tr>
+<tr>
+<td><code>withTemporaryAllocation</code></td>
+<td>Swift 6.4 scoped initialized scratch storage with automatic cleanup and safe access APIs. Storage strategy is implementation-dependent.</td>
+</tr>
+<tr>
+<td><code>ManagedBuffer</code></td>
+<td>Header plus tail-allocated elements in a custom ARC-managed class. The type owns initialization, deinitialization, and COW policy.</td>
+</tr>
+<tr>
+<td><code>Deque</code></td>
+<td>Swift Collections double-ended queue, with ring-buffer behavior suited to pushes and pops at both ends.</td>
+</tr>
+<tr>
+<td><code>Heap</code></td>
+<td>Swift Collections min-max heap for extremal access. Iteration through underlying storage does not imply sorted order.</td>
+</tr>
+<tr>
+<td><code>OrderedDictionary</code></td>
+<td>Hash-based lookup with stable insertion order and indexed positional access.</td>
+</tr>
+<tr>
+<td><code>TreeDictionary</code></td>
+<td>Persistent hash-tree value semantics from Swift Collections. Mutations can retain shared unchanged branches.</td>
+</tr>
+<tr>
+<td><code>RangeSet</code></td>
+<td>A union of disjoint ranges, preserving index-space semantics without enumerating covered elements.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Array</code> of a noncopyable resource used to drive custom ownership containers. <code>UniqueArray</code> and borrowing iteration can now represent that storage without making a class per resource or copying resources out of an array. The source-level shape still matters. A projection held across append can conflict with reallocation. A read-only span into a buffer across the code that consumes the owning buffer ties those paths together. Expose independent owned results to code that must outlive reallocation. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0516-borrowing-sequence.md">SE-0516 Iterable</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0517-uniquebox.md">SE-0517 UniqueBox</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0524-span-temporary-allocation.md">SE-0524 temporary spans</a>, <a href="https://github.com/apple/swift-collections">Swift Collections</a></p>
+</section>
+<section id="isolation-and-region-transfer" class="level2">
+<h2><span class="num">11</span> <a href="#isolation-and-region-transfer">Isolation and region transfer</a></h2>
+<p>Isolation belongs to callable types and conformances as well as values. An actor-isolated method can satisfy a protocol whose conformance is isolated to that actor. A nonisolated generic algorithm can use such a witness only when the constraints and isolation context permit it. A <code>Sendable</code> payload, a <code>SendableMetatype</code>, and the isolation of a witness table express separate obligations. The runtime can instantiate a generic specialization or an existential container whose members are still subject to their conformance’s actor. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0470-isolated-conformances.md">SE-0470 isolated conformances</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>nonisolated</code></td>
+<td>Callable independently of the enclosing actor. It cannot freely use mutable state owned by that actor.</td>
+</tr>
+<tr>
+<td><code>nonisolated(nonsending)</code></td>
+<td>An async operation stays on the caller’s isolation. Available where supported by the Swift 6.2 changes.</td>
+</tr>
+<tr>
+<td><code>NonisolatedNonsendingByDefault</code></td>
+<td>Upcoming feature changes the implied executor semantics of plain nonisolated async functions in the module.</td>
+</tr>
+<tr>
+<td><code>@concurrent</code></td>
+<td>Explicitly runs an async function away from an actor on the generic executor. Actor-bound parameters and results need a legal boundary crossing.</td>
+</tr>
+<tr>
+<td><code>isolated actor: A</code></td>
+<td>Borrows one actor’s isolation into a function. That function can perform synchronous isolated operations on it once entered.</td>
+</tr>
+<tr>
+<td><code>#isolation</code></td>
+<td>Expression representing the caller’s isolation for APIs that accept <code>(any Actor)?</code> with an isolated parameter.</td>
+</tr>
+<tr>
+<td><code>@isolated(any)</code></td>
+<td>Function value carries runtime isolation information with the closure. Its type records that isolation can vary per value.</td>
+</tr>
+<tr>
+<td>Global actor–isolated conformance</td>
+<td><code>T: @MainActor P</code> isolates use of the conformance, independently of operations on <code>T</code> that have other isolation.</td>
+</tr>
+<tr>
+<td><code>InferIsolatedConformances</code></td>
+<td>Upcoming feature infers isolation in eligible conformance contexts. Explicit signatures keep public intent stable across target settings.</td>
+</tr>
+<tr>
+<td><code>SendableMetatype</code></td>
+<td>Constraint concerning whether the metatype and conformance use can cross isolation under Swift’s rules. Related by implication to <code>Sendable</code>, with a different subject.</td>
+</tr>
+<tr>
+<td>Isolation region</td>
+<td>Compiler abstraction groups values that can alias or share non-sendable state, then reasons about connection and transfer.</td>
+</tr>
+<tr>
+<td>Disconnected region</td>
+<td>A region provably disconnected from actor/global state and subsequent caller use. It can be sent even when its contents are non-<code>Sendable</code>.</td>
+</tr>
+<tr>
+<td><code>sending</code> parameter or result</td>
+<td>Requires isolation-safe transfer. Using an alias after transfer can invalidate the very same transfer.</td>
+</tr>
+<tr>
+<td><code>@unchecked Sendable</code></td>
+<td>Lifts the compiler-verified audit to a programmer assertion. Synchronizing all access paths is part of its correctness.</td>
+</tr>
+<tr>
+<td><code>nonisolated(unsafe)</code></td>
+<td>Opts a declaration out of isolation enforcement. It neither establishes thread safety nor changes the storage’s semantics.</td>
+</tr>
+<tr>
+<td><code>@preconcurrency</code> import</td>
+<td>Migration accommodation for older API annotations. It does not change where callbacks actually execute.</td>
+</tr>
+<tr>
+<td>Actor reentrancy</td>
+<td>Other actor jobs may run when a method suspends. Any pre-suspension fact that mutable actor state can invalidate needs reconciliation at commit.</td>
+</tr>
+<tr>
+<td>Executor hopping</td>
+<td>Resumption on required executor rather than an invariant OS thread across suspension.</td>
+</tr>
+<tr>
+<td>Actor inheritance of isolation</td>
+<td>A child closure may inherit lexical actor context where API attributes support that. Structured lifetime, task-local inheritance, and executor preference are separate rules.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A reentrant cache assigns separate authority to read a running task’s result and to publish it. The reservation identifies the generation of one key without counters or synchronized clocks. The actor’s dictionary holds the current generation. Across <code>await</code>, the caller retains its own reservation and can commit only if it is still current.</p>
+<div class="listing"><pre class="sourceCode swift"><code class="sourceCode swift"><span class="cf">actor</span> SingleFlight<span class="op">&lt;</span>Key<span class="op">:</span> Hashable <span class="op">&amp;</span> Sendable<span class="op">,</span> Value<span class="op">:</span> Sendable<span class="op">,</span> Failure<span class="op">:</span> Error<span class="op">&gt;</span> <span class="op">{</span>
+    <span class="kw">private</span> <span class="kw">final</span> <span class="kw">class</span> Reservation<span class="op">:</span> <span class="dt">Sendable</span> <span class="op">{}</span>
+    <span class="kw">private</span> <span class="kw">typealias</span> Outcome <span class="op">=</span> Result<span class="op">&lt;</span>Value<span class="op">,</span> Failure<span class="op">&gt;</span>
+    <span class="kw">private</span> <span class="kw">typealias</span> Work <span class="op">=</span> Task<span class="op">&lt;</span>Outcome<span class="op">,</span> Never<span class="op">&gt;</span>
+
+    <span class="kw">private</span> <span class="kw">enum</span> Entry <span class="op">{</span>
+        <span class="cf">case</span> pending<span class="op">(</span>Reservation<span class="op">,</span> Work<span class="op">)</span>
+        <span class="cf">case</span> present<span class="op">(</span>Value<span class="op">)</span>
+    <span class="op">}</span>
+
+    <span class="kw">private</span> <span class="kw">var</span> <span class="va">entries</span><span class="op">:</span> <span class="op">[</span>Key<span class="op">:</span> Entry<span class="op">]</span> <span class="op">=</span> <span class="op">[:]</span>
+    <span class="kw">private</span> <span class="kw">let</span> <span class="va">load</span><span class="op">:</span> <span class="at">@Sendable</span> <span class="op">(</span>Key<span class="op">)</span> <span class="cf">async</span> <span class="kw">throws</span><span class="op">(</span>Failure<span class="op">)</span> <span class="op">-&gt;</span> Value
+
+    <span class="kw">init</span><span class="op">(</span>load<span class="op">:</span> <span class="at">@escaping</span> <span class="at">@Sendable</span> <span class="op">(</span>Key<span class="op">)</span> <span class="cf">async</span> <span class="kw">throws</span><span class="op">(</span>Failure<span class="op">)</span> <span class="op">-&gt;</span> Value<span class="op">)</span> <span class="op">{</span>
+        <span class="kw">self</span><span class="op">.</span>load <span class="op">=</span> load
+    <span class="op">}</span>
+
+    <span class="kw">func</span> <span class="fu">read</span><span class="op">(</span><span class="va">_</span> <span class="va">key</span><span class="op">:</span> <span class="dt">Key</span><span class="op">)</span> <span class="fu">async</span> <span class="kw">throws</span><span class="op">(</span><span class="va">Failure</span><span class="op">)</span> -&gt; <span class="fu">Value</span> <span class="op">{</span>
+        <span class="cf">switch</span> entries<span class="op">[</span>key<span class="op">]</span> <span class="op">{</span>
+        <span class="cf">case</span> <span class="op">.</span>present<span class="op">(</span><span class="kw">let</span> <span class="va">value</span><span class="op">)?:</span> <span class="kw">return</span> value
+        <span class="cf">case</span> <span class="op">.</span>pending<span class="op">(</span><span class="kw">let</span> <span class="va">reservation</span><span class="op">,</span> <span class="kw">let</span> <span class="va">work</span><span class="op">)?:</span>
+            <span class="kw">return</span> <span class="cf">try</span> <span class="cf">await</span> resolve<span class="op">(</span>key<span class="op">,</span> reservation<span class="op">:</span> reservation<span class="op">,</span> work<span class="op">:</span> work<span class="op">)</span>
+        <span class="cf">case</span> <span class="kw">nil</span><span class="op">:</span>
+            <span class="kw">let</span> <span class="va">reservation</span> <span class="op">=</span> Reservation<span class="op">()</span>
+            <span class="kw">let</span> <span class="va">work</span> <span class="op">=</span> Task <span class="op">{</span> <span class="op">[</span>load<span class="op">]</span> <span class="cf">in</span>
+                <span class="cf">await</span> Result<span class="op">(</span>catching<span class="op">:</span> <span class="op">{</span> <span class="op">()</span> <span class="cf">async</span> <span class="kw">throws</span><span class="op">(</span>Failure<span class="op">)</span> <span class="op">-&gt;</span> Value <span class="cf">in</span> <span class="cf">try</span> <span class="cf">await</span> load<span class="op">(</span>key<span class="op">)</span> <span class="op">})</span>
+            <span class="op">}</span>
+            entries<span class="op">[</span>key<span class="op">]</span> <span class="op">=</span> <span class="op">.</span>pending<span class="op">(</span>reservation<span class="op">,</span> work<span class="op">)</span>
+            <span class="kw">return</span> <span class="cf">try</span> <span class="cf">await</span> resolve<span class="op">(</span>key<span class="op">,</span> reservation<span class="op">:</span> reservation<span class="op">,</span> work<span class="op">:</span> work<span class="op">)</span>
+        <span class="op">}</span>
+    <span class="op">}</span>
+
+    <span class="kw">func</span> <span class="fu">invalidate</span><span class="op">(</span><span class="va">_</span> <span class="va">key</span><span class="op">:</span> <span class="dt">Key</span><span class="op">)</span> <span class="op">{</span> entries<span class="op">[</span>key<span class="op">]</span> <span class="op">=</span> <span class="kw">nil</span> <span class="op">}</span>
+
+    <span class="kw">private</span> <span class="kw">func</span> <span class="fu">resolve</span><span class="op">(</span><span class="va">_</span> <span class="va">key</span><span class="op">:</span> <span class="dt">Key</span><span class="op">,</span> <span class="va">reservation</span><span class="op">:</span> <span class="dt">Reservation</span><span class="op">,</span> <span class="va">work</span><span class="op">:</span> <span class="dt">Work</span><span class="op">)</span> <span class="fu">async</span> <span class="kw">throws</span><span class="op">(</span><span class="va">Failure</span><span class="op">)</span> -&gt; <span class="fu">Value</span> <span class="op">{</span>
+        <span class="kw">let</span> <span class="va">outcome</span> <span class="op">=</span> <span class="cf">await</span> work<span class="op">.</span>value
+        <span class="cf">switch</span> entries<span class="op">[</span>key<span class="op">]</span> <span class="op">{</span>
+        <span class="cf">case</span> <span class="op">.</span>pending<span class="op">(</span><span class="kw">let</span> <span class="va">current</span><span class="op">,</span> _<span class="op">)?</span> <span class="kw">where</span> current <span class="op">===</span> reservation<span class="op">:</span>
+            entries<span class="op">[</span>key<span class="op">]</span> <span class="op">=</span> <span class="cf">try</span><span class="op">?</span> outcome<span class="op">.</span>map<span class="op">(</span>Entry<span class="op">.</span>present<span class="op">).</span><span class="kw">get</span><span class="op">()</span>
+        <span class="kw">default</span><span class="op">:</span> <span class="op">()</span>
+        <span class="op">}</span>
+        <span class="kw">return</span> <span class="cf">try</span> outcome<span class="op">.</span><span class="kw">get</span><span class="op">()</span>
+    <span class="op">}</span>
+<span class="op">}</span></code></pre></div>
+<p><code>read(A)</code> creates <code>T1</code>. A parallel read joins <code>T1</code> while its reservation remains current. Invalidation removes that entry, and the next read creates <code>T2</code>. <code>T1</code> can still deliver its own outcome to existing waiters, while its reservation fails the commit pattern. A <code>T2</code> failure leaves the key absent for retry and preserves the typed failure for every joined waiter. The publication path projects success to an optional entry. The return path observes the original outcome. This policy deliberately gives the entry and its waiters independent lifetimes. Cancelling the shared work on invalidation or tracking per-waiter cancellation changes that policy and requires a distinct terminal outcome or waiter count. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0306-actors.md">SE-0306 actors and reentrancy</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0414-region-based-isolation.md">SE-0414 region-based isolation</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0430-transferring-parameters-and-results.md">SE-0430 <code>sending</code></a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0461-async-function-isolation.md">SE-0461 async isolation</a></p>
+</section>
+<section id="cancellation-registration-and-time" class="level2">
+<h2><span class="num">12</span> <a href="#cancellation-registration-and-time">Cancellation, registration, and time</a></h2>
+<p>An async bridge has at least four independently arriving events: installation of a continuation, successful registration of the foreign request, completion, and cancellation. Completion can happen synchronously inside registration. Cancellation can happen before the closure begins. A synchronous registration callback may cause an earlier completion to race the return of its cancellation token. A one-shot bridge therefore needs a state machine rather than a <code>Bool</code>. Resume outside the critical section after atomically extracting the sole resumption right. Keep a terminal result if no waiter exists. When a token arrives after cancellation, release or cancel it exactly once. Duplicate callback policy depends on the foreign API. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0300-continuation.md">SE-0300 continuations</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0528-noncopyable-continuation.md">SE-0528 noncopyable continuation</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0564-split-continuations.md">SE-0564 split continuations</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>async let</code></td>
+<td>Fixed structured children. Unused children are cancelled and joined when their scope exits.</td>
+</tr>
+<tr>
+<td><code>withTaskGroup</code></td>
+<td>Dynamic structured children whose scope waits for all children. Iteration yields completion order.</td>
+</tr>
+<tr>
+<td><code>withThrowingTaskGroup</code></td>
+<td>A child error becomes visible when its result is consumed. Propagation out of the body cancels outstanding work before joining.</td>
+</tr>
+<tr>
+<td><code>addTaskUnlessCancelled</code></td>
+<td>Avoids spawning a new child when the group is already cancelled. Child cooperation still controls completion latency.</td>
+</tr>
+<tr>
+<td>Discarding task group</td>
+<td>Usually preferable when children contribute only effects and the caller does not need a result queue. Throwing variants have distinct error propagation behavior.</td>
+</tr>
+<tr>
+<td><code>Task { … }</code></td>
+<td>Unstructured handle with context inheritance supplied by its initializer. Outliving the lexical block is possible.</td>
+</tr>
+<tr>
+<td><code>Task.detached</code></td>
+<td>Creates independent unstructured work without the usual inherited actor context or task-local values.</td>
+</tr>
+<tr>
+<td><code>Task.immediate</code></td>
+<td>Swift 6.2 task initializer begins synchronously in the caller context as permitted by isolation, potentially running effects before its handle is returned.</td>
+</tr>
+<tr>
+<td><code>withTaskCancellationHandler</code></td>
+<td>Cancellation callback can run before or concurrently with operation. Its synchronous body cannot await an actor round trip before recording cancellation.</td>
+</tr>
+<tr>
+<td><code>withTaskCancellationShield</code></td>
+<td>Scoped masking of cancellation in Swift 6.4, useful for required cleanup. End of shield restores normal cancellation observation.</td>
+</tr>
+<tr>
+<td>Async <code>defer</code></td>
+<td>Swift 6.4 allows deferred suspension. Enclosing scope waits for completion of cleanup and cancellation remains its own policy.</td>
+</tr>
+<tr>
+<td><code>CheckedContinuation</code></td>
+<td>Dynamically diagnoses invalid continuation use. Type checking alone does not resolve competing completion and cancellation.</td>
+</tr>
+<tr>
+<td><code>Continuation&lt;Value, Failure&gt;</code></td>
+<td>Swift 6.4 noncopyable, typed continuation represents a single-use resumption capability. Synchronizing competing events is still required.</td>
+</tr>
+<tr>
+<td><code>ContinuationWaiter</code></td>
+<td>Swift 6.5 branch split wait capability. Cancellation can be installed on the waiter after registration, so the handler can address the actual registration.</td>
+</tr>
+<tr>
+<td><code>resumeSynchronously</code></td>
+<td>Swift 6.5 branch resumption can offer the current serial executor to the resumed task. A matching execution context can inline work, changing reentrancy assumptions.</td>
+</tr>
+<tr>
+<td><code>ContinuousClock</code></td>
+<td>Monotonic passage including system suspension. Choose it for physical elapsed time and deadlines intended to expire while suspended.</td>
+</tr>
+<tr>
+<td><code>SuspendingClock</code></td>
+<td>Monotonic passage that pauses while the machine is asleep. Use when sleeping time should not consume the budget.</td>
+</tr>
+<tr>
+<td><code>Clock.Instant</code></td>
+<td>Type-specific instant, compared and advanced using its own clock and duration relation.</td>
+</tr>
+<tr>
+<td>Absolute deadline</td>
+<td>One instant consuming a shared budget across retries and nested phases. Relative timeouts recreated per phase can extend the total.</td>
+</tr>
+<tr>
+<td><code>withTaskCancellationScope</code></td>
+<td>Swift 6.5 branch cancellation local to a nested scope without the separate task identity of a child.</td>
+</tr>
+<tr>
+<td><code>withDeadline(in:)</code></td>
+<td>Swift 6.5 branch deadline cancels its scope. A nested nearer deadline wins. An operation still has to cooperate.</td>
+</tr>
+<tr>
+<td>Priority escalation</td>
+<td>Scheduling hint that can propagate to dependencies. Swift 6.5 branch installs an initial escalation callback to close the observe/register race.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A race between a request and a timer has two outcomes and one resource lifetime. Suppose the timer wins at 50 ms and invokes <code>group.cancelAll()</code>. If the request is waiting on a continuation that neither cancellation nor completion resumes, the group cannot return. If a runnable loop ignores cancellation, the scope still joins it. A race that needs bounded caller latency must have cancellable underlying work or deliberately move its lifetime outside the scope with explicit retention, late-result disposition, and cleanup. <code>.cancelAll()</code> is a signal, and <code>await</code> of scope completion is the join. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0472-task-start-synchronously-on-caller-context.md">SE-0472 immediate task start</a>, <a href="https://www.swift.org/blog/swift-6.4-released/">SE-0493 async <code>defer</code></a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0504-task-cancellation-shields.md">SE-0504 cancellation shields</a>, <a href="https://github.com/swiftlang/swift/blob/release/6.5.x/CHANGELOG.md">6.5 branch changelog</a></p>
+</section>
+<section id="async-streams-and-executors" class="level2">
+<h2><span class="num">13</span> <a href="#async-streams-and-executors">Async streams and executors</a></h2>
+<p>A stream carries its delivery contract independently of which actor runs the consumer. A notification observer with dropping semantics, a work queue with backpressure, and a replayable state stream need different types or configuration. If one upstream value races a consumer cancellation, define whether that item remains deliverable, becomes dropped, or transfers to another consumer. <code>AsyncStream</code> wrapping synchronous callbacks does not suspend a synchronous <code>yield</code>. <code>AsyncChannel.send</code> supplies a suspending operation where producer code can participate in backpressure. <a href="https://github.com/apple/swift-async-algorithms">Swift Async Algorithms</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0314-async-stream.md">SE-0314 AsyncStream</a>, <a href="https://github.com/swiftlang/swift/blob/swift-6.4.4-RELEASE/stdlib/public/Concurrency/AsyncStream.swift">Swift AsyncStream source</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AsyncSequence&lt;Element, Failure&gt;</code></td>
+<td>Pull-based suspension at the iterator. Sequence construction and iteration need distinct lifetime and isolation contracts.</td>
+</tr>
+<tr>
+<td><code>next(isolation:)</code></td>
+<td>Iterator admits caller isolation through the Swift 6 async-iteration design. This matters for non-sendable iterators crossing suspension.</td>
+</tr>
+<tr>
+<td><code>AsyncStream</code> / <code>AsyncThrowingStream</code></td>
+<td>Callback-adaptable production using a continuation and queue policy. Multiple consumers do not imply broadcast.</td>
+</tr>
+<tr>
+<td><code>YieldResult</code></td>
+<td>Reports enqueuing, dropping, or termination. Discarding it can erase demand or shutdown behavior.</td>
+</tr>
+<tr>
+<td><code>onTermination</code></td>
+<td>Upstream unregister/cleanup hook. Design it for the actual call context and relationship to producer completion or consumer cancellation.</td>
+</tr>
+<tr>
+<td><code>AsyncChannel</code></td>
+<td>Third-party-package primitive in Swift Async Algorithms. Sender suspension models consumer demand.</td>
+</tr>
+<tr>
+<td>Broadcast</td>
+<td>Independent subscriptions with per-subscriber cursors or buffering. Determine retention under a permanently slow consumer.</td>
+</tr>
+<tr>
+<td><code>SerialExecutor</code></td>
+<td>Enqueue interface for mutually exclusive actor jobs and current-context reasoning. An executor can serialize without pinning to one physical thread.</td>
+</tr>
+<tr>
+<td><code>UnownedSerialExecutor</code></td>
+<td>Runtime executor reference that does not retain its owner. An actor must ensure executor lifetime.</td>
+</tr>
+<tr>
+<td><code>TaskExecutor</code></td>
+<td>Scheduling resource used as an executor preference for work eligible for that preference. Actor isolation can still require its own executor.</td>
+</tr>
+<tr>
+<td><code>ExecutorJob</code></td>
+<td>Owned scheduled job value. The executor must honor its single execution and lifetime contracts.</td>
+</tr>
+<tr>
+<td><code>assumeIsolated</code></td>
+<td>Runtime assertion or context-based synchronous bridge into existing isolation, as allowed by the declaration. It performs no actor hop.</td>
+</tr>
+<tr>
+<td><code>SerialExecutor.checkIsolated</code> / <code>isIsolatingCurrentContext</code></td>
+<td>Custom executor participation in runtime isolation agreement. Correctness depends on actual context and target runtime support.</td>
+</tr>
+<tr>
+<td>Cooperative executor</td>
+<td>Runtime expects tasks to yield through suspension rather than synchronously blocking worker threads on work that needs those workers.</td>
+</tr>
+<tr>
+<td><code>Mutex&lt;Value&gt;</code></td>
+<td>Synchronous exclusive protection for a value over a lexical callback. A suspension cannot hold this lock across unrelated work.</td>
+</tr>
+<tr>
+<td><code>Atomic&lt;Value&gt;</code></td>
+<td>Individual atomic operations with explicit memory-ordering APIs. A relation spanning multiple independent atomic locations still needs a synchronization design.</td>
+</tr>
+<tr>
+<td>Acquire/release</td>
+<td>Inter-thread visibility establishes a happens-before relationship when paired according to atomic rules. Individually atomic relaxed operations do not establish that ordering.</td>
+</tr>
+</tbody>
+</table></div>
+<p>On a bounded callback feed, dropping <code>finished</code> behind data may strand a state machine. Distinguish a terminal signal carried by <code>finish()</code> from application-level end markers carried as elements. A relay that serves each observer at its own pace can store a monotonically increasing ordinal and use one cursor per observer. To bound memory when a consumer falls irrecoverably behind, define its resubscription point or error and specify when producers release the evicted elements. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0353-constrained-existential-types.md">SE-0353 constrained existential types</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0433-mutex.md">SE-0433 synchronous mutual exclusion</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0471-SerialExecutor-isIsolated.md">SE-0471 custom serial executor isolation</a></p>
+</section>
+<section id="constraint-solving-sil-and-resilience" class="level2">
+<h2><span class="num">14</span> <a href="#constraint-solving-sil-and-resilience">Constraint solving, SIL, and resilience</a></h2>
+<p>Swift generic compilation keeps type information in two places. A generic signature records canonical parameters and requirements, and the compiled function can receive metadata and witnesses to execute with an unknown concrete instantiation. Specialization substitutes concrete types and can remove witness calls, boxes, and generic value operations when implementations are visible. A protocol-oriented interface is therefore neither a promise of monomorphization nor a promise of dynamic dispatch on every use. The difference between logical erasure and physical allocation is similarly important. A native value existential can store a small value inline in its buffer. Larger or more strongly aligned values may require separate storage on the ABI in question. <a href="https://download.swift.org/docs/assets/generics.pdf">Implementing Swift Generics</a>, <a href="https://github.com/swiftlang/swift/blob/main/docs/ABI/TypeMetadata.rst">Swift ABI metadata</a>, <a href="https://github.com/swiftlang/swift/blob/main/docs/ABI/TypeLayout.rst">Swift ABI layout</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Constraint locator</td>
+<td>Solver trail identifying the subexpression or relation that produced a constraint. Diagnostics can identify a failed overload far from the source of ambiguity.</td>
+</tr>
+<tr>
+<td>Overload disjunction</td>
+<td>A choice among candidate declarations. Contextual type and earlier unambiguous operations can narrow it before the solver explores combinations.</td>
+</tr>
+<tr>
+<td>Generic signature</td>
+<td>Canonical description of parameters and requirements, including conformance, superclass, same-type and related constraints.</td>
+</tr>
+<tr>
+<td>Requirement Machine</td>
+<td>Swift compiler’s rewrite-system infrastructure for generic requirements, normal forms, and implications.</td>
+</tr>
+<tr>
+<td>Archetype</td>
+<td>Compiler representation for an abstract type constrained by a generic context. Opened existential archetypes have identity local to the opening.</td>
+</tr>
+<tr>
+<td>Substitution map</td>
+<td>Relates generic parameters and conformance requirements to actual substituted types and evidence.</td>
+</tr>
+<tr>
+<td>Conformance descriptor</td>
+<td>Runtime record describing a type–protocol conformance and conditional requirements. Distinct from the witness table instantiated for use.</td>
+</tr>
+<tr>
+<td>Protocol witness table</td>
+<td>Entries supplying implementations and associated type evidence for the required protocol operations.</td>
+</tr>
+<tr>
+<td>Value witness table</td>
+<td>Representation support for operations such as size, alignment, copying, moving and destruction. These witnesses can remain dynamic in unspecialized code.</td>
+</tr>
+<tr>
+<td>Type metadata accessor</td>
+<td>Runtime entry point for canonical type metadata, including generic instantiation.</td>
+</tr>
+<tr>
+<td>Reabstraction thunk</td>
+<td>Adapter between function representations and abstraction levels, such as a concrete call ABI and an abstract generic one.</td>
+</tr>
+<tr>
+<td><code>witness_method</code></td>
+<td>SIL instruction that obtains a protocol witness function under its conformance.</td>
+</tr>
+<tr>
+<td><code>open_existential_addr</code> / <code>open_existential_ref</code></td>
+<td>SIL operations giving local abstract identity to erased storage or a reference so it can feed a generic operation.</td>
+</tr>
+<tr>
+<td><code>partial_apply</code></td>
+<td>Captures part of a function’s argument set as a closure, potentially requiring an escaping context.</td>
+</tr>
+<tr>
+<td><code>begin_access</code> / <code>end_access</code></td>
+<td>SIL boundaries for formal storage access and exclusivity.</td>
+</tr>
+<tr>
+<td><code>begin_apply</code> / <code>end_apply</code></td>
+<td>Coroutine use, including yielded accessor projections controlled by the caller.</td>
+</tr>
+<tr>
+<td>Ownership SSA / OSSA</td>
+<td>SIL form assigning ownership invariants to value uses. Lifetime-ending operations must balance liveness on reachable paths.</td>
+</tr>
+<tr>
+<td><code>begin_borrow</code> / <code>end_borrow</code></td>
+<td>Delimit SIL borrow scope. Projections from it can extend the set of derived uses constraining the end.</td>
+</tr>
+<tr>
+<td><code>copy_value</code> / <code>destroy_value</code></td>
+<td>SIL ownership operations that optimization can eliminate or lower to representation-specific work.</td>
+</tr>
+<tr>
+<td><code>mark_dependence</code></td>
+<td>SIL expresses a use or lifetime dependency between an address or value and its source.</td>
+</tr>
+<tr>
+<td>Loadable vs address-only</td>
+<td>SIL represents some values directly and others through addresses because layout or abstraction requires it. Optimization can change what becomes known.</td>
+</tr>
+<tr>
+<td>Mandatory passes</td>
+<td>Enforce key source-language invariants and produce canonical SIL independently of the performance optimization level.</td>
+</tr>
+<tr>
+<td>IRGen</td>
+<td>Lowers SIL to LLVM IR and implements call conventions, metadata, and runtime entry points.</td>
+</tr>
+<tr>
+<td>Devirtualization</td>
+<td>Replaces dynamic witness or vtable calls with known implementations when identity and visibility make it legal.</td>
+</tr>
+<tr>
+<td><code>@specialized(where T == Int)</code></td>
+<td>Swift 6.3 pre-specializes an eligible generic declaration with concrete substitutions. Its generic entry dispatches to the specialization when types match. Overload resolution remains the one used in the generic body. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0460-specialized.md">SE-0460</a></td>
+</tr>
+<tr>
+<td><code>@export(implementation)</code></td>
+<td>Swift 6.3 exports the implementation for client optimization in ABI-stable libraries. Old clients can retain already compiled behavior.</td>
+</tr>
+<tr>
+<td><code>@inlinable</code></td>
+<td>Publishes a body for use across module optimization boundaries, constraining referenced implementation symbols.</td>
+</tr>
+<tr>
+<td><code>@usableFromInline</code></td>
+<td>Marks internal support ABI-visible to exported bodies without normal public source access.</td>
+</tr>
+<tr>
+<td><code>@inline(always)</code></td>
+<td>Swift 6.3 strengthened direct-call inlining control. Larger duplicated hot subgraphs can regress instruction footprint.</td>
+</tr>
+<tr>
+<td><code>@frozen</code></td>
+<td>Exposes value layout or enum case set across a resilience boundary. Later layout or case changes can break binary compatibility.</td>
+</tr>
+<tr>
+<td>Resilient field offset</td>
+<td>A client accesses layout through runtime information when the type can evolve.</td>
+</tr>
+<tr>
+<td><code>.swiftinterface</code></td>
+<td>Textual module interface for module stability. Compatibility still depends on client SDK, features, and referenced modules.</td>
+</tr>
+<tr>
+<td><code>.swiftmodule</code></td>
+<td>Serialized compiler representation. Its format is toolchain-sensitive and distinct from language ABI compatibility.</td>
+</tr>
+<tr>
+<td><code>-enable-library-evolution</code></td>
+<td>Produces resilient library ABI where applicable. It affects code generation and changes what stored layout clients may assume.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A core generic image kernel may accept a policy conformer whose requirement chooses radius and stencil. Switching through an enum for every pixel keeps a branch in the hot body unless the optimizer hoists it. Switching once at dispatch and instantiating a concrete generic policy makes the branch occur before traversal. A resilient binary can preserve generic fallback and publish specializations for measured hot types. Code size grows with the number of public specializations and policy cross-products. If two axes are cheap runtime scalars, make them scalar values under one static storage family. Use types for concrete properties that enable meaningful elimination, such as fixed layout or distinct vector widths. Treat optimized SIL as evidence of the chosen build, since visibility, resilience and representation can all change that result. <a href="https://github.com/swiftlang/swift/blob/main/docs/SIL/SIL.md">Swift SIL</a>, <a href="https://github.com/swiftlang/swift/blob/main/docs/SIL/Ownership.md">Ownership SSA</a>, <a href="https://www.swift.org/blog/library-evolution/">Swift library evolution</a>, <a href="https://www.swift.org/blog/swift-6.3-released/">Swift 6.3 optimization attributes</a></p>
+</section>
+<section id="arc-and-foreign-abi" class="level2">
+<h2><span class="num">15</span> <a href="#arc-and-foreign-abi">ARC and foreign ABI</a></h2>
+<p>At a C entry point the ABI needs a concrete symbol and concrete representations. A high-level Swift API can still retain typed effects, ownership stages, and actor isolation on its side of the adapter. An opaque handle with a retained object behind it needs an explicit protocol distinguishing borrowed uses from one consuming close. A callback holding that handle can outlast close if registration is still live. Its reclaim path must wait for completion, unregister, or transfer a separate retain. ARC delays object destruction until references end, while orderly shutdown controls when an external resource stops bringing work back into the process. <a href="https://docs.swift.org/swift-book/documentation/the-swift-programming-language/automaticreferencecounting/">Swift ARC</a>, <a href="https://www.swift.org/blog/swift-6.3-released/">Swift 6.3 C interoperability</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and sharp edge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>unowned(unsafe)</code></td>
+<td>Removes the runtime lifetime protection of safe unowned access.</td>
+</tr>
+<tr>
+<td>Capture list</td>
+<td>Evaluates capture expressions at closure creation. Capturing a value snapshot and referring to mutable local storage lead to different behavior.</td>
+</tr>
+<tr>
+<td><code>withExtendedLifetime</code></td>
+<td>Extends a value’s lexical/use lifetime through the scoped operation, or until a point where required. It transfers no ownership to an external async caller.</td>
+</tr>
+<tr>
+<td><code>Unmanaged.passRetained</code></td>
+<td>Produces an unmanaged reference with an explicit +1 obligation. A receiver must balance it exactly once.</td>
+</tr>
+<tr>
+<td><code>takeRetainedValue()</code></td>
+<td>Imports that +1 into ordinary managed ownership. It is incorrect for a borrowed +0 pointer.</td>
+</tr>
+<tr>
+<td><code>takeUnretainedValue()</code></td>
+<td>Accesses an unmanaged object without consuming a +1. The external owner must still keep it alive.</td>
+</tr>
+<tr>
+<td><code>deinit</code></td>
+<td>Lifetime-end hook. External cleanup with an async acknowledgement needs a separate explicit lifetime operation.</td>
+</tr>
+<tr>
+<td><code>MemoryLayout&lt;T&gt;.size</code> / <code>stride</code> / <code>alignment</code></td>
+<td>Value bytes, array-element spacing, and placement alignment. A Swift memory image need not be a stable C or wire record.</td>
+</tr>
+<tr>
+<td><code>@convention(c)</code></td>
+<td>C-callable function representation rather than arbitrary capturing Swift closure state. Use explicit context pointers where APIs provide them.</td>
+</tr>
+<tr>
+<td><code>@c</code></td>
+<td>Swift 6.3 public C exposure for eligible functions and enums, with optional C symbol naming.</td>
+</tr>
+<tr>
+<td><code>@c @implementation</code></td>
+<td>Swift checks a definition against an imported C declaration. The header can remain the canonical foreign ABI entry.</td>
+</tr>
+<tr>
+<td><code>@_cdecl</code></td>
+<td>Older underscored C entry spelling seen in codebases predating <code>@c</code>. Its provenance differs from a supported spelling.</td>
+</tr>
+<tr>
+<td><code>NSError</code> bridging</td>
+<td>Converts to an Objective-C error boundary. Preserve an explicit domain, code, and reason when clients recover on structured failure.</td>
+</tr>
+<tr>
+<td>Clang module map</td>
+<td>Declares how C-family headers are organized for import. Source visibility follows the module and header structure.</td>
+</tr>
+<tr>
+<td>API notes</td>
+<td>Out-of-line importer metadata can refine names, nullability, and other import behavior without editing vendor headers.</td>
+</tr>
+<tr>
+<td><code>CF_RETURNS_RETAINED</code></td>
+<td>Signals CF ownership convention to importer and ARC integration. Match release behavior to that convention.</td>
+</tr>
+<tr>
+<td><code>SWIFT_SHARED_REFERENCE</code></td>
+<td>C++ importer can represent annotated reference-counted objects as Swift references under configured retain/release functions.</td>
+</tr>
+<tr>
+<td><code>SWIFT_REFCOUNTED_PTR</code></td>
+<td>Xcode 27’s C++ importer can bridge supported custom smart-pointer types for intrusive references. Check the new shape in the installed compiler.</td>
+</tr>
+<tr>
+<td><code>__counted_by</code> / <code>__noescape</code></td>
+<td>C/C++ annotations can turn pointer/count or span parameters into safe Swift span overloads under supported importer configurations.</td>
+</tr>
+<tr>
+<td><code>__lifetimebound</code></td>
+<td>Expresses a dependency of a returned C++ view. Xcode 27 still gates some generated return-side wrappers under <code>SafeInteropWrappers</code>.</td>
+</tr>
+<tr>
+<td>C++ exception boundary</td>
+<td>Swift cannot catch a C++ exception propagated through the Swift call boundary. Catch inside C++ and map to a defined status or data representation.</td>
+</tr>
+<tr>
+<td><code>.interoperabilityMode(.Cxx)</code></td>
+<td>SwiftPM target opt-in to C++ import. The dependent source and C++ standard library must be compatible with that mode.</td>
+</tr>
+<tr>
+<td>Embedded Swift</td>
+<td>Experimental compilation mode with less runtime metadata and an ABI distinct from full Swift. Swift 6.4 expanded existentials and error handling in the supported subset.</td>
+</tr>
+<tr>
+<td>Swift SDK for Android</td>
+<td>Official SDK as of 6.3. Target Swift libraries, Java interop, and Android platform APIs still have independent availability.</td>
+</tr>
+<tr>
+<td>Swift SDK for Wasm</td>
+<td>Swift.org distributes the SDK. Browser JS interop through JavaScriptKit, WASI support and native Foundation behavior are separate capabilities.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Foreign lifetime annotations replace a family of handwritten unsafe adapters with generated language-level views. A pointer/count pair annotated <code>__counted_by</code> can connect length to a specific pointer. <code>__noescape</code> narrows the callee retention contract. A returned view with <code>__lifetimebound</code> requires an identified input whose lifetime survives the view. Importer support for one relation does not establish support for the inverse or for arbitrary templates. Xcode 27 release notes explicitly distinguish accepted annotated parameters from experimental returned-span wrappers. A stable C façade is particularly effective where the foreign API needs generic Swift behavior internally, since opaque pointers and stable C tags can isolate representation evolution across languages. <a href="https://www.swift.org/documentation/cxx-interop/">Swift C++ interop</a>, <a href="https://www.swift.org/documentation/cxx-interop/status/">C++ interop capability matrix</a>, <a href="https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes">Xcode 27 C++ release notes</a>, <a href="https://docs.swift.org/main/documentation/embeddedswift/abi/">Embedded Swift ABI</a>, <a href="https://www.swift.org/blog/swift-6.4-released/">Swift 6.4 platforms</a></p>
+</section>
+<section id="toolchains-and-availability" class="level2">
+<h2><span class="num">16</span> <a href="#toolchains-and-availability">Toolchains and availability</a></h2>
+<p>As of December 19, 2026, Swift 6.4.4 is the latest stable patch release documented by Swift.org. Xcode 27.3 includes Swift 6.4.4. A branch snapshot can type-check a newer language feature while an embedded SwiftPM still requires an older manifest dialect. <a href="https://forums.swift.org/t/announcing-swift-6-4-4/91745">Swift 6.4.4 announcement</a>, <a href="https://forums.swift.org/t/swift-6-5-release-process/90442">Swift 6.5 release process</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Contract and consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>swift-tools-version</code></td>
+<td>Selects the manifest API, minimum SwiftPM toolset and package defaults. It neither upgrades the host manifest loader nor sets OS availability.</td>
+</tr>
+<tr>
+<td><code>-swift-version 6</code></td>
+<td>Selects language-mode semantics for a compilation. It is an integer generation mode. A Swift 6.5 compiler can use Swift 5 or Swift 6 language mode.</td>
+</tr>
+<tr>
+<td><code>.swiftLanguageMode(.v6)</code></td>
+<td>Sets one target’s language mode through SwiftPM. Package defaults can differ from neighboring targets.</td>
+</tr>
+<tr>
+<td><code>#if compiler(&gt;=6.5)</code></td>
+<td>Selects according to compiler generation. Useful for syntax the older compiler cannot parse in the inactive branch.</td>
+</tr>
+<tr>
+<td><code>#if swift(&gt;=6)</code></td>
+<td>Tests the active language version, independently of compiler selection.</td>
+</tr>
+<tr>
+<td><code>#if hasFeature(Feature)</code></td>
+<td>Tests whether a specified language feature is enabled for the current compilation. A feature identifier is part of its spelling.</td>
+</tr>
+<tr>
+<td><code>#if canImport(Module)</code></td>
+<td>Tests whether a module can be imported in this compilation. It does not establish availability of a particular member or runtime service.</td>
+</tr>
+<tr>
+<td><code>#if os(macOS)</code></td>
+<td>Compiles target-OS-specific source. In a cross-build the target controls this conditional.</td>
+</tr>
+<tr>
+<td><code>#if targetEnvironment(simulator)</code></td>
+<td>Selects a target environment that can share base OS names with physical targets.</td>
+</tr>
+<tr>
+<td><code>@available(macOS 27, *)</code></td>
+<td>Limits the declaration’s use to a deployment context compatible with the named OS version.</td>
+</tr>
+<tr>
+<td><code>if #available(macOS 27, *)</code></td>
+<td>Performs an OS runtime query and supplies a refined context to the true branch.</td>
+</tr>
+<tr>
+<td>Deployment target</td>
+<td>Link/load and API minimum distinct from the installed SDK version. A new SDK still exposes declarations whose use needs an availability context.</td>
+</tr>
+<tr>
+<td>Swift SDK bundle</td>
+<td>Supplies cross-compilation target artifacts, sysroot settings, and compatible toolchain information. The host compiler still runs on the build machine.</td>
+</tr>
+<tr>
+<td><code>.enableUpcomingFeature</code> / <code>-enable-upcoming-feature</code></td>
+<td>Opts a target into a source-affecting language rule earmarked for a future mode, while clients and dependencies can remain in other modes.</td>
+</tr>
+<tr>
+<td><code>.enableExperimentalFeature</code> / <code>-enable-experimental-feature</code></td>
+<td>Enables an implementation feature under development. Stable compiler distribution alone does not promise shipping or source stability for this flag.</td>
+</tr>
+<tr>
+<td><code>.defaultIsolation(MainActor.self)</code></td>
+<td>Chooses target-level default isolation inference. A separately compiled target may infer differently from the same source.</td>
+</tr>
+<tr>
+<td><code>-strict-concurrency=complete</code></td>
+<td>Opts in to full concurrency diagnostics where applicable in a migration context. Swift 6 mode enforces full concurrency checking.</td>
+</tr>
+<tr>
+<td><code>.strictMemorySafety()</code> / <code>-strict-memory-safety</code></td>
+<td>Enables Swift’s memory-safety diagnostics, which concern use of memory-unsafe declarations and constructs. Data-race safety is a separate analysis.</td>
+</tr>
+<tr>
+<td><code>swiftly install 6.5.x-snapshot</code></td>
+<td>Selects an available release-branch snapshot. Reproduce by full dated build and target.</td>
+</tr>
+<tr>
+<td><code>swiftly install main-snapshot</code></td>
+<td>Selects a development snapshot of <code>main</code>, which can contain work absent from the 6.5 release branch.</td>
+</tr>
+<tr>
+<td>Swift Build</td>
+<td>Swift 6.4 makes it the SwiftPM default. SwiftPM package description and executable compiler still remain separate surfaces.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Read Evolution’s status, release-branch changelog, and package or SDK availability together. An accepted design can be unimplemented or staged behind a flag. A <code>main</code> entry can miss a release branch. The public Apple interface may require deployment newer than the build host. A locally callable underscored declaration can disappear or change independently of published Evolution status. <a href="https://www.swift.org/install/macos/">Swift installs and snapshots</a>, <a href="https://www.swift.org/swift-evolution/">Swift Evolution</a>, <a href="https://github.com/swiftlang/swift/blob/release/6.5.x/CHANGELOG.md">6.5 release-branch changelog</a>, <a href="https://www.swift.org/blog/swift-6.4-released/">Swift 6.4 release notes</a></p>
+</section>
+<section id="evolution-frontier" class="level2">
+<h2><span class="num">17</span> <a href="#evolution-frontier">Evolution frontier</a></h2>
+<p>The stable line is 6.4.4. The 6.5 release branch and <code>main</code> publish separate development snapshots. Here <strong>branch</strong> means named in the 6.5 release-branch changelog or recorded as implemented for 6.5 by the proposal. <strong>Accepted</strong> describes the language decision even when implementation, deployment or enablement is still unsettled. A nightly compiler’s parsed syntax, standard-library interface, and target runtime must each provide the needed support. <a href="https://forums.swift.org/t/announcing-swift-6-4-4/91745">Swift 6.4.4</a>, <a href="https://www.swift.org/install/macos/">Development snapshots</a>, <a href="https://github.com/swiftlang/swift/blob/release/6.5.x/CHANGELOG.md">6.5 branch changelog</a></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Maturity and consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>File defaults</td>
+<td>6.5 branch, SE-0478. <code>default @MainActor</code>, <code>default nonisolated</code>, <code>default @available(...)</code>, and <code>default @diagnose(...)</code> apply to top-level declarations in a file before more specific declaration annotations. Earlier implementation used <code>DefaultIsolationPerFile</code>. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0478-default-isolation-typealias.md">SE-0478</a></td>
+</tr>
+<tr>
+<td>Singleton borrowed span</td>
+<td>6.5 branch, <code>Span(ofOne:)</code>, <code>MutableSpan(ofOne:)</code>, <code>RawSpan(bytesOf:)</code>, <code>MutableRawSpan(bytesOf:)</code>. Lend one existing value in place, including a noncopyable element for the typed span. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0551-span-of-one.md">SE-0551</a></td>
+</tr>
+<tr>
+<td><code>MutableSpan.updateAll(copying:)</code></td>
+<td>6.5 branch. Source and destination counts must match exactly. The operation replaces already initialized elements. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0558-mutablespan-bulk-updates.md">SE-0558</a></td>
+</tr>
+<tr>
+<td><code>MutableSpan.updateSubrange(_:moving:)</code></td>
+<td>6.5 branch. Transfer initialized elements from an <code>OutputSpan</code>, supporting move-only elements instead of invoking copy semantics. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0558-mutablespan-bulk-updates.md">SE-0558</a></td>
+</tr>
+<tr>
+<td><code>updateElements(startingAt:copyingAll:)</code></td>
+<td>6.5 branch. Apposes several input regions into initialized destination storage by maintaining a write index. Read the <code>Iterable</code> version’s progress and failure contracts when partial progress matters. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0558-mutablespan-bulk-updates.md">SE-0558</a></td>
+</tr>
+<tr>
+<td><code>InlineArray: Hashable</code></td>
+<td>6.5 branch, conditional conformance where elements satisfy the necessary protocols. Static count remains part of the type. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0543-inline-array-hashable.md">SE-0543</a></td>
+</tr>
+<tr>
+<td><code>Hasher.combine(bytes: RawSpan)</code></td>
+<td>6.5 branch, scoped byte input for hashing. Swift <code>Hasher</code> still serves in-process hashed collections and its output is unsuitable as a persistent interchange identifier. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0557-hasher-rawspan-primitive.md">SE-0557</a></td>
+</tr>
+<tr>
+<td>Borrowed subscript parameter</td>
+<td>6.5 branch, <code>subscript(handle: borrowing Resource) -&gt; Value</code> extends ownership parameters to subscripts. An access pathway can borrow a noncopyable addressing capability at both get and set. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0562-subscript-ownership-parameters.md">SE-0562</a></td>
+</tr>
+<tr>
+<td><code>BorrowingIterator.skip(by: &amp;remaining)</code></td>
+<td>Accepted with modifications, SE-0555. Reports residual distance after partial advancement, including a throwing advance. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0555-iterable-inout-skip.md">SE-0555</a></td>
+</tr>
+<tr>
+<td><code>Disconnected&lt;Value&gt;</code></td>
+<td>Accepted, SE-0538. Gives isolation-region disconnection a durable owned representation for storage and subsequent <code>sending</code> transfer of non-<code>Sendable</code> values, rather than retroactively transferring already aliased state. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0538-disconnected.md">SE-0538</a></td>
+</tr>
+<tr>
+<td>Consuming or mutating <code>deinit</code></td>
+<td>Accepted, SE-0544. Affects which owned fields can move or mutate while releasing a noncopyable value. Determine support from actual compiler implementation. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0544-mutate-or-consume-in-deinit.md">SE-0544</a></td>
+</tr>
+<tr>
+<td>Noncopyable dynamic casting</td>
+<td>Accepted, SE-0572. Ownership-aware conditional casts can borrow the scrutinee or consume on selected control-flow paths, instead of requiring a speculative copy. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0572-dynamic-casting-of-noncopyable-values.md">SE-0572</a></td>
+</tr>
+<tr>
+<td>Generic result-builder inference</td>
+<td>Accepted, SE-0566. Allows generic builder arguments to derive from contextual/component information where the proposal’s inference rules permit. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0566-infer-result-builder-generics.md">SE-0566</a></td>
+</tr>
+<tr>
+<td>Relaxed floating-point operators</td>
+<td>Accepted with modifications, SE-0567. Local operator spellings such as <code>&amp;+</code> and <code>&amp;*</code> permit reassociation and fused multiply-add formation on floating-point operands under their proposed rules. Reproducibility depends on which expression uses them. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0567-relaxed-floating-point-operators.md">SE-0567</a></td>
+</tr>
+<tr>
+<td>Integer literal expressions</td>
+<td>Accepted, SE-0531, implemented under <code>LiteralExpressions</code> on applicable toolchains. Compiler-foldable integer grammar covers selected contexts such as enum raw values and <code>@section</code> initializers. It is narrower than arbitrary Swift evaluation. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0531-literal-expressions.md">SE-0531</a></td>
+</tr>
+<tr>
+<td><code>@once</code> / <code>@callable(once)</code></td>
+<td>SE-0571 proposal. A consuming callable can guarantee at most one invocation. Exactly-once additionally requires consumption on every path. This would change which uniquely owned or transferable captures can be expressed. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0571-called-once-functions.md">SE-0571</a></td>
+</tr>
+<tr>
+<td><code>MutableCell</code></td>
+<td>SE-0556 proposal. A thin interior-mutation primitive can expose mutable storage through a borrowing receiver, shifting rather than erasing the obligation for exclusivity and synchronization. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0556-cell.md">SE-0556</a></td>
+</tr>
+<tr>
+<td>C arrays as <code>InlineArray</code></td>
+<td>SE-0573 under review. The proposal names upcoming feature <code>ImportInlineArrays</code>. Opt-in and a sufficiently high deployment target govern import to a homogeneous inline array instead of a tuple. Foreign ABI representation eligibility remains separate. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0573-import-inline-arrays.md">SE-0573</a></td>
+</tr>
+<tr>
+<td>Synchronous cancellation/escalation handlers</td>
+<td>SE-0574 under review. Synchronous handler overloads would make foreign blocking calls participate when invoked under a current task, without inventing an artificial async entry point for the foreign API. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0574-sync-cancellation-escalation-handlers.md">SE-0574</a></td>
+</tr>
+<tr>
+<td><code>Task</code> identity</td>
+<td>Accepted, SE-0553. Exposes a task’s identity without making a result-bearing <code>Task&lt;Success, Failure&gt;</code> its universal identifier. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0553-task-identity.md">SE-0553</a></td>
+</tr>
+<tr>
+<td>SwiftPM default target settings</td>
+<td>6.5 branch, SE-0540. Package authors can supply default settings across relevant targets, centralizing target policy while preserving per-target overrides as specified. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0540-default-target-settings.md">SE-0540</a></td>
+</tr>
+<tr>
+<td>Flexible C interop for packages</td>
+<td>6.5 branch, SE-0541. SwiftPM formalizes generated C header exposure for supported target relationships. Treat language-level C export and package graph integration separately. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0541-flexible-swift-c-interoperability-for-packages.md">SE-0541</a></td>
+</tr>
+<tr>
+<td>Build-configuration target dependencies</td>
+<td>Accepted, SE-0560, targets newer PackageDescription. A debug-only dependency changes the build graph, independently of dead-code elimination in source. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0560-swiftpm-build-configuration-conditional-target-dependencies.md">SE-0560</a></td>
+</tr>
+<tr>
+<td>Compiler caching in SwiftPM</td>
+<td>Implemented for 6.5, SE-0547. Content-addressed compilation is a SwiftPM build option with specific backend/toolchain requirements. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0547-swiftpm-compilation-caching.md">SE-0547</a></td>
+</tr>
+<tr>
+<td>Deployment target compile-time conditional</td>
+<td>SE-0554 rejected. Runtime <code>#available</code>, <code>@available</code>, and compile-time OS or compiler conditionals remain different controls. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0554-deployment-target-conditional-compilation.md">SE-0554</a></td>
+</tr>
+<tr>
+<td><code>reasync</code> macros</td>
+<td>SE-0533 rejected. An API cannot assume that generic async effect polymorphism is provided by that proposal. Use the shipped overload or effect model appropriate to the operation. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0533-reasync-macros.md">SE-0533</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>The highest-leverage changes compose. <code>InlineArray</code> fixes extent, <code>Span(ofOne:)</code> lends existing storage without introducing a fake owner, a borrowing subscript accepts a move-only capability, and <code>updateSubrange(_:moving:)</code> transfers owned elements. An in-place staging layer can therefore separate storage shape, access scope, and data movement into distinct contracts. Equally, split continuations and nested cancellation scopes remove different incidental kinds of state from a bridge. The former binds cancellation to registration timing and the latter scopes propagation without creating a separate child identity. Neither changes the foreign system’s requirement to acknowledge cancellation or guarantee a terminal result.</p>
+</section>
+
+</main>
+</div>
+<dialog aria-label="Search this reference"><div class="query"><input id="q" type="search" aria-label="Search terms, syntax and code" placeholder="Search terms, syntax and code" autocomplete="off" spellcheck="false"><button type="button" class="close">Close</button></div><div id="hits"></div></dialog>
+<script>
+const pick = selector => document.querySelector(selector)
+const all = selector => Array.from(document.querySelectorAll(selector))
+const menu = pick('.menu'), nav = pick('nav'), dialog = pick('dialog'), input = pick('#q'), hits = pick('#hits')
+const pages = all('main .level2'), links = all('nav a')
+const fold = text => text.normalize('NFKC').toLowerCase()
+const compact = node => node.textContent.replace(/\s+/g,' ').trim()
+const entries = all('main h2,main h3,main p,main tr,main pre,main li').filter(node => !node.closest('thead') && !(node.matches('p') && node.closest('li,td'))).map((node,i) => {
+    const group = node.closest('section'), title = compact(group.querySelector('h2,h3'))
+    const label = node.matches('tr') ? Array.from(node.cells,compact).join('  ·  ') : compact(node)
+    node.id ||= 'entry-' + i
+    return {node,title,label,text:fold(label),term:fold(compact(node.querySelector('td') || node))}
+})
+const matchScore = (e, query) => e.term === query ? 0 : e.term.startsWith(query) ? 1 : e.text.includes(query) ? 2 : 3
+const show = () => {
+    const query = fold(input.value.trim()), terms = query.split(/\s+/)
+    const results = query ? entries.filter(e => terms.every(t => e.text.includes(t))).sort((a,b) => matchScore(a,query)-matchScore(b,query)) : entries.filter(e => e.node.matches('h2'))
+    const links = results.map(({node,title,label,text}) => {
+        const link = document.createElement('a'), section = document.createElement('small')
+        const start = Math.max(0,text.indexOf(terms[0])-39)
+        link.href = '#' + node.id
+        section.textContent = title
+        node.matches('h2,h3') || link.append(section)
+        link.append((start ? '…' : '') + label.slice(start,start+170) + (label.length > start+170 ? '…' : ''))
+        link.addEventListener('click', () => {
+            dialog.close()
+            pick('.hit')?.classList.remove('hit')
+            node.classList.add('hit')
+            window.setTimeout(() => node.classList.remove('hit'),2000)
+        })
+        return link
+    })
+    hits.replaceChildren(...(links.length ? links : [Object.assign(document.createElement('p'),{textContent:'No matches'})]))
+    hits.scrollTop = 0
+}
+const toggle = open => {
+    menu.setAttribute('aria-expanded',String(open))
+    nav.classList.toggle('open',open)
+}
+const search = () => {
+    toggle(false)
+    show()
+    dialog.showModal()
+    input.focus()
+    input.select()
+}
+const current = () => {
+    const threshold = pick('header').offsetHeight+60
+    const i = Math.max(0,pages.findLastIndex(s => s.getBoundingClientRect().top <= threshold))
+    const link = links[i]
+    link.hasAttribute('aria-current') || (() => {
+        nav.querySelector('[aria-current]')?.removeAttribute('aria-current')
+        link.setAttribute('aria-current','location')
+        const top = link.offsetTop-nav.scrollTop
+        ;(top < 0 || top+link.offsetHeight > nav.clientHeight) && (nav.scrollTop = link.offsetTop - nav.clientHeight/2)
+    })()
+}
+pick('#find').addEventListener('click',search)
+pick('.close').addEventListener('click',() => dialog.close())
+menu.addEventListener('click',() => toggle(!nav.classList.contains('open')))
+nav.addEventListener('click',event => event.target.closest('a') && toggle(false))
+input.addEventListener('input',show)
+input.addEventListener('keydown',event => {
+    event.key === 'Enter' && (event.preventDefault(), hits.querySelector('a')?.click())
+    event.key === 'ArrowDown' && (event.preventDefault(), hits.querySelector('a')?.focus())
+})
+dialog.addEventListener('click',event => event.target === dialog && dialog.close())
+document.addEventListener('keydown',event => {
+    const shortcut = ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') || (event.key === '/' && !dialog.open)
+    shortcut && (event.preventDefault(),search())
+    event.key === 'Escape' && toggle(false)
+})
+window.addEventListener('scroll',current,{passive:true})
+current()
+</script>
+</body>
+</html>
