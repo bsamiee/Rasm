@@ -27,29 +27,17 @@ layer(KernelStatistics.pipe(Layer.provideMerge(Layer.effect(Processes, Processes
         'counts as used the bytes of $name',
         Effect.fnUntraced(function* ({ internal, purgeable, wired, compressed, used }) {
             const { ffi, functions, symbols } = yield* Ffi;
-            const pages = vm_statistics64.units.vm_kernel_page_size;
+            const { fields, units } = vm_statistics64;
+            const pages = units.vm_kernel_page_size;
             vi.spyOn(symbols, 'vm_kernel_page_size').mockReturnValue(ffi.getRawPointer(PAGE_SIZE));
-            vi.spyOn(functions, 'host_statistics64').mockImplementation((_host, _flavor, statistics) => {
+            vi.spyOn(functions, 'host_statistics64').mockImplementation((_host, flavor, statistics, count) => {
+                assert.strictEqual(flavor, sdk.constants.HOST_VM_INFO64);
+                assert.deepStrictEqual(count, Uint32Array.of(sdk.constants.HOST_VM_INFO64_COUNT));
                 assertInstanceOf(statistics, Buffer);
                 statistics.writeUInt32LE(internal, pages.internal_page_count.offset);
                 statistics.writeUInt32LE(purgeable, pages.purgeable_count.offset);
                 statistics.writeUInt32LE(wired, pages.wire_count.offset);
                 statistics.writeUInt32LE(compressed, pages.compressor_page_count.offset);
-                return 0;
-            });
-            assert.deepStrictEqual((yield* OsCounters.use(({ memory }) => memory)).used, ByteSize.bytes(used));
-        }),
-    );
-
-    suite.effect(
-        'reads each paging counter from its field',
-        Effect.fnUntraced(function* () {
-            const { functions } = yield* Ffi;
-            const { fields } = vm_statistics64;
-            vi.spyOn(functions, 'host_statistics64').mockImplementation((_host, flavor, statistics, count) => {
-                assert.strictEqual(flavor, sdk.constants.HOST_VM_INFO64);
-                assert.deepStrictEqual(count, Uint32Array.of(sdk.constants.HOST_VM_INFO64_COUNT));
-                assertInstanceOf(statistics, Buffer);
                 statistics.writeBigUInt64LE(101n, fields.faults.offset);
                 statistics.writeBigUInt64LE(23n, fields.pageins.offset);
                 statistics.writeBigUInt64LE(37n, fields.pageouts.offset);
@@ -57,7 +45,7 @@ layer(KernelStatistics.pipe(Layer.provideMerge(Layer.effect(Processes, Processes
                 statistics.writeBigUInt64LE(41n, fields.swapouts.offset);
                 return 0;
             });
-            assert.deepStrictEqual((yield* OsCounters.use(({ memory }) => memory)).paging, { faults: 101, pageins: 23, pageouts: 37, swapins: 17, swapouts: 41 });
+            assert.deepStrictEqual(yield* OsCounters.use(({ memory }) => memory), { used: ByteSize.bytes(used), paging: { faults: 101, pageins: 23, pageouts: 37, swapins: 17, swapouts: 41 } });
         }),
     );
 

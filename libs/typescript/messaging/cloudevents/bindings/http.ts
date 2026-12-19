@@ -4,6 +4,7 @@ import { Problem } from '@rasm/http/message/problem';
 import { Array, BigInt, ByteSize, Effect, Filter, Function, Match, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String, UndefinedOr } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpMethod, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse, type HttpStatus } from 'effect/http';
+import { HttpApiSchema } from 'effect/http-api';
 import { Host } from 'effect/net';
 import { MIMEType } from 'whatwg-mimetype';
 import { ProtocolBinding } from '#/bindings/protocol';
@@ -28,7 +29,7 @@ interface DecodeOptions {
 const structuredFormats: readonly EventFormat[] = [JsonFormat.event, ProtobufFormat.event];
 const batchedFormats: readonly EventFormat<readonly CloudEvent[]>[] = [JsonFormat.batch, ProtobufFormat.batch];
 const problemStatus = { Malformed: 'BadRequest', UnsupportedMediaType: 'UnsupportedMediaType', UnknownEventType: 'BadRequest', PayloadTooLarge: 'PayloadTooLarge' } as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
-const streamCacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true });
+const eventStream = { contentType: `${HttpApiSchema.StreamSse({ events: Sse.Event }).contentType}; charset=${new TextEncoder().encoding}`, headers: { 'cache-control': Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true }) } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -134,7 +135,7 @@ const HttpBinding = {
                 Stream.filterMap(Filter.tagged('Event')),
                 Stream.mapEffect((event) => Effect.fromResult(JsonFormat.event.decode(event.data))),
             ),
-        response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse => HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': streamCacheControl } }),
+        response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse => HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), eventStream),
         client: (request: HttpClientRequest.HttpClientRequest, schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError>, options?: Sse.DecodeOptions) => EventSource.stream(request, schedule, options).pipe(Stream.mapEffect((event) => Effect.fromResult(JsonFormat.event.decode(event.data)))),
     },
 } as const;

@@ -382,7 +382,6 @@ catalog:
 
     # --- [TESTING]
 
-    '@axe-core/playwright': 4.14.2-ff3a772.0.sha-ff3a772
     '@cloudflare/vitest-plugin': 1.11.3
     '@effect/vitest': 4.2.1
     '@playwright/test': 1.67.0-alpha-2026-12-19
@@ -508,7 +507,6 @@ catalogs:
 
 overrides:
     '@adobe/eslint-plugin-premierepro@27.1.0-beta.23>eslint:peer': '^9.0.0 || ^10.0.0' # Oxlint loads the plugin's syntactic rules through jsPlugins on ESLint 10
-    '@axe-core/playwright>playwright-core': 'catalog:' # Match the Playwright alpha used by @playwright/test so AxeBuilder and Page share one type identity
     '@effect/opentelemetry>@opentelemetry/resources': 'catalog:'
     '@effect/opentelemetry>@opentelemetry/sdk-logs': 'catalog:'
     '@effect/sql-pglite>@electric-sql/pglite': 'catalog:' # An older nested PGlite server fails to load PL/pgSQL beside contrib extensions `@rasm/database` takes from the catalog build

@@ -17,21 +17,17 @@ const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int } });
 
 const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int } }, (node: HTMLElement, _, changes) => {
     const slides = () => Array.fromIterable(node.querySelectorAll<HTMLElement>(`[${slide}]`));
-    const metrics = () => {
+    const offset = () => {
         const edge = node.matches(':dir(rtl)') ? ('right' as const) : ('left' as const);
-        return { edge, origin: node.getBoundingClientRect()[edge] };
+        const origin = node.getBoundingClientRect()[edge];
+        return (element: HTMLElement, from = 0) => from + element.getBoundingClientRect()[edge] - origin;
     };
     return Stream.merge(
         changes.pipe(
             Stream.zipWithIndex,
             Stream.tap(([{ selected }, count]) =>
                 Array.get(slides(), selected).pipe(
-                    Option.map((target) =>
-                        Effect.sync(() => {
-                            const { edge, origin } = metrics();
-                            node.scrollTo({ left: node.scrollLeft + target.getBoundingClientRect()[edge] - origin, behavior: count === 0 ? 'instant' : 'auto' });
-                        }),
-                    ),
+                    Option.map((target) => Effect.sync(() => node.scrollTo({ left: offset()(target, node.scrollLeft), behavior: count === 0 ? 'instant' : 'auto' }))),
                     Effect.transposeOption,
                 ),
             ),
@@ -42,11 +38,11 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
                 Array.match(slides(), {
                     onEmpty: () => Result.failVoid,
                     onNonEmpty: (present) => {
-                        const { edge, origin } = metrics();
+                        const distanceFromTrack = offset();
                         return Result.succeed(
                             Message.Rested({
                                 index: Array.min(
-                                    Array.map(present, (element, index) => ({ index, distance: Math.abs(element.getBoundingClientRect()[edge] - origin) })),
+                                    Array.map(present, (element, index) => ({ index, distance: Math.abs(distanceFromTrack(element)) })),
                                     Order.Struct({ distance: Number.Order, index: Number.Order }),
                                 ).index,
                             }),

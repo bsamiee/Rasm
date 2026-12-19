@@ -49,13 +49,13 @@ describe(Theme, () => {
         );
     });
 
-    it('takes indexed colors from the palette a terminal reports', () => {
-        const theme = colored({ depth: 4, reported: Array.replicate('#345678', 16) });
+    it('chooses separate reported palette slots for the foreground and canvas', () => {
+        const theme = colored({ depth: 4, reported: Array.replicate('#080808', 16).with(3, '#fafafa').with(11, '#000000') });
         assert.deepStrictEqual(
-            [theme.color('foreground'), theme.color('canvas')].map((color) => color.toInts()),
+            [theme.color('foreground'), theme.color('canvas')].map((color) => [color.slot, color.toInts()]),
             [
-                [52, 86, 120, 255],
-                [52, 86, 120, 255],
+                [3, [250, 250, 250, 255]],
+                [11, [0, 0, 0, 255]],
             ],
         );
     });
@@ -140,12 +140,12 @@ describe(Theme, () => {
     );
 
     it.live(
-        'widens a frame to hold its titles',
+        'widens a frame for the title occupying more cells',
         Effect.fnUntraced(function* () {
             const registry = yield* AtomRegistry.AtomRegistry;
             yield* Layer.build(Theme.layer(yield* opened, Effect.succeed(make())));
             const theme = registry.get(Theme.atom);
-            assert.strictEqual(theme.frame({ title: 'Hi', bottomTitle: '123/456' }).minWidth, 11);
+            assert.strictEqual(theme.frame({ title: '123/456', bottomTitle: '界界界界' }).minWidth, 12);
             assert.isUndefined(theme.frame().minWidth);
         }, Effect.provide(AtomRegistry.layer)),
     );

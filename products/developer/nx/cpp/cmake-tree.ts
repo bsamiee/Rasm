@@ -26,13 +26,11 @@ type PresetEntry = { readonly preset: typeof Preset.Type; readonly fileDir: stri
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CLIENT = 'client-nx-cpp';
+const CLIENT = `client-${basename(NxWorkspace.readPackageManifest(import.meta.url).name)}`;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
-const KINDS = ['codemodel-v2', 'cmakeFiles-v1', 'toolchains-v1', 'cache-v2'] as const;
 const STEPS = ['configure', 'build', 'test', 'package'] as const;
 const MACRO = /\$(?<ns>p?env|vendor)?\{(?<name>[^\}]+)\}/gv;
 const ENV_REF = /\$(?<kind>p?env)\{(?<name>\w+)\}/gv;
-const GENERATED_ARTIFACTS = 'generated_artifacts';
 const APP_RUNTIME = /\.app\/Contents\/+(?:Frameworks|MacOS)(?:["\/;]|$)/v;
 const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
 const HOST_SYSTEM = '${hostSystemName}';
@@ -84,7 +82,6 @@ const Presets = Schema.fromJsonString(
 
 const RecordFile = Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['preset', 'folder'], Schema.String), presetDirectory: optStr, stamp: optStr, rejected: optBool }));
 const encodeRecord = Schema.encodeEffect(RecordFile);
-const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.Struct(Struct.Record(KINDS, Schema.Struct({ jsonFile: Schema.String }))).pipe(Schema.optionalKey) }) }));
 const TargetRef = Schema.Struct({ jsonFile: Schema.String, projectIndex: Schema.Int });
 const Codemodel = Schema.fromJsonString(
     Schema.Struct({
@@ -121,6 +118,8 @@ const CMakeFiles = Schema.fromJsonString(
 );
 const Toolchains = Schema.fromJsonString(Schema.Struct({ toolchains: Schema.Array(Schema.Struct({ language: Schema.String })) }));
 const Cache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct(Struct.Record(['name', 'value'], Schema.String))) }));
+const Queries = { 'codemodel-v2': Codemodel, 'cmakeFiles-v1': CMakeFiles, 'toolchains-v1': Toolchains, 'cache-v2': Cache };
+const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.Struct(Struct.Record(Struct.keys(Queries), Schema.Struct({ jsonFile: Schema.String }))).pipe(Schema.optionalKey) }) }));
 const Overlays = Schema.Struct(Record.map(OVERLAYS, () => Schema.String.pipe(Schema.Array, Schema.optionalKey)));
 const Registries = Schema.fromJsonString(Schema.Struct({ ...Overlays.fields, ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)) }));
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String }));
@@ -413,7 +412,8 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     const fs = yield* FileSystem.FileSystem;
     const read = <S extends Schema.Top>(schema: S, { jsonFile }: { readonly jsonFile: string }) => NxWorkspace.decodeFile(schema, join(located.reply, jsonFile));
     const kinds = yield* Effect.flatMap(read(Index, { jsonFile: located.index }), ({ reply }) => Effect.fromNullishOr(reply[CLIENT]));
-    const [{ paths, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], UNBOUNDED);
+    const readQuery = <K extends keyof typeof Queries>(kind: K) => read(Queries[kind], kinds[kind]);
+    const [{ paths, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([readQuery('codemodel-v2'), readQuery('cmakeFiles-v1'), readQuery('toolchains-v1'), readQuery('cache-v2')], UNBOUNDED);
     yield* resolve(paths.source) === cwd && resolve(paths.build) === located.folder ? Effect.void : Effect.fail(new Cause.NoSuchElementError(`CMake File API reply at ${located.reply} belongs to ${paths.source} and ${paths.build}`));
     const source = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.source, at));
     const built = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.build, at));
@@ -436,7 +436,8 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
                 const interfaceSources = target.interfaceSources ?? [];
                 const fileSets = target.fileSets ?? [];
                 const exposed = fileSets.map(({ visibility }) => visibility !== 'PRIVATE');
-                const generated = [...fileSets.filter(({ name }) => name === GENERATED_ARTIFACTS).flatMap((s) => s.sources ?? []), ...sources.filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((i) => fileSets[i]?.name === GENERATED_ARTIFACTS))];
+                const generatedSets = fileSets.map((set) => (set.name === 'generated_artifacts' ? (set.sources ?? []) : undefined));
+                const generated = [...generatedSets.flatMap((generatedFiles) => generatedFiles ?? []), ...sources.filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((i) => generatedSets[i] !== undefined))];
                 const linkPaths = (target.link?.commandFragments ?? [])
                     .filter(({ role }) => role === 'flags' || role === 'libraries')
                     .map(({ fragment }) => fragment.replace(/^"(?<path>.+)"$/v, '$<path>'))
@@ -686,7 +687,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 onNone: Effect.fnUntraced(function* () {
                     const queryDir = join(binaryDir, '.cmake/api/v1/query', CLIENT);
                     yield* fs.makeDirectory(queryDir, { recursive: true });
-                    yield* Effect.forEach(KINDS, (kind) => fs.writeFileString(join(queryDir, kind), ''), { ...UNBOUNDED, discard: true });
+                    yield* Effect.forEach(Struct.keys(Queries), (kind) => fs.writeFileString(join(queryDir, kind), ''), { ...UNBOUNDED, discard: true });
                     yield* run(['cmake', '--preset', preset, ...words], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.onError(() => (stamp === undefined ? Effect.void : locate(binaryDir).pipe(Effect.andThen(writeRecord({ stamp, rejected: true })), Effect.ignore))));
                     return yield* regenerated.pipe(Effect.tap(() => writeRecord(stamp === undefined ? undefined : { stamp })));
                 }),

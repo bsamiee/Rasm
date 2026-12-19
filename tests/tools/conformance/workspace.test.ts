@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { devNull } from 'node:os';
+import { joinPathFragments } from '@nx/devkit';
 import workspaceRule from '@rasm/conformance/workspace/rule';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
@@ -11,11 +12,11 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OPTIONS = { allowedTags: ['release', 'npm:public', 'npm:private'] };
-const UNAPPROVED = 'use an allowed tag or project metadata instead';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^\/@]+$/v, ''), version } }]);
+const unapprovedTag = (sourceProject: string, tag: string) => ({ sourceProject, message: `carries unapproved tag ${tag}, use an allowed tag or project metadata instead` });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -23,19 +24,18 @@ describe('workspace', () => {
     it('reports an invalid release section by schema and still reports tags', async ({ workspace }) => {
         const invalid: unknown = expect.stringMatching(/^nx\.json\/release /v);
 
-        await expect(runRule(workspace, workspaceRule, OPTIONS, { files: { 'nx.json': { release: null } }, projects: { lib: { tags: ['unregistered'] } } })).resolves.toStrictEqual([
-            { file: 'nx.json', message: invalid },
-            { sourceProject: 'lib', message: `carries unapproved tag unregistered, ${UNAPPROVED}` },
-        ]);
+        await expect(runRule(workspace, workspaceRule, OPTIONS, { files: { 'nx.json': { release: null } }, projects: { lib: { tags: ['unregistered'] } } })).resolves.toStrictEqual([{ file: 'nx.json', message: invalid }, unapprovedTag('lib', 'unregistered')]);
     });
 
     it('refuses collection entries without an implementation, with a missing or invalid schema, of Draft-07 and 2020-12 alike', async ({ workspace }) => {
-        const file = 'libs/plugin/executors.json';
+        const plugin = { root: 'libs/plugin', tags: ['release'] };
+        const manifest = { executors: './executors.json' };
+        const file = joinPathFragments(plugin.root, manifest.executors);
         const violations = await runRule(workspace, workspaceRule, OPTIONS, {
-            projects: { plugin: { tags: ['release'] } },
+            projects: { plugin },
             files: {
                 'nx.json': { release: { projects: ['tag:release'] } },
-                'libs/plugin/package.json': { executors: './executors.json' },
+                [joinPathFragments(plugin.root, 'package.json')]: manifest,
                 [file]: {
                     executors: {
                         invalid: { implementation: './run' },
@@ -46,11 +46,16 @@ describe('workspace', () => {
                         valid2020: { implementation: './dist/executors/ok/executor#run', schema: './schema-2020.json' },
                     },
                 },
-                'libs/plugin/executors/ok/executor.ts': '',
-                'libs/plugin/directory.json/marker': '',
-                'libs/plugin/schema-ok.json': { $schema: 'https://json-schema.org/draft-07/schema#', type: 'object', properties: {} },
-                'libs/plugin/schema-2020.json': { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', properties: {} },
-                'libs/plugin/schema-bad.json': { type: 'not-a-valid-json-schema-type' },
+                ...Record.mapKeys(
+                    {
+                        'executors/ok/executor.ts': '',
+                        'directory.json/marker': '',
+                        'schema-ok.json': { $schema: 'https://json-schema.org/draft-07/schema#', type: 'object', properties: {} },
+                        'schema-2020.json': { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', properties: {} },
+                        'schema-bad.json': { type: 'not-a-valid-json-schema-type' },
+                    },
+                    (path) => joinPathFragments(plugin.root, path),
+                ),
             },
         });
 
@@ -99,11 +104,7 @@ describe('workspace', () => {
 
         const invalid: unknown = expect.stringMatching(/^states invalid metadata, .+/v);
 
-        expect(violations).toStrictEqual([
-            { sourceProject: 'lib', message: `carries unapproved tag release, ${UNAPPROVED}` },
-            { sourceProject: 'app', message: `carries unapproved tag technology:dotnet, ${UNAPPROVED}` },
-            ...['app', 'duplicated', 'empty', 'blank'].map((sourceProject) => ({ sourceProject, message: invalid })),
-        ]);
+        expect(violations).toStrictEqual([unapprovedTag('lib', 'release'), unapprovedTag('app', 'technology:dotnet'), ...['app', 'duplicated', 'empty', 'blank'].map((sourceProject) => ({ sourceProject, message: invalid }))]);
     });
 
     it('reports an invalid nx.json, split Nx versions, missing or corrupt collections, and release projects nx.json does not select', async ({ workspace }) => {

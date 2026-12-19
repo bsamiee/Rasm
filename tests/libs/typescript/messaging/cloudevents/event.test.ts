@@ -8,9 +8,8 @@ import { TestClock } from 'effect/testing';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const required = { id: 'A234-1234-1234', source: '/mycontext', type: 'com.example.someevent' };
-const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
-const spanId = '00f067aa0ba902b7';
-const traced = CloudEvent.make({ ...required, subject: 'order/7', extensions: { traceparent: `00-${traceId}-${spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' } });
+const parent = Tracer.externalSpan({ traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7', sampled: true });
+const traced = CloudEvent.make({ ...required, subject: 'order/7', extensions: { traceparent: `00-${parent.traceId}-${parent.spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' } });
 const encoder = new TextEncoder();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -174,7 +173,7 @@ it.effect(
 
 it('links a received trace to the event that carried it', () => {
     const link = Option.getOrThrow(traced.spanLink);
-    assert.deepStrictEqual([link.span.traceId, link.span.spanId], [traceId, spanId]);
+    assert.deepStrictEqual([link.span.traceId, link.span.spanId], [parent.traceId, parent.spanId]);
     assert.deepStrictEqual(link.attributes, { 'cloudevents.event_id': required.id, 'cloudevents.event_source': required.source, 'cloudevents.event_spec_version': '1.0', 'cloudevents.event_type': required.type, 'cloudevents.event_subject': 'order/7' });
 });
 
@@ -182,8 +181,8 @@ it.effect(
     'runs work under the received trace with its baggage',
     Effect.fnUntraced(function* () {
         const [span, baggage] = yield* traced.withSpan('receive', Effect.all([Effect.currentSpan, HttpTraceContext.CurrentBaggage]));
-        assert.strictEqual(span.traceId, traceId);
-        assert.strictEqual(Option.getOrThrow(span.parent).spanId, spanId);
+        assert.strictEqual(span.traceId, parent.traceId);
+        assert.strictEqual(Option.getOrThrow(span.parent).spanId, parent.spanId);
         assert.deepStrictEqual(Object.fromEntries(baggage), { tenant: { value: 'acme' }, tier: { value: 'gold' } });
     }),
 );
@@ -192,7 +191,7 @@ it.effect(
     'forwards the current span with the received trace state and baggage',
     Effect.fnUntraced(function* () {
         const [span, forwarded] = yield* traced.withSpan('forward', Effect.all([Effect.currentSpan, CloudEvent.make(required).injectTraceContext()]));
-        assert.deepStrictEqual(forwarded.extensions, { traceparent: `00-${traceId}-${span.spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' });
+        assert.deepStrictEqual(forwarded.extensions, { traceparent: `00-${parent.traceId}-${span.spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' });
     }),
 );
 
@@ -214,10 +213,10 @@ it.effect.each([
     'links a root span to the received trace once when it has $label',
     Effect.fnUntraced(function* ({ links }) {
         const span = yield* traced.withSpan('root', Effect.currentSpan, { root: true, links });
-        assert.notStrictEqual(span.traceId, traceId);
+        assert.notStrictEqual(span.traceId, parent.traceId);
         assert.deepStrictEqual(
             span.links.map((link) => link.span.spanId),
-            [spanId],
+            [parent.spanId],
         );
     }),
 );

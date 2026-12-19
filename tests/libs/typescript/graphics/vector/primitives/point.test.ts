@@ -35,9 +35,8 @@ describe(Point, () => {
         'turns a vector a quarter from x toward y at its own length',
         { x: Coordinate, y: Coordinate },
         ({ x, y }) => {
-            const turned = Point.perpendicular(Point.of(x, y));
-            assert.closeTo(Point.dot(Point.of(x, y), turned), 0, 1e-9);
-            assert.closeTo(Point.cross(Point.of(x, y), turned), x ** 2 + y ** 2, 1e-9);
+            const turned = Point.perpendicular({ x, y });
+            assert.deepStrictEqual({ x: turned.x + 0, y: turned.y + 0 }, { x: -y + 0, y: x + 0 });
         },
         { arbitrary: { seed: 42 } },
     );

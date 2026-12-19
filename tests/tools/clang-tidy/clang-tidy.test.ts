@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
@@ -9,8 +10,6 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
-const FIXES = 'fixes.yaml';
-const LINE_FEED = 0x0a;
 
 const runtimeBinding = process.platform === 'win32' ? { header: 'windows.h', lookup: 'GetProcAddress', handle: 'HMODULE' } : { header: 'dlfcn.h', lookup: 'dlsym', handle: 'void*' };
 
@@ -104,7 +103,8 @@ extern "C" { enum wire_state { wire_ready, wire_closed }; }
     {
         rule: 'function-name',
         unit: 'function-name.cpp',
-        source: `auto FindSegment(int address) -> int; // diagnostic
+        source: `constexpr auto label = "étiquette";
+auto FindSegment(int address) -> int; // diagnostic
 auto find_segment(int address) -> int;
 struct Offset {
     int value;
@@ -884,19 +884,19 @@ const reports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHE
     const [spawner, fs, path] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path]);
     const folder = yield* temporaryFolder({ [unit]: source });
     const sdk = unit.endsWith('.mm') ? yield* MACOS_SDK : [];
-    const status = yield* spawner.exitCode(ChildProcess.make('clang-tidy', ['--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${FIXES}`, unit, '--', '-std=c++26', ...sdk], { cwd: folder }));
-    const fixes = path.join(folder, FIXES);
-    const { Diagnostics } = (yield* fs.exists(fixes))
-        ? yield* fs.readFileString(fixes).pipe(
-              Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
-              Effect.flatMap(decodeFixes),
-          )
-        : { Diagnostics: [] };
-    const bytes = new TextEncoder().encode(source);
+    const fixes = path.join(folder, `${unit}.yaml`);
+    const status = yield* spawner.exitCode(ChildProcess.make('clang-tidy', ['--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${fixes}`, unit, '--', '-std=c++26', ...sdk], { cwd: folder }));
+    const diagnostics = yield* fs.readFileString(fixes).pipe(
+        Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
+        Effect.flatMap(decodeFixes),
+        Effect.map(({ Diagnostics }) => Diagnostics),
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
+    );
+    const bytes = Buffer.from(source);
     const expected = source.split('\n').flatMap((line, index) => (line.endsWith('// diagnostic') ? [{ line: index + 1, check: `custom-${rule}` }] : []));
 
     assert.sameDeepMembers(
-        Diagnostics.map(({ DiagnosticName, DiagnosticMessage: { FileOffset } }) => ({ line: bytes.subarray(0, FileOffset).filter((byte) => byte === LINE_FEED).length + 1, check: DiagnosticName })),
+        diagnostics.map(({ DiagnosticName, DiagnosticMessage: { FileOffset } }) => ({ line: bytes.toString('utf-8', 0, FileOffset).split('\n').length, check: DiagnosticName })),
         expected,
     );
     assert.strictEqual(status, ChildProcessSpawner.ExitCode(Math.min(expected.length, 1)));

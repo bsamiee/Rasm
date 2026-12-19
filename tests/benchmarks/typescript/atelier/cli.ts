@@ -18,20 +18,13 @@ const Servers = Schema.fromJsonString(Schema.Struct({ mcpServers: Schema.Struct(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-if (import.meta.main) {
-    runMain(
-        runBenchmarks({ project: import.meta.dirname, ecosystem: 'adobe', modes, suites }).pipe(
-            Effect.provide(
-                Layer.unwrap(
-                    FileSystem.FileSystem.use((fs) => fs.readFileString(join(searchForWorkspaceRoot(import.meta.dirname), 'plugins/shared/adobe/.mcp.json'))).pipe(
-                        Effect.flatMap(Schema.decodeEffect(Servers)),
-                        Effect.map(({ mcpServers: { atelier } }) => McpClient.layerHttp({ name: 'atelier-benchmark', version: '0.1.0', url: atelier.url, protocol: McpProtocol.v2026_07_28 })),
-                    ),
-                ).pipe(Layer.provide(layerUndici), Layer.provideMerge(layer)),
-            ),
-        ),
-    );
-}
+(import.meta.main ? runMain : undefined)?.(
+    FileSystem.FileSystem.use((fs) => fs.readFileString(join(searchForWorkspaceRoot(import.meta.dirname), 'plugins/shared/adobe/.mcp.json'))).pipe(
+        Effect.flatMap(Schema.decodeEffect(Servers)),
+        Effect.flatMap(({ mcpServers: { atelier } }) => runBenchmarks({ project: import.meta.dirname, ecosystem: 'adobe', modes, suites }).pipe(Effect.provide(McpClient.layerHttp({ name: 'atelier-benchmark', version: '0.1.0', url: atelier.url, protocol: McpProtocol.v2026_07_28 }).pipe(Layer.provide(layerUndici))))),
+        Effect.provide(layer),
+    ),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

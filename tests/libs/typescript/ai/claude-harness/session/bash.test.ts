@@ -8,16 +8,12 @@ import { Array, Effect, Match, MutableRef, Option, Redacted } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DIALECT = Dialect.posix('/bin/sh', {});
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const sessionOf = Effect.fnUntraced(function* ({
     variables = 'HOME=/sample\0SHELL=/bin/sh\0',
     pid = 7,
-    probe = () => Effect.succeed(DIALECT),
+    probe = ({ shell }) => Effect.succeed(Dialect.posix(shell, {})),
     fs,
     signal,
 }: { readonly variables?: string; readonly pid?: number; readonly probe?: Shell['Service']['dialect'] } & Pick<NonNullable<Parameters<typeof FakeEngine.make>[0]>, 'fs'> & Pick<NonNullable<NonNullable<Parameters<typeof FakeEngine.make>[0]>['process']>, 'signal'> = {}) {
@@ -73,7 +69,7 @@ describe('Bash session', () => {
                 probe: ({ shell }) =>
                     Effect.sync(() => {
                         MutableRef.update(probed, Array.append(shell));
-                        return DIALECT;
+                        return Dialect.posix(shell, {});
                     }),
                 fs: {
                     list: (folder = '') => {
@@ -103,10 +99,10 @@ describe('Bash session', () => {
             ]);
             const { context } = yield* sessionOf({
                 variables: 'HOME=/sample\0SHELL=/bin/sh\0CLAUDE_ENV_FILE=/sample/launch.sh\0',
-                probe: ({ source }) =>
+                probe: ({ source, shell }) =>
                     Effect.sync(() => {
                         MutableRef.update(probed, Array.append(source));
-                        return DIALECT;
+                        return Dialect.posix(shell, {});
                     }),
                 fs: {
                     stat: (file) => {
@@ -135,7 +131,8 @@ describe('Bash session', () => {
         Effect.gen(function* () {
             const { context, shell } = yield* sessionOf();
             const shown = yield* Effect.flatMap(context.read('echo hello'), context.command);
-            const hidden = yield* Effect.flatMap(shell.script(DIALECT)`curl --oauth2-bearer ${Redacted.make('cobalt')} https://example.invalid`, context.command);
+            const { dialect } = yield* context.environment;
+            const hidden = yield* Effect.flatMap(shell.script(dialect)`curl --oauth2-bearer ${Redacted.make('cobalt')} https://example.invalid`, context.command);
 
             expect(shown).toMatchObject({ command: '/bin/sh', args: ['-c', 'exec -- echo hello'], options: { cwd: '/sample', extendEnv: false } });
             expect(hidden.args.map((word) => (Redacted.isRedacted(word) ? ['hidden', Redacted.value(word)] : word))).toStrictEqual(['-c', ['hidden', expect.stringMatching(/^exec -- curl .*cobalt/v)]]);

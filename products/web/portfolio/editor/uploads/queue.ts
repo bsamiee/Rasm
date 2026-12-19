@@ -15,8 +15,8 @@ const uploadProgress = EditorState.UploadStatus.match({
     Queued: () => ({ value: 0, valueText: 'Queued' }),
     Reading: () => ({ value: null, valueText: 'Reading file…' }),
     Uploading: ({ uploaded, total }) => {
-        const percent = ByteSize.isZero(total) ? null : (ByteSize.toNumberUnsafe(uploaded) / ByteSize.toNumberUnsafe(total)) * 100;
-        return percent === null ? { value: null, valueText: 'Uploading…' } : { value: Math.min(100, percent), valueText: `Uploading ${Math.round(percent)}%` };
+        const value = ByteSize.isZero(total) ? null : Math.min(100, (ByteSize.toNumberUnsafe(uploaded) / ByteSize.toNumberUnsafe(total)) * 100);
+        return { value, valueText: value === null ? 'Uploading…' : `Uploading ${Math.round(value)}%` };
     },
     Saving: () => ({ value: null, valueText: 'Saving file…' }),
     Done: () => ({ value: 100, valueText: 'Uploaded' }),
@@ -61,7 +61,7 @@ const Uploads = <Msg>(
     const control = targets.length > 3 ? 'select' : 'radios';
     const byId = Record.fromIterableWith(targets, (option) => [EditorState.destinationKey(option.value), option]);
     const labelOf = (target: typeof EditorState.UploadDestination.Type) => Option.match(Record.get(byId, EditorState.destinationKey(target)), { onNone: () => 'Removed entry', onSome: Struct.get('label') });
-    const queuedCount = files.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status)).length;
+    const queuedCount = Array.countBy(files, ({ status }) => EditorState.UploadStatus.guards.Queued(status));
     const documents = Array.filterMap(files, ({ status, destination: target }) => {
         const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.asset] : undefined;
         const entry = entries.find((candidate) => target._tag === 'Entry' && candidate.id === target.id);

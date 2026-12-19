@@ -28,16 +28,19 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
     // --- [SCHEMAS]
 
     static readonly Entry = Schema.Struct({ isEntry: Schema.Literal(true), url: Schema.Union([Schema.String, Schema.URL]) });
-    static readonly Collection = Schema.Struct({ length: Schema.Int });
+    static readonly Collection = HostObject({ length: Schema.Int });
     static readonly Application = UxpHost.Entry.mapFields(Struct.assign({ url: Schema.Union([Schema.URLFromString, Schema.URL]).pipe(Schema.decode({ decode: SchemaGetter.transform((url: URL) => Url.setPathname(url, url.pathname.replace(BUNDLE, '/'))), encode: SchemaGetter.passthrough() })) }));
 
     // --- [OPERATIONS]
 
-    static readonly require = Effect.fnUntraced(function* <S extends Schema.Top>(module: string, schema: S) {
+    static readonly require = <S extends Schema.Top>(module: string, schema: S) => {
         const refusal = ObjectModelError.refused(`require('${module}')`);
-        const host = yield* decodeGlobalRequire(globalThis).pipe(Effect.mapError(refusal));
-        return yield* Effect.try({ try: (): unknown => host.require(module), catch: refusal }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)));
-    });
+        return Effect.suspend(() => decodeGlobalRequire(globalThis)).pipe(
+            Effect.mapError(refusal),
+            Effect.flatMap((host) => Effect.try({ try: (): unknown => host.require(module), catch: refusal })),
+            Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+        );
+    };
     static readonly listen = <Args extends readonly unknown[]>(subject: string, { add, remove }: Record.ReadonlyRecord<'add' | 'remove', (listener: (...args: Args) => void) => unknown>) =>
         Stream.callback<Args, ObjectModelError>((queue) => {
             const refusal = ObjectModelError.refused(subject);
@@ -81,11 +84,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         return { run: Effect.try({ try: (): unknown => Reflect.apply(body, undefined, []), catch: toObjectModelError }), settle: (value: unknown) => Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(value), catch: toObjectModelError }) };
     });
     static readonly execute = Effect.fnUntraced(function* <E = never, R = never>(containment: Containment, code: string, step: (call: Effect.Effect<unknown, ObjectModelError>) => Effect.Effect<unknown, ObjectModelError | E, R> = Function.identity) {
-        const resolve = flow(
-            Specifier.parse,
-            Effect.flatMap((specifier) => containment.resolve(specifier)),
-            Effect.runSync,
-        );
+        const resolve = flow(Specifier.parse, Effect.flatMap(containment.resolve), Effect.runSync);
         const { run, settle } = yield* UxpHost.evaluate({ resolve }, code);
         const result = yield* settle(yield* step(run));
         return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe: (object) => containment.reference(object).pipe(Option.flatMap(Specifier.encodeReference), Option.getOrUndefined) }), catch: ObjectModelError.refused('result') }));

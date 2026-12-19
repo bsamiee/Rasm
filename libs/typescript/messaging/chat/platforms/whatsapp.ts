@@ -1,5 +1,5 @@
 import { WhatsAppChat, type WhatsAppUpdate } from '@effect/chat-whatsapp';
-import { DateTime, Duration, Effect, Match, Option, Schema } from 'effect';
+import { DateTime, Duration, Effect, Match, Option, Predicate, Schema } from 'effect';
 import { Chat, type ChatAdapter, type ChatError, ChatThread } from 'effect/chat';
 import { ChatDispatchError } from '#/errors';
 import { BackingStore } from '#/platforms/backing-store';
@@ -10,9 +10,8 @@ const windowDuration = Duration.hours(24);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class PersistedWindow extends Schema.Opaque<PersistedWindow>()(Schema.Struct({ lastInboundAt: Schema.DateTimeUtcFromString })) {}
-
-class PersistedIdentity extends Schema.Opaque<PersistedIdentity>()(Schema.Struct({ phone: Schema.optional(Schema.String), userId: Schema.optional(Schema.String), canonicalThread: ChatThread.ChatThread })) {}
+const PersistedWindow = Schema.Struct({ lastInboundAt: Schema.DateTimeUtcFromString });
+const PersistedIdentity = Schema.Struct({ phone: Schema.optional(Schema.String), userId: Schema.optional(Schema.String), canonicalThread: ChatThread.ChatThread });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,8 +24,8 @@ const WhatsApp = {
         make: ({ storeId, enforceLocalWindow = false }: { readonly storeId: string; readonly enforceLocalWindow?: boolean | undefined }) =>
             Effect.map(BackingStore.open(storeId, PersistedWindow), (store) => {
                 const remaining = (thread: ChatThread.ChatThread) =>
-                    Effect.all([store.get(ChatThread.toString(thread)), DateTime.now]).pipe(
-                        Effect.map(([decoded, now]) =>
+                    store.get(ChatThread.toString(thread)).pipe(
+                        Effect.zipWith(DateTime.now, (decoded, now) =>
                             decoded.pipe(
                                 Option.map(({ lastInboundAt }) => DateTime.distance(lastInboundAt, now)),
                                 Option.filter(Duration.isLessThan(windowDuration)),
@@ -67,45 +66,25 @@ const WhatsApp = {
             readonly onUserIdChanged?: ((update: WhatsAppUpdate.UserIdChanged) => Effect.Effect<void, never, RC>) | undefined;
             readonly onStatus?: ((update: WhatsAppUpdate.Status) => Effect.Effect<void, never, RS>) | undefined;
         }) =>
-            Effect.map(BackingStore.open(storeId, PersistedIdentity), (store) => ({
-                handleUpdate: (update: WhatsAppUpdate.WhatsAppUpdate) =>
-                    Effect.asVoid(
-                        Match.valueTags(update, {
-                            Alias: ({ thread, phone, userId }) =>
-                                WhatsAppChat.parts(thread).pipe(
-                                    Option.map(({ phoneNumberId }) => {
-                                        const record = { phone, userId, canonicalThread: WhatsAppChat.thread({ phoneNumberId, user: userId }) };
-                                        return Effect.forEach([WhatsAppChat.thread({ phoneNumberId, user: phone }), record.canonicalThread], (keyed) => store.set(ChatThread.toString(keyed), record), { discard: true });
-                                    }),
-                                    Effect.transposeOption,
-                                ),
-                            UserIdChanged: (changed) =>
-                                WhatsAppChat.parts(changed.thread).pipe(
-                                    Option.map(({ phoneNumberId }) =>
-                                        Effect.forEach(
-                                            [changed.thread, ...[changed.previousUserId, changed.previousPhone].flatMap((user) => (user === undefined ? [] : [WhatsAppChat.thread({ phoneNumberId, user })]))],
-                                            (keyed) => store.set(ChatThread.toString(keyed), { phone: changed.phone, userId: changed.userId, canonicalThread: changed.thread }),
-                                            { discard: true },
-                                        ),
-                                    ),
-                                    Effect.transposeOption,
-                                    Effect.andThen(() =>
-                                        Option.fromUndefinedOr(onUserIdChanged).pipe(
-                                            Option.map((notify) => notify(changed)),
-                                            Effect.transposeOption,
-                                        ),
-                                    ),
-                                ),
-                            Status: (status) =>
-                                Option.fromUndefinedOr(onStatus).pipe(
-                                    Option.map((notify) => notify(status)),
-                                    Effect.transposeOption,
-                                ),
-                        }),
-                    ),
-                resolveCanonical: (thread: ChatThread.ChatThread) => Effect.map(store.get(ChatThread.toString(thread)), Option.match({ onNone: () => thread, onSome: (identity) => identity.canonicalThread })),
-                identity: (thread: ChatThread.ChatThread) => store.get(ChatThread.toString(thread)),
-            })),
+            Effect.map(BackingStore.open(storeId, PersistedIdentity), (store) => {
+                const save = (event: WhatsAppUpdate.Alias | WhatsAppUpdate.UserIdChanged) =>
+                    Option.match(WhatsAppChat.parts(event.thread), {
+                        onNone: () => Effect.void,
+                        onSome: ({ phoneNumberId }) => {
+                            const at = (user: string) => WhatsAppChat.thread({ phoneNumberId, user });
+                            const canonicalThread = event._tag === 'Alias' ? at(event.userId) : event.thread;
+                            const aliases = event._tag === 'Alias' ? [at(event.phone), canonicalThread] : [canonicalThread, ...[event.previousUserId, event.previousPhone].filter(Predicate.isNotUndefined).map(at)];
+                            const identity = { phone: event.phone, userId: event.userId, canonicalThread };
+                            return Effect.forEach(aliases, (alias) => store.set(ChatThread.toString(alias), identity), { discard: true });
+                        },
+                    });
+                const identity = (thread: ChatThread.ChatThread) => store.get(ChatThread.toString(thread));
+                return {
+                    handleUpdate: Match.typeTags<WhatsAppUpdate.WhatsAppUpdate>()({ Alias: save, UserIdChanged: (changed) => save(changed).pipe(Effect.andThen(() => onUserIdChanged?.(changed) ?? Effect.void)), Status: (status) => onStatus?.(status) ?? Effect.void }),
+                    resolveCanonical: (thread: ChatThread.ChatThread) => Effect.map(identity(thread), Option.match({ onNone: () => thread, onSome: (entry) => entry.canonicalThread })),
+                    identity,
+                };
+            }),
     },
     isOutsideWindowError,
     windowDuration,

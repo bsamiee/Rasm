@@ -47,12 +47,11 @@ describe('page inspection', () => {
     it.effect(
         'scales stroke widths and painted bounds by the transform around them',
         Effect.fnUntraced(function* () {
-            const inventory = yield* Inspection.inventory(yield* painted('2 0 0 2 10 20 cm 0 0 30 40 re f 3 w 0 0 m 0 0 l S'), 0);
+            const [stroked, filled] = yield* Effect.all([painted('2 0 0 2 10 20 cm 3 w 10 10 m 18 15 l S').pipe(Effect.flatMap((document) => Inspection.inventory(document, 0))), painted('2 0 0 2 10 20 cm 0 0 30 40 re f').pipe(Effect.flatMap((document) => Inspection.inventory(document, 0)))]);
             assert.deepStrictEqual(
-                inventory.strokes.map(({ width }) => width),
+                stroked.strokes.map(({ width }) => width),
                 [6],
             );
-            const filled = yield* Inspection.inventory(yield* painted('2 0 0 2 10 20 cm 0 0 30 40 re f'), 0);
             assertSome(filled.painted, Box.make({ x: 10, y: 200, width: 60, height: 80 }));
         }),
     );
@@ -99,14 +98,14 @@ describe('page inspection', () => {
     it.effect(
         'measures each placement of an image and lists the image once',
         Effect.fnUntraced(function* () {
-            const document = yield* painted('q 144 0 0 72 20 120 cm /Im0 Do Q q 72 0 0 36 200 200 cm /Im0 Do Q', (owner) => ({ XObject: { Im0: image(owner) } }));
+            const document = yield* painted('q 144 0 0 36 20 120 cm /Im0 Do Q q 72 0 0 72 200 200 cm /Im0 Do Q', (owner) => ({ XObject: { Im0: image(owner) } }));
             const { images: placements } = yield* Inspection.inventory(document, 0);
             const images = yield* Inspection.images(document, 0);
             assert.deepStrictEqual(
                 placements.map(({ width, height, resolution }) => ({ width, height, resolution })),
                 [
-                    { width: 20, height: 10, resolution: { x: 10, y: 10 } },
-                    { width: 20, height: 10, resolution: { x: 20, y: 20 } },
+                    { width: 20, height: 10, resolution: { x: 10, y: 20 } },
+                    { width: 20, height: 10, resolution: { x: 20, y: 10 } },
                 ],
             );
             assert.deepStrictEqual(

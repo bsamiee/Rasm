@@ -1,5 +1,5 @@
 import { Cause, Effect } from 'effect';
-import { type ConditionalEvent, HtmlValidate, Rule } from 'html-validate';
+import { HtmlValidate, Rule } from 'html-validate';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -9,11 +9,11 @@ const CONDITIONAL = /^(?:if\s|endif$)/iv;
 
 class ConditionalComment extends Rule {
     override setup() {
-        this.on('conditional', ({ condition, location }: ConditionalEvent) => {
-            if (CONDITIONAL.test(condition)) {
-                this.report({ node: null, message: 'Use of conditional comments are deprecated', location });
-            }
-        });
+        this.on(
+            'conditional',
+            ({ condition }) => CONDITIONAL.test(condition),
+            ({ location }) => this.report({ node: null, message: 'Use of conditional comments are deprecated', location }),
+        );
     }
 }
 

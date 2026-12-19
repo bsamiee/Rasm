@@ -11,7 +11,7 @@ import { page, userEvent } from 'vitest/browser';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCases.storedBlanks])(
-    'passes axe-core WCAG 2.2 AA for case %#',
+    'passes axe-core WCAG 2.2 AA for $name',
     Effect.fnUntraced(function* (site) {
         const container = yield* attachElement('div');
         yield* BrowserCase.mount(site, container);
@@ -20,15 +20,22 @@ it.effect.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCase
 );
 
 it.effect(
-    'closes the contact sheet on Escape',
+    'closes the contact sheet on Escape and returns focus to its Overview button',
     Effect.fnUntraced(function* () {
         yield* Effect.promise(() => page.viewport(1280, 900));
         yield* BrowserCase.mount(SiteCases.carouselControls, yield* attachElement('div'));
-        const sheet = page.getByRole('dialog', { name: 'Contact sheet' });
-        yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Overview' })));
-        yield* Effect.promise(() => expect.element(sheet).toBeVisible());
-        yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
+        yield* Effect.promise(async () => {
+            const sheet = page.getByRole('dialog', { name: 'Contact sheet' });
+            const opener = page.getByRole('button', { name: 'Overview' });
+            await userEvent.click(opener);
 
-        yield* Effect.promise(() => expect.element(sheet).not.toBeInTheDocument());
+            await expect.element(sheet).toBeVisible();
+
+            await userEvent.keyboard('{Escape}');
+
+            await expect.element(sheet).not.toBeInTheDocument();
+            await expect.element(opener).toHaveFocus();
+            await expect.element(opener).toHaveAttribute('aria-expanded', 'false');
+        });
     }),
 );

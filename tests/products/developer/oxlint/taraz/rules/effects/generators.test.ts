@@ -4,7 +4,6 @@ import { testRule } from '#/test-rule';
 
 testRule('no-projection-generator', {
     valid: [
-        { name: 'accepts a generator that builds its effect', code: `import { Effect } from 'effect'; Effect.gen(function* () { const row = yield* open(); return row.count; });` },
         { name: 'accepts a generator over an unknown yieldable value', code: `import { Effect } from 'effect'; const open = makeYieldable(); Effect.gen(function* () { const row = yield* open; return row.count; });` },
         { name: 'accepts a generator over a parameter of another type', code: `import { Effect } from 'effect'; function project(open: Yieldable<Row>) { return Effect.gen(function* () { const row = yield* open; return row.count; }); }` },
         { name: 'accepts a generator that yields its only effect in the return', code: `import { Effect } from 'effect'; const open = Effect.sync(load); Effect.gen(function* () { return yield* open; });` },
@@ -18,9 +17,9 @@ testRule('no-projection-generator', {
     ],
     invalid: [
         {
-            name: 'fixes single-yield projection generator over a local Effect to Effect.map',
-            code: `import { Effect } from 'effect';\nconst open = Effect.sync(load);\nEffect.gen(function* () { const row = yield* open; return row.count; });`,
-            output: `import { Effect } from 'effect';\nconst open = Effect.sync(load);\nEffect.map(open, (row) => row.count);`,
+            name: 'maps a held Effect while preserving deferred construction inside another generator',
+            code: `import { Effect } from 'effect';\nconst open = Effect.sync(load);\nEffect.gen(function* () { const row = yield* open; return row.count; });\nEffect.gen(function* () { const row = yield* Effect.sync(load); return row.count; });`,
+            output: `import { Effect } from 'effect';\nconst open = Effect.sync(load);\nEffect.map(open, (row) => row.count);\nEffect.gen(function* () { const row = yield* Effect.sync(load); return row.count; });`,
             errors: [{ messageId: 'project', line: 3 }],
         },
         {

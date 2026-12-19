@@ -1,24 +1,44 @@
-import { join, parse } from 'node:path';
+import { join, parse, posix } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Formatter, Record, Struct } from 'effect';
 import { vi } from 'vitest';
-
-const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it
+const test = Workspace.it
     .extend('serverless', { auto: true }, ({}) => {
         vi.stubEnv('UseSharedCompilation', 'false');
     })
+    .extend(
+        'projectFile',
+        () =>
+            ({ references = [], properties = [], items = [] }: { readonly references?: readonly string[]; readonly properties?: readonly string[]; readonly items?: readonly string[] } = {}) =>
+                `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>${properties.join('')}</PropertyGroup><ItemGroup>${references.map((reference) => `<ProjectReference Include="${reference}" />`).join('')}${items.join('')}</ItemGroup></Project>\n`,
+    )
     .extend('analyzer', ({ workspace }) => {
-        const folder = join(workspace.root, '.stub', 'dotnet');
-        const report = '.stub/report.json';
-        workspace.write({ '.stub/dotnet/version': '10.0.100' });
-        workspace.commands({ dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\n[ "$1" = publish ] && exit 0\nexec /bin/cat ${report}` }, { folder });
-        return { folder, report };
+        const files = '.stub/dotnet';
+        const folder = join(workspace.root, files);
+        const report = posix.join(files, 'report.json');
+        const command = (body = `exec /bin/cat "${join(workspace.root, report)}"`) =>
+            workspace.commands(
+                {
+                    dotnet: `case "$1" in
+  --version) exec /bin/cat "${join(folder, 'version')}" ;;
+  publish)
+    output=$(/usr/bin/printf '%s\\n' "$@" | /usr/bin/sed -n '/^--output$/{n;p;}')
+    : > "$output/MsbuildAnalyzer.dll"
+    exit $? ;;
+esac
+${body}`,
+                },
+                { folder },
+            );
+        workspace.write({ [posix.join(files, 'version')]: '10.0.100' });
+        command();
+        return { folder, report, command };
     })
     .extend('report', ({ analyzer }) => (stated: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown> & { readonly evaluated?: Record.ReadonlyRecord<string, unknown> }>) => ({
+        ...Struct.Record(Record.keys(stated), '<Project Sdk="Microsoft.NET.Sdk" />\n'),
         [analyzer.report]: Formatter.formatJson({
             nodes: Record.toEntries(stated).map(([file, { evaluated, ...node }]) => ({
                 file,
@@ -27,35 +47,12 @@ const test = it
                 language: 'C#',
                 platform: 'AnyCPU',
                 targetExt: '.dll',
-                frameworks: [],
-                test: false,
-                testHost: null,
-                benchHost: null,
-                benchmarks: [],
-                packable: false,
-                publishable: false,
-                version: null,
                 evaluated: { configuration: 'Debug', outputs: [], published: [], documents: [], packed: '', ...evaluated },
-                declared: [],
-                references: [],
-                inputs: [],
-                imports: [],
-                testInputs: [],
-                bases: [],
-                packages: [],
-                locks: [],
-                restored: [],
-                solutions: [],
-                testResults: '',
-                platforms: [],
-                implicit: [],
-                testPackages: [],
-                environment: [],
-                runtime: [],
-                checks: [],
                 artifacts: '.artifacts/dotnet',
-                artifactsName: '',
-                releases: null,
+                ...Struct.Record(['test', 'packable', 'publishable'], false),
+                ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
+                ...Struct.Record(['testResults', 'artifactsName'], ''),
+                ...Struct.Record(['frameworks', 'benchmarks', 'declared', 'references', 'inputs', 'imports', 'testInputs', 'bases', 'packages', 'locks', 'restored', 'solutions', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], []),
                 ...node,
             })),
             solutions: {},

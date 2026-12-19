@@ -10,12 +10,13 @@ class Sequence {
     readonly name: string;
     readonly guid: { readonly toString: () => string };
     readonly position: { readonly seconds: number };
-    readonly frame = { width: 1920, height: 1080 };
+    readonly frame: { readonly width: number; readonly height: number };
 
-    constructor(name: string, guid: string, seconds: number) {
+    constructor(name: string, guid: string, seconds: number, frame: Sequence['frame']) {
         this.name = name;
         this.guid = { toString: () => guid };
         this.position = { seconds };
+        this.frame = frame;
     }
 
     getPlayerPosition() {
@@ -31,7 +32,7 @@ class Sequence {
 
 class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-premierepro/fake-premiere-pro/FakePremierePro', {
     make: Effect.sync(() => {
-        const sequences = [new Sequence('Assembly', 'a1', 2), new Sequence('Final', 'b2', 5)] as const;
+        const sequences = [new Sequence('Assembly', 'a1', 2, { width: 1920, height: 1080 }), new Sequence('Final', 'b2', 5, { width: 1080, height: 1920 })] as const;
         const Constants = { ProjectEvent: { OPENED: 'projectOpened', ACTIVATED: 'projectActivated', CLOSED: 'projectClosed' }, SequenceEvent: { ACTIVATED: 47, CLOSED: 53 } };
         const emitter = new HostEmitter([...Record.values(Constants.ProjectEvent), ...Record.values(Constants.SequenceEvent).map(String)]);
         const module = {

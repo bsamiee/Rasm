@@ -13,11 +13,9 @@ const PATTERNS = { ANSI31: Hatch.make({ description: 'Iron and brick', families:
 
 describe(Hatch, () => {
     it('reads a PAT pattern past comments, its angle in degrees', () => {
-        assert.deepStrictEqual(Schema.decodeSync(Hatch.Pat)('; comment\n*ANSI31, Iron and brick\n45, 1,2, -.25,.5, 2,-1,0\n'), PATTERNS);
-    });
-
-    it('writes a PAT pattern in degrees without leading zeros', () => {
-        assert.strictEqual(Schema.encodeSync(Hatch.Pat)(PATTERNS), '*ANSI31, Iron and brick\n45, 1,2, -.25,.5, 2,-1,0\n');
+        const wire = '*ANSI31, Iron and brick\n45, 1,2, -.25,.5, 2,-1,0\n';
+        assert.deepStrictEqual(Schema.decodeSync(Hatch.Pat)(`; comment\n${wire}`), PATTERNS);
+        assert.strictEqual(Schema.encodeSync(Hatch.Pat)(PATTERNS), wire);
     });
 
     it.each([

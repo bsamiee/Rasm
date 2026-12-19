@@ -20,35 +20,35 @@ const testRule = (
 ): void => {
     const ruleName = `taraz/${name}`;
     const cases: typeof reject = Object.fromEntries([...Object.entries(accept).map(([title, code]) => [`accepts ${title}`, { code }] as const), ...Object.entries(reject).map(([title, row]) => [`reports ${title}`, row] as const)]);
-    const lint = async (code: string, fix = false) => {
-        const { results, code: output } = await stylelint.lint({ code, fix, computeEditInfo: !fix, ...(file !== undefined && { codeFilename: file }), config: { plugins: [...plugin.plugins], rules: { ...rules, [ruleName]: setting } } });
-        const warnings = results.flatMap((result) => result.warnings.filter(({ rule }) => rule === ruleName || rule === 'CssSyntaxError'));
-        const lines = code.split('\n');
-        const offset = (line: number, column: number): number => lines.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0) + column - 1;
-        const marked = warnings
-            .flatMap(({ line, column, endLine = line, endColumn = column }) => [
-                { at: offset(line, column), text: '«', rank: 1 },
-                { at: offset(endLine, endColumn), text: '»', rank: line === endLine && column === endColumn ? 2 : 0 },
-            ])
-            .toSorted((left, right) => right.at - left.at || right.rank - left.rank)
-            .reduce((text, { at, text: insert }) => `${text.slice(0, at)}${insert}${text.slice(at)}`, code);
-        return { invalidOptions: results.flatMap(({ invalidOptionWarnings }) => invalidOptionWarnings.map(({ text }) => text)), marked, output, warnings };
-    };
+    const lint = (code: string, fix = false) => stylelint.lint({ code, fix, computeEditInfo: !fix, ...(file !== undefined && { codeFilename: file }), config: { plugins: [...plugin.plugins], rules: { ...rules, [ruleName]: setting } } });
     describe(ruleName, () => {
         it.for(Object.entries(cases))('%s', async ([, { code, messages = [], fixed }], { expect }) => {
             const source = code.replaceAll(MARKS, '');
+            const expected = fixed ?? source;
+            const starts = [0, ...source.matchAll(/\n/gv).map(({ index }) => index + 1)];
+            const offset = (line: number, column: number): number => (starts[line - 1] ?? Number.NaN) + column - 1;
             const patterns = [messages].flat();
-            const { invalidOptions, marked, warnings } = await lint(source);
-            const [{ range: [start, end], text: insert } = { range: [0, 0], text: '' }] = warnings.length === 1 ? warnings.flatMap(({ fix }) => fix ?? []) : [];
-            const { output = '' } = await lint(source, true);
-            const { output: again } = await lint(output, true);
+            const { results } = await lint(source);
+            const warnings = results.flatMap((result) => result.warnings.filter(({ rule }) => rule === ruleName || rule === 'CssSyntaxError'));
+            const marked = warnings
+                .flatMap(({ line, column, endLine = line, endColumn = column }) => [
+                    { at: offset(line, column), text: '«', rank: 1 },
+                    { at: offset(endLine, endColumn), text: '»', rank: line === endLine && column === endColumn ? 2 : 0 },
+                ])
+                .toSorted((left, right) => right.at - left.at || right.rank - left.rank)
+                .reduce((text, { at, text: insert }) => `${text.slice(0, at)}${insert}${text.slice(at)}`, source);
 
-            expect(invalidOptions).toStrictEqual([]);
+            expect(results.flatMap(({ invalidOptionWarnings }) => invalidOptionWarnings)).toStrictEqual([]);
             expect(marked).toBe(code);
             expect(warnings.slice(0, patterns.length).map(({ text }) => text)).toStrictEqual(patterns.map((pattern): unknown => expect.stringMatching(pattern)));
-            expect(output).toBe(fixed ?? source);
-            expect(warnings.length === 1 ? `${source.slice(0, start)}${insert}${source.slice(end)}` : output).toBe(output);
-            expect(again).toBe(output);
+
+            const { code: output } = await lint(source, true);
+            const edit = warnings[0]?.fix;
+            const applied = edit === undefined ? source : `${source.slice(0, edit.range[0])}${edit.text}${source.slice(edit.range[1])}`;
+
+            expect(output).toBe(expected);
+            expect(warnings.length === 1 ? applied : output).toBe(expected);
+            await (expected === source ? undefined : expect(lint(expected, true)).resolves.toMatchObject({ code: expected }));
         });
     });
 };

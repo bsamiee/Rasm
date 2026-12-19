@@ -44,6 +44,7 @@ describe(PixelFit, () => {
             [minX, minY, maxX, maxY].map((edge) => Number(edge.toFixed(9))),
             edges,
         );
+        assert.deepStrictEqual(fit.apply(fitted), fitted);
         assert.deepStrictEqual(fit.crispness(fitted), { edges: 0, stems: 0, aligned: 1 });
     });
 });

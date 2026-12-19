@@ -334,20 +334,22 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
 
 const matchLive = <R extends ObservedTable['columns'][number], D extends { readonly identity: Identity }>(live: readonly R[], { retired, declared, nameOf }: { readonly retired: readonly string[]; readonly declared: readonly D[]; readonly nameOf: (item: D) => string }) => {
     const generations = Map.groupBy(retired, Function.identity);
-    const [active, retiring] = Array.partition(live, (row) => {
+    const [active, retiring] = Array.partition(live, (row, position) => {
         const { origin, generation } = Option.getOrElse(row.identity, () => ({ origin: row.name, generation: 0 }));
-        return generation < (generations.get(row.name)?.length ?? 0) ? Result.fail(row) : Result.succeed({ row, origin, generation });
+        return generation < (generations.get(row.name)?.length ?? 0) ? Result.fail(row) : Result.succeed({ row, origin, generation, position });
     });
-    const passes: readonly ((item: D, candidate: (typeof active)[number]) => boolean)[] = [
-        (item, { row, generation }) => generation === item.identity.generation && row.name === nameOf(item),
-        (item, { row, origin, generation }) => generation === item.identity.generation && (row.name === item.identity.origin || origin === item.identity.origin || origin === nameOf(item)),
-        (item, { row }) => row.name === nameOf(item),
+    const names = Map.groupBy(active, ({ row }) => row.name);
+    const origins = Map.groupBy(active, Struct.get('origin'));
+    const passes: readonly ((item: D) => readonly (typeof active)[number][])[] = [
+        (item) => (names.get(nameOf(item)) ?? []).filter(({ generation }) => generation === item.identity.generation),
+        (item) => [...(names.get(item.identity.origin) ?? []), ...(origins.get(item.identity.origin) ?? []), ...(origins.get(nameOf(item)) ?? [])].filter(({ generation }) => generation === item.identity.generation).toSorted((left, right) => left.position - right.position),
+        (item) => names.get(nameOf(item)) ?? [],
     ];
     const [claimed, resolved] = passes.reduce(
-        ([held, items], matches) =>
-            Array.mapAccum(items, held, (names, { item, choice }) => {
-                const pick = Option.orElse(choice, () => Array.findFirst(active, (candidate) => !HashSet.has(names, candidate.row.name) && matches(item, candidate)));
-                return [Option.match(pick, { onNone: () => names, onSome: ({ row }) => HashSet.add(names, row.name) }), { item, choice: pick }];
+        ([held, items], candidates) =>
+            Array.mapAccum(items, held, (taken, { item, choice }) => {
+                const pick = Option.orElse(choice, () => Array.findFirst(candidates(item), ({ row }) => !HashSet.has(taken, row.name)));
+                return [Option.match(pick, { onNone: () => taken, onSome: ({ row }) => HashSet.add(taken, row.name) }), { item, choice: pick }];
             }),
         [HashSet.empty<string>(), declared.map((item) => ({ item, choice: Option.none<(typeof active)[number]>() }))],
     );

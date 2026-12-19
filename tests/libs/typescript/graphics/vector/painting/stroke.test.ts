@@ -80,10 +80,10 @@ describe(Stroke, () => {
         );
     });
 
-    it('reads SVG attributes, and writes them back as the same stroke', () => {
+    it('normalizes the units of a stroke width, dash lengths, and its offset to pixels', () => {
         const stroke = Stroke.make({ width: 4, cap: 'round', join: Path.Join.cases.Bevel.make({}), pattern: Stroke.Dash.cases.Dashed.make({ array: [6, 4], offset: 2 }) });
-        assert.deepStrictEqual(Schema.decodeSync(Stroke.Attributes)({ 'stroke-width': '4px', 'stroke-linecap': 'round', 'stroke-linejoin': 'bevel', 'stroke-dasharray': '6, 4', 'stroke-dashoffset': '2' }), stroke);
-        assert.deepStrictEqual(Schema.decodeSync(Stroke.Attributes)(Schema.encodeSync(Stroke.Attributes)(stroke)), stroke);
+        assert.deepStrictEqual(Schema.decodeSync(Stroke.Attributes)({ 'stroke-width': '3pt', 'stroke-linecap': 'round', 'stroke-linejoin': 'bevel', 'stroke-dasharray': '4.5pt, 3pt', 'stroke-dashoffset': '1.5pt' }), stroke);
+        assert.deepStrictEqual(Schema.encodeSync(Stroke.Attributes)(stroke), { 'stroke-width': '4px', 'stroke-linecap': 'round', 'stroke-linejoin': 'bevel', 'stroke-dasharray': '6px,4px', 'stroke-dashoffset': '2px' });
     });
 
     it.each(['none', '0 0'])('reads the dash array %s as a solid stroke', (array) => {

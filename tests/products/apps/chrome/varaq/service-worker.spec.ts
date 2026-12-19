@@ -14,12 +14,14 @@ const it = SwitcherPage.test;
 
 it('selects the previous tab on the first press after its service worker stopped', async ({ extension, switcher }) => {
     await switcher.site('https://alpha.test/', 'Alpha');
+    await switcher.site('https://beacon.test/', 'Beacon');
+    await switcher.site('https://cedar.test/', 'Cedar');
     await switcher.open();
     await extension.stop();
 
     const panel = await switcher.press();
 
-    await expect(SwitcherPage.selected(panel)).toHaveText('Alpha');
+    await expect(SwitcherPage.selected(panel)).toHaveText('Cedar');
 });
 
 (
@@ -53,7 +55,7 @@ it('keeps the open panel when a port the session never attached sends Cancel', a
         const port = browser.runtime.connect({ name: 'varaq-switcher' });
         port.onDisconnect.addListener(() => resolve());
         port.postMessage({ _tag: 'Cancel' });
-        port.postMessage({ _tag: 'Ready', key: 'unattached', mode: 'overlay' });
+        port.postMessage({ _tag: 'Ready', key: 'unattached' });
         return promise;
     });
 

@@ -123,16 +123,17 @@ test.for([
     expect([first, second].map(({ dependencies }) => (dependencies['library'] ?? []).map(Struct.get('target')).toSorted())).toStrictEqual(edges);
 });
 
-test('builds the graph from uv.lock and manifests alone, never running uv or reading .python-version', async ({ workspace, write, lock }) => {
+test('builds the graph from uv.lock and manifests without resolving the Python interpreter', async ({ workspace, write, lock }) => {
     lock(
         Record.mapKeys(VIRTUAL, (file) => posix.join('nested/proj', file)),
         'nested/proj',
     );
-    workspace.commands({ uv: 'echo "$*" >> uv.txt\nexit 1' }, { folder: join('tmp', 'uv') });
+    const calls = join(workspace.root, 'uv.txt');
+    workspace.commands({ uv: `echo "$*" >> '${calls}'\nexit 1` }, { folder: join('tmp', 'uv') });
 
-    const graph = await write({ 'nested/proj/.python-version': '3.13\n' }).graph(python);
+    const graph = await write({ 'nested/proj/.python-version': 'no-such-interpreter\n' }).graph(python);
 
-    expect([graph.nodes['library']?.data.root, existsSync(join(workspace.root, 'uv.txt'))]).toStrictEqual(['nested/proj/library', false]);
+    expect([graph.nodes['library']?.data.root, existsSync(calls)]).toStrictEqual(['nested/proj/library', false]);
 });
 
 test('reads again only the uv.lock that changed beside a cached sibling lock', async ({ workspace, lock }) => {

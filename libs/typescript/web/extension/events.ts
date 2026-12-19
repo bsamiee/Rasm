@@ -36,16 +36,13 @@ const ExtensionEvents = {
             event.addListener(listener, ...extra);
             return Effect.sync(() => event.removeListener(listener));
         }),
-    stream: <Args extends readonly unknown[], Extra extends readonly unknown[] = readonly []>(event: EventSource<Args, Extra> & EventSource<Args, readonly []>, { bufferSize, strategy, extra }: NonNullable<Parameters<typeof Stream.callback>[1]> & { readonly extra?: Extra } = {}): Stream.Stream<Args> =>
-        Stream.callback<Args>(
-            (queue) => {
-                const listener = (...args: Args): void => {
-                    Queue.offerUnsafe(queue, args);
-                };
-                return extra === undefined ? listen<Args>(event, listener) : listen<Args, Extra>(event, listener, ...extra);
-            },
-            { bufferSize, strategy },
-        ),
+    stream: <Args extends readonly unknown[], Extra extends readonly unknown[] = readonly []>(event: EventSource<Args, Extra> & EventSource<Args, readonly []>, { extra, ...options }: NonNullable<Parameters<typeof Stream.callback>[1]> & { readonly extra?: Extra } = {}): Stream.Stream<Args> =>
+        Stream.callback<Args>((queue) => {
+            const listener = (...args: Args): void => {
+                Queue.offerUnsafe(queue, args);
+            };
+            return extra === undefined ? listen<Args>(event, listener) : listen<Args, Extra>(event, listener, ...extra);
+        }, options),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

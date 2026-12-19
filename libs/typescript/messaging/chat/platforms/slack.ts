@@ -51,20 +51,7 @@ const Slack = {
     }),
     cleanupAttachFailure,
     postWithOrphanCleanup: Effect.fn('Slack.postWithOrphanCleanup')(function* (thread: Parameters<ChatAdapter.Ops['post']>[0], content: Parameters<ChatAdapter.Ops['post']>[1], onCleanup?: (report: Effect.Success<ReturnType<typeof cleanupAttachFailure>>) => Effect.Effect<void>) {
-        return yield* (yield* Chat.Chat).post(thread, content).pipe(
-            Effect.tapError((error) =>
-                extractAttachFailure(error).pipe(
-                    Option.map(cleanupAttachFailure),
-                    Effect.transposeOption,
-                    Effect.flatMap((report) =>
-                        report.pipe(
-                            Option.zipWith(Option.fromUndefinedOr(onCleanup), (cleaned, notify) => notify(cleaned)),
-                            Effect.transposeOption,
-                        ),
-                    ),
-                ),
-            ),
-        );
+        return yield* (yield* Chat.Chat).post(thread, content).pipe(Effect.tapError((error) => error.pipe(extractAttachFailure, Option.match({ onNone: () => Effect.void, onSome: (failure) => cleanupAttachFailure(failure).pipe(Effect.flatMap((report) => onCleanup?.(report) ?? Effect.void)) }))));
     }),
     layerEndpoints: ({ eventsPath, interactivityPath, ...shared }: Omit<Parameters<typeof SlackChat.layerWebhook>[0], 'path'> & { readonly eventsPath: `/${string}`; readonly interactivityPath: `/${string}` }) =>
         Layer.merge(SlackChat.layerWebhook({ path: eventsPath, ...shared }), SlackChat.layerInteractivity({ path: interactivityPath, ...shared })),

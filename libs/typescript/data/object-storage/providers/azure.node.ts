@@ -42,11 +42,7 @@ const blobInfo = (key: string, data: Pick<BlobGetPropertiesResponse, 'contentLen
 const Azure = Provider.layers(
     Effect.fnUntraced(function* (config: { readonly containerClient: ContainerClient } | { readonly container: string; readonly connectionString: Redacted.Redacted<string>; readonly options?: StoragePipelineOptions }) {
         const containerClient = 'containerClient' in config ? config.containerClient : yield* Effect.try({ try: () => BlobServiceClient.fromConnectionString(Redacted.value(config.connectionString), config.options).getContainerClient(config.container), catch: fail('endpoint') });
-        const head = (key: string) =>
-            Effect.tryPromise({ try: (abortSignal: AbortSignal) => containerClient.getBlobClient(key).getProperties({ abortSignal }), catch: fail('head', key) }).pipe(
-                Effect.map((properties) => Option.some(blobInfo(key, properties))),
-                Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
-            );
+        const head = (key: string) => Provider.ifFound(Effect.tryPromise({ try: (abortSignal) => containerClient.getBlobClient(key).getProperties({ abortSignal }), catch: fail('head', key) }), (properties) => blobInfo(key, properties));
         return yield* ObjectStorage.make({
             objects: azureStore({
                 containerClient: {
@@ -57,14 +53,14 @@ const Azure = Provider.layers(
                             download: (offset, count, options) =>
                                 client
                                     .download(offset, count, options)
-                                    .then((response): AzureBlobDownloadResponse => ({
-                                        ...UndefinedOr.map(response.readableStreamBody, (body) => ({ readableStreamBody: body instanceof Readable ? body : Readable.from(body) })),
-                                        ...UndefinedOr.map(response.blobBody, (blobBody) => ({ blobBody })),
-                                        ...UndefinedOr.map(response.contentLength, (contentLength) => ({ contentLength })),
-                                        ...UndefinedOr.map(response.contentRange, (contentRange) => ({ contentRange })),
-                                        ...UndefinedOr.map(response.etag, (etag) => ({ etag })),
-                                        ...UndefinedOr.map(response.lastModified, (lastModified) => ({ lastModified })),
-                                        ...UndefinedOr.map(response.contentEncoding, (contentEncoding) => ({ contentEncoding })),
+                                    .then(({ readableStreamBody, blobBody, contentLength, contentRange, etag, lastModified, contentEncoding }): AzureBlobDownloadResponse => ({
+                                        ...(readableStreamBody !== undefined && { readableStreamBody: readableStreamBody instanceof Readable ? readableStreamBody : Readable.from(readableStreamBody) }),
+                                        ...(blobBody !== undefined && { blobBody }),
+                                        ...(contentLength !== undefined && { contentLength }),
+                                        ...(contentRange !== undefined && { contentRange }),
+                                        ...(etag !== undefined && { etag }),
+                                        ...(lastModified !== undefined && { lastModified }),
+                                        ...(contentEncoding !== undefined && { contentEncoding }),
                                     })),
                             generateSasUrl: (options) => client.generateSasUrl({ ...options, permissions: BlobSASPermissions.parse(options.permissions.toString()) }),
                         };
@@ -83,6 +79,13 @@ const Azure = Provider.layers(
                         ),
                     catch: fail('get', key),
                 }).pipe(
+                    Effect.filterOrFail(
+                        (response) => range === undefined || response.contentLength !== 0,
+                        ({ readableStreamBody }) => {
+                            readableStreamBody?.destroy();
+                            return ObjectStorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)();
+                        },
+                    ),
                     Effect.map((response) => ({
                         info: blobInfo(key, response),
                         stream: UndefinedOr.match(response.readableStreamBody, {

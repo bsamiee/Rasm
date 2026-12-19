@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import { type } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { chdir, cwd, platform } from 'node:process';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
@@ -189,7 +189,13 @@ describe('recorded configures', () => {
         const after = await configured({ 'libs/core/CMakeLists.txt': `${TREE['libs/core/CMakeLists.txt']}add_library(extra STATIC core.cpp)\n` });
 
         expect([served.nodes, served.dependencies]).toStrictEqual([before.nodes, before.dependencies]);
-        expect([before, after].map((graph) => Workspace.outputs({ graph, project: 'core', target: 'build' }).length)).toStrictEqual([1, 2]);
+        expect(
+            [before, after].map((graph) =>
+                Workspace.outputs({ graph, project: 'core', target: 'build' })
+                    .map((file) => basename(file).replace(/^(?:lib)?(?<stem>.+)\.(?:a|lib)$/v, '$<stem>'))
+                    .toSorted(),
+            ),
+        ).toStrictEqual([['core'], ['core', 'extra']]);
     });
 
     test('serve each value of a variable the binary folder takes, until the folder of a dropped preset is gone', async ({ workspace, configured }) => {

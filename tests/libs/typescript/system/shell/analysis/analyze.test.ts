@@ -3,7 +3,7 @@ import type { Invocation } from '@rasm/shell/analysis/invocation';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, FileSystem, Layer, Match, Option, Path, Predicate, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
-import { InstalledDialects } from '#/installed-dialects';
+import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -16,17 +16,18 @@ const printers = (origin: Extract<Invocation['words'][number]['field']['pieces']
     );
 
 const analyzeBesideRun = Effect.fnUntraced(function* (program: string, source: string, { startup, cwd }: { readonly startup?: string | undefined; readonly cwd?: string } = {}) {
-    const [shell, realShell, { start }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+    const [shell, realShell, { start }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
     const { dialect, environment } = yield* start(program, { startup });
     const script = yield* shell.read(source, { dialect, cwd: cwd ?? realShell.workspace });
-    const [invocations, { records }] = yield* Effect.all([script.invocations, realShell.run(script.argv(), environment, cwd ?? realShell.workspace)]);
+    const [invocations, { exit, records }] = yield* Effect.all([script.invocations, realShell.run(script.argv(), environment, cwd ?? realShell.workspace)]);
     const leaves = invocations.flatMap(Struct.get('leaves'));
-    return { invocations, leaves, records, unmatched: realShell.findUnmatched(records, { candidates: leaves, leaves, files: new Map() }) };
+    assert.strictEqual(exit, 0);
+    return { invocations, leaves, records, unmatched: (candidates = leaves, files: ReadonlyMap<string, string> = new Map()) => realShell.findUnmatched(records, { candidates, leaves, files }) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true })('analyze', (it) => {
+layer(installedDialects.layer, { excludeTestServices: true })('analyze', (it) => {
     it.effect.each<{ readonly shell: string; readonly source: string | ((paths: { readonly file: string; readonly dir: string }) => string); readonly wrapper: string; readonly startup?: string; readonly printers?: readonly string[] }>([
         { shell: 'bash', source: 'x=/safe; y=/safe; for i in 1 2 3; do rec -rf "$y"; y=$x; x=/; done', wrapper: '' },
         { shell: 'zsh', source: 'x="a b"; rec $x', wrapper: '' },
@@ -63,11 +64,11 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
             const [realShell, path] = yield* Effect.all([RealShell, Path.Path]);
             const body = 'v=sourced\nrec file "$1" "$0"\n';
             const file = yield* realShell.write('sourced', body);
-            const { invocations, leaves, records } = yield* analyzeBesideRun(shell, Predicate.isFunction(source) ? source({ file, dir: path.dirname(file) }) : source, { startup });
+            const { invocations, leaves, records, unmatched } = yield* analyzeBesideRun(shell, Predicate.isFunction(source) ? source({ file, dir: path.dirname(file) }) : source, { startup });
             const candidates = leaves.filter(({ within: [closest] }) => wrapper === '' || (closest?._tag === 'Wrapper' && closest.name === wrapper) || (closest?._tag === 'File' && closest.path.endsWith(`/${wrapper}`)));
             const printed = Array.dedupe(candidates.flatMap(({ words }) => words.flatMap(({ field }) => field.pieces.flatMap((piece) => (piece._tag === 'Unknown' ? printers(piece.origin) : [])))));
             assert.isNotEmpty(records);
-            assert.deepStrictEqual(realShell.findUnmatched(records, { candidates, leaves, files: new Map([[file, body]]) }), []);
+            assert.deepStrictEqual(unmatched(candidates, new Map([[file, body]])), []);
             assert.isFalse(invocations.some(({ opaque, program }) => opaque && program._tag === 'External' && program.name === wrapper));
             assert.deepStrictEqual(printed, expected);
         }),
@@ -101,7 +102,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         Effect.fnUntraced(function* ({ shell, startup, source, calls, forbidden }) {
             const { leaves, records, unmatched } = yield* analyzeBesideRun(shell, source, { startup });
             assert.deepStrictEqual(records.map(Struct.get('args')), calls);
-            assert.deepStrictEqual(unmatched, []);
+            assert.deepStrictEqual(unmatched(), []);
             assert.deepStrictEqual(
                 Array.intersection(
                     leaves.filter((invocation) => invocation.runs('rec')).flatMap((invocation) => Option.toArray(invocation.operand())),
@@ -132,7 +133,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         Effect.fnUntraced(function* () {
             const { leaves, records, unmatched } = yield* analyzeBesideRun('bash', 'f() { rec step; if [ "$1" = one ]; then f two; fi; }; f one');
             assert.deepStrictEqual(records.map(Struct.get('args')), [['step'], ['step']]);
-            assert.deepStrictEqual(unmatched, []);
+            assert.deepStrictEqual(unmatched(), []);
             assert.deepStrictEqual(
                 leaves.flatMap(({ program }) => (program._tag === 'Unknown' ? [program.origin._tag] : [])),
                 ['Recursion'],
@@ -184,7 +185,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
                 const resolve = (names: readonly string[]) => records.flatMap(({ cwd }) => names.map((name) => path.resolve(cwd, name)));
                 const texts = (fields: Invocation['reads']) => fields.flatMap(({ text }) => Option.toArray(text));
                 assert.deepStrictEqual(records.map(Struct.get('args')), [args]);
-                assert.deepStrictEqual(unmatched, []);
+                assert.deepStrictEqual(unmatched(), []);
                 assert.deepStrictEqual(
                     leaves.filter((invocation) => invocation.runs('rec')).map((invocation) => ({ deletes: texts(invocation.arguments.effects.deletes), writes: texts(invocation.writes), reads: texts(invocation.reads), recursive: invocation.has('-r'), opaque: invocation.opaque })),
                     [{ deletes: resolve(deletes), writes: resolve(writes), reads: resolve(reads), recursive: true, opaque }],

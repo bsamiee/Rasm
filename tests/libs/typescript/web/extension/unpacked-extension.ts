@@ -30,9 +30,14 @@ const launchChrome = Effect.gen(function* () {
     yield* Effect.promise(() => context.route(`${origin}/**`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Drawings</title>' })));
     yield* Effect.promise(() => context.route('**/*.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })));
     const browser = yield* Effect.fromNullishOr(context.browser());
-    const session = yield* Effect.promise(() => browser.newBrowserCDPSession());
-    const { id } = yield* Effect.promise(() => session.send('Extensions.loadUnpacked', { path }));
-    return { context, url: `chrome-extension://${id}/${manifest.options_page}` };
+    const { id } = yield* Effect.acquireRelease(
+        Effect.promise(() => browser.newBrowserCDPSession()),
+        (session) => Effect.promise(() => session.detach()),
+    ).pipe(
+        Effect.flatMap((session) => Effect.promise(() => session.send('Extensions.loadUnpacked', { path }))),
+        Effect.scoped,
+    );
+    return { context, url: new URL(manifest.options_page, `chrome-extension://${id}/`).href };
 }).pipe(Effect.provide(layer));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -53,10 +58,11 @@ const it = test
         });
         return page;
     })
-    .extend('website', async ({ chrome: { context } }, { onCleanup }) => {
+    .extend('website', async ({ chrome: { context }, page }, { onCleanup }) => {
         const website = await context.newPage();
         onCleanup(() => website.close());
         await website.goto('/');
+        await page.evaluate(async (url) => browser.tabs.setZoomSettings(await globalThis.window.modules.findTab(url), { scope: 'per-tab' }), website.url());
         return website;
     });
 

@@ -4,44 +4,60 @@ import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { CloudEventError } from '@rasm/cloudevents/errors';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
-import { Array, ByteSize, DateTime, Effect, Option, Ref, Result, Schema, Stream } from 'effect';
-import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Array, ByteSize, DateTime, Effect, Option, Ref, Schema, Stream } from 'effect';
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
 const binaryHeaders = { 'ce-id': attributes.id, 'ce-source': attributes.source, 'ce-type': attributes.type, 'ce-specversion': '1.0', 'content-type': 'application/json' };
-const data = { quantity: 12, sku: 'SKU-3' };
+const data = { quantity: 12, sku: 'Piñón-😀' };
 const target = HttpClientRequest.post('https://example.org/events');
-const payload = new TextEncoder().encode('{"quantity":12,"sku":"SKU-3"}');
-const Json = Schema.fromJsonString(Schema.Json);
+const body = '{"quantity":12,"sku":"Piñón-😀"}';
+const payload = new TextEncoder().encode(body);
+const limit = ByteSize.bytes(payload.byteLength - 1);
+const envelope = { ...attributes, specversion: '1.0', datacontenttype: 'application/json', data };
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
+const Json = Schema.fromJsonString(Schema.Json);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const serve = (...routes: readonly HttpRouter.Route<HttpServerError.HttpServerError>[]) =>
+    Effect.acquireRelease(
+        Effect.sync(() => HttpRouter.toWebHandler(HttpRouter.addAll(routes), { disableLogger: true })),
+        ({ dispose }) => Effect.promise(dispose),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
     'decodes a structured envelope whose media type carries parameters',
     Effect.fnUntraced(function* () {
-        const wire = yield* Schema.encodeEffect(Json)({ ...attributes, specversion: '1.0', time: '2018-04-05T17:31:00Z', datacontenttype: 'application/json', data });
-        const decoded = yield* HttpBinding.decode(HttpServerRequest.fromClientRequest(target.pipe(HttpClientRequest.bodyText(wire, 'application/cloudevents+json; charset=utf-8'))));
-        assert.deepStrictEqual(decoded.attributes, { ...attributes, specversion: '1.0', time: DateTime.makeUnsafe('2018-04-05T17:31:00.000Z'), datacontenttype: 'application/json' });
+        const wire = yield* Schema.encodeEffect(Json)({ ...envelope, time: '2018-04-05T17:31:00+02:00' });
+        const decoded = yield* HttpBinding.decode(HttpServerRequest.fromWeb(new Request(target.url, { method: 'POST', body: wire, headers: { ...binaryHeaders, 'ce-id': 'wrong-binary-id', 'content-type': 'Application/CloudEvents+JSON; charset=utf-8' } })));
+        assert.deepStrictEqual(decoded.attributes, { ...attributes, specversion: '1.0', time: DateTime.makeUnsafe('2018-04-05T15:31:00.000Z'), datacontenttype: 'application/json' });
         assertSome(decoded.data, data);
     }),
 );
 
 it.effect(
-    'carries a batch through a request in order',
+    'sends a structured batch with ordered envelopes and no binary event headers',
     Effect.fnUntraced(function* () {
-        const batch = [event, CloudEvent.make({ ...attributes, id: 'evt-18' })];
-        const outgoing = yield* Effect.fromResult(HttpBinding.request(target, batch, JsonFormat.batch));
-        assert.deepStrictEqual(yield* HttpBinding.decodeAny(HttpServerRequest.fromClientRequest(outgoing)), batch);
+        const next = { id: 'evt-18', source: '/stock', type: 'com.example.stock' };
+        const outgoing = yield* Effect.fromResult(HttpBinding.request(target, [event, CloudEvent.make({ ...next, data: Option.some(null) })], JsonFormat.batch));
+        const request = HttpServerRequest.fromClientRequest(outgoing);
+        assert.deepStrictEqual([request.headers['content-type'], request.headers['ce-id'], yield* request.json], ['application/cloudevents-batch+json', undefined, [envelope, { specversion: '1.0', ...next, data: null }]]);
     }),
 );
 
-it('replaces the response media type with the structured format it encodes', () => {
-    const response = Result.getOrThrow(HttpBinding.response(HttpServerResponse.empty({ status: 200 }), event, JsonFormat.event));
-    assert.strictEqual(response.headers['content-type'], 'application/cloudevents+json');
-});
+it.effect(
+    'replaces a response body and media type while preserving the status and other headers',
+    Effect.fnUntraced(function* () {
+        const base = HttpServerResponse.text('old data', { status: 201, headers: { location: '/orders/17' } });
+        const response = HttpServerResponse.toWeb(yield* Effect.fromResult(HttpBinding.response(base, event, JsonFormat.event)));
+        assert.deepStrictEqual([response.status, response.headers.get('location'), response.headers.get('content-type'), yield* Effect.promise(() => response.json())], [201, '/orders/17', 'application/cloudevents+json', envelope]);
+    }),
+);
 
 it.effect(
     'sends an event without a format as binary content with its attributes in headers',
@@ -53,14 +69,14 @@ it.effect(
         const [request] = yield* Ref.get(sent);
         assertDefined(request);
         assert.deepInclude(request.headers, binaryHeaders);
-        assert.strictEqual(yield* HttpServerRequest.fromClientRequest(request).text, '{"quantity":12,"sku":"SKU-3"}');
+        assert.strictEqual(yield* HttpServerRequest.fromClientRequest(request).text, body);
     }),
 );
 
 it.effect(
     'rejects an unsupported structured format and reports accepted types',
     Effect.fnUntraced(function* () {
-        const request = HttpServerRequest.fromClientRequest(HttpClientRequest.post('https://example.org/events').pipe(HttpClientRequest.bodyText('{}', 'application/cloudevents+cbor')));
+        const request = HttpServerRequest.fromClientRequest(target.pipe(HttpClientRequest.bodyText('{}', 'application/cloudevents+cbor')));
         const error = yield* Effect.flip(HttpBinding.decode(request));
         assert.deepStrictEqual(error.reason, { _tag: 'UnsupportedMediaType', received: Option.some('application/cloudevents+cbor'), expected: ['application/cloudevents+json', 'application/cloudevents+protobuf'] });
     }),
@@ -69,8 +85,8 @@ it.effect(
 it.effect(
     'accepts a body of exactly the limit',
     Effect.fnUntraced(function* () {
-        const request = target.pipe(HttpClientRequest.setHeaders({ ...binaryHeaders, 'content-length': '29' }), HttpClientRequest.bodyUint8Array(payload, 'application/json'));
-        const decoded = yield* HttpBinding.decode(HttpServerRequest.fromClientRequest(request), { maxBodySize: ByteSize.bytes(29) });
+        const request = target.pipe(HttpClientRequest.setHeaders(binaryHeaders), HttpClientRequest.bodyUint8Array(payload, 'application/json'));
+        const decoded = yield* HttpBinding.decode(HttpServerRequest.fromClientRequest(request), { maxBodySize: ByteSize.bytes(payload.byteLength) });
         assertSome(decoded.data, data);
     }),
 );
@@ -78,26 +94,26 @@ it.effect(
 it.effect(
     'refuses a body of undeclared length one byte over the limit',
     Effect.fnUntraced(function* () {
-        const request = target.pipe(HttpClientRequest.setHeaders(binaryHeaders), HttpClientRequest.bodyStream(Stream.make(payload), { contentType: 'application/json' }));
-        const error = yield* Effect.flip(HttpBinding.decode(HttpServerRequest.fromClientRequest(request), { maxBodySize: ByteSize.bytes(28) }));
-        assert.deepStrictEqual(error.reason, { _tag: 'PayloadTooLarge', size: Option.none(), limit: ByteSize.bytes(28) });
+        const request = target.pipe(HttpClientRequest.setHeaders(binaryHeaders), HttpClientRequest.bodyStream(Stream.make(payload.subarray(0, -1), payload.subarray(-1)), { contentType: 'application/json' }));
+        const error = yield* Effect.flip(HttpBinding.decode(HttpServerRequest.fromClientRequest(request), { maxBodySize: limit }));
+        assert.deepStrictEqual(error.reason, { _tag: 'PayloadTooLarge', size: Option.none(), limit });
     }),
 );
 
 it.effect(
     'refuses a declared Content-Length over the limit without reading the body',
     Effect.fnUntraced(function* () {
-        const unread = target.pipe(HttpClientRequest.setHeaders({ ...binaryHeaders, 'content-length': '29' }), HttpClientRequest.bodyStream(Stream.die('body was read'), { contentType: 'application/json', contentLength: 29 }));
-        const error = yield* Effect.flip(HttpBinding.decode(HttpServerRequest.fromClientRequest(unread), { maxBodySize: ByteSize.bytes(28) }));
-        assert.deepStrictEqual(error.reason, { _tag: 'PayloadTooLarge', size: Option.some(ByteSize.bytes(29)), limit: ByteSize.bytes(28) });
+        const unread = target.pipe(HttpClientRequest.setHeaders(binaryHeaders), HttpClientRequest.bodyStream(Stream.die('body was read'), { contentType: 'application/json', contentLength: payload.byteLength }));
+        const error = yield* Effect.flip(HttpBinding.decode(HttpServerRequest.fromClientRequest(unread), { maxBodySize: limit }));
+        assert.deepStrictEqual(error.reason, { _tag: 'PayloadTooLarge', size: Option.some(ByteSize.bytes(payload.byteLength)), limit });
     }),
 );
 
 it.effect(
     'reads events from SSE chunks split inside a field and skips comments',
     Effect.fnUntraced(function* () {
-        const wire = yield* Schema.encodeEffect(Json)({ ...attributes, specversion: '1.0', datacontenttype: 'application/json', data });
-        const decoded = yield* HttpBinding.sse.decode(Stream.make(': keepalive\n\nid: evt-17\nevent: com.example.order\nda', `ta: ${wire}\n`, '\n')).pipe(Stream.runCollect);
+        const wire = yield* Schema.encodeEffect(Json)(envelope);
+        const decoded = yield* HttpBinding.sse.decode(Stream.make(': keepalive\n\nid: unrelated\nevent: message\nda', `ta: ${wire}\n`, '\n')).pipe(Stream.runCollect);
         assert.deepStrictEqual(decoded, [event]);
     }),
 );
@@ -120,7 +136,8 @@ it.effect(
         const [id, type, line, ...end] = (yield* Effect.promise(() => response.text())).split('\n');
         assertDefined(line);
         assert.deepStrictEqual([id, type, ...end], ['id: evt-17', 'event: com.example.order', '', '']);
-        assert.deepStrictEqual(yield* Schema.decodeEffect(Json)(line.replace(/^data: /v, '')), { ...attributes, specversion: '1.0', datacontenttype: 'application/json', data });
+        assert.match(line, /^data: /v);
+        assert.deepStrictEqual(yield* Schema.decodeEffect(Json)(line.slice('data: '.length)), envelope);
     }),
 );
 
@@ -128,20 +145,17 @@ it.effect(
     'dispatches single and batched CloudEvents through HttpBinding.route and returns handler responses or 204',
     Effect.fnUntraced(function* () {
         const seen = yield* Ref.make<readonly string[]>([]);
-        const routes = HttpRouter.addAll([HttpBinding.route('/accepted', (incoming) => Ref.update(seen, Array.append(incoming.id)).pipe(Effect.as(HttpServerResponse.empty({ status: 202 })))), HttpBinding.route('/void', (incoming) => Ref.update(seen, Array.append(incoming.id)))]);
-        const served = yield* Effect.acquireRelease(
-            Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
-            ({ dispose }) => Effect.promise(dispose),
+        const { handler } = yield* serve(
+            HttpBinding.route('/accepted', (incoming) => Ref.update(seen, Array.append(incoming.id)).pipe(Effect.as(HttpServerResponse.empty({ status: 202 })))),
+            HttpBinding.route('/void', (incoming) => Ref.update(seen, Array.append(incoming.id))),
         );
         const batchWire = yield* Schema.encodeEffect(Json)([
             { ...attributes, specversion: '1.0', id: 'evt-1' },
             { ...attributes, specversion: '1.0', id: 'evt-2' },
         ]);
-        const batchResponse = yield* Effect.promise(() => served.handler(new Request('https://example.org/accepted', { method: 'POST', headers: { 'content-type': 'application/cloudevents-batch+json' }, body: batchWire })));
-        assert.strictEqual(batchResponse.status, 202);
-        const binaryResponse = yield* Effect.promise(() => served.handler(new Request('https://example.org/void', { method: 'POST', headers: binaryHeaders, body: '{"quantity":12,"sku":"SKU-3"}' })));
-        assert.strictEqual(binaryResponse.status, 204);
-        assert.deepStrictEqual(yield* Ref.get(seen), ['evt-1', 'evt-2', 'evt-17']);
+        const batchResponse = yield* Effect.promise(() => handler(new Request('https://example.org/accepted', { method: 'POST', headers: { 'content-type': 'application/cloudevents-batch+json' }, body: batchWire })));
+        const binaryResponse = yield* Effect.promise(() => handler(new Request('https://example.org/void', { method: 'POST', headers: binaryHeaders, body })));
+        assert.deepStrictEqual([batchResponse.status, binaryResponse.status, yield* Ref.get(seen)], [202, 204, ['evt-1', 'evt-2', 'evt-17']]);
     }),
 );
 
@@ -151,13 +165,9 @@ it.effect.each([
     { contentType: 'application/cloudevents+json', body: '{"specversion":"1.0","id":"i","source":"/","type":"t"}', maxBodySize: ByteSize.bytes(4), status: 413, title: 'Content Too Large' },
 ])(
     'responds with RFC 9457 problem details for refused event content ($status)',
-    Effect.fnUntraced(function* ({ contentType, body, maxBodySize, status, title }) {
-        const routes = HttpRouter.addAll([HttpBinding.route('/events', () => Effect.die('refused content reached handler'), maxBodySize === undefined ? undefined : { maxBodySize })]);
-        const served = yield* Effect.acquireRelease(
-            Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
-            ({ dispose }) => Effect.promise(dispose),
-        );
-        const response = yield* Effect.promise(() => served.handler(new Request('https://example.org/events', { method: 'POST', headers: { 'content-type': contentType }, body })));
+    Effect.fnUntraced(function* ({ contentType, body: refusedBody, maxBodySize, status, title }) {
+        const { handler } = yield* serve(HttpBinding.route('/events', () => Effect.die('refused content reached handler'), { maxBodySize }));
+        const response = yield* Effect.promise(() => handler(new Request(target.url, { method: 'POST', headers: { 'content-type': contentType }, body: refusedBody })));
         assert.strictEqual(response.status, status);
         assert.strictEqual(response.headers.get('content-type'), 'application/problem+json');
         assert.deepInclude(yield* Effect.promise(() => response.json()), { type: 'about:blank', status, title });

@@ -8,19 +8,19 @@ import { Formatter, Record } from 'effect';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BUILT = { targets: { build: { command: 'true' } } };
-const MANIFESTS: Record.ReadonlyRecord<string, { readonly name: string; readonly bin?: string; readonly exports?: object; readonly dependencies?: Record.ReadonlyRecord<string, string>; readonly nx: object }> = {
-    shared: { name: 'shared', nx: BUILT },
-    source: { name: 'source', exports: { '.': './index.ts', './*': './*.ts' }, nx: BUILT },
-    sourced: { name: 'sourced', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', source: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['source'] } },
-    layered: { name: 'layered', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', wrapper: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['wrapper'] } },
-    wrapper: { name: 'wrapper', exports: { '.': './index.ts' }, dependencies: { shared: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['shared'] } },
-    typed: { name: 'typed', exports: { '.': { types: './dist/index.d.ts', default: './index.ts' } }, nx: BUILT },
-    conditioned: { name: 'conditioned', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', typed: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['typed'] } },
-    infra: { name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', shared: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['shared'], metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } },
-    site: { name: 'site', nx: BUILT },
-    chained: { name: 'chained', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', infra: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['infra'] } },
-    compiled: { name: 'compiled', bin: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' }, nx: BUILT },
-    app: { name: 'app', dependencies: { react: '*' }, nx: BUILT },
+const MANIFESTS: Record.ReadonlyRecord<string, { readonly bin?: string; readonly exports?: object; readonly dependencies?: Record.ReadonlyRecord<string, string>; readonly metadata?: object }> = {
+    shared: {},
+    source: { exports: { '.': './index.ts', './*': './*.ts' } },
+    sourced: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', source: 'workspace:*' } },
+    layered: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', wrapper: 'workspace:*' } },
+    wrapper: { exports: { '.': './index.ts' }, dependencies: { shared: 'workspace:*' } },
+    typed: { exports: { '.': { types: './dist/index.d.ts', default: './index.ts' } } },
+    conditioned: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', typed: 'workspace:*' } },
+    infra: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', shared: 'workspace:*' }, metadata: { pulumi: { appConfig: 'hosting.config.ts' } } },
+    site: {},
+    chained: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', infra: 'workspace:*' } },
+    compiled: { bin: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' } },
+    app: { dependencies: { react: '*' } },
 };
 const STACKS = {
     'package.json': '{ "name": "root", "workspaces": ["packages/*"] }',
@@ -37,10 +37,10 @@ const STACKS = {
     'packages/typed/index.ts': 'export {};\n',
     'packages/conditioned/stacks.mjs': "import 'typed';\nexport {};\n",
     'packages/chained/stacks.mjs': 'export {};\n',
-    ...Record.mapEntries(MANIFESTS, (manifest, name) => [`packages/${name}/package.json`, Formatter.formatJson(manifest)]),
+    ...Record.mapEntries(MANIFESTS, ({ metadata, ...manifest }, name) => [`packages/${name}/package.json`, Formatter.formatJson({ name, ...manifest, nx: { ...BUILT, metadata, implicitDependencies: Record.keys(Record.filter(manifest.dependencies ?? {}, (version) => version === 'workspace:*')) } })]),
     ...Record.mapEntries(
         Record.filter(MANIFESTS, ({ bin }) => bin !== undefined),
-        ({ name }) => [`packages/${name}/Pulumi.json`, Formatter.formatJson({ name, runtime: 'nodejs' })],
+        (_, name) => [`packages/${name}/Pulumi.json`, Formatter.formatJson({ name, runtime: 'nodejs' })],
     ),
 };
 
@@ -55,19 +55,22 @@ const test = Workspace.it
             .graph(pulumi),
     }))
     .extend('released', () => (graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string>): ProjectGraph => ({
-        nodes: graph.nodes,
-        externalNodes: Record.mapEntries(versions, (version, name) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }]),
+        ...graph,
+        externalNodes: {
+            ...graph.externalNodes,
+            ...Record.mapEntries(versions, (version, packageName) => {
+                const name = `npm:${packageName}`;
+                return [name, { type: 'npm', name, data: { packageName, version, hash: `${packageName}@${version}` } }] as const;
+            }),
+        },
         dependencies: {
             ...graph.dependencies,
-            ...Record.map(
-                Record.filter(MANIFESTS, (_, name) => name in graph.nodes),
-                ({ name, dependencies = {} }) => [
-                    ...(graph.dependencies[name] ?? []),
-                    ...Record.keys(dependencies)
-                        .filter((at) => at in versions)
-                        .map((at) => ({ source: name, target: `npm:${at}`, type: DependencyType.static })),
-                ],
-            ),
+            ...Record.map(graph.nodes, (_, source) => [
+                ...(graph.dependencies[source] ?? []),
+                ...Record.keys(MANIFESTS[source]?.dependencies ?? {})
+                    .filter((at) => at in versions)
+                    .map((at) => ({ source, target: `npm:${at}`, type: DependencyType.static })),
+            ]),
         },
     }));
 

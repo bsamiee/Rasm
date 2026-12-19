@@ -92,8 +92,10 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     toward(from: Color, to: Color, step: number): Color {
         const { seen, unseen } = optics(this);
-        const span = this.distance(from, to);
-        return unseen(seen(from).mix(seen(to), { ratio: span > 0 ? Color.clampUnit(step / span) : 0 }));
+        const start = seen(from);
+        const end = seen(to);
+        const span = start.deltaE(end, 'OK');
+        return unseen(start.mix(end, { ratio: span > 0 ? Color.clampUnit(step / span) : 0 }));
     }
 
     wash(ink: Color, minimum: number, grounds: readonly Color[]): Color {

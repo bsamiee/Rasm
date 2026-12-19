@@ -1,6 +1,6 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, METRIC_RPC_CLIENT_CALL_DURATION, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
 import { Operation } from '@rasm/metrics/operation';
-import { Effect, Function, Match, Record, Schema, Stream } from 'effect';
+import { Effect, Function, Match, Predicate, Record, Schema, Stream } from 'effect';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
 
@@ -35,24 +35,17 @@ class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware
     static readonly server = Telemetry.makeServer();
 
     static client<Client extends Readonly<Record<string, (...args: readonly never[]) => unknown>>>(client: Client, options?: TelemetryOptions): Client;
-    static client(client: Readonly<Record<string, (...args: readonly unknown[]) => unknown>>, options?: TelemetryOptions): object {
+    static client(client: Readonly<Record<string, unknown>>, options?: TelemetryOptions): object {
         const operation = makeMetrics(METRIC_RPC_CLIENT_CALL_DURATION, options);
-        return Record.map(
-            client,
-            (call, method) =>
-                (...args: readonly unknown[]) =>
-                    Match.value(call(...args)).pipe(
-                        Match.when(
-                            (result: unknown): result is Effect.Effect<unknown> => Effect.isEffect(result),
-                            (effect) => operation.measure(effect, { [ATTR_RPC_METHOD]: method }),
-                        ),
-                        Match.when(
-                            (result: unknown): result is Stream.Stream<unknown> => Stream.isStream(result),
-                            (stream) => operation.measureStream(stream, { [ATTR_RPC_METHOD]: method }),
-                        ),
-                        Match.orElse(Function.identity),
-                    ),
-        );
+        return Record.map(client, (call, method) => {
+            const attributes = { [ATTR_RPC_METHOD]: method };
+            const wrap = Match.type<unknown>().pipe(
+                Match.when(Effect.isEffect, <A, E, R>(result: Effect.Effect<A, E, R>) => operation.measure(result, attributes)),
+                Match.when(Stream.isStream, <A, E, R>(result: Stream.Stream<A, E, R>) => operation.measureStream(result, attributes)),
+                Match.orElse(Function.identity),
+            );
+            return Predicate.isFunction(call) ? (...args: readonly unknown[]) => wrap(Reflect.apply(call, client, args)) : call;
+        });
     }
 }
 

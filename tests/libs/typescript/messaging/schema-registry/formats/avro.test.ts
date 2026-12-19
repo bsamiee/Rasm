@@ -1,5 +1,4 @@
-import { Buffer } from 'node:buffer';
-import { AVRO_TYPE, AvroDeserializer, SchemaId, SerdeType, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
+import { AVRO_TYPE, AvroDeserializer, SerdeType, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
 import { assert, it, layer } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { SchemaRegistry } from '@rasm/schema-registry/client';
@@ -30,6 +29,7 @@ const AvroReader = {
     ],
 } satisfies Parameters<typeof avro.Type.forSchema>[0];
 const AvroDomain = Schema.Struct({ count: Schema.Int, sku: Schema.String, warehouse: Schema.String });
+const PositiveStock = AvroDomain.mapFields((fields) => ({ ...fields, count: fields.count.check(Schema.isGreaterThan(0)) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -88,13 +88,12 @@ it.effect(
     }),
 );
 
-layer(memoryRegistry, { buildPerTest: true })('AvroFormat.codec', (methods) => {
+layer(memoryRegistry.layer, { buildPerTest: true })('AvroFormat.codec', (methods) => {
     const receive = Effect.fnUntraced(function* (hex: string) {
-        const { call } = yield* SchemaRegistry;
-        const info = yield* Effect.fromResult(AvroFormat.toSchemaInfo(AvroReader));
-        const id = yield* call('stock-value', (client) => client.register('stock-value', info, false));
-        const codec = yield* AvroFormat.codec(AvroReader, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC, domainSchema: Schema.Struct({ ...AvroDomain.fields, count: Schema.Int.check(Schema.isGreaterThan(0)) }) });
-        return yield* codec.decode('stock', Buffer.concat([new SchemaId(AVRO_TYPE, id).idToBytes(), Buffer.from(hex, 'hex')]));
+        const schema = yield* Schema.encodeEffect(JsonText)(AvroReader);
+        const wire = yield* memoryRegistry.frame('stock', { schemaType: AVRO_TYPE, schema }, Uint8Array.fromHex(hex));
+        const codec = yield* AvroFormat.codec(AvroReader, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC, domainSchema: PositiveStock });
+        return yield* codec.decode('stock', wire);
     });
 
     methods.effect(

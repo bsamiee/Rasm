@@ -14,8 +14,6 @@ vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platfo
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ARCHIVE = 'apps/marker/marker_tools-1.2.3.zip';
-const VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f', instructions: 500_000, pcore_ratio: 0.99 };
-const PASSED = '<testsuites><testsuite name="pytest" tests="2" skipped="0" failures="0" errors="0"/></testsuites>';
 const SESSION = [
     `printf '%s\\n' "$@" > received.txt`,
     'while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2" ;; --junitxml) report="$2" ;; --benchmark-json) benchmark="$2" ;; esac; shift; done',
@@ -30,10 +28,12 @@ const SESSION = [
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\n${extra}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
 
-const measured = ({ pCoreRatio = VERDICT.pcore_ratio } = {}) => ({
-    'session/verdict.json': Formatter.formatJson({ ...VERDICT, pcore_ratio: pCoreRatio }),
-    'session/metrics.json': Formatter.formatJson({ render: { test_render: [{ render_ns: 420_000_000, render_sample_ns: 10_000_000, render_peak_bytes: 134_742_016 }] } }),
-    'session/pytest.xml': PASSED,
+const report = ({ tests = 2, skipped = 0, failures = 0, errors = 0 } = {}) => `<testsuites><testsuite name="pytest" tests="${tests}" skipped="${skipped}" failures="${failures}" errors="${errors}"/></testsuites>`;
+
+const measured = ({ pCoreRatio = 0.99, peakBytes = 134_742_016 } = {}) => ({
+    'session/verdict.json': Formatter.formatJson({ blender_version: '5.4.0', blender_build_hash: '51d3ae372f', instructions: 500_000, pcore_ratio: pCoreRatio }),
+    'session/metrics.json': Formatter.formatJson({ render: { test_render: [{ render_ns: 420_000_000, render_sample_ns: 10_000_000, render_peak_bytes: peakBytes }] } }),
+    'session/pytest.xml': report(),
     'session/benchmark.json': Formatter.formatJson({ benchmarks: [{ name: 'test_render', stats: { data: globalThis.Array.from({ length: 15 }, (_, index) => 0.01 + index * 0.0001) } }] }),
 });
 
@@ -112,11 +112,7 @@ describe('archive', () => {
         const second = 'apps/marker/marker_tools-1.2.3-macos_arm64.zip';
         await workspace.zip(second, { 'blender_manifest.toml': manifest('1.2.3', 'platforms = ["macos-arm64"]\n') });
 
-        const run = suites.run('test-host');
-
-        await expect(run).rejects.toThrow(/^marker-suite:test-host: ambiguous/v);
-
-        await Promise.all([ARCHIVE, second].map((archive) => expect(run).rejects.toThrow(join(workspace.root, archive))));
+        await expect(suites.run('test-host')).rejects.toSatisfy(matchError(new RegExp(`^marker-suite:test-host: ambiguous(?=[\\s\\S]*${RegExp.escape(join(workspace.root, ARCHIVE))})(?=[\\s\\S]*${RegExp.escape(join(workspace.root, second))})`, 'v')));
     });
 });
 
@@ -125,10 +121,10 @@ describe('verdict', () => {
         { case: 'no session verdict', files: { 'session/verdict.json': null }, refusal: /^marker-suite:test-host: missing \(.*session-exit\.json\)$/v },
         { case: 'no pytest report', files: { 'session/pytest.xml': null }, refusal: /^marker-suite:test-host: missing \(.*pytest\.xml\)$/v },
         { case: 'a report cut short', files: { 'session/pytest.xml': '<testsuites><testsuite tests="2"' }, refusal: /pytest\.xml: undecodable/v },
-        { case: 'a skipped test', files: { 'session/pytest.xml': PASSED.replace('skipped="0"', 'skipped="1"') }, refusal: /refused \(tests=2 skipped=1 failures=0 errors=0\)$/v },
-        { case: 'a failed test', files: { 'session/pytest.xml': PASSED.replace('failures="0"', 'failures="1"') }, refusal: /refused \(tests=2 skipped=0 failures=1 errors=0\)$/v },
-        { case: 'a setup error', files: { 'session/pytest.xml': PASSED.replace('errors="0"', 'errors="1"') }, refusal: /refused \(tests=2 skipped=0 failures=0 errors=1\)$/v },
-        { case: 'no test run', files: { 'session/pytest.xml': PASSED.replace('tests="2"', 'tests="0"') }, refusal: /refused \(tests=0 skipped=0 failures=0 errors=0\)$/v },
+        { case: 'a skipped test', files: { 'session/pytest.xml': report({ skipped: 1 }) }, refusal: /refused \(tests=2 skipped=1 failures=0 errors=0\)$/v },
+        { case: 'a failed test', files: { 'session/pytest.xml': report({ failures: 1 }) }, refusal: /refused \(tests=2 skipped=0 failures=1 errors=0\)$/v },
+        { case: 'a setup error', files: { 'session/pytest.xml': report({ errors: 1 }) }, refusal: /refused \(tests=2 skipped=0 failures=0 errors=1\)$/v },
+        { case: 'no test run', files: { 'session/pytest.xml': report({ tests: 0 }) }, refusal: /refused \(tests=0 skipped=0 failures=0 errors=0\)$/v },
     ])('fails a session that exits 0 with $case', async ({ files, refusal }, { workspace, suites }) => {
         workspace.write(measured()).write(files);
 
@@ -139,12 +135,13 @@ describe('verdict', () => {
 describe('benchmark', () => {
     test('compares the render metrics of the workspace with those of the merge base', async ({ workspace, suites }) => {
         workspace.write(measured()).committed();
+        workspace.write(measured({ peakBytes: 67_108_864 }));
 
         await expect(suites.run('bench')).resolves.toStrictEqual({ success: true });
 
         const { base, head } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })))(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
 
-        expect([base, head].map(({ benchmarks }) => benchmarks.find(({ name }) => name === 'test_render')?.metrics['render_peak_bytes']?.samples[0])).toStrictEqual([134_742_016, 134_742_016]);
+        expect([base, head].map(({ benchmarks }) => benchmarks.find(({ name }) => name === 'test_render')?.metrics['render_peak_bytes']?.samples[0])).toStrictEqual([134_742_016, 67_108_864]);
     });
 
     test('fails a round with less than 98% of its time on performance cores', async ({ workspace, suites }) => {

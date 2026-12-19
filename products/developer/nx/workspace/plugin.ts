@@ -6,29 +6,24 @@ import { recordTasks } from '#/record-tasks';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HOOKS = '.config/hk.pkl';
-const UPGRADE_INPUTS = ['flake.nix', HOOKS, '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
+const UPGRADE_INPUTS = ['flake.nix', '.config/hk.pkl', '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
 const UPDATE_PINS = String.raw`set -euo pipefail
 mode=$1
-shift
+hooks=$4
+actions=("${'$'}{@:5:$2}")
+files=("${'$'}{@:5:$(( $2 + $3 ))}")
+shift "$(( 4 + $2 + $3 ))"
 root=$PWD
 lock=.github/workflows/actions.lock
 runners=.github/workflows/runners.json
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-files=()
-actions=()
-while [[ $1 != -- ]]; do
-    files+=("$1")
-    case $1 in *.yml|*.yaml) actions+=("$1") ;; esac
-    shift
-done
-shift
 for path in flake.lock "$lock" "$runners"; do [[ ! -f $path ]] || files+=("$path"); done
 tar -cf - "${'$'}{files[@]}" | tar -xf - -C "$stage"
 cd "$stage"
 git init --quiet
 git add --all
+rm -f "$lock"
 [[ ! -f flake.nix ]] || (
     cd "$root"
     nix flake update "$@" --output-lock-file "$stage/flake.lock"
@@ -37,14 +32,14 @@ git add --all
 [[ ! -f flake.lock || ${'$'}{#actions[@]} == 0 ]] || jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' flake.lock |
     while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "${'$'}{actions[@]}"; done
 [[ ! -f $runners ]] || nix eval --json --inputs-from "path:$stage" platform#lib.ciPlan.runners | (cd "$root" && oxfmt --stdin-filepath "$runners") >"$runners"
-[[ ! -f $root/$lock ]] || { rm -f "$lock"; gh-actions-lock --no-narrow --no-interactive; }
-[[ ! -f flake.lock || ! -f ${HOOKS} ]] || {
+[[ ! -f $root/$lock ]] || gh-actions-lock --no-narrow --no-interactive
+[[ ! -f flake.lock || ! -f $hooks ]] || {
     version=$(cd "$root" && nix eval --reference-lock-file "$stage/flake.lock" --raw .#hk.version)
-    sd -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" ${HOOKS}
+    sd -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" "$hooks"
 }
 git add -N --all
 case $mode in
-    apply) git diff --name-only -z | rsync -a --from0 --files-from=- ./ "$root/" ;;
+    apply) git diff --name-only -z | rsync -a --ignore-times --from0 --files-from=- ./ "$root/" ;;
     preview) git --no-pager diff ;;
 esac`;
 
@@ -59,11 +54,11 @@ const plugin = Plugin({
         (file: string) =>
             file === (configFiles.includes('project.json') ? 'project.json' : 'package.json')
                 ? Effect.gen(function* () {
-                      const [flakeFiles = [], hooks = [], ...actions] = yield* glob(UPGRADE_INPUTS);
-                      const flake = Array.isReadonlyArrayNonEmpty(flakeFiles);
-                      const files = [...flakeFiles, ...hooks, ...actions.flat()];
-                      const command = (mode: string) => Array.make('bash', '-c', UPDATE_PINS, 'pins', mode, ...files, '--');
-                      const commands = flake || actions.some(Array.isReadonlyArrayNonEmpty) ? [{ apply: command('apply'), preview: command('preview'), forwardAllArgs: true }] : [];
+                      const [flakeFiles = [], hooks = [], ...actionGlobs] = yield* glob(UPGRADE_INPUTS);
+                      const actions = actionGlobs.flat();
+                      const stagedConfigs = [...flakeFiles, ...hooks];
+                      const flake = flakeFiles.length > 0;
+                      const command = (mode: 'apply' | 'preview') => Array.make('bash', '-c', UPDATE_PINS, 'pins', mode, String(actions.length), String(stagedConfigs.length), hooks[0] ?? '', ...actions, ...stagedConfigs);
                       return {
                           ...unregistered('.'),
                           listings: UPGRADE_INPUTS,
@@ -75,18 +70,18 @@ const plugin = Plugin({
                                       parallelism: false,
                                       metadata: { description: 'Clears workspace outputs and artifacts. The cache configuration also clears unowned entries in CACHE_DIR and resets Nx.', help: { command: 'nx reset --help', example: { options: { dryRun: true } } } },
                                   },
-                                  targets: Array.match(commands, {
-                                      onEmpty: () => [],
-                                      onNonEmpty: (steps) => [
-                                          upgrade({
-                                              technology: flake ? 'nix' : 'github-actions',
-                                              options: { commands: steps },
-                                              inputs: [],
-                                              description: 'Updates flake inputs, action references and the Actions lock, then pins hk to the selected release',
-                                              help: flake ? 'nix flake update --help' : 'jactionlint update --help',
-                                          }),
-                                      ],
-                                  }),
+                                  targets:
+                                      flake || actions.length > 0
+                                          ? [
+                                                upgrade({
+                                                    technology: flake ? 'nix' : 'github-actions',
+                                                    options: { commands: [{ apply: command('apply'), preview: command('preview'), forwardAllArgs: true }] },
+                                                    inputs: [],
+                                                    description: 'Updates flake inputs, action references and the Actions lock, then pins hk to the selected release',
+                                                    help: flake ? 'nix flake update --help' : 'jactionlint update --help',
+                                                }),
+                                            ]
+                                          : [],
                               },
                           },
                       };

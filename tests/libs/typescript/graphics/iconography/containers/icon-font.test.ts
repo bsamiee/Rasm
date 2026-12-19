@@ -5,7 +5,7 @@ import { Theme } from '@rasm/iconography/rendition/theme';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Region } from '@rasm/vector/region';
-import { Array, Effect, Option, Schema } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import { parse } from 'opentype.js';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -42,19 +42,10 @@ describe(IconFont, () => {
         Effect.fnUntraced(function* () {
             const { file, glyphs } = yield* written({ home, star }, { family: 'Icons', theme: LIGHT, codepoints: { home: 0xe0_00, star: 0xf8_ff } });
             assert.deepStrictEqual(glyphs, { home: Option.some(0xe0_00), star: Option.some(0xf8_ff) });
-            assert.deepStrictEqual(
-                ['home', 'star'].map(
-                    (name) =>
-                        file.substitution.getLigatures('liga').find(
-                            ({ sub }) =>
-                                sub.join() ===
-                                Array.fromIterable(name)
-                                    .map((char) => file.charToGlyphIndex(char))
-                                    .join(),
-                        )?.by,
-                ),
-                ['\uE000', '\uF8FF'].map((char) => file.charToGlyphIndex(char)),
-            );
+            assert.sameDeepMembers(file.substitution.getLigatures('liga'), [
+                { sub: [...'home'].map((char) => file.charToGlyphIndex(char)), by: file.charToGlyphIndex('\uE000') },
+                { sub: [...'star'].map((char) => file.charToGlyphIndex(char)), by: file.charToGlyphIndex('\uF8FF') },
+            ]);
         }),
     );
 
@@ -87,9 +78,14 @@ describe(IconFont, () => {
     it.effect(
         'holds no palette where every glyph takes the text color, and names one by up to 64 characters',
         Effect.fnUntraced(function* () {
-            const font = yield* written({ ['a'.repeat(64)]: star }, { family: 'Icons', theme: SCHEMES });
+            const name = 'ab'.repeat(32);
+            const font = yield* written({ [name]: star }, { family: 'Icons', theme: SCHEMES });
             assert.deepStrictEqual(font.palettes, []);
             assert.deepStrictEqual(font.file.palettes.getAll('bgra'), []);
+            assert.deepStrictEqual(
+                font.file.substitution.getLigatures('liga').map(({ sub }) => sub),
+                [[...name].map((char) => font.file.charToGlyphIndex(char))],
+            );
         }),
     );
 

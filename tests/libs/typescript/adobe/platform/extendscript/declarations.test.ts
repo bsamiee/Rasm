@@ -10,8 +10,6 @@ import { ChildProcessSpawner } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PAYLOAD = 'payloads/AdobeExtendScriptToolkit_4_LS22/AdobeExtendScriptToolkit_4_LS22.zip';
-const DECLARATIONS = ['Assets2/xplat/CommonOMV/javascript.xml', 'Assets2/xplat/CommonOMV/scriptui.xml'] as const;
 const HOST = `<dictionary><package>
 <classdef name="Point" dynamic="true"><elements type="class"><property name="anchor"><datatype><type>Number</type><array/></datatype></property></elements></classdef>
 <classdef name="Layer" dynamic="true"><elements type="instance"><property name="name"><datatype><type>String</type></datatype></property></elements></classdef>
@@ -50,9 +48,10 @@ const cached = Effect.fnUntraced(function* () {
     );
 });
 const recording = (requested: Ref.Ref<readonly (readonly string[])[]>, answer: (given: readonly string[]) => Effect.Effect<ChildProcessSpawner.ChildProcessHandle, PlatformError.PlatformError>) =>
-    ChildProcessSpawner.make((command) => Ref.update(requested, Array.append(commandLine(command))).pipe(Effect.andThen(answer(commandLine(command)))));
-
-const commandLine = (command: Parameters<ChildProcessSpawner.ChildProcessSpawner['Service']['spawn']>[0]) => (command._tag === 'StandardCommand' ? [command.command, ...command.args.filter(Predicate.isString)] : []);
+    ChildProcessSpawner.make((command) => {
+        const given = command._tag === 'StandardCommand' ? [command.command, ...command.args.filter(Predicate.isString)] : [];
+        return Ref.update(requested, Array.append(given)).pipe(Effect.andThen(answer(given)));
+    });
 const exited = ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -136,13 +135,14 @@ it.layer(layer)('readDeclarations', (suite) => {
         Effect.fnUntraced(function* () {
             const [fs, path, requested] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Ref.make<readonly (readonly string[])[]>([])]);
             const folder = yield* fs.makeTempDirectoryScoped();
-            const archive = yield* Effect.tryPromise({ try: () => buffer(createZipArchive(DECLARATIONS.map((member) => ZipEntry.createSync(member, Buffer.from('<dictionary/>'))))), catch: (cause) => new Cause.UnknownError(cause, `${PAYLOAD} does not encode`) }).pipe(Effect.orDie);
+            const archive = yield* Effect.tryPromise({ try: () => buffer(createZipArchive(Object.keys(CORE).map((file) => ZipEntry.createSync(`Assets2/xplat/CommonOMV/${file}`, Buffer.from('<dictionary/>'))))), catch: (cause) => new Cause.UnknownError(cause, 'toolkit fixture archive') }).pipe(Effect.orDie);
             const mounted = (given: readonly string[]) => (given.includes('attach') ? Array.get(given, given.indexOf('--mountPoint') + 1) : Option.none<string>());
             const spawner = recording(requested, (given) =>
                 Option.match(mounted(given), {
                     onNone: () => Effect.succeed(exited),
                     onSome: (at) => {
-                        const target = path.join(at, PAYLOAD);
+                        const image = path.parse(given.at(-1) ?? '').name;
+                        const target = path.join(at, 'payloads', image, path.format({ name: image, ext: '.zip' }));
                         return fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(Effect.andThen(fs.writeFile(target, archive)), Effect.as(exited));
                     },
                 }),

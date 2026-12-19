@@ -15,9 +15,6 @@ test('states posix roots, inputs, outputs, and edges for nested and parent-relat
         .write({
             'Workspace.slnx': '<Solution />\n',
             'build/Shared.props': '<Project />\n',
-            'src/apps/App/App.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n',
-            'src/apps/App.Tests/App.Tests.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n',
-            'libs/Core/Core.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n',
             ...report({
                 'src/apps/App/App.csproj': {
                     publishable: true,

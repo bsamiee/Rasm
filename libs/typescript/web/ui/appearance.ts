@@ -7,8 +7,6 @@ import { Html, HtmlHead } from 'effect/ui/html';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NAME = 'Appearance';
-
 const SYSTEM = 'light dark' as const;
 
 const MAX_AGE = Duration.days(400);
@@ -63,22 +61,23 @@ const cookies = Layer.effect(
 
 const fromCookies = ({ cookies: held }: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>): typeof Preference.Type =>
     pipe(
-        Record.get(held, NAME),
+        Record.get(held, Root.definition.name),
         Option.flatMap(decodeStored),
         Option.getOrElse(() => SYSTEM),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Root = Html.component({ name: NAME, props: Schema.Struct({ preference: Preference }), model: Schema.Null, message: Schema.Never, slots: ['content'] }).make({
+const Root = Html.component({ name: 'Appearance', props: Schema.Struct({ preference: Preference }), model: Schema.Null, message: Schema.Never, slots: ['content'] }).make({
     init: () => null,
     update: ($) => $.model,
-    head: ({ props }) => [HtmlHead.style(`:root { color-scheme: ${props.preference}; }`, { key: NAME })],
+    head: ({ props }): readonly HtmlHead.Style[] => [HtmlHead.style(`:root { color-scheme: ${props.preference}; }`, { key: Root.definition.name })],
     view: (h) => h.slots.content,
 });
 
 const fromStore = <E>(store: Layer.Layer<KeyValueStore.KeyValueStore, E>) => {
-    const atom = UiAtom.share(Atom.kvs({ runtime: Atom.runtime(store), key: NAME, schema: Preference, defaultValue: () => SYSTEM }), { name: NAME, schema: Preference });
+    const { name } = Root.definition;
+    const atom = UiAtom.share(Atom.kvs({ runtime: Atom.runtime(store), key: name, schema: Preference, defaultValue: () => SYSTEM }), { name, schema: Preference });
     return { atom, initial: (preference: typeof Preference.Type = SYSTEM) => Atom.initialValue(atom.atom, preference), Root } as const;
 };
 

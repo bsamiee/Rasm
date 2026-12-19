@@ -98,6 +98,7 @@ it('leaves no popover, frame, shadow host, or growth in nodes, listeners, and he
         await switcher.site('https://peer.test/', 'Peer');
         await switcher.open();
         await switcher.act();
+        const scale = await page.evaluate(() => devicePixelRatio);
         const session = await context.newCDPSession(page);
 
         const worker = await extension.liveWorker();
@@ -107,6 +108,7 @@ it('leaves no popover, frame, shadow host, or growth in nodes, listeners, and he
             await browser.tabs.setZoom(tab?.id, factor);
         }, zoomFactor);
 
+        await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale * zoomFactor);
         await expect
             .poll(async () => {
                 const nodes = await piercedNodes(session);

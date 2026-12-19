@@ -2,7 +2,7 @@ import { type ConformanceRule, ReadOnlyConformanceTree } from '@nx/conformance';
 import { DependencyType, type ProjectGraph, type ProjectGraphProjectNode } from '@nx/devkit';
 import { fileDataDepTarget } from '@nx/devkit/internal';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Predicate, Record, Struct } from 'effect';
+import { Array, Formatter, Predicate, Record, Struct } from 'effect';
 import { createFileMap } from 'nx/src/project-graph/file-map-utils';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -25,11 +25,10 @@ const runRule = async <Options>(
         Record.keys({ ...files, ...imports }).map((file) => ({ file, hash: file, deps: [...(imports[file] ?? [])] })),
     );
     const dependencies = Record.map(nodes, ({ data: { implicitDependencies = [] } }, source) => [
-        ...(fileMap.projectFileMap[source] ?? []).flatMap(({ deps = [] }) => deps.map((dep) => ({ source, target: fileDataDepTarget(dep), type: DependencyType.static }))),
+        ...Array.dedupe((fileMap.projectFileMap[source] ?? []).flatMap(({ deps = [] }) => deps.map(fileDataDepTarget))).map((target) => ({ source, target, type: DependencyType.static })),
         ...implicitDependencies.map((target) => ({ source, target, type: DependencyType.implicit })),
     ]);
-    const tree = new ReadOnlyConformanceTree(workspace.root, false);
-    const { details } = await rule.implementation({ tree, projectGraph: { nodes, dependencies, externalNodes }, fileMapCache: { version: '', nxVersion: '', pathMappings: {}, nxJsonPlugins: [], fileMap }, ruleOptions });
+    const { details } = await rule.implementation({ tree: new ReadOnlyConformanceTree(workspace.root, false), projectGraph: { nodes, dependencies, externalNodes }, fileMapCache: { version: '', nxVersion: '', pathMappings: {}, nxJsonPlugins: [], fileMap }, ruleOptions });
     return details.violations;
 };
 

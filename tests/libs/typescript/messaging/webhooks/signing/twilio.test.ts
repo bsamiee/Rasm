@@ -5,7 +5,7 @@ import { HttpSecurityError } from '@rasm/http/errors';
 import { TwilioSignature } from '@rasm/webhooks/signing/twilio';
 import { Effect, Redacted } from 'effect';
 import { Mac } from 'effect/crypto';
-import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
+import { Headers, HttpBody, HttpClientRequest, HttpServerRequest, Url, UrlParams } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,14 +13,14 @@ const encoder = new TextEncoder();
 const providerBody = '{"fixture": "café", "count": 17}\n';
 const invalidUtf8 = Uint8Array.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
 const twilioDocs = 'https://www.twilio.com/docs/usage/security';
-const twilioUrl = 'https://hooks.example.com/twilio/sms';
-const twilioJsonUrl = 'https://hooks.example.com/twilio/events?bodySHA256=a751a3b4031e2f8c35bd42267bb583f88a44cbcc7ffbf1083c78514fb94fdb78';
+const twilioJsonUrl = new URL('https://hooks.example.com/twilio/events?bodySHA256=a751a3b4031e2f8c35bd42267bb583f88a44cbcc7ffbf1083c78514fb94fdb78');
+const twilioUrl = new URL('/twilio/sms', twilioJsonUrl);
 const twilioSecret = 'twilio-fixture-secret';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const form = (target: string, body: string, contentType = 'application/x-www-form-urlencoded') => HttpClientRequest.post(target).pipe(HttpClientRequest.bodyUint8Array(encoder.encode(body), contentType));
-const jsonPost = (target: string, body: string) => HttpClientRequest.post(target).pipe(HttpClientRequest.bodyUint8Array(encoder.encode(body), 'application/json'));
+const form = (target: string | URL, body: string, contentType = HttpBody.urlParams(UrlParams.empty).contentType) => HttpClientRequest.post(target).pipe(HttpClientRequest.bodyText(body, contentType));
+const jsonPost = (target: string | URL, body: string) => HttpClientRequest.post(target).pipe(HttpClientRequest.bodyText(body, 'application/json'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ it.effect.each([
         signature: 'L/OH5YylLD5NRKLltdqwSvS0BnU=',
     },
     { vector: 'independent Python hmac form with sorted unique repeated values', source: 'https://github.com/twilio/twilio-node/blob/main/src/webhooks/webhooks.ts', secret: twilioSecret, url: twilioUrl, body: 'b=2&a=3&a=1&a=3', canonical: 'a=1&a=3&b=2', signature: 'HD9XlNXNHotGT3tLiDo9Ra7+tK8=' },
-    { vector: 'independent Python hmac form with question mark in first field name', source: 'https://url.spec.whatwg.org/#concept-urlencoded-parser', secret: twilioSecret, url: `${twilioUrl}?a=1`, body: '?alpha=13&z=2', canonical: '%3Falpha=13&z=2', signature: 'Tx/NDTnhmxoxuIuxe3Ha9FClAyY=' },
+    { vector: 'independent Python hmac form with question mark in first field name', source: 'https://url.spec.whatwg.org/#concept-urlencoded-parser', secret: twilioSecret, url: Url.setUrlParams(twilioUrl, { a: '1' }), body: '?alpha=13&z=2', canonical: '%3Falpha=13&z=2', signature: 'Tx/NDTnhmxoxuIuxe3Ha9FClAyY=' },
 ])(
     'Twilio matches the $vector vector ($source) and verifies rotated keys',
     Effect.fnUntraced(function* ({ secret, url, body, canonical, signature }) {
@@ -59,10 +59,10 @@ it.effect.each([
 
 it.effect.each([
     { label: 'changed form body', request: HttpClientRequest.setHeader(form(twilioUrl, 'a=1&a=4&b=2'), 'x-twilio-signature', 'HD9XlNXNHotGT3tLiDo9Ra7+tK8='), reason: 'Mismatch', subject: 'x-twilio-signature' },
-    { label: 'invalid UTF-8 form body', request: HttpClientRequest.post(twilioUrl).pipe(HttpClientRequest.bodyUint8Array(invalidUtf8, 'application/x-www-form-urlencoded'), HttpClientRequest.setHeader('x-twilio-signature', 'HD9XlNXNHotGT3tLiDo9Ra7+tK8=')), reason: 'Mismatch', subject: 'body' },
+    { label: 'invalid UTF-8 form body', request: HttpClientRequest.post(twilioUrl).pipe(HttpClientRequest.bodyUint8Array(invalidUtf8, HttpBody.urlParams(UrlParams.empty).contentType), HttpClientRequest.setHeader('x-twilio-signature', 'HD9XlNXNHotGT3tLiDo9Ra7+tK8=')), reason: 'Mismatch', subject: 'body' },
     { label: 'malformed base64 signature', request: HttpClientRequest.setHeader(form(twilioUrl, 'a=1'), 'x-twilio-signature', '!!!'), reason: 'Mismatch', subject: 'x-twilio-signature' },
-    { label: 'empty bodySHA256 query parameter', request: HttpClientRequest.setHeader(jsonPost(`${twilioUrl}?bodySHA256=`, providerBody), 'x-twilio-signature', 'zwuhMYqAZk4xAAD3XtrpNUDOE6M='), reason: 'Unsigned', subject: 'bodySHA256' },
-    { label: 'non-hex bodySHA256 query parameter', request: HttpClientRequest.setHeader(jsonPost(`${twilioUrl}?bodySHA256=zzzz`, providerBody), 'x-twilio-signature', 'zwuhMYqAZk4xAAD3XtrpNUDOE6M='), reason: 'Mismatch', subject: 'bodySHA256' },
+    { label: 'empty bodySHA256 query parameter', request: HttpClientRequest.setHeader(jsonPost(Url.setUrlParams(twilioUrl, { bodySHA256: '' }), providerBody), 'x-twilio-signature', 'zwuhMYqAZk4xAAD3XtrpNUDOE6M='), reason: 'Unsigned', subject: 'bodySHA256' },
+    { label: 'non-hex bodySHA256 query parameter', request: HttpClientRequest.setHeader(jsonPost(Url.setUrlParams(twilioUrl, { bodySHA256: 'zzzz' }), providerBody), 'x-twilio-signature', 'zwuhMYqAZk4xAAD3XtrpNUDOE6M='), reason: 'Mismatch', subject: 'bodySHA256' },
 ])(
     'Twilio refuses $label as $reason on $subject',
     Effect.fnUntraced(function* ({ request, reason, subject }) {
@@ -78,7 +78,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const protocol = TwilioSignature.sha1;
         const key = yield* protocol.loadKey(Redacted.make(twilioSecret));
-        const request = HttpClientRequest.get(`${twilioUrl}?foo=1`);
+        const request = HttpClientRequest.get(twilioUrl, { urlParams: { foo: '1' } });
         const signature = 'j6HjpnDXSY8aXEnYAqcCca8lMK4=';
         assertSome(Headers.get((yield* protocol.sign([key], HttpClientRequest.setHash(request, 'local-fragment'))).headers, 'x-twilio-signature'), signature);
         yield* protocol.verify([key], request.pipe(HttpClientRequest.setHeader('x-twilio-signature', signature), HttpServerRequest.fromClientRequest));
@@ -106,10 +106,16 @@ it.effect.each([
 );
 
 it.effect.each([
-    { name: 'relative URL', request: form('/twilio/sms', 'a=1') },
-    { name: 'missing SHA256 body digest', request: jsonPost('https://hooks.example.com/twilio/events', providerBody) },
+    { name: 'relative URL', request: form(twilioUrl.pathname, 'a=1') },
+    { name: 'missing SHA256 body digest', request: jsonPost(Url.setSearch(twilioJsonUrl, ''), providerBody) },
     { name: 'body does not match URL digest', request: jsonPost(twilioJsonUrl, '{"other":1}') },
-    { name: 'ambiguous repeated body digest', request: jsonPost(`${twilioJsonUrl}&bodySHA256=a751a3b4031e2f8c35bd42267bb583f88a44cbcc7ffbf1083c78514fb94fdb78`, providerBody) },
+    {
+        name: 'ambiguous repeated body digest',
+        request: jsonPost(
+            Url.modifyUrlParams(twilioJsonUrl, (params) => UrlParams.appendAll(params, params)),
+            providerBody,
+        ),
+    },
 ])(
     'Twilio refuses to sign with $name',
     Effect.fnUntraced(function* ({ request }) {

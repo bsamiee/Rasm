@@ -32,14 +32,14 @@ describe('evaluate', () => {
         ]);
     });
 
-    test('answers an edited config from its new text', async ({ workspace, evaluated }) => {
-        workspace.write({ 'a/data.json': '{ "value": 1 }', 'a/config.mjs': dataConfig('first') });
+    test('answers an edited config and its changed dependency from their new contents', async ({ workspace, evaluated }) => {
+        workspace.write({ 'a/data.json': '{ "value": 19 }', 'a/config.mjs': dataConfig('first') });
         const first = await evaluated('a/config.mjs');
-        workspace.write({ 'a/config.mjs': dataConfig('second') });
-        utimesSync(join(workspace.root, 'a/config.mjs'), 2_000_000_000, 2_000_000_000);
+        workspace.write({ 'a/data.json': '{ "value": 73 }', 'a/config.mjs': dataConfig('later') });
+        ['a/config.mjs', 'a/data.json'].forEach((file) => utimesSync(join(workspace.root, file), 2_000_000_000, 2_000_000_000));
 
-        await expect(evaluated('a/config.mjs')).resolves.toHaveProperty('label', 'second');
-        expect(first.label).toBe('first');
+        await expect(evaluated('a/config.mjs')).resolves.toStrictEqual({ label: 'later', value: 73, loaded: ['a/config.mjs', 'a/data.json'] });
+        expect(first).toStrictEqual({ label: 'first', value: 19, loaded: ['a/config.mjs', 'a/data.json'] });
     });
 
     test('names neither installed packages nor modules outside the workspace among the files a config loaded', async ({ workspace, evaluated, scratch }) => {

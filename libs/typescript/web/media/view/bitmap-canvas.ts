@@ -1,4 +1,4 @@
-import { Cause, Effect, Schema, Stream } from 'effect';
+import { Cause, Effect, Equal, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { MediaError } from '#/errors';
@@ -43,8 +43,11 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BitmapCanvas = Html.component({ name: 'BitmapCanvas', props: Schema.Struct({ source: Source, subject: Schema.NonEmptyString, alt: Alt }), model: Schema.Struct({ status: Schema.Literals(['pending', 'loaded', 'failed']) }), message: Message }).make({
-    init: () => ({ status: 'pending' as const }),
-    onPropsChange: (props, previous) => (props.subject === previous.subject && props.source === previous.source ? undefined : Message.Reloaded()),
+    init: ({ props }) => {
+        Equal.byReferenceUnsafe(props.source);
+        return { status: 'pending' as const };
+    },
+    onPropsChange: (props, previous) => (Equal.byReferenceUnsafe(props.source) === previous.source && props.subject === previous.subject ? undefined : Message.Reloaded()),
     update: { Loaded: ($) => $.evolve({ status: 'loaded' }), FailedLoad: ($) => $.evolve({ status: 'failed' }), Reloaded: ($) => $.evolve({ status: 'pending' }) },
     view: (h, { status }) => {
         const { source, subject, alt } = h.props;

@@ -43,7 +43,9 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         const exclusive = settings.filter(({ feature }) => feature.defaultIndex !== undefined);
         const opposed = Record.map(
             Array.groupBy(
-                Array.cartesian(exclusive, exclusive).filter(([own, rival]) => own.feature.type === rival.feature.type && own.selector.enable !== rival.selector.enable),
+                Map.groupBy(exclusive, ({ feature }) => feature.type)
+                    .values()
+                    .flatMap((group) => Array.cartesian(group, group).filter(([own, rival]) => own.selector.enable !== rival.selector.enable)),
                 ([own]) => own.tag,
             ),
             Array.map(([, rival]) => rival.tag),
@@ -52,7 +54,8 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         const substitutions = new Map(
             Record.collect(Array.groupBy(substituting, Struct.get('tag')), (tag, rows) => {
                 const lookups = Array.dedupe(rows.flatMap(Struct.get('lookups')));
-                const coverage = new Set(lookups.flatMap((lookup) => [...handle.lookupGlyphs('GSUB', lookup).input]));
+                const [{ table }] = rows;
+                const coverage = new Set(lookups.values().flatMap((lookup) => handle.lookupGlyphs(table, lookup).input));
                 return [
                     tag,
                     {
@@ -129,7 +132,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
             {
                 onEmpty: () => this.features.some((feature) => feature.tag === tag),
                 onNonEmpty: (systems) =>
-                    Option.fromUndefinedOr(this.handle.selectTableScript('GSUB', otTagsFromScriptAndLanguage(script, '').scriptTags)).pipe(
+                    Option.fromUndefinedOr(this.handle.selectTableScript(Array.headNonEmpty(systems).table, otTagsFromScriptAndLanguage(script, '').scriptTags)).pipe(
                         Option.flatMap((selected) => Array.findFirst(systems, (system) => system.script === selected.tag)),
                         Option.exists((system) => system.features.includes(tag)),
                     ),

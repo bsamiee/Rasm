@@ -1,6 +1,6 @@
 import { spawn } from '@rasm/process/child/spawn';
 import { Subprocess } from '@rasm/rpc/transport/subprocess';
-import { Array, Context, Deferred, type Duration, Effect, Fiber, Filter, Function, Layer, Number, Option, Path, Predicate, PubSub, Result, Schema, SchemaTransformation, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Chunk, Context, Deferred, type Duration, Effect, Fiber, Function, Layer, Match, Number, Option, Path, Predicate, PubSub, Result, Schema, SchemaTransformation, Stream, Struct, SubscriptionRef } from 'effect';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { Action } from '#/action';
@@ -19,9 +19,6 @@ const Launched = Schema.TaggedUnion({ launched: { instance, identifier: Schema.S
 class DiagnosticsOutcome extends Schema.Opaque<DiagnosticsOutcome>()(
     Schema.Struct({ reports: Schema.Array(Instance.Report), samples: Schema.Array(Schema.URL), logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })), unified: Action.LogEntry.pipe(Schema.Array, AutomationError.Result), unreadable: Schema.Array(AutomationError.Stated) }),
 ) {}
-class QuitOutcome extends Schema.Opaque<QuitOutcome>()(Schema.Struct({ state: Instance.State, released: Schema.optionalKey(AutomationError.Stated) })) {}
-class ExecuteOutcome extends Schema.Opaque<ExecuteOutcome>()(Schema.Struct({ reply: Schema.Json, written: Action.Written, released: Schema.optionalKey(AutomationError.Stated) })) {}
-class Scaled extends Schema.Opaque<Scaled>()(Schema.Struct({ png: Schema.Uint8Array, width: Schema.Int, height: Schema.Int })) {}
 const Diagnostics = Rpc.make('diagnostics', {
     payload: {
         application: Schema.optionalKey(Schema.Struct({ url: Schema.URL, instance: Schema.optionalKey(instance) })),
@@ -65,13 +62,13 @@ const ApplicationRpcs = RpcGroup.make(
 );
 const InteractionRpcs = RpcGroup.make(
     Rpc.make('activate', { payload: { instance }, success: Instance.ActivationState, error: AutomationError.Thrown }),
-    Rpc.make('quit', { payload: { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) }, success: QuitOutcome, error: AutomationError.Thrown }),
+    Rpc.make('quit', { payload: { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) }, success: Schema.Struct({ state: Instance.State, released: Schema.optionalKey(AutomationError.Stated) }), error: AutomationError.Thrown }),
     Rpc.make('dictionary', { payload: { url: Schema.URL }, success: Installation.Dictionary, error: AutomationError.Thrown }),
-    Rpc.make('execute', { payload: { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) }, success: ExecuteOutcome, error: AutomationError.Thrown }),
+    Rpc.make('execute', { payload: { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) }, success: Schema.Struct({ reply: Schema.Json, written: Action.Written, released: Schema.optionalKey(AutomationError.Stated) }), error: AutomationError.Thrown }),
 );
 const CaptureRequest = Schema.Struct({ instance, ...Capture.fields });
 const ScreenRequest = Schema.Struct(Struct.pick(Capture.fields, ['longestSide']));
-const Scale = Rpc.make('scale', { payload: { image: Schema.Uint8Array, longestSide: Capture.LongestSide }, success: Scaled, error: AutomationError.Thrown });
+const Scale = Rpc.make('scale', { payload: { image: Schema.Uint8Array, longestSide: Capture.LongestSide }, success: Schema.Struct({ png: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }), error: AutomationError.Thrown });
 const CaptureRpcs: RpcGroup.RpcGroup<Rpc.Rpc<'capture', typeof CaptureRequest, typeof Capture.Outcome, typeof AutomationError.Thrown> | Rpc.Rpc<'screen', typeof ScreenRequest, typeof Capture.Outcome, typeof AutomationError.Thrown> | typeof Scale> = RpcGroup.make(
     Rpc.make('capture', { payload: CaptureRequest, success: Capture.Outcome, error: AutomationError.Thrown }),
     Rpc.make('screen', { payload: ScreenRequest, success: Capture.Outcome, error: AutomationError.Thrown }),
@@ -107,13 +104,33 @@ class AutomationClient extends Context.Service<AutomationClient, Effect.Success<
 
 const isSocketOpenError = Schema.is(Socket.SocketOpenError);
 
+const launchProgress = () => ({ launched: Option.none<typeof Launched.cases.launched.Type>(), state: Option.none<typeof Launched.cases.state.Type.state>(), opened: Option.none<typeof Launched.cases.opened.Type.reply>(), failures: Chunk.empty<typeof Launched.cases.failed.Type.failure>() });
+const summarizeLaunch = Match.fn((...[, event]: [ReturnType<typeof launchProgress>, typeof Launched.Type]) => event).pipe(
+    Match.tagsExhaustive({
+        launched: (event, progress) => ({ ...progress, launched: Option.some(event) }),
+        state: ({ state }, progress) => ({ ...progress, state: Option.some(state) }),
+        opened: ({ reply }, progress) => ({ ...progress, opened: Option.some(reply) }),
+        failed: ({ failure }, progress) => ({ ...progress, failures: Chunk.append(progress.failures, failure) }),
+    }),
+);
+
 const firstRef = Effect.fnUntraced(function* <A>() {
     const ready = yield* Deferred.make<SubscriptionRef.SubscriptionRef<A>>();
     return {
-        set: Effect.fnUntraced(function* (value: A) {
-            yield* Option.match(yield* Deferred.poll(ready), { onNone: () => Effect.flatMap(SubscriptionRef.make(value), (created) => Deferred.succeed(ready, created)), onSome: (read) => Effect.flatMap(read, (ref) => SubscriptionRef.set(ref, value)) });
-        }),
         ready: Deferred.await(ready),
+        set: (value: A) =>
+            Deferred.poll(ready).pipe(
+                Effect.flatMap(
+                    Option.match({
+                        onNone: () =>
+                            SubscriptionRef.make(value).pipe(
+                                Effect.tap((ref) => Deferred.succeed(ready, ref)),
+                                Effect.asVoid,
+                            ),
+                        onSome: Effect.flatMap(SubscriptionRef.set(value)),
+                    }),
+                ),
+            ),
     };
 });
 
@@ -141,7 +158,7 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpc
     const subscription = client.subscribe().pipe(Stream.catchIf(Predicate.mapInput(Predicate.not(isSocketOpenError), Struct.get('reason')), (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error))));
     const pushing = yield* connected.pipe(
         Stream.switchMap(Function.constant(subscription)),
-        Stream.runForEach((pushed) => decodePushed(pushed).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (error) => Effect.logError('server push decode failed', error), onSuccess: routed })))),
+        Stream.runForEach((pushed) => decodePushed(pushed).pipe(Effect.matchEffect({ onFailure: (error) => Effect.logError('server push decode failed', Cause.fail(error)), onSuccess: routed }))),
         Effect.forkScoped,
     );
     const ended = pushing.pipe(Fiber.join, Effect.andThen(Effect.never));
@@ -149,31 +166,26 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpc
     return {
         ...client,
         launch: Effect.fnUntraced(function* <R>(payload: Parameters<typeof client.launch>[0], launching: (launched: typeof Launched.cases.launched.Type) => Effect.Effect<void, never, R>) {
-            const events = yield* client.launch(payload).pipe(Stream.tap(Launched.matchOrElse({ launched: launching }, Function.constant(Effect.void))), Stream.runCollect);
-            const launched = Array.last(Array.filterMap(events, Filter.tagged<typeof Launched.Type>()('launched')));
-            const state = Option.map(Array.last(Array.filterMap(events, Filter.tagged<typeof Launched.Type>()('state'))), Struct.get('state'));
-            const opened = Option.map(Array.last(Array.filterMap(events, Filter.tagged<typeof Launched.Type>()('opened'))), Struct.get('reply'));
-            const failed = Array.map(Array.filterMap(events, Filter.tagged<typeof Launched.Type>()('failed')), Struct.get('failure'));
+            const { launched, state, opened, failures } = yield* client.launch(payload).pipe(Stream.tap(Launched.matchOrElse({ launched: launching }, Function.constant(Effect.void))), Stream.runFold(launchProgress, summarizeLaunch));
+            const failed = Chunk.toArray(failures);
             return yield* Option.match(launched, {
                 onSome: (begun) => Effect.succeed({ ...begun, state, opened, failed }),
                 onNone: () =>
                     Effect.fail(
                         Array.matchLeft(failed, {
                             onEmpty: () => AutomationError.of({ _tag: 'Cancelled' }, `launch ${payload.url.href}`),
-                            onNonEmpty: (head, rest) =>
-                                Array.match(rest, {
-                                    onEmpty: () => head,
-                                    onNonEmpty: (following) => {
-                                        const messages = following.map(Struct.get('message'));
-                                        return AutomationError.make({
-                                            reason: head.reason,
-                                            values: [...head.values, ...messages],
-                                            message: [head.message, ...messages].join('\n'),
-                                            ...(head.recoverySuggestion !== undefined && { recoverySuggestion: head.recoverySuggestion }),
-                                            ...(head.cause !== undefined && { cause: head.cause }),
-                                        });
-                                    },
-                                }),
+                            onNonEmpty: (head, rest) => {
+                                const messages = rest.map(Struct.get('message'));
+                                return messages.length === 0
+                                    ? head
+                                    : AutomationError.make({
+                                          reason: head.reason,
+                                          values: [...head.values, ...messages],
+                                          message: [head.message, ...messages].join('\n'),
+                                          ...(head.recoverySuggestion !== undefined && { recoverySuggestion: head.recoverySuggestion }),
+                                          ...(head.cause !== undefined && { cause: head.cause }),
+                                      });
+                            },
                         }),
                     ),
             });

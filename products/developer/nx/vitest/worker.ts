@@ -3,7 +3,7 @@ import { dirname, parse, resolve } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
-import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Formatter, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
 
@@ -13,6 +13,7 @@ const decodeProjectDir = Schema.decodeOption(Schema.Struct({ dir: Schema.NonEmpt
 const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir'], Schema.optionalKey(Schema.String))));
 const decodeStrings = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 const strings = (value: unknown): readonly string[] => Option.getOrElse(decodeStrings(value), Array.empty);
+const resolutionError = (cause: unknown) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : Formatter.format(cause));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -28,7 +29,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                     { logLevel: 'silent', plugins: [{ name: pluginName, enforce: 'pre', config: { order: 'pre', handler: (config) => ({ root: resolve(folder, config.root ?? '.'), ...(config.test?.root !== undefined && { test: { root: resolve(folder, config.test.root) } }) }) } }] },
                 ),
             ),
-        catch: (cause) => new Cause.UnknownError(cause, 'could not be resolved with vitest'),
+        catch: resolutionError,
     }).pipe(
         Effect.map((resolved) => {
             const { root, attachmentsDir, outputFile, reporters, forceRerunTriggers, projects, resolvedProjects } = resolved.test;
@@ -71,7 +72,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
         }),
     );
     return yield* parse(entry).name === 'vite.config'
-        ? Effect.tryPromise({ try: () => retryOnRequireEsmRace(() => require('vite').resolveConfig({ configFile: entry, configLoader: 'native', root: folder, logLevel: 'silent' }, 'serve', 'test')), catch: (cause) => new Cause.UnknownError(cause, 'could not be resolved with vite') }).pipe(
+        ? Effect.tryPromise({ try: () => retryOnRequireEsmRace(() => require('vite').resolveConfig({ configFile: entry, configLoader: 'native', root: folder, logLevel: 'silent' }, 'serve', 'test')), catch: resolutionError }).pipe(
               Effect.flatMap((plain) => (Reflect.has(plain, 'test') ? resolveVitest : Effect.succeed({ loaded: plain.configFileDependencies }))),
           )
         : resolveVitest;

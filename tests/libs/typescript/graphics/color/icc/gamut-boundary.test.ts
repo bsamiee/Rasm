@@ -3,7 +3,7 @@ import { Color } from '@rasm/color/color';
 import { GamutBoundary } from '@rasm/color/icc/gamut-boundary';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Option, Result } from 'effect';
+import { Array, Option, Result } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -57,25 +57,20 @@ describe(GamutBoundary, () => {
         assert.deepStrictEqual(GamutBoundary.makeOption({ hues }), Option.none());
     });
 
-    it.effect(
-        'measures the published sRGB volume of 832 870 cubic CIELAB units, and more for Display P3',
-        Effect.fnUntraced(function* () {
-            const resolution = GamutBoundary.Resolution.make(33);
-            const [srgb, p3] = yield* Effect.fromResult(Result.all([IccProfile.builtin('*sRGB'), IccProfile.synthesize(spaces.P3)]));
-            const volume = (yield* Effect.fromResult(srgb.gamut({ resolution }))).volume();
-            assert.closeTo(volume, 832_870, 832_870 / 10);
-            assert.isAbove((yield* Effect.fromResult(p3.gamut({ resolution }))).volume(), volume);
-        }),
-    );
+    it('measures the published sRGB volume of 832 870 cubic CIELAB units, and more for Display P3', () => {
+        const resolution = GamutBoundary.Resolution.make(33);
+        const [srgb, p3] = Result.getOrThrow(Result.all([IccProfile.builtin('*sRGB'), IccProfile.synthesize(spaces.P3)]));
+        const volume = Result.getOrThrow(srgb.gamut({ resolution })).volume();
+        assert.closeTo(volume, 832_870, 832_870 / 10);
+        assert.isAbove(Result.getOrThrow(p3.gamut({ resolution })).volume(), volume);
+    });
 
-    it.effect(
-        'holds the colors of the profile it measures and no more chromatic ones',
-        Effect.fnUntraced(function* () {
-            const boundary = yield* Effect.fromResult(IccProfile.builtin('*sRGB').pipe(Result.flatMap((profile) => profile.gamut({ resolution: GamutBoundary.Resolution.make(17) }))));
-            assert.deepStrictEqual(
-                [Color.of(spaces.sRGB, [0.5, 0.5, 0.5]), Color.of(spaces.sRGB, [0.8, 0.3, 0.2]), Color.of(spaces.OKLCH, [0.65, 0.45, 29])].map((color) => boundary.contains(color)),
-                [true, true, false],
-            );
-        }),
-    );
+    it('holds the colors of the profile it measures and rejects a more chromatic one', () => {
+        const profile = Result.getOrThrow(IccProfile.builtin('*sRGB'));
+        const boundary = Result.getOrThrow(profile.gamut({ resolution: GamutBoundary.Resolution.make(17) }));
+        assert.deepStrictEqual(
+            [Color.of(spaces.sRGB, [0.5, 0.5, 0.5]), Color.of(spaces.sRGB, [0.8, 0.3, 0.2]), Color.of(spaces.OKLCH, [0.65, 0.45, 29])].map((color) => boundary.contains(color)),
+            [true, true, false],
+        );
+    });
 });

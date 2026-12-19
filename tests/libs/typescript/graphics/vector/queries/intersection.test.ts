@@ -2,7 +2,6 @@ import { assert, describe, it } from '@effect/vitest';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { Intersection } from '@rasm/vector/queries/intersection';
-import { Number } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,17 +19,15 @@ describe(Intersection, () => {
     });
 
     it('finds both ends of a run two lines share', () => {
-        const overlaps = Intersection.between(line(0, 0, 8, 0), line(4, 0, 12, 0));
+        const overlaps = Intersection.between(line(0, 0, 12, 0), line(8, 0, 18, 0));
         assert.lengthOf(overlaps, 1);
-        assert.deepStrictEqual(
-            overlaps.filter(Intersection.guards.Overlap).map(({ start, end }) => [start, end].map(({ point, first, second }) => ({ point, along: [Number.round(first.t, 9), Number.round(second.t, 9)] }))),
-            [
-                [
-                    { point: Point.of(4, 0), along: [0.5, 0] },
-                    { point: Point.of(8, 0), along: [1, 0.5] },
-                ],
-            ],
-        );
+        const overlap = overlaps.find(Intersection.guards.Overlap);
+        assert.isDefined(overlap);
+        const { start, end } = overlap;
+        assert.deepStrictEqual([start.point, end.point], [Point.of(8, 0), Point.of(12, 0)]);
+        assert.closeTo(start.first.t, 2 / 3, 1e-9);
+        assert.closeTo(end.second.t, 2 / 5, 1e-9);
+        assert.deepStrictEqual([start.second.t, end.first.t], [0, 1]);
     });
 
     it.each([

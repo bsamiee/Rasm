@@ -3,7 +3,7 @@ import { Presigned } from '@rasm/object-storage/presigned';
 import { S3 } from '@rasm/object-storage/providers/s3';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { ByteSize, Config, Effect, Function, Option, Redacted } from 'effect';
-import { HttpClient, HttpClientRequest } from 'effect/http';
+import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
 import { rustfs } from '#/rustfs';
 import { storageCases } from '#/storage-cases';
 
@@ -13,9 +13,10 @@ const { AbortMultipartUpload, CreateMultipartUpload, GetObject, ListParts, PutOb
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const send = Effect.fnUntraced(function* (target: typeof Presigned.Request.Type, body?: string, size: number = body?.length ?? 0) {
-    const { url, headers } = yield* ObjectStorage.use((storage) => storage.sign(target, { size: ByteSize.bytes(size), contentType: 'text/plain' }));
-    const response = yield* HttpClient.execute(HttpClientRequest.make(target.method)(url).pipe(body === undefined ? Function.identity : HttpClientRequest.bodyText(body, 'text/plain'), HttpClientRequest.setHeaders(headers)));
+const send = Effect.fnUntraced(function* (target: typeof Presigned.Request.Type, body?: string, size?: number) {
+    const payload = HttpBody.text(body ?? '');
+    const { url, headers } = yield* ObjectStorage.use((storage) => storage.sign(target, { size: ByteSize.bytes(size ?? payload.contentLength), contentType: payload.contentType }));
+    const response = yield* HttpClient.execute(HttpClientRequest.make(target.method)(url).pipe(body === undefined ? Function.identity : HttpClientRequest.setBody(payload), HttpClientRequest.setHeaders(headers)));
     return { status: response.status, body: yield* response.text };
 });
 

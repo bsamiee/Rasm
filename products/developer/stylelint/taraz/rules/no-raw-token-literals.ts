@@ -10,7 +10,6 @@ type Kind = ReturnType<typeof Value.colorKind>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CORE_RULE = 'value-type-custom-property-required-list';
 const COLOR = 'color';
 const EASING = 'easing-function';
 const NATIVE = { hex: ['color-no-hex', true], named: ['color-named', 'never'] } as const;
@@ -20,7 +19,7 @@ const OPAQUE: Record.ReadonlyRecord<string, (fn: FunctionNode) => readonly (read
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeCore = Schema.decodeUnknownOption(Schema.Struct({ rules: Schema.Struct({ [CORE_RULE]: Schema.TupleWithRest(Schema.Tuple([Schema.ArrayEnsure(Schema.String)]), [Schema.Unknown]) }) }));
+const decodeTypes = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple([Schema.ArrayEnsure(Schema.String)]), [Schema.Unknown]));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -33,7 +32,7 @@ const noRawTokenLiterals = LintRule.make(import.meta.url, {
         ignoreColorSyntaxes: Schema.Literals(Struct.keys(NATIVE)).pipe(Schema.Array, Schema.optionalKey),
     },
     check: ({ result, sheet, lexer, options: { tokenLayers, types: configured, allowRelativeColors, ignoreColorSyntaxes }, found }) => {
-        const types = Option.match(decodeCore(result.stylelint.config), { onNone: () => configured, onSome: ({ rules }) => rules[CORE_RULE][0] });
+        const types = Option.match(decodeTypes(result.stylelint.config?.rules?.['value-type-custom-property-required-list']), { onNone: () => configured, onSome: ([names]) => names });
         const colors = types.includes(COLOR);
         const other = types.filter((type) => type !== COLOR);
         const grammar = lexer.getType('color-function')?.syntax;

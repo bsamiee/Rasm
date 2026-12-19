@@ -8,8 +8,12 @@ import { describe, expect } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { it } = Workspace;
-const PLUGIN = '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0" }';
-const enabling = (engine: string, ...plugins: readonly string[]) => Formatter.formatJson({ FileVersion: 3, EngineAssociation: engine, Plugins: plugins.map((Name) => ({ Name, Enabled: true })) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const descriptor = (fields: object = {}) => Formatter.formatJson({ FileVersion: 3, ...fields });
+const enabling = (EngineAssociation: string, ...plugins: readonly string[]) => descriptor({ EngineAssociation, Plugins: plugins.map((Name) => ({ Name, Enabled: true })) });
+const releaseDescriptor = descriptor({ Version: 1, VersionName: '1.0.0' });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,13 +21,13 @@ describe('build', () => {
     it.for([
         {
             case: 'the Binaries folders of a project and of its AdditionalPluginDirectories',
-            files: { 'games/Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "AdditionalPluginDirectories": ["../Shared"] }', 'games/Game/Binaries/Mac/Game.dylib': 'library', 'games/Shared/Lights/Binaries/Mac/Lights.dylib': 'library', 'games/Shared/Lights/Source/Lights.cpp': 'source' },
+            files: { 'games/Game/Game.uproject': descriptor({ EngineAssociation: '../Engine', AdditionalPluginDirectories: ['../Shared'] }), 'games/Game/Binaries/Mac/Game.dylib': 'library', 'games/Shared/Lights/Binaries/Mac/Lights.dylib': 'library', 'games/Shared/Lights/Source/Lights.cpp': 'source' },
             project: 'Game',
             cached: ['games/Game/Binaries/Mac/Game.dylib', 'games/Shared/Lights/Binaries/Mac/Lights.dylib'],
         },
         {
             case: 'the package of a plug-in in a folder whose name holds glob characters',
-            files: { 'games[1]/Game/Game.uproject': enabling('../../Engine', 'Marker'), 'games[1]/Plugins/Marker/Marker.uplugin': PLUGIN, 'games[1]/Plugins/Marker/Saved/package/5.6/Marker/Binaries/Mac/Marker.dylib': 'library', 'games[1]/Plugins/Marker/Source/Marker.cpp': 'source' },
+            files: { 'games[1]/Game/Game.uproject': enabling('../../Engine', 'Marker'), 'games[1]/Plugins/Marker/Marker.uplugin': releaseDescriptor, 'games[1]/Plugins/Marker/Saved/package/5.6/Marker/Binaries/Mac/Marker.dylib': 'library', 'games[1]/Plugins/Marker/Source/Marker.cpp': 'source' },
             project: 'Marker',
             cached: ['games[1]/Plugins/Marker/Saved/package/5.6/Marker/Binaries/Mac/Marker.dylib'],
         },
@@ -36,10 +40,10 @@ describe('build', () => {
     it('builds a project after installing each enabled plug-in from outside it, and links none it disables', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }, { "Name": "Tools", "Enabled": true }, { "Name": "Retired", "Enabled": false }] }',
-                'Game/Plugins/Marker/Marker.uplugin': PLUGIN,
-                'Game/Plugins/Retired/Retired.uplugin': PLUGIN,
-                'plugins/Tools/Tools.uplugin': PLUGIN,
+                'Game/Game.uproject': descriptor({ EngineAssociation: '../Engine', Plugins: Record.collect({ Marker: true, Tools: true, Retired: false }, (Name, Enabled) => ({ Name, Enabled })) }),
+                'Game/Plugins/Marker/Marker.uplugin': releaseDescriptor,
+                'Game/Plugins/Retired/Retired.uplugin': releaseDescriptor,
+                'plugins/Tools/Tools.uplugin': releaseDescriptor,
             })
             .graph(plugin);
 
@@ -53,12 +57,7 @@ describe('build', () => {
 describe('install', () => {
     it('installs each plug-in a chain of plug-ins enables into the project that enables the first', async ({ workspace }) => {
         const graph = await workspace
-            .write({
-                'Game/Game.uproject': enabling('../Engine', 'Lights'),
-                'Game/Plugins/Lights/Lights.uplugin': '{ "FileVersion": 3, "Plugins": [{ "Name": "Shared", "Enabled": true }] }',
-                'Shared/Shared.uplugin': '{ "FileVersion": 3, "Plugins": [{ "Name": "Core", "Enabled": true }] }',
-                'Core/Core.uplugin': '{ "FileVersion": 3 }',
-            })
+            .write({ 'Game/Game.uproject': enabling('../Engine', 'Lights'), 'Game/Plugins/Lights/Lights.uplugin': descriptor({ Plugins: [{ Name: 'Shared', Enabled: true }] }), 'Shared/Shared.uplugin': descriptor({ Plugins: [{ Name: 'Core', Enabled: true }] }), 'Core/Core.uplugin': descriptor() })
             .graph(plugin);
 
         const users = await Promise.all(['Shared', 'Core'].map((project) => workspace.targetOptions(unreal.options, { graph, project, target: 'install' })));
@@ -67,7 +66,7 @@ describe('install', () => {
     });
 
     it('installs a plug-in into a project that comes to enable it after an earlier graph', async ({ workspace }) => {
-        const previous = await workspace.write({ 'Game/Game.uproject': enabling('../Engine', 'Marker'), 'plugins/Marker/Marker.uplugin': PLUGIN }).graph(plugin);
+        const previous = await workspace.write({ 'Game/Game.uproject': enabling('../Engine', 'Marker'), 'plugins/Marker/Marker.uplugin': releaseDescriptor }).graph(plugin);
         const graph = await workspace.write({ 'Other/Other.uproject': enabling('../Engine', 'Marker') }).graph(plugin, undefined, previous);
 
         const { users } = await workspace.targetOptions(unreal.options, { graph, project: 'Marker', target: 'install' });
@@ -82,7 +81,7 @@ describe('release', () => {
         { versionName: '', released: false },
         { versionName: undefined, released: false },
     ])('releases and attaches a plug-in whose VersionName is $versionName: $released', async ({ versionName, released }, { workspace }) => {
-        const { nodes } = await workspace.write({ 'Game/Game.uproject': enabling('../Engine', 'Lights'), 'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, Version: 1, ...(versionName !== undefined && { VersionName: versionName }) }) }).graph(plugin);
+        const { nodes } = await workspace.write({ 'Game/Game.uproject': enabling('../Engine', 'Lights'), 'Game/Plugins/Lights/Lights.uplugin': descriptor({ Version: 1, VersionName: versionName }) }).graph(plugin);
 
         const { release, targets = {} } = nodes['Lights']?.data ?? {};
 

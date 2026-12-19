@@ -8,7 +8,6 @@ import { Array, Effect, Option, Order, Record, Result, Schema, Struct, Undefined
 
 const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/v;
 const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/v;
-const OUTPUT_DIR = 'PLAYWRIGHT_OUTPUT_DIR';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,13 +38,14 @@ const plugin = Plugin({
                 ? Effect.gen(function* () {
                       const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), NxWorkspace.Dependencies), { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.Dependencies.names(held, ['dependencies', 'devDependencies']) });
                       const resolvedOutput = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, home));
+                      const outputEnvironment = UndefinedOr.map(resolvedOutput, (at) => ({ PLAYWRIGHT_OUTPUT_DIR: at }));
                       const config = yield* Plugin.config({
                           context,
                           file,
                           worker: import.meta.resolve('#/worker'),
                           reply: Reply,
                           fresh: true,
-                          task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput, variables: { [OUTPUT_DIR]: join(workspaceRoot, resolvedOutput) } }) },
+                          task: { ...(outputEnvironment !== undefined && { outputPath: outputEnvironment.PLAYWRIGHT_OUTPUT_DIR, variables: Record.map(outputEnvironment, (at) => join(workspaceRoot, at)) }) },
                           specifiers: ['@playwright/test', ...declaredPackages],
                           codegen: targetName('codegen'),
                           extraSources: [posix.join(home, 'package.json')],
@@ -55,7 +55,11 @@ const plugin = Plugin({
                       const suites = resolved.suites.map((suite) => ({ ...suite, testDir: relativize(suite.testDir), outputDir: relativize(suite.outputDir), files: suite.files.flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained))) }));
                       const outsideTestDirs = Array.dedupe(suites.flatMap(({ testDir }) => (NxWorkspace.isContained(testDir) && !isUnder(testDir, home) ? [testDir] : []))).flatMap((dir) => [NxWorkspace.fileset(dir, '**/*'), `!${NxWorkspace.fileset(dir, '**/*.md')}`]);
                       const reported = Array.dedupe(resolved.reported.flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained))));
-                      const to = posix.relative(home, resolvedOutput ?? home);
+                      const located = UndefinedOr.map(
+                          outputEnvironment,
+                          Record.map((at) => posix.relative(home, at)),
+                      );
+                      const to = located?.PLAYWRIGHT_OUTPUT_DIR ?? '';
                       const outputFolders = Array.fromNullishOr(resolvedOutput).flatMap((at) => ['test-results', ...resolved.routes].map((leaf) => posix.join(at, leaf)));
                       const apart = (at: string): boolean => !outputFolders.some((folder) => isUnder(at, folder));
                       const packable = suites.filter(({ outputDir }) => resolvedOutput !== undefined && isUnder(outputDir, resolvedOutput) && apart(outputDir));
@@ -69,7 +73,6 @@ const plugin = Plugin({
                       const vitestAncestors = [home, ...(declaredPackages.includes('vitest') ? NxWorkspace.ancestors(home) : [])];
                       const hasVitest = vitestAncestors.some((dir) => Plugin.hasConfig(join(workspaceRoot, dir), 'vitest'));
                       const dependsOn = [...config.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
-                      const located = UndefinedOr.map(resolvedOutput, () => ({ [OUTPUT_DIR]: to }));
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI' && name !== 'GITHUB_ACTIONS'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map(
                           (name) => ({ env: name }),
                       );

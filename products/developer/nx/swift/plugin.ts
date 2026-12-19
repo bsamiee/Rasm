@@ -36,7 +36,7 @@ interface ProjectPart {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const METAL_HOST = 'metal' as const;
-const BENCH_HOSTS: Record.ReadonlyRecord<string, typeof METAL_HOST> = Struct.Record(['Metal', 'MetalFX'], METAL_HOST);
+const METAL_FRAMEWORKS = new Set(['Metal', 'MetalFX']);
 const WORKSPACE_SCHEME_GLOB = '**/{*.xcworkspace/contents.xcworkspacedata,*.xcworkspace/xcshareddata/xcschemes/*.xcscheme}';
 const APPLE_TOOLCHAIN = [{ runtime: 'xcrun --sdk macosx swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk macosx --show-sdk-build-version && uname -sm' }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }] as const;
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
@@ -114,7 +114,7 @@ const describePackage = ({
             .map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}'));
         const excluded = (target.pluginUsages.length === 0 ? target.exclude : []).map((row) => join(at, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(relative(headerRoot, path)));
         const isBenchSuite = isBenchmarkPackage && target.type === 'executable';
-        const [linkedHost] = target.settings.flatMap(({ tool, kind: { linkedFramework } }) => (tool === 'linker' ? Array.fromNullishOr(linkedFramework).flatMap(({ value }) => Array.fromNullishOr(BENCH_HOSTS[value])) : []));
+        const linkedHost = target.settings.some(({ tool, kind: { linkedFramework } }) => tool === 'linker' && linkedFramework !== undefined && METAL_FRAMEWORKS.has(linkedFramework.value)) ? METAL_HOST : undefined;
         return {
             ...target,
             at,

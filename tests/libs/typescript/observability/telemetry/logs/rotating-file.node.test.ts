@@ -3,12 +3,15 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { ByteSize, ConfigProvider, DateTime, Deferred, Duration, Effect, FileSystem, Formatter, Layer, Option, Schema, Struct } from 'effect';
+import { ByteSize, ConfigProvider, DateTime, Deferred, Duration, Effect, FileSystem, Formatter, Layer, Schema, Stream, Struct } from 'effect';
+import { Ndjson } from 'effect/encoding';
 import { TestClock, TestConsole } from 'effect/testing';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Line = Schema.fromJsonString(Schema.Struct({ severity_text: Schema.String, body: Schema.String, attributes: Schema.Record(Schema.String, Schema.Unknown) }));
+const Line = Schema.Struct({ severity_text: Schema.String, body: Schema.String, attributes: Schema.Record(Schema.String, Schema.Unknown) });
+const decode = Ndjson.decodeSchema(Line);
+const decodeLine = Schema.decodeUnknownEffect(Schema.fromJsonString(Line));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,17 +19,7 @@ const temporaryLog = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped();
     const file = `${directory}/events.log`;
-    return {
-        fs,
-        directory,
-        file,
-        bodies: (path = file) =>
-            fs.readFileString(path).pipe(
-                Effect.flatMap((text) => Effect.forEach(text.trimEnd().split('\n'), (line) => Schema.decodeEffect(Line)(line))),
-                Effect.map((lines) => lines.map(Struct.get('body'))),
-            ),
-        seed: (body: string, path = file) => fs.writeFileString(path, `${Formatter.formatJson({ severity_text: 'INFO', body, attributes: {} })}\n`),
-    };
+    return { fs, directory, file, bodies: (path = file) => fs.stream(path).pipe(Stream.pipeThroughChannel(decode()), Stream.map(Struct.get('body')), Stream.runCollect), seed: (body: string, path = file) => fs.writeFileString(path, `${Formatter.formatJson({ severity_text: 'INFO', body, attributes: {} })}\n`) };
 });
 
 const logger = (options: Partial<Parameters<typeof NodeTelemetry.layerFromConfig>[0]>, log: Readonly<Record<string, string>> = {}) =>
@@ -40,10 +33,11 @@ it.effect.each([
 ])(
     'rotates by the configured size $size',
     Effect.fnUntraced(function* ({ size, rotated, current }) {
-        const { file, bodies, seed } = yield* temporaryLog;
+        const { fs, file, bodies, seed } = yield* temporaryLog;
         yield* seed('before');
         yield* Effect.logInfo('x'.repeat(300)).pipe(Effect.provide(logger({ file }, { size })));
-        assert.deepStrictEqual(Option.getOrUndefined(yield* Effect.option(bodies(`${file}.1`))), rotated);
+        const backup = `${file}.1`;
+        assert.deepStrictEqual(yield* Effect.flatMap(fs.exists(backup), (exists) => (exists ? bodies(backup) : Effect.undefined)), rotated);
         assert.deepStrictEqual(yield* bodies(), current);
     }, Effect.provide(layer)),
 );
@@ -78,7 +72,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ setting, value }) {
         yield* Effect.logInfo('started').pipe(Effect.provide(logger({ target: 'stderr' }, { [setting]: value })));
         const lines = yield* TestConsole.errorLines;
-        const records = yield* Effect.forEach(lines, (line) => Schema.decodeUnknownEffect(Line)(line));
+        const records = yield* Effect.forEach(lines, (line) => decodeLine(line));
         assert.deepStrictEqual(
             records.map(({ severity_text, attributes }) => [severity_text, attributes['variable'], attributes['value']]),
             [

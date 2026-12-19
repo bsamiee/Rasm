@@ -1,11 +1,12 @@
+import { constants, PerformanceObserver } from 'node:perf_hooks';
 import process from 'node:process';
-import { getHeapSpaceStatistics } from 'node:v8';
+import { getHeapSpaceStatistics, queryObjects } from 'node:v8';
 import { assert, it } from '@effect/vitest';
 import { METRIC_V8JS_GC_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
 import { RuntimeMetrics } from '@rasm/metrics/runtime.node';
 import { Series } from '@rasm/metrics/series';
-import { Array, Effect, Layer, Metric, Number, Predicate, Record, Result, Schedule, Struct } from 'effect';
+import { Array, Effect, Layer, Metric, Number, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 
@@ -23,6 +24,7 @@ const collected = Effect.map(Metric.snapshot, (entries) =>
         Array.map(Struct.omit(['id'])),
     ),
 );
+const majorCollection = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Literal(constants.NODE_PERFORMANCE_GC_MAJOR) }) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -47,9 +49,7 @@ it.effect(
     Effect.fnUntraced(
         function* () {
             const activeResources = vi.spyOn(process, 'getActiveResourcesInfo').mockReturnValueOnce(['Timeout', 'TCPWrap', 'Timeout', 'PipeWrap', 'TTYWrap', '_OTHER']).mockReturnValueOnce(['Timeout', 'TTYWrap']).mockReturnValueOnce(['Timeout']);
-            const duration = Operation.duration(METRIC_V8JS_GC_DURATION, Metric.linearBoundaries({ start: 0, width: 0.01, count: 10 }));
-            yield* Series.layer(Schedule.spaced('1 second'), RuntimeMetrics.heap, RuntimeMetrics.resources(2)).pipe(Layer.merge(RuntimeMetrics.garbageCollection(duration)), Layer.build);
-            yield* duration.pipe(Metric.withAttributes({ 'v8js.gc.type': 'minor' }), Metric.update('12 millis'));
+            yield* Layer.build(Series.layer(Schedule.spaced('1 second'), RuntimeMetrics.heap, RuntimeMetrics.resources(2)));
             const first = yield* collected;
             assert.deepStrictEqual(
                 ['v8js.memory.heap.space.size', 'v8js.memory.heap.used', 'v8js.memory.heap.space.available_size', 'v8js.memory.heap.space.physical_size'].map((id) => first[id]?.length),
@@ -60,8 +60,6 @@ it.effect(
                 { attributes: { 'v8js.resource.type': 'TCPWrap' }, value: 1n },
                 { attributes: { 'v8js.resource.type': '_OTHER' }, value: 3n },
             ]);
-            const gc = (yield* Metric.snapshot).find((entry) => entry.id === 'v8js.gc.duration');
-            assert.isTrue(gc?.type === 'Histogram' && gc.state.count === 1 && gc.state.sum === 0.012 && gc.attributes?.['v8js.gc.type'] === 'minor');
             yield* TestClock.adjust('1 second');
             assert.sameDeepMembers((yield* collected)['v8js.resource.active'] ?? [], [
                 { attributes: { 'v8js.resource.type': 'Timeout' }, value: 1n },
@@ -70,6 +68,21 @@ it.effect(
             yield* TestClock.adjust('1 second');
             assert.sameDeepMembers((yield* collected)['v8js.resource.active'] ?? [], [{ attributes: { 'v8js.resource.type': 'Timeout' }, value: 1n }]);
             assert.strictEqual(activeResources.mock.calls.length, 3);
+            const duration = Operation.duration(METRIC_V8JS_GC_DURATION, Metric.linearBoundaries({ start: 0, width: 0.01, count: 10 }));
+            yield* Layer.build(RuntimeMetrics.garbageCollection(duration));
+            yield* Effect.callback<void>((resume) => {
+                const observer = new PerformanceObserver((batch) =>
+                    batch
+                        .getEntries()
+                        .filter(majorCollection)
+                        .forEach(() => resume(Effect.void)),
+                );
+                observer.observe({ entryTypes: ['gc'] });
+                queryObjects(PerformanceObserver);
+                return Effect.sync(() => observer.disconnect());
+            });
+            const gc = (yield* Metric.snapshot).find(({ id, attributes }) => id === METRIC_V8JS_GC_DURATION && attributes?.['v8js.gc.type'] === 'major');
+            assert.isTrue(gc?.type === 'Histogram' && gc.state.count > 0 && gc.state.sum > 0 && gc.attributes?.['unit'] === 's');
         },
         Effect.provideService(Metric.MetricRegistry, new Map()),
     ),

@@ -14,9 +14,6 @@ import { SampleServer } from '#/sample-server';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CHANGED = ['notifications/tools/list_changed', 'notifications/resources/list_changed', 'notifications/prompts/list_changed'] as const;
-const PATH = '/mcp';
-const UPSTREAM = new URL(PATH, 'http://upstream.test');
-const PEER_LABEL = 'mcp in Upstream';
 const HOST = { token: 'first', available: true, outage: false };
 const UNSEEN = { rejected: 0, stale: 0, invalid: 0, refused: 0 };
 
@@ -46,8 +43,13 @@ const listed = (client: McpTest.Client) =>
 
 const registrations = Layer.mergeAll(
     McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({ echo: ({ value }) => Effect.succeed({ echoed: value }), secret: () => Effect.succeed('secret'), test_simple_text: () => Effect.succeed('upstream') }))),
-    Layer.effectDiscard(McpServer.registerResource({ uri: 'upstream://extra-note', name: 'extra-note', mimeType: 'text/plain', content: Effect.succeed('unused note') })),
-    Layer.effectDiscard(McpServer.registerResource({ uri: 'upstream://note', name: 'note', mimeType: 'text/plain', content: Effect.succeed('upstream note') })),
+    ...Array.map(
+        [
+            ['extra-note', 'unused note'],
+            ['note', 'upstream note'],
+        ] as const,
+        ([name, text]) => Layer.effectDiscard(McpServer.registerResource({ uri: `upstream://${name}`, name, mimeType: 'text/plain', content: Effect.succeed(text) })),
+    ),
     Layer.effectDiscard(McpServer.registerResource`upstream://items/${McpSchema.param('id', Schema.String)}`({ name: 'item', mimeType: 'text/plain', completion: { id: () => Effect.succeed(['apple', 'apricot', 'banana']) }, content: (_, id) => Effect.succeed(`item ${id}`) })),
     Layer.effectDiscard(
         McpServer.McpServer.use((server) =>
@@ -76,6 +78,8 @@ const proxied = Effect.fnUntraced(function* (
         paginateTemplates = false,
     }: Pick<Parameters<typeof Upstream.fromHttp<string, Error, never>>[0], 'presence' | 'filters' | 'prefix' | 'onCall'> & { readonly refresh?: Duration.Input; readonly rejectStatus?: 401 | 403; readonly paginateTemplates?: boolean } = {},
 ) {
+    const path = '/mcp';
+    const upstream = new URL(path, 'http://upstream.test');
     const host = MutableRef.make(HOST);
     const seen = MutableRef.make(UNSEEN);
     const count = (kind: keyof typeof UNSEEN) => {
@@ -91,7 +95,7 @@ const proxied = Effect.fnUntraced(function* (
         call: () => Effect.flatMap(available, (show) => (show ? Effect.succeed(McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text: 'available' })] })) : McpSchema.InvalidParams.make({ message: 'entry no longer available' }))),
     });
     const built = Effect.acquireRelease(
-        Effect.sync(() => HttpRouter.toWebHandler(Layer.merge(McpServer.layerHttp({ name: 'upstream', version: '1.0.0', path: PATH, protocols: [protocol], registrations: Layer.merge(registrations, ephemeral) }).pipe(Layer.provideMerge(McpServer.McpServer.layer)), guarded), { disableLogger: true })),
+        Effect.sync(() => HttpRouter.toWebHandler(Layer.merge(McpServer.layerHttp({ name: 'upstream', version: '1.0.0', path, protocols: [protocol], registrations: Layer.merge(registrations, ephemeral) }).pipe(Layer.provideMerge(McpServer.McpServer.layer)), guarded), { disableLogger: true })),
         ({ dispose }) => Effect.promise(dispose),
     ).pipe(Effect.map(Struct.get('handler')));
     const handler = MutableRef.make(yield* built);
@@ -111,7 +115,7 @@ const proxied = Effect.fnUntraced(function* (
     );
     const proxy = Layer.effectDiscard(
         Upstream.serve(
-            [Upstream.fromHttp({ peer: 'Upstream', key: PEER_LABEL, label: PEER_LABEL, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(host).token}` } })), refresh, filters, presence, prefix, ...Record.getSomes({ onCall: Option.fromUndefinedOr(onCall) }) })],
+            [Upstream.fromHttp({ peer: upstream, key: upstream.href, label: upstream.host, endpoint: Effect.sync(() => ({ url: upstream, headers: { authorization: `Bearer ${MutableRef.get(host).token}` } })), refresh, filters, presence, prefix, ...Record.getSomes({ onCall: Option.fromUndefinedOr(onCall) }) })],
             { route: (peers) => Effect.succeed(Array.headNonEmpty(peers)) },
         ),
     ).pipe(
@@ -221,13 +225,13 @@ describe('upstream session', () => {
         { label: 'denied pattern over allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/v] }, expected: ['echo'] },
         { label: 'empty allow list', filter: { allow: [] }, expected: [] },
     ] as const)(
-        'lists only the upstream tools its filter admits under $label, and refuses a call to another',
+        'retains exactly the matching upstream tools under $label and refuses the denied tool',
         Effect.fnUntraced(function* ({ filter, expected }) {
             const { client } = yield* proxied(McpProtocol.v2025_11_25, { filters: { tools: filter } });
             const shown = yield* SampleServer.names(client);
             const refused = yield* Effect.flip(client.callTool({ name: 'secret', arguments: {} }));
             assertInstanceOf(refused, McpSchema.McpErrorBase);
-            assert.deepStrictEqual([Array.filter(shown, (name) => name === 'echo' || name === 'secret'), refused.code], [expected, -32_602]);
+            assert.deepStrictEqual([Array.filter(shown, (name) => name === 'echo' || name === 'secret' || name === 'ephemeral').toSorted(), refused.code], [expected, -32_602]);
         }),
     );
 

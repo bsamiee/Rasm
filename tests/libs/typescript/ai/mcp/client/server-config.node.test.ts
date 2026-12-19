@@ -8,8 +8,8 @@ import { Effect, FileSystem, Option } from 'effect';
 
 const written = FileSystem.FileSystem.use((fs) =>
     fs.makeTempFileScoped({ prefix: 'mcp config ', suffix: '.json' }).pipe(
-        Effect.tap((file) => fs.writeFileString(file, '{"mcpServers":{"notes":{"url":"http://localhost:8123/mcp","headers":{"x-sample":"local"}},"draft":{"command":"echo","args":["draft"]}}}')),
-        Effect.map((file) => pathToFileURL(file)),
+        Effect.tap((file) => fs.writeFileString(file, '{"mcpServers":{"notes":{"url":"http://localhost:8123/mcp?set=ink%20blue","headers":{"x-sample":"local"}},"draft":{"command":"echo","args":["draft notes"]}}}')),
+        Effect.map(pathToFileURL),
     ),
 );
 
@@ -23,7 +23,7 @@ it.layer(layer, { excludeTestServices: true })('server configuration', (methods)
             assert.include(file.href, '%20');
             const { mcpServers } = yield* ServerConfig.read(file);
             const url = yield* ServerConfig.serverUrl(file, 'notes');
-            assert.deepStrictEqual([url.href, mcpServers['notes']?.headers, mcpServers['draft']?.url, mcpServers['draft']?.args], ['http://localhost:8123/mcp', { 'x-sample': 'local' }, Option.none(), ['draft']]);
+            assert.deepStrictEqual([url.href, mcpServers['notes']?.headers, mcpServers['draft']], ['http://localhost:8123/mcp?set=ink%20blue', { 'x-sample': 'local' }, { url: Option.none(), command: 'echo', args: ['draft notes'] }]);
         }),
     );
 

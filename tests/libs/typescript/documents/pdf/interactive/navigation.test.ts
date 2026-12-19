@@ -3,7 +3,7 @@ import { assertDefined, assertSome } from '@effect/vitest/utils';
 import { Document } from '@rasm/pdf/document';
 import { Navigation } from '@rasm/pdf/interactive/navigation';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
@@ -12,6 +12,7 @@ import { samplePdf } from '#/sample-pdf';
 const at = (page: number, view: typeof Navigation.View.Type) => Navigation.Target.cases.Internal.make({ page, view });
 
 const whole = Navigation.View.cases.Fit.make({});
+const operands = Schema.decodeUnknownSync(Schema.Array(Schema.Unknown));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -64,13 +65,9 @@ describe('document navigation', () => {
             yield* Navigation.setOutline(document, [Navigation.Item.make({ title: 'Place', target: at(1, view), open: false, children: [] })]);
             const bytes = yield* Document.save(document);
             const read = yield* qpdf(bytes);
-            assert.deepStrictEqual(
-                [
-                    ['pages', 0, 'object', '/Annots', 0, '/A', '/D'],
-                    ['outlines', 0, 'dest'],
-                ].map((path) => destination.map((_, index) => read(...path, index + 1))),
-                [destination, destination],
-            );
+            const path = ['pages', 0, 'object', '/Annots', 0, '/A', '/D'] as const;
+            const linkDestination = operands(read(...path));
+            assert.deepStrictEqual([linkDestination.slice(1), read('outlines', 0, 'dest'), read(...path, 0)], [destination, linkDestination, read('pages', 1, 'object')]);
             const [link] = yield* Document.open(bytes).pipe(Effect.flatMap((saved) => Navigation.links(saved, 0)));
             assertDefined(link);
             assert.deepStrictEqual(link.bounds, bounds);

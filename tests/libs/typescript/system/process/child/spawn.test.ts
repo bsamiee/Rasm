@@ -1,15 +1,15 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { spawn } from '@rasm/process/child/spawn';
-import { Context, Effect, References, Stream, Tracer } from 'effect';
-import { HttpTraceContext } from 'effect/http';
+import { Context, Effect, Option, References, Stream, Tracer } from 'effect';
+import { Headers, HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { scriptedSpawner } from '#/scripted-spawner';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EXTERNAL = Tracer.externalSpan({ traceId: '0123456789abcdef0123456789abcdef', spanId: '0123456789abcdef', sampled: true });
 const TRACEPARENT = '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01';
+const EXTERNAL = Option.getOrThrow(HttpTraceContext.w3c(Headers.fromRecordUnsafe({ traceparent: TRACEPARENT })));
 const BAGGAGE = Context.make(HttpTraceContext.CurrentBaggage, HttpTraceContext.baggageFromHeader('tenant=acme'));
 const TRACED = Context.add(BAGGAGE, Tracer.ParentSpan, EXTERNAL);
 
@@ -29,7 +29,7 @@ describe(spawn, () => {
     it.effect.each([
         { name: 'a short unsampled trace ID padded to 32 digits', context: Context.make(Tracer.ParentSpan, Tracer.externalSpan({ traceId: '1234567890abcdef', spanId: 'fedcba9876543210', sampled: false })), env: { TRACEPARENT: '00-00000000000000001234567890abcdef-fedcba9876543210-00' } },
         { name: 'baggage without a parent span', context: BAGGAGE, env: { BAGGAGE: 'tenant=acme' } },
-        { name: 'baggage alone for a span that opts out', context: Context.add(BAGGAGE, Tracer.ParentSpan, Tracer.externalSpan({ traceId: EXTERNAL.traceId, spanId: EXTERNAL.spanId, sampled: true, annotations: Context.make(Tracer.DisablePropagation, true) })), env: { BAGGAGE: 'tenant=acme' } },
+        { name: 'baggage alone for a span that opts out', context: Context.add(BAGGAGE, Tracer.ParentSpan, Tracer.externalSpan({ ...EXTERNAL, annotations: Context.make(Tracer.DisablePropagation, true) })), env: { BAGGAGE: 'tenant=acme' } },
         { name: 'nothing while tracing is off', context: Context.add(TRACED, References.TracerEnabled, false), env: undefined },
         { name: 'nothing while its fiber disables propagation', context: Context.add(TRACED, Tracer.DisablePropagation, true), env: undefined },
     ])(
@@ -89,10 +89,11 @@ describe(spawn, () => {
             { name: 'spawn', start: (args: readonly string[]) => spawn([process.execPath, ...args], { detached: false }) },
             { name: 'spawn.layer', start: (args: readonly string[]) => ChildProcess.make(process.execPath, args, { detached: false }).pipe(Effect.provide(spawn.layer)) },
         ])(
-            'hands a child the trace and baggage through $name',
+            'hands a child its original arguments beside trace and baggage through $name',
             Effect.fnUntraced(function* ({ start }) {
-                const { stdout } = yield* start(['-e', 'process.stdout.write([process.env.TRACEPARENT, process.env.BAGGAGE].join(" "))']).pipe(Effect.provide(TRACED));
-                assert.strictEqual(yield* stdout.pipe(Stream.decodeText, Stream.mkString), `${TRACEPARENT} tenant=acme`);
+                const args = ['two words', '', '-flag'];
+                const { stdout, exitCode } = yield* start(['-e', String.raw`process.stdout.write([process.env.TRACEPARENT, process.env.BAGGAGE, ...process.argv.slice(1)].join("\0"))`, '--', ...args]).pipe(Effect.provide(TRACED));
+                assert.deepStrictEqual(yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), exitCode], { concurrency: 'unbounded' }), [[TRACEPARENT, 'tenant=acme', ...args].join('\0'), 0]);
             }),
         );
     });

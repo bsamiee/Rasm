@@ -35,20 +35,20 @@ const Properties = Schema.Struct({
     TargetPlatformIdentifier: Schema.String,
     OutputPath: Schema.String,
     IntermediateOutputPath: Schema.String,
+    TargetRefPath: Schema.String,
     PublishDir: Schema.String,
 });
 const Evaluated = Schema.fromJsonString(Schema.Struct({ properties: Properties, items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }) }).pipe(Schema.encodeKeys({ properties: 'Properties', items: 'Items' })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
-
 const evaluated = (workspace: Workspace, file: string, configuration: string) =>
     Schema.decodeSync(Evaluated)(execFileSync(...workspace.spawned('dotnet', ['msbuild', file, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference'], { encoding: 'utf-8' })));
 
 const folders = (workspace: Workspace, configuration: string) => {
-    const { properties } = evaluated(workspace, 'apps/Tool/Tool.csproj', configuration);
-    return new Set([properties.OutputPath, properties.IntermediateOutputPath, properties.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/v, '')));
+    const file = 'apps/Tool/Tool.csproj';
+    const { properties } = evaluated(workspace, file, configuration);
+    return new Set(Record.values(Struct.pick(properties, ['OutputPath', 'IntermediateOutputPath', 'PublishDir', 'TargetRefPath'])).map((path) => posix.normalize(relative(workspace.root, posix.resolve(workspace.root, posix.dirname(file), path.replaceAll('\\', '/')))).replace(/\/$/v, '')));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -129,15 +129,15 @@ describe('solution folders', () => {
 });
 
 describe('project references', () => {
-    it('preserves direct links, imported links, and imported compiler tools in the graph', async ({ workspace }) => {
+    it('preserves direct links, imported links, and imported compiler tools in the graph', async ({ workspace, projectFile }) => {
         const graph = await workspace
             .write({
                 'Directory.Build.props':
                     '<Project>\n  <ItemGroup Condition="\'$(MSBuildProjectName)\' == \'App\'">\n    <ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" />\n    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/Checks/Checks.csproj" ReferenceOutputAssembly="false" OutputItemType="Analyzer" />\n  </ItemGroup>\n</Project>\n',
-                'apps/App/App.csproj': project(['../../libs/Core/Core.csproj']),
-                'libs/Core/Core.csproj': project([]),
-                'libs/Shared/Shared.csproj': project([]),
-                'tools/Checks/Checks.csproj': project([]),
+                'apps/App/App.csproj': projectFile({ references: ['../../libs/Core/Core.csproj'] }),
+                'libs/Core/Core.csproj': projectFile(),
+                'libs/Shared/Shared.csproj': projectFile(),
+                'tools/Checks/Checks.csproj': projectFile(),
             })
             .graph(plugin);
 
@@ -151,21 +151,21 @@ describe('project references', () => {
         ]);
     });
 
-    it('links an NxImplicitDependency item to the project it names where another project sits in a folder of that name', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/App/App.csproj': project([]).replace('<ItemGroup>', '<ItemGroup>\n    <NxImplicitDependency Include="Core" />'), 'Core/Shell.csproj': project([]), 'libs/Core/Core.csproj': project([]) }).graph(plugin);
+    it('links an NxImplicitDependency item to the project it names where another project sits in a folder of that name', async ({ workspace, projectFile }) => {
+        const graph = await workspace.write({ 'apps/App/App.csproj': projectFile({ items: ['<NxImplicitDependency Include="Core" />'] }), 'Core/Shell.csproj': projectFile(), 'libs/Core/Core.csproj': projectFile() }).graph(plugin);
 
         expect(graph.dependencies['App']).toStrictEqual([{ source: 'App', target: 'Core', type: 'implicit' }]);
     });
 
-    it('infers both projects of a ProjectReference cycle with an edge each way', async ({ workspace }) => {
-        const graph = await workspace.write({ 'a/a.csproj': project(['../b/b.csproj']), 'b/b.csproj': project(['../a/a.csproj']) }).graph(plugin);
+    it('infers both projects of a ProjectReference cycle with an edge each way', async ({ workspace, projectFile }) => {
+        const graph = await workspace.write({ 'a/a.csproj': projectFile({ references: ['../b/b.csproj'] }), 'b/b.csproj': projectFile({ references: ['../a/a.csproj'] }) }).graph(plugin);
 
         expect([graph.dependencies['a'], graph.dependencies['b']]).toStrictEqual([[{ source: 'a', target: 'b', type: 'static' }], [{ source: 'b', target: 'a', type: 'static' }]]);
     });
 });
 
 describe('locked packages', () => {
-    it('adds each package of the lock file as an external node, linked from the project for a direct one and from each package naming it as a dependency', async ({ workspace }) => {
+    it('adds each package of the lock file as an external node, linked from the project for a direct one and from each package naming it as a dependency', async ({ workspace, projectFile }) => {
         const lock = {
             version: 2,
             dependencies: {
@@ -177,7 +177,7 @@ describe('locked packages', () => {
                 },
             },
         };
-        const graph = await workspace.write({ 'apps/App/App.csproj': project([]), 'apps/App/packages.lock.json': Formatter.formatJson(lock) }).graph(plugin);
+        const graph = await workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/packages.lock.json': Formatter.formatJson(lock) }).graph(plugin);
 
         expect({ serilog: graph.externalNodes?.['nuget:Serilog@4.3.0'], app: new Set(graph.dependencies['App']), file: graph.dependencies['nuget:Serilog.Sinks.File@7.0.0'], console: new Set(graph.dependencies['nuget:Serilog.Sinks.Console@6.1.1']), leaf: graph.dependencies['nuget:Serilog@4.3.0'] ?? [] }).toStrictEqual({
             serilog: { type: 'nuget', name: 'nuget:Serilog@4.3.0', data: { version: '4.3.0', packageName: 'Serilog', hash: 'c2VyaWxvZw==' } },
@@ -196,28 +196,28 @@ describe('locked packages', () => {
 });
 
 describe('analysis cache', () => {
-    it('refuses an absent dotnet instead of selecting no .NET work when the graph is required', async ({ workspace, scratch }) => {
+    it('refuses an absent dotnet instead of selecting no .NET work when the graph is required', async ({ workspace, projectFile, scratch }) => {
         vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', 'true');
         workspace.commands({}, { folder: scratch('dotnet-required-'), path: '' });
 
-        const graph = workspace.write({ 'apps/App/App.csproj': project([]) }).graph(plugin);
+        const graph = workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin);
 
         await expect(graph).rejects.toSatisfy(matchError(/MSBuild: missing \(dotnet\)/v));
     });
 
-    it('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, counted }) => {
-        workspace.write({ 'apps/App/App.csproj': project([]), 'libs/Other/Other.csproj': project([]) });
+    it('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, projectFile, counted }) => {
+        workspace.write({ 'apps/App/App.csproj': projectFile(), 'libs/Other/Other.csproj': projectFile() });
         const before = await workspace.graph(plugin);
 
-        workspace.write({ 'apps/App/App.csproj': project([]).replace('</PropertyGroup>', '  <Description>Updated</Description>\n  </PropertyGroup>') });
+        workspace.write({ 'apps/App/App.csproj': projectFile({ properties: ['<Description>Updated</Description>'] }) });
         const after = await workspace.graph(plugin);
 
         expect([Record.keys(before.nodes).toSorted(), Record.keys(after.nodes).toSorted(), counted.analyses(), counted.batches()]).toStrictEqual([['App', 'Other'], ['App', 'Other'], 2, [['apps/App/App.csproj', 'libs/Other/Other.csproj'], ['apps/App/App.csproj']]]);
     });
 
-    it('reuses the analysis when ambient shell environment variables change, and analyzes again once global.json lands', async ({ workspace, counted }) => {
+    it('reuses the analysis when ambient shell environment variables change, and analyzes again once global.json lands', async ({ workspace, projectFile, counted }) => {
         const read = async () => {
-            const { nodes } = await workspace.write({ 'apps/App/App.csproj': project([]) }).graph(plugin);
+            const { nodes } = await workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin);
             return Record.keys(nodes);
         };
         const first = await read();
@@ -234,9 +234,9 @@ describe('analysis cache', () => {
     it.for([
         { kind: 'Directory.Build.props MSBuild probes for', added: 'apps/Directory.Build.props', text: '<Project />\n' },
         { kind: '.editorconfig no evaluation probes for', added: 'apps/.editorconfig', text: 'root = false\n' },
-    ])('analyzes again once $kind lands in a folder above the project, and hashes it in build', async ({ added, text }, { workspace, counted }) => {
+    ])('analyzes again once $kind lands in a folder above the project, and hashes it in build', async ({ added, text }, { workspace, projectFile, counted }) => {
         const read = async () => {
-            const { nodes } = await workspace.write({ 'apps/App/App.csproj': project([]), 'apps/App/App.cs': 'class App;\n' }).graph(plugin);
+            const { nodes } = await workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/App.cs': 'class App;\n' }).graph(plugin);
             return nodes['App']?.data.targets?.['build']?.inputs ?? [];
         };
         const before = await read();
@@ -248,12 +248,12 @@ describe('analysis cache', () => {
         expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), counted.analyses()]).toStrictEqual([false, true, 2]);
     });
 
-    it('reuses the analysis after an edit to an .editorconfig above the project, and re-analyzes once it is removed', async ({ workspace, counted }) => {
+    it('reuses the analysis after an edit to an .editorconfig above the project, and re-analyzes once it is removed', async ({ workspace, projectFile, counted }) => {
         const read = async () => {
             const { nodes } = await workspace.graph(plugin);
             return nodes['App']?.data.targets?.['build']?.inputs ?? [];
         };
-        workspace.write({ 'apps/App/App.csproj': project([]), 'apps/App/App.cs': 'class App;\n', 'apps/.editorconfig': 'root = false\n' });
+        workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/App.cs': 'class App;\n', 'apps/.editorconfig': 'root = false\n' });
         const before = await read();
 
         workspace.write({ 'apps/.editorconfig': 'root = false\n\n[*.cs]\nindent_size = 2\n' });
@@ -275,8 +275,8 @@ describe('analysis cache', () => {
         expect([before.nodes['App']?.data.metadata?.['host'], after.nodes['App']?.data.metadata?.['host']]).toStrictEqual([undefined, 'rhino']);
     });
 
-    it('keeps no analysis MSBuild failed to evaluate, refusing the graph with its error on every read', async ({ workspace, counted }) => {
-        workspace.write({ 'apps/App/App.csproj': project([]), 'apps/Bad/Bad.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n' });
+    it('keeps no analysis MSBuild failed to evaluate, refusing the graph with its error on every read', async ({ workspace, projectFile, counted }) => {
+        workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/Bad/Bad.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n' });
 
         await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/^The project file could not be loaded\. /v));
         await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/^The project file could not be loaded\. /v));
@@ -286,30 +286,30 @@ describe('analysis cache', () => {
 });
 
 describe('analyzer process', () => {
-    it('infers every project of another ecosystem and no MSBuild project where no folder of PATH holds dotnet, warning once', async ({ workspace, scratch }) => {
+    it('infers every project of another ecosystem and no MSBuild project where no folder of PATH holds dotnet, warning once', async ({ workspace, projectFile, scratch }) => {
         vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', undefined);
         workspace.commands({}, { folder: scratch('dotnet-absent-'), path: '' });
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
-        const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': Formatter.formatJson({ name: '@fixture/web' }), 'apps/App/App.csproj': project([]), 'libs/Core/Core.csproj': project([]) }).graph(plugin);
+        const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': Formatter.formatJson({ name: '@fixture/web' }), 'apps/App/App.csproj': projectFile(), 'libs/Core/Core.csproj': projectFile() }).graph(plugin);
 
         expect([Record.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('MSBuild: missing (dotnet)')).length]).toStrictEqual([['@fixture/web'], 1]);
     });
 
-    it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
+    it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, projectFile, analyzer }) => {
         vi.stubEnv('NX_DOTNET_PROJECT_GRAPH_TIMEOUT', '1');
-        workspace.commands({ dotnet: '[ "$1" = publish ] && exit 0\nexec /bin/sleep 20' }, { folder: scratch('dotnet-hanging-'), path: '' });
+        analyzer.command('exec /bin/sleep 20');
 
-        const graph = workspace.write({ 'apps/App/App.csproj': project([]) }).graph(plugin);
+        const graph = workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin);
 
         await expect(graph).rejects.toSatisfy(matchError(/timed out after 1s, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds\)$/v));
         await expect(graph).rejects.toHaveProperty(['cause', 'errors', 0, 'errors', 0, 0], null);
     });
 
-    it('refuses a report it cannot decode, naming the analyzer', async ({ workspace, scratch }) => {
-        workspace.commands({ dotnet: '[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && exit 0\necho Unhandled exception. System.IO.FileNotFoundException' }, { folder: scratch('dotnet-garbled-'), path: '' });
+    it('refuses a report it cannot decode, naming the analyzer', async ({ workspace, projectFile, analyzer }) => {
+        analyzer.command('echo Unhandled exception. System.IO.FileNotFoundException');
 
-        await expect(workspace.write({ 'apps/App/App.csproj': project([]) }).graph(plugin)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll: undecodable/v));
+        await expect(workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll: undecodable/v));
     });
 
     it('infers no MSBuild project where the package ships no analyzer, launching nothing and warning once', async ({ workspace, analyzer, report, onTestFinished }) => {
@@ -325,7 +325,7 @@ describe('analyzer process', () => {
         const launches = join(analyzer.folder, 'launches.log');
         workspace.commands({ dotnet: `echo launched >> ${launches}\nexec /bin/cat ${analyzer.report}` }, { folder: analyzer.folder, path: '' });
 
-        const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': project([]), ...report({ 'apps/App/App.csproj': {} }) }).graph(unpackaged);
+        const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(unpackaged);
 
         expect([graph.nodes, existsSync(launches), logged.mock.calls.filter((call) => call.join(' ').endsWith('MsbuildAnalyzer.dll)')).length]).toStrictEqual([{}, false, 1]);
     });

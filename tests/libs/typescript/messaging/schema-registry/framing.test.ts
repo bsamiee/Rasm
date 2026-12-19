@@ -9,7 +9,6 @@ import { Result } from 'effect';
 
 const TOPIC = 'ledger';
 const PAYLOAD = Buffer.from('deadbeef', 'hex');
-const GUID = '01234567-89ab-4cde-8f01-23456789abcd';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -26,10 +25,11 @@ it('confluent V0: protobuf nested indexes travel between the network-byte-order 
 
 it('confluent V1: a key GUID travels in the key header, not the payload', () => {
     const expectedHeader = Buffer.from('010123456789ab4cde8f0123456789abcd', 'hex');
-    const encoded = Result.getOrThrow(Framing.encodeConfluent(TOPIC, PAYLOAD, { serdeType: SerdeType.KEY, schemaId: new SchemaId(AVRO_TYPE, undefined, GUID), schemaIdSerializer: HeaderSchemaIdSerializer }));
+    const schemaId = new SchemaId(AVRO_TYPE, undefined, '01234567-89ab-4cde-8f01-23456789abcd');
+    const encoded = Result.getOrThrow(Framing.encodeConfluent(TOPIC, PAYLOAD, { serdeType: SerdeType.KEY, schemaId, schemaIdSerializer: HeaderSchemaIdSerializer }));
     assert.deepStrictEqual(encoded, { payload: PAYLOAD, headers: { __key_schema_id: expectedHeader } });
     const decoded = Result.getOrThrow(Framing.decodeConfluent(TOPIC, PAYLOAD, { serdeType: SerdeType.KEY, headers: { __key_schema_id: [Buffer.from('00ffffffff', 'hex'), expectedHeader] } }));
-    assert.strictEqual(decoded.schemaId.guid, GUID);
+    assert.strictEqual(decoded.schemaId.guid, schemaId.guid);
     assert.deepStrictEqual(decoded.payload, PAYLOAD);
 });
 

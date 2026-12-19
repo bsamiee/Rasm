@@ -1,4 +1,4 @@
-import { Array, ByteSize, Duration, ErrorReporter, Formatter, Function, flow, type LogLevel, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, ByteSize, Duration, ErrorReporter, Filter, Formatter, flow, type LogLevel, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,31 +8,33 @@ type AttributePrimitive = string | number | boolean;
 
 const isArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
 
-const renderValue = (value: unknown, describe: typeof ReasonError.describe): Option.Option<string> =>
-    Match.value(describe(value)).pipe(
-        Match.when(Predicate.isString, Option.liftPredicate(String.isNonEmpty)),
-        Match.orElse(() =>
-            Match.value(value).pipe(
-                Match.when(Predicate.isNullish, () => Option.none()),
-                Match.when(Duration.isDuration, flow(Duration.format, Option.some)),
-                Match.when(ByteSize.isByteSize, (bytes) => Option.some(ByteSize.format(bytes))),
-                Match.when(Option.isOption, (option) => Option.flatMap(option, (inner) => renderValue(inner, describe))),
-                Match.when(isArray, (items) => Option.liftPredicate(Array.filterMap(items, (item) => Result.fromOption(renderValue(item, describe), Function.constVoid)).join(', '), String.isNonEmpty)),
-                Match.when(Predicate.isString, Option.liftPredicate(String.isNonEmpty)),
-                Match.when(Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBoolean, Predicate.isBigInt)), (primitive) => Option.some(`${primitive}`)),
-                Match.orElse((other) => Option.liftPredicate(Formatter.format(other), String.isNonEmpty)),
-            ),
+const nonEmpty = Option.liftPredicate(String.isNonEmpty);
+const renderValue: (value: unknown, describe: typeof ReasonError.describe) => Option.Option<string> = Match.fn((value: unknown, describe: typeof ReasonError.describe) => ({ value, description: describe(value) })).pipe(
+    Match.when({ description: Predicate.isString }, ({ description }) => nonEmpty(description)),
+    Match.when({ value: Predicate.isNullish }, Option.none<string>),
+    Match.when({ value: Duration.isDuration }, ({ value }) => value.pipe(Duration.format, Option.some)),
+    Match.when({ value: ByteSize.isByteSize }, ({ value }) => Option.some(ByteSize.format(value))),
+    Match.when({ value: Option.isOption }, ({ value }, _input, describe) => Option.flatMap(value, (inner) => renderValue(inner, describe))),
+    Match.when({ value: isArray }, ({ value }, _input, describe) =>
+        nonEmpty(
+            Array.filterMap(
+                value,
+                Filter.fromPredicateOption((item) => renderValue(item, describe)),
+            ).join(', '),
         ),
-    );
+    ),
+    Match.when({ value: Predicate.isString }, ({ value }) => nonEmpty(value)),
+    Match.when({ value: Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBoolean, Predicate.isBigInt)) }, ({ value }) => Option.some(`${value}`)),
+    Match.orElse(({ value }) => nonEmpty(Formatter.format(value))),
+);
 
-const toPrimitiveAttribute = (value: unknown): Option.Option<AttributePrimitive> =>
-    Match.value(value).pipe(
-        Match.when(Duration.isDuration, flow(Duration.format, Option.some)),
-        Match.when(ByteSize.isByteSize, (bytes) => Option.some(ByteSize.format(bytes))),
-        Match.when(Option.isOption, (option) => Option.flatMap(option, toPrimitiveAttribute)),
-        Match.when(Predicate.or(Predicate.isString, Predicate.or(Predicate.isNumber, Predicate.isBoolean)), (primitive) => Option.some(primitive)),
-        Match.orElse(() => Option.none()),
-    );
+const toPrimitiveAttribute: (value: unknown) => Option.Option<AttributePrimitive> = Match.type<unknown>().pipe(
+    Match.when(Duration.isDuration, flow(Duration.format, Option.some)),
+    Match.when(ByteSize.isByteSize, (bytes) => Option.some(ByteSize.format(bytes))),
+    Match.when(Option.isOption, (option) => Option.flatMap(option, toPrimitiveAttribute)),
+    Match.when(Predicate.or(Predicate.isString, Predicate.or(Predicate.isNumber, Predicate.isBoolean)), (primitive) => Option.some(primitive)),
+    Match.orElse(Option.none<AttributePrimitive>),
+);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -63,11 +65,9 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
     static format(reason: ReasonError['reason'], subject: string, describe = ReasonError.describe): string {
         const summary = `${subject}: ${String.noCase(reason._tag)}`;
-        const entries = Array.filterMap(Record.toEntries<string, unknown>(Struct.omit(reason, ['_tag'])), ([field, value]) =>
-            renderValue(value, describe).pipe(
-                Option.map((text) => [field, text] as const),
-                Result.fromOption(Function.constVoid),
-            ),
+        const entries = Array.filterMap(
+            Record.toEntries<string, unknown>(Struct.omit(reason, ['_tag'])),
+            Filter.fromPredicateOption(([field, value]) => Option.map(renderValue(value, describe), (text) => [field, text] as const)),
         );
         return Array.matchLeft(entries, { onEmpty: () => summary, onNonEmpty: ([, first], rest) => (Array.isReadonlyArrayEmpty(rest) ? `${summary} (${first})` : `${summary} (${entries.map(([field, text]) => `${String.noCase(field)} ${text}`).join(', ')})`) });
     }
@@ -76,11 +76,9 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
     static attributes(error: Pick<ReasonError, 'reason'> & Partial<Pick<ReasonError, 'subject'>>): Record.ReadonlyRecord<string, AttributePrimitive | readonly AttributePrimitive[]> {
         return {
-            ...Record.fromEntries(
-                Array.filterMap(Record.toEntries<string, unknown>(Struct.omit(error.reason, ['_tag'])), ([field, value]) => {
-                    const entry = (attribute: AttributePrimitive | readonly AttributePrimitive[]) => [field, attribute] as const;
-                    return Result.fromOption(isArray(value) ? Option.map(Option.all(value.map(toPrimitiveAttribute)), entry) : Option.map(toPrimitiveAttribute(value), entry), Function.constVoid);
-                }),
+            ...Record.filterMap(
+                Struct.omit(error.reason, ['_tag']),
+                Filter.fromPredicateOption((value: unknown): Option.Option<AttributePrimitive | readonly AttributePrimitive[]> => (isArray(value) ? Option.all(value.map(toPrimitiveAttribute)) : toPrimitiveAttribute(value))),
             ),
             ...Struct.pick(error, ['subject']),
             reason: error.reason._tag,

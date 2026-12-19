@@ -29,10 +29,11 @@ it.each([
 });
 
 it.effect(
-    'reads JSON behind a byte order mark',
+    'reads typed JSON behind a byte order mark and writes canonical UTF-8 without the mark',
     Effect.fnUntraced(function* () {
-        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Struct({ count: Schema.Int }) });
-        assert.deepStrictEqual(yield* endpoint.decode(encoder.encode('\uFEFF{"count":7}')), { count: 7 });
+        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Struct({ count: Schema.FiniteFromString, sku: Schema.NonEmptyString }) });
+        assert.deepStrictEqual(yield* endpoint.decode(encoder.encode('\uFEFF{"count":"007","sku":"piñón"}')), { count: 7, sku: 'piñón' });
+        assert.deepStrictEqual(yield* endpoint.encode({ count: -12, sku: 'a😀' }), encoder.encode('{"count":"-12","sku":"a😀"}'));
     }),
 );
 

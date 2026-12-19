@@ -87,10 +87,10 @@ describe('build batch', () => {
 
 describe('test batch', () => {
     test.for([
-        { case: 'its own failing unit test through cargo test', files: {}, source: `${TWO}\n${FAILING}`, said: '' },
-        { case: 'its own failing unit test through nextest', files: NEXTEST, source: `${TWO}\n${FAILING}`, said: 'two_is_three' },
-        { case: 'its own failing documentation test after nextest passes', files: NEXTEST, source: `/// ~~~\n/// assert_eq!(two::two(), 3);\n/// ~~~\n${PACKAGES.two.files['src/lib.rs']}`, said: '' },
-        { case: 'no test at all, though it builds', files: NEXTEST, source: TWO, said: 'two: no tests to run\n' },
+        { case: 'its own failing unit test through cargo test', files: {}, source: `${TWO}\n${FAILING}`, said: /^cargo test --locked .* exited 101$/mv },
+        { case: 'its own failing unit test through nextest', files: NEXTEST, source: `${TWO}\n${FAILING}`, said: /^two::[^\n]*two_is_three$/mv },
+        { case: 'its own failing documentation test after nextest passes', files: NEXTEST, source: `/// ~~~\n/// assert_eq!(two::two(), 3);\n/// ~~~\n${PACKAGES.two.files['src/lib.rs']}`, said: /^cargo test --doc .* exited 101$/mv },
+        { case: 'no test at all, though it builds', files: NEXTEST, source: TWO, said: /^two: no tests to run$/mv },
     ])('fails the crate holding $case and passes the crate whose tests pass', async ({ files, source, said }, { workspace, crates, cargo }) => {
         const graph = await crates({ ...PACKAGES, two: { files: { 'src/lib.rs': source } } })
             .write({ ...UNIFIED, ...files })
@@ -100,14 +100,17 @@ describe('test batch', () => {
         const results = await workspace.batch(runCargo, { graph, projects: ['app', 'two'], target: 'test' });
 
         expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'two:test': false, 'app:test': true });
-        expect(results['two:test']?.terminalOutput).toContain(said);
+        expect(results['two:test']?.terminalOutput).toMatch(said);
     });
 });
 
 describe('task times', () => {
     const marking = '#[test]\nfn marks() {\n    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();\n    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/marked"), at.to_string()).unwrap();\n}\n';
 
-    test.for([{ target: 'build' }, { target: 'test' }])('spans each crate of a $target batch from the start of its command to the last event of its own package', async ({ target }, { workspace, crates, cargo }) => {
+    test.for([
+        { target: 'build', runsTests: false },
+        { target: 'test', runsTests: true },
+    ])('spans each crate of a $target batch from the start of its command to the last event of its own package', async ({ target, runsTests }, { workspace, crates, cargo }) => {
         const graph = await crates({ two: { manifest: '\n[lib]\ndoctest = false\n', files: { 'src/lib.rs': `${TWO}\n${marking}` } }, app: { ...PACKAGES.app, files: { 'src/main.rs': `fn main() {\n    println!("{}", two::two());\n}\n\n${marking}` } } })
             .write({ ...UNIFIED, ...NEXTEST })
             .graph(rust);
@@ -117,13 +120,15 @@ describe('task times', () => {
         const results = await workspace.batch(runCargo, { graph, projects: ['app', 'two'], target });
 
         const after = vi.getRealSystemTime();
-        const spans = (name: string) => {
+        const spans = ['two', 'app'].map((name) => {
             const marked = join(workspace.root, 'crates', name, 'marked');
             const { startTime, endTime } = results[`${name}:${target}`] ?? {};
-            return [before, startTime, ...(existsSync(marked) ? [Number(readFileSync(marked, 'utf-8'))] : []), endTime, after];
-        };
+            const ran = existsSync(marked);
+            return { ran, times: [before, startTime, ...(ran ? [Number(readFileSync(marked, 'utf-8'))] : []), endTime, after] };
+        });
 
-        expect(['two', 'app'].map(spans)).toStrictEqual(['two', 'app'].map((name) => Array.sort(spans(name).map(Number), Order.Number)));
+        expect(spans.map(Struct.get('ran'))).toStrictEqual([runsTests, runsTests]);
+        expect(spans.map(Struct.get('times'))).toStrictEqual(spans.map(({ times }) => Array.sort(times.map(Number), Order.Number)));
     });
 
     test('ends a dependency before the dependent that waits for it', async ({ workspace, crates, cargo }) => {

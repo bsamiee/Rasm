@@ -1,14 +1,14 @@
 import uxp from '@rasm/nx-uxp';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record } from 'effect';
+import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
 const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PANEL = '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }';
+const PANEL = { manifestVersion: 5, id: 'com.example.panel', name: 'Panel', version: '1.2.3', host: { app: 'PS', minVersion: '24.0.0' } };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -19,16 +19,16 @@ it('makes no project of a Chrome Manifest V3 extension', async ({ workspace }) =
 });
 
 it.for([
-    { manifest: 'one host', text: PANEL },
-    { manifest: 'several hosts', text: '{ "manifestVersion": 6, "id": "com.example.panel", "name": "Suite", "version": "2.0.0", "main": "index.html", "host": [{ "app": "PS", "minVersion": "25.0.0" }, { "app": "ID", "minVersion": "20.0.0" }] }' },
-])('makes a released project named by its plugin id, for the systems Adobe UXP runs on, of a manifest stating $manifest', async ({ text }, { workspace }) => {
-    const graph = await workspace.write({ 'panel/manifest.json': text }).graph(uxp);
+    { hosts: 'one host', manifest: PANEL },
+    { hosts: 'several hosts', manifest: { ...PANEL, manifestVersion: 6, name: 'Suite', version: '2.0.0', main: 'index.html', host: Record.collect({ PS: '25.0.0', ID: '20.0.0' }, (app, minVersion) => ({ app, minVersion })) } },
+])('makes a released project named by its plugin id, for the systems Adobe UXP runs on, of a manifest stating $hosts', async ({ manifest }, { workspace }) => {
+    const graph = await workspace.write({ 'panel/manifest.json': Formatter.formatJson(manifest) }).graph(uxp);
 
-    expect(Record.map(graph.nodes, ({ data: { root, tags, metadata } }) => ({ root, tags, metadata }))).toMatchObject({ 'com.example.panel': { root: 'panel', tags: ['release'], metadata: { platforms: ['darwin', 'win32'] } } });
+    expect(Record.map(graph.nodes, ({ data: { root, tags, metadata } }) => ({ root, tags, metadata }))).toMatchObject({ [manifest.id]: { root: 'panel', tags: ['release'], metadata: { platforms: ['darwin', 'win32'] } } });
 });
 
 it('names the project by the workspace package beside its manifest', async ({ workspace }) => {
-    const graph = await workspace.write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["plugins/*"] }', 'plugins/panel/package.json': '{ "name": "@scope/panel", "private": true }', 'plugins/panel/manifest.json': PANEL }).graph(uxp);
+    const graph = await workspace.write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["plugins/*"] }', 'plugins/panel/package.json': '{ "name": "@scope/panel", "private": true }', 'plugins/panel/manifest.json': Formatter.formatJson(PANEL) }).graph(uxp);
 
     expect(Record.map(graph.nodes, ({ data }) => data.root)).toStrictEqual({ '@scope/panel': 'plugins/panel' });
 });

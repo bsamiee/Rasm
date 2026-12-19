@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-typescript';
@@ -11,15 +11,16 @@ const { it } = Workspace;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.for([
-    { manager: 'pnpm', files: { 'package.json': '{"name":"root"}', 'pnpm-lock.yaml': '', 'pnpm-workspace.yaml': 'packages:\n    - libs/*\n' } },
-    { manager: 'npm', files: { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '{"name":"root","lockfileVersion":3,"packages":{}}' } },
-])('packs with $manager one tarball holding the files the manifest lists into the missing outputPath folder, where Nx caches it', async ({ manager, files }, { workspace }) => {
-    const graph = await workspace.write({ ...files, 'libs/lib/package.json': '{"name":"lib","version":"1.0.0","files":["index.js"]}', 'libs/lib/index.js': 'export {};', 'libs/lib/notes.txt': 'unlisted' }).graph(plugin, { outputPath: `.artifacts/${manager}/{projectName}` });
+    { manager: 'pnpm', archive: 'lib.tgz', files: { 'package.json': '{"name":"root"}', 'pnpm-lock.yaml': '', 'pnpm-workspace.yaml': 'packages:\n    - libs/*\n' }, neighbors: [] },
+    { manager: 'npm', archive: 'lib-1.0.0.tgz', files: { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '{"name":"root","lockfileVersion":3,"packages":{}}', '.artifacts/npm/lib/prior.tgz': 'obsolete', '.artifacts/npm/lib/keep.txt': 'unrelated' }, neighbors: ['keep.txt'] },
+])('packs with $manager one cacheable tarball of the manifest files and replaces earlier tarballs', async ({ manager, archive, files, neighbors }, { workspace }) => {
+    const source = 'export const answer = 37;\n';
+    const folder = `.artifacts/${manager}/lib`;
+    const graph = await workspace.write({ ...files, 'libs/lib/package.json': '{"name":"lib","version":"1.0.0","files":["index.js"]}', 'libs/lib/index.js': source, 'libs/lib/notes.txt': 'unlisted' }).graph(plugin, { outputPath: `.artifacts/${manager}/{projectName}` });
+    const task = { graph, project: 'lib', target: 'pack' };
+    const tar = (mode: string, ...entries: readonly string[]) => execFileSync(...workspace.spawned('tar', [mode, join(workspace.root, folder, archive), ...entries], { encoding: 'utf-8' }));
 
-    const { success } = await workspace.execute(pack, { graph, project: 'lib', target: 'pack' });
+    await expect(workspace.execute(pack, task)).resolves.toMatchObject({ success: true });
 
-    const written = readdirSync(join(workspace.root, `.artifacts/${manager}/lib`)).map((name) => `.artifacts/${manager}/lib/${name}`);
-    const listed = written.flatMap((tarball) => spawnSync(...workspace.spawned('tar', ['-tzf', join(workspace.root, tarball)], { encoding: 'utf-8' })).stdout.split('\n')).filter((entry) => entry.length > 0);
-
-    expect([success, written.length, listed.toSorted(), [...workspace.cached({ graph, project: 'lib', target: 'pack' })]]).toStrictEqual([true, 1, ['package/index.js', 'package/package.json'], written]);
+    expect([readdirSync(join(workspace.root, folder)).toSorted(), tar('-tzf').trimEnd().split('\n').toSorted(), tar('-xOzf', 'package/index.js'), [...workspace.cached(task)]]).toStrictEqual([[...neighbors, archive], ['package/index.js', 'package/package.json'], source, [`${folder}/${archive}`]]);
 });

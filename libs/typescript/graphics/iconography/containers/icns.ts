@@ -51,12 +51,14 @@ const Tag = transformCodec(
     (tag: string) => Uint8Array.from(tag, (char) => char.charCodeAt(0)),
     (bytes) => String.fromCharCode(...bytes),
 );
+const Dword = getU32Codec({ endian: Endian.Big });
+const header = Tag.fixedSize + Dword.fixedSize;
 const ChunkLength = transformCodec(
-    getU32Codec({ endian: Endian.Big }),
-    (payload: number) => payload + 8,
+    Dword,
+    (payload: number) => payload + header,
     (length: number) => {
-        assertNumberIsBetweenForCodec('icns chunk length', 8, 0xff_ff_ff_ff, length);
-        return length - 8;
+        assertNumberIsBetweenForCodec('icns chunk length', header, 2 ** (8 * Dword.fixedSize) - 1, length);
+        return length - header;
     },
 );
 const RawIcnsFile = getHiddenPrefixCodec(
@@ -154,8 +156,9 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const verified = (icns: Icns, subject: string) => {
-    const tags = icns.entries.map((entry) => chunkOf(entry).tag);
-    return Array.findFirst(tags, (tag, index) => tags.indexOf(tag) !== index).pipe(
+    const tags = icns.entries.map((entry) => (entry._tag === 'Image' ? entry.type : entry.tag));
+    const first = new Map(tags.map((tag, index) => [tag, index] as const).toReversed());
+    return Array.findFirst(tags, (tag, index) => first.get(tag) !== index).pipe(
         Option.map((tag) => IconographyError.of({ _tag: 'Conflict', key: tag }, subject)),
         Effect.transposeOption,
         Effect.andThen(

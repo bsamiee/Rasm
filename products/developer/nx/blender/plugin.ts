@@ -12,7 +12,7 @@ import { Pyproject } from '#/pyproject';
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
 const SUITES = {
     test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', channels: ['display'] } } },
-    bench: { verb: 'bench', mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['display'] } } },
+    bench: { mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['display'] } } },
 } as const;
 const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
 
@@ -34,7 +34,6 @@ class Options extends Schema.Opaque<Options>()(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const located = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
-const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => NxWorkspace.fileset(posix.join(workspace, name)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -53,12 +52,14 @@ const plugin = Plugin({
             return testSupport === undefined ? [] : Array.dedupe([...mirrored, ...Record.keys(Record.filter(suites, ({ manifest }) => manifest === file))]).filter((entry) => entry !== dir);
         };
         const dirs = Array.dedupe([...missed.map((file) => posix.dirname(file)), ...missed.flatMap(suiteDirs)]);
-        const globs = ['**/uv.lock', ...Array.cartesianWith(dirs, [Pyproject.file, PATTERNS], located)];
-        const found = new Map(Iterator.zip([globs, yield* glob(globs)]));
+        const globs = ['**/uv.lock', ...Array.cartesianWith(dirs, [Pyproject.file, PATTERNS], located)] as const;
+        const [lockFiles = [], ...matches] = yield* glob(globs);
+        const found = new Map(Iterator.zip([globs.slice(1), matches]));
         const matched = (dir: string, name: string) => found.get(located(dir, name)) ?? [];
-        const roots = Array.sort(
-            (found.get('**/uv.lock') ?? []).map((lock) => posix.dirname(lock)),
-            Order.flip(Order.mapInput(Order.Number, (root: string) => NxWorkspace.ancestors(root).length)),
+        const lockedFiles = Array.sortWith(
+            lockFiles.map((file) => ({ root: posix.dirname(file), file })),
+            ({ root }) => NxWorkspace.ancestors(root).length,
+            Order.flip(Order.Number),
         );
         const decodedPyprojects = new Map(
             yield* Effect.forEach(
@@ -71,8 +72,9 @@ const plugin = Plugin({
                 { concurrency: 'unbounded' },
             ),
         );
-        const locks = new Map(yield* Effect.forEach(roots, (root) => Effect.map(NxWorkspace.decodeFile(Manifest.Lock, posix.join(root, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }), (lock) => [root, lock] as const), { concurrency: 'unbounded' }));
-        const owners = new Map([...locks].toReversed().flatMap(([root, lock]) => Manifest.members(root, lock).map((dir) => [dir, root] as const)));
+        const locks = new Map(yield* Effect.forEach(lockedFiles, ({ root, file }) => Effect.map(NxWorkspace.decodeFile(Manifest.Lock, file, { root: workspaceRoot, parse: Toml.parse }), (lock) => [root, { file, lock }] as const), { concurrency: 'unbounded' }));
+        const locked = (workspace: string) => [...Array.fromNullishOr(locks.get(workspace)?.file), posix.join(workspace, Pyproject.file)].map((file) => NxWorkspace.fileset(file));
+        const owners = new Map([...locks].toReversed().flatMap(([root, { lock }]) => Manifest.members(root, lock).map((dir) => [dir, root] as const)));
         const ownerOf = (dir: string) => NxWorkspace.ancestorsOrSelf(dir).flatMap((each) => Array.fromNullishOr(owners.get(each)))[0];
         const nameOf = (dir: string) => decodedPyprojects.get(dir)?.project?.name;
         const builderIdentity = Option.getOrUndefined(Manifest.builderDigest());
@@ -84,7 +86,7 @@ const plugin = Plugin({
             const projectName = nameOf(root) ?? declared.id;
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectAt(root);
-            const supported = declared.locked(owner === undefined ? undefined : locks.get(owner));
+            const supported = declared.locked(owner === undefined ? undefined : locks.get(owner)?.lock);
             const platforms = Manifest.hosts(supported ?? []);
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
@@ -94,19 +96,14 @@ const plugin = Plugin({
                     Struct.keys(SUITES)
                         .filter((group) => matched(dir, PATTERNS).some((each) => posix.basename(each).startsWith(`${group}_`)))
                         .map((group) => {
-                            const { verb, mode, runs, configurations, ui } = SUITES[group];
+                            const { mode, runs, configurations, ui } = SUITES[group];
                             const suitePackage = ownerOf(dir) === workspace ? nameOf(dir) : undefined;
                             const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, NxWorkspace.fileset(support, '**/*'), ...locked(workspace)];
                             const sharedOptions = { manifest: file, workspace, testSupport: support, mode, ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
-                            return group === 'bench'
-                                ? Plugin.bench(context, { executor: executor('test-host'), weight: context.cores, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, description })
-                                : {
-                                      verb,
-                                      sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
-                                      target: { executor: executor('test-host'), weight: context.cores, cache: false, parallelism: false, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, metadata: { description } } satisfies TargetConfiguration,
-                                  };
+                            const target = { executor: executor('test-host'), weight: context.cores, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs };
+                            return group === 'bench' ? Plugin.bench(context, { ...target, description }) : { verb: SUITES[group].verb, sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] }, target: { ...target, cache: false, parallelism: false, metadata: { description } } satisfies TargetConfiguration };
                         }),
                 );
             const hosted = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
@@ -187,8 +184,8 @@ const plugin = Plugin({
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hosted(targets), targets }],
                     ),
                 },
-                sources: Array.dedupe([escapeGlob(file), ...roots.map((dir) => located(dir, 'uv.lock')), ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
-                listings: Array.dedupe(['**/uv.lock', ...[root, ...extraSuites].map((dir) => located(dir, PATTERNS))]),
+                sources: Array.dedupe([escapeGlob(file), ...lockedFiles.map((lock) => escapeGlob(lock.file)), ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
+                listings: Array.dedupe([globs[0], ...[root, ...extraSuites].map((dir) => located(dir, PATTERNS))]),
                 executables: ['uv', 'blender_ext.py'],
             };
         });

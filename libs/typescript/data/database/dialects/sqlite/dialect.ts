@@ -69,6 +69,7 @@ const unpreservedColumnConstraint = Match.type<ColumnConstraint>().pipe(
 
 const inlineComment = ((sql, _, identity) => ({ inline: sql.literal(` /* ${Formatter.formatJson(identity).replaceAll('*/', String.raw`*\/`)} */`) }) as const) satisfies Engine['Service']['comment'];
 const decodeHighlights = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.NullOr(Schema.String))));
+const searchName = (table: string) => `${table}_fts`;
 const valueSource: Engine['Service']['rows']['valueSource'] = (sql, body) => sql`json_each(${body}) e`;
 const domainChecks: Partial<Record.ReadonlyRecord<Column['kind'], (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment>> = { boolean: (sql, subject) => sql`${subject} IN (0, 1)`, json: (sql, subject) => sql`json_valid(${subject})` };
 
@@ -131,7 +132,7 @@ const sqliteDialect = <const F extends boolean = true>(
         rename: (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`,
         comment: inlineComment,
         fulltext: (sql, tableName, { columns, tokenizer }) => {
-            const name = `${tableName}_fts`;
+            const name = searchName(tableName);
             const virtual = sql(name);
             const table = sql(tableName);
             const values = sql.csv(columns.map((entry) => sql`${sql(entry.name)}`));
@@ -241,7 +242,7 @@ const sqliteDialect = <const F extends boolean = true>(
                 });
                 const [synced, triggers] = Array.partition(
                     entry.live.triggers,
-                    Filter.fromPredicate(({ name }) => [entry.live.name, entry.declared.name].some((owner) => name.startsWith(`${owner}_fts_`))),
+                    Filter.fromPredicate(({ name }) => [entry.live.name, entry.declared.name].some((owner) => name.startsWith(`${searchName(owner)}_`))),
                 );
                 const declaredReferenceColumns = HashSet.fromIterable(entry.foreignKeys.map(Struct.get('columns')));
                 const wantedIndexes = entry.indexes.map(({ name, parts, text, declared }) => ({
@@ -312,7 +313,7 @@ const sqliteDialect = <const F extends boolean = true>(
                         onNone: () => ({ recreate: false, dropped: Array.empty<Statement.Statement<object>>(), created: Array.empty<Statement.Statement<object>>() }),
                         onSome: (virtual) => {
                             const recreate = observed.virtual[virtual.name] !== virtual.create.compile(true)[0];
-                            const superseded = Array.dedupe([virtual.name, `${entry.live.name}_fts`]).filter((name) => Record.has(observed.virtual, name) && (recreate || name !== virtual.name));
+                            const superseded = Array.dedupe([virtual.name, searchName(entry.live.name)]).filter((name) => Record.has(observed.virtual, name) && (recreate || name !== virtual.name));
                             const held = recreated ? [] : entry.synced;
                             const expected = new Map(virtual.triggers.map(({ name, create }) => [name, create.compile(true)[0]]));
                             const currentNames = new Set(held.filter((row) => expected.get(row.name) === row.sql).map(Struct.get('name')));
@@ -362,7 +363,10 @@ const sqliteDialect = <const F extends boolean = true>(
                 preamble: [],
                 opening: Array.isReadonlyArrayNonEmpty(rebuilds) || Array.isReadonlyArrayNonEmpty(resolved.removed) ? [sql`PRAGMA defer_foreign_keys = on`] : [],
                 statements: [
-                    ...resolved.removed.flatMap((name) => (Record.has(observed.virtual, `${name}_fts`) ? [sql`DROP TABLE ${sql(`${name}_fts`)}`] : [])),
+                    ...resolved.removed
+                        .map(searchName)
+                        .filter((name) => Record.has(observed.virtual, name))
+                        .map((name) => sql`DROP TABLE ${sql(name)}`),
                     ...resolved.created.flatMap(({ create, indexes, virtual }) => [create(), ...indexes.map(({ text }) => text([])), ...Option.toArray(virtual).flatMap((table) => [table.create, ...table.triggers.map(Struct.get('create'))])]),
                     ...unbuilt.flatMap((entry) => [
                         ...entry.dropped.map(({ name }) => sql`DROP INDEX ${sql(name)}`),
@@ -389,7 +393,7 @@ const sqliteDialect = <const F extends boolean = true>(
         }),
     }).pipe(Context.add(Engine.Writes, writes));
     const search = Context.make(Engine.Search, ({ sql, name, table, prefix, keys, projection, aliases }, { searchable, text, pattern, marks, limit }) => {
-        const virtual = sql(`${name}_fts`);
+        const virtual = sql(searchName(name));
         const { filter, rank, order, mark, unmarked } =
             Table.Tokenizer.$is('Trigram')(searchable.tokenizer) && Iterator.from(text).drop(2).next().done === true
                 ? { filter: sql.or(searchable.columns.map((entry) => sql`${virtual}.${sql(entry.name)} LIKE ${pattern} ESCAPE '\\'`)), rank: sql.literal('0'), order: keys(prefix), mark: (column: string) => sql`${virtual}.${sql(column)}`, unmarked: marks }

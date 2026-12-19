@@ -66,13 +66,15 @@ it.for([
 });
 
 it('removes from its outDir the outputs of a source deleted since the last build, keeping files tsc does not write', async ({ workspace }) => {
-    workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"include":["*.ts"],"compilerOptions":{"composite":true,"outDir":"dist","sourceMap":true}}', 'libs/lib/retired.ts': 'export {};', 'libs/lib/dist/native.node': '' });
+    workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"include":["*.ts"],"compilerOptions":{"composite":true,"outDir":"dist","sourceMap":true}}', 'libs/lib/retired.ts': 'export const prior = 71;', 'libs/lib/dist/native.node': 'compiled separately' });
     const built = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build--tsc' });
+    const directory = join(workspace.root, 'libs/lib/dist');
+    const retired = readFileSync(join(directory, 'retired.d.ts'), 'utf-8');
     workspace.write({ 'libs/lib/retired.ts': null });
 
     const rebuilt = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build--tsc' });
 
-    expect([built.success, rebuilt.success, readdirSync(join(workspace.root, 'libs/lib/dist')).toSorted()]).toStrictEqual([true, true, ['index.d.ts', 'index.js', 'index.js.map', 'native.node', 'tsconfig.tsbuildinfo']]);
+    expect([built.success, rebuilt.success, retired, readdirSync(directory).toSorted(), readFileSync(join(directory, 'native.node'), 'utf-8')]).toStrictEqual([true, true, 'export declare const prior = 71;\n', ['index.d.ts', 'index.js', 'index.js.map', 'native.node', 'tsconfig.tsbuildinfo'], 'compiled separately']);
 });
 
 it('checks a program its tsconfig sets noEmit for without writing a file or inferring a build', async ({ workspace }) => {

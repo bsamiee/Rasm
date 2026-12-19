@@ -1,28 +1,29 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, posix } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
+import type { PlaywrightTestConfig } from '@playwright/test';
 import plugin from '@rasm/nx-playwright';
 import { clean } from '@rasm/nx/executors/clean/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Formatter, Order, Predicate, Record } from 'effect';
+import { Array, Formatter, Order, Predicate, Record, Struct } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/playwright-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OUTPUT = { outputPath: '.artifacts/playwright/{projectName}' };
-const MEDIA = '../../.artifacts/playwright/e2e/media';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const drawing = (name: string) =>
     `const { mkdirSync, writeFileSync } = require('node:fs');\nconst { dirname } = require('node:path');\nconst { test } = require('@playwright/test');\n\ntest('draws', ({}, info) => {\n    const at = info.outputPath('${name}.png');\n    mkdirSync(dirname(at), { recursive: true });\n    writeFileSync(at, '${name}');\n});\n`;
-const suites = (outputDir: string, reporter = "[['list']]") => ({
+const suiteOutput = (directory: string) => posix.relative('apps/e2e', posix.join(OUTPUT.outputPath.replace('{projectName}', 'e2e'), directory));
+const suites = (outputDir = suiteOutput('media'), config: PlaywrightTestConfig = {}) => ({
     'apps/e2e/package.json': '{ "name": "e2e" }',
     'apps/e2e/home.spec.js': drawing('home'),
     'apps/e2e/store.media.js': drawing('tile'),
-    'apps/e2e/playwright.config.js': `module.exports = { reporter: ${reporter}, projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '${outputDir}' }] };\n`,
+    'apps/e2e/playwright.config.js': `module.exports = ${Formatter.formatJson({ reporter: [['list']], projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir }], ...config })};\n`,
 });
 const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runCommands, task);
 const servers = (rows: Record.ReadonlyRecord<string, string>) => Record.fromEntries(Record.collect(rows, (name, server) => [[`apps/${name}/project.json`, Formatter.formatJson({ name })] as const, [`apps/${name}/playwright.config.js`, `module.exports = { webServer: ${server} };\n`] as const]).flat());
@@ -149,21 +150,31 @@ test('warns, naming the command and config, about a reused row whose nx command 
 });
 
 test('keeps pack waiting on the reused server after test, as Nx stops a continuous task no remaining task names', async ({ workspace }) => {
-    const files = suites(MEDIA);
-    const graph = await workspace.write({ ...files, 'apps/e2e/playwright.config.js': files['apps/e2e/playwright.config.js'].replace('module.exports = {', "module.exports = { webServer: { command: 'nx run app1:serve', reuseExistingServer: true },") }).graph(plugin, OUTPUT);
+    const graph = await workspace.write(suites(undefined, { webServer: { command: 'nx run app1:serve', reuseExistingServer: true } })).graph(plugin, OUTPUT);
 
     expect(graph.nodes['e2e']?.data.targets?.['pack']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([{ projects: ['app1'], target: 'serve', waitFor: 'ready' }]);
 });
 
 test.for([
-    { place: 'in the folders the config states, one outside the project', options: {}, reporter: "[['html', { open: 'never', outputFolder: 'reports/html' }], ['blob', { outputDir: '../../reports/blob' }], ['junit', { outputFile: 'reports/junit.xml' }]]", writes: 'junit.xml' },
-    { place: 'in the default folders of the html and blob reporters', options: {}, reporter: "[['html', { open: 'never' }], ['blob']]", writes: 'index.html' },
-    { place: 'under outputPath, whatever folders the config states', options: OUTPUT, reporter: "[['html', { open: 'never', outputFolder: 'reports/html' }], ['blob']]", writes: 'index.html' },
-    { place: 'under outputPath and in the file a reporter states', options: OUTPUT, reporter: "[['junit', { outputFile: 'reports/junit.xml' }]]", writes: 'junit.xml' },
-    { place: 'in the default file of the perfetto reporter', options: {}, reporter: "[['perfetto']]", writes: 'perfetto.json' },
-    { place: 'under outputPath for the perfetto reporter', options: OUTPUT, reporter: "[['perfetto']]", writes: 'perfetto.json' },
-])('caches every file a passing test run writes $place', async ({ options, reporter, writes }, { workspace }) => {
-    const graph = await workspace.write(suites('media', reporter)).graph(plugin, options);
+    {
+        place: 'in the folders the config states, one outside the project',
+        options: {},
+        files: suites('media', {
+            reporter: [
+                ['html', { open: 'never', outputFolder: 'reports/html' }],
+                ['blob', { outputDir: '../../reports/blob' }],
+                ['junit', { outputFile: 'reports/junit.xml' }],
+            ],
+        }),
+        writes: 'junit.xml',
+    },
+    { place: 'in the default folders of the html and blob reporters', options: {}, files: suites('media', { reporter: [['html', { open: 'never' }], ['blob']] }), writes: 'index.html' },
+    { place: 'under outputPath, whatever folders the config states', options: OUTPUT, files: suites('media', { reporter: [['html', { open: 'never', outputFolder: 'reports/html' }], ['blob']] }), writes: 'index.html' },
+    { place: 'under outputPath and in the file a reporter states', options: OUTPUT, files: suites('media', { reporter: [['junit', { outputFile: 'reports/junit.xml' }]] }), writes: 'junit.xml' },
+    { place: 'in the default file of the perfetto reporter', options: {}, files: suites('media', { reporter: [['perfetto']] }), writes: 'perfetto.json' },
+    { place: 'under outputPath for the perfetto reporter', options: OUTPUT, files: suites('media', { reporter: [['perfetto']] }), writes: 'perfetto.json' },
+])('caches every file a passing test run writes $place', async ({ options, files, writes }, { workspace }) => {
+    const graph = await workspace.write(files).graph(plugin, options);
     const task = { graph, project: 'e2e', target: 'test' };
     const before = workspace.files('node_modules', 'tmp');
 
@@ -175,7 +186,7 @@ test.for([
 });
 
 test('routes no folder under outputPath to the json and junit reporters, which print to stdout when no file name reaches them', async ({ workspace }) => {
-    const graph = await workspace.write(suites('media', "[['html', { open: 'never' }], ['json'], ['junit']]")).graph(plugin, OUTPUT);
+    const graph = await workspace.write(suites('media', { reporter: [['html', { open: 'never' }], ['json'], ['junit']] })).graph(plugin, OUTPUT);
 
     expect(graph.nodes['e2e']?.data.targets?.['test']).toMatchObject({
         options: { env: { PLAYWRIGHT_OUTPUT_DIR: '../../.artifacts/playwright/e2e', PLAYWRIGHT_HTML_OUTPUT_DIR: '../../.artifacts/playwright/e2e/html' } },
@@ -189,7 +200,7 @@ test('keeps the transform cache a passing run wrote under a plain clean and empt
     vi.stubEnv('PATH', workspace.environment().PATH);
     const graph = await workspace.write({ ...suites('media'), 'apps/e2e/typed.spec.ts': "import { test } from '@playwright/test';\n\ntest('typed', () => {});\n" }).graph(plugin);
     const cached = () => (existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0);
-
+    workspace.committed();
     await run(workspace, { graph, project: 'e2e', target: 'test' });
     const written = cached();
     await workspace.execute(clean, { graph, project: 'e2e', target: 'clean' });
@@ -200,7 +211,7 @@ test('keeps the transform cache a passing run wrote under a plain clean and empt
 });
 
 test('packs the images of the projects whose outputDir sits under outputPath alone, which test neither runs nor caches', async ({ workspace }) => {
-    const graph = await workspace.write(suites(MEDIA)).graph(plugin, OUTPUT);
+    const graph = await workspace.write(suites()).graph(plugin, OUTPUT);
 
     await expect(run(workspace, { graph, project: 'e2e', target: 'test' })).resolves.toMatchObject({ success: true });
 
@@ -210,16 +221,18 @@ test('packs the images of the projects whose outputDir sits under outputPath alo
 
     const packed = pngs(workspace.files('node_modules', 'tmp').difference(tested));
 
-    expect([pngs(tested).map((file) => file.split('/').slice(0, 4).join('/')), packed.map(dirname).map(dirname), pngs(workspace.cached({ graph, project: 'e2e', target: 'pack' })), pngs(workspace.cached({ graph, project: 'e2e', target: 'test' })).filter((file) => file.endsWith('tile.png'))]).toStrictEqual([
-        ['.artifacts/playwright/e2e/test-results'],
-        ['.artifacts/playwright/e2e/media'],
+    const images = (files: readonly string[]) => files.map((file) => [dirname(dirname(file)), basename(file), readFileSync(join(workspace.root, file), 'utf-8')]);
+
+    expect([images(pngs(tested)), images(packed), pngs(workspace.cached({ graph, project: 'e2e', target: 'pack' })), pngs(workspace.cached({ graph, project: 'e2e', target: 'test' })).filter((file) => file.endsWith('tile.png'))]).toStrictEqual([
+        [['.artifacts/playwright/e2e/test-results', 'home.png', 'home']],
+        [['.artifacts/playwright/e2e/media', 'tile.png', 'tile']],
         packed,
         [],
     ]);
 });
 
 test('caches for pack every file its run writes apart from test, leaving the files test wrote as they were', async ({ workspace }) => {
-    const graph = await workspace.write(suites(MEDIA, "[['html', { open: 'never' }]]")).graph(plugin, OUTPUT);
+    const graph = await workspace.write(suites(undefined, { reporter: [['html', { open: 'never' }]] })).graph(plugin, OUTPUT);
     await run(workspace, { graph, project: 'e2e', target: 'test' });
     const tested = workspace.cached({ graph, project: 'e2e', target: 'test' });
     const texts = new Map([...tested].map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]));
@@ -243,23 +256,22 @@ test.for([
     { setup: 'shared with ordinary tests', dependencies: ['setup'], tested: 'setup\nteardown\n' },
 ])('runs a setup project $setup and its teardown once per run', async ({ dependencies, tested }, { workspace }) => {
     const log = 'tmp/lifecycle.log';
-    const support = '../../.artifacts/playwright-support';
+    const relativeLog = posix.relative('apps/e2e', log);
+    const support = posix.relative('apps/e2e', '.artifacts/playwright-support');
     const projects = [
         { name: 'suite', dependencies },
-        { name: 'media', testMatch: '**/*.media.js', outputDir: MEDIA, dependencies: ['setup'] },
-        { name: 'preview', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/preview', dependencies: ['setup'] },
-        { name: 'setup', testMatch: '**/start.js', outputDir: `${support}/setup`, teardown: 'teardown' },
-        { name: 'teardown', testMatch: '**/stop.js', outputDir: `${support}/teardown` },
+        ...['media', 'preview'].map((name) => ({ name, testMatch: '**/*.media.js', outputDir: suiteOutput(name), dependencies: ['setup'] })),
+        { name: 'setup', testMatch: '**/start.js', outputDir: posix.join(support, 'setup'), teardown: 'teardown' },
+        { name: 'teardown', testMatch: '**/stop.js', outputDir: posix.join(support, 'teardown') },
     ];
-    const step = (name: string) => `${drawing(name)}\ntest.afterAll(() => require('node:fs').appendFileSync('../../${log}', '${name}\\n'));`;
+    const step = (name: string) => `${drawing(name)}\ntest.afterAll(() => require('node:fs').appendFileSync('${relativeLog}', '${name}\\n'));`;
     const graph = await workspace
         .write({
-            ...suites(MEDIA),
+            ...suites(undefined, { reporter: 'list', projects }),
             [log]: '',
-            'apps/e2e/playwright.config.js': `module.exports = ${Formatter.formatJson({ reporter: 'list', projects })};`,
             'apps/e2e/start.js': step('setup'),
             'apps/e2e/stop.js': step('teardown'),
-            'apps/e2e/store.media.js': `${drawing('tile')}\ntest.beforeAll(() => require('@playwright/test').expect(require('node:fs').readFileSync('../../${log}', 'utf-8')).toBe(${Formatter.formatJson(`${tested}setup\n`)}));`,
+            'apps/e2e/store.media.js': `${drawing('tile')}\ntest.beforeAll(() => require('@playwright/test').expect(require('node:fs').readFileSync('${relativeLog}', 'utf-8')).toBe(${Formatter.formatJson(`${tested}setup\n`)}));`,
         })
         .graph(plugin, OUTPUT);
     const phases = () => readFileSync(join(workspace.root, log), 'utf-8');
@@ -280,8 +292,7 @@ test.for([
 });
 
 test('tests a project inheriting the config outputDir test routes its results to, and never packs it', async ({ workspace }) => {
-    const files = suites(MEDIA);
-    const graph = await workspace.write({ ...files, 'apps/e2e/playwright.config.js': files['apps/e2e/playwright.config.js'].replace('module.exports = {', "module.exports = { outputDir: '../../.artifacts/playwright/e2e/test-results',") }).graph(plugin, OUTPUT);
+    const graph = await workspace.write(suites(undefined, { outputDir: suiteOutput('test-results') })).graph(plugin, OUTPUT);
     const tested: unknown = expect.arrayContaining(['--project=suite']);
     const packed: unknown = expect.not.arrayContaining(['--project=suite']);
 
@@ -289,22 +300,22 @@ test('tests a project inheriting the config outputDir test routes its results to
 });
 
 test.for([
-    { layout: 'no file matches the testMatch of the project under outputPath', files: { 'apps/e2e/store.media.js': null }, outputDir: MEDIA, targets: ['test'], tile: [] },
-    { layout: 'every outputDir sits outside outputPath', files: {}, outputDir: 'media', targets: ['test'], tile: ['apps/e2e/media'] },
-])('runs every project under test alone where $layout', async ({ files, outputDir, targets, tile }, { workspace }) => {
-    const graph = await workspace.write({ ...suites(outputDir), ...files }).graph(plugin, OUTPUT);
+    { layout: 'no file matches the testMatch of the project under outputPath', files: Struct.omit(suites(), ['apps/e2e/store.media.js']), tile: [] },
+    { layout: 'every outputDir sits outside outputPath', files: suites('media'), tile: ['.artifacts/playwright/e2e/test-results'] },
+])('runs every project under test alone where $layout', async ({ files, tile }, { workspace }) => {
+    const graph = await workspace.write(files).graph(plugin, OUTPUT);
 
     await expect(run(workspace, { graph, project: 'e2e', target: 'test' })).resolves.toMatchObject({ success: true });
     expect([
         Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:pack|test)$/v.test(name)),
         pngs(workspace.files('node_modules', 'tmp'))
             .filter((file) => file.endsWith('tile.png'))
-            .map((file) => file.split('/').slice(0, 3).join('/')),
-    ]).toStrictEqual([targets, tile]);
+            .map((file) => file.split('/').slice(0, 4).join('/')),
+    ]).toStrictEqual([['test'], tile]);
 });
 
 test('packs alone, with no test target, where every project writes under outputPath', async ({ workspace }) => {
-    const graph = await workspace.write({ ...suites(MEDIA), 'apps/e2e/home.spec.js': null, 'apps/e2e/playwright.config.js': `module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '${MEDIA}' }] };\n` }).graph(plugin, OUTPUT);
+    const graph = await workspace.write(Struct.omit(suites(undefined, { projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: suiteOutput('media') }] }), ['apps/e2e/home.spec.js'])).graph(plugin, OUTPUT);
 
     await expect(run(workspace, { graph, project: 'e2e', target: 'pack' })).resolves.toMatchObject({ success: true });
     expect([Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:pack|test)$/v.test(name)), pngs(workspace.files('node_modules', 'tmp')).map((file) => file.split('/').slice(0, 4).join('/'))]).toStrictEqual([['pack'], ['.artifacts/playwright/e2e/media']]);

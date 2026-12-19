@@ -5,21 +5,22 @@ import { Egress } from '@rasm/http/policy/egress';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
-import { DateTime, Effect, Option, Redacted, Schema } from 'effect';
+import { DateTime, Effect, Option, Redacted, Schema, Struct } from 'effect';
 import { Headers, HttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { webHandlerClient } from '#/web-handler-client';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
-const url = 'https://hooks.test/cloudevents';
+const url = new URL('https://hooks.test/cloudevents');
 const token = Redacted.make('ce-token');
-const wire = '{"specversion":"1.0","id":"ce-2","source":"https://events.example/orders","type":"com.example.order.shipped","time":"2026-01-01T00:00:00.000Z","data":{"tracking":"TRK-1"}}';
-const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+const delivered = { specversion: '1.0', id: 'ce-2', source: 'https://events.example/orders', type: 'com.example.order.shipped', time: '2026-01-01T00:00:00.000Z', data: { tracking: 'TRK-1' } };
+const Json = Schema.fromJsonString(Schema.Json);
+const wire = Schema.encodeSync(Json)(delivered);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const post = (contentType: string) => HttpClientRequest.post(url, { headers: { authorization: 'Bearer ce-token' } }).pipe(HttpClientRequest.bodyText(wire, contentType));
+const post = (contentType: string) => HttpClientRequest.post(url).pipe(HttpClientRequest.bearerToken(token), HttpClientRequest.bodyText(wire, contentType));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -30,7 +31,7 @@ it.effect(
         const { id, event } = yield* receiver.verify(HttpServerRequest.fromClientRequest(post('application/cloudevents+json')));
         assert.strictEqual(id, 'ce-2');
         assertSome(CloudEvents.eventTypeOf(event), 'com.example.order.shipped');
-        assert.deepStrictEqual(event.attributes, { specversion: '1.0', id: 'ce-2', source: 'https://events.example/orders', type: 'com.example.order.shipped', time: DateTime.makeUnsafe('2026-01-01T00:00:00.000Z') });
+        assert.deepStrictEqual(event.attributes, { ...Struct.omit(delivered, ['data']), time: DateTime.makeUnsafe(delivered.time) });
         assertSome(event.data, { tracking: 'TRK-1' });
     }, Effect.provide(layer)),
 );
@@ -51,8 +52,9 @@ it.effect(
     'sends an event in structured JSON mode under a bearer token',
     Effect.fnUntraced(function* () {
         const sender = yield* Sender.make({ endpoint: CloudEvents, secrets: [token], egress: Egress.permissive });
-        const request = yield* sender.buildRequest(url, { event: yield* CloudEvents.decode(encoder.encode(wire)) });
+        const event = yield* CloudEvents.decode(encoder.encode(wire));
+        const request = yield* sender.buildRequest(url, { event });
         assert.deepStrictEqual([Headers.get(request.headers, 'authorization'), Headers.get(request.headers, 'content-type')], [Option.some('Bearer ce-token'), Option.some('application/cloudevents+json')]);
-        assert.deepStrictEqual(yield* decodeJson(yield* HttpServerRequest.fromClientRequest(request).text), yield* decodeJson(wire));
+        assert.deepStrictEqual(yield* Schema.decodeEffect(Json)(yield* HttpServerRequest.fromClientRequest(request).text), delivered);
     }, Effect.provide(layer)),
 );

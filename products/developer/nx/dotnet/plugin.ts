@@ -9,13 +9,14 @@ import { Array, Cause, Config, Effect, Option, Record, Result, Schema, String, S
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
-const REQUIRE_GRAPH = 'NX_DOTNET_REQUIRE_PROJECT_GRAPH';
 const TEST_ENVIRONMENT = ['TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
+const projectGraphEnvironment = { NX_DOTNET_REQUIRE_PROJECT_GRAPH: Config.Boolean };
+const projectGraphRequired = Config.all(Record.map(projectGraphEnvironment, (read, key) => Config.option(read(key)))).pipe(Config.map(({ NX_DOTNET_REQUIRE_PROJECT_GRAPH }) => NX_DOTNET_REQUIRE_PROJECT_GRAPH));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,13 +36,17 @@ const plugin = Plugin({
         const { options, workspaceRoot } = context;
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
         const solutions = context.configFiles.filter((file) => !isProject(file));
-        return yield* Result.match(yield* MSBuild.evaluate(workspaceRoot, missed, Array.difference(solutions, missed)), {
-            onFailure: Effect.fnUntraced(function* ({ error, stamp }) {
-                const required = yield* Config.Boolean(REQUIRE_GRAPH).pipe(Config.option);
+        const analysis = yield* MSBuild.evaluate(workspaceRoot, missed, Array.difference(solutions, missed));
+        const track = Result.merge(analysis).stamp;
+        const environment = Struct.keys(projectGraphEnvironment);
+        const stamp = (root: string, paths: Parameters<typeof track>[1]) => track(root, { ...paths, environment });
+        return yield* Result.match(analysis, {
+            onFailure: Effect.fnUntraced(function* ({ error }) {
+                const required = yield* projectGraphRequired;
                 yield* missed.some(isProject) ? Option.match(required, { onNone: () => Effect.logWarning(error.message), onSome: (refuses) => (refuses ? error : Effect.void) }) : Effect.void;
-                return (file: string) => stamp(posix.dirname(file), { files: [file], environment: [REQUIRE_GRAPH] });
+                return (file: string) => stamp(posix.dirname(file), { files: [file] });
             }),
-            onSuccess: Effect.fnUntraced(function* ({ report, stamp, upgrade: upgradeSolution }) {
+            onSuccess: Effect.fnUntraced(function* ({ report, upgrade: upgradeSolution }) {
                 const buildWeight = Option.getOrElse(yield* MSBuild.maxCpuCount, () => context.cores);
                 const foreign = new Set(report.nodes.filter(({ platforms }) => platforms.length > 0 && !platforms.some((supported) => supported === platform)).map(({ file }) => posix.dirname(file)));
                 const nodes = report.nodes.map((node) => {
@@ -123,7 +128,7 @@ const plugin = Plugin({
                                     ],
                                 },
                             },
-                            ...stamp(root, { files: [file, ...members, ...inputs, ...upgrade], environment: [REQUIRE_GRAPH] }),
+                            ...stamp(root, { files: [file, ...members, ...inputs, ...upgrade] }),
                         };
                     }),
                     ...Record.fromIterableWith(
@@ -167,6 +172,8 @@ const plugin = Plugin({
                                 const restorer = Array.head(node.solutions).pipe(Option.map((solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name)));
                                 const prerequisites = [...buildDependencies, Option.match(restorer, { onNone: () => restoreName, onSome: (owner) => ({ projects: [owner], target: restoreName }) })];
                                 const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
+                                const frameworkArguments = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework]) : [[]];
+                                const format = (...flags: readonly string[]) => frameworkArguments.map((framework) => ['dotnet', 'format', ...flags, node.file, '--no-restore', ...framework] as const);
                                 const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                                 const known = new Set([...ownImports, ...node.locks]);
@@ -208,10 +215,7 @@ const plugin = Plugin({
                                                         dependsOn: [buildName],
                                                         inputs: [...formatInputs, context.platformInput],
                                                         ...configure(({ configuration }) => ({
-                                                            commands: [
-                                                                ...(supportsFormatting ? [['dotnet', 'format', 'style', '--verify-no-changes', '--no-restore', node.file] as const] : []),
-                                                                ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${configuration}`]),
-                                                            ],
+                                                            commands: [...(supportsFormatting ? format('style', '--verify-no-changes') : []), ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${configuration}`])],
                                                             ...formatDirectory,
                                                         })),
                                                         metadata: { description: `Reports ${node.name} build diagnostics${supportsFormatting ? ', checks IDE style' : ''}${node.checks.length > 0 ? `, runs ${node.checks.join(', ')}` : ''}` },
@@ -225,7 +229,7 @@ const plugin = Plugin({
                                                               target: {
                                                                   executor: context.nxExecutor('run'),
                                                                   weight: context.cores,
-                                                                  options: { commands: [['dotnet', 'format', node.file, '--no-restore']], ...formatDirectory },
+                                                                  options: { commands: format(), ...formatDirectory },
                                                                   parallelism: false,
                                                                   dependsOn: prerequisites,
                                                                   inputs: formatInputs,
@@ -322,14 +326,14 @@ const plugin = Plugin({
                                         ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
                                         ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                                     ],
-                                    ...stamp(node.root, { files: [node.file, ...ownImports, ...node.locks, ...solutions, ...closure.map(Struct.get('file'))], installed: node.restored.map((at) => resolve(workspaceRoot, at)), environment: [REQUIRE_GRAPH] }),
+                                    ...stamp(node.root, { files: [node.file, ...ownImports, ...node.locks, ...solutions, ...closure.map(Struct.get('file'))], installed: node.restored.map((at) => resolve(workspaceRoot, at)) }),
                                     listings: [...listings, '**/*.{sln,slnx}'],
                                 };
                             },
                         ],
                     ),
                 };
-                return (file: string) => results[file]?.() ?? stamp(posix.dirname(file), { files: [file], environment: [REQUIRE_GRAPH] });
+                return (file: string) => results[file]?.() ?? stamp(posix.dirname(file), { files: [file] });
             }),
         });
     }),

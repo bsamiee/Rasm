@@ -112,7 +112,7 @@ const SyntheticApplication: {
             pasteboard: unexpected,
             watch: (request) => SubscriptionRef.update(watches, Array.append(request)).pipe(Effect.as(instance)),
             release: () => Effect.void,
-            interface: ({ scope }: Rpc.Payload<Extract<RpcGroup.Rpcs<typeof AutomationClient.Rpcs>, { readonly _tag: 'interface' }>>) => read(scope),
+            interface: ({ scope }) => read(scope),
             query: unexpected,
             actions: unexpected,
             intern: unexpected,

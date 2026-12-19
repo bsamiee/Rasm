@@ -114,7 +114,11 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 Struct.lambda<Read>((field) =>
                     Match.value(field).pipe(
                         Match.when({ type: 'cstring' }, ({ offset, size }) => {
-                            const bytes = Buffer.from(record.buffer, record.byteOffset + offset, size);
+                            const start = Option.getOrThrowWith(
+                                Option.liftPredicate(offset, (at) => at >= 0 && at + size <= view.byteLength),
+                                () => new RangeError(`C string at ${offset} of size ${size} exceeds ${view.byteLength} bytes`),
+                            );
+                            const bytes = Buffer.from(view.buffer, view.byteOffset + start, size);
                             const end = bytes.indexOf(0);
                             return bytes.toString('utf-8', 0, end === -1 ? undefined : end);
                         }),

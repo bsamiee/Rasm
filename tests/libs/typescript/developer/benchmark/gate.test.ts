@@ -4,7 +4,7 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, FileSystem, MutableRef, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Ref, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { suiteOf } from '#/suite-builders';
 
@@ -33,51 +33,40 @@ describe('benchmark gate', () => {
 
         const prepared = await Runtime(
             BenchGate.base({ root: workspace.root, ref: 'upstream', prepare: (tree) => FileSystem.FileSystem.use((fs) => fs.writeFileString(join(tree, 'prepared'), 'ready')) }).pipe(
-                Effect.map(({ sha, tree }) => ({ sha, tree, input: readFileSync(join(tree, 'input.txt'), 'utf-8'), prepared: readFileSync(join(tree, 'prepared'), 'utf-8') })),
+                Effect.map(({ sha, tree }) => ({ sha, tree, revision: git('-C', tree, 'rev-parse', 'HEAD').toString().trim(), input: readFileSync(join(tree, 'input.txt'), 'utf-8'), prepared: readFileSync(join(tree, 'prepared'), 'utf-8') })),
             ),
         );
 
         await expect(Runtime(BenchGate.base({ root: workspace.root, ref: 'upstream', prepare: (tree) => FileSystem.FileSystem.use((fs) => fs.writeFileString(refused, tree)).pipe(Effect.andThen(Effect.fail('offline install refused'))) }))).rejects.toThrow(/offline install refused/v);
 
-        expect({ ...Struct.omit(prepared, ['tree']), retained: [prepared.tree, readFileSync(refused, 'utf-8')].map((tree) => existsSync(dirname(tree))) }).toStrictEqual({ sha: fork, input: 'fork', prepared: 'ready', retained: [false, false] });
+        expect({ ...Struct.omit(prepared, ['tree']), retained: [prepared.tree, readFileSync(refused, 'utf-8')].map((tree) => existsSync(dirname(tree))) }).toStrictEqual({ sha: fork, revision: fork, input: 'fork', prepared: 'ready', retained: [false, false] });
     });
 
-    it('measures base and head in ABBA order for every required pair and stamps the base commit on the merged base', async () => {
-        const order = MutableRef.make<readonly string[]>([]);
-        const roundOf = (side: 'base' | 'head') => (pair: number) =>
-            Effect.sync(() => {
-                MutableRef.update(order, Array.append(`${side}:${pair}`));
-                return timing(100 + pair);
-            });
-        const paired = await Runtime(BenchGate.paired({ base: roundOf('base'), head: roundOf('head'), required: () => 4, baseCommit: 'abc1234' }));
+    it.for([
+        { first: 'succeeds', head: (pair: number) => timing(730 - pair), order: ['base:0', 'head:0', 'head:1', 'base:1', 'base:2', 'head:2', 'head:3', 'base:3'], baseRounds: [[100], [101], [102], [103]], headEntry: { metrics: { wall_ns: { rounds: [[730], [729], [728], [727]] } } } },
+        { first: 'fails', head: () => suiteOf([{ name: 'hot', metrics: {}, error: 'device lost' }]), order: ['base:0', 'head:0'], baseRounds: [[100]], headEntry: { error: 'device lost' } },
+    ])('keeps measurements on their respective sides and alternates only when the first pair $first', ({ head, order, baseRounds, headEntry }) => {
+        const observed = Effect.gen(function* () {
+            const visits = yield* Ref.make<readonly string[]>([]);
+            const measure = (side: string, round: (pair: number) => Suite) => (pair: number) => Ref.update(visits, Array.append(`${side}:${pair}`)).pipe(Effect.map(() => round(pair)));
+            const paired = yield* BenchGate.paired({ base: measure('base', (pair) => timing(100 + pair)), head: measure('head', head), required: () => 4, baseCommit: 'abc1234' });
+            return { ...paired, order: yield* Ref.get(visits) };
+        });
 
-        expect({ order: MutableRef.get(order), commit: paired.base.host?.commit, rounds: paired.base.benchmarks[0]?.metrics['wall_ns']?.rounds }).toStrictEqual({ order: ['base:0', 'head:0', 'head:1', 'base:1', 'base:2', 'head:2', 'head:3', 'base:3'], commit: 'abc1234', rounds: [[100], [101], [102], [103]] });
-    });
-
-    it('measures a workload whose first pair errors once instead of for every required pair', async () => {
-        const order = MutableRef.make<readonly string[]>([]);
-        const roundOf = (side: 'base' | 'head', measured: Suite) => (pair: number) =>
-            Effect.sync(() => {
-                MutableRef.update(order, Array.append(`${side}:${pair}`));
-                return measured;
-            });
-
-        await Runtime(BenchGate.paired({ base: roundOf('base', timing(100)), head: roundOf('head', suiteOf([{ name: 'hot', metrics: {}, error: 'boom' }])), required: () => 4 }));
-
-        expect(MutableRef.get(order)).toStrictEqual(['base:0', 'head:0']);
+        expect(Effect.runSync(observed)).toMatchObject({ base: { host: { commit: 'abc1234' }, benchmarks: [{ metrics: { wall_ns: { rounds: baseRounds } } }] }, head: { benchmarks: [headEntry] }, order });
     });
 
     it.for([
         { outcome: 'a run with no measurements', failure: { metrics: {}, error: 'device lost' }, finding: 'hot: device lost' },
         { outcome: 'a skipped run with partial metrics', failure: { skipped: true, skipReason: 'counter unavailable' }, finding: 'hot: counter unavailable' },
     ])('keeps the original failure when a later pair contains $outcome', async ({ failure, finding }, { workspace }) => {
-        const artifact = join(workspace.root, 'suite.json');
+        const artifact = join(workspace.write({ 'suite.json': 'previous report\n' }).root, 'suite.json');
         const first = timing(1000);
         const failed = new Suite({ ...first, benchmarks: first.benchmarks.map((entry) => ({ ...entry, ...failure })) });
         const compared = opened(artifact).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(first), head: (index) => Effect.succeed(index === 0 ? first : failed) })));
 
         await expect(Runtime(compared)).rejects.toMatchObject({ reason: { _tag: 'Refused', findings: [finding] } });
-        expect(existsSync(artifact)).toBe(false);
+        expect(readFileSync(artifact, 'utf-8')).toBe('previous report\n');
     });
 
     it('compares at least the caller minimum of pairs, replaces the report with the latest comparison, and refuses a regression', async ({ workspace }) => {

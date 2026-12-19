@@ -11,10 +11,12 @@ it('switches to the selected tab when the modifier is released inside a cross-or
     await switcher.site('https://peer.test/', 'Peer');
     await context.route('https://frame.test/', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Frame</title><input aria-label="Inner">' }));
     await switcher.open({ body: '<iframe title="Cross-origin subframe" src="https://frame.test/"></iframe>' });
-    const inner = page.locator('iframe').contentFrame().getByRole('textbox', { name: 'Inner' });
+    const inner = page.frameLocator('iframe').getByRole('textbox', { name: 'Inner' });
     await inner.click();
     await switcher.press();
 
+    await inner.dispatchEvent('keyup', { key: 'Shift', altKey: true });
+    await expect(switcher.host).toHaveCount(1);
     await inner.dispatchEvent('keyup', { key: 'Alt' });
 
     await expect(switcher.host).toHaveCount(0);

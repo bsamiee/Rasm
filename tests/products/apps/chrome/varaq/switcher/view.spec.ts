@@ -40,13 +40,17 @@ it('stays latched with focus on the query after the typed query is deleted', asy
     await switcher.site('https://atlas.test/', 'Atlas');
     await switcher.open();
     const panel = await switcher.press();
+    const input = panel.getByRole('combobox');
     await page.keyboard.type('at');
+    await expect(input).toHaveValue('at');
+    await expect(input).toBeFocused();
 
     await page.keyboard.press('Backspace');
+    await expect(input).toHaveValue('a');
     await page.keyboard.press('Backspace');
 
-    await expect(panel.locator('.query-input')).toHaveValue('');
-    await expect(panel.locator('.query-input')).toBeFocused();
+    await expect(input).toHaveValue('');
+    await expect(input).toBeFocused();
     await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
 });
 
@@ -207,16 +211,18 @@ it('restores the recently closed tab selected under /c on Enter', async ({ switc
 
 (
     [
-        { scope: '/a', state: 'muted', mark: (tabId: number) => browser.tabs.update(tabId, { muted: true }) },
-        { scope: '/p', state: 'pinned', mark: (tabId: number) => browser.tabs.update(tabId, { pinned: true }) },
-        { scope: '/g', state: 'grouped', mark: (tabId: number) => browser.tabs.group({ tabIds: [tabId] }) },
-        { scope: '/dup', state: 'duplicated', mark: (tabId: number) => browser.tabs.duplicate(tabId) },
-        { scope: '/z', state: 'discarded', mark: (tabId: number) => browser.tabs.discard(tabId) },
-        { scope: '/c', state: 'closed', mark: (tabId: number) => browser.tabs.remove(tabId) },
+        { scope: '/a', state: 'muted', count: 1, mark: (tabId: number) => browser.tabs.update(tabId, { muted: true }) },
+        { scope: '/p', state: 'pinned', count: 1, mark: (tabId: number) => browser.tabs.update(tabId, { pinned: true }) },
+        { scope: '/g', state: 'grouped', count: 1, mark: (tabId: number) => browser.tabs.group({ tabIds: [tabId] }) },
+        { scope: '/dup', state: 'duplicated', count: 2, mark: (tabId: number) => browser.tabs.duplicate(tabId) },
+        { scope: '/z', state: 'discarded', count: 1, mark: (tabId: number) => browser.tabs.discard(tabId) },
+        { scope: '/c', state: 'closed', count: 1, mark: (tabId: number) => browser.tabs.remove(tabId) },
     ] as const
-).forEach(({ scope, state, mark }) =>
-    it(`finds under ${scope} a tab Chrome reports ${state}`, async ({ extension, switcher }, { testId }) => {
-        await switcher.site(`https://marked-${testId}.test/`, `Marked ${testId}`);
+).forEach(({ scope, state, count, mark }) =>
+    it(`restricts ${scope} to tabs Chrome reports ${state} when an ordinary tab matches the same text`, async ({ extension, switcher }, { testId }) => {
+        const marked = `Marked ${testId}`;
+        await switcher.site(`https://marked-${testId}.test/`, marked);
+        await switcher.site(`https://ordinary-${testId}.test/`, `Ordinary ${testId}`);
         await switcher.open();
         const [tab] = await switcher.tabs(`https://marked-${testId}.test/*`);
         const worker = await extension.liveWorker();
@@ -226,7 +232,8 @@ it('restores the recently closed tab selected under /c on Enter', async ({ switc
 
         await panel.locator('.query-input').fill(`${scope} ${testId}`);
 
-        await expect(SwitcherPage.selected(panel)).toHaveText(`Marked ${testId}`);
+        await expect(SwitcherPage.titles(panel)).toHaveText(Array.replicate(marked, count));
+        await expect(SwitcherPage.selected(panel)).toHaveText(marked);
     }),
 );
 

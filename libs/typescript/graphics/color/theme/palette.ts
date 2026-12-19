@@ -112,10 +112,8 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                 .map((group) => ({ weight: Number.sumAll(group.map(({ alpha }) => alpha ?? 1)), lab: to(Array.headNonEmpty(group), spaces.OKLab).coords.map((coord) => coord ?? 0) }))
                 .filter(({ weight }) => weight > 0);
             const present = yield* Array.match(points, { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: 0 }, 'pixels')), onNonEmpty: Result.succeed });
-            const heaviest = Array.max(
-                present,
-                Order.mapInput(Number.Order, ({ weight }) => weight),
-            );
+            const byWeight = Order.mapInput(Number.Order, ({ weight }: (typeof present)[number]) => weight);
+            const heaviest = Array.max(present, byWeight);
             const seeded = (chosen: Array.NonEmptyReadonlyArray<number[]>, scored: Array.NonEmptyReadonlyArray<(typeof present)[number] & { readonly nearest: number }>): Array.NonEmptyReadonlyArray<number[]> => {
                 const farthest = Array.max(
                     scored,
@@ -129,28 +127,25 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                       );
             };
             const step = (centroids: Array.NonEmptyReadonlyArray<number[]>) => {
-                const sums = centroids.map(() => [0, 0, 0, 0]);
-                const totalCost = present.reduce((cost, point) => {
-                    const best = centroids.reduce(
+                const assigned = present.map(({ weight, lab }) => ({
+                    weight,
+                    lab,
+                    ...centroids.reduce(
                         (held, centroid, index) => {
-                            const distance = deltaEOK(point.lab, centroid);
+                            const distance = deltaEOK(lab, centroid);
                             return distance < held.distance ? { index, distance } : held;
                         },
                         { index: 0, distance: Number.Number.POSITIVE_INFINITY },
-                    );
-                    const bucket = Array.getUnsafe(sums, best.index);
-                    bucket[0] = (bucket[0] ?? 0) + point.weight;
-                    bucket[1] = (bucket[1] ?? 0) + point.weight * (point.lab[0] ?? 0);
-                    bucket[2] = (bucket[2] ?? 0) + point.weight * (point.lab[1] ?? 0);
-                    bucket[3] = (bucket[3] ?? 0) + point.weight * (point.lab[2] ?? 0);
-                    return cost + point.weight * best.distance ** 2;
-                }, 0);
+                    ),
+                }));
+                const buckets = Map.groupBy(assigned, ({ index }) => index);
                 return {
                     clusters: Array.map(centroids, (centroid, index) => {
-                        const [weight = 0, l = 0, a = 0, b = 0] = sums[index] ?? [];
-                        return weight > 0 ? { weight, lab: [l / weight, a / weight, b / weight] } : { weight: 0, lab: centroid };
+                        const members = buckets.get(index) ?? [];
+                        const weight = Number.sumAll(members.values().map((point) => point.weight));
+                        return { weight, lab: weight > 0 ? centroid.map((_, axis) => Number.sumAll(members.values().map((point) => point.weight * (point.lab[axis] ?? 0))) / weight) : centroid };
                     }),
-                    cost: totalCost,
+                    cost: Number.sumAll(assigned.values().map(({ weight, distance }) => weight * distance ** 2)),
                 };
             };
             const converged = (current: ReturnType<typeof step>): ReturnType<typeof step> => {
@@ -163,7 +158,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                 step,
                 converged,
                 Struct.get('clusters'),
-                Array.sortWith(({ weight }) => weight, Order.flip(Number.Order)),
+                Array.sort(Order.flip(byWeight)),
                 Array.map(({ weight, lab: [l = 0, a = 0, b = 0] }) => ({ weight, color: Color.of(spaces.OKLab, [l, a, b]) })),
             );
             return { dominant: Array.headNonEmpty(ordered).color, palette: Palette.make({ swatches: ordered.filter(({ weight }) => weight > 0).map(({ color }) => Swatch.make({ name: color.toHex(), value: { _tag: 'Color', color } })) }) };

@@ -7,12 +7,13 @@ import { type DiagLogger, DiagLogLevel, diag, ROOT_CONTEXT, trace } from '@opent
 import { diagLogLevelFromString, getBooleanFromEnv, getStringFromEnv, getStringListFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
 import type { ConfigurationModel } from '@opentelemetry/sdk-config';
+import { LoggerProvider } from '@opentelemetry/sdk-logs';
 import type { StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_PROCESS_PID, METRIC_V8JS_GC_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
 import { RuntimeMetrics } from '@rasm/metrics/runtime.node';
 import { Series } from '@rasm/metrics/series';
-import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Exit, Formatter, Function, Iterable, Layer, Logger, LogLevel, Metric, MutableHashMap, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schedule, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Exit, Formatter, Function, Iterable, Layer, Logger, LogLevel, Metric, MutableHashMap, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schedule, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpTraceContext } from 'effect/http';
 import { OtlpMetrics } from 'effect/observability';
 import { UserDirectories } from 'effect/persistence';
@@ -36,19 +37,20 @@ interface NodeOptions extends Partial<Parameters<typeof LogRecord.layer>[1]> {
 
 const DIAG_LEVELS: Record<keyof DiagLogger, LogLevel.Severity> = { error: 'Error', warn: 'Warn', info: 'Info', debug: 'Debug', verbose: 'Trace' };
 const CONFIG_DIAG_LEVELS: Record.ReadonlyRecord<string, DiagLogLevel> = { trace: DiagLogLevel.ALL, trace2: DiagLogLevel.VERBOSE, trace3: DiagLogLevel.VERBOSE, trace4: DiagLogLevel.VERBOSE, fatal: DiagLogLevel.NONE, fatal2: DiagLogLevel.NONE, fatal3: DiagLogLevel.NONE, fatal4: DiagLogLevel.NONE };
+const LEVEL_ALIASES: Record.ReadonlyRecord<string, LogLevel.LogLevel> = { notice: 'Info', warning: 'Warn', critical: 'Fatal' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Token = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
 const LogTarget = Token.pipe(Schema.decodeTo(Schema.Literals(['file', 'stderr'])));
-const Level = Token.pipe(Schema.decodeTo(Schema.Literals(['all', 'trace', 'debug', 'info', 'notice', 'warn', 'warning', 'error', 'fatal', 'critical', 'none']).transform(['All', 'Trace', 'Debug', 'Info', 'Info', 'Warn', 'Warn', 'Error', 'Fatal', 'Fatal', 'None'])));
+const Level = Token.pipe(Schema.decode(SchemaTransformation.transform({ decode: (level): string => LEVEL_ALIASES[level] ?? String.capitalize(level), encode: String.toLowerCase })), Schema.decodeTo(Schema.Literals(LogLevel.values)));
 const decodeAttribute = Schema.decodeResult(Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.String.pipe(Schema.Array, Schema.mutable), Schema.Finite.pipe(Schema.Array, Schema.mutable), Schema.Boolean.pipe(Schema.Array, Schema.mutable)]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const importModule = <A>(load: () => Promise<A>, subject: string) => Effect.tryPromise({ try: load, catch: (cause) => new Cause.UnknownError(cause, `${subject} unavailable`) });
 const warnFailure = (error: Cause.UnknownError) => Effect.logWarning(error.message, Cause.fail(error));
-const isInterrupted = (exit: Exit.Exit<unknown, unknown>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
+const isInterrupted = (exit: Exit.Exit<unknown, unknown>) => exit.pipe(Exit.getCause, Option.exists(Cause.hasInterruptsOnly));
 const diagLevelFromEnv = (override?: string) => diagLogLevelFromString((override ?? getStringFromEnv('OTEL_LOG_LEVEL'))?.trim()) ?? DiagLogLevel.WARN;
 
 const logDirectory = (serviceName: string) => {
@@ -100,9 +102,7 @@ const startSdk = (launch: { readonly start: () => { readonly shutdown: () => Pro
     ).pipe(Effect.asVoid);
 
 const activeSignalsLayer = Effect.fnUntraced(function* (instrumentations: StartSdkFromEnvOptions['instrumentations']) {
-    const [traceSdk, logsSdk] = yield* Effect.all([importModule(() => import('@opentelemetry/sdk-trace'), '@opentelemetry/sdk-trace').pipe(Effect.tapError(warnFailure), Effect.option), importModule(() => import('@opentelemetry/sdk-logs'), '@opentelemetry/sdk-logs').pipe(Effect.tapError(warnFailure), Effect.option)], {
-        concurrency: 'unbounded',
-    });
+    const traceSdk = yield* importModule(() => import('@opentelemetry/sdk-trace'), '@opentelemetry/sdk-trace').pipe(Effect.tapError(warnFailure), Effect.option);
     yield* Option.liftPredicate(instrumentations?.flat() ?? [], Array.isReadonlyArrayNonEmpty).pipe(
         Option.map(
             Effect.fnUntraced(function* (flat) {
@@ -118,7 +118,7 @@ const activeSignalsLayer = Effect.fnUntraced(function* (instrumentations: StartS
     return Layer.mergeAll(
         Layer.empty,
         ...Array.liftPredicate(() => Option.exists(traceSdk, ({ TracerProvider }) => OtelRuntime.slots.trace.read() instanceof TracerProvider))(OtelTracer.layerGlobal),
-        ...Option.flatMap(logsSdk, ({ LoggerProvider }) => Option.liftPredicate(OtelRuntime.slots.logs.read(), (provider) => provider instanceof LoggerProvider)).pipe(
+        ...Option.liftPredicate(OtelRuntime.slots.logs.read(), (provider) => provider instanceof LoggerProvider).pipe(
             Option.map((provider) => Layer.provide(OtelLogger.layer({}), Layer.succeed(OtelLogger.OtelLoggerProvider, provider))),
             Option.toArray,
         ),
@@ -198,39 +198,34 @@ const NodeTelemetry = {
                 Effect.sync(() => process.on('uncaughtExceptionMonitor', reportUncaught)),
                 Function.constant(Effect.sync(() => process.removeListener('uncaughtExceptionMonitor', reportUncaught))),
             );
-        }).pipe(
-            Effect.andThen(
-                Effect.addFinalizer((exit) =>
-                    Exit.getCause(exit).pipe(
-                        Option.filter(Predicate.not(Cause.hasInterruptsOnly)),
-                        Option.bindTo('cause'),
-                        Option.bind('error', ({ cause }) =>
-                            cause.pipe(
-                                Cause.squash,
-                                Option.liftPredicate((error): error is object => Predicate.isObject(error) && Runtime.getErrorReported(error)),
-                            ),
-                        ),
-                        Option.map(({ cause, error }) => Effect.logError(cause).pipe(Effect.andThen(Effect.sync(() => Reflect.set(error, Runtime.errorReported, false))))),
-                        Effect.transposeOption,
-                    ),
+            yield* Effect.addFinalizer((exit) =>
+                exit.pipe(
+                    Exit.getCause,
+                    Option.filter(Predicate.not(Cause.hasInterruptsOnly)),
+                    Option.flatMap((cause) => {
+                        const error = Cause.squash(cause);
+                        return Predicate.isObject(error) && Runtime.getErrorReported(error) ? Option.some(cause.pipe(Effect.logError, Effect.andThen(Effect.sync(() => Reflect.set(error, Runtime.errorReported, false))))) : Option.none();
+                    }),
+                    Effect.transposeOption,
                 ),
-            ),
-            Layer.effectDiscard,
-        );
+            );
+        }).pipe(Layer.effectDiscard);
         return hooks.pipe(
             Layer.provideMerge(
                 Effect.serviceOption(SystemLog).pipe(
-                    Effect.map(Option.map((log) => log.open(resource.serviceName))),
-                    Effect.flatMap(Effect.transposeOption),
+                    Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: (log) => log.open(resource.serviceName).pipe(Effect.asSome) })),
                     Effect.map(
-                        Option.map((writeLine) =>
-                            Logger.make((entry: Logger.Options<unknown>) => {
-                                const formatted = record.log(entry);
-                                writeLine(formatted.scope ?? resource.serviceName, entry.logLevel, () => LogRecord.formatText(formatted));
-                            }),
-                        ),
+                        Option.match({
+                            onNone: () => Layer.empty,
+                            onSome: (writeLine) => {
+                                const sink = Logger.make((entry: Logger.Options<unknown>) => {
+                                    const formatted = record.log(entry);
+                                    writeLine(formatted.scope ?? resource.serviceName, entry.logLevel, () => LogRecord.formatText(formatted));
+                                });
+                                return Layer.merge(Logger.layer([sink], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace'));
+                            },
+                        }),
                     ),
-                    Effect.map((logger) => Layer.mergeAll(Layer.empty, ...Option.toArray(logger).map((current) => Layer.merge(Logger.layer([current], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace'))))),
                     Effect.catch((error) => Effect.logWarning('system log unavailable', Cause.fail(error)).pipe(Effect.as(Layer.empty))),
                     Layer.unwrap,
                 ),
@@ -320,31 +315,13 @@ const NodeTelemetry = {
             },
             { mode: 'result' },
         );
+        const selected = <A>(result: Result.Result<Option.Option<A>, Config.ConfigError>) => result.pipe(Result.getSuccess, Option.flatten, Option.getOrUndefined);
         const destination = yield* {
             stderr: Effect.succeed({}),
             file: UndefinedOr.match(file, { onDefined: Effect.succeed, onUndefined: () => Effect.map(logDirectory(resource.serviceName), (folder) => join(folder, `${resource.serviceName}.log`)) }).pipe(
-                Effect.map((path) => ({
-                    file: {
-                        path,
-                        rotation: {
-                            ...rotation,
-                            size: settings.size.pipe(
-                                Result.getOrElse(Option.none),
-                                Option.getOrElse(() => rotation?.size),
-                            ),
-                            age: settings.age.pipe(
-                                Result.getOrElse(Option.none),
-                                Option.getOrElse(() => rotation?.age),
-                            ),
-                            backups: settings.backups.pipe(
-                                Result.getOrElse(Option.none),
-                                Option.getOrElse(() => rotation?.backups),
-                            ),
-                        },
-                    },
-                })),
+                Effect.map((path) => ({ file: { path, rotation: { size: selected(settings.size) ?? rotation?.size, age: selected(settings.age) ?? rotation?.age, backups: selected(settings.backups) ?? rotation?.backups } } })),
             ),
-        }[settings.target.pipe(Result.getOrElse(Option.none), Option.getOrElse(Function.constant(target)))];
+        }[selected(settings.target) ?? target];
         return Effect.forEach(
             Record.toEntries(Record.filterMap(settings, (result: Result.Result<unknown, Config.ConfigError>) => Result.flip(result))),
             Effect.fnUntraced(function* ([setting, error]) {
@@ -355,15 +332,7 @@ const NodeTelemetry = {
         ).pipe(
             Effect.andThen(Effect.addFinalizer((exit) => Effect.logInfo('process interrupted').pipe(Effect.when(Effect.sync(() => isInterrupted(exit)))))),
             Layer.effectDiscard,
-            Layer.provideMerge(
-                NodeTelemetry.layer({
-                    ...rest,
-                    ...destination,
-                    resource,
-                    level: level ?? settings.level.pipe(Result.getOrElse(Option.none), Option.getOrElse(References.MinimumLogLevel.defaultValue)),
-                    filter: { ...filter, ...settings.filter.pipe(Result.getOrElse(Option.none), Option.getOrElse(Record.empty<string, LogLevel.LogLevel>)) },
-                }),
-            ),
+            Layer.provideMerge(NodeTelemetry.layer({ ...rest, ...destination, resource, level: level ?? selected(settings.level) ?? References.MinimumLogLevel.defaultValue(), filter: { ...filter, ...selected(settings.filter) } })),
         );
     }, Layer.unwrap),
     logDirectory,

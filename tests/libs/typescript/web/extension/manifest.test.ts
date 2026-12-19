@@ -22,7 +22,7 @@ describe(Manifest, () => {
         { left: '1.10', right: '1.9', order: 1 },
         { left: '1.0', right: '1', order: 0 },
     ])('orders $left against $right as $order', ({ left, right, order }) => {
-        assert.strictEqual(Manifest.order(left, right), order);
+        assert.deepStrictEqual([Manifest.order(left, right), Manifest.order(right, left)], [order, -order + 0]);
     });
 
     it.each([

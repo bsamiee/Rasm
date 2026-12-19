@@ -1,7 +1,7 @@
 import { Color } from '@rasm/color/color';
 import { Stroke } from '@rasm/vector/painting/stroke';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Effect, Equivalence, Filter, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaTransformation, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equivalence, Filter, Match, Option, Record, Result, Schema, SchemaGetter, SchemaTransformation, Stream, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { IconographyError } from '#/errors';
 import type { Icon } from '#/icon';
@@ -18,8 +18,6 @@ type Schemed<A> = { readonly light: A; readonly dark: Option.Option<A> };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DOCUMENT = 'icon.json';
-const ASSETS = 'Assets/';
-const MARK = 'mark';
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder('utf-8', { fatal: true });
 const SPACES = { srgb: Color.gamuts.sRGB.space, 'display-p3': Color.gamuts.P3.space, 'extended-srgb': Color.gamuts.sRGB.space };
@@ -82,7 +80,7 @@ const Document = Schema.Struct({
     'color-space-for-untagged-svg-colors': Schema.optionalKey(Schema.Literals(['display-p3'])),
 });
 const Json = Schema.fromJsonString(Document, { space: 2 });
-const AssetPath = Schema.TemplateLiteralParser([ASSETS, Schema.NonEmptyString]);
+const AssetPath = Schema.TemplateLiteralParser(['Assets/', Schema.NonEmptyString]);
 const isTheme = Schema.is(Theme);
 const isColor = Schema.is(Color);
 const toneEquivalence = Option.makeEquivalence(Equivalence.Struct({ light: Equivalence.make((left: Color, right: Color) => left.equals(right)), dark: Option.makeEquivalence(Equivalence.make((left: Color, right: Color) => left.equals(right))) }));
@@ -114,7 +112,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         const runs = Array.match(toned, { onEmpty: (): readonly Array.NonEmptyReadonlyArray<(typeof toned)[number]>[] => [], onNonEmpty: (all) => Array.groupWith(all, (left, right) => toneEquivalence(left.tone, right.tone)) });
         const translation = Option.match(weighted.filled().extent(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
         const assets = yield* Effect.forEach(runs, (run, index) => {
-            const stem = Predicate.isTupleOf(runs, 1) ? MARK : `${MARK} ${index + 1}`;
+            const stem = ['mark', ...(runs.length === 1 ? [] : [index + 1])].join(' ');
             const svg = Ink.make({ canvas: ink.canvas, layers: run.map(Struct.get('layer')) })
                 .filled()
                 .toSvg();
@@ -154,7 +152,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
     files(): Effect.Effect<Record.ReadonlyRecord<string, Uint8Array>> {
         return encodeIconDocument(this.document).pipe(
             Effect.orDie,
-            Effect.map((json) => ({ [DOCUMENT]: ENCODER.encode(json), ...Record.mapKeys(this.assets, (name) => `${ASSETS}${name}`) })),
+            Effect.map((json) => ({ [DOCUMENT]: ENCODER.encode(json), ...Record.mapKeys(this.assets, (name) => encodeAssetPath([AssetPath.parts[0], name])) })),
         );
     }
 }
@@ -169,6 +167,7 @@ const decodeWeights = Schema.decodeEffect(Weights);
 const encodeMasterName = Schema.encodeEffect(MasterFile.Name);
 const decodeIconDocument = Schema.decodeEffect(Json);
 const decodeAssetPath = Schema.decodeUnknownResult(AssetPath);
+const encodeAssetPath = Schema.encodeSync(AssetPath);
 const encodeIconDocument = Schema.encodeEffect(Json);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

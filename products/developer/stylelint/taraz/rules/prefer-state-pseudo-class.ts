@@ -32,18 +32,21 @@ const preferStatePseudoClass = LintRule.make(import.meta.url, {
                 const selector = Selector.of(rule);
                 const parent = Sheet.ancestors(rule).find((node) => node.type === 'rule' || Sheet.isAt('scope')(node));
                 const scope = parent?.type === 'rule' ? Selector.of(parent).subjects : undefined;
-                const isForeign = Option.exists(selector.resolved, (ast) => Selector.nodes(ast).some((node) => selectorParser.isTag(node) && foreign.has(node.namespace)));
-                return (isForeign ? [] : Array.fromOption(selector.ast)).flatMap(Selector.nodes).flatMap((node) => {
-                    const attribute = selectorParser.isAttribute(node) && node.operator === undefined && typeof node.namespace !== 'string' ? node.attribute.toLowerCase() : '';
-                    const raw = node.toString().trim();
-                    const span = { start: node.sourceIndex, end: node.sourceIndex + raw.length };
-                    const comments = tokenize({ css: raw })
-                        .filter(isTokenComment)
-                        .map((token) => token[1]);
-                    return Array.fromNullishOr(STATES.get(attribute))
-                        .filter(({ elements }) => Selector.elements(node, scope)?.isSubsetOf(elements) === true && selector.source.slice(span.start, span.end) === raw)
-                        .map(({ pseudo }) => found('rejected', selector.at(span, [{ ...span, text: [pseudo, ...comments].join('') }]), attribute, pseudo));
-                });
+                const authored = Option.getOrUndefined(selector.ast)?.nodes ?? [];
+                const resolved = Option.getOrUndefined(selector.resolved)?.nodes ?? authored;
+                return Array.zip(authored, resolved)
+                    .flatMap(([original, branch]) => (Selector.nodes(branch).some((node) => selectorParser.isTag(node) && foreign.has(node.namespace)) ? [] : Selector.nodes(original)))
+                    .flatMap((node) => {
+                        const attribute = selectorParser.isAttribute(node) && node.operator === undefined && typeof node.namespace !== 'string' ? node.attribute.toLowerCase() : '';
+                        const raw = node.toString().trim();
+                        const span = { start: node.sourceIndex, end: node.sourceIndex + raw.length };
+                        const comments = tokenize({ css: raw })
+                            .filter(isTokenComment)
+                            .map((token) => token[1]);
+                        return Array.fromNullishOr(STATES.get(attribute))
+                            .filter(({ elements }) => Selector.elements(node, scope)?.isSubsetOf(elements) === true && selector.source.slice(span.start, span.end) === raw)
+                            .map(({ pseudo }) => found('rejected', selector.at(span, [{ ...span, text: [pseudo, ...comments].join('') }]), attribute, pseudo));
+                    });
             });
     },
 });

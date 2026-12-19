@@ -14,21 +14,23 @@ import { assert, describe, it } from 'vitest';
 describe('@rasm/object-storage', () => {
     it('directory object writes and reads', ({ bench, random }) =>
         Effect.gen(function* () {
-            const root = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
-            const run = Effect.runPromiseWith(yield* Layer.build(Directory.layer({ root })));
-            const inputs = [4, 64].map((size) => [size, { key: `renders/${size}.exr`, body: random.fork(`body ${size}`).bytes(ByteSize.toNumberUnsafe(ByteSize.mebibytes(size))) }] as const);
-            yield* Effect.promise(() => run(ObjectStorage.use((storage) => Effect.forEach(inputs, ([, { key, body }]) => storage.put(key, body), { discard: true }))));
+            const fs = yield* FileSystem.FileSystem;
+            const root = yield* fs.makeTempDirectoryScoped();
+            const context = yield* Layer.build(Directory.layer({ root }));
+            const run = Effect.runPromiseWith(context);
+            const inputs = [4, 64].map((size) => [size, { key: `renders/${size}.exr`, readKey: `source/${size}.exr`, body: random.fork(`body ${size}`).bytes(ByteSize.toNumberUnsafe(ByteSize.mebibytes(size))) }] as const);
+            yield* ObjectStorage.use((storage) => Effect.forEach(inputs, ([, { readKey, body }]) => storage.put(readKey, body), { discard: true })).pipe(Effect.provideContext(context));
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
                     workload('storage.put MiB', {
                         work: ({ key, body }) => run(ObjectStorage.use((storage) => storage.put(key, body))),
-                        verify: ({ size }, { key, body }) => {
-                            assert.strictEqual(ByteSize.toNumberUnsafe(size), body.length);
+                        verify: ({ key: stored, size }, { key, body }) => {
+                            assert.deepStrictEqual([stored, ByteSize.toNumberUnsafe(size)], [key, body.length]);
                             assert.strictEqual(Buffer.compare(readFileSync(join(root, key)), body), 0);
                         },
                         digest: ({ key, size }) => [key, size],
                     }),
-                    workload('storage.get MiB', { work: ({ key }) => run(ObjectStorage.use((storage) => Effect.flatMap(storage.get(key), ({ bytes }) => bytes))), verify: (bytes, { body }) => assert.strictEqual(Buffer.compare(bytes, body), 0), digest: (bytes) => hash('sha256', bytes) }),
+                    workload('storage.get MiB', { work: ({ readKey }) => run(ObjectStorage.use((storage) => Effect.flatMap(storage.get(readKey), ({ bytes }) => bytes))), verify: (bytes, { body }) => assert.strictEqual(Buffer.compare(bytes, body), 0), digest: (bytes) => hash('sha256', bytes) }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
@@ -39,20 +41,10 @@ describe('@rasm/object-storage', () => {
             const inputs = yield* Effect.forEach([100, 1000], (count) =>
                 Effect.gen(function* () {
                     const root = yield* fs.makeTempDirectoryScoped();
-                    const run = Effect.runPromiseWith(yield* Layer.build(Directory.layer({ root })));
-                    const keys = Array.makeBy(count, (index) => `sheets/level-${index % 10}/${index}.svg`);
-                    yield* Effect.promise(() => run(ObjectStorage.use((storage) => Effect.forEach(keys, (key, index) => storage.put(key, 'x'.repeat(index + 1)), { discard: true }))));
-                    return [
-                        count,
-                        {
-                            run,
-                            expected: Array.sortWith(
-                                keys.map((key, index) => [key, index + 1] as const),
-                                ([key]) => key,
-                                Order.String,
-                            ),
-                        },
-                    ] as const;
+                    const context = yield* Layer.build(Directory.layer({ root }));
+                    const expected = Array.makeBy(count, (index) => [`sheets/level-${index % 10}/${index}.svg`, index + 1] as const);
+                    yield* ObjectStorage.use((storage) => Effect.forEach([...expected, ['sheets-archive/level-0/0.svg', 17] as const], ([key, size]) => storage.put(key, 'x'.repeat(size)), { discard: true })).pipe(Effect.provideContext(context));
+                    return [count, { run: Effect.runPromiseWith(context), expected: Array.sortWith(expected, ([key]) => key, Order.String) }] as const;
                 }),
             );
             yield* Effect.promise(() =>

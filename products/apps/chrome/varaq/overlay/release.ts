@@ -6,31 +6,32 @@ declare global {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const release = (key: string): void => {
-    globalThis.varaqRelease?.abort();
-    const controller = new AbortController();
-    globalThis.varaqRelease = controller;
-    const onMessage = (msg: unknown): void => {
-        if (typeof msg === 'object' && msg !== null && '_tag' in msg && msg._tag === 'Close' && 'key' in msg && msg.key === key) {
-            controller.abort();
-        }
-    };
+const message = { close: 'Close', released: 'SubframeRelease' } as const;
+const listen = (signal: AbortSignal, notify: () => void): void =>
     globalThis.addEventListener(
         'keyup',
-        (e) => {
-            if (e.key === 'Alt') {
-                e.preventDefault();
-            }
-            if (!e.altKey && !e.ctrlKey && !e.metaKey) {
-                controller.abort();
-                browser.runtime.sendMessage({ _tag: 'SubframeRelease', key }).catch(() => undefined);
-            }
+        (event) => {
+            (event.key === 'Alt' ? event : undefined)?.preventDefault();
+            (event.altKey || event.ctrlKey || event.metaKey ? undefined : notify)?.();
         },
-        { capture: true, signal: controller.signal },
+        { capture: true, signal },
     );
-    browser.runtime.onMessage.addListener(onMessage);
-    controller.signal.addEventListener('abort', () => browser.runtime.onMessage.removeListener(onMessage), { once: true });
-};
+
+const release = Object.assign(
+    (key: string): void => {
+        globalThis.varaqRelease?.abort();
+        const controller = new AbortController();
+        globalThis.varaqRelease = controller;
+        const onMessage = (wire: unknown): void => (typeof wire === 'object' && wire !== null && '_tag' in wire && wire._tag === message.close && 'key' in wire && wire.key === key ? controller.abort() : undefined);
+        listen(controller.signal, () => {
+            controller.abort();
+            browser.runtime.sendMessage({ _tag: message.released, key }).catch(() => undefined);
+        });
+        browser.runtime.onMessage.addListener(onMessage);
+        controller.signal.addEventListener('abort', () => browser.runtime.onMessage.removeListener(onMessage), { once: true });
+    },
+    { listen, message },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

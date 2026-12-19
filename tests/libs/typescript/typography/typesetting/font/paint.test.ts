@@ -39,8 +39,6 @@ const LAYERED = Face.Source.make({
         ]),
     }),
 });
-const ENCODER = new TextEncoder();
-const DOCUMENT = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="glyph1" width="500" height="750"/></svg>';
 const A_OUTLINE = Path.fromPolygons([[Point.of(0, 0), Point.of(0.5, 0), Point.of(0.5, 0.75), Point.of(0, 0.75), Point.of(0, 0)]]);
 const B_OUTLINE = Path.fromPolygons([[Point.of(0.125, 0), Point.of(0.25, 0), Point.of(0.25, 0.5), Point.of(0.125, 0.5), Point.of(0.125, 0)]]);
 const FACE_LAYER = Layer.provideMerge(Face.layer(4), Digest.layerWebCrypto);
@@ -72,25 +70,31 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paint', (methods) => {
         }),
     );
 
-    methods.effect.each([{ gzip: true }, { gzip: false }])(
-        'paints the OpenType SVG document of glyph 1 stored with gzip $gzip, flipped from y-down SVG units to y-up em',
-        Effect.fnUntraced(function* ({ gzip }) {
-            const face = yield* Face.open(documented(gzip ? gzipSync(DOCUMENT) : ENCODER.encode(DOCUMENT)));
-            assert.deepStrictEqual(yield* Paint.of(face, 1, { foreground: FOREGROUND }), Option.some(Paint.cases.Transform.make({ matrix: Transform.make({ a: 1 / 1000, b: 0, c: 0, d: -1 / 1000, e: 0, f: 0 }), child: Paint.cases.Svg.make({ document: DOCUMENT, glyph: 1 }) })));
+    const document = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="glyph1" width="500" height="750"/></svg>';
+    const plain = new TextEncoder().encode(document);
+    const gzip = gzipSync(plain);
+    methods.effect.each([
+        { encoding: 'gzip', bytes: gzip },
+        { encoding: 'plain', bytes: plain },
+    ])(
+        'paints the OpenType SVG document of glyph 1 stored as $encoding, flipped from y-down SVG units to y-up em',
+        Effect.fnUntraced(function* ({ bytes }) {
+            const face = yield* Face.open(documented(bytes));
+            assert.deepStrictEqual(yield* Paint.of(face, 1, { foreground: FOREGROUND }), Option.some(Paint.cases.Transform.make({ matrix: Transform.make({ a: 1 / 1000, b: 0, c: 0, d: -1 / 1000, e: 0, f: 0 }), child: Paint.cases.Svg.make({ document, glyph: 1 }) })));
         }),
     );
 
     methods.effect(
         'refuses an SVG document whose gzip stream ends early as unreadable',
         Effect.fnUntraced(function* () {
-            const face = yield* Face.open(documented(gzipSync(DOCUMENT).subarray(0, 16)));
+            const face = yield* Face.open(documented(gzip.subarray(0, 16)));
             assert.strictEqual((yield* Effect.flip(Paint.of(face, 1, { foreground: FOREGROUND }))).reason._tag, 'Unreadable');
         }),
     );
 
     methods.effect.each([
         { source: LAYERED, glyph: 1 },
-        { source: documented(ENCODER.encode(DOCUMENT)), glyph: 2 },
+        { source: documented(plain), glyph: 2 },
     ])(
         'paints nothing for glyph $glyph, which neither a COLR base glyph record nor an SVG document range covers',
         Effect.fnUntraced(function* ({ source, glyph }) {

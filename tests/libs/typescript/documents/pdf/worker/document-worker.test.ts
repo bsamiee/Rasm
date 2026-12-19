@@ -2,10 +2,12 @@ import { layer as nodeFileSystemLayer } from '@effect/platform-node/NodeFileSyst
 import { layer as nodeWorkerLayer } from '@effect/platform-node/NodeWorker';
 import { assert, layer } from '@effect/vitest';
 import { Raster } from '@rasm/pdf/content/raster';
+import { Document } from '@rasm/pdf/document';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { DocumentWorker } from '@rasm/pdf/worker/document-worker';
 import { Runner } from '@rasm/pdf/worker/runner.node';
 import { Effect, FileSystem, Layer, Stream } from 'effect';
+import { Image } from 'mupdf';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
@@ -26,8 +28,9 @@ layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.
                 handle.save(),
             ]);
             assert.deepStrictEqual([handle.pages, layout.text().trim(), boundaries.MediaBox.width, bitmap.width, bitmap.height], [2, 'Worker payload', 288, 576, 144]);
-            assert.deepStrictEqual([png.subarray(1, 4), matches.map(({ page }) => page)], [new TextEncoder().encode('PNG'), [0]]);
-            assert.strictEqual((yield* qpdf(saved))('pages', 2), undefined);
+            const image = yield* Document.acquire(() => new Image(png), 'worker image');
+            const read = yield* qpdf(saved);
+            assert.deepStrictEqual([image.getWidth(), image.getHeight(), matches.map(({ page }) => page), read('pages', 0, 'object', '/MediaBox'), read('pages', 2)], [288, 72, [0], [0, 0, 288, 72], undefined]);
         }),
     );
 

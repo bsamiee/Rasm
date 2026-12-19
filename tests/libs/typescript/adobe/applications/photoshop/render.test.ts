@@ -29,38 +29,27 @@ const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhot
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 layer(photoshopTestLayer, { buildPerTest: true })('render', (it) => {
-    it.effect(
-        'hides every layer outside a nested layer and its ancestors in a duplicate, crops it to the layer, and saves a PNG copy',
-        Effect.fnUntraced(function* () {
+    it.effect.each([
+        { target: '/document[@id=41]', visible: [true, true, true, true, true, true], crop: [] },
+        { target: '/document[@id=41]/layer[@id=63]', visible: [true, true, true, false, false, false], crop: [[{ left: 13, top: 21, right: 89, bottom: 134 }]] },
+    ])(
+        'crops and isolates a nested layer in a PNG duplicate for $target, or keeps the whole document',
+        Effect.fnUntraced(function* ({ target, visible, crop }) {
             const photoshop = yield* FakePhotoshop;
             const source = nest(photoshop, photoshop.document);
             const duplicate = new photoshop.app.Document(209);
             const copied = nest(photoshop, duplicate);
             photoshop.document.duplicate.mockResolvedValue(duplicate);
-            yield* render(yield* Specifier.parse('/document[@id=41]/layer[@id=63]'), WRITTEN);
+            yield* render(yield* Specifier.parse(target), WRITTEN);
             assert.deepStrictEqual(
-                copied.map(({ visible }) => visible),
-                [true, true, true, false, false, false],
+                copied.map((item) => item.visible),
+                visible,
             );
-            assert.isTrue(source.every(({ visible }) => visible));
-            assert.deepStrictEqual(duplicate.crop.mock.calls, [[{ left: 13, top: 21, right: 89, bottom: 134 }]]);
+            assert.isTrue(source.every((item) => item.visible));
+            assert.deepStrictEqual<readonly unknown[]>(duplicate.crop.mock.calls, crop);
             assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[WRITTEN, undefined, true]]);
             assert.deepStrictEqual(photoshop.context.hostControl.registerAutoCloseDocument.mock.calls, [[duplicate.id]]);
             assert.isEmpty(photoshop.document.saveAs.png.mock.calls);
-        }),
-    );
-
-    it.effect(
-        'saves a whole document without cropping or hiding a layer',
-        Effect.fnUntraced(function* () {
-            const photoshop = yield* FakePhotoshop;
-            const duplicate = new photoshop.app.Document(209);
-            const copied = nest(photoshop, duplicate);
-            photoshop.document.duplicate.mockResolvedValue(duplicate);
-            yield* render(yield* Specifier.parse('/document[@id=41]'), WRITTEN);
-            assert.isTrue(copied.every(({ visible }) => visible));
-            assert.isEmpty(duplicate.crop.mock.calls);
-            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[WRITTEN, undefined, true]]);
         }),
     );
 

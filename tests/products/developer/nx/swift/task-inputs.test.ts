@@ -100,16 +100,7 @@ describe('hashes before and after an edit', () => {
             kept: [{ project: 'Fixture-Package', target: 'build' }],
         },
         { case: 'a file of a folder an executable excludes', written: {}, edited: { 'apps/Tool/server/main.ts': 'console.log("edited");\n' }, changed: [], kept: [{ project: 'Fixture-Package', target: 'build' }] },
-        {
-            case: 'a test target source',
-            written: {},
-            edited: { 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' },
-            changed: [
-                { project: 'Fixture-Package', target: 'build' },
-                { project: 'Fixture-Package', target: 'test' },
-            ],
-            kept: [],
-        },
+        { case: 'a test target source', written: {}, edited: { 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' }, changed: [{ project: 'Fixture-Package', target: 'test' }], kept: [{ project: 'Fixture-Package', target: 'build' }] },
         {
             case: 'a module no product links',
             written: {},
@@ -143,7 +134,7 @@ describe('hashes before and after an edit', () => {
         expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([...changed.map(() => true), ...kept.map(() => false)]);
     });
 
-    it('rebuilds and retests a workspace scheme on an edit to its default test plan', async ({ workspace, xcode, scheme }) => {
+    it('rehashes the test task of a workspace scheme and keeps its build on an edit to its default test plan', async ({ workspace, xcode, scheme }) => {
         const plan = (name: string) => Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name, options: {} }], defaultOptions: {}, testTargets: [{ target: { containerPath: 'container:', identifier: 'CoreTests', name: 'CoreTests' } }], version: 1 });
         const hashes = async () => {
             const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
@@ -155,7 +146,7 @@ describe('hashes before and after an edit', () => {
 
         const after = await hashes();
 
-        expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([true, true]);
+        expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([false, true]);
     });
 
     it('rehashes the test of a standalone package and keeps its build on an edit to a test target source', async ({ workspace, swiftpm }) => {
@@ -219,8 +210,9 @@ describe('inputs of packages', () => {
             .write({
                 ...swiftpm({
                     'Package.swift':
-                        'let package = Package(name: "MetalSuite", platforms: [.macOS(.v27)], targets: [.systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector"), .target(name: "Effects", dependencies: ["VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["Metal"]), .target(name: "Plain", path: "libs/swift/ui/Plain")])\n',
+                        'let package = Package(name: "MetalSuite", platforms: [.macOS(.v27)], targets: [.systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector"), .target(name: "Effects", dependencies: ["VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["Metal"], plugins: ["MetalCompiler"]), .target(name: "Plain", path: "libs/swift/ui/Plain"), .plugin(name: "MetalCompiler", capability: .buildTool())])\n',
                 }),
+                'Plugins/MetalCompiler/Plugin.swift': 'import PackagePlugin\n@main struct MetalCompiler: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
                 'tools/interface.cmake': 'file(SHA256 vector.h digest)\n',
                 'libs/cpp/graphics/vector/module.modulemap': 'module VectorLayout {\n    header "vector.h"\n    export *\n}\n',
                 'libs/cpp/graphics/vector/vector.h': 'struct segment { int x; };\n',

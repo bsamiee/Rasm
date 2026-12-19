@@ -55,8 +55,10 @@ const MATH_FONT = syntheticFont(
     { tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(MathConstant).flatMap(([name, index]) => (index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] } },
 );
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
-const MATH_TABLE = Effect.map(Face.open(Face.Source.make({ data: MATH_FONT })), (face) => Option.getOrThrow(MathTable.of(face)));
+const MATH_TABLE = Face.open(Face.Source.make({ data: MATH_FONT })).pipe(Effect.flatMap((face) => Effect.fromOption(MathTable.of(face))));
 const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
+const FRACTION = { numerator: Formula.Element.Mn({ text: '2' }), denominator: Formula.Element.Mn({ text: '1' }) };
+const SQUARE_ROOT = Formula.Element.Msqrt({ base: Formula.Element.Mi({ text: 'x' }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -64,9 +66,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
     methods.effect.each([
         {
             layout: 'a display fraction',
-            element: Formula.Element.Mfrac({ numerator: Formula.Element.Mn({ text: '2' }), denominator: Formula.Element.Mn({ text: '1' }), thickness: Option.none() }),
-            display: 'block' as const,
-            size: 8,
+            element: Formula.Element.Mfrac({ ...FRACTION, thickness: Option.none() }),
             expected: {
                 width: 4,
                 ascent: 11,
@@ -80,9 +80,8 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         },
         {
             layout: 'an inline fraction',
-            element: Formula.Element.Mfrac({ numerator: Formula.Element.Mn({ text: '2' }), denominator: Formula.Element.Mn({ text: '1' }), thickness: Option.none() }),
+            element: Formula.Element.Mfrac({ ...FRACTION, thickness: Option.none() }),
             display: 'inline' as const,
-            size: 8,
             expected: {
                 width: 2,
                 ascent: 7.5,
@@ -96,14 +95,11 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         },
         {
             layout: 'a display stack of zero line thickness',
-            element: Formula.Element.Mfrac({ numerator: Formula.Element.Mn({ text: '2' }), denominator: Formula.Element.Mn({ text: '1' }), thickness: Option.some(0) }),
-            display: 'block' as const,
-            size: 8,
+            element: Formula.Element.Mfrac({ ...FRACTION, thickness: Option.some(0) }),
             expected: {
                 width: 4,
                 ascent: 13,
                 descent: 8,
-                rules: [],
                 glyphs: [
                     { glyph: 4, x: 0, y: 8, size: 8 },
                     { glyph: 3, x: 0.5, y: -7, size: 8 },
@@ -113,13 +109,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         {
             layout: 'a superscript raised by its minimum shift',
             element: Formula.Element.Msup({ base: Formula.Element.Mi({ text: 'x' }), sup: Formula.Element.Mn({ text: '2' }) }),
-            display: 'block' as const,
-            size: 8,
             expected: {
                 width: 7,
                 ascent: 5.5,
                 descent: 1,
-                rules: [],
                 glyphs: [
                     { glyph: 1, x: 0, y: 0, size: 8 },
                     { glyph: 4, x: 4, y: 3, size: 4 },
@@ -129,13 +122,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         {
             layout: 'a superscript raised to clear a tall base',
             element: Formula.Element.Msup({ base: Formula.Element.Mi({ text: 'b' }), sup: Formula.Element.Mn({ text: '2' }) }),
-            display: 'block' as const,
-            size: 8,
             expected: {
                 width: 7,
                 ascent: 7.5,
                 descent: 1,
-                rules: [],
                 glyphs: [
                     { glyph: 2, x: 0, y: 0, size: 8 },
                     { glyph: 4, x: 4, y: 5, size: 4 },
@@ -145,13 +135,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         {
             layout: 'a subscript and superscript pushed apart to their minimum gap',
             element: Formula.Element.Msubsup({ base: Formula.Element.Mi({ text: 'x' }), sub: Formula.Element.Mn({ text: '1' }), sup: Formula.Element.Mn({ text: '2' }) }),
-            display: 'block' as const,
-            size: 8,
             expected: {
                 width: 7,
                 ascent: 7,
                 descent: 7.5,
-                rules: [],
                 glyphs: [
                     { glyph: 1, x: 0, y: 0, size: 8 },
                     { glyph: 3, x: 4, y: -7, size: 4 },
@@ -161,9 +148,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         },
         {
             layout: 'a display square root',
-            element: Formula.Element.Msqrt({ base: Formula.Element.Mi({ text: 'x' }) }),
-            display: 'block' as const,
-            size: 8,
+            element: SQUARE_ROOT,
             expected: {
                 width: 10,
                 ascent: 8,
@@ -177,9 +162,8 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         },
         {
             layout: 'an inline square root',
-            element: Formula.Element.Msqrt({ base: Formula.Element.Mi({ text: 'x' }) }),
+            element: SQUARE_ROOT,
             display: 'inline' as const,
-            size: 8,
             expected: {
                 width: 10,
                 ascent: 7,
@@ -194,13 +178,11 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         {
             layout: 'an infix operator with medium math space on each side',
             element: Formula.Element.Mrow({ children: [Formula.Element.Mi({ text: 'x' }), Formula.Element.Mo({ text: '+', attributes: {} }), Formula.Element.Mn({ text: '1' })] }),
-            display: 'block' as const,
             size: 18,
             expected: {
                 width: 37.25,
                 ascent: 13.5,
                 descent: 2.25,
-                rules: [],
                 glyphs: [
                     { glyph: 1, x: 0, y: 0, size: 18 },
                     { glyph: 5, x: 13, y: 0, size: 18 },
@@ -211,13 +193,11 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         {
             layout: 'a prefix operator with no space',
             element: Formula.Element.Mrow({ children: [Formula.Element.Mo({ text: '+', attributes: {} }), Formula.Element.Mn({ text: '1' })] }),
-            display: 'block' as const,
             size: 18,
             expected: {
                 width: 20.25,
                 ascent: 13.5,
                 descent: 2.25,
-                rules: [],
                 glyphs: [
                     { glyph: 5, x: 0, y: 0, size: 18 },
                     { glyph: 3, x: 13.5, y: 0, size: 18 },
@@ -227,32 +207,24 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         {
             layout: 'a prefix operator after a space-like element',
             element: Formula.Element.Mrow({ children: [Formula.Element.Mspace({ attributes: { width: 0.5 } }), Formula.Element.Mo({ text: '+', attributes: {} }), Formula.Element.Mn({ text: '1' })] }),
-            display: 'block' as const,
             size: 18,
             expected: {
                 width: 29.25,
                 ascent: 13.5,
                 descent: 2.25,
-                rules: [],
                 glyphs: [
                     { glyph: 5, x: 9, y: 0, size: 18 },
                     { glyph: 3, x: 22.5, y: 0, size: 18 },
                 ],
             },
         },
-        {
-            layout: 'a phantom that keeps its box and draws nothing',
-            element: Formula.Element.Mrow({ children: [Formula.Element.Mphantom({ children: [Formula.Element.Mn({ text: '2' })] }), Formula.Element.Mn({ text: '1' })] }),
-            display: 'block' as const,
-            size: 8,
-            expected: { width: 7, ascent: 6, descent: 1, rules: [], glyphs: [{ glyph: 3, x: 4, y: 0, size: 8 }] },
-        },
+        { layout: 'a phantom that keeps its box and draws nothing', element: Formula.Element.Mrow({ children: [Formula.Element.Mphantom({ children: [Formula.Element.Mn({ text: '2' })] }), Formula.Element.Mn({ text: '1' })] }), expected: { width: 7, ascent: 6, descent: 1, glyphs: [{ glyph: 3, x: 4, y: 0, size: 8 }] } },
     ])(
         'lays out $layout from the MATH table constants',
-        Effect.fnUntraced(function* ({ element, display, size, expected }, testContext) {
+        Effect.fnUntraced(function* ({ element, display = 'block' as const, size = 8, expected }, testContext) {
             const { width, ascent, descent, rules, glyphs } = yield* Formula.of(element, yield* MATH_TABLE, { style: CharacterStyle.make({ size }), display });
 
-            testContext.expect({ width, ascent, descent, rules, glyphs: Array.sort(glyphs, POSITION_ORDER) }).toStrictEqual(expected);
+            testContext.expect({ width, ascent, descent, rules, glyphs: Array.sort(glyphs, POSITION_ORDER) }).toStrictEqual({ rules: [], ...expected });
         }),
     );
 

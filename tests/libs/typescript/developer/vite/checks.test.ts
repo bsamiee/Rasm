@@ -66,9 +66,13 @@ test.for(OFFENCES)('refuses $code in modules of the project', async ({ code, lib
 });
 
 test.for(OFFENCES)('drops $code raised wholly inside node_modules', async ({ code, library }, { workspace: { bundle } }) => {
-    const { warned } = await bundle({ ...library('node_modules/library'), 'entry.js': "import './node_modules/library/index.js';" });
+    const files = { ...library('node_modules/library'), 'entry.js': "import './node_modules/library/index.js'; console.log('peer included');" };
+    const unfiltered = await bundle(files, { plugins: [{ name: 'warnings', config: () => ({ build: { rolldownOptions: { checks: { circularDependency: true } } } }) }] });
+    const { chunk, warned } = await bundle(files);
 
+    expect(unfiltered.warned).toContain(code);
     expect(warned).not.toContain(code);
+    expect(chunk.code).toContain('peer included');
 });
 
 test('refuses a cycle between a module of the project and one in node_modules', async ({ workspace: { bundle } }) => {
@@ -89,10 +93,10 @@ test('names sources of a source map from the workspace root and leaves their tex
 });
 
 test('keeps source map options the build sets itself', async ({ workspace: { bundle } }) => {
-    const text = 'console.log(1);';
-    const { chunk } = await bundle({ 'entry.js': text }, { sourcemap: true, output: { sourcemapExcludeSources: false, sourcemapPathTransform: () => 'moved/entry.js' } });
+    const files = { 'entry.js': 'console.log(1);' };
+    const { chunk } = await bundle(files, { sourcemap: true, output: { sourcemapExcludeSources: false, sourcemapPathTransform: () => 'moved/entry.js' } });
 
-    expect(chunk.map).toMatchObject({ sources: ['moved/entry.js'], sourcesContent: [text] });
+    expect(chunk.map).toMatchObject({ sources: ['moved/entry.js'], sourcesContent: Record.values(files) });
 });
 
 test('resolves a subpath import with a query by its most specific pattern', async ({ workspace: { bundle } }) => {

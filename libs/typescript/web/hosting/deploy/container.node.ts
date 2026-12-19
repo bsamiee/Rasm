@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path/posix';
 import process from 'node:process';
-import { Config, Duration, Effect, Match, Predicate, Record, Result, Schema, SemVer, String } from 'effect';
+import { Config, Duration, Effect, Match, Predicate, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
@@ -49,7 +49,6 @@ const planContainer = Effect.fn('planContainer')(function* ({
     const { protect } = App.environments[environment];
     const bucketEntries = Record.filter(app.env, App.Binding.$is('Bucket'));
     const bucketNames = Record.map(bucketEntries, (_, variable) => app.storageName(environment, variable, storage));
-    const sqliteEntries = Record.filter(app.env, Predicate.or(App.Binding.$is('Sqlite'), App.Binding.$is('Queue')));
     const secretVariables = yield* Effect.all(
         Record.filterMap(app.env, (binding, variable) =>
             Match.value(binding).pipe(
@@ -61,7 +60,8 @@ const planContainer = Effect.fn('planContainer')(function* ({
         ),
         { concurrency: 'unbounded' },
     );
-    const volumes = Record.collect(sqliteEntries, (variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
+    const mounts = Record.map(Record.filter(app.env, Predicate.or(App.Binding.$is('Sqlite'), App.Binding.$is('Queue'))), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
+    const volumes = Record.values(mounts);
     const release = `node-${version}-linux`;
     const archives = Record.toEntries(ARCH_MAP).flatMap(([platform, arch]) => {
         const checksum = runtime?.checksums?.[arch];
@@ -76,7 +76,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 'FROM ${TARGETARCH} AS release',
                 `FROM ${image}`,
                 'RUN apt-get update && apt-get install --yes --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* && useradd --uid 1000 --user-group node',
-                `RUN install -d -o node -g node ${[MOUNT, ...volumes.map(({ target }) => target)].join(' ')}`,
+                `RUN install -d -o node -g node ${[MOUNT, ...volumes.map(Struct.get('target'))].join(' ')}`,
                 `COPY --from=release /${release}-*/bin/node /usr/local/bin/`,
                 'WORKDIR /app',
                 'COPY --chown=node:node . .',
@@ -100,7 +100,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 `const response = await fetch('http://127.0.0.1:${port}${App.probes.readiness}', { signal: AbortSignal.timeout(${Duration.toMillis(Duration.seconds(3))}) }); if (response.status !== ${HttpStatus.fromLiteral('NoContent')}) throw new Error('HTTP ' + response.status);`,
             ] as const,
         },
-        env: { ...Record.map(sqliteEntries, (_, variable) => join(MOUNT, variable, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [App.environmentVariable]: environment },
+        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [App.environmentVariable]: environment },
         volumes,
         buckets: Record.mapEntries(bucketEntries, ({ abortMultipartUpload, expire = {}, cors = [] }, variable) => [app.storageName(environment, variable, storage), { protect, abortMultipartUpload, expire: expire[environment] ?? {}, cors }]),
     };

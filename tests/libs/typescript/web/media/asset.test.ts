@@ -12,15 +12,15 @@ const base = { width: 1280, height: 720, mime: 'image/jpeg', kind: 'image', rend
 
 describe('media assets', () => {
     it('decodes each media kind with its native timed, framed and rendition payload', () => {
-        const captured = '2024-04-13T15:42:07.000+03:30';
-        const metadata = { captured, creator: 'Architect' };
+        const image = { ...base, metadata: { captured: '2024-04-13T15:42:07.000+03:30', creator: 'Architect' } };
         const assets = [
-            { ...base, metadata },
+            image,
             { kind: 'video', mime: 'video/mp4', width: 1920, height: 1080, duration: 2500, codecs: ['avc1.640028'], dynamicRange: { _tag: 'High', transfer: 'pq' }, poster: [jpeg] },
             { kind: 'audio', mime: 'audio/wav', duration: 750, codecs: ['pcm-s16'], peaks: 'AH+A/w==' },
             { kind: 'model', mime: 'model/gltf-binary', poster: [jpeg], color: '#aabbcc' },
         ] as const satisfies readonly (typeof MediaAsset.Encoded)[];
-        const decoded = assets.map((asset) => Schema.decodeSync(MediaAsset)(asset));
+        const codec = Schema.Array(MediaAsset);
+        const decoded = Schema.decodeSync(codec)(assets);
 
         expect(
             decoded.map(
@@ -31,8 +31,8 @@ describe('media assets', () => {
                     model: (asset) => [asset.color, asset.poster[0]?.mime],
                 }),
             ),
-        ).toStrictEqual([captured, [2500, { _tag: 'High', transfer: 'pq' }, 640], [750, [0, 127, 128, 255]], ['#aabbcc', 'image/jpeg']]);
-        expect(decoded.map((asset) => Schema.encodeSync(MediaAsset)(asset))).toStrictEqual(assets);
+        ).toStrictEqual([image.metadata.captured, [2500, { _tag: 'High', transfer: 'pq' }, 640], [750, [0, 127, 128, 255]], ['#aabbcc', 'image/jpeg']]);
+        expect(Schema.encodeSync(codec)(decoded)).toStrictEqual(assets);
     });
 
     it.each([

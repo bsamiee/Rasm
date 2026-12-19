@@ -7,7 +7,7 @@ import { execPath } from 'node:process';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -106,11 +106,11 @@ describe('release-publish executor', () => {
         { version: '2.0.0-beta.1', status: 200, published: [], refused: false },
         { version: '1.0.0', status: 403, published: [], refused: true },
     ])('publishes $published for $version where npm answers $status', async ({ version, status, published, refused }, { workspace, publish }) => {
-        const name = '@scope/lib';
-        const versions = Record.fromIterableWith(['1.0.0', '2.0.0', '2.0.0-beta.1', '2.0.0-beta.2'], (held) => [held, { name, version: held }]);
+        const manifest = { name: '@scope/lib', version };
+        const versions = Record.fromIterableWith(['1.0.0', '2.0.0', '2.0.0-beta.1', '2.0.0-beta.2'], (held) => [held, { ...manifest, version: held }]);
         await using registry = createServer((_request, response) => {
             response.writeHead(status, { 'content-type': 'application/json' });
-            response.end(Formatter.formatJson(status === 200 ? { _id: name, name, versions, 'dist-tags': { latest: '2.0.0', beta: '2.0.0-beta.2' } } : { error: 'Forbidden' }));
+            response.end(Formatter.formatJson(status === 200 ? { _id: manifest.name, name: manifest.name, versions, 'dist-tags': { latest: '2.0.0', beta: '2.0.0-beta.2' } } : { error: 'Forbidden' }));
         }).listen(0, '127.0.0.1');
         await once(registry, 'listening');
         const address = registry.address();
@@ -118,12 +118,12 @@ describe('release-publish executor', () => {
         workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@nx/js/package.json'));
 
         const outcome = await publish({
-            files: { '.artifacts/lib/lib-1.0.0.tgz': 'archive', 'lib/package.json': Formatter.formatJson({ name, version }) },
+            files: { '.artifacts/lib/lib-1.0.0.tgz': 'archive', 'lib/package.json': Formatter.formatJson(manifest) },
             tags: [`lib@${version}`],
-            release: { projects: ['lib'], projectsRelationship: 'independent', releaseTag: { strictPreid: false }, version: { currentVersionResolverMetadata: { registry: `http://127.0.0.1:${address.port}/` } } },
+            release: { ...independent, projects: ['lib'], releaseTag: { strictPreid: false }, version: { currentVersionResolverMetadata: { registry: `http://127.0.0.1:${address.port}/` } } },
             options: { commands: [pushed] },
         });
 
-        expect([outcome.published, matchError(/^@scope\/lib@[^:]+: npm registry lookup failed$/v)(outcome.failure)]).toStrictEqual([published, refused]);
+        expect([outcome.published, matchError(Schema.Struct({ message: Schema.Literal(`${manifest.name}@${version}: npm registry lookup failed`) }))(outcome.failure)]).toStrictEqual([published, refused]);
     });
 });

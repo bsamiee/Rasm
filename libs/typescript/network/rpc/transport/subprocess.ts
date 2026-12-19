@@ -21,6 +21,7 @@ interface ActiveProcess {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
 const EMPTY_BYTES: Uint8Array = new Uint8Array();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,7 +43,7 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
         Effect.forkScoped({ startImmediately: true }),
     );
     const drained = yield* (stderr ?? Stream.empty).pipe(
-        tailLimit > 0 ? Stream.tap((chunk) => Ref.update(tail, (held) => Bytes.concat([held, chunk]).slice(-tailLimit))) : Function.identity,
+        tailLimit > 0 ? Stream.tap((chunk) => Ref.update(tail, (held) => Bytes.concat([held.subarray(Math.max(0, held.length + chunk.length - tailLimit)), chunk.subarray(-tailLimit)]))) : Function.identity,
         onStderr === undefined ? Stream.runDrain : Stream.runForEach((chunk) => Effect.suspend(() => onStderr(chunk)).pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: 'Subprocess onStderr failed' })))),
         Effect.ignoreCause,
         Effect.forkScoped({ startImmediately: true }),
@@ -55,8 +56,7 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
                     1006,
                     [
                         label,
-                        new TextDecoder()
-                            .decode(bytes)
+                        DECODER.decode(bytes)
                             .replace(/^\u{FFFD}+/v, '')
                             .trim(),
                     ]
@@ -113,10 +113,9 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
 
 const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: SocketOptions) {
     const [services, active] = yield* Effect.all([Effect.context<R>(), TxRef.make<ActiveProcess | undefined>(undefined)]);
-    const captured = Context.makeUnsafe<R>(services.pipe(Context.omit(Scope.Scope)).mapUnsafe);
     const current = TxRef.get(active).pipe(Effect.filterOrElse(Predicate.isNotUndefined, Function.constant(Effect.txRetry)), Effect.tx);
     return Socket.make({
-        reader: openProcess(spawn, options ?? {}, active).pipe(Effect.updateContext((context: Context.Context<Scope.Scope>) => Context.merge(captured, context))),
+        reader: openProcess(spawn, options ?? {}, active).pipe(Effect.updateContext((context: Context.Context<Scope.Scope>) => Context.merge(services, context))),
         writer: Effect.acquireRelease(
             Effect.succeed({
                 write: (chunk: Uint8Array | string | Socket.CloseEvent) =>
@@ -149,20 +148,13 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
         return {
             upgrade,
             pull: pull.pipe(
-                Effect.mapBoth({
-                    onSuccess: (chunks) => {
-                        MutableRef.set(answered, MutableRef.get(answered) || chunks.some((chunk) => chunk.length > 0));
-                        return chunks;
-                    },
-                    onFailure: (error) => (MutableRef.get(answered) || error.reason._tag === 'SocketOpenError' ? error : openError(error)),
-                }),
+                Effect.tap((chunks) => Effect.sync(() => MutableRef.update(answered, (seen) => seen || chunks.some((chunk) => chunk.length > 0)))),
+                Effect.mapError((error) => (MutableRef.get(answered) || error.reason._tag === 'SocketOpenError' ? error : openError(error))),
             ),
         };
     });
-    const writer = Effect.map(channel.writer, ({ write, writeAll }) => ({
-        write: (chunk: Uint8Array | string | Socket.CloseEvent) => terminal.pipe(Deferred.await, Effect.raceFirst(write(chunk))),
-        writeAll: (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => terminal.pipe(Deferred.await, Effect.raceFirst(writeAll(chunks))),
-    }));
+    const untilClosed = (write: Effect.Effect<void, Socket.SocketError>) => terminal.pipe(Deferred.await, Effect.raceFirst(write));
+    const writer = Effect.map(channel.writer, ({ write, writeAll }) => ({ write: (chunk: Uint8Array | string | Socket.CloseEvent) => untilClosed(write(chunk)), writeAll: (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => untilClosed(writeAll(chunks)) }));
     const retryPolicy = (
         socketOptions.retryPolicy ??
         Schedule.min([Schedule.exponential('100 millis', 1.5), Schedule.spaced('5 seconds')]).pipe(

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { assert, effect } from '@effect/vitest';
 import { DependencyType, type NxJsonConfiguration, type ProjectGraph, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
@@ -12,18 +12,20 @@ import { test } from '#/cargo-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MANIFEST = 'crates/app/Cargo.toml';
-const DEPENDENCY = 'crates/kit/Cargo.toml';
 const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
-const KIT = '[package]\nname = "kit"\nversion = "1.0.0"\nedition = "2024"\n';
-const APP = '[package]\nname = "app"\nversion = "1.0.0"\nedition = "2024"\n';
-const GRAPH: ProjectGraph = { nodes: Record.fromIterableWith(['app', 'kit'], (name) => [name, { name, type: 'lib', data: { root: `crates/${name}`, release: { version: { versionActionsOptions: { workspace: 'Cargo.toml' } } } } }]), dependencies: {} };
+const crate = (name: string, version = '1.0.0') => {
+    const root = posix.join('crates', name);
+    return { name, root, path: posix.join(root, 'Cargo.toml'), text: `[package]\nname = "${name}"\nversion = "${version}"\nedition = "2024"\n` };
+};
+const app = crate('app');
+const kit = crate('kit');
+const GRAPH: ProjectGraph = { nodes: Record.fromIterableWith([app, kit], ({ name, root }) => [name, { name, type: 'lib', data: { root, release: { version: { versionActionsOptions: { workspace: 'Cargo.toml' } } } } }]), dependencies: {} };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const written = (files: Readonly<Record<string, string>>) => {
     const tree = createTreeWithEmptyWorkspace();
-    Record.toEntries({ 'Cargo.toml': WORKSPACE, [DEPENDENCY]: KIT, ...files }).forEach(([file, text]) => tree.write(file, text));
+    Record.toEntries({ 'Cargo.toml': WORKSPACE, [kit.path]: kit.text, ...files }).forEach(([file, text]) => tree.write(file, text));
     return tree;
 };
 
@@ -33,7 +35,7 @@ const actionsOf = (tree: Tree, project: string, preserveMatchingDependencyRanges
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('dependency requirements', () => {
-    const tree = written({ [MANIFEST]: APP });
+    const tree = written({ [app.path]: app.text });
     const initialized = actionsOf(tree, 'app', false);
 
     effect.prop(
@@ -42,28 +44,29 @@ describe('dependency requirements', () => {
         Effect.fnUntraced(function* ({ padding, comment }) {
             const requiring = (version: string) =>
                 [
-                    `${APP}\n[dependencies]`,
+                    `${app.text}\n[dependencies]`,
                     `kit${padding}= { path = "../kit", version = "${version}" }${comment}`,
                     `renamed${padding}= { package = "kit", path = "../kit", version = "${version}" }`,
                     `serde${padding}= "1.0.0"${comment}\n`,
                     `[dev-dependencies.tabled]\npackage = "kit"\npath    = "../kit"\nversion = "${version}"\n`,
                     `[target.'cfg(unix)'.build-dependencies]\nkit${padding}= { path = "../kit", version = "${version}" }\n`,
                 ].join('\n');
-            tree.write(MANIFEST, requiring('1.0.0'));
+            tree.write(app.path, requiring('1.0.0'));
             const actions = yield* Effect.promise(() => initialized);
 
             yield* Effect.promise(() => actions.updateProjectDependencies(tree, GRAPH, { kit: '2.0.0' }));
 
-            assert.strictEqual(tree.read(MANIFEST, 'utf-8'), requiring('2.0.0'));
+            assert.strictEqual(tree.read(app.path, 'utf-8'), requiring('2.0.0'));
         }),
         { arbitrary: { size: 15, seed: 42_007 } },
     );
 
     test('moves the one workspace row an inherited, renamed requirement selects, and names its release dependency and range', async ({ workspace }) => {
         const sharing = (version: string) => `${WORKSPACE}\n[workspace.dependencies]\nunused = { package = "kit", path = "crates/kit", version = "~1.0.0" }\nchosen = { package = "kit", path = "crates/kit", version = "${version}" }\n`;
-        const member = `${APP}\n[package.metadata.nx]\nimplicitDependencies = ["unrelated"]\n\n[target.'cfg(unix)'.dependencies]\nchosen.workspace = true\n`;
-        const manifests = { 'Cargo.toml': sharing('^1.0.0'), [MANIFEST]: member, 'crates/unrelated/Cargo.toml': KIT.replace('kit', 'unrelated') };
-        const graph = await workspace.write({ ...manifests, [DEPENDENCY]: KIT, 'crates/app/src/lib.rs': '', 'crates/kit/src/lib.rs': '', 'crates/unrelated/src/lib.rs': '' }).graph(rust);
+        const member = `${app.text}\n[package.metadata.nx]\nimplicitDependencies = ["unrelated"]\n\n[target.'cfg(unix)'.dependencies]\nchosen.workspace = true\n`;
+        const unrelated = crate('unrelated');
+        const manifests = { 'Cargo.toml': sharing('^1.0.0'), [app.path]: member, [unrelated.path]: unrelated.text };
+        const graph = await workspace.write({ ...manifests, [kit.path]: kit.text, 'crates/app/src/lib.rs': '', 'crates/kit/src/lib.rs': '', 'crates/unrelated/src/lib.rs': '' }).graph(rust);
         const inherited = written(manifests);
         const actions = await actionsOf(inherited, 'app', false);
 
@@ -73,42 +76,42 @@ describe('dependency requirements', () => {
 
         expect(dependencies.map(({ target, type }) => [target, type])).toStrictEqual([['kit', DependencyType.implicit]]);
         expect(current).toStrictEqual({ currentVersion: '^1.0.0', dependencyCollection: 'target.cfg(unix).dependencies' });
-        expect([inherited.read(MANIFEST, 'utf-8'), inherited.read('Cargo.toml', 'utf-8')]).toStrictEqual([member, sharing('^2.0.0')]);
+        expect([inherited.read(app.path, 'utf-8'), inherited.read('Cargo.toml', 'utf-8')]).toStrictEqual([member, sharing('^2.0.0')]);
     });
 });
 
 describe('preserveMatchingDependencyRanges', () => {
     const requiring = ({ bare = '1.0.0', exact = '=1.0.0', optional = '1.0.0' }) =>
-        `${APP}\n[dependencies]\nbare = { package = "kit", path = "../kit", version = "${bare}" }\nexact = { package = "kit", path = "../kit", version = "${exact}" }\noptional = { package = "kit", path = "../kit", version = "${optional}", optional = true }\n\n[dev-dependencies]\nshared.workspace = true\n`;
+        `${app.text}\n[dependencies]\nbare = { package = "kit", path = "../kit", version = "${bare}" }\nexact = { package = "kit", path = "../kit", version = "${exact}" }\noptional = { package = "kit", path = "../kit", version = "${optional}", optional = true }\n\n[dev-dependencies]\nshared.workspace = true\n`;
     const sharing = `${WORKSPACE}\n[workspace.dependencies]\nshared = { package = "kit", path = "crates/kit", version = "^1.0.0" }\n`;
 
     test.for([
         { scope: 'every table', preserved: true, moved: { exact: '1.5.0' } },
         { scope: 'the tables it lists', preserved: ['dependencies' as const, 'devDependencies' as const], moved: { exact: '1.5.0', optional: '1.5.0' } },
     ])('keeps each range of $scope that holds the new version, rewrites the rest, and refuses a version no kept range holds', async ({ preserved, moved }) => {
-        const tree = written({ 'Cargo.toml': sharing, [MANIFEST]: requiring({}) });
+        const tree = written({ 'Cargo.toml': sharing, [app.path]: requiring({}) });
         const actions = await actionsOf(tree, 'app', preserved);
 
         await actions.updateProjectDependencies(tree, GRAPH, { kit: '1.5.0' });
 
-        expect([tree.read(MANIFEST, 'utf-8'), tree.read('Cargo.toml', 'utf-8')]).toStrictEqual([requiring(moved), sharing]);
+        expect([tree.read(app.path, 'utf-8'), tree.read('Cargo.toml', 'utf-8')]).toStrictEqual([requiring(moved), sharing]);
         await expect(actions.updateProjectDependencies(tree, GRAPH, { kit: '2.0.0' })).rejects.toThrow(/"2\.0\.0" is outside the current range "1\.0\.0"/v);
     });
 
     test('still refuses an inherited range once the crate it names has moved its own version', async () => {
-        const tree = written({ 'Cargo.toml': sharing, [MANIFEST]: `${APP}\n[dependencies]\nshared.workspace = true\n` });
-        const [kit, app] = await Promise.all([actionsOf(tree, 'kit', true), actionsOf(tree, 'app', true)]);
+        const tree = written({ 'Cargo.toml': sharing, [app.path]: `${app.text}\n[dependencies]\nshared.workspace = true\n` });
+        const [dependency, dependent] = await Promise.all([actionsOf(tree, kit.name, true), actionsOf(tree, app.name, true)]);
 
-        await kit.updateProjectVersion(tree, '2.0.0');
+        await dependency.updateProjectVersion(tree, '2.0.0');
 
-        expect([tree.read(DEPENDENCY, 'utf-8'), tree.read('Cargo.toml', 'utf-8')]).toStrictEqual([KIT.replace('1.0.0', '2.0.0'), sharing]);
-        await expect(app.updateProjectDependencies(tree, GRAPH, { kit: '2.0.0' })).rejects.toThrow(/"2\.0\.0" is outside the current range "\^1\.0\.0"/v);
+        expect([tree.read(kit.path, 'utf-8'), tree.read('Cargo.toml', 'utf-8')]).toStrictEqual([crate(kit.name, '2.0.0').text, sharing]);
+        await expect(dependent.updateProjectDependencies(tree, GRAPH, { kit: '2.0.0' })).rejects.toThrow(/"2\.0\.0" is outside the current range "\^1\.0\.0"/v);
     });
 });
 
 describe('package version', () => {
     const stating = (version: string) => `# kept\n[package]\nname = "app"\nversion = "${version}"\n\n[dependencies]\nserde = "1.0.0"\n`;
-    const tree = written({ [MANIFEST]: stating('1.0.0') });
+    const tree = written({ [app.path]: stating('1.0.0') });
     const initialized = actionsOf(tree, 'app');
 
     effect.prop(
@@ -116,18 +119,18 @@ describe('package version', () => {
         { parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]), prerelease: Arbitrary.array(Arbitrary.schema(Schema.String.check(Schema.isPattern(/^[a-z][\da-z]{0,7}$/v))), { maxLength: 2 }) },
         Effect.fnUntraced(function* ({ parts, prerelease }) {
             const version = [parts.join('.'), ...(prerelease.length === 0 ? [] : [prerelease.join('.')])].join('-');
-            tree.write(MANIFEST, stating('1.0.0'));
+            tree.write(app.path, stating('1.0.0'));
             const actions = yield* Effect.promise(() => initialized);
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 
-            assert.deepStrictEqual([tree.read(MANIFEST, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [stating(version), { manifestPath: MANIFEST, currentVersion: version }]);
+            assert.deepStrictEqual([tree.read(app.path, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [stating(version), { manifestPath: app.path, currentVersion: version }]);
         }),
         { arbitrary: { seed: 42_008 } },
     );
 
     test('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {
-        const inheriting = written({ 'Cargo.toml': `${WORKSPACE}\n[workspace.package]\nversion = "3.2.1"\n`, [MANIFEST]: '[package]\nname = "app"\nversion.workspace = true\n' });
+        const inheriting = written({ 'Cargo.toml': `${WORKSPACE}\n[workspace.package]\nversion = "3.2.1"\n`, [app.path]: '[package]\nname = "app"\nversion.workspace = true\n' });
         const actions = await actionsOf(inheriting, 'app');
 
         await expect(actions.readCurrentVersionFromSourceManifest(inheriting)).resolves.toStrictEqual({ manifestPath: 'Cargo.toml', currentVersion: '3.2.1' });
@@ -149,7 +152,7 @@ describe('sparse index', () => {
         { name: 'Abc', path: '3/a/abc' },
         { name: 'Serde-Json', path: 'se/rd/serde-json' },
     ])('reads the newest version of $name that is not yanked at $path', async ({ name, path }) => {
-        const tree = written({ [MANIFEST]: APP.replace('app', name) });
+        const tree = written({ [app.path]: crate(name).text });
         const requested = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(index));
         const actions = await actionsOf(tree, 'app');
 
@@ -158,7 +161,7 @@ describe('sparse index', () => {
     });
 
     test.for([{ status: 404 }, { status: 410 }, { status: 451 }])('reads no version where the index answers $status', async ({ status }) => {
-        const tree = written({ [MANIFEST]: APP });
+        const tree = written({ [app.path]: app.text });
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }));
         const actions = await actionsOf(tree, 'app');
 
@@ -166,7 +169,7 @@ describe('sparse index', () => {
     });
 
     test('fails where the index answers 503, which says nothing of the version', async () => {
-        const tree = written({ [MANIFEST]: APP });
+        const tree = written({ [app.path]: app.text });
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
         const actions = await actionsOf(tree, 'app');
 
@@ -178,7 +181,7 @@ describe('lock', () => {
     test('brings Cargo.lock in line with the versions the manifests moved to', async ({ workspace, crates, cargo }) => {
         crates({ app: { files: { 'src/lib.rs': '' } } });
         cargo('generate-lockfile');
-        workspace.write({ [MANIFEST]: APP.replace('1.0.0', '1.1.0') });
+        workspace.write({ [app.path]: crate(app.name, '1.1.0').text });
 
         const result = await afterAllProjectsVersioned(workspace.root, { dryRun: false, verbose: false, rootVersionActionsOptions: {} });
 

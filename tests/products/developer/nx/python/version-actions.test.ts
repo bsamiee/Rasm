@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join, normalize } from 'node:path';
+import { join, normalize, posix } from 'node:path';
 import { assert, it } from '@effect/vitest';
 import type { NxJsonConfiguration, ProjectGraph } from '@nx/devkit';
 import { FsTree } from '@nx/devkit/internal';
@@ -14,8 +14,8 @@ import { test } from '#/uv-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MANIFEST = 'packages/my-lib/pyproject.toml';
-const GRAPH: ProjectGraph = { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { lock: 'uv.lock' } } } } }, dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency' } } }, dependencies: {} };
+const GRAPH = { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { lock: 'uv.lock' } } } } }, dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency' } } }, dependencies: {} } satisfies ProjectGraph;
+const MANIFEST = posix.join(GRAPH.nodes['my-lib'].data.root, 'pyproject.toml');
 const SPELLED = { alpha: 'a', beta: 'b', rc: 'rc' } as const;
 const BOUNDED = '[project]\nname = "my-lib"\nversion = "1.0.0"\ndependencies = ["dependency>=1.0,<2"]\n';
 const RELEASES = Arbitrary.schema(Schema.Struct({ release: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]), pre: Schema.UndefinedOr(Schema.Tuple([Schema.Literals(Struct.keys(SPELLED)), Schema.Natural])) })).pipe(
@@ -27,7 +27,7 @@ const RELEASES = Arbitrary.schema(Schema.Struct({ release: Schema.Tuple([Schema.
 const versioned = async (manifest: string, preserveMatchingDependencyRanges?: NonNullable<NonNullable<NxJsonConfiguration['release']>['version']>['preserveMatchingDependencyRanges']) => {
     const tree = createTreeWithEmptyWorkspace();
     tree.write(MANIFEST, manifest);
-    tree.write('packages/dependency/pyproject.toml', '[project]\nname = "dependency"\nversion = "1.0.0"\n');
+    tree.write(posix.join(GRAPH.nodes.dependency.data.root, 'pyproject.toml'), '[project]\nname = "dependency"\nversion = "1.0.0"\n');
     return { tree, actions: await Workspace.versionActions(PythonVersionActions, { tree, graph: GRAPH, project: 'my-lib', release: preserveMatchingDependencyRanges === undefined ? undefined : { projects: ['my-lib'], projectsRelationship: 'independent', version: { preserveMatchingDependencyRanges } } }) };
 };
 
@@ -80,12 +80,12 @@ it.for([
 });
 
 it.for([
-    { ranges: 'preserved', preserve: undefined, refusal: /"preserveMatchingDependencyRanges" is enabled for "dependencies"/v },
-    { ranges: 'never preserved', preserve: false, refusal: /^dependency>=1\.0,<2: excludes the released 2\.0\.0 once each lower bound moves to it$/v },
+    { ranges: 'preserved', preserve: undefined, refusal: (): unknown => expect.stringContaining('"preserveMatchingDependencyRanges" is enabled for "dependencies"') },
+    { ranges: 'never preserved', preserve: false, refusal: () => `${MANIFEST}: refused (dependency>=1.0,<2: excludes the released 2.0.0 once each lower bound moves to it)` },
 ])('refuses a release a bounded requirement excludes with ranges $ranges, leaving the manifest alone', async ({ preserve, refusal }) => {
     const { tree, actions } = await versioned(BOUNDED, preserve);
 
-    await expect(actions.updateProjectDependencies(tree, GRAPH, { dependency: '2.0.0' })).rejects.toThrow(refusal);
+    await expect(actions.updateProjectDependencies(tree, GRAPH, { dependency: '2.0.0' })).rejects.toMatchObject({ message: refusal() });
     expect(tree.read(MANIFEST, 'utf-8')).toBe(BOUNDED);
 });
 

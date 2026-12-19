@@ -8,8 +8,8 @@ import { Release } from '#/release';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Page = Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) })) }) });
-const decodePublishedRelease = Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Page) }) }) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString, Schema.decodeEffect);
+const Asset = Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) });
+const decodePublishedRelease = Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Asset) }) })) }) }) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString, Schema.decodeEffect);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ const attach = executor(
         const upload = (items: readonly string[]) => ['gh', 'release', 'upload', tag, ...items, ...__unparsed__] as const;
         const create = ['gh', 'release', 'create', tag, '--verify-tag', ...packed, ...__unparsed__] as const;
         yield* dryRun ? Cause.done(`would run: ${CommandLine.display(upload(packed))}\nwould run with no release of the tag: ${CommandLine.display(create)}`) : Effect.void;
-        const query = 'query($owner: String!, $name: String!, $tag: String!, $endCursor: String) { repository(owner:$owner, name:$name) { release(tagName:$tag) { releaseAssets(first:100, after:$endCursor) { nodes { name digest } pageInfo { hasNextPage endCursor } } } } }';
+        const query = `query($owner: String!, $name: String!, $tag: String!, $endCursor: String) { repository(owner:$owner, name:$name) { release(tagName:$tag) { releaseAssets(first:100, after:$endCursor) { nodes { ${Record.keys(Asset.fields).join(' ')} } pageInfo { hasNextPage endCursor } } } } }`;
         const pages = yield* run(['gh', 'api', 'graphql', '--paginate', '--slurp', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodePublishedRelease(stdout)));
         const assets = Record.fromEntries(pages.flatMap(({ data }) => data.repository.release?.releaseAssets.nodes ?? []).map(({ name, digest }) => [name, digest] as const));
         const [matched, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => Record.has(assets, basename(held)), Function.identity));

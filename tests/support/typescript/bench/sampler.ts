@@ -18,10 +18,6 @@ declare module 'vitest' {
 const ONCE = { time: 0, iterations: 1, warmup: false } as const;
 const MEASURED = { time: 250, iterations: 25, warmupIterations: 8, warmupTime: 100 } as const;
 
-// --- [STATE] ---------------------------------------------------------------------------
-
-const sink: { output: unknown } = { output: undefined };
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const isColdStart = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
@@ -31,7 +27,7 @@ const isColdStart = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.
 const MODES = {
     sync: {
         empty: Function.constVoid,
-        rest: (run: () => unknown, ops: number): unknown => {
+        rest: (run: () => unknown, ops: number, sink: { readonly output: unknown }): unknown => {
             for (let done = 1; done < ops; done += 1) {
                 run();
             }
@@ -40,7 +36,7 @@ const MODES = {
     },
     async: {
         empty: () => Promise.resolve(),
-        rest: async (run: () => unknown, ops: number): Promise<unknown> => {
+        rest: async (run: () => unknown, ops: number, sink: { readonly output: unknown }): Promise<unknown> => {
             await sink.output;
             for (let done = 1; done < ops; done += 1) {
                 await run();
@@ -51,17 +47,16 @@ const MODES = {
 };
 
 const repeat = async (work: () => unknown, ops: number) => {
+    const sink: { output: unknown } = { output: undefined };
     const run = () => {
         sink.output = work();
         return sink.output;
     };
     const started = performance.now();
     const mode = Predicate.isPromiseLike(run()) ? 'async' : 'sync';
-    const last = MODES[mode].rest(run, ops);
+    const last = MODES[mode].rest(run, ops, sink);
     const output = mode === 'async' ? await last : last;
-    const elapsed = performance.now() - started;
-    sink.output = undefined;
-    return { output, mode, elapsed } as const;
+    return { output, mode, elapsed: performance.now() - started } as const;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -80,14 +75,16 @@ const sample = async (
         readonly host?: NonNullable<Suite['host']>;
         readonly format: (value: unknown) => string;
         readonly probe: (workload: {
+            readonly isolated: boolean;
             readonly time: () => Promise<{ readonly result: BenchResult; readonly cold: boolean }>;
             readonly read: <K extends string>(meter: (work: () => Promise<unknown>) => Promise<Readonly<Record<K, number>>>, spans: number) => Promise<Readonly<Record<K, number>>>;
         }) => Promise<{ readonly result: BenchResult; readonly metrics: Suite['benchmarks'][number]['metrics'] }>;
     },
 ) => {
+    const encoder = new TextEncoder();
     const measured = await Array.fromAsync(registrations, async ({ name, fn, fnOpts }) => {
         const key = `${test.fullName} > ${name}`;
-        const single = fnOpts?.beforeEach !== undefined || fnOpts?.afterEach !== undefined;
+        const isolated = fnOpts?.beforeEach !== undefined || fnOpts?.afterEach !== undefined;
         const run = async (limits: BenchOptions, body: Fn): Promise<BenchResult> => {
             const ended = new AbortController();
             try {
@@ -104,7 +101,7 @@ const sample = async (
                 Object.assign(kept, { output, mode });
                 return isColdStart(output) ? output : { overriddenDuration: elapsed / ops, overriddenIterationCost: elapsed };
             });
-            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(format(Workload.project(fn, kept.output))));
+            const digest = await crypto.subtle.digest('SHA-256', encoder.encode(format(Workload.project(fn, kept.output))));
             return { result, digest: new Uint8Array(digest).toHex(), cold: isColdStart(kept.output), empty: MODES[kept.mode].empty };
         };
         const calibrate = async (ops: number): Promise<number> => {
@@ -113,16 +110,17 @@ const sample = async (
         };
         try {
             const first = await observe(ONCE, 1);
-            const batch = single || first.cold ? 1 : (batches[key] ?? (await calibrate(1)));
+            const batch = isolated || first.cold ? 1 : (batches[key] ?? (await calibrate(1)));
             const { result, metrics } = await probe({
+                isolated,
                 time: async () => {
-                    const { result: timed, digest, cold } = await observe({ ...MEASURED, ...options, ...(single && { time: 0, warmupTime: 0 }) }, batch);
+                    const { result: timed, digest, cold } = await observe({ ...MEASURED, ...options, ...(isolated && { time: 0, warmupTime: 0 }) }, batch);
                     assert.strictEqual(digest, first.digest, 'output changed between calls, digest takes its stable part');
                     assert.isUndefined(cold ? undefined : UndefinedOr.map(timed.latency.samples, (samples) => classifyTimerSaturation(samples, timed.latency.mad)), `timer saturated over batches of ${batch}`);
                     return { result: timed, cold };
                 },
                 read: async (meter, spans) => {
-                    const ops = single ? 1 : batch * spans;
+                    const ops = isolated ? 1 : batch * spans;
                     const floor = await meter(() => repeat(first.empty, ops));
                     const { promise, resolve } = Promise.withResolvers<typeof floor>();
                     await run(ONCE, async () => resolve(await meter(() => repeat(fn, ops))));

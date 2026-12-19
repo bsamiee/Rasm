@@ -9,10 +9,13 @@ import { describe, expect, vi } from 'vitest';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unpacked = async (archive: string) => {
-    const zip = await ZipFile.open(archive);
-    const entries = await Promise.all([...zip.keys()].map(async (name) => zip.get(name).then(async (entry) => [name, entry.mode & 0o777, new TextDecoder().decode(await entry.content())] as const)));
-    await zip.close();
-    return entries;
+    await using zip = await ZipFile.open(archive);
+    return await Promise.all(
+        [...zip.keys()].map(async (name) => {
+            const entry = await zip.get(name);
+            return [name, entry.mode & 0o777, new TextDecoder().decode(await entry.content())] as const;
+        }),
+    );
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

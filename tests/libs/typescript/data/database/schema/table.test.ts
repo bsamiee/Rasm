@@ -4,8 +4,8 @@ import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
-import { Context, Effect, Equal, Formatter, Function, Layer, Option, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
-import { SqlClient, SqlResolver } from 'effect/sql';
+import { Context, Effect, Equal, Formatter, Function, Layer, Option, Schema, SchemaGetter, Stream, String } from 'effect';
+import { SqlClient, SqlResolver, SqlSchema } from 'effect/sql';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,6 +13,7 @@ const upgraded = { id: 'v1', label: 'old', payload: { version: 2, title: 'Alpha'
 const current = { id: 'v2', label: 'now', payload: { version: 2, title: 'Beta', tags: ['live'] } } as const;
 const selected = [upgraded, current] as const;
 const legacy = { version: 1, name: 'Alpha' };
+const invalid = { id: 'bad', label: 'broken', payload: { version: 99, junk: true } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,16 +23,14 @@ const docs = Table.make('docs', { id: Schema.String, label: Schema.String, paylo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rawRows = SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT id, label, payload FROM docs ORDER BY id`);
+const rawRows = SqlSchema.findAll({ Request: Schema.Void, Result: Schema.Struct({ id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Schema.Json) }), execute: () => SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT id, label, payload FROM docs ORDER BY id`) })(undefined);
 
 const seedLegacy = Effect.fnUntraced(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* Catalog.reconcile(Catalog.make({ tables: [docs] }));
     yield* sql`INSERT INTO docs (id, label, payload) VALUES (${upgraded.id}, ${upgraded.label}, ${Formatter.formatJson(legacy)}), (${current.id}, ${current.label}, ${Formatter.formatJson(current.payload)})`;
-    yield* sql`INSERT INTO docs (id, label, payload) VALUES (${'bad'}, ${'broken'}, ${Formatter.formatJson({ version: 99, junk: true })})`;
+    yield* sql`INSERT INTO docs (id, label, payload) VALUES (${invalid.id}, ${invalid.label}, ${Formatter.formatJson(invalid.payload)})`;
 });
-
-const parsePayload = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -49,42 +48,16 @@ it('renames tables and columns consistently, leaves them unchanged under an iden
 });
 
 it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('Table documents', (documents) => {
-    documents.effect(
-        'upgrades legacy documents on select, persists them, and deletes unparseable rows',
-        Effect.fnUntraced(function* () {
+    const resolver = Table.resolver(docs);
+    documents.effect.each([
+        { entry: 'select', query: Table.select(docs, {}, { order: ['id'] }), expected: selected, stored: selected },
+        { entry: 'get', query: Effect.all({ legacy: Table.get(docs, { id: 'v1' }), invalid: Table.get(docs, { id: 'bad' }) }), expected: { legacy: Option.some(upgraded), invalid: Option.none() }, stored: selected },
+        { entry: 'resolver', query: Effect.all([SqlResolver.request({ id: 'v1' }, resolver), SqlResolver.request({ id: 'v2' }, resolver)], { concurrency: 'unbounded' }), expected: selected, stored: [invalid, ...selected] },
+    ])(
+        'updates the stored representation of rows read through $entry and retires only a malformed row it reads',
+        Effect.fnUntraced(function* ({ query, expected, stored }) {
             yield* seedLegacy();
-            const rows = yield* Table.select(docs, {}, { order: ['id'] });
-            const stored = yield* rawRows;
-            assert.deepStrictEqual(rows, [...selected]);
-            assert.deepStrictEqual(
-                stored.map((row) => ({ id: row['id'], payload: parsePayload(row['payload']) })),
-                selected.map(Struct.pick(['id', 'payload'])),
-            );
-        }),
-    );
-
-    documents.effect(
-        'upgrades legacy rows and retires unparseable rows through Table.get',
-        Effect.fnUntraced(function* () {
-            yield* seedLegacy();
-            const gotV1 = yield* Table.get(docs, { id: 'v1' });
-            const gotBad = yield* Table.get(docs, { id: 'bad' });
-            const stored = yield* rawRows;
-            assert.deepStrictEqual(gotV1, Option.some(upgraded));
-            assert.deepStrictEqual(gotBad, Option.none());
-            assert.deepStrictEqual(stored.map(Struct.get('id')), ['v1', 'v2']);
-            assert.deepStrictEqual(parsePayload(stored[0]?.['payload']), upgraded.payload);
-        }),
-    );
-    documents.effect(
-        'upgrades and persists a legacy row when requested directly through Table.resolver',
-        Effect.fnUntraced(function* () {
-            yield* seedLegacy();
-            const resolver = Table.resolver(docs);
-            const rows = yield* Effect.all([SqlResolver.request({ id: 'v1' }, resolver), SqlResolver.request({ id: 'v2' }, resolver)], { concurrency: 'unbounded' });
-            const stored = yield* rawRows;
-            assert.deepStrictEqual(rows, [...selected]);
-            assert.deepStrictEqual(parsePayload(stored.find((row) => row['id'] === 'v1')?.['payload']), upgraded.payload);
+            assert.deepStrictEqual({ result: yield* query, stored: yield* rawRows }, { result: expected, stored });
         }),
     );
 
@@ -97,7 +70,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             const removed = yield* Table.remove(docs, { id: ['v1', 'bad'] });
             const renamed = [{ ...upgraded, label: 'renamed' }];
             assert.deepStrictEqual(updated, renamed);
-            assert.deepStrictEqual(parsePayload(storedAfterUpdate.find((row) => row['id'] === 'v1')?.['payload']), legacy);
+            assert.deepStrictEqual(storedAfterUpdate, [invalid, { ...upgraded, label: 'renamed', payload: legacy }, current]);
             assert.deepStrictEqual(removed, renamed);
         }),
     );
@@ -109,11 +82,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'upgrades documents in memory through $read without persisting or deleting stored rows',
         Effect.fnUntraced(function* ({ query }) {
             yield* seedLegacy();
-            const rows = yield* query;
-            const stored = yield* rawRows;
-            assert.deepStrictEqual(rows, [...selected]);
-            assert.deepStrictEqual(stored.map(Struct.get('id')), ['bad', 'v1', 'v2']);
-            assert.deepStrictEqual(parsePayload(stored.find((row) => row['id'] === 'v1')?.['payload']), legacy);
+            assert.deepStrictEqual({ selected: yield* query, stored: yield* rawRows }, { selected, stored: [invalid, { ...upgraded, payload: legacy }, current] });
         }),
     );
 });

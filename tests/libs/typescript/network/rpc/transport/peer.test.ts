@@ -66,13 +66,13 @@ const dialUnanswered = Effect.fnUntraced(function* (options: { readonly peer?: E
 it.live.each([
     { refusal: 'a foreign origin', headers: { origin: 'http://foreign.example' }, authorize: Effect.void, status: 403, retryAfter: undefined },
     { refusal: 'a missing origin', headers: {}, authorize: Effect.void, status: 403, retryAfter: undefined },
-    { refusal: 'Unauthorized', headers: { origin: ORIGIN }, authorize: RpcError.of({ _tag: 'Unauthorized' }, PATH), status: 401, retryAfter: undefined },
-    { refusal: 'RateLimited', headers: { origin: ORIGIN }, authorize: RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.seconds(15) }, PATH), status: 429, retryAfter: '15' },
-    { refusal: 'RateLimited without an end', headers: { origin: ORIGIN }, authorize: RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.infinity }, PATH), status: 429, retryAfter: undefined },
-    { refusal: 'Unavailable', headers: { origin: ORIGIN }, authorize: RpcError.of({ _tag: 'Unavailable', retryAfter: Duration.millis(1500) }, PATH), status: 503, retryAfter: '2' },
+    { refusal: 'Unauthorized', authorize: RpcError.of({ _tag: 'Unauthorized' }, PATH), status: 401 },
+    { refusal: 'RateLimited', authorize: RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.seconds(15) }, PATH), status: 429, retryAfter: '15' },
+    { refusal: 'RateLimited without an end', authorize: RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.infinity }, PATH), status: 429 },
+    { refusal: 'Unavailable', authorize: RpcError.of({ _tag: 'Unavailable', retryAfter: Duration.millis(1500) }, PATH), status: 503, retryAfter: '2' },
 ])(
     'listen answers $refusal with $status before the WebSocket handshake',
-    Effect.fnUntraced(function* ({ headers, authorize, status, retryAfter }) {
+    Effect.fnUntraced(function* ({ headers = { origin: ORIGIN }, authorize, status, retryAfter }) {
         const { http } = yield* serve(Peer.listen(Device, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), authorize: () => authorize }));
         const response = yield* http.get(PATH, { headers });
         assert.strictEqual(response.status, status);

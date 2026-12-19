@@ -7,7 +7,7 @@ import { Dialect } from '@rasm/shell/syntax/dialect';
 import { Array, Effect, FileSystem, Formatter, Layer, Match, Option, Order, Path, Result, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
-import { InstalledDialects } from '#/installed-dialects';
+import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -121,7 +121,7 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     );
 });
 
-it.layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true })('signatures', (suite) => {
+it.layer(installedDialects.layer, { excludeTestServices: true })('signatures', (suite) => {
     suite.layer(Layer.effect(Shell, Shell.make({ processor, programs: [{ name: 'nx', flags: [['one', '--outputs']], values: { '--outputs': { roles: ['write'] } } }] })))('with a caller row', (extended) => {
         extended.effect.each([
             { source: 'rm -r a', reads: [], writes: [], deletes: ['/a', '/a/**'] },
@@ -133,7 +133,7 @@ it.layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: tru
         ])(
             '$source reads $reads, writes $writes, deletes $deletes',
             Effect.fnUntraced(function* ({ source, reads, writes, deletes }) {
-                const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+                const [shell, { named }] = yield* Effect.all([Shell, installedDialects.service]);
                 const invocations = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations'));
                 assert.deepStrictEqual(
                     invocations.map((invocation) => [invocation.reads.map(spell), invocation.writes.map(spell), invocation.arguments.effects.deletes.map(spell)]),
@@ -166,7 +166,7 @@ it.layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: tru
     ])(
         '$source runs $commands',
         Effect.fnUntraced(function* ({ source, commands }) {
-            const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+            const [shell, { named }] = yield* Effect.all([Shell, installedDialects.service]);
             const invocations = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations'));
             assert.deepStrictEqual(
                 invocations.flatMap(({ inner }) => inner.map(({ words }) => words.map(({ field }) => spell(field)))),
@@ -178,7 +178,7 @@ it.layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: tru
     suite.effect.each(['', '-s', '-e', '--version', '--help', '-c :', 'x.sh'])(
         'bash %s reads its script from stdin exactly when the real shell does',
         Effect.fnUntraced(function* (given) {
-            const [{ read }, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const [{ read }, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
             const source = `${yield* realShell.locate('bash')} ${given}`;
             const [invocations, { records }] = yield* Effect.all([Effect.flatMap(read(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations')), realShell.run(['/bin/sh', '-c', `echo rec | ${source}`])]);
             assert.strictEqual(

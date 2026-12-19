@@ -11,20 +11,20 @@ describe(Box, () => {
         assert.deepStrictEqual(Box.fromBounds({ minX: 10, minY: 20, maxX: 2, maxY: 5 }), box);
     });
 
-    it('has no union without boxes', () => {
-        assert.deepStrictEqual(Box.unionAll([]), Option.none());
-    });
-
-    it('is empty with one side of zero', () => {
-        assert.isTrue(Box.make({ x: 0, y: 0, width: 0, height: 10 }).isEmpty);
+    it.each([
+        { boxes: [], union: Option.none() },
+        { boxes: [box, Box.make({ x: -3, y: 8, width: 14, height: 0 }), Box.make({ x: 7, y: -4, width: 1, height: 12 })], union: Option.some(Box.make({ x: -3, y: -4, width: 14, height: 24 })) },
+    ])('encloses every box in $boxes', ({ boxes, union }) => {
+        assert.deepStrictEqual(Box.unionAll(boxes), union);
     });
 
     it.each([
-        { horizontal: 2, inset: Option.some(Box.make({ x: 4, y: 8, width: 4, height: 9 })) },
-        { horizontal: 4, inset: Option.some(Box.make({ x: 6, y: 8, width: 0, height: 9 })) },
-        { horizontal: 4.01, inset: Option.none() },
-    ])('insets a width of 8 by $horizontal on each side until nothing is left', ({ horizontal, inset }) => {
-        assert.deepStrictEqual(box.inset(horizontal, 3), inset);
+        { horizontal: 2, inset: Option.some(Box.make({ x: 4, y: 8, width: 4, height: 9 })), empty: Option.some(false) },
+        { horizontal: 4, inset: Option.some(Box.make({ x: 6, y: 8, width: 0, height: 9 })), empty: Option.some(true) },
+        { horizontal: 4.01, inset: Option.none(), empty: Option.none() },
+    ])('insets a width of 8 by $horizontal on each side until nothing is left', ({ horizontal, inset, empty }) => {
+        const result = box.inset(horizontal, 3);
+        assert.deepStrictEqual([result, Option.map(result, ({ isEmpty }) => isEmpty)], [inset, empty]);
     });
 
     it.each([

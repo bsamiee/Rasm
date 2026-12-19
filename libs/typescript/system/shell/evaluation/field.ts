@@ -46,19 +46,19 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     get refusedGlob(): Option.Option<Origin> {
         return pipe(
             this.matching,
-            Option.filter(Matching.$is('Paths')),
-            Option.filter(({ unmatched }) => unmatched === 'Refused'),
-            Option.map(() => Origin.Glob({ text: this.pieces.flatMap(Piece.$match({ Text: ({ text }) => [text], Wild: ({ text }) => [text], Secret: () => [], Unknown: () => [] })).join('') })),
+            Option.filter((held) => held._tag === 'Paths' && held.unmatched === 'Refused'),
+            Option.map(() => Origin.Glob({ text: this.pieces.filter(isWritten).map(Struct.get('text')).join('') })),
         );
     }
 
     get treeRoot(): Option.Option<string> {
+        const { prefix } = this;
         return pipe(
             this.matching,
             Option.filter(Matching.$is('Paths')),
             Option.flatMap(Struct.get('glob')),
-            Option.filter(({ pattern, dot }) => dot && this.prefix.endsWith('/') && pattern === `${Glob.escape(this.prefix)}**`),
-            Option.map(() => this.prefix.replace(trailing, '') || '/'),
+            Option.filter(({ pattern, dot }) => dot && prefix.endsWith('/') && pattern === `${Glob.escape(prefix)}**`),
+            Option.map(() => prefix.replace(trailing, '') || '/'),
         );
     }
 
@@ -73,22 +73,21 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     }
 
     static #edge(pieces: readonly Piece[], cut: (parts: Array.NonEmptyReadonlyArray<string>) => string): readonly string[] {
-        const [inert, rest] = Array.span(pieces, isInert);
-        return [...inert, ...Array.take(rest, 1)].flatMap(Piece.$match({ Text: ({ text }) => [text], Wild: ({ text }) => [cut(String.split(text, magic))], Secret: () => [], Unknown: () => [] }));
+        const leading = Array.takeWhile(pieces, isInert).map(Struct.get('text'));
+        const first = pieces[leading.length];
+        return first?._tag === 'Wild' ? Array.append(leading, cut(String.split(first.text, magic))) : leading;
     }
 
     static #lead(pieces: readonly Piece[]): readonly [readonly Written[], readonly Piece[]] {
         const [inert, rest] = Array.span(pieces, isInert);
-        return pipe(
-            Array.head(rest),
+        return Array.head(rest).pipe(
             Option.filter(Piece.$is('Wild')),
-            Option.map(({ text }) => [text, Array.headNonEmpty(String.split(text, magic)).lastIndexOf('/') + 1] as const),
             Option.match({
-                onNone: () => [inert, rest],
-                onSome: ([text, cut]) => [
-                    [...inert, Piece.Wild({ text: text.slice(0, cut) })],
-                    [Piece.Wild({ text: text.slice(cut) }), ...rest.slice(1)],
-                ],
+                onNone: () => [inert, rest] as const,
+                onSome: ({ text }) => {
+                    const cut = Array.headNonEmpty(String.split(text, magic)).lastIndexOf('/') + 1;
+                    return [Array.append(inert, Piece.Wild({ text: text.slice(0, cut) })), [Piece.Wild({ text: text.slice(cut) }), ...rest.slice(1)]] as const;
+                },
             }),
         );
     }
@@ -128,7 +127,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             (kept, segment) => (segment === '..' ? Chunk.dropRight(kept, 1) : Chunk.append(kept, segment)),
         );
         const closing = (cut < joined.length || Array.isReadonlyArrayNonEmpty(rest)) && Chunk.isNonEmpty(segments) ? '/' : '';
-        const text = `${joined.startsWith('/') ? `/${Chunk.join(segments, '/')}${closing}` : joined.slice(0, cut)}${joined.slice(cut)}`;
+        const text = joined.startsWith('/') ? `/${Chunk.join(segments, '/')}${closing}${joined.slice(cut)}` : joined;
         const head = own[0].map(pattern).join('').length;
         const whole = rooted || directory.pieces.every(Piece.$is('Text'));
         const matching = Option.map(this.matching, Matching.$match({ Paths: ({ glob, unmatched }) => Matching.Paths({ glob: whole ? Option.map(glob, (held) => Glob.make(`${Glob.escape(text)}${held.pattern.slice(head)}`, { dot: held.dot })) : Option.none(), unmatched }), Strings: (strings) => strings }));

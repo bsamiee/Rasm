@@ -11,19 +11,19 @@ import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect, Layer, Option, Predicate, Schema } from 'effect';
+import { Effect, FileSystem, Layer, Option, Path, Predicate, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
+import { parse } from 'postcss';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIGHT = Schema.decodeSync(Theme)({ color: '#112233' });
-const DARK = Schema.decodeSync(Theme)({ color: '#ffffff' });
-const HALF = '<rect width="12" height="24" fill="currentColor"/>';
+const schemes = Schema.decodeSync(Theme.Schemes)({ light: { color: '#112233' }, dark: { color: '#ffffff' } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const iconOf = (content: string, attributes = 'viewBox="0 0 24 24"') => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${content}</svg>`).pipe(Effect.map((master) => Icon.of(master)));
+const half = iconOf('<rect width="12" height="24" fill="currentColor"/>');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -45,7 +45,7 @@ it.layer(Layer.mergeAll(layer, Digest.layerWebCrypto, ResvgRenderer.layer.pipe(L
         'draws $rects rectangles over a background of $background',
         Effect.fnUntraced(function* ({ background, rects }) {
             const frame = yield* Schema.decodeEffect(Frame)({ _tag: 'Contain', width: 32, height: 32, background });
-            const root = yield* Master.parseSvgRoot(yield* (yield* Renderer).svg(yield* iconOf(HALF), { frame }), 'background');
+            const root = yield* Master.parseSvgRoot(yield* (yield* Renderer).svg(yield* half, { frame }), 'background');
             assert.lengthOf(
                 Master.descendants(root).filter(({ localName }) => localName === 'rect'),
                 rects,
@@ -56,13 +56,16 @@ it.layer(Layer.mergeAll(layer, Digest.layerWebCrypto, ResvgRenderer.layer.pipe(L
     suite.effect(
         'holds the styles of both schemes in an adaptive SVG',
         Effect.fnUntraced(function* () {
-            const schemes = { light: LIGHT, dark: DARK };
-            const root = yield* Master.parseSvgRoot(yield* (yield* Renderer).svg(yield* iconOf(HALF), { theme: schemes }), 'adaptive');
+            const root = yield* Master.parseSvgRoot(yield* (yield* Renderer).svg(yield* half, { theme: schemes }), 'adaptive');
             assert.deepStrictEqual(
                 Master.descendants(root)
                     .filter(({ localName }) => localName === 'style')
-                    .flatMap(({ children }) => children.filter(Predicate.isString)),
-                [Theme.adaptiveCss(schemes)],
+                    .flatMap(({ children }) => parse(children.filter(Predicate.isString).join('')).nodes)
+                    .flatMap((rule) => (rule.type === 'rule' ? rule.nodes.filter((node) => node.type === 'decl').map(({ prop, value }) => [rule.selector, prop, value]) : [])),
+                [
+                    ['svg:root', 'color-scheme', 'light dark'],
+                    ['svg', 'color', 'light-dark(rgba(17, 34, 51), rgba(255, 255, 255))'],
+                ],
             );
         }),
     );
@@ -71,7 +74,7 @@ it.layer(Layer.mergeAll(layer, Digest.layerWebCrypto, ResvgRenderer.layer.pipe(L
         'bakes one theme into an SVG that renders alone',
         Effect.fnUntraced(function* () {
             const renderer = yield* Renderer;
-            const baked = yield* renderer.svg(yield* iconOf(HALF), { theme: LIGHT, optimize: true });
+            const baked = yield* renderer.svg(yield* half, { theme: schemes.light, optimize: true });
             const { data } = yield* renderer.pixels(Icon.of(yield* Master.parse(baked)), { frame: Frame.cases.PixelGrid.make({ width: 2 }) });
             assert.notInclude(baked, '<style');
             assert.notInclude(baked, 'currentColor');
@@ -79,21 +82,18 @@ it.layer(Layer.mergeAll(layer, Digest.layerWebCrypto, ResvgRenderer.layer.pipe(L
         }),
     );
 
-    suite.effect.each([
-        { dpi: 96, width: 96 },
-        { dpi: 300, width: 300 },
-    ])(
-        'renders one inch as $width pixels at $dpi DPI',
-        Effect.fnUntraced(function* ({ dpi, width }) {
-            const png = decode(yield* (yield* Renderer).png(yield* iconOf('<rect width="24" height="24" fill="currentColor"/>', 'width="1in" height="1in" viewBox="0 0 24 24"'), { theme: LIGHT, dpi }), { checkCrc: true });
-            assert.deepStrictEqual([png.width, png.height, ...png.data.subarray(0, 4)], [width, width, 0x11, 0x22, 0x33, 0xff]);
+    suite.effect.each([96, 300])(
+        'renders one inch at %d DPI',
+        Effect.fnUntraced(function* (dpi) {
+            const png = decode(yield* (yield* Renderer).png(yield* iconOf('<rect width="24" height="24" fill="currentColor"/>', 'width="1in" height="1in" viewBox="0 0 24 24"'), { theme: schemes.light, dpi }), { checkCrc: true });
+            assert.deepStrictEqual([png.width, png.height, ...png.data.subarray(0, 4)], [dpi, dpi, 0x11, 0x22, 0x33, 0xff]);
         }),
     );
 
     suite.effect.each([0, -72])(
         'refuses %d DPI',
         Effect.fnUntraced(function* (dpi) {
-            const error = yield* Effect.flip((yield* Renderer).png(yield* iconOf(HALF), { dpi }));
+            const error = yield* Effect.flip((yield* Renderer).png(yield* half, { dpi }));
             assert.deepStrictEqual(error.reason, { _tag: 'Attribute', name: 'dpi', value: `${dpi}` });
         }),
     );
@@ -105,7 +105,7 @@ it.layer(Layer.mergeAll(layer, Digest.layerWebCrypto, ResvgRenderer.layer.pipe(L
     ] as const)(
         'orders the bytes of each pixel as $order',
         Effect.fnUntraced(function* ({ order, pixel }) {
-            const { data } = yield* (yield* Renderer).pixels(yield* iconOf(HALF), { theme: LIGHT, frame: Frame.cases.PixelGrid.make({ width: 2 }), order });
+            const { data } = yield* (yield* Renderer).pixels(yield* half, { theme: schemes.light, frame: Frame.cases.PixelGrid.make({ width: 2 }), order });
             assert.deepStrictEqual([...data], [...pixel, 0, 0, 0, 0, ...pixel, 0, 0, 0, 0]);
         }),
     );
@@ -184,7 +184,7 @@ it.layer(Layer.mergeAll(layer, Digest.layerWebCrypto, ResvgRenderer.layer.pipe(L
     suite.effect(
         'refuses a font file that does not exist',
         Effect.fnUntraced(function* () {
-            const file = '/nonexistent/font.ttf';
+            const file = (yield* Path.Path).join(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), 'font.ttf');
             const error = yield* ResvgRenderer.layerWith({ fonts: ResvgRenderer.Fonts.cases.Sources.make({ files: [file] }) }).pipe(Layer.build, Effect.flip);
             assert.deepStrictEqual(error.reason, { _tag: 'Missing', names: [file] });
         }),

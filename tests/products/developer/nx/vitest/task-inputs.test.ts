@@ -1,10 +1,10 @@
-import { readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vitest';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record } from 'effect';
+import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/vitest-workspace';
 
@@ -12,12 +12,13 @@ import { test } from '#/vitest-workspace';
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "packages/*"] }' };
 const LIB = { ...ROOT, 'libs/lib/package.json': '{ "name": "lib", "type": "module" }' };
-const LOADS = 'tmp/loads';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const counted = (up: string) => `import { appendFileSync } from 'node:fs';\n\nappendFileSync(new URL('${up}/${LOADS}', import.meta.url), '+');\n\n`;
-const loads = ({ root }: Workspace) => readFileSync(join(root, LOADS), 'utf-8').length;
+const it = test.extend('counter', ({ scratch }) => {
+    const file = join(scratch('vitest-config-'), 'loads');
+    return { source: `import { appendFileSync } from 'node:fs';\n\nappendFileSync(${Formatter.formatJson(file)}, '+');\n\n`, loads: () => (existsSync(file) ? readFileSync(file, 'utf-8').length : 0) };
+});
 const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => data.targets);
 const released = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Record.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
 const planned = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph: released(graph), project, target: 'test' }).then(({ files }) => files);
@@ -51,36 +52,32 @@ test.for([
     expect(warm).toStrictEqual(cold);
 });
 
-test('reuses the targets of a root config while unrelated member manifests and notes change', async ({ workspace }) => {
-    await workspace.write({ ...LIB, [LOADS]: '', 'vitest.config.ts': `${counted('.')}export default { test: { projects: ['packages/*'] } };\n`, 'packages/a/package.json': '{ "name": "a", "type": "module" }' }).graph(plugin);
-    const first = loads(workspace);
+it('reuses the targets of a root config while unrelated member manifests and notes change', async ({ workspace, counter }) => {
+    await workspace.write({ ...LIB, 'vitest.config.ts': `${counter.source}export default { test: { projects: ['packages/*'] } };\n`, 'packages/a/package.json': '{ "name": "a", "type": "module" }' }).graph(plugin);
+    const first = counter.loads();
 
-    const graph = await workspace.write({ [LOADS]: '', 'packages/a/notes.md': '# a\n', 'libs/lib/package.json': '{ "name": "lib", "type": "module", "description": "edited" }' }).graph(plugin);
+    const graph = await workspace.write({ 'packages/a/notes.md': '# a\n', 'libs/lib/package.json': '{ "name": "lib", "type": "module", "description": "edited" }' }).graph(plugin);
 
-    expect([first > 0, loads(workspace), graph.nodes['a']?.data.targets?.['test']?.options]).toStrictEqual([true, 0, { config: 'vitest.config.ts', projects: ['a'] }]);
+    expect([first > 0, counter.loads(), graph.nodes['a']?.data.targets?.['test']?.options]).toStrictEqual([true, first, { config: 'vitest.config.ts', projects: ['a'] }]);
 });
 
-test('loads a config again after a source of a linked workspace package it imports changes', async ({ workspace }) => {
-    workspace.write({
-        ...LIB,
-        [LOADS]: '',
-        'libs/helper/package.json': '{ "name": "helper", "type": "module", "exports": "./index.js" }',
-        'libs/helper/index.js': "export const include = ['*.test.ts'];\n",
-        'libs/lib/vitest.config.ts': `import { include } from 'helper';\n${counted('../..')}export default { test: { include } };\n`,
-    });
+it('loads a config again after a source of a linked workspace package it imports changes', async ({ workspace, counter }) => {
+    workspace.write({ ...LIB, 'libs/helper/package.json': '{ "name": "helper", "type": "module", "exports": "./index.js" }', 'libs/helper/index.js': "export const include = ['*.test.ts'];\n", 'libs/lib/vitest.config.ts': `import { include } from 'helper';\n${counter.source}export default { test: { include } };\n` });
     symlinkSync(join(workspace.root, 'libs/helper'), join(workspace.root, 'node_modules/helper'), 'dir');
     await workspace.graph(plugin);
+    const first = counter.loads();
 
-    await workspace.write({ [LOADS]: '', 'libs/helper/index.js': "export const include = ['*.spec.ts'];\n" }).graph(plugin);
+    await workspace.write({ 'libs/helper/index.js': "export const include = ['*.spec.ts'];\n" }).graph(plugin);
 
-    expect(loads(workspace)).toBe(1);
+    expect([first, counter.loads()]).toStrictEqual([1, 2]);
 });
 
-test('loads the config again when a benchmark file comes or goes, and not when one changes', async ({ workspace }) => {
-    await workspace.write({ ...LIB, [LOADS]: '', 'libs/lib/vitest.config.ts': `${counted('../..')}export default {};\n` }).graph(plugin);
+it('loads the config again when a benchmark file comes or goes, and not when one changes', async ({ workspace, counter }) => {
+    await workspace.write({ ...LIB, 'libs/lib/vitest.config.ts': `${counter.source}export default {};\n` }).graph(plugin);
     const step = async (files: Parameters<Workspace['write']>[0]) => {
-        const graph = await workspace.write({ ...files, [LOADS]: '' }).graph(plugin);
-        return ['bench' in (graph.nodes['lib']?.data.targets ?? {}), loads(workspace)];
+        const before = counter.loads();
+        const graph = await workspace.write(files).graph(plugin);
+        return ['bench' in (graph.nodes['lib']?.data.targets ?? {}), counter.loads() - before];
     };
 
     const added = await step({ 'libs/lib/fast.bench.ts': 'export {};\n' });

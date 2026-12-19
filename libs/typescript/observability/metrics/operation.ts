@@ -1,5 +1,5 @@
 import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
-import { Cause, Clock, Context, Duration, Effect, Exit, Function, Metric, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Cause, Clock, Context, Duration, Effect, Exit, Function, Metric, Predicate, Record, Schema, Stream, Struct, pipe } from 'effect';
 import { Series } from '#/series';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -10,10 +10,8 @@ const reason = Schema.is(Schema.Struct({ reason: Tagged }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const errorType = (cause: Cause.Cause<unknown>, { unwrapReason = false, interrupted = 'canceled' } = {}) => {
-    const error = Cause.squash(cause);
-    return (Cause.hasInterruptsOnly(cause) ? interrupted : undefined) ?? (unwrapReason && reason(error) ? error.reason._tag : undefined) ?? (tagged(error) ? error._tag : undefined) ?? (Predicate.isError(error) && error.name.length > 0 ? error.name : ERROR_TYPE_VALUE_OTHER);
-};
+const errorType = (cause: Cause.Cause<unknown>, { unwrapReason = false, interrupted = 'canceled' } = {}) =>
+    Cause.hasInterruptsOnly(cause) ? interrupted : pipe(Cause.squash(cause), (error) => (unwrapReason && reason(error) ? error.reason._tag : undefined) ?? (tagged(error) ? error._tag : undefined) ?? (Predicate.isError(error) && error.name.length > 0 ? error.name : ERROR_TYPE_VALUE_OTHER));
 
 const boundaries = ({ min, max, precision }: { readonly min: Duration.Input; readonly max: Duration.Input; readonly precision: number }) => {
     const start = Duration.toSeconds(min);

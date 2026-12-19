@@ -2,7 +2,7 @@ import { OpenTuiHost } from '@effect/ui-opentui';
 import { type CliRenderer, CliRenderEvents, type CliRendererConfig, createCliRenderer } from '@opentui/core';
 import { registerBaseLayoutFallback } from '@opentui/keymap/addons/opentui';
 import { createDefaultOpenTuiKeymap } from '@opentui/keymap/opentui';
-import { Deferred, Effect, Exit, Layer, Struct } from 'effect';
+import { Effect, Layer, Struct } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { AtomRegistry } from 'effect/reactivity';
 import { type Component, Renderer, type Router, RouterStack, type View } from 'effect/ui';
@@ -26,7 +26,10 @@ const layer = <E, R>(renderer: CliRenderer, theme: Effect.Effect<Theme, E, R>, {
                 KeyMap,
                 Effect.gen(function* () {
                     const keymap = yield* Effect.sync(() => createDefaultOpenTuiKeymap(renderer));
-                    registerBaseLayoutFallback(keymap);
+                    yield* Effect.acquireRelease(
+                        Effect.sync(() => registerBaseLayoutFallback(keymap)),
+                        Effect.sync,
+                    );
                     return yield* KeyMap.make({
                         keymap,
                         actions,
@@ -46,28 +49,13 @@ const layer = <E, R>(renderer: CliRenderer, theme: Effect.Effect<Theme, E, R>, {
         Layer.provideMerge(OpenTuiHost.layerFromRenderer(renderer, options)),
         Layer.provideMerge(AtomRegistry.layer),
     );
-const open = Effect.fnUntraced(function* ({ onDestroy, ...config }: CliRendererConfig) {
-    const closed = yield* Deferred.make<void>();
-    const renderer = yield* Effect.acquireRelease(
-        Effect.tryPromise({
-            try: () =>
-                createCliRenderer({
-                    ...config,
-                    onDestroy: () => {
-                        onDestroy?.();
-                        Deferred.doneUnsafe(closed, Exit.void);
-                    },
-                }),
-            catch: TuiError.from({ _tag: 'Unavailable' }, 'terminal'),
-        }),
-        (opened) =>
-            Effect.when(
-                Effect.sync(() => opened.destroy()),
-                Effect.sync(() => !opened.isDestroyed),
-            ).pipe(Effect.andThen(Effect.promise(() => opened.closed))),
-    );
-    return { renderer, closed: Deferred.await(closed) };
-});
+const open = (config: CliRendererConfig) =>
+    Effect.acquireRelease(Effect.tryPromise({ try: () => createCliRenderer(config), catch: TuiError.from({ _tag: 'Unavailable' }, 'terminal') }), (opened) =>
+        Effect.when(
+            Effect.sync(() => opened.destroy()),
+            Effect.sync(() => !opened.isDestroyed),
+        ).pipe(Effect.andThen(Effect.promise(() => opened.closed))),
+    ).pipe(Effect.map((renderer) => ({ renderer, closed: Effect.promise(() => renderer.closed) })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -84,8 +72,9 @@ const TuiHost = {
         const { renderer, closed } = yield* open(config);
         yield* Effect.annotateCurrentSpan({ 'tui.terminal': renderer.capabilities?.terminal.name, 'tui.multiplexer': renderer.capabilities?.multiplexer });
         const context = yield* Layer.build(layer(renderer, Theme.detect(renderer, theme), { renderables, clipboard, actions }));
-        yield* Renderer.mount(component, props, renderer.root, mount).pipe(Effect.provideContext(context));
-        yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
+        const provide = Effect.provideContext(context);
+        yield* provide(Renderer.mount(component, props, renderer.root, mount));
+        yield* provide(Renderer.mount(Overlay.Host, {}, renderer.root));
         yield* closed;
     }, Effect.scoped),
     runStack: <Name extends string, U extends Router.Routes, Model, Msg, Events, R, V extends View.Elements, L, RF = never>(

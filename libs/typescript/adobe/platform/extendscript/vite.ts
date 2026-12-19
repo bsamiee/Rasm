@@ -1,60 +1,42 @@
 import { dirname } from 'node:path';
 import { checks } from '@rasm/vite/checks';
-import { Cause, Effect, Schema, Struct, UndefinedOr } from 'effect';
+import { Cause, Effect, Formatter, Struct } from 'effect';
 import type { MacroContext } from 'unplugin-macros';
 import { build, type Plugin } from 'vite';
 import { ExtendScript } from '#/script';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const VIRTUAL_ENTRY = '\0extendscript-entry';
-const VIRTUAL_ENTRY_PATTERN = new RegExp(`^${RegExp.escape(VIRTUAL_ENTRY)}$`, 'u');
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const quoteSpecifier = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bundleScript: (entry: string, name?: string) => Promise<string> = function (this: Pick<MacroContext, 'id'>, entry, name) {
     const importer = this.id;
-    return quoteSpecifier(entry).pipe(
-        Effect.map((specifier) =>
-            UndefinedOr.match(name, {
-                onDefined: (global) => ({ input: entry, output: { name: global }, plugins: [] }),
-                onUndefined: () => ({
-                    input: VIRTUAL_ENTRY,
-                    output: {},
-                    plugins: [
-                        {
+    const input = name === undefined ? `\0${entry}` : entry;
+    const pattern = new RegExp(`^${RegExp.escape(input)}$`, 'u');
+    return Effect.tryPromise({
+        try: () =>
+            build({
+                root: dirname(importer),
+                configFile: false,
+                logLevel: 'warn',
+                plugins: [
+                    checks(),
+                    name === undefined &&
+                        ({
                             name: 'extendscript-entry',
                             enforce: 'pre',
                             sharedDuringBuild: true,
                             resolveId: {
-                                filter: { id: [VIRTUAL_ENTRY_PATTERN, new RegExp(`^${RegExp.escape(entry)}$`, 'u')] },
+                                filter: { id: [pattern, new RegExp(`^${RegExp.escape(entry)}$`, 'u')] },
                                 handler(source, from) {
-                                    return source === VIRTUAL_ENTRY ? VIRTUAL_ENTRY : this.resolve(source, from === VIRTUAL_ENTRY ? importer : from, { skipSelf: true }).then((resolved) => (resolved === null ? null : { ...resolved, moduleSideEffects: true }));
+                                    return source === input ? input : this.resolve(source, from === input ? importer : from, { skipSelf: true }).then((resolved) => (resolved === null ? null : { ...resolved, moduleSideEffects: true }));
                                 },
                             },
-                            load: { filter: { id: VIRTUAL_ENTRY_PATTERN }, handler: () => ({ code: `import ${specifier};`, moduleType: 'js', description: `Side-effect-preserving ExtendScript entry wrapper for ${entry}` }) },
-                        } satisfies Plugin,
-                    ],
-                }),
+                            load: { filter: { id: pattern }, handler: () => ({ code: `import ${Formatter.formatJson(entry)};`, moduleType: 'js', description: `Side-effect-preserving ExtendScript entry wrapper for ${entry}` }) },
+                        } satisfies Plugin),
+                ],
+                build: { write: false, rolldownOptions: { input, platform: 'neutral', preserveEntrySignatures: 'exports-only', output: { format: 'iife', ...(name !== undefined && { name }), generatedCode: { symbols: false }, minify: false } } },
             }),
-        ),
-        Effect.flatMap(({ input, output, plugins }) =>
-            Effect.tryPromise({
-                try: () =>
-                    build({
-                        root: dirname(importer),
-                        configFile: false,
-                        logLevel: 'warn',
-                        plugins: [checks(), ...plugins],
-                        build: { write: false, rolldownOptions: { input, platform: 'neutral', preserveEntrySignatures: 'exports-only', output: { format: 'iife', ...output, generatedCode: { symbols: false }, minify: false } } },
-                    }),
-                catch: (cause) => new Cause.UnknownError(cause, `bundle ${entry}: build failed`),
-            }),
-        ),
+        catch: (cause) => new Cause.UnknownError(cause, `bundle ${entry}: build failed`),
+    }).pipe(
         Effect.filterOrFail(
             (built) => 'output' in built,
             () => new Cause.NoSuchElementError(`bundle ${entry}: no output`),

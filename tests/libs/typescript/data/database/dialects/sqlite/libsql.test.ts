@@ -27,13 +27,12 @@ layer(Libsql.layer({ url: 'file::memory:' }), { buildPerTest: true, excludeTestS
     );
 
     it.effect(
-        'leaves tables under the names libSQL and Litestream reserve unreported',
+        'reports similar undeclared table names while leaving libSQL and Litestream tables unreported',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* sql`CREATE TABLE libsql_wasm_func_table (name text PRIMARY KEY)`;
-            yield* sql`CREATE TABLE _litestream_seq (id integer PRIMARY KEY)`;
+            yield* Engine.atomic([sql`CREATE TABLE libsql_wasm_func_table (name text PRIMARY KEY)`, sql`CREATE TABLE _litestream_seq (id integer PRIMARY KEY)`, sql`CREATE TABLE libsqlarchive (id integer PRIMARY KEY)`]);
             const undeclared = yield* Catalog.reconcile(Catalog.make({ tables: [items] }));
-            assert.deepStrictEqual(undeclared.tables, []);
+            assert.deepStrictEqual(undeclared.tables, ['libsqlarchive']);
         }),
     );
 });

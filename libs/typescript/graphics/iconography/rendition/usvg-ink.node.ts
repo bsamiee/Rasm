@@ -2,7 +2,7 @@ import { Stroke } from '@rasm/vector/painting/stroke';
 import { Path } from '@rasm/vector/path';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Region } from '@rasm/vector/region';
-import { Array, Match, Number, Option, Predicate, Result, Schema, String, Struct } from 'effect';
+import { Array, Match, Number, Option, pipe, Predicate, Result, Schema, String, Struct } from 'effect';
 import type { tiny_skia, usvg } from 'resvg-napi';
 import { IconographyError } from '#/errors';
 import { Ink } from '#/rendition/ink';
@@ -10,7 +10,7 @@ import { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly paint: (paint: usvg.Paint) => typeof Ink.Paint.Type; readonly subject: string };
+type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly paint: (paint: usvg.Color | Exclude<usvg.Paint['type'], 'color'>) => typeof Ink.Paint.Type; readonly subject: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,87 +31,92 @@ const commandOf = Match.type<tiny_skia.PathSegment>().pipe(
     }),
 );
 
-const strokeOf = (style: usvg.Stroke, scale: number, subject: string): Result.Result<Stroke, IconographyError> =>
-    decodeJoin({ _tag: String.capitalize(style.linejoin), limit: style.miterlimit }).pipe(
-        Result.mapError(IconographyError.from({ _tag: 'Unsupported', format: 'svg', variant: style.linejoin }, subject)),
-        Result.map((join) =>
-            Stroke.make({
-                width: style.width * scale,
-                cap: style.linecap,
-                join,
-                pattern: Option.fromNullOr(style.dasharray).pipe(Option.filter(Array.isArrayNonEmpty), Option.match({ onNone: () => Stroke.Dash.cases.Solid.make({}), onSome: (array) => Stroke.Dash.cases.Dashed.make({ array: Array.map(array, (length) => length * scale), offset: style.dashoffset * scale }) })),
-            }),
-        ),
-    );
-
-const clipsOf = (clip: usvg.ClipPath, owner: usvg.Group, scope: Scope): Result.Result<readonly Region[], IconographyError> =>
-    Result.gen(function* () {
-        const drawn = yield* groupLayers(clip.root(), { ...scope, chain: [transformOf(clip.transform()), transformOf(owner.absTransform()), ...scope.chain], opacity: 1, clips: [], surface: 'Fill' });
-        const nested = yield* Option.match(Option.fromNullOr(clip.clipPath()), { onNone: () => Result.succeed([]), onSome: (inner) => clipsOf(inner, owner, scope) });
-        return [Region.unionAll(drawn.map((layer) => Ink.Layer.matchOrElse(layer, { Stroke: ({ path, stroke }) => stroke.outline(path) }, ({ region }) => region))), ...nested];
+const clipsOf = (clip: usvg.ClipPath, owner: usvg.Group, scope: Scope): Result.Result<readonly Region[], IconographyError> => {
+    using resources = new DisposableStack();
+    return Result.gen(function* () {
+        const chain = [transformOf(resources.use(clip.transform())), transformOf(resources.use(owner.absTransform())), ...scope.chain];
+        const layers = yield* Layers.group(resources.use(clip.root()), { ...scope, chain, opacity: 1, clips: [], surface: 'Fill' });
+        const nested = yield* Result.transposeMapOption(Option.fromNullOr(resources.use(clip.clipPath())), (child) => clipsOf(child, owner, scope));
+        return [Region.unionAll(layers.map((layer) => Ink.Layer.matchOrElse(layer, { Stroke: ({ path, stroke }) => stroke.outline(path) }, ({ region }) => region))), ...Option.getOrElse(nested, Array.empty)];
     });
+};
 
-const groupLayers = (group: usvg.Group, scope: Scope): Result.Result<readonly (typeof Ink.Layer.Type)[], IconographyError> =>
-    Result.gen(function* () {
-        yield* Result.liftPredicate(group.mask(), Predicate.isNull, () => IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant: 'mask' }, scope.subject));
-        yield* Result.liftPredicate(group.filters(), Array.isReadonlyArrayEmpty, () => IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant: 'filter' }, scope.subject));
-        const clips = yield* Option.match(Option.fromNullOr(group.clipPath()), { onNone: () => Result.succeed([]), onSome: (clip) => clipsOf(clip, group, scope) });
-        const inner: Scope = { ...scope, opacity: scope.opacity * group.opacity(), clips: [...scope.clips, ...clips] };
-        const nested = yield* Result.all(
-            group.children().map(
-                Match.type<usvg.Node>().pipe(
-                    Match.discriminatorsExhaustive('kind')({
-                        group: ({ value }) => groupLayers(value, inner),
-                        image: () => Result.succeed([]),
-                        text: ({ value }) => groupLayers(value.flattened(), { ...inner, surface: 'Text' }),
-                        path: ({ value }) =>
-                            value.isVisible()
-                                ? Result.gen(function* () {
-                                      const chain = [transformOf(value.absTransform()), ...inner.chain];
-                                      const local = Path.fromCommands(value.data().map(commandOf));
-                                      const place = (geometry: Path): Path => chain.reduce((placed, matrix) => placed.transform(matrix), geometry);
-                                      const surface = (region: Region, paint: usvg.Paint, opacity: number): typeof Ink.Layer.Type =>
-                                          Ink.Layer.cases[inner.surface].make({ region: Array.match(inner.clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') }), paint: inner.paint(paint), opacity: opacity * inner.opacity });
-                                      const scale = Option.all(chain.map((matrix) => Option.liftPredicate(matrix, ({ a, b, c, d }) => a * a + b * b === c * c + d * d && a * c + b * d === 0).pipe(Option.map(({ a, b }) => Math.hypot(a, b)))));
-                                      const stroke = yield* Option.match(Option.fromNullOr(value.stroke()), {
-                                          onNone: () => Result.succeedNone,
-                                          onSome: (style) =>
-                                              Match.value({ surface: inner.surface, clips: inner.clips, scale }).pipe(
-                                                  Match.when({ surface: 'Fill', clips: Array.isReadonlyArrayEmpty, scale: Option.isSome }, (matched) =>
-                                                      strokeOf(style, Number.multiplyAll(matched.scale.value), inner.subject).pipe(Result.map((placed) => Option.some(Ink.Layer.cases.Stroke.make({ path: place(local), stroke: placed, paint: inner.paint(style.paint), opacity: style.opacity * inner.opacity })))),
-                                                  ),
-                                                  Match.orElse(() =>
-                                                      strokeOf(style, 1, inner.subject).pipe(
-                                                          Result.map((own) => {
-                                                              const outline = own.outline(local);
-                                                              return Option.some(surface(Region.of(place(outline.path), outline.fillRule), style.paint, style.opacity));
-                                                          }),
-                                                      ),
-                                                  ),
-                                              ),
-                                      });
-                                      const roles = { fill: Option.map(Option.fromNullOr(value.fill()), (fill) => surface(Region.of(place(local), FILL_RULES[fill.rule]), fill.paint, fill.opacity)), stroke };
-                                      return ORDER[value.paintOrder()].flatMap((role) => Option.toArray(roles[role]));
-                                  })
-                                : Result.succeed([]),
-                    }),
+const Layers = {
+    path: (path: usvg.Path, scope: Scope): Result.Result<readonly (typeof Ink.Layer.Type)[], IconographyError> => {
+        using resources = new DisposableStack();
+        return Result.gen(function* () {
+            const chain = [transformOf(resources.use(path.absTransform())), ...scope.chain];
+            const local = Path.fromCommands(path.data().map(commandOf));
+            const place = (geometry: Path) => geometry.map((point) => chain.reduce((placed, matrix) => matrix.apply(placed), point));
+            const paintStyle = ({ paint, opacity }: usvg.Fill | usvg.Stroke) => ({ paint: scope.paint(paint.type === 'color' ? paint.value : resources.adopt(paint.type, () => paint.value.dispose())), opacity: opacity * scope.opacity });
+            const surface = (region: Region, style: usvg.Fill | usvg.Stroke) => Ink.Layer.cases[scope.surface].make({ region: Array.match(scope.clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') }), ...paintStyle(style) });
+            const drawn = yield* Result.transposeMapOption(Option.fromNullOr(resources.use(path.stroke())), (style) =>
+                Result.gen(function* () {
+                    const scale =
+                        scope.surface === 'Fill' && scope.clips.length === 0
+                            ? Option.all(chain.map((matrix) => Option.liftPredicate(matrix, ({ a, b, c, d }) => a * a + b * b === c * c + d * d && a * c + b * d === 0).pipe(Option.map(({ a, b }) => Math.hypot(a, b))))).pipe(Option.map(Number.multiplyAll))
+                            : Option.none();
+                    const { linejoin, miterlimit, linecap, width, dasharray, dashoffset } = style;
+                    const join = yield* decodeJoin({ _tag: String.capitalize(linejoin), limit: miterlimit }).pipe(Result.mapError(IconographyError.from({ _tag: 'Unsupported', format: 'svg', variant: linejoin }, scope.subject)));
+                    const factor = Option.getOrElse(scale, () => 1);
+                    const pen = Stroke.make({
+                        width: width * factor,
+                        cap: linecap,
+                        join,
+                        pattern: Option.fromNullOr(dasharray).pipe(Option.filter(Array.isArrayNonEmpty), Option.match({ onNone: () => Stroke.Dash.cases.Solid.make({}), onSome: (array) => Stroke.Dash.cases.Dashed.make({ array: Array.map(array, Number.multiply(factor)), offset: dashoffset * factor }) })),
+                    });
+                    return Option.match(scale, {
+                        onNone: () => {
+                            const outline = pen.outline(local);
+                            return surface(Region.of(place(outline.path), outline.fillRule), style);
+                        },
+                        onSome: () => Ink.Layer.cases.Stroke.make({ path: place(local), stroke: pen, ...paintStyle(style) }),
+                    });
+                }),
+            );
+            const layers = { fill: Option.map(Option.fromNullOr(resources.use(path.fill())), (style) => surface(Region.of(place(local), FILL_RULES[style.rule]), style)), stroke: drawn };
+            return ORDER[path.paintOrder()].flatMap((role) => Option.toArray(layers[role]));
+        });
+    },
+    group: (group: usvg.Group, scope: Scope): Result.Result<readonly (typeof Ink.Layer.Type)[], IconographyError> => {
+        using resources = new DisposableStack();
+        return Result.gen(function* () {
+            yield* Result.liftPredicate(resources.use(group.mask()), Predicate.isNull, () => IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant: 'mask' }, scope.subject));
+            const filters = group.filters().map((filter) => resources.use(filter));
+            yield* Result.liftPredicate(filters, Array.isReadonlyArrayEmpty, () => IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant: 'filter' }, scope.subject));
+            const clips = yield* Result.transposeMapOption(Option.fromNullOr(resources.use(group.clipPath())), (owner) => clipsOf(owner, group, scope));
+            const inner = { ...scope, opacity: scope.opacity * group.opacity(), clips: [...scope.clips, ...Option.getOrElse(clips, Array.empty)] };
+            return yield* pipe(
+                group.children().map((child) => resources.adopt(child, ({ value }) => value.dispose())),
+                Array.map(
+                    Match.type<usvg.Node>().pipe(
+                        Match.discriminatorsExhaustive('kind')({
+                            group: ({ value }) => Layers.group(value, inner),
+                            image: () => Result.succeed([]),
+                            text: ({ value }) => Layers.group(resources.use(value.flattened()), { ...inner, surface: 'Text' }),
+                            path: ({ value }) => (value.isVisible() ? Layers.path(value, inner) : Result.succeed([])),
+                        }),
+                    ),
                 ),
-            ),
-        );
-        return nested.flat();
-    });
+                Result.all,
+                Result.map(Array.flatten),
+            );
+        });
+    },
+};
 
-const inkFromTree = (tree: usvg.Tree, master: Master, paint: Scope['paint']): Result.Result<Ink, IconographyError> =>
-    Result.gen(function* () {
-        const subject = Master.subject(master);
-        using size = tree.size();
-        using root = tree.root();
+const inkFromTree = (tree: usvg.Tree, master: Master, paint: Scope['paint']): Result.Result<Ink, IconographyError> => {
+    using size = tree.size();
+    using root = tree.root();
+    const subject = Master.subject(master);
+    return Result.gen(function* () {
         const design = yield* Transform.viewport(master.viewBox, { width: size.width(), height: size.height() }, Option.getOrUndefined(master.preserveAspectRatio)).pipe(
             Option.flatMap((viewport) => viewport.inverse()),
             Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, subject)),
         );
-        return Ink.make({ canvas: master.viewBox, layers: yield* groupLayers(root, { chain: [design], opacity: 1, clips: [], surface: 'Fill', paint, subject }) });
+        return Ink.make({ canvas: master.viewBox, layers: yield* Layers.group(root, { chain: [design], opacity: 1, clips: [], surface: 'Fill', paint, subject }) });
     });
+};
 
 const decodeJoin = Schema.decodeUnknownResult(Path.Join);
 

@@ -80,8 +80,9 @@ it.effect(
         yield* opened();
         const { calls, instrumentation } = yield* recorded();
         const refused = yield* Queue.unbounded<unknown>();
-        yield* installed({ baseUrl: 'file:///tmp/logs', logs: { url: 'mailto:collector@shop.test' }, extraInstrumentations: [instrumentation], sinks: [Logger.make(({ fiber }) => Queue.offerUnsafe(refused, fiber.getRef(References.CurrentLogAnnotations)['url']))] });
-        assert.sameMembers(yield* Queue.clear(refused), ['file:///tmp/logs', 'mailto:collector@shop.test']);
+        const collector = { baseUrl: 'file:///tmp/logs', logs: { url: 'mailto:collector@shop.test' } };
+        yield* installed({ ...collector, extraInstrumentations: [instrumentation], sinks: [Logger.make(({ fiber }) => Queue.offerUnsafe(refused, fiber.getRef(References.CurrentLogAnnotations)['url']))] });
+        assert.sameMembers(yield* Queue.clear(refused), [collector.baseUrl, collector.logs.url]);
         assert.deepStrictEqual(yield* Queue.clear(calls), []);
     }),
 );
@@ -146,13 +147,15 @@ it.effect(
                     Effect.as(HttpClientResponse.fromWeb(request, new Response())),
                 ),
             );
-            yield* installed({ logs: false, metrics: { url: 'https://collector.test/v1/metrics', fiberMetrics: false } }).pipe(Effect.provideService(HttpClient.HttpClient, collector), Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))));
-            yield* Metric.update(Metric.counter('browser.clicks'), 1);
+            const metrics = { url: 'https://collector.test/v1/metrics', fiberMetrics: false };
+            const clicks = Metric.counter('browser.clicks');
+            yield* installed({ logs: false, metrics }).pipe(Effect.provideService(HttpClient.HttpClient, collector), Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))));
+            yield* Metric.update(clicks, 1);
             page.dispatchEvent(new Event('visibilitychange'));
             const sent = yield* Queue.take(requests);
             const payload = new TextDecoder('latin1').decode(yield* Effect.promise(() => sent.bytes()));
-            assert.deepStrictEqual([sent.method, sent.url, sent.headers.get('content-type')], ['POST', 'https://collector.test/v1/metrics', 'application/x-protobuf']);
-            assert.isTrue(payload.includes('browser.clicks'));
+            assert.deepStrictEqual([sent.method, sent.url, sent.headers.get('content-type')], ['POST', metrics.url, 'application/x-protobuf']);
+            assert.isTrue(payload.includes(clicks.id));
         },
         Effect.provideService(Metric.MetricRegistry, new Map()),
     ),

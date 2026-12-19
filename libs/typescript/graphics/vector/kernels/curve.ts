@@ -1,4 +1,5 @@
 import { Array, Match, Predicate, String } from 'effect';
+import { getBoundingBox, isReallyPoint } from 'flo-bezier3';
 import { type PathValues, simplify } from 'paper/smoothing';
 import type { Path } from '#/path';
 import { Point } from '#/primitives/point';
@@ -27,6 +28,11 @@ const contours = (source: readonly PathValues[]): Path['contours'] =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const CurveKernel = {
+    bounds: (curve: number[][]) => {
+        const [[minX = 0, minY = 0] = [], [maxX = minX, maxY = minY] = []] = getBoundingBox(curve);
+        return { minX, minY, maxX, maxY };
+    },
+    drawn: (curves: readonly number[][][]) => curves.flatMap((points, segment) => (isReallyPoint(points) ? [] : [{ points, segment }])),
     values: (drawn: Path['contours']): PathValues[] =>
         drawn.map(({ start, segments, closed }) => {
             const [last, vertices] = Array.mapAccum(segments, { point: start, handleIn: Point.zero }, (vertex, segment) => {

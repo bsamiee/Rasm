@@ -17,6 +17,9 @@ const RECORDING = {
     },
     mode: { _tag: 'recording', keyFrameLimit: 3, duration: 60_000 },
 } as const;
+const decodeStep = Schema.decodeSync(Action.Step);
+const readStep = Schema.decodeUnknownResult(Action.Step);
+const readCapture = Schema.decodeUnknownResult(Capture);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,12 +30,13 @@ describe('Action.Step', () => {
         { raw: { _tag: 'key', text: 'draw a circle', hold: 0, modifiers: ['shift', 'option'] }, decoded: { _tag: 'key', text: 'draw a circle', hold: Duration.zero, modifiers: ['shift', 'option'] } },
         { raw: { ...POINTER, pointer: [-2_147_483_647, 2_147_483_647], by: [0.5, 0], unit: 'line' }, decoded: { ...POINTER, pointer: [-2_147_483_647, 2_147_483_647], by: [0.5, 0], unit: 'line', modifiers: [] } },
         { raw: { ...POINTER, by: [2_147_483_646, 0] }, decoded: { ...POINTER, by: [2_147_483_646, 0], modifiers: [] } },
+        { raw: { ...POINTER, by: [0, -1] }, decoded: { ...POINTER, by: [0, -1], modifiers: [] } },
         { raw: { ...POINTER, pointer: [13, -29, 1, -1, 1], path: [[17, -20, 0]] }, decoded: { ...POINTER, pointer: [13, -29, 1, -1, 1], path: [[17, -20, 0]], modifiers: [] } },
         { raw: { ...POINTER, pointer: 17, path: [19] }, decoded: { ...POINTER, pointer: 17, path: [19], modifiers: [] } },
         { raw: { _tag: 'press', at: 5, to: 'text', range: { location: 1, length: 2 } }, decoded: { _tag: 'press', at: 5, to: 'text', range: { location: 1, length: 2 } } },
         { raw: { _tag: 'press', at: 5, range: 'selection' }, decoded: { _tag: 'press', at: 5, range: 'selection' } },
     ] as const)('reads $raw', ({ raw, decoded }) => {
-        assert.deepStrictEqual(Schema.decodeSync(Action.Step)(raw), decoded);
+        assert.deepStrictEqual(decodeStep(raw), decoded);
     });
 
     it.each([
@@ -64,8 +68,7 @@ describe('Action.Step', () => {
         { raw: { _tag: 'hold', modifiers: [], hold: 1 }, expected: 'modifiers' },
         { raw: { _tag: 'hold', modifiers: ['shift'], hold: 120_001 }, expected: 'hold' },
     ])('refuses $raw: $expected', ({ raw, expected }) => {
-        const error = Schema.decodeUnknownResult(Action.Step)(raw).pipe(Result.flip, Result.getOrThrow);
-        assert.include(error.message, expected);
+        assert.include(readStep(raw).pipe(Result.flip, Result.getOrThrow).message, expected);
     });
 });
 
@@ -77,6 +80,6 @@ describe(Capture, () => {
         { raw: { ...RECORDING, mode: { ...RECORDING.mode, keyFrameLimit: 0 } }, expected: 'keyFrameLimit' },
         { raw: { ...RECORDING, mode: { ...RECORDING.mode, duration: 60_001 } }, expected: 'duration' },
     ])('refuses the $expected of $raw', ({ raw, expected }) => {
-        assert.include(Schema.decodeUnknownResult(Capture)(raw).pipe(Result.flip, Result.getOrThrow).message, expected);
+        assert.include(readCapture(raw).pipe(Result.flip, Result.getOrThrow).message, expected);
     });
 });

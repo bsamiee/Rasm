@@ -101,10 +101,11 @@ const NxWorkspace = {
         const prerequisites = taskGraph?.dependencies[createTaskId(projectName, targetName, configurationName)] ?? [];
         const manager = detectPackageManager(root);
         const { exec, ciInstall } = getPackageManagerCommand(manager, root);
-        const env = { NX_CACHE_DIRECTORY: sharedDataDirectory(root, 'cache'), NX_WORKSPACE_DATA_DIRECTORY: sharedDataDirectory(root, 'workspace-data'), NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CACHE_DIR: undefined };
+
         return (tree: string) =>
             Effect.gen(function* () {
                 const { run } = yield* Effect.promise(() => import('@rasm/process/child/run'));
+                const env = { NX_CACHE_DIRECTORY: sharedDataDirectory(root, 'cache'), NX_WORKSPACE_DATA_DIRECTORY: sharedDataDirectory(root, 'workspace-data'), NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CACHE_DIR: join(tree, '.cache'), ARTIFACTS_DIR: join(tree, '.artifacts') };
                 const install = manager === 'pnpm' ? (['pnpm', 'install', '--frozen-lockfile', '--offline', '--frozen-store', '--store-dir', (yield* run(['pnpm', 'store', 'path'], { cwd: root })).stdout.trim()] as const) : String.split(ciInstall, ' ');
                 yield* run(install, { cwd: tree });
                 yield* Effect.forEach(prerequisites, ({ id }) => run([...String.split(exec, ' '), 'nx', 'run', id], { cwd: tree, env, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
@@ -125,7 +126,7 @@ const NxWorkspace = {
     list: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
     decodeFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode<S, string>(schema, file, decoding))),
     decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => NxWorkspace.read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),
-    editJson: (text: string, edits: readonly (readonly [path: JSONPath, value: unknown])[], options: Omit<ModificationOptions, 'formattingOptions'> = {}): string => {
+    editJson: (text: string, edits: readonly (readonly [path: Readonly<JSONPath>, value: unknown])[], options: Omit<ModificationOptions, 'formattingOptions'> = {}): string => {
         const { type, amount } = detectIndent(text);
         const formattingOptions = { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) };
         return Array.reduce(edits, text, (edited, [path, value]) => applyEdits(edited, modify(edited, [...path], value, { ...options, formattingOptions })));

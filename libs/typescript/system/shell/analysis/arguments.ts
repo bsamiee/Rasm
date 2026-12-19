@@ -1,4 +1,4 @@
-import { Array, Data, Function, Match, Option, Predicate, Record, Result, String, Struct } from 'effect';
+import { Array, Data, Function, Match, Number, Option, Predicate, Record, Result, String, Struct } from 'effect';
 import type { Word } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
@@ -17,8 +17,8 @@ type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readon
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const arities = { none: { attached: 0, following: 0 }, optional: { attached: 1, following: 0 }, one: { attached: 1, following: 1 }, rest: { attached: 1, following: Number.POSITIVE_INFINITY } } as const;
-const counts = { one: { least: 1, most: 1 }, optional: { least: 0, most: 1 }, rest: { least: 0, most: Number.POSITIVE_INFINITY } } as const;
+const arities = { none: { attached: 0, following: 0 }, optional: { attached: 1, following: 0 }, one: { attached: 1, following: 1 }, rest: { attached: 1, following: globalThis.Number.POSITIVE_INFINITY } } as const;
+const counts = { one: { least: 1, most: 1 }, optional: { least: 0, most: 1 }, rest: { least: 0, most: globalThis.Number.POSITIVE_INFINITY } } as const;
 const effects = { reads: ['read', 'execute'], writes: ['write', 'create'], deletes: ['delete'] } as const;
 const valued = /^--?[^\-=][^=]*=/v;
 
@@ -76,10 +76,11 @@ class Arguments extends Data.Class<{
                 (prior: Reading, word): Reading => {
                     const state = Struct.evolve(prior, { doubted: Function.constFalse, ambiguous: (ambiguous) => ambiguous || (prior.doubted && !word.test(/^-/v)) });
                     const isLong = (name: string) => name.startsWith('--') || Option.exists(state.usage.flag(name), ({ spellings }) => spellings.includes(`-${name}`));
-                    const dynamic = Option.isNone(word.text);
-                    const longLead = Option.filter(Option.fromNullishOr(valued.exec(word.field.prefix)?.[0]), (opening) => dynamic && isLong(opening.slice(0, -1)));
-                    const shortLead = Option.filter(Option.some(word.field.prefix), (prefix) => dynamic && Option.isNone(longLead) && prefix.startsWith('-') && !prefix.startsWith('--') && prefix.length > 1);
-                    const written = Option.getOrElse(Option.firstSomeOf([word.text, longLead, shortLead]), () => '');
+                    const { text } = word;
+                    const prefix = Option.isNone(text) ? word.field.prefix : '';
+                    const longLead = Option.filter(Option.fromUndefinedOr(valued.exec(prefix)?.[0]), (opening) => isLong(opening.slice(0, -1)));
+                    const shortLead = Option.liftPredicate(prefix, (held) => Option.isNone(longLead) && held.startsWith('-') && !held.startsWith('--') && held.length > 1);
+                    const written = Option.getOrElse(Option.firstSomeOf([text, longLead, shortLead]), () => '');
                     const cut = written.indexOf('=');
                     const name = cut === -1 ? written : written.slice(0, cut);
                     const attached = Option.map(longLead, (opening) => new CommandWord({ field: word.field.drop(opening.length), exact: false, node: Option.none() })).pipe(Option.orElse(() => (cut === -1 ? Option.none() : Option.some(CommandWord.of(written.slice(cut + 1))))));
@@ -97,7 +98,7 @@ class Arguments extends Data.Class<{
                                   },
                         ),
                         Match.when({ flagged: false }, () =>
-                            Option.match(Array.isReadonlyArrayEmpty(state.operands) && !state.ended ? Option.flatMap(word.text, (command) => state.usage.command(command)) : Option.none(), {
+                            Option.match(Array.isReadonlyArrayEmpty(state.operands) && !state.ended ? Option.flatMap(text, (command) => state.usage.command(command)) : Option.none(), {
                                 onNone: () => ({ ...state, operands: [...state.operands, word], ended: state.ended || !Option.getOrElse(state.usage.interspersed, () => true) }),
                                 onSome: (child) => ({ ...state, usage: child, subcommands: [...state.subcommands, word] }),
                             }),
@@ -111,13 +112,15 @@ class Arguments extends Data.Class<{
                 { usage: Option.getOrElse(usage, () => Usage.blank), subcommands: [], flags: [], operands: [], dashed: Option.none(), ended: false, ambiguous: false, doubted: false, taking: 0, ends: [] },
             );
         const slots = Option.getOrElse(read.usage.operands, () => []).filter(meets(read.flags));
-        const [extras, positional] = Array.mapAccum(slots, read.operands, (left, slot, at) => {
-            const fitting = slot.roles.includes('assignment') ? Array.takeWhile(left, (word) => word.test(Scope.assignment)) : left;
-            const reserved = slots.slice(at + 1).filter(({ count }) => counts[count].least > 0).length;
-            const taken = Math.min(fitting.length, counts[slot.count].most, Math.max(counts[slot.count].least, left.length - reserved));
-            return [left.slice(taken), { slot, words: left.slice(0, taken) }];
+        const suffixes = Array.scanRight(slots, 0, (total, { count }) => total + counts[count].least);
+        const [consumed, positional] = Array.mapAccum(slots, 0, (from, slot, at) => {
+            const { least, most } = counts[slot.count];
+            const remaining = read.operands.length - from - (suffixes[at + 1] ?? 0);
+            const candidates = read.operands.slice(from, from + Number.clamp(remaining, { minimum: least, maximum: most }));
+            const accepted = slot.roles.includes('assignment') ? Array.takeWhile(candidates, (word) => word.test(Scope.assignment)) : candidates;
+            return [from + accepted.length, { slot, words: accepted }];
         });
-        return new Arguments({ usage: Option.as(usage, read.usage), subcommands: read.subcommands, flags: read.flags, positional, extras, rest: Option.match(read.dashed, { onNone: () => [], onSome: (at) => read.operands.slice(at) }), ambiguous: read.ambiguous, cwd });
+        return new Arguments({ usage: Option.as(usage, read.usage), subcommands: read.subcommands, flags: read.flags, positional, extras: read.operands.slice(consumed), rest: Option.map(read.dashed, (at) => read.operands.slice(at)).pipe(Option.getOrElse(Array.empty<CommandWord>)), ambiguous: read.ambiguous, cwd });
     }
 
     // --- [WORDS]

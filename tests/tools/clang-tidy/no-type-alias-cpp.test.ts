@@ -24,6 +24,8 @@ it.layer(layer, { excludeTestServices: true })('native alias rules under the wor
             source: `namespace sdk { struct Size {}; }
 using sdk::Size;
 typedef sdk::Size Extent; // no-redundant-native-typedef
+using value_type = sdk::Size; // no-type-alias-cpp
+struct Samples { using value_type = sdk::Size; };
 typedef struct { int payload; } Created;
 typedef struct Opaque Opaque;
 #define RELAY sdk::Size // no-type-alias-cpp

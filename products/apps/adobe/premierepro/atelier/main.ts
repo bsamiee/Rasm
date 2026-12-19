@@ -8,16 +8,6 @@ import { Effect, Layer } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-UxpPlugin.serve({
-    layer: Layer.effect(PremierePro, PremierePro.make),
-    connect: (manifest) =>
-        UxpPeer.connect(manifest, {
-            application: UxpHost.application,
-            group: UxpPeer.Evaluate.merge(UxpPeer.Render),
-            handlers: Layer.merge(
-                UxpPeer.Evaluate.layer(PremierePro.execute),
-                UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
-            ),
-            events,
-        }),
-}).pipe(Effect.runFork);
+UxpPlugin.serve({ layer: Layer.effect(PremierePro, PremierePro.make), connect: (manifest) => UxpPeer.connect(manifest, { application: UxpHost.application, protocol: [UxpPeer.Evaluate.bind(PremierePro.execute), UxpPeer.Render.bind((target) => UxpHost.renderFile((file) => render(target, file)))], events }) }).pipe(
+    Effect.runFork,
+);

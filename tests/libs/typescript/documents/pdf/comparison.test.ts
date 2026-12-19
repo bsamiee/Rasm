@@ -41,11 +41,13 @@ describe('document comparison', () => {
     );
 
     it.effect(
-        'treats words apart in case and accents as equal only when asked',
+        'ignores case and accents independently before comparing words',
         Effect.fnUntraced(function* () {
-            const [plain, accented] = yield* Effect.all([opened({ lines: ['Cafe Resume'] }), opened({ lines: ['CAF\u{C9} r\u{E9}sum\u{E9}'] })]);
-            const counts = yield* Effect.forEach([{}, { ignoreCase: true }, { ignoreDiacritics: true }, { ignoreCase: true, ignoreDiacritics: true }], (matching) => Comparison.text(plain, accented, matching).pipe(Effect.map(({ length }) => length)));
-            assert.deepStrictEqual(counts, [1, 1, 1, 0]);
+            const [first, second] = yield* Effect.all([opened({ lines: ['RESUME Caf\u{E9}'] }), opened({ lines: ['Resume Cafe'] })]);
+            const changes = yield* Effect.forEach([{}, { ignoreCase: true }, { ignoreDiacritics: true }, { ignoreCase: true, ignoreDiacritics: true }], (matching) =>
+                Comparison.text(first, second, matching).pipe(Effect.map((edits) => edits.filter(Comparison.Change.guards.Replaced).flatMap(({ after }) => words(after)))),
+            );
+            assert.deepStrictEqual(changes, [[[0, 'Resume', 'Cafe']], [[0, 'Cafe']], [[0, 'Resume']], []]);
         }),
     );
 

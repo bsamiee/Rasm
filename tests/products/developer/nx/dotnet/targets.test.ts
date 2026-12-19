@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { Record } from 'effect';
+import type { Workspace } from '@rasm/testing-nx/workspace';
+import { Record, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -23,6 +24,17 @@ const CORE_REFERENCE = '<ProjectReference Include="../../libs/Core/Core.csproj" 
 
 const project = (properties: string, items: string) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>${properties}</PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
 
+const formatProject = async (workspace: Workspace, files: Parameters<Workspace['write']>[0], formatTempDir?: string) => {
+    const graph = await workspace.write(files).graph(plugin, formatTempDir === undefined ? undefined : { formatTempDir });
+    const task = { graph, project: 'a' };
+    await Promise.all(Record.keys(graph.nodes).map((name) => workspace.execute(runCommands, { graph, project: name, target: 'restore' })));
+    return {
+        graph,
+        compile: (buildProjectReferences?: boolean) => workspace.execute(build, { ...task, target: 'build' }, buildProjectReferences === undefined ? undefined : { buildProjectReferences }).then(Struct.get('result')),
+        format: (target: 'check' | 'fix', configuration?: string) => workspace.execute(runCommands, { ...task, target, configuration }),
+    };
+};
+
 const DISCOVERY_FILES = {
     'tests/host/Host.csproj': project('<IsTestProject>true</IsTestProject><TestHost>metal</TestHost>', CORE_REFERENCE),
     'tests/cases/Cases.csproj': project('<IsTestProject>true</IsTestProject>', `${CORE_REFERENCE}<Content Include="../../shared/fixture.txt" Link="fixture.txt" />`),
@@ -40,21 +52,18 @@ const it = test.extend('discovered', { scope: 'file' }, async ({ fileWorkspace }
 
 describe('format project', () => {
     it('reports unused imports and implicit locals through the build that check depends on, and lets fix run on a failing project', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                '.editorconfig': 'root = true\n\n[*.cs]\ndotnet_diagnostic.IDE0005.severity = error\ndotnet_diagnostic.IDE0008.severity = error\n',
-                'Directory.Build.props': '<Project><PropertyGroup><EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild><GenerateDocumentationFile>true</GenerateDocumentationFile></PropertyGroup></Project>',
-                'a/a.csproj': project('', ''),
-                'a/Imports.cs': 'using System.IO;\n\nnamespace A;\n\ninternal static class Example { internal static int Read() { var number = 1; return number; } }\n',
-            })
-            .graph(plugin);
+        const { graph, compile, format } = await formatProject(workspace, {
+            '.editorconfig': 'root = true\n\n[*.cs]\ndotnet_diagnostic.IDE0005.severity = error\ndotnet_diagnostic.IDE0008.severity = error\n',
+            'Directory.Build.props': '<Project><PropertyGroup><EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild><GenerateDocumentationFile>true</GenerateDocumentationFile></PropertyGroup></Project>',
+            'a/a.csproj': project('', ''),
+            'a/Imports.cs': 'using System.IO;\n\nnamespace A;\n\ninternal static class Example { internal static int Read() { var number = 1; return number; } }\n',
+        });
         const tasks = (target: string) => Object.keys(createTaskGraph(graph, {}, ['a'], [target], undefined, {}).tasks);
-        const compile = () => workspace.execute(build, { graph, project: 'a', target: 'build' }).then(({ result }) => result);
         const before = await compile();
 
-        await workspace.execute(runCommands, { graph, project: 'a', target: 'fix' });
+        await format('fix');
 
-        expect(tasks('check').toSorted()).toStrictEqual(['a:build', 'a:check']);
+        expect(tasks('check').toSorted()).toStrictEqual(['a:build', 'a:check', 'a:restore']);
         expect(tasks('fix')).not.toContain('a:build');
         expect(before.success).toBe(false);
         expect(before.terminalOutput).toContain('IDE0005');
@@ -65,23 +74,25 @@ describe('format project', () => {
     it('checks, fixes, and re-checks linked source without editing a nested referenced project while preparing formatTempDir', async ({ workspace }) => {
         const unformatted = 'namespace Shared;\n\nstatic class Linked;\n';
         const formatted = 'namespace Shared;\n\ninternal static class Linked;\n';
-        const graph = await workspace
-            .write({
+        const { compile, format } = await formatProject(
+            workspace,
+            {
                 '.editorconfig': ACCESSIBILITY,
                 'a/a.csproj': project('', '<ProjectReference Include="nested/nested.csproj" /><Compile Remove="nested/**" /><Compile Include="../shared/Linked.cs" Link="Linked.cs" />'),
                 'a/nested/nested.csproj': project('', ''),
                 'a/nested/Dependency.cs': DEPENDENCY,
                 'shared/Linked.cs': unformatted,
-            })
-            .graph(plugin, { formatTempDir: '.cache/dotnet-format' });
-        await workspace.execute(build, { graph, project: 'a', target: 'build' });
+            },
+            '.cache/dotnet-format',
+        );
 
-        await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/v);
+        await expect(compile(true)).resolves.toMatchObject({ success: true });
+        await expect(format('check')).rejects.toThrow(/exited 2/v);
 
         const untouchedAfterCheck = readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8');
 
-        const fixed = await workspace.execute(runCommands, { graph, project: 'a', target: 'fix' });
-        const checkedAfterFix = await workspace.execute(runCommands, { graph, project: 'a', target: 'check' });
+        const fixed = await format('fix');
+        const checkedAfterFix = await format('check');
 
         expect({ untouchedAfterCheck, fixed, checkedAfterFix, tempDirCreated: existsSync(join(workspace.root, '.cache/dotnet-format')), linked: readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), nested: readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8') }).toStrictEqual({
             untouchedAfterCheck: unformatted,
@@ -94,27 +105,26 @@ describe('format project', () => {
     });
 
     it('checks source compiled only by the second target framework for multi-targeted projects', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                '.editorconfig': ACCESSIBILITY,
-                'a/a.csproj': `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>${FRAMEWORKS.join(';')}</TargetFrameworks><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include="$(TargetFramework).cs" /></ItemGroup></Project>\n`,
-                'a/net10.0.cs': 'namespace A;\n\ninternal static class ForTen;\n',
-                'a/net11.0.cs': 'namespace A;\n\nstatic class ForEleven;\n',
-            })
-            .graph(plugin);
-        await workspace.execute(build, { graph, project: 'a', target: 'build' });
+        const { compile, format } = await formatProject(workspace, {
+            '.editorconfig': ACCESSIBILITY,
+            'a/a.csproj': `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>${FRAMEWORKS.join(';')}</TargetFrameworks><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include="$(TargetFramework).cs" /></ItemGroup></Project>\n`,
+            'a/net10.0.cs': 'namespace A;\n\ninternal static class ForTen;\n',
+            'a/net11.0.cs': 'namespace A;\n\nstatic class ForEleven;\n',
+        });
+        await compile();
 
-        await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/v);
+        await expect(format('check')).rejects.toThrow(/exited 2/v);
     });
 
     it('runs each NxCheckTarget in the configuration the check runs in, after the style check', async ({ workspace }) => {
-        const graph = await workspace
-            .write({ 'a/a.csproj': project('', '<NxCheckTarget Include="Refuse" />').replace('</Project>', `<Target Name="Refuse"><Error Condition="'$(Configuration)' == 'Release'" Text="refused in $(Configuration)" /></Target></Project>`), 'a/Formatted.cs': 'namespace A;\n\ninternal static class Formatted;\n' })
-            .graph(plugin);
-        await workspace.execute(build, { graph, project: 'a', target: 'build' });
+        const { compile, format } = await formatProject(workspace, {
+            'a/a.csproj': project('', '<NxCheckTarget Include="Refuse" />').replace('</Project>', `<Target Name="Refuse"><Error Condition="'$(Configuration)' == 'Release'" Text="refused in $(Configuration)" /></Target></Project>`),
+            'a/Formatted.cs': 'namespace A;\n\ninternal static class Formatted;\n',
+        });
+        await compile();
 
-        await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).resolves.toStrictEqual({ success: true });
-        await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check', configuration: 'release' })).rejects.toThrow(/exited 1/v);
+        await expect(format('check')).resolves.toStrictEqual({ success: true });
+        await expect(format('check', 'release')).rejects.toThrow(/exited 1/v);
     });
 });
 
@@ -143,10 +153,13 @@ describe('test host, benchmark, and affected discovery', () => {
             return new Set([...affectedTaskIds].filter((id) => id.startsWith('Installed:')));
         };
 
-        expect(new Set(Record.keys(compile.tasks))).toStrictEqual(new Set(['Installed:check', 'Installed:fix', 'Installed:build', 'Core:build']));
+        expect(new Set(Record.keys(compile.tasks))).toStrictEqual(new Set(['Installed:check', 'Installed:fix', 'Installed:build', 'Installed:restore', 'Core:build', 'Core:restore']));
         await expect(affected('apps/Plugin/Plugin.cs')).resolves.toStrictEqual(new Set(['Installed:test-host']));
         await expect(affected('libs/Core/Core.cs')).resolves.toStrictEqual(new Set(['Installed:build', 'Installed:check', 'Installed:fix', 'Installed:test-host']));
-        expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({ tasks: new Set(['Installed:test-host', 'Installed:build', 'Core:build', 'Plugin:pack', 'Plugin:build']), hostTest: new Set(['Installed:build', 'Plugin:pack']) });
+        expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({
+            tasks: new Set(['Installed:test-host', 'Installed:build', 'Installed:restore', 'Core:build', 'Core:restore', 'Plugin:pack', 'Plugin:build', 'Plugin:restore']),
+            hostTest: new Set(['Installed:build', 'Plugin:pack']),
+        });
     });
 
     it('runs only executable benchmark projects as uncached Release benchmarks', ({ discovered: { graph } }) => {

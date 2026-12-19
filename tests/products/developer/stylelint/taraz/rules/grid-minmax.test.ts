@@ -3,15 +3,13 @@ import { testRule } from '#/test-rule';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 testRule('grid-minmax', {
-    accept: {
-        'bounded minmax and fit-content tracks': '.grid { grid-template-columns: minmax(0, 1fr) fit-content(1fr); }',
-        'named grid line containing fr': '.grid { grid-template-columns: [col-1fr] minmax(0, 1fr); }',
-        'auto-fit with min(100%, ...) floor': '.grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }',
-        'runtime-dependent length-percentage floor': '.a{grid-template-columns: repeat(auto-fit, minmax(calc(200px + 10%), 1fr));}',
-        'flex dimension inside a custom function argument': '.grid { grid-template-columns: --tracks(1fr); }',
-    },
+    accept: { 'auto-fit with min(100%, ...) floor': '.grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }', 'runtime-dependent length-percentage floor': '.a{grid-template-columns: repeat(auto-fit, minmax(calc(200px + 10%), 1fr));}' },
     reject: {
-        'multiple bare fr tracks': { code: '.grid { grid-template-columns: «1fr» «2fr»; }', messages: [/"1fr" outside minmax\(\)/v, /"2fr" outside minmax\(\)/v], fixed: '.grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }' },
+        'wraps bare fractions beside named lines and protected function arguments': {
+            code: '.grid { grid-template-columns: [col-1fr] «1fr» fit-content(2fr) «3fr» --tracks(4fr) minmax(0, 5fr); }',
+            messages: [/"1fr" outside minmax\(\)/v, /"3fr" outside minmax\(\)/v],
+            fixed: '.grid { grid-template-columns: [col-1fr] minmax(0, 1fr) fit-content(2fr) minmax(0, 3fr) --tracks(4fr) minmax(0, 5fr); }',
+        },
         'bare fr inside repeat() and if()': { code: '.grid { grid-template-columns: if(style(--dense: 1): repeat(2, «1fr»); else: minmax(0, 1fr)); }', fixed: '.grid { grid-template-columns: if(style(--dense: 1): repeat(2, minmax(0, 1fr)); else: minmax(0, 1fr)); }' },
         'both shorthand axes in source order': { code: '.grid { grid-template: «1fr» / «2fr»; }', fixed: '.grid { grid-template: minmax(0, 1fr) / minmax(0, 2fr); }' },
         'unbounded fixed minimum inside auto-fill repeat': { code: '.grid { grid-template-columns: repeat(auto-fill, «minmax(240px, 1fr)»); }', messages: /fixed minimum in "minmax\(240px, 1fr\)"/v, fixed: '.grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }' },

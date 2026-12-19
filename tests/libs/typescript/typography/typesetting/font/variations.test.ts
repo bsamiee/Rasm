@@ -4,7 +4,7 @@ import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { Variations } from '@rasm/typography/font/variations';
 import { CharacterStyle } from '@rasm/typography/style/character';
-import { Effect, Layer, Number, Option, Schema } from 'effect';
+import { Effect, Layer, Option, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -30,7 +30,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Variations', (methods) => {
         { weight: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 })) },
         Effect.fnUntraced(function* ({ weight }) {
             const inter = yield* Face.open(INTER);
-            assert.deepStrictEqual(Variations.resolve(inter, CharacterStyle.make({ weight })), { wght: Number.clamp(weight, { minimum: 100, maximum: 900 }) });
+            assert.deepStrictEqual(Variations.resolve(inter, CharacterStyle.make({ weight })), { wght: weight < 100 ? 100 : Math.min(weight, 900) });
         }),
     );
 

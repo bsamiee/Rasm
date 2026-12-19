@@ -47,7 +47,7 @@ function register(on: On) {
                           flexDirection: 'row',
                           gap: 1,
                           children: [
-                              { _tag: 'Text', dimColor: true, children: 'running' },
+                              { _tag: 'Text', dimColor: true, children: PANE },
                               ...running.slice(0, BAND).map((use): Element<Ui> => ({ _tag: 'Button', key: use.call, onPress: () => openPane({ key: use.call }), children: { _tag: 'Text', wrap: 'truncate-end', children: use.tool } })),
                               ...(running.length > BAND ? [{ _tag: 'Button', key: PANE, label: `+${running.length - BAND}`, onPress: () => openPane() } as const] : []),
                           ],

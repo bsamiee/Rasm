@@ -61,7 +61,7 @@ const UxpPackage = {
         const folderName = `${prefix}${versionString}`;
         const target = path.join(externalFolder, folderName);
         const isPackageFolder = (folder: string) => folder.startsWith(prefix) && Result.isSuccess(SemVer.parse(folder.slice(prefix.length)));
-        const registryPrefix = '$localPlugins/External/';
+        const registryPrefix = `$localPlugins/${path.basename(externalFolder)}/`;
         const readExternal = fs.readDirectoryEntries(externalFolder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<FileSystem.DirectoryEntry>())));
         const [registries, folders, legacy] = yield* Effect.all(
             [
@@ -74,7 +74,10 @@ const UxpPackage = {
                         const matches = plugins.flatMap((plugin, index) => (plugin.pluginId === id ? [{ plugin, index }] : []));
                         const [first, ...duplicates] = matches;
                         const removed = Option.isNone(declared) ? matches.filter(({ plugin: { path: location } }) => location?.startsWith(registryPrefix) && isPackageFolder(location.slice(registryPrefix.length))) : duplicates;
-                        const remaining = removed.reduceRight((source, { index }) => applyEdits(source, modify(source, ['plugins', index], undefined, {})), text);
+                        const remaining = removed.reduceRight((source, { index }, position) => {
+                            const edits = modify(source, ['plugins', index], undefined, {});
+                            return applyEdits(source, plugins.length - index === removed.length - position ? edits.map(({ offset, length, content }) => ({ offset, length: source.slice(offset, offset + length).trimEnd().length, content })) : edits);
+                        }, text);
                         const updated = declared.pipe(
                             Option.map(({ minVersion }) => ({ ...first?.plugin, hostMinVersion: SemVer.format(minVersion), name, path: `${registryPrefix}${folderName}`, pluginId: id, status: first?.plugin.status ?? 'enabled', type: 'uxp', versionString })),
                             Option.filter((row) => !Record.toEntries(row).every(([key, value]) => Object.is(first?.plugin[key], value))),

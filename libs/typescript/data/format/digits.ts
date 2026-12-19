@@ -1,22 +1,21 @@
-import { Array, Option, pipe, Record, Schema, SchemaGetter, Tuple, UndefinedOr } from 'effect';
+import { Array, Option, Record, Schema, SchemaGetter, Tuple, UndefinedOr } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Digits')({ system: Schema.String, table: Schema.Array(Schema.String.check(Schema.isPattern(/^\p{Nd}$/v))).check(Schema.isBetweenLength(10, 10)) }) {
     // --- [LOOKUP]
 
-    static readonly #bySystem = pipe(
-        Intl.supportedValuesOf('numberingSystem'),
-        Record.fromIterableWith((system) => [system, Array.makeBy(10, new Intl.NumberFormat(undefined, { numberingSystem: system }).format)]),
-        Record.filterMap((table, system) => Schema.decodeResult(Digits)({ system, table })),
-    );
+    static readonly #bySystem = (() => {
+        const decode = Schema.decodeResult(Digits);
+        const tables = Record.fromIterableWith(Intl.supportedValuesOf('numberingSystem'), (system) => [system, Array.makeBy(10, new Intl.NumberFormat(undefined, { numberingSystem: system }).format)]);
+        return Record.filterMap(tables, (table, system) => decode({ system, table }));
+    })();
     static readonly #values = new Map(Record.values(Digits.#bySystem).flatMap(({ table }) => table.map((digit, value) => Tuple.make(digit, value))));
     static readonly of = (system: string): Option.Option<Digits> => Record.get(Digits.#bySystem, system);
 
     // --- [REWRITE]
 
-    static readonly #latin = Digits.make({ system: 'latn', table: Array.makeBy(10, String) });
-    static readonly fold = (text: string): string => Digits.#latin.format(text);
+    static readonly fold = (text: string): string => text.replaceAll(/\p{Nd}/gv, (digit) => UndefinedOr.map(Digits.#values.get(digit), String) ?? digit);
 
     format(text: string): string {
         return text.replaceAll(/\p{Nd}/gv, (digit) => UndefinedOr.map(Digits.#values.get(digit), (value) => this.table[value]) ?? digit);

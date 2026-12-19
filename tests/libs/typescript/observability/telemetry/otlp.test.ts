@@ -38,7 +38,17 @@ const protocol = ProtobufDescriptor.make([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const environment = (env: Record<string, string>) => ConfigProvider.layer(ConfigProvider.fromEnv({ env }));
+const collected = Effect.gen(function* () {
+    const requests = yield* Queue.unbounded<Request>();
+    const client = HttpClient.make((request) =>
+        HttpClientRequest.toWeb(request).pipe(
+            Effect.orDie,
+            Effect.flatMap((sent) => Queue.offer(requests, sent)),
+            Effect.as(HttpClientResponse.fromWeb(request, new Response())),
+        ),
+    );
+    return { requests, telemetry: (env: Record<string, string>) => OtlpTelemetry.layerFromConfig({ sinks: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, client), ConfigProvider.layer(ConfigProvider.fromEnv({ env }))])) };
+});
 
 const fromProtobuf = Effect.fnUntraced(function* (body: Uint8Array) {
     const message = yield* Effect.fromNullishOr((yield* Effect.fromResult(protocol)).getMessage('opentelemetry.proto.logs.v1.LogsData'));
@@ -54,22 +64,8 @@ it.effect.each([
 ])(
     'sends logs as $contentType when the protocol is $configured',
     Effect.fnUntraced(function* ({ configured, contentType, decode }) {
-        const requests = yield* Queue.unbounded<Request>();
-        const collector = HttpClient.make((request) =>
-            HttpClientRequest.toWeb(request).pipe(
-                Effect.orDie,
-                Effect.flatMap((sent) => Queue.offer(requests, sent)),
-                Effect.as(HttpClientResponse.fromWeb(request, new Response())),
-            ),
-        );
-        yield* Effect.logWarning('disk full').pipe(
-            Effect.andThen(OtlpExporter.Flusher.use(({ flush }) => flush)),
-            Effect.provide(
-                OtlpTelemetry.layerFromConfig({ sinks: [], resource: { serviceName: 'sender' } }).pipe(
-                    Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), environment({ OTEL_LOGS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'https://collector.test/v1/logs', OTEL_EXPORTER_OTLP_PROTOCOL: configured })]),
-                ),
-            ),
-        );
+        const { requests, telemetry } = yield* collected;
+        yield* Effect.logWarning('disk full').pipe(Effect.andThen(OtlpExporter.Flusher.use(({ flush }) => flush)), Effect.provide(telemetry({ OTEL_LOGS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'https://collector.test/v1/logs', OTEL_EXPORTER_OTLP_PROTOCOL: configured })));
         const sent = yield* Queue.take(requests);
         assert.deepStrictEqual([sent.method, sent.url, sent.headers.get('content-type')], ['POST', 'https://collector.test/v1/logs', contentType]);
         const { resourceLogs } = yield* Effect.promise(() => sent.bytes()).pipe(Effect.flatMap(decode));
@@ -81,20 +77,22 @@ it.effect.each([
 );
 
 it.effect.each([
-    { when: 'OTLP metrics have an endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, enabled: true },
-    { when: 'OTLP metrics have an endpoint of their own', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, enabled: true },
-    { when: 'OTLP metrics have no endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp' }, enabled: false },
-    { when: 'the SDK is disabled', env: { OTEL_SDK_DISABLED: 'true', OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, enabled: false },
-    { when: 'only a metrics endpoint is set', env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, enabled: false },
-    { when: 'only the shared OTLP endpoint is set', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, enabled: false },
-    { when: 'OTEL_METRICS_EXPORTER is none', env: { OTEL_METRICS_EXPORTER: 'none', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, enabled: false },
+    { when: 'OTLP metrics have a shared endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: ['https://collector.test/v1/metrics'] },
+    { when: 'a metrics endpoint overrides the shared endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://metrics.test/custom', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: ['https://metrics.test/custom'] },
+    { when: 'OTLP metrics have no endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp' }, expected: [] },
+    { when: 'the SDK is disabled', env: { OTEL_SDK_DISABLED: 'true', OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: [] },
+    { when: 'only a metrics endpoint is set', env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, expected: [] },
+    { when: 'only the shared OTLP endpoint is set', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: [] },
+    { when: 'OTEL_METRICS_EXPORTER is none', env: { OTEL_METRICS_EXPORTER: 'none', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, expected: [] },
 ])(
-    'sets metric export to  when ',
-    Effect.fnUntraced(function* ({ env, enabled }) {
-        const requests = yield* Queue.unbounded<string>();
-        const collector = HttpClient.make((request) => Queue.offer(requests, request.url).pipe(Effect.as(HttpClientResponse.fromWeb(request, new Response()))));
-        yield* Metric.update(Metric.counter('jobs.completed'), 1).pipe(Effect.provide(OtlpTelemetry.layerFromConfig({ sinks: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), environment(env)]))), Effect.provideService(Metric.MetricRegistry, new Map()));
-        assert.deepStrictEqual(yield* Queue.clear(requests), enabled ? ['https://collector.test/v1/metrics'] : []);
+    'sends metrics to $expected when $when',
+    Effect.fnUntraced(function* ({ env, expected }) {
+        const { requests, telemetry } = yield* collected;
+        yield* Metric.update(Metric.counter('jobs.completed'), 1).pipe(Effect.provide(telemetry(env)), Effect.provideService(Metric.MetricRegistry, new Map()));
+        assert.deepStrictEqual(
+            (yield* Queue.clear(requests)).map(({ url }) => url),
+            expected,
+        );
     }),
 );
 
@@ -102,26 +100,12 @@ it.effect(
     'flushes both logs and metrics as protobuf through the shared memoized flusher',
     Effect.fnUntraced(
         function* () {
-            const requests = yield* Queue.unbounded<Request>();
-            const collector = HttpClient.make((request) =>
-                HttpClientRequest.toWeb(request).pipe(
-                    Effect.orDie,
-                    Effect.flatMap((sent) => Queue.offer(requests, sent)),
-                    Effect.as(HttpClientResponse.fromWeb(request, new Response())),
-                ),
-            );
+            const { requests, telemetry } = yield* collected;
             const flushed = yield* Effect.logWarning('disk full').pipe(
                 Effect.andThen(Metric.update(Metric.counter('jobs.flushed'), 1)),
                 Effect.andThen(OtlpExporter.Flusher.use(({ flush }) => flush)),
                 Effect.andThen(Queue.clear(requests)),
-                Effect.provide(
-                    OtlpTelemetry.layerFromConfig({ sinks: [], resource: { serviceName: 'sender' } }).pipe(
-                        Layer.provide([
-                            Layer.succeed(HttpClient.HttpClient, collector),
-                            environment({ OTEL_LOGS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'https://collector.test/v1/logs', OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics', OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf' }),
-                        ]),
-                    ),
-                ),
+                Effect.provide(telemetry({ OTEL_LOGS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'https://collector.test/v1/logs', OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics', OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf' })),
             );
             assert.sameDeepMembers(
                 flushed.map((sent) => [sent.method, sent.url, sent.headers.get('content-type')]),

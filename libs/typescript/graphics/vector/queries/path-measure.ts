@@ -1,5 +1,6 @@
 import { Array, Function, Number, Option, Order, Schema, Struct } from 'effect';
-import { closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, length, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
+import { closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getTAtLength, length, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
+import { CurveKernel } from '#/kernels/curve';
 import { Path } from '#/path';
 import { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
@@ -24,15 +25,12 @@ class ContourMeasure {
     readonly #tree: SpatialIndex;
 
     constructor({ start, closed }: Path['contours'][number], curves: readonly number[][][], index: number) {
-        const drawn = curves.flatMap((points, segment) => (isReallyPoint(points) ? [] : [{ points, segment }]));
+        const drawn = CurveKernel.drawn(curves);
         const [total, spans] = Array.mapAccum(Array.isReadonlyArrayNonEmpty(drawn) ? drawn : Array.of({ points: [Point.toTuple(start)], segment: 0 }), 0, (from, { points, segment }) => {
             const to = from + totalLength(points);
             return [to, { points, segment, start: from, end: to }];
         });
-        const boxes = Array.map(spans, ({ points }) => {
-            const [[minX = 0, minY = 0] = [], [maxX = minX, maxY = minY] = []] = getBoundingBox(points);
-            return Box.fromBounds({ minX, minY, maxX, maxY });
-        });
+        const boxes = Array.map(spans, ({ points }) => Box.fromBounds(CurveKernel.bounds(points)));
         this.index = index;
         this.closed = closed;
         this.length = total;

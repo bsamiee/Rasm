@@ -29,9 +29,9 @@ const CAPTURE_AGENT_PROMPT = [
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class CandidateFact extends Schema.Opaque<CandidateFact>()(Schema.Struct({ kind: Schema.Literals(['trap', 'mistake']), claim: Schema.NonEmptyString, evidence: Schema.NonEmptyString, expiry: Schema.NonEmptyString })) {}
-
-class CaptureVerdict extends Schema.Opaque<CaptureVerdict>()(Schema.TaggedStruct('Capture', { facts: Schema.NonEmptyArray(CandidateFact), candidateStems: Schema.Array(Schema.String) })) {}
+class CaptureVerdict extends Schema.Opaque<CaptureVerdict>()(
+    Schema.TaggedStruct('Capture', { facts: Schema.NonEmptyArray(Schema.Struct({ kind: Schema.Literals(['trap', 'mistake']), claim: Schema.NonEmptyString, evidence: Schema.NonEmptyString, expiry: Schema.NonEmptyString })), candidateStems: Schema.Array(Schema.String) }),
+) {}
 
 const JudgeVerdict = Schema.Union([Schema.TaggedStruct('Skip', {}), CaptureVerdict]);
 
@@ -81,34 +81,28 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                 (effect) => activity.track('updating memory', effect),
             );
             const judged = yield* model.forkJson({ prompt: JUDGE_PROMPT, ...(config.fork_effort !== 'session' && { effort: config.fork_effort }), schema: JudgeVerdict });
-            const verdict = yield* Model.ForkParsed.$match(judged, {
-                Answered: ({ value }): Effect.Effect<Option.Option<typeof JudgeVerdict.Type>, HarnessError> => Effect.succeedSome(value),
-                NothingToFork: () => Effect.succeedNone,
-                Aborted: () => Effect.succeedNone,
+            yield* Model.ForkParsed.$match(judged, {
+                Answered: ({ value }) => Match.valueTags(value, { Skip: () => activity.report(Option.some(Activity.Outcome.Skipped())), Capture: write }),
+                NothingToFork: () => Effect.void,
+                Aborted: () => Effect.void,
                 ApiError: ({ error }) => Effect.fail(HarnessError.of({ _tag: 'Refused', event: 'model.fork', detail: error }, 'judge')),
                 EmptyReply: () => Effect.fail(HarnessError.of({ _tag: 'InvalidReply', detail: 'empty' }, 'judge')),
                 InvalidJson: ({ detail }) => Effect.fail(HarnessError.of({ _tag: 'InvalidReply', detail }, 'judge')),
             });
-            yield* Option.map(verdict, (held) => Match.valueTags(held, { Skip: () => activity.report(Option.some(Activity.Outcome.Skipped())), Capture: write })).pipe(Effect.transposeOption, Effect.asVoid);
         }),
     );
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const memoryFork = {
-    maybeRun: Effect.fnUntraced(function* (folder: string, ownerPrompt: Option.Option<string>) {
-        const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
-        const [config, touched, busy, turns, interactive, { isBackgroundEnabled }] = yield* Effect.all([settings.current, memories.wasTouchedThisTurn, memories.isInFlight('fork'), engine.turnCount, engine.isInteractive, engine.agent.limits]);
-        const isEligible = config.fork_enabled && isBackgroundEnabled && !touched && !busy && turns > 0 && (interactive || config.fork_sync_headless);
-        yield* isEligible
-            ? ownerPrompt.pipe(
-                  Option.map(() => (interactive ? engine.detach('memory capture', runCaptureFlow(folder)) : runCaptureFlow(folder))),
-                  Effect.transposeOption,
-              )
-            : Effect.void;
-    }),
-};
+const memoryFork = Effect.fnUntraced(function* (folder: string, ownerPrompt: Option.Option<string>) {
+    const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
+    const [config, touched, busy, turns, interactive, { isBackgroundEnabled }] = yield* Effect.all([settings.current, memories.wasTouchedThisTurn, memories.isInFlight('fork'), engine.turnCount, engine.isInteractive, engine.agent.limits]);
+    const isEligible = config.fork_enabled && isBackgroundEnabled && !touched && !busy && turns > 0 && (interactive || config.fork_sync_headless);
+    const capture = runCaptureFlow(folder);
+    const run = interactive ? engine.detach('memory capture', capture) : capture;
+    yield* isEligible && Option.isSome(ownerPrompt) ? run : Effect.void;
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

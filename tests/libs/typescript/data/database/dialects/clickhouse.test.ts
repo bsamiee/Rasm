@@ -20,20 +20,11 @@ const clickhouse = {
     isolated: 4,
     runs: 4,
 };
-const integers = [
-    { name: 'u8', type: 'UInt8', minimum: 0n, maximum: 255n },
-    { name: 'u16', type: 'UInt16', minimum: 0n, maximum: 65_535n },
-    { name: 'u32', type: 'UInt32', minimum: 0n, maximum: 4_294_967_295n },
-    { name: 'u64', type: 'UInt64', minimum: 0n, maximum: 18_446_744_073_709_551_615n },
-    { name: 'u128', type: 'UInt128', minimum: 0n, maximum: 340_282_366_920_938_463_463_374_607_431_768_211_455n },
-    { name: 'u256', type: 'UInt256', minimum: 0n, maximum: 115_792_089_237_316_195_423_570_985_008_687_907_853_269_984_665_640_564_039_457_584_007_913_129_639_935n },
-    { name: 'i8', type: 'Int8', minimum: -128n, maximum: 127n },
-    { name: 'i16', type: 'Int16', minimum: -32_768n, maximum: 32_767n },
-    { name: 'i32', type: 'Int32', minimum: -2_147_483_648n, maximum: 2_147_483_647n },
-    { name: 'i64', type: 'Int64', minimum: -9_223_372_036_854_775_808n, maximum: 9_223_372_036_854_775_807n },
-    { name: 'i128', type: 'Int128', minimum: -170_141_183_460_469_231_731_687_303_715_884_105_728n, maximum: 170_141_183_460_469_231_731_687_303_715_884_105_727n },
-    { name: 'i256', type: 'Int256', minimum: -57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_968n, maximum: 57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_967n },
-] as const;
+const integers = Array.cartesianWith([8n, 16n, 32n, 64n, 128n, 256n], [false, true], (width, signed) => {
+    const limit = 1n << (signed ? width - 1n : width);
+    const type = `${signed ? 'Int' : 'UInt'}${width}`;
+    return { name: type.toLowerCase(), type, minimum: signed ? -limit : 0n, maximum: limit - 1n };
+});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -239,17 +230,21 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const sql = yield* SqlClient.SqlClient;
                 const widthTables = Array.map(integers, ({ name, minimum, maximum }) => Table.make(name, { id: Schema.String, value: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum, maximum })) }));
                 const narrowed = Table.make('narrowed', { id: Schema.String, value: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum: 10n, maximum: 200n })) });
-                yield* Catalog.reconcile(Catalog.make({ tables: [...widthTables, narrowed] }));
+                yield* Catalog.reconcile(Catalog.make({ tables: [narrowed, ...widthTables] }));
                 const checked = yield* Effect.forEach(integers, ({ name, minimum, maximum }) =>
                     Effect.gen(function* () {
-                        yield* clickhouse.command(sql`INSERT INTO ${sql(name)} ${sql.insert({ id: 'low', value: minimum.toString() })}`);
-                        yield* clickhouse.command(sql`INSERT INTO ${sql(name)} ${sql.insert({ id: 'high', value: maximum.toString() })}`);
+                        yield* clickhouse.command(
+                            sql`INSERT INTO ${sql(name)} ${sql.insert([
+                                { id: 'low', value: minimum.toString() },
+                                { id: 'high', value: maximum.toString() },
+                            ])}`,
+                        );
                         return yield* sql`SELECT toTypeName(value) AS type, toString(min(value)) AS low, toString(max(value)) AS high, count() AS rows FROM ${sql(name)} GROUP BY type`;
                     }),
                 );
                 const pastLow = yield* clickhouse.command(sql`INSERT INTO narrowed ${sql.insert({ id: 'a', value: '9' })}`).pipe(Effect.flip, Effect.map(clickhouse.fault));
                 const pastHigh = yield* clickhouse.command(sql`INSERT INTO narrowed ${sql.insert({ id: 'b', value: '201' })}`).pipe(Effect.flip, Effect.map(clickhouse.fault));
-                assert.deepStrictEqual({ checked, pastLow, pastHigh }, { checked: integers.map(({ type, minimum, maximum }) => [{ type, low: minimum.toString(), high: maximum.toString(), rows: 2 }]), pastLow: clickhouse.check, pastHigh: clickhouse.check });
+                assert.deepStrictEqual({ checked, pastLow, pastHigh, stored: yield* sql`SELECT id FROM narrowed` }, { checked: integers.map(({ type, minimum, maximum }) => [{ type, low: minimum.toString(), high: maximum.toString(), rows: 2 }]), pastLow: clickhouse.check, pastHigh: clickhouse.check, stored: [] });
             }),
         );
 

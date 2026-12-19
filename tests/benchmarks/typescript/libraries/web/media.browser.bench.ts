@@ -34,10 +34,13 @@ describe('@rasm/web-media', () => {
                 work: ({ file }) => Effect.runPromise(probe(file, INGEST)),
                 verify: ({ asset, encoded }, { side, mean }) => {
                     assert.deepInclude(asset, { kind: 'image', width: side, height: side });
-                    assert.strictEqual(encoded.length, 1);
+                    assert.deepStrictEqual(
+                        encoded.map(({ rendition: { width, height, mime }, blob }) => [width, height, mime, blob.type]),
+                        [[16, 16, 'image/png', 'image/png']],
+                    );
                     const placeholder = Option.liftPredicate(asset, MediaAsset.guards.image).pipe(Option.flatMapNullishOr(Struct.get('placeholder')), Option.getOrThrow);
                     const channels = Array.fromIterable(placeholder.average().matchAll(/\d+(?:\.\d+)?/gv)).map(([channel]) => Number(channel));
-                    assert.strictEqual(placeholder.ratio(), 1);
+                    assert.deepStrictEqual([placeholder.ratio(), channels.length], [1, mean.length]);
                     assert.isTrue(Array.zipWith(channels, mean, (channel, expected) => Math.abs(channel - expected) <= THUMBHASH_COLOR_ERROR).every(Boolean));
                 },
                 digest: Struct.get('asset'),

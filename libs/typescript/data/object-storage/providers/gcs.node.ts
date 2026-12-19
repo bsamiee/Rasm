@@ -54,11 +54,7 @@ const Gcs = Provider.layers(
                 reservedPrefix: '',
                 ...Struct.pick(config, ['digestMetadataKey']),
             }),
-            head: (key) =>
-                Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('head', key) }).pipe(
-                    Effect.map(([metadata]) => Option.some(fileInfo(key, metadata))),
-                    Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
-                ),
+            head: (key) => Provider.ifFound(Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('head', key) }), ([metadata]) => fileInfo(key, metadata)),
             get: Effect.fnUntraced(function* (key, options) {
                 const [metadata] = yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('get', key) });
                 const { info, range } = yield* Provider.resolveRead(fileInfo(key, metadata), options);
@@ -72,9 +68,9 @@ const Gcs = Provider.layers(
             }),
             put: Effect.fnUntraced(function* (key, stream, options) {
                 const file = bucket.file(key);
-                const current = yield* (options.ifMatch === undefined ? Effect.succeedNone : Effect.asSome(Effect.tryPromise({ try: () => file.getMetadata(), catch: fail('put', key) }))).pipe(
-                    Effect.map(Option.map(([metadata]) => metadata)),
-                    Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
+                const current = yield* Provider.ifFound(Effect.tryPromise({ try: () => file.getMetadata(), catch: fail('put', key) }), ([metadata]) => metadata).pipe(
+                    Effect.when(Effect.succeed(options.ifMatch !== undefined)),
+                    Effect.map(Option.flatten),
                     Effect.tap((held) => Provider.precondition(held, { ...options, operation: 'put', key })),
                 );
                 yield* Stream.run(

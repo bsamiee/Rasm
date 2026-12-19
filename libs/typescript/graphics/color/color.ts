@@ -33,7 +33,7 @@ import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
 import { interpolate, spow, toPrecision } from 'colorjs.io/src/util.js';
 import { blend, modeRgb, useMode } from 'culori/fn';
-import { Array, Boolean, Effect, Filter, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, Effect, Filter, Function, Iterable, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import { ColorError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,6 +64,12 @@ const CONTRAST_HANDLERS = {
 
 const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, engine: { readonly oklch?: GamutRelativeColorSpace; readonly okhsl?: ColorSpace; readonly okhsv?: ColorSpace } = {}) => {
     const oklchId = `${spaces.OKLCH.id}-${space.id}`;
+    const convert = (transform: typeof OKHSLToOKLab) => (coords: readonly (number | null)[]) =>
+        transform(
+            coords.map((coord) => coord ?? 0),
+            boundary,
+            [0, 0, 0],
+        );
     return {
         space,
         boundary,
@@ -77,30 +83,7 @@ const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, engine: { readon
             const id = `${model.id}-${space.id}`;
             return (
                 engine[key] ??
-                Option.getOrElse(
-                    Record.get(ColorSpace.registry, id),
-                    () =>
-                        new ColorSpace({
-                            id,
-                            name: `${model.name} ${space.name}`,
-                            base: spaces.OKLab,
-                            gamutSpace: 'self',
-                            coords: model.coords,
-                            fromBase: (lab) =>
-                                into(
-                                    lab.map((coord) => coord ?? 0),
-                                    boundary,
-                                    [0, 0, 0],
-                                ),
-                            toBase: (coords) =>
-                                from(
-                                    coords.map((coord) => coord ?? 0),
-                                    boundary,
-                                    [0, 0, 0],
-                                ),
-                            formats: { color: { ...model.formats['color'], id: `--${id}` } },
-                        }),
-                )
+                Option.getOrElse(Record.get(ColorSpace.registry, id), () => new ColorSpace({ id, name: `${model.name} ${space.name}`, base: spaces.OKLab, gamutSpace: 'self', coords: model.coords, fromBase: convert(into), toBase: convert(from), formats: { color: { ...model.formats['color'], id: `--${id}` } } }))
             );
         }),
         cusp: (hue: number): Color => {
@@ -358,12 +341,11 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const [lightness, chroma, hue] = this.to(spaces.OKLCH).coords;
         const targetL = Color.clampUnit(toLightness(lightness ?? 0));
         const targetC = Number.max(0, toChroma(chroma ?? 0));
-        const targetH = Option.map(Option.fromNullOr(hue), (angle) => constrain(toHue(angle)));
-        const fits = (candidate: number) => gamut.inGamut(spaces.OKLCH.to(gamut, [targetL, candidate, Option.getOrNull(targetH)]), { epsilon: 0 });
-        const [mappedL, mappedC, mappedH] = fits(targetC)
-            ? [targetL, targetC, Option.getOrNull(targetH)]
-            : toGamut({ space: spaces.OKLCH, coords: [targetL, Option.match(targetH, { onNone: Function.constant(0), onSome: () => bisect({ pass: 0, fail: targetC, best: 0, curve: Function.identity, accepts: fits }) }), Option.getOrNull(targetH)], alpha: this.alpha }, { method: 'clip', space: gamut }).coords;
-        return powerless(sanitized(spaces.OKLCH, [mappedL ?? targetL, mappedC ?? 0, Option.match(targetH, { onNone: Function.constNull, onSome: (angle) => mappedH ?? angle })], this.alpha));
+        const targetH = hue === null ? null : constrain(toHue(hue));
+        const fits = (candidate: number) => gamut.inGamut(spaces.OKLCH.to(gamut, [targetL, candidate, targetH]), { epsilon: 0 });
+        const coords: Color['coords'] = [targetL, targetC, targetH];
+        const [mappedL, mappedC, mappedH] = fits(targetC) ? coords : toGamut({ space: spaces.OKLCH, coords: [targetL, targetH === null ? 0 : bisect(Function.identity, fits, { pass: 0, fail: targetC, best: 0 }), targetH], alpha: this.alpha }, { method: 'clip', space: gamut }).coords;
+        return powerless(sanitized(spaces.OKLCH, [mappedL ?? targetL, mappedC ?? 0, targetH === null ? null : (mappedH ?? targetH)], this.alpha));
     }
 
     round(): Color {
@@ -376,25 +358,22 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     // --- [SOLVING]
 
-    static readonly solve = <A>(curve: (t: number) => A, accepts: (value: A) => boolean, { start, end }: { readonly start: number; readonly end: number }): Option.Option<A> =>
-        Option.orElse(Option.liftPredicate(curve(start), accepts), () => Option.map(Option.liftPredicate(curve(end), accepts), (reached) => bisect({ pass: end, fail: start, best: reached, curve, accepts })));
+    static readonly solve = <A>(curve: (position: number) => A, accepts: (value: A) => boolean, { start, end }: { readonly start: number; readonly end: number }): Option.Option<A> =>
+        Option.orElse(Option.liftPredicate(curve(start), accepts), () => Option.map(Option.liftPredicate(curve(end), accepts), (best) => bisect(curve, accepts, { pass: end, fail: start, best })));
 
     withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, extreme, view }: { readonly level: typeof Color.Contrast.Type; readonly gamut?: ColorSpace; readonly extreme?: number; readonly view?: (color: Color) => Color }): Color {
         const oklch = this.to(spaces.OKLCH);
         const start = Color.clampUnit(oklch.coords[0] ?? 0);
         const curve = (lightness: number) => oklch.withOklch({ lightness: Function.constant(lightness) }, gamut);
-        const extremes = UndefinedOr.match(extreme, { onUndefined: () => Array.make(0, 1), onDefined: Array.of });
+        const extremes = extreme === undefined ? Array.make(0, 1) : Array.of(extreme);
+        const margin = (color: Color) => color.margin(backdrops, level, view);
         return Array.match(
             Array.filterMap(
                 extremes,
-                Filter.fromPredicateOption((end) => Color.solve(curve, (color) => color.meetsMinimum(backdrops, level, view), { start, end })),
+                Filter.fromPredicateOption((end) => Color.solve(curve, (color) => margin(color) >= 1, { start, end })),
             ),
             {
-                onEmpty: () =>
-                    Array.max(
-                        Array.map(extremes, curve),
-                        Order.mapInput(Number.Order, (color) => color.margin(backdrops, level, view)),
-                    ),
+                onEmpty: () => Array.max(Array.map(extremes, curve), Order.mapInput(Number.Order, margin)),
                 onNonEmpty: (reached) =>
                     Array.min(
                         reached,
@@ -446,8 +425,8 @@ const contrastMetrics = Function.memoize((color: Color) => {
 
 const oklabCoords = Function.memoize((color: Color) => color.space.to(spaces.OKLab, [...color.coords]).map((coord) => coord ?? 0));
 
-const bisect = <A>({ pass, fail, best, curve, accepts }: { readonly pass: number; readonly fail: number; readonly best: A; readonly curve: (t: number) => A; readonly accepts: (value: A) => boolean }): A =>
-    Array.reduce(Array.range(1, Math.ceil(defaults.precision * Math.log2(10))), { pass, fail, best }, (bounds) => {
+const bisect = <A>(curve: (position: number) => A, accepts: (value: A) => boolean, { pass, fail, best }: { readonly pass: number; readonly fail: number; readonly best: A }): A =>
+    Iterable.reduce(Iterable.range(1, Math.ceil(defaults.precision * Math.log2(10))), { pass, fail, best }, (bounds) => {
         const middle = (bounds.pass + bounds.fail) / 2;
         const probe = curve(middle);
         return accepts(probe) ? { pass: middle, fail: bounds.fail, best: probe } : { ...bounds, fail: middle };

@@ -67,13 +67,15 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`),
     });
     const parents = new Map(vitest.config.resolvedProjects.flatMap(({ hidden, viteConfig, projectConfig }) => (hidden === true ? [[viteConfig, projectConfig.name] as const] : [])));
-    const unowned = vitest.projects
+    const attached = vitest.projects;
+    const selected = attached.filter(({ config: projectConfig }) => projectConfig.benchmark.enabled === benchmark);
+    const unowned = selected
         .filter((project) => !named.has(parents.get(project.viteConfig) ?? (project.config.benchmark.enabled ? project.serializedConfig.benchmark.projectName : project.name)))
         .map(Struct.get('name'))
         .toSorted();
     // Vitest resolves percentage limits, browser instances and VITEST_MAX_WORKERS before scheduling pools
     yield* Effect.forEach(
-        [vitest, ...vitest.projects],
+        [vitest, ...selected],
         ({ config: resolved }) =>
             Effect.sync(() => {
                 Object.assign(resolved, { maxWorkers: Number.min(resolved.maxWorkers, maxWorkers) });
@@ -82,8 +84,10 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         { discard: true },
     );
     const { testModules, unhandledErrors } = yield* (
-        unowned.length === 0 ? Effect.tryPromise({ try: () => vitest.start(filter), catch: (cause) => new Cause.UnknownError(cause, `vitest ${mode} over ${config} stops before it reports`) }) : Effect.fail(new Cause.UnknownError(unowned, `no Nx task owns Vitest projects ${unowned.join(', ')}`))
-    ).pipe(Effect.onExit(() => Effect.tryPromise({ try: () => vitest.close(), catch: (cause) => new Cause.UnknownError(cause, `vitest close over ${config} fails`) })));
+        unowned.length === 0
+            ? Effect.tryPromise({ try: () => Object.assign(vitest, { projects: selected }).start(filter), catch: (cause) => new Cause.UnknownError(cause, `vitest ${mode} over ${config} stops before it reports`) })
+            : Effect.fail(new Cause.UnknownError(unowned, `no Nx task owns Vitest projects ${unowned.join(', ')}`))
+    ).pipe(Effect.onExit(() => Effect.tryPromise({ try: () => Object.assign(vitest, { projects: attached }).close(), catch: (cause) => new Cause.UnknownError(cause, `vitest close over ${config} fails`) })));
     const cases = testModules.flatMap((mod) => Array.fromIterable(mod.children.allTests()));
     const lines = [
         ...(cases.length === 0 ? [`No ${benchmark ? 'benchmarks' : 'tests'} ran in ${config}`] : []),

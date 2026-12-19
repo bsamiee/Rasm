@@ -119,14 +119,14 @@ describe(Policy, () => {
 
     it('judges sampled counts at their own tolerance and exact or zero-tolerance counts by any change', () => {
         const bytes = (start: number) => suiteOf([{ name: 'hot', metrics: { alloc_bytes: { rounds: Array.makeBy(6, (index) => [start + index] as const), unit: 'bytes' } } }]);
-        const exactly = (instructions: number, live: number) => suiteOf([{ name: 'hot', metrics: { instructions: { samples: [instructions], budget: 'instructions', sampling: 'exact' }, live_bytes: { samples: [live], unit: 'bytes', budget: 'zero-tolerance' } } }]);
+        const counted = (ops: number, peak: number) => suiteOf([{ name: 'hot', metrics: { ops: { samples: [ops], sampling: 'exact' }, live_bytes: { samples: [1, peak, 2], unit: 'bytes', budget: 'zero-tolerance' } } }]);
         const ceiling = [1010, 1200].map((start) => host.evaluateSuite(bytes(1000), bytes(start)));
-        const exact = host.evaluateSuite(exactly(1000, 0), exactly(1100, 1));
+        const exact = host.evaluateSuite(counted(1000, 41), counted(1001, 42));
 
         expect({ ceiling: ceiling.map(({ regressed }) => regressed.map(Struct.get('metric'))), exact: exact.regressed.map(({ metric, pValue, reason }) => [metric, pValue, reason]) }).toStrictEqual({
             ceiling: [[], ['alloc_bytes']],
             exact: [
-                ['instructions', undefined, 'median-regression'],
+                ['ops', undefined, 'median-regression'],
                 ['live_bytes', undefined, 'zero-tolerance'],
             ],
         });
@@ -144,7 +144,14 @@ describe(Policy, () => {
 
     it.for([
         { coverage: 'a case the head drops', head: [{ name: 'hot', metrics: { instructions: exactCount } }], findings: ['dropped from the candidate: cold'] },
-        { coverage: 'a metric the head drops', head: [{ name: 'hot', metrics: { instructions: exactCount } }, { name: 'cold', metrics: { instructions: exactCount } }], findings: ['dropped from the candidate: cold [alloc_count]'] },
+        {
+            coverage: 'a metric the head drops',
+            head: [
+                { name: 'hot', metrics: { instructions: exactCount } },
+                { name: 'cold', metrics: { instructions: exactCount } },
+            ],
+            findings: ['dropped from the candidate: cold [alloc_count]'],
+        },
     ] as const)('refuses $coverage', ({ head, findings }) => {
         const base = suiteOf([
             { name: 'hot', metrics: { instructions: exactCount } },
@@ -159,9 +166,9 @@ describe(Policy, () => {
         const counted = suiteOf([{ name: 'hot', metrics: { instructions: exactCount } }]);
         const extended = suiteOf([...counted.benchmarks, { name: 'extra', metrics: { instructions: exactCount } }]);
 
-        expect({
-            rates: Policy.accept(micro.evaluateSuite(rates, rates), 'unit').pipe(Effect.flip, Effect.runSync).reason,
-            added: Policy.accept(micro.evaluateSuite(counted, extended), 'unit').pipe(Effect.runSync).added,
-        }).toMatchObject({ rates: { _tag: 'Refused', findings: ['no metric measured in both builds'] }, added: ['extra'] });
+        expect({ rates: Policy.accept(micro.evaluateSuite(rates, rates), 'unit').pipe(Effect.flip, Effect.runSync).reason, added: Policy.accept(micro.evaluateSuite(counted, extended), 'unit').pipe(Effect.runSync).added }).toMatchObject({
+            rates: { _tag: 'Refused', findings: ['no metric measured in both builds'] },
+            added: ['extra'],
+        });
     });
 });

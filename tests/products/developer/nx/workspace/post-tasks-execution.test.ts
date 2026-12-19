@@ -1,13 +1,15 @@
 import { once } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import type { TaskResult } from '@nx/devkit';
-import { nxVersion } from '@nx/devkit/internal';
+import { createTaskId, nxVersion } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-workspace';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Bytes, MutableList, Option, Record, Result, Schema } from 'effect';
+import { Array, Bytes, MutableList, Option, Order, Record, Result, Schema } from 'effect';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
+import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -189,7 +191,7 @@ const makeTask = ({
     status,
     code: status === 'failure' ? 1 : 0,
     task: {
-        id: configuration === undefined ? `${project}:${target}` : `${project}:${target}:${configuration}`,
+        id: createTaskId(project, target, configuration),
         target: { project, target, ...(configuration !== undefined && { configuration }) },
         overrides: {},
         outputs: [],
@@ -201,12 +203,12 @@ const makeTask = ({
 });
 
 const startCollector = async () => {
-    const requests = MutableList.make<{ readonly method: string | undefined; readonly contentType: string | undefined; readonly body: Uint8Array }>();
+    const requests = MutableList.make<{ readonly method: string | undefined; readonly path: string | undefined; readonly contentType: string | undefined; readonly body: Uint8Array }>();
     const server = createServer((request, response) => {
         const chunks = MutableList.make<Uint8Array>();
         request.on('data', (chunk: Uint8Array) => MutableList.append(chunks, chunk));
         request.on('end', () => {
-            MutableList.append(requests, { method: request.method, contentType: request.headers['content-type'], body: Bytes.concat(MutableList.toArray(chunks)) });
+            MutableList.append(requests, { method: request.method, path: request.url, contentType: request.headers['content-type'], body: Bytes.concat(MutableList.toArray(chunks)) });
             response.writeHead(200);
             response.end();
         });
@@ -235,16 +237,15 @@ describe('postTasksExecution', () => {
         { case: 'root cache clean previews', configuration: 'cache', projectRoot: '.', status: 'success', overrides: { 'dry-run': true }, reset: false },
         { case: 'root cache clean disables cache cleanup', configuration: 'cache', projectRoot: '.', status: 'success', overrides: { cache: false }, reset: false },
     ] as const)('resets Nx ($reset) after $case', async ({ configuration, projectRoot, status, overrides, reset }, { workspace }) => {
-        const data = '.nx/workspace-data';
-        const marker = `${data}/project-graph.json`;
+        const marker = relative(workspace.root, NxWorkspace.dataDirectory(workspace.root, basename(nxProjectGraph)));
         workspace.install(import.meta.resolve('nx/package.json')).write({ 'package.json': '{ "name": "repo", "private": true }', 'nx.json': '{}', [marker]: '{}' });
-        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', data);
         vi.stubEnv('NX_NATIVE_FILE_CACHE_DIRECTORY', join(workspace.root, '.cache/nx/native'));
         vi.stubEnv('NX_DRY_RUN', 'false');
         stubOtelEnv({ OTEL_SDK_DISABLED: 'true', GITHUB_STEP_SUMMARY: '' });
 
-        const result: TaskResult = { status, code: status === 'success' ? 0 : 1, task: { id: 'repo:purge', target: { project: 'repo', target: 'purge', ...(configuration !== undefined && { configuration }) }, projectRoot, overrides, outputs: [], cache: false } };
-        await plugin.postTasksExecution?.({ cleanTargetName: 'purge' }, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'purge', 'repo'], startTime: 1000, endTime: 61_000, taskResults: { [result.task.id]: result } });
+        const target = { project: 'repo', target: 'purge', ...(configuration !== undefined && { configuration }) };
+        const result: TaskResult = { status, code: status === 'success' ? 0 : 1, task: { id: createTaskId(target.project, target.target, target.configuration), target, projectRoot, overrides, outputs: [], cache: false } };
+        await plugin.postTasksExecution?.({ cleanTargetName: target.target }, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', target.target, target.project], startTime: 1000, endTime: 61_000, taskResults: { [result.task.id]: result } });
 
         expect(workspace.files().has(marker)).toBe(!reset);
     });
@@ -283,7 +284,7 @@ describe('postTasksExecution', () => {
         const firstRequests = MutableList.toArray(collector.requests);
 
         expect(firstRequests).toHaveLength(1);
-        expect({ method: firstRequests[0]?.method, contentType: firstRequests[0]?.contentType }).toStrictEqual({ method: 'POST', contentType: 'application/x-protobuf' });
+        expect(firstRequests[0]).toMatchObject({ method: 'POST', path: '/opentelemetry/v1/metrics', contentType: 'application/x-protobuf' });
 
         const firstPayload = decodeMetrics(firstRequests[0]?.body ?? new Uint8Array());
         const firstResource = attributesOf(firstPayload.resourceMetrics[0]?.resource?.attributes ?? []);
@@ -294,15 +295,33 @@ describe('postTasksExecution', () => {
         const taskPoints = firstMetrics['nx.tasks']?.sum?.dataPoints ?? [];
         const durationPoints = firstMetrics['nx.task.duration']?.histogram?.dataPoints ?? [];
         const runPoints = firstMetrics['nx.run.duration']?.histogram?.dataPoints ?? [];
-        const reversedPoint = durationPoints.find((point) => attributesOf(point.attributes)['nx.task.project'] === 'i');
+        const byProject = Order.mapInput(Order.String, ([project]: readonly [string | undefined, ...unknown[]]) => project ?? '');
 
-        expect(firstMetrics['nx.tasks']?.sum?.aggregationTemporality).toBe(1);
-        expect(new Set(taskPoints.map((point) => attributesOf(point.attributes)['nx.task.outcome']))).toStrictEqual(new Set(['local_hit', 'remote_hit', 'miss', 'uncacheable', 'failure', 'skipped', 'stopped']));
-        expect(firstMetrics['nx.tasks']?.unit).toBe('{task}');
-        expect(firstMetrics['nx.task.duration']?.histogram?.aggregationTemporality).toBe(1);
-        expect(new Set(durationPoints.map((point) => attributesOf(point.attributes)['nx.task.project']))).toStrictEqual(new Set(['a', 'b', 'c', 'd', 'e', 'f', 'i']));
-        expect(firstMetrics['nx.task.duration']?.unit).toBe('s');
-        expect({ count: reversedPoint?.count, sum: reversedPoint?.sum, min: reversedPoint?.min, max: reversedPoint?.max }).toStrictEqual({ count: 1n, sum: 0, min: 0, max: 0 });
+        expect(firstMetrics['nx.tasks']).toMatchObject({ unit: '{task}', sum: { aggregationTemporality: 1, isMonotonic: true } });
+        expect(firstMetrics['nx.task.duration']).toMatchObject({ unit: 's', histogram: { aggregationTemporality: 1 } });
+        expect(taskPoints.map(({ attributes }) => [attributesOf(attributes)['nx.task.project'], attributesOf(attributes)['nx.task.outcome']] as const).toSorted(byProject)).toStrictEqual([
+            ['a', 'local_hit'],
+            ['b', 'local_hit'],
+            ['c', 'remote_hit'],
+            ['d', 'miss'],
+            ['e', 'uncacheable'],
+            ['f', 'failure'],
+            ['g', 'skipped'],
+            ['h', 'stopped'],
+            ['i', 'miss'],
+            ['j', 'miss'],
+        ]);
+        expect(durationPoints.map(({ attributes, count, min, max, sum }) => [attributesOf(attributes)['nx.task.project'], count, min, max, sum] as const).toSorted(byProject)).toStrictEqual(
+            [
+                ['a', 0.5],
+                ['b', 0.2],
+                ['c', 1],
+                ['d', 3],
+                ['e', 1.5],
+                ['f', 2],
+                ['i', 0],
+            ].map(([project, seconds]) => [project, 1n, seconds, seconds, seconds]),
+        );
         expect(runPoints).toHaveLength(1);
         expect({ temporality: firstMetrics['nx.run.duration']?.histogram?.aggregationTemporality, outcome: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.outcome'], count: runPoints[0]?.count, sum: runPoints[0]?.sum }).toStrictEqual({ temporality: 1, outcome: 'failure', count: 1n, sum: 60 });
 

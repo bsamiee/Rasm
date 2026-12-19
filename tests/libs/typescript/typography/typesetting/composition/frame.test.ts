@@ -15,369 +15,72 @@ import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LATIN_FONT = syntheticFont({
-    glyphs: [
-        { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
-        { name: 'A', unicode: 0x41, advance: 500, right: 500, top: 700 },
-    ],
-});
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
-const LATIN_FACE = Face.open(Face.Source.make({ data: LATIN_FONT }));
-const FREE_KEEP = { next: 0, lines: { _tag: 'Free' }, start: 'anywhere' } as const;
-const FREE = ParagraphStyle.make({ keep: FREE_KEEP });
+const LATIN_FACE = Face.open(
+    Face.Source.make({
+        data: syntheticFont({
+            glyphs: [
+                { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
+                { name: 'A', unicode: 0x41, advance: 500, right: 500, top: 700 },
+            ],
+        }),
+    }),
+);
+const KEEP = ParagraphStyle.fields.keep.schema.make({ lines: ParagraphStyle.fields.keep.schema.fields.lines.schema.cases.Free.make({}) });
+const FREE = ParagraphStyle.make({ keep: KEEP });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const paragraphOf = ({ text, style }: { readonly text: string; readonly style: ParagraphStyle }) => Effect.flatMap(LATIN_FACE, (face) => Paragraph.of(text, style, [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size: 10 }), font: FontStack.of([face]) })]));
+const paragraphOf = ({ words, style = FREE }: { readonly words: number; readonly style?: ParagraphStyle }) => {
+    const text = Array.replicate('AA', words).join(' ');
+    return Effect.flatMap(LATIN_FACE, (face) => Paragraph.of(text, style, [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size: 10 }), font: FontStack.of([face]) })]));
+};
+
+const setting = ({ width = 30, height = 30, y = 0, gap = 0, ...options }: Partial<Pick<Box, 'width' | 'height' | 'y'>> & Omit<Parameters<typeof Frame.Setting.make>[0], 'box' | 'gap'> & { readonly gap?: number } = {}) => Frame.Setting.make({ box: Box.make({ x: 0, y, width, height }), gap, ...options });
+
+const column = (x: number, baselines: readonly number[], { paragraph = 0, index = 0 }: Partial<Pick<Frame['columns'][number]['lines'][number], 'paragraph' | 'index'>> = {}) => ({ x, lines: baselines.map((baseline, offset) => ({ paragraph, index: index + offset, baseline })) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Frame', (methods) => {
+    const twoColumns = setting({ width: 70, columns: 2, gap: 10 });
+    const grid = setting({ height: 40, grid: Option.some({ increment: 12, start: 10 }) });
+    const starts = [twoColumns, setting({ y: 100, width: 70, columns: 2, gap: 10 })] as const;
     methods.effect.each([
         {
             layout: 'threads overflow from a full frame into the next frame of the thread',
-            paragraphs: [{ text: 'AA AA AA AA AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 100, width: 30, height: 30 }), gap: 0 }), Frame.Setting.make({ box: Box.make({ x: 0, y: 200, width: 30, height: 30 }), gap: 0 })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 108 },
-                                { paragraph: 0, index: 1, baseline: 118 },
-                                { paragraph: 0, index: 2, baseline: 128 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.some({ paragraph: 0, line: 3 }),
-                    verdicts: [],
-                },
-                { columns: [{ x: 0, lines: [{ paragraph: 0, index: 3, baseline: 208 }] }], overflow: Option.none(), verdicts: [] },
-            ],
+            paragraphs: [{ words: 8 }],
+            thread: [setting({ y: 100 }), setting({ y: 200 })],
+            expected: [{ columns: [column(0, [108, 118, 128])], overflow: Option.some({ paragraph: 0, line: 3 }) }, { columns: [column(0, [208], { index: 3 })] }],
         },
-        {
-            layout: 'fills columns left to right in a left-to-right paragraph',
-            paragraphs: [{ text: 'AA AA AA AA AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 30 }), columns: 2, gap: 10 })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 8 },
-                                { paragraph: 0, index: 1, baseline: 18 },
-                                { paragraph: 0, index: 2, baseline: 28 },
-                            ],
-                        },
-                        { x: 40, lines: [{ paragraph: 0, index: 3, baseline: 8 }] },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'fills columns right to left in a right-to-left paragraph',
-            paragraphs: [{ text: 'AA AA AA AA AA AA AA AA', style: ParagraphStyle.make({ direction: Option.some('RTL'), keep: FREE_KEEP }) }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 30 }), columns: 2, gap: 10 })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 40,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 8 },
-                                { paragraph: 0, index: 1, baseline: 18 },
-                                { paragraph: 0, index: 2, baseline: 28 },
-                            ],
-                        },
-                        { x: 0, lines: [{ paragraph: 0, index: 3, baseline: 8 }] },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'leaves the last column empty when an unbalanced frame holds every line in the first',
-            paragraphs: [{ text: 'AA AA AA AA AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 100 }), columns: 2, gap: 10 })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 8 },
-                                { paragraph: 0, index: 1, baseline: 18 },
-                                { paragraph: 0, index: 2, baseline: 28 },
-                                { paragraph: 0, index: 3, baseline: 38 },
-                            ],
-                        },
-                        { x: 40, lines: [] },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'splits lines evenly across balanced columns',
-            paragraphs: [{ text: 'AA AA AA AA AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 100 }), columns: 2, gap: 10, balance: true })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 8 },
-                                { paragraph: 0, index: 1, baseline: 18 },
-                            ],
-                        },
-                        {
-                            x: 40,
-                            lines: [
-                                { paragraph: 0, index: 2, baseline: 8 },
-                                { paragraph: 0, index: 3, baseline: 18 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
+        { layout: 'fills columns left to right in a left-to-right paragraph', paragraphs: [{ words: 8 }], thread: [twoColumns], expected: [{ columns: [column(0, [8, 18, 28]), column(40, [8], { index: 3 })] }] },
+        { layout: 'fills columns right to left in a right-to-left paragraph', paragraphs: [{ words: 8, style: ParagraphStyle.make({ direction: Option.some('RTL'), keep: KEEP }) }], thread: [twoColumns], expected: [{ columns: [column(40, [8, 18, 28]), column(0, [8], { index: 3 })] }] },
+        { layout: 'leaves the last column empty when an unbalanced frame holds every line in the first', paragraphs: [{ words: 8 }], thread: [setting({ width: 70, height: 100, columns: 2, gap: 10 })], expected: [{ columns: [column(0, [8, 18, 28, 38]), column(40, [])] }] },
+        { layout: 'splits lines evenly across balanced columns', paragraphs: [{ words: 8 }], thread: [setting({ width: 70, height: 100, columns: 2, gap: 10, balance: true })], expected: [{ columns: [column(0, [8, 18]), column(40, [8, 18], { index: 2 })] }] },
         {
             layout: 'moves a line to the next column to keep two widow lines together',
-            paragraphs: [{ text: 'AA AA AA AA AA AA AA AA', style: ParagraphStyle.make({ keep: { ...FREE_KEEP, lines: { _tag: 'Ends', start: 1, end: 2 } } }) }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 30 }), columns: 2, gap: 10 })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 8 },
-                                { paragraph: 0, index: 1, baseline: 18 },
-                            ],
-                        },
-                        {
-                            x: 40,
-                            lines: [
-                                { paragraph: 0, index: 2, baseline: 8 },
-                                { paragraph: 0, index: 3, baseline: 18 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [{ paragraph: 0, line: 2, reason: { _tag: 'Widow' }, moved: true }],
-                },
-            ],
+            paragraphs: [{ words: 8, style: ParagraphStyle.make({ keep: { ...KEEP, lines: { _tag: 'Ends', start: 1, end: 2 } } }) }],
+            thread: [twoColumns],
+            expected: [{ columns: [column(0, [8, 18]), column(40, [8, 18], { index: 2 })], verdicts: [{ paragraph: 0, line: 2, reason: { _tag: 'Widow' }, moved: true }] }],
         },
         {
             layout: 'moves a paragraph start to the next column to avoid an orphan line',
-            paragraphs: [
-                { text: 'AA AA AA AA', style: FREE },
-                { text: 'AA AA AA AA AA AA AA AA', style: ParagraphStyle.make({ keep: { ...FREE_KEEP, lines: { _tag: 'Ends', start: 2, end: 1 } } }) },
-            ],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 30 }), columns: 2, gap: 10 })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 8 },
-                                { paragraph: 0, index: 1, baseline: 18 },
-                            ],
-                        },
-                        {
-                            x: 40,
-                            lines: [
-                                { paragraph: 1, index: 0, baseline: 8 },
-                                { paragraph: 1, index: 1, baseline: 18 },
-                                { paragraph: 1, index: 2, baseline: 28 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.some({ paragraph: 1, line: 3 }),
-                    verdicts: [{ paragraph: 1, line: 0, reason: { _tag: 'Orphan' }, moved: true }],
-                },
-            ],
+            paragraphs: [{ words: 4 }, { words: 8, style: ParagraphStyle.make({ keep: { ...KEEP, lines: { _tag: 'Ends', start: 2, end: 1 } } }) }],
+            thread: [twoColumns],
+            expected: [{ columns: [column(0, [8, 18]), column(40, [8, 18, 28], { paragraph: 1 })], overflow: Option.some({ paragraph: 1, line: 3 }), verdicts: [{ paragraph: 1, line: 0, reason: { _tag: 'Orphan' }, moved: true }] }],
         },
-        {
-            layout: 'snaps every line of a grid-aligned paragraph to the baseline grid',
-            paragraphs: [{ text: 'AA AA AA AA AA AA', style: ParagraphStyle.make({ keep: FREE_KEEP, grid: 'all' }) }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 30, height: 40 }), gap: 0, grid: Option.some({ increment: 12, start: 10 }) })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 10 },
-                                { paragraph: 0, index: 1, baseline: 22 },
-                                { paragraph: 0, index: 2, baseline: 34 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'snaps only the first line of a first-line grid paragraph to the baseline grid',
-            paragraphs: [{ text: 'AA AA AA AA AA AA', style: ParagraphStyle.make({ keep: FREE_KEEP, grid: 'first' }) }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 30, height: 40 }), gap: 0, grid: Option.some({ increment: 12, start: 10 }) })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 10 },
-                                { paragraph: 0, index: 1, baseline: 20 },
-                                { paragraph: 0, index: 2, baseline: 30 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'ignores the baseline grid for a paragraph outside the grid',
-            paragraphs: [{ text: 'AA AA AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 30, height: 40 }), gap: 0, grid: Option.some({ increment: 12, start: 10 }) })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 8 },
-                                { paragraph: 0, index: 1, baseline: 18 },
-                                { paragraph: 0, index: 2, baseline: 28 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'sets the first baseline at the font ascent',
-            paragraphs: [{ text: 'AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 30, height: 40 }), gap: 0 })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 8 },
-                                { paragraph: 0, index: 1, baseline: 18 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'sets the first baseline one line height down',
-            paragraphs: [{ text: 'AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 30, height: 40 }), gap: 0, firstBaseline: { _tag: 'Leading' } })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 10 },
-                                { paragraph: 0, index: 1, baseline: 20 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'sets the first baseline at a fixed offset',
-            paragraphs: [{ text: 'AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 30, height: 40 }), gap: 0, firstBaseline: { _tag: 'Fixed', offset: 24 } })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 24 },
-                                { paragraph: 0, index: 1, baseline: 34 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'lowers the first baseline to the frame minimum above the font ascent',
-            paragraphs: [{ text: 'AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 30, height: 40 }), gap: 0, minimum: 15 })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 15 },
-                                { paragraph: 0, index: 1, baseline: 25 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
-        {
-            layout: 'aligns the last baseline to the frame bottom',
-            paragraphs: [{ text: 'AA AA AA AA', style: FREE }],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 30, height: 40 }), gap: 0, vertical: { _tag: 'Bottom' } })],
-            expected: [
-                {
-                    columns: [
-                        {
-                            x: 0,
-                            lines: [
-                                { paragraph: 0, index: 0, baseline: 30 },
-                                { paragraph: 0, index: 1, baseline: 40 },
-                            ],
-                        },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
-        },
+        { layout: 'snaps every line of a grid-aligned paragraph to the baseline grid', paragraphs: [{ words: 6, style: ParagraphStyle.make({ keep: KEEP, grid: 'all' }) }], thread: [grid], expected: [{ columns: [column(0, [10, 22, 34])] }] },
+        { layout: 'snaps only the first line of a first-line grid paragraph to the baseline grid', paragraphs: [{ words: 6, style: ParagraphStyle.make({ keep: KEEP, grid: 'first' }) }], thread: [grid], expected: [{ columns: [column(0, [10, 20, 30])] }] },
+        { layout: 'ignores the baseline grid for a paragraph outside the grid', paragraphs: [{ words: 6 }], thread: [grid], expected: [{ columns: [column(0, [8, 18, 28])] }] },
+        { layout: 'sets the first baseline at the font ascent', paragraphs: [{ words: 4 }], thread: [setting({ height: 40 })], expected: [{ columns: [column(0, [8, 18])] }] },
+        { layout: 'sets the first baseline one line height down', paragraphs: [{ words: 4 }], thread: [setting({ height: 40, firstBaseline: { _tag: 'Leading' } })], expected: [{ columns: [column(0, [10, 20])] }] },
+        { layout: 'sets the first baseline at a fixed offset', paragraphs: [{ words: 4 }], thread: [setting({ height: 40, firstBaseline: { _tag: 'Fixed', offset: 24 } })], expected: [{ columns: [column(0, [24, 34])] }] },
+        { layout: 'lowers the first baseline to the frame minimum above the font ascent', paragraphs: [{ words: 4 }], thread: [setting({ height: 40, minimum: 15 })], expected: [{ columns: [column(0, [15, 25])] }] },
+        { layout: 'aligns the last baseline to the frame bottom', paragraphs: [{ words: 4 }], thread: [setting({ height: 40, vertical: { _tag: 'Bottom' } })], expected: [{ columns: [column(0, [30, 40])] }] },
         {
             layout: 'lets a paragraph starting anywhere follow the previous one in its column',
-            paragraphs: [
-                { text: 'AA', style: FREE },
-                { text: 'AA', style: FREE },
-            ],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 30 }), columns: 2, gap: 10 }), Frame.Setting.make({ box: Box.make({ x: 0, y: 100, width: 70, height: 30 }), columns: 2, gap: 10 })],
+            paragraphs: [{ words: 1 }, { words: 1 }],
+            thread: starts,
             expected: [
                 {
                     columns: [
@@ -388,79 +91,37 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Frame', (methods) => {
                                 { paragraph: 1, index: 0, baseline: 18 },
                             ],
                         },
-                        { x: 40, lines: [] },
+                        column(40, []),
                     ],
-                    overflow: Option.none(),
-                    verdicts: [],
                 },
-                {
-                    columns: [
-                        { x: 0, lines: [] },
-                        { x: 40, lines: [] },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
+                { columns: [column(0, []), column(40, [])] },
             ],
         },
         {
             layout: 'starts a column-start paragraph in the next column',
             paragraphs: [
-                { text: 'AA', style: ParagraphStyle.make({ keep: { ...FREE_KEEP, start: 'column' } }) },
-                { text: 'AA', style: ParagraphStyle.make({ keep: { ...FREE_KEEP, start: 'column' } }) },
+                { words: 1, style: ParagraphStyle.make({ keep: { ...KEEP, start: 'column' } }) },
+                { words: 1, style: ParagraphStyle.make({ keep: { ...KEEP, start: 'column' } }) },
             ],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 30 }), columns: 2, gap: 10 }), Frame.Setting.make({ box: Box.make({ x: 0, y: 100, width: 70, height: 30 }), columns: 2, gap: 10 })],
-            expected: [
-                {
-                    columns: [
-                        { x: 0, lines: [{ paragraph: 0, index: 0, baseline: 8 }] },
-                        { x: 40, lines: [{ paragraph: 1, index: 0, baseline: 8 }] },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-                {
-                    columns: [
-                        { x: 0, lines: [] },
-                        { x: 40, lines: [] },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
+            thread: starts,
+            expected: [{ columns: [column(0, [8]), column(40, [8], { paragraph: 1 })] }, { columns: [column(0, []), column(40, [])] }],
         },
         {
             layout: 'starts a frame-start paragraph in the next frame',
             paragraphs: [
-                { text: 'AA', style: ParagraphStyle.make({ keep: { ...FREE_KEEP, start: 'frame' } }) },
-                { text: 'AA', style: ParagraphStyle.make({ keep: { ...FREE_KEEP, start: 'frame' } }) },
+                { words: 1, style: ParagraphStyle.make({ keep: { ...KEEP, start: 'frame' } }) },
+                { words: 1, style: ParagraphStyle.make({ keep: { ...KEEP, start: 'frame' } }) },
             ],
-            thread: [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 70, height: 30 }), columns: 2, gap: 10 }), Frame.Setting.make({ box: Box.make({ x: 0, y: 100, width: 70, height: 30 }), columns: 2, gap: 10 })],
-            expected: [
-                {
-                    columns: [
-                        { x: 0, lines: [{ paragraph: 0, index: 0, baseline: 8 }] },
-                        { x: 40, lines: [] },
-                    ],
-                    overflow: Option.some({ paragraph: 1, line: 0 }),
-                    verdicts: [],
-                },
-                {
-                    columns: [
-                        { x: 0, lines: [{ paragraph: 1, index: 0, baseline: 108 }] },
-                        { x: 40, lines: [] },
-                    ],
-                    overflow: Option.none(),
-                    verdicts: [],
-                },
-            ],
+            thread: starts,
+            expected: [{ columns: [column(0, [8]), column(40, [])], overflow: Option.some({ paragraph: 1, line: 0 }) }, { columns: [column(0, [108], { paragraph: 1 }), column(40, [])] }],
         },
     ] as const)(
         '$layout',
         Effect.fnUntraced(function* ({ paragraphs, thread, expected }, testContext) {
             const frames = Frame.of(yield* Effect.all(Array.map(paragraphs, paragraphOf)), thread);
-
-            testContext.expect(frames.map(({ columns, overflow, verdicts }) => ({ columns: columns.map(({ box, lines }) => ({ x: box.x, lines: lines.map(({ paragraph, index, baseline }) => ({ paragraph, index, baseline })) })), overflow, verdicts }))).toStrictEqual(expected);
+            testContext
+                .expect(frames.map(({ columns, overflow, verdicts }) => ({ columns: columns.map(({ box, lines }) => ({ x: box.x, lines: lines.map(({ paragraph, index, baseline }) => ({ paragraph, index, baseline })) })), overflow, verdicts })))
+                .toStrictEqual(expected.map((frame) => ({ overflow: Option.none(), verdicts: [], ...frame })));
         }),
     );
 
@@ -485,11 +146,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Frame', (methods) => {
     ])(
         '$layout',
         Effect.fnUntraced(function* ({ exclusion, expected }) {
-            const text = 'AA AA AA AA AA AA AA AA';
-            const [frame] = Frame.of([yield* paragraphOf({ text, style: ParagraphStyle.make({ keep: FREE_KEEP, breaking: { _tag: 'FirstFit' } }) })], [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 55, height: 100 }), gap: 0, exclusions: [Region.of(Path.fromShape(Path.Shape.cases.Rect.make(exclusion)))] })]);
-
+            const paragraph = yield* paragraphOf({ words: 8, style: ParagraphStyle.make({ keep: KEEP, breaking: { _tag: 'FirstFit' } }) });
+            const [frame] = Frame.of([paragraph], [setting({ width: 55, height: 100, exclusions: [Region.of(Path.fromShape(Path.Shape.cases.Rect.make(exclusion)))] })]);
             assert.deepStrictEqual(
-                frame.columns.flatMap(({ lines }) => lines.map(({ line, baseline }) => ({ text: line.runs.map(({ span }) => span.slice(text)).join(''), offset: line.offset, baseline }))),
+                frame.columns.flatMap(({ lines }) => lines.map(({ line, baseline }) => ({ text: line.runs.map(({ span }) => span.slice(paragraph.text)).join(''), offset: line.offset, baseline }))),
                 expected,
             );
         }),

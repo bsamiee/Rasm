@@ -15,7 +15,7 @@ testRule('no-overridden-declarations', {
     },
     reject: {
         'longhands reset by later animation and transition shorthands': { code: '.a { «animation-timeline: view();» «transition-behavior: allow-discrete;» animation: spin 1s; transition: display 1s; }', messages: [/"animation" below resets "animation-timeline"/v, /"transition" below resets "transition-behavior"/v] },
-        'nested @starting-style overridden by a later declaration': { code: '.a { @starting-style { «opacity: 0;» scale: 0; } opacity: 1; }', messages: /"opacity" below overrides "opacity" in this @starting-style/v },
+        'all resets a normal starting value and preserves important and exempt declarations': { code: '.a { @starting-style { «opacity: 0;» scale: 0 !important; direction: rtl; unicode-bidi: isolate; --origin: 3; } all: unset; }', messages: /"all" below overrides "opacity" in this @starting-style/v },
         'top-level @starting-style overridden by a later shorthand rule for the same selector': { code: '@starting-style { .a { «background-color: red;» } } .a { background: blue; }', messages: /"background" below overrides "background-color" in this @starting-style/v },
     },
 });

@@ -246,7 +246,10 @@ const declarations = Rule.family(import.meta.url, {
                 const bound = pairs.filter(([target]) => target !== null && target !== undefined).length;
                 const steps = pairs.map((pair) => `const ${pair.map((side) => (side === null || side === undefined ? '' : sourceCode.getText(side))).join(' = ')};`);
                 const isStatement = parent.type === 'VariableDeclaration' && parent.kind === 'const' && parent.declarations.length === 1 && (parent.parent.type === 'BlockStatement' || parent.parent.type === 'Program');
-                const unpacked = isStatement && sourceCode.getCommentsInside(parent).length === 0 && (id.type !== 'ObjectPattern' || id.properties.length === bound) ? (fixer: Fixer) => fixer.replaceText(parent, steps.join('\n')) : undefined;
+                const unpacked =
+                    isStatement && (id.type !== 'ObjectPattern' || id.properties.length === bound) && sourceCode.getCommentsInside(parent).length === 0 && sourceCode.getDeclaredVariables(node).every((binding) => Scopes.reads(binding).every(({ range }) => range[0] >= parent.range[1]))
+                        ? (fixer: Fixer) => fixer.replaceText(parent, steps.join('\n'))
+                        : undefined;
                 return bound > 0 && (id.typeAnnotation ?? null) === null ? [{ node, messageId: bound < pairs.length ? 'dropped' : 'packed', data: { bound, count: pairs.length }, to: unpacked }] : [];
             },
         },

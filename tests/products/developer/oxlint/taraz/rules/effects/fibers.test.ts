@@ -4,9 +4,7 @@ import { testRule } from '#/test-rule';
 
 testRule('no-immediately-closed-fork', {
     valid: [
-        { name: 'accepts a fork whose fiber is joined', code: `import { Effect, Fiber } from 'effect'; Effect.scoped(Effect.flatMap(Effect.forkScoped(work), Fiber.join));` },
         { name: 'accepts a fork beside other work in its scope', code: `import { Effect } from 'effect'; Effect.scoped(Effect.gen(function* () { yield* Effect.forkScoped(background); yield* use(background); }));` },
-        { name: 'accepts a fork that starts immediately', code: `import { Effect } from 'effect'; Effect.scoped(Effect.forkScoped(work, { startImmediately: true }));` },
         { name: 'accepts a fork that inherits its interruption', code: `import { Effect } from 'effect'; work.pipe(Effect.forkScoped({ uninterruptible: 'inherit' }), Effect.scoped);` },
         { name: 'accepts a fork whose options a spread can replace', code: `import { Effect } from 'effect'; work.pipe(Effect.forkScoped({ startImmediately: false, ...options }), Effect.scoped);` },
         { name: 'accepts a fork whose option is a getter', code: `import { Effect } from 'effect'; Effect.succeed(1).pipe(Effect.forkScoped({ get startImmediately() { return false; } }), Effect.scoped);` },
@@ -17,7 +15,11 @@ testRule('no-immediately-closed-fork', {
         { name: 'accepts a held fork another function reads', code: `import { Effect, Fiber } from 'effect'; const open = Effect.forkScoped(work); keep(open); Effect.scoped(Effect.flatMap(open, Fiber.join));` },
     ],
     invalid: [
-        { name: 'reports direct Effect.scoped wrapping Effect.forkScoped', code: `import { Effect } from 'effect';\nEffect.scoped(Effect.forkScoped(work));`, errors: [{ messageId: 'closed', line: 2 }] },
+        {
+            name: 'reports a scoped fork that neither starts immediately nor joins its fiber',
+            code: `import { Effect, Fiber } from 'effect';\nEffect.scoped(Effect.forkScoped(work));\nEffect.scoped(Effect.forkScoped(work, { startImmediately: true }));\nEffect.scoped(Effect.flatMap(Effect.forkScoped(work), Fiber.join));`,
+            errors: [{ messageId: 'closed', line: 2 }],
+        },
         { name: 'reports piped forkScoped with uninterruptible false immediately closed by Effect.scoped', code: `import { Effect, pipe } from 'effect';\npipe(work, Effect.forkScoped({ uninterruptible: false }), Effect.scoped);`, errors: [{ messageId: 'closed', line: 2 }] },
         { name: 'reports method-piped forkScoped and scoped from effect/Effect', code: `import { forkScoped, scoped, sync } from 'effect/Effect';\nsync(run).pipe(forkScoped, scoped);`, errors: [{ messageId: 'closed', line: 2 }] },
         { name: 'reports curried forkScoped with startImmediately false wrapped in scoped', code: `import * as FX from 'effect/Effect';\nFX.scoped(FX.forkScoped({ startImmediately: false })(work));`, errors: [{ messageId: 'closed', line: 2 }] },

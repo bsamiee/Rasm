@@ -84,11 +84,15 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
             }),
             onSome: (peer) => Effect.succeed(Route.Linked({ peer })),
         });
+        const body = UxpPeer.Evaluate.wrapBody(code, found._tag === 'Linked' || found._tag === 'Unlinked');
         const { program, engine, offset } = Match.value(found).pipe(
-            Match.tag('Uxp', ({ script }) => ({ program: UxpPeer.Evaluate.wrapBody(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
-            Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(UxpPeer.Evaluate.wrapBody(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
-            Match.tag('Script', ({ around }) => ({ program: ExtendScript.program(UxpPeer.Evaluate.wrapBody(code, false), Option.getOrUndefined(around)), engine: undefined, offset: ExtendScript.offset })),
-            Match.orElse(() => ({ program: UxpPeer.Evaluate.wrapBody(code, true), engine: { targets: UxpManifest.engine }, offset: 0 })),
+            Match.tags({
+                Uxp: ({ script }) => ({ program: body, engine: { targets: UxpManifest.engine }, offset: script.offset }),
+                Acrobat: () => ({ program: AcrobatEnvelope.program(body), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset }),
+                Script: ({ around }) => ({ program: ExtendScript.program(body, Option.getOrUndefined(around)), engine: undefined, offset: ExtendScript.offset }),
+            }),
+            Match.tag('Linked', 'Unlinked', () => ({ program: body, engine: { targets: UxpManifest.engine }, offset: 0 })),
+            Match.exhaustive,
         );
         yield* declarations.check(row, program, bodyLine);
         const { code: lowered, map, origin } = yield* Effect.mapError(ExtendScript.lower(program, 'body.ts', engine), reline(bodyLine));

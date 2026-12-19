@@ -1,15 +1,11 @@
-import { assert, it } from '@effect/vitest';
+import { assert, it, layer } from '@effect/vitest';
 import { Operation } from '@rasm/metrics/operation';
-import { Array, Cause, Effect, Exit, Fiber, Metric, Schema, Stream, Struct } from 'effect';
+import { Cause, Effect, Exit, Fiber, Layer, Metric, Stream, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const QueryAttributes = Schema.Struct({ pool: Schema.optionalKey(Schema.Literals(['default', 'replica'])), table: Schema.optionalKey(Schema.NonEmptyString) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const query = Operation.make({ duration: Operation.duration('query.duration', { min: '100 millis', max: '1 second', precision: 0.35 }), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) }, { limits: { table: 16 }, attributes: { system: 'postgresql', pool: 'default' } });
+const query = Operation.make({ duration: Operation.duration('query.duration', { min: '100 millis', max: '1 second', precision: 0.35 }), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) }, { limits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
 
 const recorded = (attributes: Metric.Metric.AttributeSet) => Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), query.count.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
@@ -29,74 +25,71 @@ it.each([
     assert.strictEqual(Operation.errorType(cause, options), expected);
 });
 
-it.effect(
-    'records the seconds of an operation under its attributes, those of the call first',
-    Effect.fnUntraced(
-        function* () {
-            const operation = yield* query.measure(Effect.sleep('250 millis').pipe(Effect.as('rows')), QueryAttributes.make({ pool: 'replica', table: 'orders' })).pipe(Effect.forkChild);
+layer(
+    Layer.sync(Metric.MetricRegistry, () => new Map()),
+    { buildPerTest: true },
+)('operation metrics', (suite) => {
+    suite.effect(
+        'records elapsed seconds under call attributes and returns the successful value',
+        Effect.fnUntraced(function* () {
+            const operation = yield* query.measure(Effect.sleep('250 millis').pipe(Effect.as('rows')), { pool: 'replica', table: 'orders' }).pipe(Effect.forkChild);
             yield* TestClock.adjust('250 millis');
-            assert.strictEqual(yield* Fiber.join(operation), 'rows');
-            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'replica', table: 'orders' }), [{ count: 1, sum: 0.25 }, 1]);
-        },
-        Effect.provideService(Metric.MetricRegistry, new Map()),
-    ),
-);
+            assert.deepStrictEqual([yield* Fiber.join(operation), yield* recorded({ system: 'postgresql', pool: 'replica', table: 'orders' }), yield* recorded({ system: 'postgresql', pool: 'default', table: 'orders' })], ['rows', [{ count: 1, sum: 0.25 }, 1], [{ count: 0, sum: 0 }, 0]]);
+        }),
+    );
 
-it.effect(
-    'records a failed operation by its error and keeps the failure',
-    Effect.fnUntraced(
-        function* () {
+    suite.effect(
+        'records a failed operation by its error and keeps the failure',
+        Effect.fnUntraced(function* () {
             const error = { _tag: 'Unavailable', host: 'primary' };
             const operation = yield* query.measure(Effect.delay(Effect.fail(error), '2 seconds')).pipe(Effect.forkChild);
             yield* TestClock.adjust('2 seconds');
-            assert.deepStrictEqual(yield* Fiber.await(operation), Exit.fail(error));
-            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default', 'error.type': 'Unavailable' }), [{ count: 1, sum: 2 }, 1]);
-        },
-        Effect.provideService(Metric.MetricRegistry, new Map()),
-    ),
-);
+            assert.deepStrictEqual([yield* Fiber.await(operation), yield* recorded({ system: 'postgresql', pool: 'default', 'error.type': 'Unavailable' })], [Exit.fail(error), [{ count: 1, sum: 2 }, 1]]);
+        }),
+    );
 
-it.effect(
-    'records an interrupted operation until its interruption',
-    Effect.fnUntraced(
-        function* () {
+    suite.effect(
+        'records an interrupted operation until its interruption',
+        Effect.fnUntraced(function* () {
             const operation = yield* query.measure(Effect.never).pipe(Effect.forkChild);
             yield* TestClock.adjust('1 second');
             yield* Fiber.interrupt(operation);
             assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default', 'error.type': 'canceled' }), [{ count: 1, sum: 1 }, 1]);
-        },
-        Effect.provideService(Metric.MetricRegistry, new Map()),
-    ),
-);
+        }),
+    );
 
-it.effect(
-    'records a stream once, from its first pull to its end',
-    Effect.fnUntraced(
-        function* () {
+    suite.effect(
+        'records a stream once, from its first pull to its end',
+        Effect.fnUntraced(function* () {
             const pages = query.measureStream(Stream.make('first', 'second').pipe(Stream.mapEffect((page) => Effect.delay(Effect.succeed(page), '1 second'))));
             yield* TestClock.adjust('5 seconds');
             const operation = yield* pages.pipe(Stream.runCollect, Effect.forkChild);
             yield* TestClock.adjust('2 seconds');
-            assert.deepStrictEqual(yield* Fiber.join(operation), ['first', 'second']);
-            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default' }), [{ count: 1, sum: 2 }, 1]);
-        },
-        Effect.provideService(Metric.MetricRegistry, new Map()),
-    ),
-);
+            assert.deepStrictEqual(
+                [yield* Fiber.join(operation), yield* recorded({ system: 'postgresql', pool: 'default' })],
+                [
+                    ['first', 'second'],
+                    [{ count: 1, sum: 2 }, 1],
+                ],
+            );
+        }),
+    );
+});
 
 it.effect(
     'caps table cardinality per metric registry and overflows past the limit into _OTHER',
     Effect.fnUntraced(function* () {
-        const firstRegistry = yield* Effect.forEach(
-            Array.makeBy(17, (index) => `table-${index}`),
-            (table) => query.measure(Effect.void, { table }),
-            { discard: true },
-        ).pipe(
-            Effect.andThen(Effect.all({ admitted: recorded({ system: 'postgresql', pool: 'default', table: 'table-0' }), rejected: recorded({ system: 'postgresql', pool: 'default', table: 'table-16' }), overflow: recorded({ system: 'postgresql', pool: 'default', table: '_OTHER' }) })),
-            Effect.provideService(Metric.MetricRegistry, new Map()),
+        const run = (tables: readonly string[]) =>
+            Effect.forEach(tables, (table) => query.measure(Effect.void, { table }), { discard: true }).pipe(
+                Effect.andThen(Effect.forEach(['orders', 'items', 'sales', 'returns', '_OTHER'], (table) => recorded({ system: 'postgresql', pool: 'default', table }).pipe(Effect.map(([, count]) => count)))),
+                Effect.provideService(Metric.MetricRegistry, new Map()),
+            );
+        assert.deepStrictEqual(
+            [yield* run(['orders', 'items', 'sales', 'returns', 'orders']), yield* run(['sales'])],
+            [
+                [2, 1, 0, 0, 2],
+                [0, 0, 1, 0, 0],
+            ],
         );
-        const secondRegistry = yield* query.measure(Effect.void, { table: 'table-16' }).pipe(Effect.andThen(recorded({ system: 'postgresql', pool: 'default', table: 'table-16' })), Effect.provideService(Metric.MetricRegistry, new Map()));
-        assert.deepStrictEqual(firstRegistry, { admitted: [{ count: 1, sum: 0 }, 1], rejected: [{ count: 0, sum: 0 }, 0], overflow: [{ count: 1, sum: 0 }, 1] });
-        assert.deepStrictEqual(secondRegistry, [{ count: 1, sum: 0 }, 1]);
     }),
 );

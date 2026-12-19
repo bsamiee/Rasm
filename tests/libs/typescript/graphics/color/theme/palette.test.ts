@@ -3,7 +3,7 @@ import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
 import { Palette } from '@rasm/color/theme/palette';
 import { spaces } from 'colorjs.io/fn';
-import { Formatter, Result } from 'effect';
+import { Formatter, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,10 +31,9 @@ const channels = ({ value }: Palette['swatches'][number]) => Palette.Swatch.fiel
 
 describe(Palette, () => {
     it.each([
-        { name: 'a spot sRGB color', value: { _tag: 'Color', color: Color.of(spaces.sRGB, [1, 0.5, 0]) }, kind: 'spot', block: [24, 2, 0x41, 0, 0x52_47, 0x42_20, 0x3f_80, 0, 0x3f_00, 0, 0, 0, 1] },
-        { name: 'a process gray', value: { _tag: 'Gray', gray: 0.5 }, kind: 'process', block: [16, 2, 0x41, 0, 0x47_72, 0x61_79, 0x3f_00, 0, 2] },
-    ] as const)('exchanges $name as Adobe writes it in an ASE file', ({ value, kind, block }) => {
-        const palette = Palette.make({ swatches: [Palette.Swatch.make({ name: 'A', value, kind })] });
+        { name: 'a spot sRGB color', palette: ORANGE, block: [24, 2, 0x41, 0, 0x52_47, 0x42_20, 0x3f_80, 0, 0x3f_00, 0, 0, 0, 1] },
+        { name: 'a process gray', palette: Palette.make({ swatches: [Palette.Swatch.make({ name: 'A', value: { _tag: 'Gray', gray: 0.5 }, kind: 'process' })] }), block: [16, 2, 0x41, 0, 0x47_72, 0x61_79, 0x3f_00, 0, 2] },
+    ])('exchanges $name as Adobe writes it in an ASE file', ({ palette, block }) => {
         const file = bigEndian([0x41_53, 0x45_46, 1, 0, 0, 1, 1, 0, ...block]);
         assert.deepStrictEqual(Result.getOrThrow(palette.toAse()), file);
         assert.deepStrictEqual(Result.getOrThrow(Palette.fromAse(file)), palette);
@@ -71,7 +70,7 @@ describe(Palette, () => {
     });
 
     it('writes DTCG color tokens', () => {
-        assert.deepStrictEqual(Result.getOrThrow(ORANGE.toDtcg()), '{"A":{"$type":"color","$value":{"colorSpace":"srgb","components":[1,0.5,0],"hex":"#ff8000"}}}');
+        assert.deepStrictEqual(ORANGE.toDtcg().pipe(Result.getOrThrow, Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))), { A: { $type: 'color', $value: { colorSpace: 'srgb', components: [1, 0.5, 0], hex: '#ff8000' } } });
     });
 
     it('keeps kinds and device colors in DTCG under an extension key', () => {

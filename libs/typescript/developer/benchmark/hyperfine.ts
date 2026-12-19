@@ -1,6 +1,6 @@
 import { platform } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, Record, Schema } from 'effect';
+import { Array, Effect, Record, Result, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { BenchmarkError } from '#/errors';
 import { Suite } from '#/suite';
@@ -27,7 +27,7 @@ const Export = Schema.fromJsonString(Schema.Struct({ schema_version: Schema.Lite
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Hyperfine = {
-    measure: (
+    measure: Effect.fnUntraced(function* (
         command: readonly [string, ...string[]],
         {
             name,
@@ -45,37 +45,21 @@ const Hyperfine = {
             readonly input?: string | undefined;
             readonly output?: string | undefined;
         },
-    ) =>
-        Effect.fromResult(CommandLine.join(command)).pipe(
-            Effect.flatMap((line) =>
-                run(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...Record.toEntries<string, number | string | undefined>(flags).flatMap(([flag, value]) => Array.fromNullishOr(value).map((given) => `--${flag}=${given}`)), line], { cwd, env, extendEnv: false }),
-            ),
-            Effect.flatMap(({ stdout }) =>
-                BenchmarkError.decode(
-                    Export,
-                    name,
-                )(stdout).pipe(
-                    Effect.flatMap(({ results }) =>
-                        BenchmarkError.decode(
-                            Suite.fields.benchmarks,
-                            name,
-                        )(
-                            results.map(({ command: invoked, name: label = invoked, measurements }) => {
-                                const series = Record.map(METRICS, ({ scale }, key) => measurements.flatMap((row) => Array.fromNullishOr(row[key]?.value).map((value) => value * scale)));
-                                const findings = [
-                                    ...measurements.flatMap(({ exit_code }, index) => (exit_code === 0 ? [] : [`run ${index + 1} exited with ${exit_code ?? 'a signal'}`])),
-                                    ...Record.keys(Record.filter(series, ({ length }) => length > 0 && length < measurements.length)).map((key) => `${key} is missing from some runs`),
-                                ];
-                                const metrics = Record.fromEntries(
-                                    Record.toEntries(series).flatMap(([key, samples]) => (Array.isReadonlyArrayNonEmpty(samples) && samples.length === measurements.length ? [[METRICS[key].name, { ...METRICS[key].series, samples, rounds: Array.map(samples, (value) => [value] as const) }] as const] : [])),
-                                );
-                                return { name: label, metrics, ...(findings.length > 0 && { error: findings.join('; ') }) };
-                            }),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+    ) {
+        const line = yield* Effect.fromResult(CommandLine.join(command));
+        const supplied = Record.toEntries<string, number | string | undefined>(flags).flatMap(([flag, value]) => Array.fromNullishOr(value).map((given) => `--${flag}=${given}`));
+        const { stdout } = yield* run(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...supplied, line], { cwd, env, extendEnv: false });
+        const { results } = yield* BenchmarkError.decode(Export, name)(stdout);
+        const benchmarks = results.map(({ command: invoked, name: label = invoked, measurements }) => {
+            const [series, incomplete] = Array.partition(Record.toEntries(METRICS), ([key, metric]) => {
+                const samples = measurements.flatMap((row) => Array.fromNullishOr(row[key]?.value).map((value) => value * metric.scale));
+                return Array.isReadonlyArrayNonEmpty(samples) && samples.length === measurements.length ? Result.succeed([metric.name, { ...metric.series, samples, rounds: Array.map(samples, (value) => [value] as const) }] as const) : Result.fail(samples.length === 0 ? undefined : `${key} is missing from some runs`);
+            });
+            const findings = [...measurements.flatMap(({ exit_code }, index) => (exit_code === 0 ? [] : [`run ${index + 1} exited with ${exit_code ?? 'a signal'}`])), ...incomplete.filter((finding) => finding !== undefined)];
+            return { name: label, metrics: Record.fromEntries(series), ...(findings.length > 0 && { error: findings.join('; ') }) };
+        });
+        return yield* BenchmarkError.decode(Suite.fields.benchmarks, name)(benchmarks);
+    }),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

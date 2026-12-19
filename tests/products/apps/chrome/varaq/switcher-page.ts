@@ -7,17 +7,17 @@ import { Formatter, Schema } from 'effect';
 const decodeGlass = Schema.decodeUnknownPromise(Schema.Struct({ backgroundColor: Schema.String, backdropFilter: Schema.String, borderStyle: Schema.String }));
 
 class SwitcherPage {
-    static readonly test = ChromeExtension.test.extend<{ readonly switcher: SwitcherPage }>({ switcher: ({ page, extension }, use) => use(new SwitcherPage(page, extension, () => extension.liveWorker())) });
+    static readonly test = ChromeExtension.test.extend<{ readonly switcher: SwitcherPage }>({ switcher: ({ page, extension }, use) => use(new SwitcherPage(page, extension)) });
 
     readonly page: Page;
     readonly #extension: ChromeExtension;
-    readonly #worker: () => Promise<Worker>;
+    readonly #split: Worker | undefined;
     readonly host: Locator;
 
-    constructor(page: Page, extension: ChromeExtension, worker: () => Promise<Worker>) {
+    constructor(page: Page, extension: ChromeExtension, split?: Worker) {
         this.page = page;
         this.#extension = extension;
-        this.#worker = worker;
+        this.#split = split;
         this.host = page.locator('varaq-switcher');
     }
 
@@ -31,17 +31,21 @@ class SwitcherPage {
 
     async site(url: string, title: string) {
         const tab = await this.page.context().newPage();
-        await new SwitcherPage(tab, this.#extension, this.#worker).open({ url, title, body: `<h1>${title}</h1>` });
+        await new SwitcherPage(tab, this.#extension, this.#split).open({ url, title, body: `<h1>${title}</h1>` });
         return tab;
+    }
+
+    async #worker() {
+        return this.#split ?? this.#extension.liveWorker();
+    }
+
+    tabs(url: string) {
+        return this.#worker().then((worker) => worker.evaluate((pattern) => browser.tabs.query({ url: pattern }), url));
     }
 
     async activeUrl() {
         const worker = await this.#worker();
         return worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.url));
-    }
-
-    tabs(url: string) {
-        return this.#worker().then((worker) => worker.evaluate((pattern) => browser.tabs.query({ url: pattern }), url));
     }
 
     async popupPath() {
@@ -81,7 +85,7 @@ class SwitcherPage {
         const worker = await this.#extension.reload({ enableInIncognito: true });
         const [tab, split] = await Promise.all([context.waitForEvent('page'), context.waitForEvent('serviceworker', (candidate) => new URL(candidate.url()).host === this.#extension.id && candidate !== worker), worker.evaluate(() => browser.windows.create({ incognito: true, url: 'about:blank' }))]);
         await split.evaluate(() => browser.windows.getLastFocused().then(({ id }) => browser.windows.update(id ?? browser.windows.WINDOW_ID_NONE, { focused: true })));
-        const incognito = new SwitcherPage(tab, this.#extension, () => Promise.resolve(split));
+        const incognito = new SwitcherPage(tab, this.#extension, split);
         await incognito.open();
         return incognito;
     }

@@ -22,7 +22,6 @@ const tolerance = Duration.minutes(5);
 const label = /sha256|\bv1a?\b/v;
 const tail = /.{4}$/v;
 const standardSecret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
-const standardForeign = 'whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD';
 const standardId = 'msg_p5jXN8AQM9LWM0D4loKWxJek';
 const standardAt = 1_614_265_330;
 const standardBody = '{"test": 2432232314}';
@@ -30,7 +29,7 @@ const standardSigned = 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=';
 const ed25519Private = 'whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=';
 const ed25519Public = 'whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=';
 const ed25519Foreign = 'whsk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
-const providerBody = '{"fixture": "café", "count": 17}\n';
+const providerBody = encoder.encode('{"fixture": "café", "count": 17}\n');
 const providerAt = 1_731_705_121;
 const providerId = 'fixture-message-17';
 const endpointId = 'ep_interoperability_1';
@@ -38,7 +37,6 @@ const endpointId = 'ep_interoperability_1';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const postBytes = (bytes: Uint8Array) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(bytes, 'application/json'));
-const crowdStandard = (signed: string) => `v1,AAAA v9,BBBB ${signed} v1,CCCC`;
 const crowdKeyed = (signed: string) => `${signed.replace(',', ',v1=00ff,v0=abcd,')},v1=abcd`;
 const asSigning = <K extends { readonly _tag: 'Signing' | 'Verifying' }, E, R>(loaded: Effect.Effect<K, E, R>) =>
     Effect.filterOrFail(
@@ -50,32 +48,8 @@ const asSigning = <K extends { readonly _tag: 'Signing' | 'Verifying' }, E, R>(l
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect.each([
-    {
-        name: 'Standard Webhooks HMAC-SHA256',
-        source: 'https://github.com/standard-webhooks/standard-webhooks/blob/main/libraries/javascript/src/webhook.test.ts',
-        scheme: Scheme.standard,
-        secret: standardSecret,
-        verifyKey: standardSecret,
-        foreign: standardForeign,
-        id: standardId,
-        at: standardAt,
-        bytes: encoder.encode(standardBody),
-        signed: standardSigned,
-        crowded: crowdStandard,
-    },
-    {
-        name: 'Standard Webhooks raw 256-byte binary payload',
-        source: 'Standard Webhooks v1 HMAC-SHA256 over bytes 0x00..0xff',
-        scheme: Scheme.standard,
-        secret: standardSecret,
-        verifyKey: standardSecret,
-        foreign: standardForeign,
-        id: standardId,
-        at: standardAt,
-        bytes: Uint8Array.from({ length: 256 }, (_, index) => index),
-        signed: 'v1,sEcZ042G8Crqgxbybb3y0eDxQR3TcfYsk11I1XULhSI=',
-        crowded: crowdStandard,
-    },
+    { name: 'Standard Webhooks HMAC-SHA256', source: 'https://github.com/standard-webhooks/standard-webhooks/blob/main/libraries/javascript/src/webhook.test.ts', scheme: Scheme.standard, secret: standardSecret, signed: standardSigned },
+    { name: 'Standard Webhooks raw 256-byte binary payload', source: 'Standard Webhooks v1 HMAC-SHA256 over bytes 0x00..0xff', scheme: Scheme.standard, secret: standardSecret, bytes: Uint8Array.from({ length: 256 }, (_, index) => index), signed: 'v1,sEcZ042G8Crqgxbybb3y0eDxQR3TcfYsk11I1XULhSI=' },
     {
         name: 'Standard Webhooks Ed25519 v1a (RFC 8032 §7.1 test key)',
         source: 'RFC 8032 §7.1 / Standard Webhooks v1a',
@@ -83,34 +57,23 @@ it.effect.each([
         secret: ed25519Private,
         verifyKey: ed25519Public,
         foreign: ed25519Foreign,
-        id: standardId,
-        at: standardAt,
-        bytes: encoder.encode(standardBody),
         signed: 'v1a,fldxM4gAKugP6nnt1hdz3sgGfZ6d99nzrMFnZOELIxbzEHoVmAb2ADpkJK7zgPePmPsle0zV9jSeGlHFG2NVAw==',
-        crowded: crowdStandard,
     },
     {
         name: 'Svix',
         source: 'https://docs.svix.com/receiving/verifying-payloads/how-manual',
         scheme: Scheme.svix,
         secret: 'whsec_plJ3nmyCDGBKInavdOK15jsl',
-        verifyKey: 'whsec_plJ3nmyCDGBKInavdOK15jsl',
-        foreign: standardForeign,
         id: 'msg_loFOjxBNrRLzqYUf',
         at: 1_731_705_121,
         bytes: encoder.encode('{"event_type":"ping","data":{"success":true}}'),
         signed: 'v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=',
-        crowded: crowdStandard,
     },
     {
         name: 'GitHub',
         source: 'https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries',
         scheme: Scheme.github,
         secret: "It's a Secret to Everybody",
-        verifyKey: "It's a Secret to Everybody",
-        foreign: standardForeign,
-        id: standardId,
-        at: standardAt,
         bytes: encoder.encode('Hello, World!'),
         signed: 'sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17',
         crowded: (signed: string) => `sha256=00ff,${signed},sha256=abcd`,
@@ -120,9 +83,6 @@ it.effect.each([
         source: 'https://tailscale.com/kb/1213/webhooks',
         scheme: Scheme.tailscale,
         secret: 'tskey-webhook-kExample1CNTRL-0123456789abcdef',
-        verifyKey: 'tskey-webhook-kExample1CNTRL-0123456789abcdef',
-        foreign: standardForeign,
-        id: standardId,
         at: 1_663_781_880,
         bytes: encoder.encode('[{"timestamp":"2022-09-21T13:37:51.658918-04:00","version":1,"type":"test","tailnet":"example.com","message":"This is a test event","data":null}]'),
         signed: 't=1663781880,v1=1d3b2cdcad5c8c64af84284e332b174a087ebf35d68a417c46371ec97574d3f5',
@@ -133,9 +93,6 @@ it.effect.each([
         source: 'https://docs.stripe.com/webhooks/signature',
         scheme: Scheme.stripe,
         secret: 'whsec_stripeexamplesecret',
-        verifyKey: 'whsec_stripeexamplesecret',
-        foreign: standardForeign,
-        id: standardId,
         at: 1_492_774_577,
         bytes: encoder.encode('{"id":"evt_1","object":"event"}'),
         signed: 't=1492774577,v1=3c9d0dd9cf25b86ddd4ce4a4d6adbf58ea11e924b829fd7d28481310f7411b9e',
@@ -143,7 +100,7 @@ it.effect.each([
     },
 ])(
     'signs and verifies $name ($source) and refuses tampered, forged, or unsigned requests',
-    Effect.fnUntraced(function* ({ scheme, secret, verifyKey, foreign, id, at, bytes, signed, crowded }) {
+    Effect.fnUntraced(function* ({ scheme, secret, verifyKey = secret, foreign = 'whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD', id = standardId, at = standardAt, bytes = encoder.encode(standardBody), signed, crowded = (value: string) => `v1,AAAA v9,BBBB ${value} v1,CCCC` }) {
         const [signingKey, verifyingKey, foreignKey] = yield* Effect.all([asSigning(scheme.loadKey(Redacted.make(secret))), scheme.loadKey(Redacted.make(verifyKey)), asSigning(scheme.loadKey(Redacted.make(foreign)))]);
         yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
         const [ours, forged] = yield* Effect.all([scheme.sign([signingKey], postBytes(bytes), { nonce: id }), scheme.sign([foreignKey], postBytes(bytes), { nonce: id })]);
@@ -276,7 +233,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ scheme, secret, headers }) {
         yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
         const key = yield* scheme.loadKey(Redacted.make(secret));
-        const body = postBytes(encoder.encode(providerBody));
+        const body = postBytes(providerBody);
         const ours = yield* scheme.sign([key], body, { nonce: providerId });
         const reference = HttpClientRequest.setHeaders(body, headers);
         assert.include(ours.headers, headers);
@@ -307,7 +264,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
         const key = yield* Scheme.paddle.loadKey(Redacted.make('paddle-fixture-secret'));
-        const request = HttpClientRequest.setHeader(postBytes(encoder.encode(providerBody)), 'paddle-signature', 'ts=1731705121; h1=cc331b159f8aff5d45336ba410d251837eb9f306dcc21e4fac21f436380cc5f0');
+        const request = HttpClientRequest.setHeader(postBytes(providerBody), 'paddle-signature', 'ts=1731705121; h1=cc331b159f8aff5d45336ba410d251837eb9f306dcc21e4fac21f436380cc5f0');
         yield* Scheme.paddle.verify([key], HttpServerRequest.fromClientRequest(request), tolerance);
     }, Effect.provide(layer)),
 );
@@ -319,7 +276,7 @@ it.effect(
         const privateKey = yield* Signature.privateKey(Signature.ed25519, yield* Effect.fromResult(Hex.decode('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60')));
         const signingKey = yield* asSigning(Scheme.discord.loadKey(privateKey));
         const verifyingKey = yield* Scheme.discord.loadKey(Redacted.make('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'));
-        const body = postBytes(encoder.encode(providerBody));
+        const body = postBytes(providerBody);
         const headers = { 'x-signature-timestamp': '1731705121', 'x-signature-ed25519': '092b307f9717926a51d2761ac77b9ccca8c1bbf9f8784e1c06b180de3919c19df9447a2cb484452aeb8614dad1b8d2eb716190e94f886cc9f5510c255186b30f' };
         assert.include((yield* Scheme.discord.sign([signingKey], body, { nonce: providerId })).headers, headers);
         const reference = HttpClientRequest.setHeaders(body, headers);
@@ -338,7 +295,7 @@ it.effect.each([
     '$provider sends and accepts the documented token header',
     Effect.fnUntraced(function* ({ scheme, secret, headers }) {
         const key = yield* scheme.loadKey(Redacted.make(secret));
-        const body = postBytes(encoder.encode(providerBody));
+        const body = postBytes(providerBody);
         assert.include((yield* scheme.sign([key], body, { nonce: providerId })).headers, headers);
         yield* body.pipe(HttpClientRequest.setHeaders(headers), HttpServerRequest.fromClientRequest, (req) => scheme.verify([key], req, tolerance));
         const unsigned = yield* Effect.flip(scheme.verify([key], HttpServerRequest.fromClientRequest(body), tolerance));
@@ -355,7 +312,7 @@ it.effect.each([
     'accepts Bearer $name with queryAuth=$queryAuth',
     Effect.fnUntraced(function* ({ request, queryAuth }) {
         const key = yield* Scheme.bearer.loadKey(Redacted.make('bearer-fixture-token'));
-        const verified = yield* Scheme.bearer.verify([key], HttpServerRequest.fromClientRequest(request(postBytes(encoder.encode(providerBody)))), tolerance);
+        const verified = yield* Scheme.bearer.verify([key], HttpServerRequest.fromClientRequest(request(postBytes(providerBody))), tolerance);
         assert.strictEqual(verified.queryAuth, queryAuth);
     }, Effect.provide(layer)),
 );
@@ -368,7 +325,7 @@ it.effect.each([
     'refuses Bearer $name as $reason',
     Effect.fnUntraced(function* ({ request, reason }) {
         const key = yield* Scheme.bearer.loadKey(Redacted.make('bearer-fixture-token'));
-        const failure = yield* Effect.flip(Scheme.bearer.verify([key], HttpServerRequest.fromClientRequest(request(postBytes(encoder.encode(providerBody)))), tolerance));
+        const failure = yield* Effect.flip(Scheme.bearer.verify([key], HttpServerRequest.fromClientRequest(request(postBytes(providerBody))), tolerance));
         assertInstanceOf(failure, HttpSecurityError);
         assert.strictEqual(failure.reason._tag, reason);
     }, Effect.provide(layer)),

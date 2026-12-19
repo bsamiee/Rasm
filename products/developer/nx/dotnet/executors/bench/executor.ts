@@ -5,7 +5,7 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Effect, FileSystem, Order, Schema } from 'effect';
+import { Array, Effect, FileSystem, Order, Schema } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 
@@ -58,21 +58,24 @@ const bench = Object.assign(
                         const invocation = platform === 'darwin' ? (['caffeinate', '-dims', ...program] as const) : program;
                         yield* run(invocation, { cwd: dirname(manifest), env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
                         const paths = yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLE_MARKER}*.json}`, { root: folder });
-                        const grouped = Map.groupBy(paths, (path) => path.slice(0, path.endsWith(FULL_REPORT) ? -FULL_REPORT.length : path.lastIndexOf(SAMPLE_MARKER)));
+                        const grouped = Map.groupBy(
+                            paths.values().map((path) => join(folder, path)),
+                            (path) => path.slice(0, path.endsWith(FULL_REPORT) ? -FULL_REPORT.length : path.lastIndexOf(SAMPLE_MARKER)),
+                        );
                         yield* grouped.size > 0 ? Effect.void : BenchmarkError.of({ _tag: 'Missing', expected: `${folder}/**/*${FULL_REPORT}` }, node.name);
-                        const read = (relative: string) => Effect.map(fs.readFileString(join(folder, relative)), (text) => ({ file: join(folder, relative), text }));
                         return yield* Effect.forEach(
                             [...grouped].toSorted(([left], [right]) => Order.String(left, right)),
                             Effect.fnUntraced(function* ([prefix, files]) {
                                 const report = `${prefix}${FULL_REPORT}`;
-                                yield* files.includes(report) ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [join(folder, report)] }, node.name);
-                                const [doc, companions] = yield* Effect.all([
-                                    read(report),
-                                    Effect.forEach(
-                                        files.filter((file) => file !== report),
-                                        read,
-                                    ),
-                                ]);
+                                const [doc, ...companions] = yield* files.includes(report)
+                                    ? Effect.forEach(
+                                          Array.prepend(
+                                              Array.filter(files, (file) => file !== report),
+                                              report,
+                                          ),
+                                          (file) => Effect.map(fs.readFileString(file), (text) => ({ file, text })),
+                                      )
+                                    : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [report] }, node.name);
                                 return { ...doc, companions, ...(frameworks.length > 1 && { framework }) };
                             }),
                         );

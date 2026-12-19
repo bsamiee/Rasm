@@ -1,16 +1,15 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { ZipFile } from 'node:zlib';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, expect, makeMethods, vi } from '@effect/vitest';
 import blender from '@rasm/nx-blender';
 import { pack } from '@rasm/nx-blender/executors/pack/executor';
-import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Context, Effect, FileSystem, Layer, Record } from 'effect';
+import { Context, Effect, FileSystem, Formatter, Layer, Record, Stream } from 'effect';
+import { Zip } from 'effect/encoding';
 import { HttpRouter, HttpServer, HttpStaticServer } from 'effect/http';
 
 const it = makeMethods(Workspace.it);
@@ -19,21 +18,27 @@ const it = makeMethods(Workspace.it);
 
 const PLUGIN = import.meta.resolve('@rasm/nx-blender/package.json');
 const IGNORED = 'node_modules\ncache\nindex\npacked\n';
-const MANIFEST = 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nname = "Marker Tools"\ntagline = "Marks points"\nmaintainer = "Studio"\ntype = "add-on"\nblender_version_min = "5.0.0"\nlicense = ["SPDX:GPL-3.0-or-later"]\n';
+const SOURCES = { 'blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nname = "Marker Tools"\ntagline = "Marks points"\nmaintainer = "Studio"\ntype = "add-on"\nblender_version_min = "5.0.0"\nlicense = ["SPDX:GPL-3.0-or-later"]\n', '__init__.py': '' };
 const LINUX = 'shapes-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl';
 const MACOS = 'shapes-1.0.0-cp313-cp313-macosx_11_0_arm64.whl';
 const BUNDLED = 'numpy_core-2.0.0-py3-none-any.whl';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const pyproject = (name: string, dependencies: readonly string[] = [], python = '==3.13.*') => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "${python}"\ndependencies = [${dependencies.map((each) => `"${each}"`).join(', ')}]\n`;
+const pyproject = (name: string, dependencies: readonly string[] = [], python = '==3.13.*') => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "${python}"\ndependencies = ${Formatter.formatJson(dependencies)}\n`;
+const extension = (root: string, project?: string) => ({ ...Record.mapEntries(SOURCES, (content, path) => [join(root, path), content]), ...(project !== undefined && { [join(root, 'pyproject.toml')]: project }) });
 
-const lock = (workspace: Workspace, folder: string) => execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
+const lock = (workspace: Workspace, cwd: string) =>
+    Effect.callback<void, Error>((resume) => {
+        const child = execFile(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, cwd) }), (error) => resume(error === null ? Effect.void : Effect.fail(error)));
+        return Effect.asVoid(Effect.sync(() => child.kill()));
+    });
 
 const entries = (archive: string) =>
-    Effect.acquireDisposable(Effect.sync(() => ZipFile.openSync(archive))).pipe(
-        Effect.map((zip) => [...zip.keys()].toSorted()),
-        Effect.scoped,
+    Stream.sync(() => readFileSync(archive)).pipe(
+        Stream.pipeThroughChannel(Zip.decode()),
+        Stream.mapEffect(({ header, body }) => Stream.mkUint8Array(body).pipe(Effect.map((bytes) => [header.path, bytes] as const))),
+        Stream.runCollect,
     );
 
 const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string> = {}) {
@@ -46,10 +51,12 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
         const path = `index/files/${file}`;
         return Effect.promise(() => workspace.zip(path, { ...wheel, [`${metadata}/RECORD`]: record })).pipe(Effect.map(() => ({ name, sha256: hash('sha256', readFileSync(join(workspace.root, path)), 'hex'), file })));
     });
-    const pages = Map.groupBy(links, ({ name }) => name);
-    pages.forEach((wheels, name) => {
-        workspace.write({ [`index/simple/${name.replace('_', '-')}/index.html`]: wheels.map(({ file, sha256 }) => `<a href="/files/${file}#sha256=${sha256}">${file}</a>`).join('\n') });
-    });
+    workspace.write(
+        Record.fromIterableWith(
+            Map.groupBy(links, ({ name }) => name),
+            ([name, wheels]) => [`index/simple/${name.replace('_', '-')}/index.html`, wheels.map(({ file, sha256 }) => `<a href="/files/${file}#sha256=${sha256}">${file}</a>`).join('\n')],
+        ),
+    );
     const server = HttpRouter.serve(HttpStaticServer.layer({ root: join(workspace.root, 'index') }), { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest));
     const services = yield* Layer.build(server);
     const url = new URL('simple/', HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address)).href;
@@ -58,12 +65,10 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
         .write({
             '.gitignore': IGNORED,
             'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0", "shapes>=1,<2"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
-            'apps/marker/blender_manifest.toml': MANIFEST,
-            'apps/marker/__init__.py': '',
-            'apps/marker/pyproject.toml': pyproject('marker-tools', ['shapes', 'numpy-core']),
+            ...extension('apps/marker', pyproject('marker-tools', ['shapes', 'numpy-core'])),
             ...files,
         });
-    lock(workspace, 'environment');
+    yield* lock(workspace, 'environment');
     const graph = yield* Effect.promise(() => workspace.graph(blender, { outputPath: 'packed', wheelStore: 'cache/wheels' }));
     const task = { graph, project: 'marker-tools', target: 'pack' };
     const fs = Context.get(services, FileSystem.FileSystem);
@@ -82,8 +87,8 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
 
 describe('archive', () => {
     it('holds the sources of an extension whose folder is also a glob, at the one path its target declares', async ({ workspace }) => {
-        workspace.install(PLUGIN).write({ '.gitignore': IGNORED, 'apps[1]/blender_manifest.toml': MANIFEST, 'apps[1]/__init__.py': '', 'apps[1]/panels/mark.py': '', 'apps[1]/pyproject.toml': pyproject('marker-tools') });
-        lock(workspace, 'apps[1]');
+        workspace.install(PLUGIN).write({ '.gitignore': IGNORED, ...extension('apps[1]', pyproject('marker-tools')), 'apps[1]/panels/mark.py': '' });
+        await Effect.runPromise(lock(workspace, 'apps[1]'));
         const task = { graph: await workspace.graph(blender, { outputPath: 'packed/{projectName}' }), project: 'marker-tools', target: 'pack' };
 
         await workspace.execute(pack, task);
@@ -91,11 +96,16 @@ describe('archive', () => {
         const archive = 'packed/marker-tools/marker_tools-1.2.3.zip';
 
         expect([...workspace.cached(task)]).toStrictEqual([archive]);
-        await expect(entries(join(workspace.root, archive)).pipe(Effect.runPromise)).resolves.toStrictEqual(['__init__.py', 'blender_manifest.toml', 'panels/mark.py']);
+        await expect(
+            entries(join(workspace.root, archive)).pipe(
+                Effect.map((files) => files.map(([path]) => path).toSorted()),
+                Effect.runPromise,
+            ),
+        ).resolves.toStrictEqual(['__init__.py', 'blender_manifest.toml', 'panels/mark.py']);
     });
 
     it('replaces earlier versions and keeps unrelated files for an extension with no pyproject.toml', async ({ workspace }) => {
-        workspace.install(PLUGIN).write({ '.gitignore': 'node_modules\n*.zip\n', 'apps/marker/blender_manifest.toml': MANIFEST, 'apps/marker/__init__.py': '', 'apps/marker/marker_tools-1.2.2.zip': 'earlier', 'apps/marker/other_tools-1.2.2.zip': 'unrelated' });
+        workspace.install(PLUGIN).write({ '.gitignore': 'node_modules\n*.zip\n', ...extension('apps/marker'), 'apps/marker/marker_tools-1.2.2.zip': 'earlier', 'apps/marker/other_tools-1.2.2.zip': 'unrelated' });
         const graph = await workspace.graph(blender);
 
         await workspace.execute(pack, { graph, project: 'marker_tools', target: 'pack' });
@@ -104,8 +114,8 @@ describe('archive', () => {
     });
 
     it('is refused for a Python range wider than the one minor Blender bundles', async ({ workspace }) => {
-        workspace.install(PLUGIN).write({ '.gitignore': IGNORED, 'apps/marker/blender_manifest.toml': MANIFEST, 'apps/marker/__init__.py': '', 'apps/marker/pyproject.toml': pyproject('marker-tools', [], '>=3.13') });
-        lock(workspace, 'apps/marker');
+        workspace.install(PLUGIN).write({ '.gitignore': IGNORED, ...extension('apps/marker', pyproject('marker-tools', [], '>=3.13')) });
+        await Effect.runPromise(lock(workspace, 'apps/marker'));
         const graph = await workspace.graph(blender, { outputPath: 'packed' });
 
         await expect(workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' })).rejects.toThrow(/single Python minor/v);
@@ -121,7 +131,14 @@ describe('registry wheels', () => {
 
             const sources = ['__init__.py', 'blender_manifest.toml'];
             const packed = yield* Effect.all({ linux: entries(join(workspace.root, 'packed/marker_tools-1.2.3-linux_x64.zip')), macos: entries(join(workspace.root, 'packed/marker_tools-1.2.3-macos_arm64.zip')) });
-            assert.deepStrictEqual(packed, { linux: [...sources, `wheels/${LINUX}`], macos: [...sources, `wheels/${MACOS}`] });
+            assert.deepStrictEqual(
+                Record.map(packed, (files) => files.map(([path]) => path).toSorted()),
+                { linux: [...sources, `wheels/${LINUX}`], macos: [...sources, `wheels/${MACOS}`] },
+            );
+            assert.deepStrictEqual(
+                Record.map(packed, (files) => files.filter(([path]) => path.startsWith('wheels/')).map(([, bytes]) => hash('sha256', bytes, 'hex'))),
+                { linux: [hash('sha256', readFileSync(join(workspace.root, 'index/files', LINUX)), 'hex')], macos: [hash('sha256', readFileSync(join(workspace.root, 'index/files', MACOS)), 'hex')] },
+            );
             assert.deepStrictEqual(yield* stored, locked);
         }),
     );
@@ -180,25 +197,23 @@ describe('workspace libraries', () => {
             .write({
                 '.gitignore': `${IGNORED}built\n`,
                 'environment/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../apps/*", "../libs/*"]\n\n[tool.uv.sources]\nprebuilt-lib = { workspace = true }\nfresh-lib = { workspace = true }\n',
-                'apps/marker/blender_manifest.toml': MANIFEST,
-                'apps/marker/__init__.py': '',
+                ...extension('apps/marker', pyproject('marker-tools', ['prebuilt-lib', 'fresh-lib'])),
                 'apps/marker/project.json': '{ "implicitDependencies": ["prebuilt-lib"] }',
-                'apps/marker/pyproject.toml': pyproject('marker-tools', ['prebuilt-lib', 'fresh-lib']),
                 'libs/fresh/pyproject.toml': library('fresh'),
                 'libs/fresh/demo/fresh/__init__.py': 'ORIGIN = "source"\n',
                 'libs/prebuilt/project.json': '{ "name": "prebuilt-lib", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/built"] } } }',
                 'libs/prebuilt/pyproject.toml': library('prebuilt'),
                 'libs/prebuilt/demo/prebuilt/__init__.py': 'ORIGIN = "build"\n',
             });
-        lock(workspace, 'environment');
+        await Effect.runPromise(lock(workspace, 'environment'));
         execFileSync(...workspace.spawned('uv', ['build', 'libs/prebuilt', '--wheel', '--quiet', '--no-create-gitignore', '--out-dir', 'built']));
         const graph = await workspace.write({ 'libs/prebuilt/demo/prebuilt/__init__.py': 'ORIGIN = "source"\n' }).graph(blender, { outputPath: 'packed' });
 
         await workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' });
 
         const archive = join(workspace.root, 'packed/marker_tools-1.2.3.zip');
-        const origins = await Effect.all({ prebuilt: ZipArchive.read(archive, 'demo/prebuilt/__init__.py'), fresh: ZipArchive.read(archive, 'demo/fresh/__init__.py') }).pipe(Effect.runPromise);
+        const origins = Record.fromEntries(await Effect.runPromise(entries(archive)));
 
-        expect([origins.prebuilt, origins.fresh].map((bytes) => new TextDecoder().decode(bytes))).toStrictEqual(['ORIGIN = "build"\n', 'ORIGIN = "source"\n']);
+        expect(['demo/prebuilt/__init__.py', 'demo/fresh/__init__.py'].map((path) => new TextDecoder().decode(origins[path]))).toStrictEqual(['ORIGIN = "build"\n', 'ORIGIN = "source"\n']);
     });
 });

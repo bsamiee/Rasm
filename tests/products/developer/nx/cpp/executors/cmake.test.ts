@@ -13,16 +13,17 @@ const LAUNCHER = 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-err
 
 describe('cmake executor', () => {
     test.for([
-        { case: 'a list file dropped a target since', change: (root: string) => rmSync(join(root, 'unused'), { force: true }), files: { 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n' } },
-        { case: 'the build folder is gone, as a restored graph leaves it', change: (root: string) => rmSync(join(root, 'build'), { recursive: true }), files: {} },
-    ])('builds from the graph an earlier configure gave where $case', async ({ change, files }, { workspace, configured }) => {
+        { case: 'a list file dropped a target since', extra: false, files: { 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n' } },
+        { case: 'the build folder is gone, as a restored graph leaves it', extra: true, change: (root: string) => rmSync(join(root, 'build'), { recursive: true }), files: {} },
+    ])('builds from the graph an earlier configure gave where $case', async ({ change, files, extra }, { workspace, configured }) => {
         const graph = await configured(TREE);
         workspace.write(files);
-        change(workspace.root);
+        change?.(workspace.root);
 
         const { success } = await workspace.execute(runCmake, { graph, project: 'core', target: 'build' });
 
         expect([success, existsSync(join(workspace.root, 'build/default/core/libcore.a'))]).toStrictEqual([true, true]);
+        expect(existsSync(join(workspace.root, 'build/default/core/libextra.a'))).toBe(extra);
     });
 
     test('applies the fixes the fix preset exports to the sources, for a language it learned to check since the graph', async ({ workspace, configured }) => {

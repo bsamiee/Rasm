@@ -24,12 +24,7 @@ UxpPlugin.serve({
     connect: (manifest) =>
         UxpPeer.connect(manifest, {
             application: InDesign.use(({ app }) => Effect.tryPromise({ try: () => app.fullName, catch: ObjectModelError.refused('application fullName') })).pipe(Effect.flatMap(decodeApplication), Effect.map(Struct.get('url'))),
-            group: UxpPeer.Render.merge(InterfaceDescription.Rpcs, PeerTools.Rpcs),
-            handlers: Layer.mergeAll(
-                InDesignTools,
-                UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file.nativePath))),
-                described.handlers,
-            ),
+            protocol: [UxpPeer.Render.bind((target) => UxpHost.renderFile((file) => render(target, file.nativePath))), [InterfaceDescription.Rpcs, described.handlers], [PeerTools.Rpcs, InDesignTools]],
             events: Stream.merge(
                 events(({ app, Document }) => [app, [Document.AFTER_OPEN, Document.AFTER_SAVE, Document.BEFORE_CLOSE]]).pipe(
                     Stream.filterMap(({ eventType, target }) => (InDesign.document(target) ? Result.succeed({ name: eventType, target: Option.some(target.toSpecifier()), detail: Option.none() }) : Result.failVoid)),

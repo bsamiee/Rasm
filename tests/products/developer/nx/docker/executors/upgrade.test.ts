@@ -11,7 +11,7 @@ import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PINNED = `sha256:${'1'.repeat(64)}`;
-const SERVED = `sha256:${'2'.repeat(64)}`;
+const DIGESTS: Record.ReadonlyRecord<string, string> = { 'database:19.1-alpine3.25': `sha256:${'2'.repeat(64)}`, 'debian:13.8-slim': `sha256:${'3'.repeat(64)}`, 'alpine:3.25': `sha256:${'4'.repeat(64)}` };
 const TAGS: Record.ReadonlyRecord<string, readonly string[]> = {
     postgres: ['17.2', '17.9', '17.10', '18', '18.1-alpine3.25', 'latest'],
     alpine: ['3.24', '3.25', '3.25.1', 'edge'],
@@ -38,7 +38,15 @@ const it = makeMethods(
                             Effect.map(({ name = '' }) => Option.match(Record.get(TAGS, name), { onNone: () => HttpServerResponse.empty({ status: 404 }), onSome: (tags) => HttpServerResponse.jsonUnsafe({ name, tags }) })),
                         ),
                     ),
-                    HttpRouter.add('*', '/v2/:name/manifests/:tag', HttpServerResponse.empty({ status: 200, headers: { 'content-type': 'application/vnd.oci.image.index.v1+json', 'docker-content-digest': SERVED } })),
+                    HttpRouter.add(
+                        '*',
+                        '/v2/:name/manifests/:tag',
+                        HttpRouter.params.pipe(
+                            Effect.map(({ name, tag }) =>
+                                Option.match(Record.get(DIGESTS, `${name}:${tag}`), { onNone: () => HttpServerResponse.empty({ status: 404 }), onSome: (digest) => HttpServerResponse.empty({ status: 200, headers: { 'content-type': 'application/vnd.oci.image.index.v1+json', 'docker-content-digest': digest } }) }),
+                            ),
+                        ),
+                    ),
                 );
                 const services = yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest)));
                 const { host } = new URL(HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address));
@@ -64,7 +72,7 @@ it.live('moves each image pin to the newest tag its registry lists in the form o
     Effect.gen(function* () {
         const host = yield* registry();
         const images = { numbered: `${host}/postgres:17.2`, suffixed: `${host}/database:19.0-alpine3.24@${PINNED}`, prefixed: `${host}/gateway:v2.3.1`, newest: `${host}/debian:13.8-slim@${PINNED}`, untagged: `${host}/alpine` };
-        const moved = { numbered: `${host}/postgres:17.10`, suffixed: `${host}/database:19.1-alpine3.25@${SERVED}`, prefixed: `${host}/gateway:v2.4.0`, newest: `${host}/debian:13.8-slim@${SERVED}`, untagged: `${host}/alpine` };
+        const moved = { numbered: `${host}/postgres:17.10`, suffixed: `${host}/database:19.1-alpine3.25@sha256:${'2'.repeat(64)}`, prefixed: `${host}/gateway:v2.4.0`, newest: `${host}/debian:13.8-slim@sha256:${'3'.repeat(64)}`, untagged: `${host}/alpine` };
 
         const { written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest(images) }));
 
@@ -80,7 +88,7 @@ it.live('moves the images of FROM instructions, leaving build stages, scratch, a
 
         const { written } = yield* Effect.promise(() => upgraded({ 'stack/Dockerfile': dockerfile('3.24', PINNED) }));
 
-        assert.deepStrictEqual(written, { 'stack/Dockerfile': dockerfile('3.25', SERVED) });
+        assert.deepStrictEqual(written, { 'stack/Dockerfile': dockerfile('3.25', `sha256:${'4'.repeat(64)}`) });
     }),
 );
 

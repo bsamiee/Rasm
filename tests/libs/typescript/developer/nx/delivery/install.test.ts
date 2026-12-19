@@ -89,7 +89,11 @@ describe('install', () => {
 
         const failures = await Promise.all([run([[at('first'), at('dest/app')]]), run([[at('second'), at('dest/app')]])]);
 
+        const first = { 'a.txt': 'first', 'b.txt': 'first' };
+        const second = { 'a.txt': 'second', 'c.txt': 'second' };
+
         expect(failures).toStrictEqual([undefined, undefined]);
-        expect([read('first'), read('second')]).toContainEqual(read('dest/app'));
+        expect([first, second]).toContainEqual(read('dest/app'));
+        expect([read('first'), read('second')]).toStrictEqual([first, second]);
     });
 });

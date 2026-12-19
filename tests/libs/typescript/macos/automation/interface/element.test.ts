@@ -4,12 +4,17 @@ import { Result, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decode = Schema.decodeSync(Element.Shortcut);
+const encode = Schema.encodeSync(Element.Shortcut);
+const read = Schema.decodeUnknownResult(Element.Shortcut);
+
 describe('Element.Shortcut', () => {
     it.each(['👩‍🎨', 'a\u0308', 'tab', 'f1', 'f19', 0, 65_535] as const)('reads %s as one key without modifiers', (key) => {
-        assert.deepStrictEqual(Schema.decodeSync(Element.Shortcut)({ key }), { key, modifiers: [] });
+        assert.deepStrictEqual(decode({ key }), { key, modifiers: [] });
+        assert.deepStrictEqual(encode({ key, modifiers: ['option', 'shift'] }), { key, modifiers: ['option', 'shift'] });
     });
 
-    it.each(['', 'ab', 'f0', 'f20', -1, 65_536])('refuses %s as a key', (key) => {
-        assert.include(Schema.decodeResult(Element.Shortcut)({ key }).pipe(Result.flip, Result.getOrThrow).message, 'key');
+    it.each(['', 'a\u0308b', '👩‍🎨👨‍🎨', 'f0', 'f20', -1, 65_536])('refuses %s as a key', (key) => {
+        assert.include(read({ key }).pipe(Result.flip, Result.getOrThrow).message, 'key');
     });
 });

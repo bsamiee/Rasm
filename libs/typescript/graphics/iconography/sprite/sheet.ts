@@ -22,8 +22,8 @@ interface RewriteContext {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const DEFINITION_ELEMENTS = new Set(['defs', ...['nonRendering', 'paintServer'].flatMap((group) => [...(_collections.elemsGroups[group] ?? [])])]).difference(new Set(['symbol']));
+const SPRITE_ATTRIBUTES = { xmlns: 'http://www.w3.org/2000/svg', width: '0', height: '0', 'aria-hidden': 'true', style: 'position:absolute;width:0;height:0;overflow:hidden' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -93,7 +93,7 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                         const styles = new Map(sheets.map(([element, sheet]) => [element, rewriteCssAst(sheet, ctx)] as const));
                         const defs = rewriteChildren(hoistedChildren, ctx, styles);
                         return {
-                            bindings: [root, ...hoisted].flatMap(({ namespaces }) => Record.toEntries(bindingsOf(namespaces)).flatMap(([namespace, uri]) => (namespace.length > 0 && uri === SVG_NS ? [] : [{ subject: name, attribute: namespace.length === 0 ? 'xmlns' : `xmlns:${namespace}`, uri }]))),
+                            bindings: [root, ...hoisted].flatMap(({ namespaces }) => Record.toEntries(bindingsOf(namespaces)).flatMap(([namespace, uri]) => (namespace.length > 0 && uri === SPRITE_ATTRIBUTES.xmlns ? [] : [{ subject: name, attribute: namespace.length === 0 ? 'xmlns' : `xmlns:${namespace}`, uri }]))),
                             defs: Array.isReadonlyArrayNonEmpty(defs) && styles.values().some(([, scopesHoisted]) => scopesHoisted) ? [{ name: 'g', attributes: { id: ctx.hoistedGroup }, children: defs }] : defs,
                             symbol: {
                                 name: 'symbol',
@@ -106,18 +106,14 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                 });
             }),
         );
-        const bindings = [{ subject: 'sprite', attribute: 'xmlns', uri: SVG_NS }, ...extracted.flatMap(Struct.get('bindings'))];
+        const bindings = [{ subject: 'sprite', attribute: 'xmlns', uri: SPRITE_ATTRIBUTES.xmlns }, ...extracted.flatMap(Struct.get('bindings'))];
         const declarations = Record.map(Array.groupBy(bindings, Struct.get('attribute')), ([{ uri }]) => uri);
         yield* Array.findFirst(bindings, ({ attribute, uri }) => declarations[attribute] !== uri).pipe(
             Option.map(({ subject, attribute }) => IconographyError.of({ _tag: 'Conflict', key: attribute }, subject)),
             Effect.transposeOption,
         );
         const svg = yield* Stream.fromArray(
-            Xml.toEvents({
-                name: 'svg',
-                attributes: { ...declarations, width: '0', height: '0', 'aria-hidden': 'true', style: 'position:absolute;width:0;height:0;overflow:hidden' },
-                children: [...Array.match(extracted.flatMap(Struct.get('defs')), { onEmpty: () => [], onNonEmpty: (children) => [{ name: 'defs', attributes: {}, children }] }), ...extracted.map(Struct.get('symbol'))],
-            }),
+            Xml.toEvents({ name: 'svg', attributes: { ...declarations, ...SPRITE_ATTRIBUTES }, children: [...Array.match(extracted.flatMap(Struct.get('defs')), { onEmpty: () => [], onNonEmpty: (children) => [{ name: 'defs', attributes: {}, children }] }), ...extracted.map(Struct.get('symbol'))] }),
         ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
         return SpriteSheet.make({ svg, symbols: Record.fromEntries(validated.map(({ name, symbolId, master: { viewBox } }) => [name, SpriteSymbol.make({ id: symbolId, viewBox: [viewBox.x, viewBox.y, viewBox.width, viewBox.height] })] as const)) });
     });
@@ -132,7 +128,7 @@ const writeKeyframeName = (node: Identifier | StringNode, { prefix }: RewriteCon
 const uniqueString = (candidateAt: (salt: string) => string, collides: Predicate.Predicate<string>, attempt = 0): string => Option.getOrElse(Option.liftPredicate(candidateAt(attempt === 0 ? '' : `_${attempt}`), Predicate.not(collides)), () => uniqueString(candidateAt, collides, attempt + 1));
 const tokensOf = (value: string): readonly string[] => value.match(/\S+/gv) ?? [];
 const idOf = (element: Xml.Element) => Option.filter(Xml.attribute(element, '', 'id'), (id) => id.length > 0);
-const unprefixSvg = ({ name, namespace, localName }: Xml.Element): string => (namespace === SVG_NS ? (localName ?? name) : name);
+const unprefixSvg = ({ name, namespace, localName }: Xml.Element): string => (namespace === SPRITE_ATTRIBUTES.xmlns ? (localName ?? name) : name);
 const bindingsOf = (scope: Xml.Namespaces | undefined): Record.ReadonlyRecord<string, string> => UndefinedOr.match(scope, { onUndefined: () => ({}), onDefined: ({ declarations, parent }) => ({ ...bindingsOf(parent), ...declarations }) });
 const hasHoistedId = (nodes: readonly CssNode[], { hoistedIds }: RewriteContext): boolean => Array.takeWhile(nodes, (node) => node.type !== 'Combinator').some((node) => node.type === 'IdSelector' && hoistedIds.has(ident.decode(node.name)));
 

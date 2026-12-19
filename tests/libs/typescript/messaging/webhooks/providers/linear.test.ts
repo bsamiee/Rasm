@@ -4,13 +4,15 @@ import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { Linear } from '@rasm/webhooks/providers/linear';
 import { Receiver } from '@rasm/webhooks/receiver';
-import { DateTime, Effect, Redacted } from 'effect';
+import { DateTime, Effect, Redacted, Schema } from 'effect';
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
+const encodeWire = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
+const envelope = { organizationId: 'org-1', webhookId: 'wh-1', createdAt: '2023-11-14T22:13:20.000Z', webhookTimestamp: 1_700_000_001_000 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,30 +24,16 @@ const signed = HttpClientRequest.post('https://hooks.test/linear', { headers: { 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect.each([
-    {
-        type: 'Issue',
-        action: 'create',
-        wire: '{"type":"Issue","action":"create","data":{"id":"iss-1"},"actor":null,"updatedFrom":null,"url":null,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000001000}',
-        expected: { type: 'Issue', action: 'create', data: { id: 'iss-1' }, actor: null, updatedFrom: null, url: null },
-    },
-    {
-        type: 'IssueSLA',
-        action: 'breach',
-        wire: '{"type":"IssueSLA","action":"breach","issueData":{"id":"iss-2"},"url":null,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000001000}',
-        expected: { type: 'IssueSLA', action: 'breach', issueData: { id: 'iss-2' }, url: null },
-    },
-    {
-        type: 'PermissionChange',
-        action: 'update',
-        wire: '{"type":"PermissionChange","action":"update","appUserId":"u-1","oauthClientId":"c-1","addedTeamIds":["t-1"],"removedTeamIds":[],"canAccessAllPublicTeams":false,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000001000}',
-        expected: { type: 'PermissionChange', action: 'update', appUserId: 'u-1', oauthClientId: 'c-1', addedTeamIds: ['t-1'], removedTeamIds: [], canAccessAllPublicTeams: false },
-    },
+    { type: 'Issue', action: 'create', data: { id: 'iss-1' }, actor: null, updatedFrom: null, url: null },
+    { type: 'IssueSLA', action: 'breach', issueData: { id: 'iss-2' }, url: null },
+    { type: 'PermissionChange', action: 'update', appUserId: 'u-1', oauthClientId: 'c-1', addedTeamIds: ['t-1'], removedTeamIds: ['old-team'], canAccessAllPublicTeams: false },
 ] as const)(
     'reads a $type payload with the fields of its type and names it $type.$action',
-    Effect.fnUntraced(function* ({ type, action, wire, expected }) {
-        const event = yield* Linear.decode(encoder.encode(wire));
-        assert.deepStrictEqual(event, { ...expected, organizationId: 'org-1', webhookId: 'wh-1', createdAt: DateTime.makeUnsafe(1_700_000_000_000), webhookTimestamp: DateTime.makeUnsafe(1_700_000_001_000) });
-        assertSome(Linear.eventTypeOf(event), `${type}.${action}`);
+    Effect.fnUntraced(function* (fields) {
+        const wire = { ...envelope, ...fields };
+        const event = yield* Linear.decode(encoder.encode(yield* encodeWire(wire)));
+        assert.deepStrictEqual(event, { ...wire, createdAt: DateTime.makeUnsafe(1_700_000_000_000), webhookTimestamp: DateTime.makeUnsafe(1_700_000_001_000) });
+        assertSome(Linear.eventTypeOf(event), `${fields.type}.${fields.action}`);
     }),
 );
 

@@ -105,40 +105,24 @@ describe('InterfaceDescription.compose', () => {
     it.effect(
         'replaces the only native container of a kind in place, keeping its frame and nested containers',
         Effect.fnUntraced(function* () {
-            const accessible = decodeTree({
-                sequence: 13,
-                elements: [
-                    {
-                        _tag: 'container',
-                        ref: 7,
-                        locator: 'window',
-                        kind: 'window',
-                        children: [
-                            { _tag: 'control', ref: 8, locator: 'title', kind: 'text' },
-                            {
-                                _tag: 'container',
-                                ref: 41,
-                                locator: 'oldToolbar',
-                                kind: 'toolbar',
-                                window: 7,
-                                frame: [
-                                    [15, 22],
-                                    [63, 80],
-                                ],
-                                modal: true,
-                                prompting: true,
-                                layer: 4,
-                                focused: true,
-                                children: [
-                                    { _tag: 'control', ref: 42, locator: 'oldButton', kind: 'action' },
-                                    { _tag: 'container', ref: 43, locator: 'menu', kind: 'menu' },
-                                ],
-                            },
-                        ],
-                    },
-                    { _tag: 'container', ref: 44, locator: 'dialog', kind: 'dialog' },
+            const window = { _tag: 'container', ref: 7, locator: 'window', kind: 'window' } as const;
+            const title = { _tag: 'control', ref: 8, locator: 'title', kind: 'text' } as const;
+            const menu = { _tag: 'container', ref: 43, locator: 'menu', kind: 'menu' } as const;
+            const dialog = { _tag: 'container', ref: 44, locator: 'dialog', kind: 'dialog' } as const;
+            const toolbar = {
+                _tag: 'container',
+                kind: 'toolbar',
+                window: 7,
+                frame: [
+                    [15, 22],
+                    [63, 80],
                 ],
-            });
+                modal: true,
+                prompting: true,
+                layer: 4,
+                focused: true,
+            } as const;
+            const accessible = decodeTree({ sequence: 13, elements: [{ ...window, children: [title, { ...toolbar, ref: 41, locator: 'oldToolbar', children: [{ _tag: 'control', ref: 42, locator: 'oldButton', kind: 'action' }, menu] }] }, dialog] });
             const description = InterfaceDescription.make({
                 containers: [
                     { locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice', options: [{ locator: PEN, label: 'Pen', shortcut: { key: 'p', modifiers: [] }, help: 'Draw' }], opens: PANEL }] },
@@ -152,35 +136,22 @@ describe('InterfaceDescription.compose', () => {
                 sequence: 13,
                 elements: [
                     {
-                        _tag: 'container',
-                        ref: 7,
-                        locator: 'window',
-                        kind: 'window',
+                        ...window,
                         children: [
-                            { _tag: 'control', ref: 8, locator: 'title', kind: 'text' },
+                            title,
                             {
-                                _tag: 'container',
+                                ...toolbar,
                                 ref: 4_294_967_391,
                                 locator: encodeLocator(TOOLBAR),
-                                kind: 'toolbar',
-                                window: 7,
-                                frame: [
-                                    [15, 22],
-                                    [63, 80],
-                                ],
-                                modal: true,
-                                prompting: true,
-                                layer: 4,
-                                focused: true,
                                 children: [
                                     { _tag: 'control', ref: 4_294_967_406, locator: encodeLocator(CHOICE), kind: 'choice', opens: 4_294_967_453, children: [{ _tag: 'option', ref: 4_294_967_427, label: 'Pen', shortcut: { key: 'p' }, help: 'Draw' }] },
-                                    { _tag: 'container', ref: 43, locator: 'menu', kind: 'menu' },
+                                    menu,
                                     { _tag: 'container', ref: 4_294_967_453, locator: encodeLocator(PANEL), kind: 'panel', title: 'Tool settings' },
                                 ],
                             },
                         ],
                     },
-                    { _tag: 'container', ref: 44, locator: 'dialog', kind: 'dialog' },
+                    dialog,
                 ],
             });
             assert.deepStrictEqual(HashMap.toEntries(routes).toSorted(Order.mapInput(Order.Number, ([ref]: readonly [number, unknown]) => ref)), [
@@ -245,26 +216,16 @@ describe('InterfaceDescription.compose', () => {
     ] as const)(
         '$name, beside the native cursor and dragging frame',
         Effect.fnUntraced(function* ({ pointer, expected }) {
-            const nativePointer = Element.Pointer.make({
-                tool: 'Selection',
-                shortcut: { key: 'v', modifiers: ['shift'] },
-                help: 'Choose shapes',
-                holding: HOLDING,
+            const native = {
                 cursor: { _tag: 'system', name: 'crosshair' },
                 draggingFrame: [
                     [4, 9],
                     [20, 17],
                 ],
-            });
+            } as const;
+            const nativePointer = Element.Pointer.make({ tool: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Choose shapes', holding: HOLDING, ...native });
             const { model } = yield* InterfaceDescription.compose(Element.InterfaceTree.make({ sequence: 8, pointer: nativePointer }), InterfaceDescription.make({ containers: [], pointer }), () => Effect.succeed([]));
-            assert.deepStrictEqual(model.pointer, {
-                ...expected,
-                cursor: { _tag: 'system', name: 'crosshair' },
-                draggingFrame: [
-                    [4, 9],
-                    [20, 17],
-                ],
-            });
+            assert.deepStrictEqual(model.pointer, { ...expected, ...native });
         }),
     );
 
@@ -625,19 +586,12 @@ describe('InterfaceDescription.serve', () => {
     const served = InterfaceDescription.serve({ describe: () => Effect.fail(new Cause.TimeoutError('server offline')), operate: () => Effect.succeed({ _tag: 'source', member: 'draw', approximated: [] }), pointer: Stream.make({ tool: 'Pen', shortcut: { key: 'p', modifiers: [] } }) });
 
     it.effect(
-        'sends a failure of the source as one a client decodes',
+        'reports a source failure while the same client can operate a locator',
         Effect.fnUntraced(function* () {
             const client = yield* RpcTest.makeClient(InterfaceDescription.Rpcs).pipe(Effect.provide(served.handlers));
             const failure = yield* Effect.flip(client.describe({}));
             assertInstanceOf(failure, AutomationError.ForeignError);
             assert.strictEqual(failure.message, 'server offline');
-        }),
-    );
-
-    it.effect(
-        'returns the route an operation took',
-        Effect.fnUntraced(function* () {
-            const client = yield* RpcTest.makeClient(InterfaceDescription.Rpcs).pipe(Effect.provide(served.handlers));
             assert.deepStrictEqual(yield* client.operate({ _tag: 'press', locator: PEN }), { _tag: 'source', member: 'draw', approximated: [] });
         }),
     );

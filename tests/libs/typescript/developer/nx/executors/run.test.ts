@@ -36,8 +36,9 @@ describe('run executor', () => {
     test.for([
         { code: 0, runs: true },
         { code: 1, runs: false },
-    ])('runs a command ($runs) whose condition exits $code, and the command after it', async ({ code, runs }, { workspace, ran }) => {
-        const failure = await ran((recorded) => ({ commands: [{ command: recorded('conditional.txt'), when: exiting(code) }, recorded('after.txt')] }));
+    ])('runs a command ($runs) whose condition exits $code in the command environment, then runs the next command', async ({ code, runs }, { workspace, ran }) => {
+        const when = [execPath, '--eval', `process.exit(process.env.SCOPE === 'probe' ? ${code} : 99)`];
+        const failure = await ran((recorded) => ({ commands: [{ command: recorded('conditional.txt'), when, env: { SCOPE: 'probe' } }, recorded('after.txt')] }));
 
         expect([failure, ...['conditional.txt', 'after.txt'].map((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, runs, true]);
     });

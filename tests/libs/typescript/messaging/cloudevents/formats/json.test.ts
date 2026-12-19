@@ -14,14 +14,13 @@ const Json = Schema.fromJsonString(Schema.Json);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.prop('round-trips CNCF JSON format 3.1 objects with context extensions', { count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })), active: Schema.Boolean }, ({ count, active }) => {
-    const payload = { count, active };
-    const wire = Schema.encodeSync(Json)({ ...context, datacontenttype: 'application/json', comexampleextension1: 'value', data: payload });
-    const event = Result.getOrThrow(JsonFormat.event.decode(wire));
-    assertSome(event.data, payload);
+it.prop('reads CNCF JSON context extensions and writes an equivalent envelope with canonical time', { count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })), active: Schema.Boolean }, ({ count, active }) => {
+    const wire = { ...context, time: '2018-04-05T19:01:00+01:30', datacontenttype: 'application/json', comexampleextension1: 'value', data: { count, active } };
+    const event = Result.getOrThrow(JsonFormat.event.decode(Schema.encodeSync(Json)(wire)));
+    assertSome(event.data, wire.data);
     assert.deepStrictEqual(event.extensions, { comexampleextension1: 'value' });
     assert.strictEqual(DateTime.formatIso(Option.fromUndefinedOr(event.time).pipe(Option.getOrThrow)), '2018-04-05T17:31:00.000Z');
-    assert.deepStrictEqual(Result.getOrThrow(JsonFormat.event.decode(Result.getOrThrow(JsonFormat.event.encode(event)))), event);
+    assert.deepStrictEqual(JsonFormat.event.encode(event).pipe(Result.getOrThrow, Schema.decodeSync(Json)), { ...wire, time: '2018-04-05T17:31:00.000Z' });
 });
 
 it.each([
@@ -72,7 +71,14 @@ it('encodes and decodes a structured JSON batch directly', () => {
         { ...minimal, data: 1 },
         { ...minimal, id: 'j', data: 'two' },
     ]);
-    assert.deepStrictEqual(Result.getOrThrow(JsonFormat.batch.decode(encoded)), events);
+    const received = '[{"specversion":"1.0","id":"j","source":"/stock","type":"t","data":null},{"specversion":"1.0","id":"k","source":"/","type":"t","data":"two"}]';
+    assert.deepStrictEqual(
+        Result.getOrThrow(JsonFormat.batch.decode(received)).map(({ id, source, data }) => [id, source, data]),
+        [
+            ['j', '/stock', Option.some(null)],
+            ['k', '/', Option.some('two')],
+        ],
+    );
 });
 
 it.effect(

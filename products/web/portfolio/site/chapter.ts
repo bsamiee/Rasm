@@ -22,13 +22,11 @@ const ChapterModel = Schema.Struct({ selectedSnap: Schema.Int, near: Schema.Bool
 
 const ChapterMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, SyncedSelection: { target: Schema.Int }, MovedSlide: { slide: Schema.Int }, OpenedOverview: {}, ClosedOverview: {}, PickedOverviewSlide: { slide: Schema.Int } });
 
-const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) } });
+const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: SiteNavigation.Position.fields });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const LazyOverview = Component.lazy('Overview', () => import('#/site/overview').then((module) => module.Overview));
-
-const encodeAnchor = Schema.encodeSync(SiteNavigation.Anchor);
 
 const slideOf = (entry: (typeof Portfolio.Entry)['Type'], selected: (typeof Portfolio.Composition)['Type']['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
@@ -57,7 +55,7 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
         const meta = [entry.year, entry.location].filter(Predicate.isNotUndefined).join(' / ');
         return h.section
             .class('chapter')
-            .attrs({ id: encodeAnchor(entry.id), 'aria-labelledby': headingId })
+            .attrs({ id: SiteNavigation.encodeAnchor(entry.id), 'aria-labelledby': headingId })
             .onMount(HtmlMount.OnScreen({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('chapter-heading').children(

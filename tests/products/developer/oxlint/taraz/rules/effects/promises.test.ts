@@ -6,7 +6,6 @@ testRule('no-async-function', {
     valid: [
         { name: 'accepts an arrow that returns an Effect', code: `import { Effect } from 'effect'; const read = () => Effect.gen(function* () { return yield* load; });` },
         { name: 'accepts a generator that is not async', code: `function* walk() { yield 1; }` },
-        { name: 'allows an async generator registered under a configured stream event', code: `on('turn.step', {}, async function* ($, e, next) { return yield* next(e); });`, options: [{ streams: { on: ['turn.step'] } }] },
     ],
     invalid: [
         {
@@ -20,8 +19,8 @@ testRule('no-async-function', {
             ],
         },
         {
-            name: 'reports unlisted stream events, non-generator async callbacks, and detached async generators even when streams are configured',
-            code: `on('turn.complete', async function* ($, e, next) { return yield* next(e); });\non('turn.step', {}, async ($, e, next) => next(e));\nconst stream = async function* () { yield 1; };`,
+            name: 'allows async generators only as handlers of configured stream events',
+            code: `on('turn.complete', async function* ($, e, next) { return yield* next(e); });\non('turn.step', {}, async ($, e, next) => next(e));\nconst stream = async function* () { yield 1; };\non('turn.step', {}, async function* ($, e, next) { return yield* next(e); });`,
             options: [{ streams: { on: ['turn.step'] } }],
             errors: [
                 { messageId: 'declared', line: 1 },
@@ -34,13 +33,16 @@ testRule('no-async-function', {
 
 testRule('no-promise-in-callback', {
     valid: [
-        { name: 'allows event listeners calling resume inside Effect.callback', code: `import { Effect } from 'effect'; Effect.callback((resume) => { host.once('x', () => resume(Effect.void)); });` },
         { name: 'accepts a promise handler that passes resume to a helper', code: `import { Effect } from 'effect'; Effect.callback((resume) => { void pending.then(() => keep(resume)); });` },
         { name: 'accepts a promise handler that shadows resume', code: `import { Effect } from 'effect'; Effect.callback((resume) => { void Promise.resolve(1).then(() => { const resume = keep; return resume(2); }); });` },
         { name: 'accepts a listener that offers to the queue of a stream', code: `import { Queue, Stream } from 'effect'; Stream.callback((queue) => { host.on('x', (n) => Queue.offerUnsafe(queue, n)); });` },
     ],
     invalid: [
-        { name: 'reports settling resume inside a promise .then callback', code: `import { Effect } from 'effect';\nEffect.callback((resume) => {\nrun().then((n) => resume(Effect.succeed(n))); });`, errors: [{ messageId: 'settled', line: 3 }] },
+        {
+            name: 'reports resume from a promise handler while allowing the same call from an event listener',
+            code: `import { Effect } from 'effect';\nEffect.callback((resume) => {\nrun().then((n) => resume(Effect.succeed(n)));\nhost.once('ready', (n) => resume(Effect.succeed(n))); });`,
+            errors: [{ messageId: 'settled', line: 3 }],
+        },
         { name: 'reports passing resume directly to promise .then', code: `import { Effect } from 'effect';\nconst pending = Promise.resolve(Effect.succeed(1));\nEffect.callback<number>((resume) => { void pending.then(resume); });`, errors: [{ messageId: 'settled', line: 3 }] },
         {
             name: 'reports settling an aliased resume binding inside promise .then',
@@ -57,8 +59,6 @@ testRule('require-abort-signal', {
         { name: 'accepts a signal combined with another', code: `import { Effect } from 'effect'; Effect.promise((signal) => fetch('https://example.test', { signal: AbortSignal.any([external, signal]) })).pipe(Effect.timeout('2 seconds'));` },
         { name: 'accepts options built from the signal', code: `import { Effect } from 'effect'; Effect.promise((signal) => fetch('https://example.test', configured(signal))).pipe(Effect.timeout('2 seconds'));` },
         { name: 'accepts a signal held under another name', code: `import { Effect } from 'effect'; Effect.promise((signal) => { observe(signal); const requestSignal = signal; return fetch('https://example.test', { signal: requestSignal }); }).pipe(Effect.timeout(100));` },
-        { name: 'accepts a signal read from a list', code: `import { Effect } from 'effect'; Effect.promise(signal => fetch(address, { signal: [signal, external][0] })).pipe(Effect.timeout(100));` },
-        { name: 'accepts a Request signal beside an undefined option', code: `import { Effect } from 'effect'; Effect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: undefined })).pipe(Effect.timeout(100));` },
         { name: 'accepts a request built outside the module', code: `import { Effect } from 'effect'; Effect.promise(() => fetch(request));` },
         { name: 'accepts an external signal without a timeout', code: `import { Effect } from 'effect'; Effect.promise(() => fetch(request, { signal: external }));` },
         { name: 'ignores a class named URL that extends Request', code: `import { Effect } from 'effect'; class URL extends Request {} const call = (url: URL) => Effect.promise(() => fetch(url));` },
@@ -69,8 +69,8 @@ testRule('require-abort-signal', {
     ],
     invalid: [
         {
-            name: 'reports fs.readFile with string encoding, named try callback, and signal cleared to undefined or null',
-            code: `import { Effect } from 'effect';\nimport * as fs from 'node:fs/promises';\nEffect.promise(() => fs.readFile(path, 'utf-8'));\nfunction raw() { return fs.readFile(path); }\nEffect.tryPromise({ try: raw, catch: wrap });\nEffect.promise((signal) => fetch('https://example.test', { ...{ signal }, ...known, signal: undefined }));\nEffect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: null }));`,
+            name: 'reports readFile and fetch missing signals, including a Request overridden with null',
+            code: `import { Effect } from 'effect';\nimport * as fs from 'node:fs/promises';\nEffect.promise(() => fs.readFile(path, 'utf-8'));\nfunction raw() { return fs.readFile(path); }\nEffect.tryPromise({ try: raw, catch: wrap });\nEffect.promise((signal) => fetch('https://example.test', { ...{ signal }, ...known, signal: undefined }));\nEffect.promise((signal) => fetch(new Request(endpoint, { signal }), { signal: null }));\nEffect.promise((signal) => fetch(new Request(endpoint, { signal }), { signal: undefined })).pipe(Effect.timeout(100));`,
             errors: [
                 { messageId: 'dropped', line: 3, suggestions: null },
                 { messageId: 'dropped', line: 4, suggestions: null },
@@ -80,7 +80,7 @@ testRule('require-abort-signal', {
         },
         {
             name: 'reports timeout or raceFirst when fetch ignores the Effect signal in favor of external, AbortSignal.timeout, AbortController, or sequence',
-            code: `import { Effect, pipe } from 'effect';\nimport { setTimeout as wait } from 'node:timers/promises';\nEffect.timeoutOption('2 seconds')(Effect.promise(() => wait(50)));\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: AbortSignal.timeout(5_000) }); }).pipe(Effect.timeout(100));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: new AbortController().signal }); }).pipe(Effect.timeout(100));\nEffect.promise((signal) => fetch('https://example.test', { signal: (observe(signal), external) })).pipe(Effect.timeout(100));\nEffect.promise((signal) => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));\nEffect.raceFirst(Effect.succeed('stop'), Effect.promise(() => fetch('https://example.test', { signal: external })));`,
+            code: `import { Effect, pipe } from 'effect';\nimport { setTimeout as wait } from 'node:timers/promises';\nEffect.timeoutOption('2 seconds')(Effect.promise(() => wait(50)));\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: AbortSignal.timeout(5_000) }); }).pipe(Effect.timeout(100));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: new AbortController().signal }); }).pipe(Effect.timeout(100));\nEffect.promise((signal) => fetch('https://example.test', { signal: (observe(signal), external) })).pipe(Effect.timeout(100));\nEffect.promise((signal) => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));\nEffect.raceFirst(Effect.succeed('stop'), Effect.promise(() => fetch('https://example.test', { signal: external })));\nEffect.promise((signal) => fetch(endpoint, { signal: [signal, external][0] })).pipe(Effect.timeout(100));`,
             errors: [
                 { messageId: 'timeout', line: 3, suggestions: null },
                 { messageId: 'timeout', line: 4, suggestions: null },

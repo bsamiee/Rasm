@@ -31,7 +31,7 @@ type Listener = Record<'OnESTKBreak' | 'OnESTKPrint' | 'OnESTKExit' | 'OnESTKEng
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const THREAD = 1;
-const CAUGHT = 'caught';
+const caughtExceptions = { filter: 'caught', label: 'Caught exceptions', default: false } satisfies DebugProtocol.ExceptionBreakpointsFilter;
 const LEAF_TYPES = new Set(['undefined', 'null', 'boolean', 'number', 'string', 'error', 'Function']);
 const RESUME_COMMANDS = { continue: ['continue', 'breakpoint'], next: ['stepover', 'step'], stepIn: ['stepinto', 'step'], stepOut: ['stepout', 'step'], pause: ['break', 'pause'] } as const;
 
@@ -246,7 +246,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                     supportsSetVariable: true,
                     supportsExceptionInfoRequest: true,
                     supportTerminateDebuggee: true,
-                    exceptionBreakpointFilters: [{ filter: CAUGHT, label: 'Caught exceptions', default: false }],
+                    exceptionBreakpointFilters: [caughtExceptions],
                 } satisfies DebugProtocol.Capabilities;
             }),
             attach: ({ specifier, engine }) => Effect.asVoid(connect(specifier, engine, 'attach')),
@@ -280,7 +280,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 };
             }),
             setExceptionBreakpoints: Effect.fnUntraced(function* ({ filters }) {
-                const session = yield* patch({ caught: filters.includes(CAUGHT) });
+                const session = yield* patch({ caught: filters.includes(caughtExceptions.filter) });
                 yield* session.host.pipe(
                     Option.map(({ specifier, engine }) => syncBreakpoints(session, specifier, engine)),
                     Effect.transposeOption,

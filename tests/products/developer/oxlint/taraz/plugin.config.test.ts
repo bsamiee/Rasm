@@ -33,8 +33,9 @@ export const missing = Effect.fail(failure);
 export const emit = Effect.forEach(['a'], Console.log);
 `,
     );
-    const { stdout } = spawnSync(process.execPath, [OXLINT, '--format', 'json', input], { cwd: new URL('../../../../../', import.meta.url), encoding: 'utf-8' });
+    const { status, stdout } = spawnSync(process.execPath, [OXLINT, '--format', 'json', input], { cwd: new URL('../../../../../', import.meta.url), encoding: 'utf-8' });
     const { diagnostics } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ diagnostics: Schema.Array(Schema.Struct({ code: Schema.String })) })))(stdout);
 
     expect(diagnostics.map(({ code }) => code)).toStrictEqual(expect.arrayContaining(['typescript(no-floating-promises)', 'effecttsgo(global-error-in-effect-failure)', 'taraz(no-error-alias-in-failure)', 'taraz(no-field-in-log-message)']));
+    expect(status).toBe(1);
 });

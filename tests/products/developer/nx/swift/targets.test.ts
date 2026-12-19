@@ -129,7 +129,7 @@ describe('targets of Xcode applications', () => {
             pack: Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' }),
             archive: Workspace.outputs({ graph, project: 'Viewer', target: 'archive' }),
             build: Workspace.outputs({ graph, project: 'Viewer', target: 'build', configuration: 'release' }),
-        }).toStrictEqual({ tasks: ['Viewer:archive', 'Viewer:attach:release', 'Viewer:pack:release'], pack: ['dist/packages/Viewer/*.dmg'], archive: ['dist/archives/Viewer/Viewer.xcarchive'], build: ['.cache/swiftpm/apps/Viewer/.build/out/Products/Release/Probe'] });
+        }).toStrictEqual({ tasks: ['Viewer:archive', 'Viewer:attach:release', 'Viewer:pack:release'], pack: ['dist/packages/Viewer/*.dmg'], archive: ['dist/archives/Viewer/Viewer.xcarchive'], build: [] });
     });
 });
 

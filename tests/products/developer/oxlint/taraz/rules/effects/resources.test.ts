@@ -55,14 +55,17 @@ testRule('no-eager-acquire', {
 testRule('no-single-read-cache', {
     valid: [
         { name: 'accepts a cached effect returned to a caller', code: `import { Effect } from 'effect'; function* pass() { const load = yield* Effect.cached(work); return { load }; }` },
-        { name: 'accepts a cached effect read twice', code: `import { Effect } from 'effect'; function* pass() { const load = yield* Effect.cached(work); const first = yield* load; return [first, yield* load]; }` },
         { name: 'accepts a cached effect read in a loop', code: `import { Effect } from 'effect'; function* pass() { const load = yield* Effect.cached(work); for (; yield* load; ) { step(); } }` },
         { name: 'accepts a cached effect read in a nested generator', code: `import { Effect } from 'effect'; function* pass() { const load = yield* Effect.cached(work); return function* task() { yield* load; }; }` },
         { name: 'ignores a scoped cache', code: `import { ScopedCache } from 'effect'; function* pass() { const cache = yield* ScopedCache.make(options); return yield* ScopedCache.get(cache, key); }` },
         { name: 'ignores a shadowed Effect', code: `import { Effect } from 'effect'; function* pass(Effect) { const load = yield* Effect.cached(work); return yield* load; }` },
     ],
     invalid: [
-        { name: 'reports a local Effect.cached yielded once in the same generator block', code: `import { Effect } from 'effect';\nfunction* pass() { const load = yield* work.pipe(Effect.cached); return yield* load; }`, errors: [{ messageId: 'single', line: 2 }] },
+        {
+            name: 'reports a local cache yielded once while keeping a cache that serves a second read',
+            code: `import { Effect } from 'effect';\nfunction* once() { const load = yield* work.pipe(Effect.cached); return yield* load; }\nfunction* twice() { const load = yield* Effect.cached(work); const first = yield* load; return [first, yield* load]; }`,
+            errors: [{ messageId: 'single', line: 2 }],
+        },
         { name: 'fixes Effect.flatten(Effect.cached(work)) directly to work', code: `import { Effect } from 'effect';\nconst direct = Effect.flatten(Effect.cached(work));`, output: `const direct = work;`, errors: [{ messageId: 'single', line: 2 }] },
         { name: 'reports a local Cache.make read once via Cache.get in the same generator block', code: `import { Cache } from 'effect';\nfunction* lookup() { const cache = yield* Cache.make(options); return yield* Cache.get(cache, key); }`, errors: [{ messageId: 'single', line: 2 }] },
     ],

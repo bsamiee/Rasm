@@ -1,43 +1,40 @@
 import { PgClient, PgTypes } from '@effect/sql-pg';
-import { BigInt, DateTime, Effect, Function, Option, Result } from 'effect';
+import { BigInt, DateTime, Effect, Option, Predicate, Result } from 'effect';
 import { postgresDialect } from '#/dialects/postgres/dialect';
 import { Engine } from '#/engine';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const epoch = Date.UTC(2000, 0, 1);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const codecError = (message: string) => new PgTypes.CodecError({ message });
-const fixed =
-    <A>(name: string, width: number, read: (view: DataView) => A) =>
-    (bytes: Uint8Array, offset: number, size: number) => {
-        const failure = () => codecError(`${name} expects ${width === 1 ? '1 byte' : `${width} bytes`}, received ${size}`);
-        return Result.try({ try: () => read(new DataView(bytes.buffer, bytes.byteOffset + offset, size)), catch: failure }).pipe(Result.filterOrFail(() => size === width, failure));
-    };
 const types = () => {
     const { OID, ParameterTypeId, decode, encode, writeParameter } = PgTypes;
     const registry = PgTypes.makeRegistry();
+    const builtins = PgTypes.makeRegistry();
     const register = <A>(oid: number, read: NonNullable<PgTypes.Codec<A>['read']>) => registry.register(oid, { read, decode: (bytes) => read(bytes, 0, bytes.byteLength), encode: (value) => encode(value, oid), write: (sink, value) => writeParameter(sink, { [ParameterTypeId]: ParameterTypeId, oid, value }) });
-    register(OID.int8, (bytes, offset, size) => Result.map(fixed('int8', 8, (view) => view.getBigInt64(0))(bytes, offset, size), (value) => Option.getOrElse(BigInt.toNumber(value), () => value)));
-    register(OID.timestamptz, (bytes, offset, size) =>
-        Result.flatMap(fixed('timestamptz', 8, (view) => view.getBigInt64(0))(bytes, offset, size), (micros) =>
-            DateTime.make(globalThis.Number(micros / 1000n) + epoch).pipe(Option.match({ onNone: () => Result.fail(codecError(`Unsupported timestamptz value: ${micros}`)), onSome: Function.flow(DateTime.formatIso, Result.succeed) })),
+    const project = <A>(oid: number, read: (value: unknown) => Result.Result<A, PgTypes.CodecError>) => register(oid, (bytes, offset, size) => decode(bytes.subarray(offset, offset + size), oid, 1, builtins).pipe(Result.flatMap(read)));
+    project(OID.int8, (value) =>
+        Predicate.isBigInt(value)
+            ? BigInt.toNumber(value).pipe(
+                  Option.getOrElse(() => value),
+                  Result.succeed,
+              )
+            : Result.fail(codecError('Expected PostgreSQL int8 to decode to bigint')),
+    );
+    project(OID.timestamptz, (value) =>
+        Option.liftPredicate(value, Predicate.isDate).pipe(
+            Option.flatMap(DateTime.make),
+            Option.map(DateTime.formatIso),
+            Result.fromOption(() => codecError('Unsupported timestamptz value')),
         ),
     );
     register(OID.jsonb, (bytes, offset, size) => {
         const body = bytes.subarray(offset, offset + size);
         return body.length === size && size > 1 && body[0] === 1 ? decode(body.subarray(1), OID.text, 1) : Result.fail(codecError('Invalid jsonb wire format'));
     });
-    register(OID.bool, (bytes, offset, size) =>
-        fixed('bool', 1, (view) => view.getUint8(0))(bytes, offset, size).pipe(
-            Result.filterOrFail(
-                (byte) => byte < 2,
-                (byte) => codecError(`Invalid bool wire value: ${byte}`),
-            ),
-        ),
-    );
+    register(OID.bool, (bytes, offset, size) => {
+        const byte = bytes[offset];
+        return size === 1 && (byte === 0 || byte === 1) ? Result.succeed(byte) : Result.fail(codecError(`Invalid bool wire value: ${byte} in ${size} bytes`));
+    });
     return registry;
 };
 const dialect = (client: PgClient.PgClient) => Effect.flatMap(client.poolStats, ({ max }) => postgresDialect(client, { batched: true, singleConnection: max === 1 }));

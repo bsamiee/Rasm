@@ -9,16 +9,12 @@ import { UxpHost } from '@rasm/uxp/host';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Array, Context, Deferred, Effect, flow, Layer, Option, Ref, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, Context, Deferred, Effect, Layer, Option, Ref, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { vi } from 'vitest';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ORIGIN = 'http://suite.test';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,8 +23,7 @@ const encodeIdentity = Schema.encodeEffect(UxpManifest.Identity);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener(ORIGIN)).pipe(Effect.provide(RpcSerialization.layerJson));
-const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(Effect.flatMap(flow(Array.head, Effect.fromOption)), Effect.map(Struct.get('client')));
+const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, ObjectModelError, Scope.Scope>, ended: Stream.Stream<never, ObjectModelError>) {
     const ready = yield* Deferred.make<Effect.Success<typeof linked>>();
     const observed = yield* Ref.make<readonly string[]>([]);
@@ -38,7 +33,7 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
     assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
     const links = yield* Deferred.await(ready);
-    const sockets = Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${address.port}`).href, { headers: { origin: ORIGIN } })).pipe(Layer.effect(Socket.WebSocketConstructor), Layer.provide(layerWebSocketConstructor));
+    const sockets = Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${address.port}`).href, { headers: { origin: UxpPeer.origin } })).pipe(Layer.effect(Socket.WebSocketConstructor), Layer.provide(layerWebSocketConstructor));
     const described = InterfaceDescription.serve({
         describe: () => Effect.map(observe, (level) => InterfaceDescription.make({ containers: [], pointer: { tool: level } })),
         operate: () => Effect.void,
@@ -59,20 +54,11 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     yield* UxpPlugin.serve({
         layer: sockets,
         connect: (manifest) =>
-            UxpPeer.connect(manifest, {
-                application: Effect.succeed('Suite Host'),
-                group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
-                handlers: Layer.merge(
-                    UxpPeer.Evaluate.layer(() => Effect.asSome(observe)),
-                    described.handlers,
-                ),
-                events: Stream.mergeAll([described.pointer, ended], { concurrency: 'unbounded' }),
-                dialogs: dialogs(host),
-            }),
+            UxpPeer.connect(manifest, { application: Effect.succeed('Suite Host'), protocol: [UxpPeer.Evaluate.bind(() => Effect.asSome(observe)), [InterfaceDescription.Rpcs, described.handlers]], events: Stream.mergeAll([described.pointer, ended], { concurrency: 'unbounded' }), dialogs: dialogs(host) }),
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(created);
-    yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead);
-    return { links, host, seen: Ref.get(observed) };
+    const [{ client }] = yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.flatMap(Effect.fromOption));
+    return { client, peers: links.peers, host, seen: Ref.get(observed) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -83,8 +69,7 @@ vi.mock<unknown>(import('adobe:fs'), () => ({ default: { readFileSync: () => nat
 it.live(
     'holds the host dialog suppression over each evaluate and describe it serves and restores the host level after each, the events subscription holding none',
     Effect.fnUntraced(function* () {
-        const { links, host, seen } = yield* dialed((held) => UxpHost.preserve(held, { level: 'suppressed' }), Stream.never);
-        const client = yield* firstClient(links);
+        const { client, peers, host, seen } = yield* dialed((held) => UxpHost.preserve(held, { level: 'suppressed' }), Stream.never);
         const evaluated = yield* client.evaluate({ code: 'unused', label: 'Run probe' });
         const between = host.level;
         const described = yield* client.describe({});
@@ -92,7 +77,7 @@ it.live(
         assert.deepStrictEqual(evaluated, { result: Option.some('suppressed') });
         assert.deepStrictEqual(described.pointer, { tool: 'suppressed' });
         assert.deepStrictEqual(event, Option.some({ name: 'pointer', target: Option.none(), detail: Option.some({ tool: 'interactive' }) }));
-        assert.deepStrictEqual([between, yield* seen, host.level, Array.map(yield* links.peers, Struct.get('requests'))], ['interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['events', 'evaluate', 'describe', 'operate'])]]);
+        assert.deepStrictEqual([between, yield* seen, host.level, Array.map(yield* peers, Struct.get('requests'))], ['interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['events', 'evaluate', 'describe', 'operate'])]]);
     }),
 );
 
@@ -100,8 +85,7 @@ it.live(
     'fails evaluate and describe with ObjectModelError of refused dialog suppression, decoded by listening side, and runs no handler',
     Effect.fnUntraced(function* () {
         const refusal = ObjectModelError.refused('preferences level')();
-        const { links, seen } = yield* dialed(() => refusal, Stream.never);
-        const client = yield* firstClient(links);
+        const { client, seen } = yield* dialed(() => refusal, Stream.never);
         const [evaluated, described] = yield* Effect.all([Effect.flip(client.evaluate({ code: 'unused', label: 'Run probe' })), Effect.flip(client.describe({}))]);
         assert.instanceOf(evaluated, ObjectModelError);
         assert.deepStrictEqual([evaluated.message, described.message, yield* seen], [refusal.message, refusal.message, []]);
@@ -112,8 +96,7 @@ it.live(
     'fails events subscription with failure of host event stream, listening side reading its message',
     Effect.fnUntraced(function* () {
         const refusal = ObjectModelError.refused('theme updates')();
-        const { links } = yield* dialed(() => Effect.void, Stream.fail(refusal));
-        const client = yield* firstClient(links);
+        const { client } = yield* dialed(() => Effect.void, Stream.fail(refusal));
         const failed = yield* client.events().pipe(Stream.runDrain, Effect.flip);
         assert.strictEqual(failed.message, refusal.message);
     }),

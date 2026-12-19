@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
-import { readModulePackageJson } from '@nx/devkit/internal';
+import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -10,7 +10,7 @@ import { Yaml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LOCKFILE = 'pnpm-lock.yaml';
+const LOCKFILE = getLockFileName('pnpm');
 const CONTAINERFILE = /^(?:Containerfile|Dockerfile)$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------

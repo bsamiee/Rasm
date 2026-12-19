@@ -1,25 +1,26 @@
+import { Function, MutableRef, UndefinedOr } from 'effect';
+import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
+import { release } from '#/overlay/release';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const GUARD = Symbol.for('@rasm/varaq/host');
-const TAG = 'varaq-switcher';
+const GUARD = Symbol.for(Defaults.ports.overlay);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const deepActive = (root: DocumentOrShadowRoot): Element | null => {
-    const el = root.activeElement;
-    const shadow = el instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(el) : null;
-    return shadow === null ? el : (deepActive(shadow) ?? el);
+    const active = root.activeElement;
+    const shadow = active instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(active) : null;
+    return shadow === null ? active : (deepActive(shadow) ?? active);
 };
 
 const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.Open.Type, doc: HTMLDocument) => {
     const emit = (_tag: (typeof Message.HostOut.Type)['_tag']): void => port.postMessage({ _tag, key: open.key });
-    const mk = <K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K] => doc.createElement(tag);
-    doc.querySelector(TAG)?.remove();
-    const host = doc.createElement(TAG);
-    const surface = mk('div');
-    const frame = mk('iframe');
+    doc.querySelector(Defaults.ports.overlay)?.remove();
+    const host = doc.createElement(Defaults.ports.overlay);
+    const surface = doc.createElement('div');
+    const frame = doc.createElement('iframe');
     const sheet = new CSSStyleSheet();
     const applyCss = (text: string): void => sheet.replaceSync(text);
     const input = new AbortController();
@@ -39,35 +40,13 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
     shadow.adoptedStyleSheets = [sheet];
     shadow.append(surface);
     doc.documentElement.append(host);
-    surface.addEventListener('beforetoggle', (e) => {
-        if (e.newState === 'closed' && doc.activeElement === host) {
-            focus();
-            if (prior instanceof HTMLElement || prior instanceof SVGElement) {
-                prior.focus({ preventScroll: true });
-            }
-        }
+    surface.addEventListener('beforetoggle', ({ newState }) => {
+        const restore = newState === 'closed' && doc.activeElement === host;
+        (restore ? globalThis : undefined)?.focus();
+        (restore && (prior instanceof HTMLElement || prior instanceof SVGElement) ? prior : undefined)?.focus({ preventScroll: true });
     });
-    surface.addEventListener(
-        'pointerdown',
-        (e) => {
-            if (e.target === surface) {
-                emit('Dismissed');
-            }
-        },
-        inOpts,
-    );
-    addEventListener(
-        'keyup',
-        (e) => {
-            if (e.key === 'Alt') {
-                e.preventDefault();
-            }
-            if (!e.altKey && !e.ctrlKey && !e.metaKey) {
-                emit('Released');
-            }
-        },
-        inOpts,
-    );
+    surface.addEventListener('pointerdown', ({ target }) => (target === surface ? emit('Dismissed') : undefined), inOpts);
+    release.listen(input.signal, () => emit('Released'));
     input.signal.addEventListener(
         'abort',
         () => {
@@ -94,29 +73,32 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-if (!(GUARD in globalThis)) {
-    Reflect.set(globalThis, GUARD, true);
-    const mounts = new WeakMap<chrome.runtime.Port, ReturnType<typeof mountHost> | undefined>();
-    browser.runtime.onConnect.addListener((port) => {
-        if (port.name === 'varaq-host') {
-            const close = () => mounts.get(port)?.Close();
-            const route: { readonly [K in (typeof Message.HostIn.Type)['_tag']]: (message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => void } = {
-                Open: (open): void => {
+(GUARD in globalThis || !Reflect.set(globalThis, GUARD, true) ? undefined : browser.runtime.onConnect)?.addListener((candidate) => {
+    UndefinedOr.match(candidate.name === Defaults.hostPort ? candidate : undefined, {
+        onUndefined: Function.constVoid,
+        onDefined: (port) => {
+            const mount = MutableRef.make<ReturnType<typeof mountHost> | undefined>(undefined);
+            const close = () => MutableRef.get(mount)?.Close();
+            const receive: { readonly [K in (typeof Message.HostIn.Type)['_tag']]: (message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => void } = {
+                Open: (open) => {
                     close();
-                    const hosted = document.hasFocus() && document instanceof HTMLDocument ? mountHost(port, open, document) : undefined;
-                    if (hosted === undefined) {
-                        port.postMessage({ _tag: 'Blurred', key: open.key });
-                        port.disconnect();
-                    }
-                    mounts.set(port, hosted);
+                    UndefinedOr.match(document.hasFocus() && document instanceof HTMLDocument ? document : undefined, {
+                        onUndefined: () => {
+                            port.postMessage({ _tag: 'Blurred', key: open.key });
+                            port.disconnect();
+                        },
+                        onDefined: (doc) => {
+                            MutableRef.set(mount, mountHost(port, open, doc));
+                        },
+                    });
                 },
                 Close: close,
-                Reveal: () => mounts.get(port)?.Reveal(),
-                Theme: (message) => mounts.get(port)?.Theme(message),
-                Var: (message) => mounts.get(port)?.Var(message),
+                Reveal: () => MutableRef.get(mount)?.Reveal(),
+                Theme: (message) => MutableRef.get(mount)?.Theme(message),
+                Var: (message) => MutableRef.get(mount)?.Var(message),
             };
-            port.onMessage.addListener(<K extends (typeof Message.HostIn.Type)['_tag']>(message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => route[message._tag](message));
+            port.onMessage.addListener(<K extends (typeof Message.HostIn.Type)['_tag']>(message: Extract<typeof Message.HostIn.Type, { readonly _tag: K }>) => receive[message._tag](message));
             port.onDisconnect.addListener(close);
-        }
+        },
     });
-}
+});

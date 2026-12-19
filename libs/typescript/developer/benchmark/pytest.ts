@@ -18,39 +18,34 @@ const finiteMetric = Filter.fromPredicate(Schema.is(Schema.Finite));
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Pytest = {
-    decode: (text: string, suite: string, subject: string) =>
-        BenchmarkError.decode(
-            PytestBenchmarkJson,
+    decode: Effect.fnUntraced(function* (text: string, suite: string, subject: string) {
+        const { benchmarks, machine_info, version } = yield* BenchmarkError.decode(PytestBenchmarkJson, subject)(text);
+        return yield* BenchmarkError.decode(
+            Suite,
             subject,
-        )(text).pipe(
-            Effect.flatMap(({ benchmarks, machine_info, version }) =>
-                BenchmarkError.decode(
-                    Suite,
-                    subject,
-                )({
-                    ecosystem: 'python',
-                    suite,
-                    ...(machine_info !== undefined && {
-                        host: {
-                            platform,
-                            arch,
-                            toolchain: [machine_info.python_implementation, machine_info.python_implementation_version, ...machine_info.python_build, machine_info.python_compiler, ...Array.fromNullishOr(version)].join('-'),
-                            ...(machine_info.cpu?.flags !== undefined && { isaFeatures: machine_info.cpu.flags.toSorted(Order.String).join(' ') }),
-                        },
-                    }),
-                    benchmarks: benchmarks.map(({ name, fullname, stats: { data }, extra_info = {} }) => ({
-                        name: fullname ?? name,
-                        metrics: {
-                            ...Record.filterMap(extra_info, (value, metric) =>
-                                Result.map(finiteMetric(value), (numeric) => ({ samples: Array.make(numeric), polarity: Suite.inferPolarity(metric), budget: /(?:^|_)(?:leaked_objects|live_bytes|retain_release_delta)$/v.test(metric) ? ('zero-tolerance' as const) : ('ceiling' as const), sampling: 'sampled' as const })),
-                            ),
-                            wall_ns: { samples: Array.map(data, (seconds) => seconds * 1e9), unit: 'ns', polarity: 'lower' as const, budget: 'latency' as const },
-                        },
-                        ...(Predicate.isString(extra_info['digest']) && { digest: extra_info['digest'] }),
-                    })),
-                }),
-            ),
-        ),
+        )({
+            ecosystem: 'python',
+            suite,
+            ...(machine_info !== undefined && {
+                host: {
+                    platform,
+                    arch,
+                    toolchain: [machine_info.python_implementation, machine_info.python_implementation_version, ...machine_info.python_build, machine_info.python_compiler, ...Array.fromNullishOr(version)].join('-'),
+                    ...(machine_info.cpu?.flags !== undefined && { isaFeatures: machine_info.cpu.flags.toSorted(Order.String).join(' ') }),
+                },
+            }),
+            benchmarks: benchmarks.map(({ name, fullname, stats: { data }, extra_info = {} }) => ({
+                name: fullname ?? name,
+                metrics: {
+                    ...Record.filterMap(extra_info, (value, metric) =>
+                        Result.map(finiteMetric(value), (numeric) => ({ samples: Array.make(numeric), polarity: Suite.inferPolarity(metric), budget: /(?:^|_)(?:leaked_objects|live_bytes|retain_release_delta)$/v.test(metric) ? ('zero-tolerance' as const) : ('ceiling' as const), sampling: 'sampled' as const })),
+                    ),
+                    wall_ns: { samples: Array.map(data, (seconds) => seconds * 1e9), unit: 'ns', polarity: 'lower' as const, budget: 'latency' as const },
+                },
+                ...(Predicate.isString(extra_info['digest']) && { digest: extra_info['digest'] }),
+            })),
+        });
+    }),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

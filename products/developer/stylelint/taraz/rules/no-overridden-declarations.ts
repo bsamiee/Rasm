@@ -52,7 +52,10 @@ const noOverriddenDeclarations = LintRule.make(import.meta.url, {
                     .flatMap((rule) => sheet.selecting(Selector.of(rule).canonical))
                     .filter((rule) => Sheet.covers(rule, decl) && !Sheet.guards(rule).some(Sheet.isAt('starting-style')))
                     .flatMap(Sheet.declarations)
-                    .filter((later) => isLater(later, decl) && [Sheet.property(later), ...(LONGHANDS.get(Sheet.property(later)) ?? []), ...(RESETS.get(Sheet.property(later)) ?? [])].includes(property))
+                    .filter((later) => {
+                        const name = Sheet.property(later);
+                        return isLater(later, decl) && (name === 'all' ? !Sheet.isCustom(decl) && property !== 'direction' && property !== 'unicode-bidi' : name === property || LONGHANDS.get(name)?.has(property) === true || RESETS.get(name)?.includes(property) === true);
+                    })
                     .slice(0, 1)
                     .map((later) => found('startingStyle', decl, property, Sheet.property(later)));
             }),

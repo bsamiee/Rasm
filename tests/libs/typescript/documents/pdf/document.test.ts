@@ -7,9 +7,22 @@ import { DocumentFile } from '@rasm/pdf/document-file.node';
 import { Annotations } from '@rasm/pdf/interactive/annotations';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect, FileSystem, Schema } from 'effect';
+import { Array, Effect, FileSystem, Schema } from 'effect';
+import type { PDFDocument } from 'mupdf';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const embeddedPrograms = (document: PDFDocument) =>
+    Array.makeBy(document.countObjects() - 1, (index) => document.newIndirect(index + 1))
+        .filter((object) => object.isDictionary() && object.get('Type').asName() === 'FontDescriptor')
+        .flatMap((descriptor) =>
+            ['FontFile', 'FontFile2', 'FontFile3']
+                .map((key) => descriptor.get(key))
+                .filter((object) => object.isStream())
+                .map((object) => object.readStream().asUint8Array().slice()),
+        );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -99,12 +112,16 @@ describe('PDF documents', () => {
         Effect.fnUntraced(function* () {
             const document = yield* Document.open(yield* samplePdf({}));
             yield* Annotations.stamp(document, [0], { content: Annotations.Content.cases.Text.make({ text: 'Subset', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 72, width: 200, height: 60 }) });
+            const programs = embeddedPrograms(document);
             const whole = yield* Document.save(document);
             const subset = yield* Document.save(document, Document.WriteOptions.cases.Full.make({ subsetFonts: true }));
-            const layout = yield* Text.extract({ document: yield* Document.open(subset), index: 0 });
+            const saved = yield* Document.open(subset);
+            const layout = yield* Text.extract({ document: saved, index: 0 });
+            assert.isNotEmpty(programs);
+            assert.isNotEmpty(embeddedPrograms(saved));
             assert.isBelow(subset.length, whole.length / 2);
             assert.strictEqual(layout.text().trim(), 'Subset');
-            assert.strictEqual((yield* Document.save(document)).length, whole.length);
+            assert.deepStrictEqual(embeddedPrograms(document), programs);
         }),
     );
 

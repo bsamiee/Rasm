@@ -3,7 +3,7 @@ import { Color } from '@rasm/color/color';
 import { Interpolation } from '@rasm/color/interpolation';
 import { spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
-import { Array } from 'effect';
+import { Array, Option } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -23,17 +23,10 @@ describe(Interpolation.curve, () => {
         assert.deepStrictEqual(deviations(curve(at).coords, expected, 1e-9), []);
     });
 
-    it('keeps a monotone spline over a step within its stops', () => {
+    it('traverses a step monotonically with flat segments on either side', () => {
         const curve = Interpolation.curve([BLACK, BLACK, WHITE, WHITE], Interpolation.cases.Spline.make({ curve: 'monotone', space: spaces.sRGB }));
-        const reds = Array.makeBy(21, (step) => curve(step / 20).coords[0]);
-        assert.deepStrictEqual(
-            deviations(
-                reds,
-                reds.map(() => 0.5),
-                0.5 + 1e-9,
-            ),
-            [],
-        );
+        const samples = Array.makeBy(13, (step) => curve(step / 12).coords[0]);
+        assert.deepStrictEqual(deviations(samples, [0, 0, 0, 0, 0, 5 / 32, 0.5, 27 / 32, 1, 1, 1, 1, 1], 1e-9), []);
     });
 
     it.each([
@@ -58,25 +51,20 @@ describe(Interpolation.curve, () => {
         ),
     )('follows the $hue arc from $from to $to degrees on a $kind curve', ({ from, to, interpolation, midpoint }) => {
         const { coords } = Interpolation.curve([Color.of(spaces.OKLCH, [0.6, 0.2, from]), Color.of(spaces.OKLCH, [0.6, 0.2, to])], interpolation)(0.5);
-        assert.deepStrictEqual(
-            deviations(
-                coords.slice(2).map((hue) => constrain(Number(hue))),
-                [midpoint],
-                1e-4,
-            ),
-            [],
-        );
+        assert.closeTo(Option.fromNullOr(coords[2]).pipe(Option.getOrThrow, constrain), midpoint, 1e-4);
     });
 
     it('mixes yellow and blue paint into green', () => {
-        const { coords } = Interpolation.curve([Color.of(spaces.sRGB, [1, 1, 0]), Color.of(spaces.sRGB, [0, 0, 1])], Interpolation.cases.Pigment.make({}))(0.5).to(spaces.OKLCH);
-        assert.deepStrictEqual(deviations(coords.slice(1, 2), [0.25], 0.2), []);
-        assert.deepStrictEqual(deviations(coords.slice(2), [142], 23), []);
+        const {
+            coords: [, chroma, hue],
+        } = Interpolation.curve([Color.of(spaces.sRGB, [1, 1, 0]), Color.of(spaces.sRGB, [0, 0, 1])], Interpolation.cases.Pigment.make({}))(0.5).to(spaces.OKLCH);
+        assert.deepStrictEqual(deviations([chroma], [0.25], 0.2), []);
+        assert.deepStrictEqual(deviations([hue], [142], 23), []);
     });
 
     it('holds a sole stop along the whole curve', () => {
         const curve = Interpolation.curve([Color.of(spaces.sRGB, [0.2, 0.6, 0.8], 0.4)], Interpolation.cases.Linear.make({ space: spaces.sRGB }));
-        [-1, 0, 0.5, 1, 2].forEach((at) => assert.deepStrictEqual(deviations([...curve(at).coords, curve(at).alpha], [0.2, 0.6, 0.8, 0.4], 1e-9), []));
+        [-1, 0, 0.5, 1, 2].map(curve).forEach(({ coords, alpha }) => assert.deepStrictEqual(deviations([...coords, alpha], [0.2, 0.6, 0.8, 0.4], 1e-9), []));
     });
 });
 

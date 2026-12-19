@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { MIMEType } from 'node:util';
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { layerServer } from '@effect/platform-node/NodeHttpServer';
@@ -9,7 +10,9 @@ import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
 import { Array, Cause, Context, Deferred, Duration, Effect, FiberDiagnostics, Layer, Option, Path, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
+import { Sse } from 'effect/encoding';
 import { HttpRouter, HttpServer } from 'effect/http';
+import { HttpApiSchema } from 'effect/http-api';
 import { Host } from 'effect/net';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,26 +23,28 @@ const MIXED = { text: 'Multiple content types test:', uri: 'test://mixed-content
 const STEPS = [0, 50, 100] as const;
 const IDS = ['beta', 'opal', 'alpha'] as const;
 const STATE = 'asked once';
-const ENDPOINT = 'http://localhost/';
 const MANIFEST = { name: 'test', version: '1.2.3', description: 'Sample MCP server' } as const;
 const INSTRUCTIONS = { stated: 'Specifiers come from results', shown: 'Simple text answers at once', hidden: 'Hidden tools stay unmentioned' } as const;
 const CLIENT = { name: 'sample-client', version: '1.0.0' } as const;
-const SESSION = 'Mcp-Session-Id';
 const SETTLED = Duration.seconds(5);
 const SETTINGS = { retention: Duration.minutes(1), limit: 64, within: Duration.minutes(1) } as const;
-const ROUTED: Record.ReadonlyRecord<string, string> = { 'resources/read': 'uri', 'tools/call': 'name', 'prompts/get': 'name' };
+const ROUTED: Record.ReadonlyRecord<string, string> = { [McpSchema.ReadResource._tag]: 'uri', [McpSchema.CallTool._tag]: 'name', [McpSchema.GetPrompt._tag]: 'name' };
+const platform = Layer.provideMerge(HandleStore.layer, [layerAead, layerSecureRandom, layer, Path.layer]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
+const Events = HttpApiSchema.StreamSse({ data: Schema.Unknown });
 const Meta = Schema.Struct({ _meta: Schema.Record(Schema.String, Schema.Unknown) });
 const Weather = Schema.Struct({ temperature: Schema.Finite, conditions: Schema.String });
 const Templated = Schema.Struct({ id: Schema.String, templateTest: Schema.Literal(true), data: Schema.String, version: Schema.Int });
 const Valued = Schema.Struct({ value: Schema.String });
-const Lined = Schema.Struct({ type: Schema.Literal('text'), text: Schema.String });
-const readLine = Schema.decodeUnknownOption(Lined);
-const Block = Schema.Struct({ type: Schema.String, text: Schema.optionalKey(Schema.String) });
-const Called = Schema.Struct({ result: Schema.Struct({ content: Schema.Array(Block), isError: Schema.optionalKey(Schema.Boolean), structuredContent: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) }) });
+const readLine = Schema.decodeUnknownOption(McpSchema.TextContent);
+const decodeCall = Schema.decodeUnknownEffect(Schema.Struct({ result: McpSchema.CallToolResult }));
+const decodeJson = Schema.decodeUnknownEffect(Json);
+const encodeJson = Schema.encodeUnknownEffect(Json);
+const decodeMeta = Schema.decodeUnknownOption(Meta);
+const { contentType } = HttpApiSchema.getResponseEncodingSchema(Json);
 const Issued = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)) }));
 const Served = Toolkit.make(
     Tool.make('test_simple_text', { description: 'Returns simple text', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Server.Instructions, [INSTRUCTIONS.shown]),
@@ -121,13 +126,7 @@ const app = ({ calls, watched, versions }: Probe['Service']) => {
 
 const hosted = Effect.fnUntraced(function* (bound: string, settings: Partial<Omit<Parameters<typeof Server.make>[0], 'implementation'>> = {}) {
     const [probe, name, address] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Effect.fromResult(Host.hostPortFromString(bound))]);
-    return {
-        probe,
-        layer: Server.routes({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(
-            Layer.provide([McpServer.McpServer.layer, HandleStore.layer]),
-            Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices, layer, Path.layer]),
-        ),
-    };
+    return { probe, layer: Server.routes({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.provide([McpServer.McpServer.layer, HttpServer.layerServices, platform])) };
 });
 
 const messages = (response: Response) =>
@@ -136,7 +135,16 @@ const messages = (response: Response) =>
             () => response.status === 200,
             () => new Cause.IllegalArgumentError(`Expected HTTP 200, received ${response.status}`),
         ),
-        Effect.flatMap((text) => Effect.forEach(response.headers.get('content-type')?.includes('text/event-stream') === true ? text.split('\n').values().filter(String.startsWith('data: ')).map(String.slice('data: '.length)) : [text].filter(String.isNonEmpty), (record) => Schema.decodeEffect(Json)(record))),
+        Effect.flatMap((text) =>
+            new MIMEType(response.headers.get('content-type') ?? contentType).essence === Events.contentType
+                ? Stream.succeed(text).pipe(
+                      Stream.pipeThroughChannel(Sse.decodeSchema(Events.events)),
+                      Stream.catchTag('Retry', () => Stream.empty),
+                      Stream.map(Struct.get('data')),
+                      Stream.runCollect,
+                  )
+                : Effect.forEach([text].filter(String.isNonEmpty), (record) => decodeJson(record)),
+        ),
     );
 
 const awaited = <A, E, R>(effect: Effect.Effect<A, E, R>, absent: string) => Effect.timeoutOrElse(effect, { duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${absent} after ${Duration.format(SETTLED)}`)) });
@@ -177,64 +185,57 @@ const SampleServer = {
             Server.make({ ...SETTINGS, ...settings, implementation: { ...MANIFEST, name: scheme } }).pipe(
                 Effect.flatMap((server) => server.install(combined)),
                 Layer.effectDiscard,
-                Layer.provide(HandleStore.layer),
-                Layer.provide([layerAead, layerSecureRandom, layer, Path.layer]),
+                Layer.provide(platform),
                 Layer.orDie,
             ),
             { protocols: [protocol] },
         );
         return { probe, client, server: yield* Deferred.await(served) };
     }),
-    open: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake: connect = true }: { readonly handshake?: boolean } = {}) {
+    open: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake = true }: { readonly handshake?: boolean } = {}) {
         const hosting = yield* hosted('192.0.2.10:7000');
         const { handler, dispose } = HttpRouter.toWebHandler(hosting.layer, { disableLogger: true });
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
         const stateless = Predicate.isTagged(protocol.runtime, 'Stateless');
-        const post = (body: unknown, { method = 'POST', headers = {} }: { readonly method?: string; readonly headers?: Record.ReadonlyRecord<string, string> } = {}) =>
-            Effect.orDie(Schema.encodeUnknownEffect(Json)(body)).pipe(Effect.flatMap((text) => Effect.promise(() => handler(new Request(ENDPOINT, { method, headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', ...headers }, body: text })))));
-        const send = (held: Record.ReadonlyRecord<string, string>, { method, ...rest }: { readonly jsonrpc: '2.0'; readonly id?: string | number; readonly method?: string; readonly params?: Record.ReadonlyRecord<string, unknown> }) => {
-            const params = rest.params ?? {};
-            return stateless && method !== undefined
-                ? post(
-                      { ...rest, method, params: { ...params, _meta: { ...Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(params))?._meta, 'io.modelcontextprotocol/protocolVersion': protocol.protocolVersion, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': CLIENT } } },
-                      {
-                          headers: {
-                              'MCP-Protocol-Version': protocol.protocolVersion,
-                              'Mcp-Method': method,
-                              ...Record.get(ROUTED, method).pipe(
-                                  Option.flatMap((key) => Record.get(params, key)),
-                                  Option.filter(Predicate.isString),
-                                  Option.map((target) => ({ 'Mcp-Name': target })),
-                                  Option.getOrUndefined,
-                              ),
+        const post = (message: unknown, { headers = {} }: { readonly headers?: Record.ReadonlyRecord<string, string> } = {}) =>
+            encodeJson(message).pipe(
+                Effect.orDie,
+                Effect.flatMap((body) => Effect.promise(() => handler(new Request('http://localhost/', { method: 'POST', headers: { accept: `${contentType}, ${Events.contentType}`, 'content-type': contentType, ...headers }, body })))),
+            );
+        const initialize = post({ jsonrpc: McpSchema.JsonRpcRequest.fields.jsonrpc.literal, id: 1, method: McpSchema.Initialize._tag, params: { protocolVersion: protocol.protocolVersion, capabilities: {}, clientInfo: CLIENT } });
+        const held = yield* stateless || !handshake
+            ? Effect.succeed<Record.ReadonlyRecord<string, string>>({})
+            : Effect.gen(function* () {
+                  const answered = yield* initialize;
+                  const headers = { 'mcp-session-id': yield* Effect.fromNullishOr(answered.headers.get('mcp-session-id')), 'Mcp-Protocol-Version': protocol.protocolVersion };
+                  yield* post({ jsonrpc: McpSchema.JsonRpcNotification.fields.jsonrpc.literal, method: McpSchema.InitializedNotification._tag }, { headers });
+                  return headers;
+              });
+        const call = (method: string, params: Record.ReadonlyRecord<string, unknown> = {}, id: string | number = 'request') => {
+            const request = { jsonrpc: McpSchema.JsonRpcRequest.fields.jsonrpc.literal, id, method, params };
+            return (
+                stateless
+                    ? post(
+                          { ...request, params: { ...params, _meta: { ...Option.getOrUndefined(decodeMeta(params))?._meta, 'io.modelcontextprotocol/protocolVersion': protocol.protocolVersion, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': CLIENT } } },
+                          {
+                              headers: {
+                                  'MCP-Protocol-Version': protocol.protocolVersion,
+                                  'Mcp-Method': method,
+                                  ...Record.get(ROUTED, method).pipe(
+                                      Option.flatMap((key) => Record.get(params, key)),
+                                      Option.filter(Predicate.isString),
+                                      Option.map((target) => ({ 'Mcp-Name': target })),
+                                      Option.getOrUndefined,
+                                  ),
+                              },
                           },
-                      },
-                  )
-                : post({ ...rest, ...(method !== undefined && { method }) }, { headers: held });
+                      )
+                    : post(request, { headers: held })
+            ).pipe(Effect.flatMap(messages));
         };
-        const initialize = post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: protocol.protocolVersion, capabilities: {}, clientInfo: CLIENT } });
-        const handshake = Effect.gen(function* () {
-            const answered = yield* initialize;
-            const held: Record.ReadonlyRecord<string, string> = { [SESSION]: yield* Effect.fromNullishOr(answered.headers.get(SESSION)), 'Mcp-Protocol-Version': protocol.protocolVersion };
-            yield* post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { headers: held });
-            return held;
-        });
-        const held = yield* stateless || !connect ? Effect.succeed<Record.ReadonlyRecord<string, string>>({}) : handshake;
-        const call = (method: string, params: Record.ReadonlyRecord<string, unknown> = {}, id: string | number = 'request') => Effect.flatMap(send(held, { jsonrpc: '2.0', id, method, params }), messages);
         const answer = (method: string, params?: Record.ReadonlyRecord<string, unknown>, id?: string | number) => Effect.flatMap(call(method, params, id), (all) => Effect.fromNullishOr(all.at(-1)));
-        const tool = (name: string, given: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer('tools/call', { name, arguments: given, ...extra });
-        return {
-            probe: hosting.probe,
-            post,
-            request: (path: string, init?: RequestInit) => Effect.promise(() => handler(new Request(new URL(path, ENDPOINT), init))),
-            messages,
-            initialize,
-            send: (message: { readonly jsonrpc: '2.0'; readonly id?: string | number; readonly method?: string; readonly params?: Record.ReadonlyRecord<string, unknown> }) => send(held, message),
-            call,
-            answer,
-            tool,
-            called: (name: string, given?: Record.ReadonlyRecord<string, unknown>) => tool(name, given).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Called)), Effect.map(Struct.get('result'))),
-        };
+        const tool = (name: string, given: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer(McpSchema.CallTool._tag, { name, arguments: given, ...extra });
+        return { probe: hosting.probe, post, messages, initialize, call, answer, tool, called: (name: string, given?: Record.ReadonlyRecord<string, unknown>, extra?: Record.ReadonlyRecord<string, unknown>) => tool(name, given, extra).pipe(Effect.flatMap(decodeCall), Effect.map(Struct.get('result'))) };
     }),
 } as const;
 

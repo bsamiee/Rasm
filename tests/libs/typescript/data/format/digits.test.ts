@@ -1,12 +1,14 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { assertNone } from '@effect/vitest/utils';
 import { Digits } from '@rasm/format/digits';
-import { Effect, Option, Result, Schema, Struct } from 'effect';
+import { Effect, Option, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ZEROS = { latn: 0x30, arab: 0x6_60, arabext: 0x6_f0, deva: 0x9_66, beng: 0x9_e6, thai: 0xe_50, mathmono: 0x1_d7_f6 } as const;
 const System = Schema.Literals(Struct.keys(ZEROS));
+const decodeSystem = Schema.decodeUnknownSync(Digits.System);
+const decodeNumeral = Schema.decodeUnknownSync(Digits.Numeral);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -22,7 +24,8 @@ it('folds digits of several systems in one text and keeps signs, letters, and Ro
 
 it.each(['hanidec', 'roman'])('refuses the numbering system %s, whose digits are not decimal digits', (system) => {
     assertNone(Digits.of(system));
-    assert.isTrue(Result.isFailure(Schema.decodeResult(Digits.System)(system)));
+
+    expect(() => decodeSystem(system)).toThrow(Schema.SchemaError);
 });
 
 it.effect(
@@ -39,9 +42,9 @@ it.each([
     { text: '+١٠٥', value: 105 },
     { text: '٩٠٠٧١٩٩٢٥٤٧٤٠٩٩١', value: Number.MAX_SAFE_INTEGER },
 ])('reads the numeral $text as $value', ({ text, value }) => {
-    assert.strictEqual(Schema.decodeSync(Digits.Numeral)(text), value);
+    assert.strictEqual(decodeNumeral(text), value);
 });
 
 it.each(['   ', '+', '1.5', '12a', '٩٠٠٧١٩٩٢٥٤٧٤٠٩٩٢'])('refuses %j, which is no safe integer numeral', (text) => {
-    assert.isTrue(Result.isFailure(Schema.decodeResult(Digits.Numeral)(text)));
+    expect(() => decodeNumeral(text)).toThrow(Schema.SchemaError);
 });

@@ -18,15 +18,16 @@ const SEPARATOR = { field: '\u{0}', record: '\u{1}', line: '\u{20}' } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const headers = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>) => Schema.Struct(Struct.Record(Struct.keys(row.fields), Schema.String));
-class AyahRow extends Schema.Opaque<AyahRow>()(Schema.Struct({ surah: Digits.Numeral, number: Digits.Numeral, text: Schema.String })) {}
-class SurahRow extends Schema.Opaque<SurahRow>()(Schema.Struct({ number: Digits.Numeral, name: Schema.String })) {}
+const AyahRow = Schema.Struct({ surah: Digits.Numeral, number: Digits.Numeral, text: Schema.String });
+const SurahRow = Schema.Struct({ number: Digits.Numeral, name: Schema.String });
 const Ordinal = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const Riwayah = Schema.Literals(['Bazzi', 'Douri', 'Hafs', 'Qalun', 'Qunbul', 'Shuba', 'Sousi', 'Warsh'] as const satisfies readonly RiwayaName[]);
-class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct({ from: Schema.OptionFromOptionalKey(Ordinal), to: Schema.OptionFromOptionalKey(Ordinal) })) {}
-class Annotations extends Schema.Opaque<Annotations>()(Schema.Struct({ edition: Schema.Struct({ sha256: Schema.String }), ruleIds: Schema.Array(Schema.String), spans: Schema.Record(Schema.String, Schema.Array(Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]))) })) {}
+const MUSHAF_RIWAYAH = { bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>;
+const Riwayah = Schema.Literals(Record.values(MUSHAF_RIWAYAH));
+const Bounds = Schema.Struct({ from: Schema.OptionFromOptionalKey(Ordinal), to: Schema.OptionFromOptionalKey(Ordinal) });
 class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')({ number: Schema.Int, text: Schema.String, basmalah: Schema.OptionFromOptionalKey(Schema.String) }) {
     marks(digits: Option.Option<Digits>) {
-        const mark = Option.match(digits, { onNone: () => ayahMark(this.number), onSome: (system) => system.format(ayahMark(this.number)) });
+        const printed = ayahMark(this.number);
+        const mark = Option.match(digits, { onNone: () => printed, onSome: (system) => system.format(printed) });
         return [mark, `\u{FD3F}${mark.slice(AYAH_MARK.length)}\u{FD3E}`] as const;
     }
 
@@ -38,7 +39,8 @@ class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')
     }
 }
 class Surah extends Schema.Class<Surah, { readonly brand: unique symbol }>('Surah')({ number: Schema.Int, names: Schema.NonEmptyArray(Schema.String), ayahs: Schema.Array(Ayah) }) {}
-const decodeAnnotations = Schema.decodeUnknownEffect(Annotations);
+const decodeAnnotations = Schema.decodeUnknownEffect(Schema.Struct({ edition: Schema.Struct({ sha256: Schema.String }), ruleIds: Schema.Array(Schema.String), spans: Schema.Record(Schema.String, Schema.Array(Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]))) }));
+const annotationsUnreadable = QuranError.from({ _tag: 'Unreadable' }, 'tajweed annotations');
 
 class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Corpus')(
     Schema.Struct({ riwayah: Schema.OptionFromOptionalKey(Riwayah), surahs: Schema.Array(Surah), pages: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array) }).check(
@@ -63,6 +65,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
 
     // --- [DECODING]
 
+    static readonly #decode = Schema.decodeUnknownEffect(Corpus);
     static readonly #rows = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>, text: string, headed: { readonly [K in keyof F]: string }) => Stream.make(text).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(row.pipe(Schema.encodeKeys(headed)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
     static readonly decode = Corpus.Source.match({
         Csv: Effect.fn('Corpus.decode')(function* (csv) {
@@ -82,18 +85,15 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
                 onNone: () => Effect.tryPromise({ try: () => Mushaf.hafs(), catch: QuranError.from({ _tag: 'Unreadable' }, 'bundled Hafs mushaf') }),
                 onSome: (text) => Effect.try({ try: () => Mushaf.fromJson(text), catch: QuranError.from({ _tag: 'Unreadable' }, 'mushaf JSON') }),
             });
-            const [, riwayah] = yield* SearchError.single(Record.toEntries({ bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>), {
-                subject: 'mushaf key',
-                query: Option.some(mushaf.key),
-                names: ([key]) => Array.of(key),
-            });
-            return yield* Schema.decodeEffect(Corpus)({
+            const [, riwayah] = yield* SearchError.single(Record.toEntries(MUSHAF_RIWAYAH), { subject: 'mushaf key', query: Option.some(mushaf.key), names: ([key]) => Array.of(key) });
+            const printed = { ...source.render, ayahMarks: true };
+            return yield* Corpus.#decode({
                 riwayah,
                 surahs: mushaf.surahs.map((surah) => {
                     const basmalah = Option.map(Option.fromNullOr(surah.basmalah), (span) => span.render(source.render));
                     return { number: surah.number, names: titled(surah.number, [surah.nameAr, surah.nameEn]), ayahs: surah.ayahs.map((ayah) => ({ number: ayah.number, text: ayah.render(source.render), ...Record.getSomes({ basmalah: ayah.number === 1 ? basmalah : Option.none() }) })) };
                 }),
-                pages: yield* Schema.decodeUnknownEffect(Corpus.fields.pages)(mushaf.pages.map((page) => page.lines.map((line) => line.render({ ...source.render, ayahMarks: true })))),
+                pages: mushaf.pages.map((page) => page.lines.map((line) => line.render(printed))),
             });
         }),
     });
@@ -133,16 +133,17 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
     // --- [TEXT]
 
     text<E, R>(selection: Selection, { separator, covers, digits }: { readonly separator: string; readonly covers: (marks: string) => Effect.Effect<(text: string) => boolean, E, R>; readonly digits: Option.Option<Digits> }) {
-        return this.select(selection).pipe(
-            Effect.flatMap((ayahs) => Effect.flatMap(covers(ayahs.flatMap((ayah) => ayah.marks(digits)).join('')), (covered) => Effect.forEach(ayahs, (ayah) => ayah.marked(separator, covered, digits)))),
-            Effect.map(Array.join('')),
-        );
+        return Effect.gen({ self: this }, function* () {
+            const ayahs = yield* this.select(selection);
+            const covered = yield* covers(ayahs.flatMap((ayah) => ayah.marks(digits)).join(''));
+            return yield* Effect.forEach(ayahs, (ayah) => ayah.marked(separator, covered, digits)).pipe(Effect.map(Array.join('')));
+        });
     }
 
     // --- [TAJWEED]
 
-    static readonly #annotations = Effect.tryPromise({ try: () => import('@quran.ws/tajwid-annotations', { with: { type: 'json' } }), catch: QuranError.from({ _tag: 'Unreadable' }, 'tajweed annotations') }).pipe(
-        Effect.flatMap(({ default: annotations }) => Effect.mapError(decodeAnnotations(annotations), QuranError.from({ _tag: 'Unreadable' }, 'tajweed annotations'))),
+    static readonly #annotations = Effect.tryPromise({ try: () => import('@quran.ws/tajwid-annotations', { with: { type: 'json' } }), catch: annotationsUnreadable }).pipe(
+        Effect.flatMap(({ default: annotations }) => Effect.mapError(decodeAnnotations(annotations), annotationsUnreadable)),
         Effect.cached,
         Effect.runSync,
     );
@@ -182,7 +183,7 @@ const titled = (number: number, names: Array.NonEmptyReadonlyArray<string>) =>
             [surahNamesAr, surahNamesEn].flatMap((table) => Option.getOrElse(Array.get(table, number), Array.empty)),
         ),
     );
-const spanned = (subject: string, { from, to }: Bounds, numbers: readonly number[]) => {
+const spanned = (subject: string, { from, to }: Pick<Selection, 'from' | 'to'>, numbers: readonly number[]) => {
     const end = Option.getOrElse(Array.last(numbers), () => 0);
     const range = { minimum: Option.getOrElse(from, () => 1), maximum: Option.getOrElse(to, () => end) };
     return range.maximum <= end && numbers.some(Number.between(range)) ? Effect.succeed(range) : SearchError.of({ subject, query: Option.some(`${range.minimum}-${range.maximum}`), candidates: numbers.map(String) });

@@ -43,17 +43,17 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
     methods.effect(
         'writes a config the OpenSSH client resolves to the dial, user, key, certificate, shared connection, and timings of its host',
         Effect.fnUntraced(function* () {
-            const { folder, host, config } = yield* setupHost({ identity: { _tag: 'Key', file: '/keys/id', certificate: '/keys/id-cert.pub' }, timeout: 7000, keepalive: { interval: 4000, count: 5 } });
+            const [path, { folder, host, config }] = yield* Effect.all([Path.Path, setupHost({ identity: { _tag: 'Key', file: '/keys/id', certificate: '/keys/id-cert.pub' }, timeout: 7000, keepalive: { interval: 4000, count: 5 } })]);
             const [shared, own] = yield* Effect.all([resolveConfig(['-F', config, host.name]), resolveConfig(['-F', config, '-S', 'none', host.name])]);
             assert.deepStrictEqual(Struct.pick(shared, ['hostname', 'port', 'user', 'hostkeyalias', 'identityfile', 'certificatefile', 'controlmaster', 'controlpath', 'controlpersist', 'connecttimeout', 'serveraliveinterval', 'serveralivecountmax', 'stricthostkeychecking', 'batchmode']), {
                 hostname: ['192.0.2.7'],
                 port: ['2222'],
                 user: ['remuser'],
-                hostkeyalias: ['somehost'],
+                hostkeyalias: [baseHost.name],
                 identityfile: ['/keys/id'],
                 certificatefile: ['/keys/id-cert.pub'],
                 controlmaster: ['auto'],
-                controlpath: [`${folder}/somehost/control`],
+                controlpath: [path.join(folder, baseHost.name, 'control')],
                 controlpersist: ['90'],
                 connecttimeout: ['7'],
                 serveraliveinterval: ['4'],
@@ -61,7 +61,8 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
                 stricthostkeychecking: ['true'],
                 batchmode: ['yes'],
             });
-            assert.deepStrictEqual([Struct.pick(own, ['hostname', 'port', 'user', 'hostkeyalias', 'identityfile']), Record.has(own, 'controlpath')], [{ hostname: ['192.0.2.7'], port: ['2222'], user: ['remuser'], hostkeyalias: ['somehost'], identityfile: ['/keys/id'] }, false]);
+            const destinationFields = ['hostname', 'port', 'user', 'hostkeyalias', 'identityfile'] as const;
+            assert.deepStrictEqual([Struct.pick(own, destinationFields), Record.has(own, 'controlpath')], [Struct.pick(shared, destinationFields), false]);
         }),
     );
 
@@ -79,9 +80,10 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
             const hops = [
                 { name: 'first.hop', host: '198.51.100.4', port: 2201, user: 'hopper', identity: { _tag: 'Key', file: '/keys/first' }, trust: { _tag: 'HostKeys', keys: [key] } },
                 { name: 'second.hop', host: '203.0.113.9', user: 'skipper', identity: { _tag: 'Agent', socket: '/run/second.sock' }, trust: { _tag: 'HostKeys', keys: [key] } },
-            ];
+            ] as const;
             const { host, config } = yield* setupHost({ route: { _tag: 'Jump', hops } });
-            const [routed, first, second] = yield* Effect.all([resolveConfig(['-F', config, host.name]), resolveConfig(['-F', config, 'first.hop']), resolveConfig(['-F', config, 'second.hop'])]);
+            const read = (name: string) => resolveConfig(['-F', config, name]);
+            const [routed, first, second] = yield* Effect.all([read(host.name), read(hops[0].name), read(hops[1].name)]);
             assert.deepStrictEqual(
                 [Struct.pick(routed, ['proxyjump']), Struct.pick(first, ['hostname', 'port', 'user', 'identityfile']), Struct.pick(second, ['hostname', 'port', 'user', 'identityagent'])],
                 [{ proxyjump: ['first.hop,second.hop'] }, { hostname: ['198.51.100.4'], port: ['2201'], user: ['hopper'], identityfile: ['/keys/first'] }, { hostname: ['203.0.113.9'], port: ['22'], user: ['skipper'], identityagent: ['/run/second.sock'] }],
@@ -93,13 +95,10 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
         'writes its files and the public key its agent identity offers, readable only by their owner',
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const { folder, config } = yield* setupHost({ identity: { _tag: 'Agent', socket: '/run/agent.sock', key } });
-            const [stats, texts, read] = yield* Effect.all([
-                Effect.forEach(['somehost', 'somehost/config', 'somehost/known_hosts', 'somehost/agent.pub'], (file) => fs.stat(path.join(folder, file))),
-                Effect.forEach(['somehost/agent.pub', 'somehost/known_hosts'], (file) => fs.readFileString(path.join(folder, file))),
-                resolveConfig(['-F', config, 'somehost']),
-            ]);
-            assert.deepStrictEqual([stats.map(({ mode }) => (mode & 0o777).toString(8)), texts, Struct.pick(read, ['identityfile', 'identitiesonly'])], [['700', '600', '600', '600'], [`${key}\n`, `somehost ${key}\n`], { identityfile: [path.join(folder, 'somehost', 'agent.pub')], identitiesonly: ['yes'] }]);
+            const { folder, config } = yield* setupHost({ identity: { ...baseHost.identity, key } });
+            const home = path.join(folder, baseHost.name);
+            const [stats, texts, read] = yield* Effect.all([Effect.forEach([home, ...['config', 'known_hosts', 'agent.pub'].map((file) => path.join(home, file))], fs.stat), Effect.forEach(['agent.pub', 'known_hosts'], (file) => fs.readFileString(path.join(home, file))), resolveConfig(['-F', config, baseHost.name])]);
+            assert.deepStrictEqual([stats.map(({ mode }) => (mode & 0o777).toString(8)), texts, Struct.pick(read, ['identityfile', 'identitiesonly'])], [['700', '600', '600', '600'], [`${key}\n`, `${baseHost.name} ${key}\n`], { identityfile: [path.join(home, 'agent.pub')], identitiesonly: ['yes'] }]);
         }),
     );
 
@@ -225,12 +224,12 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
             const folder = path.join(yield* fs.makeTempDirectoryScoped({ directory: '/tmp' }), inside);
             const [ssh, host] = yield* Effect.all([SshClient.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, user, identity: { _tag: 'Key', file, certificate } })]);
             yield* ssh.configure(host);
-            assert.deepStrictEqual(Struct.pick(yield* resolveConfig(['-F', host.configPath(path, folder), 'somehost']), ['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile']), {
+            assert.deepStrictEqual(Struct.pick(yield* resolveConfig(['-F', host.configPath(path, folder), baseHost.name]), ['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile']), {
                 user: [user],
                 identityfile: [file],
                 certificatefile: [certificate],
                 controlpath: [host.controlPath(path, folder)],
-                userknownhostsfile: [path.join(folder, 'somehost', 'known_hosts')],
+                userknownhostsfile: [path.join(folder, baseHost.name, 'known_hosts')],
             });
         }),
         { arbitrary: { runs: 15, concurrency: 8 } },
