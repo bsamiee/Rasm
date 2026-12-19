@@ -150,7 +150,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         AccessRole role = Children.IsSome ? AccessRole.Tree : AccessRole.List;
         List Window(List rows) => rows with {
             VariableExtent = true,
-            Estimate = Some<Func<Key, float>>(Estimate),
+            Estimate = Some(Estimate),
             Anchor = Selection.Of(Chosen).Lead,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
@@ -718,7 +718,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 2 }).ToSeq()) {
                 Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal)) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
-            View header = callout.Map<View>(side => new Flex(side.Axis, side.Map(
+            View header = callout.Map(side => new Flex(side.Axis, side.Map(
                 near: Seq(caption, rail, projectedTile), far: Seq(projectedTile, rail, caption),
                 top: Seq(caption, projectedTile), bottom: Seq(projectedTile, caption))) { Align = UnitPoint.Center, Gap = Gap.Inner }
                 .Stretched(PhysicalAxis.Horizontal)).IfNone(projectedTile);

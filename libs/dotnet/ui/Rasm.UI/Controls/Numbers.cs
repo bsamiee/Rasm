@@ -446,7 +446,7 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
     private TextField Editor(Bound<T> bound, Scale scale, QuantityFormat format) {
         Bound<string> entry = bound.Focused(value => Some(format.Write(scale.Notation, Read(value))), Parsed);
         return new TextField(entry with { Edited = Edited }) {
-            Confirm = Some<Func<string, Option<string>, Fin<string>>>(Confirm),
+            Confirm = Some(Confirm),
         };
 
         Fin<T> Parsed(T value, string text)

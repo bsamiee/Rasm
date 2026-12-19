@@ -118,7 +118,7 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
                        UIReason.Range, (log.Base, log.Reference)),
                }
                let transformed = mode.Transform(samples)
-               from cuts in edges.Match<Fin<Seq<float>>>(
+               from cuts in edges.Match(
                    Some: static stated => stated.Map(Samples.Canonical).Strict(),
                    None: () => {
                        int count = transformed.Items.Count(float.IsFinite);

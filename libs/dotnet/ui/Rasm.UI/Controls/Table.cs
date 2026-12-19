@@ -80,7 +80,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
         HashMap<Key, float> widths = Widths;
         Seq<Sizing> sizes = shown.Map(held => widths.Find(held.Column.Key).Bind(static width => Metric.Points.Validated(width).ToOption())
             .Map<Sizing>(width => new Sizing.Fixed(width) { Limits = held.Column.Width.Limits }).IfNone(held.Column.Width));
-        Tracks tracks = new((Numbered ? Seq<Sizing>(Sizing.Content) : []) + sizes) { Shared = Key.Map(s_sharedColumns.Under).IfNone(s_sharedColumns) };
+        Tracks tracks = new((Numbered ? Seq(Sizing.Content) : []) + sizes) { Shared = Key.Map(s_sharedColumns.Under).IfNone(s_sharedColumns) };
         Func<Seq<T>, Seq<T>> sort = Sorter(context, shown);
         Seq<T> sorted = sort(Rows.Current.IfNone([])).Strict();
         Seq<Func<T, Option<string>>> readers = shown.Choose(held => Printed(context, held.Column));

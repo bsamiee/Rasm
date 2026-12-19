@@ -107,7 +107,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
                 new Disclosure(nameof(Disclosure), Shown<bool>(nameof(Disclosure), value: true), new Text(nameof(Disclosure))),
                 new Accordion(items.Take(3).Map(static item => new AccordionSection(s_named(item), item, s_text(item))),
                     Shown<HashSet<Key>>(nameof(Accordion), toHashSet(keys.Take(1)))) { Exclusive = true },
-                new PickerField<string>(Shown<Option<string>>(nameof(PickerField<>), Some(items.Head)), _ => IO.pure(items.Head)) {
+                new PickerField<string>(Shown(nameof(PickerField<>), Some(items.Head)), _ => IO.pure(items.Head)) {
                     EmptyText = nameof(PickerField<>),
                 },
                 new SegmentTrack(items.Take(4).Map(static (item, index) => new TrackSegment(s_named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },

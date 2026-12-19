@@ -193,7 +193,7 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
                         ? live.FootprintPolicy
                         : policy.IfNone(live.FootprintPolicy),
                 },
-                View.Image image => image with {
+                Image image => image with {
                     Rules = image.Rules with {
                         Footprint = image.Rules.Footprint | envelope,
                         FootprintPolicy = image.Rules.FootprintPolicy is not FootprintPolicy.Exact
@@ -201,17 +201,17 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
                             : policy.IfNone(image.Rules.FootprintPolicy),
                     },
                 },
-                View.Flex flex when flex.Views.Count > 0 => flex with {
+                Flex flex when flex.Views.Count > 0 => flex with {
                     Views = flex.Views.Map(child => Propagated(child, Subframe(envelope, flex.Axis, flex.Views.Count), policy, pictures)).Strict(),
                 },
-                View.Grid grid when grid.Rows.Count > 0 => grid with {
+                Grid grid when grid.Rows.Count > 0 => grid with {
                     Rows = grid.Rows.Map(row => row.Map(cell => Propagated(cell,
                         GridSubframe(envelope, int.Max(1, grid.Columns.Sizes.Count), grid.Rows.Count), policy, pictures)).Strict()).Strict(),
                 },
-                View.Layers layers => layers with {
+                Layers layers => layers with {
                     Views = layers.Views.Map(child => Propagated(child, envelope, policy, pictures)).Strict(),
                 },
-                View.Opening opening => opening with {
+                Opening opening => opening with {
                     Owner = Propagated(opening.Owner, envelope, policy, pictures),
                 },
                 _ => view,
