@@ -20,8 +20,12 @@ public enum ImageField: Sendable {
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
         case .noise(let settings):
-            try RenderingError.require(settings.source.scaleX > 0 && settings.source.scaleY > 0, .parameters)
-            return ImageGPU.kernel("noise", into: target, buffers: [.value(settings)])
+            let source = settings.source
+            let slice = settings.fourthCoordinate
+            try RenderingError.require(
+                source.scaleX.isFinite && source.scaleX > 0 && source.scaleY.isFinite && source.scaleY > 0 && (1...4).contains(source.dimensions)
+                    && (slice == 0 || source.dimensions == 4 && source.basis != .magic && slice.isFinite), .parameters)
+            return ImageGPU.kernel("noise", into: target, buffers: [.value(settings), ImageGPU.origin])
         case .gaussian(let seed, let lines):
             try RenderingError.require(lines.map { $0 > 0 } ?? true, .parameters)
             let settings = RandomNormalParameters(seed: seed, hasLines: lines == nil ? 0 : 1, lines: lines ?? 0)

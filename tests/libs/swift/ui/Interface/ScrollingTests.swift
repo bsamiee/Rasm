@@ -116,7 +116,9 @@ struct ScrollingTests {
     }
 
     @MainActor @Test func editorRetilingPreservesGutterAndClampedScrollPosition() {
-        let scrollView = EditorScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 220))
+        let controller = EditorTextController()
+        let scrollView = controller.scrollView
+        scrollView.frame = CGRect(x: 0, y: 0, width: 300, height: 220)
         let gutter = NSHostingView(rootView: Color.clear.frame(width: 40, height: 220))
         let document = NSView(frame: CGRect(x: 0, y: 0, width: 260, height: 500))
         scrollView.leadingGutterView = gutter

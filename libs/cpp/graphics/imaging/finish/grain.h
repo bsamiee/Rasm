@@ -48,8 +48,7 @@ static_assert(sizeof(Grain_parameters) == 96U && alignof(Grain_parameters) == 8U
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto noise_window(const metal_noise_window window, const uint2 extent) -> metal_noise_window {
-    return window.short_side > 0.0F ? window
-                                   : metal_noise_window{packed_float2(-0.5F * float2(extent)), float(metal::min(extent.x, extent.y))};
+    return window.short_side > 0.0F ? window : metal_noise_window{packed_float2(-0.5F * float2(extent)), float(metal::min(extent.x, extent.y))};
 }
 
 static inline auto emulsion(const float2 point, const float radius, const uint field) -> float4 {
@@ -81,9 +80,8 @@ static inline auto film_grain(const float4 color, const uint2 position, const ui
         const float4 common = emulsion(point, sizes.y, field);
         constexpr float2 turn_red{0.93969262F, 0.34202014F};
         constexpr float2 turn_blue{0.93969262F, -0.34202014F};
-        const auto rotated = [&](const float2 basis) { return float2(point.x * basis.x - point.y * basis.y, point.x * basis.y + point.y * basis.x); };
-        const float red = parameters.mix.x == 0.0F ? common.x : emulsion(rotated(turn_red), sizes.x, branch(field, 1U)).x;
-        const float blue = parameters.mix.z == 0.0F ? common.z : emulsion(rotated(turn_blue), sizes.z, branch(field, 2U)).z;
+        const float red = parameters.mix.x == 0.0F ? common.x : emulsion(rotation(turn_red) * point, sizes.x, branch(field, 1U)).x;
+        const float blue = parameters.mix.z == 0.0F ? common.z : emulsion(rotation(turn_blue) * point, sizes.z, branch(field, 2U)).z;
         return float4(red, common.y, blue, common.w);
     };
     const auto exposed = [&] {

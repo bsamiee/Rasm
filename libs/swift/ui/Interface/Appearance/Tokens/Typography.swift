@@ -217,7 +217,7 @@ public struct Typography: Codable, Hashable, Sendable {
             cache.touch(key)
                 ?? {
                     let resolved = font.resolve(in: context).ctFont
-                    let result = (capHeight: CTFontGetCapHeight(resolved), lineHeight: CTFontGetAscent(resolved) + CTFontGetDescent(resolved))
+                    let result = (capHeight: VerticalTextMetrics.capHeight(of: resolved), lineHeight: CTFontGetAscent(resolved) + CTFontGetDescent(resolved))
                     cache[key] = result
                     return result
                 }()

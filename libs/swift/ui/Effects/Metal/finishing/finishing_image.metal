@@ -54,7 +54,7 @@ template <typename Depth>
     const uint2 id [[thread_position_in_grid]]) {
     const auto projected = [&](const uint2 size, const float2 at, const float depth) -> float2 {
         const float4 previous = record.previous * float4(Clip_projection{view}.point(size, at, depth), 1.0F);
-        return present(shading::ndc_to_pixel(previous.xy / previous.w, float2(size)), previous.w > 0.0F && present(previous));
+        return previous.w > 0.0F && present(previous) ? shading::ndc_to_pixel(previous.xy / previous.w, float2(size)) : float2(NAN);
     };
     output.write(shading::flow_camera_velocity(reprojection::Depth_field<Depth>{texture, record.depth}, record, id, projected), id);
 }
@@ -74,7 +74,7 @@ template <typename Depth>
     const float speed = metal::length_squared(held.xy);
     const uint winner = metal::simd_min(speed == metal::simd_max(speed) ? lane : UINT_MAX);
     const float4 chosen = metal::simd_shuffle(held, ushort(winner));
-    each(lane, 1U, lanes, [&](const uint) { output.write(shading::flow_camera_peak(reprojection::Depth_field<Depth>{texture, record.depth}, id, record.tile, chosen), id); });
+    each(0U, uint(metal::simd_is_first()), 1U, [&](const uint) { output.write(shading::flow_camera_peak(reprojection::Depth_field<Depth>{texture, record.depth}, id, record.tile, chosen), id); });
 }
 
 INSTANTIATE_KERNEL("camera_motion_maximum", camera_motion_maximum, metal::texture2d<float>);

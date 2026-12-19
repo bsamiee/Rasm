@@ -17,11 +17,11 @@ Library paths read `libs/swift/<category>/<Module>/`, and a category is a folder
 
 ## [02]-[MODULES]
 
-SwiftPM compiles each target into one module, one namespace behind one `import`, and one root package holds every library target, so modules are the packages that draw each SDK boundary:
-- Second targets enter where SwiftPM or linkage requires one: C-family sources, a macro, a build tool plugin, an executable, a dynamic library
-- Second Swift modules enter where a dependency stack (UI framework, private framework, heavy remote package) would reach clients never calling it
-- Products publish each module a client outside the package imports (package, app project) as a library of its name, and each build tool plugin
-- Macro, plugin executable, and C targets publish no product, as clients reach them through the module depending on them
+SwiftPM products assemble targets for clients. Each library module owns an importable SDK surface and keeps its implementation in the same module.
+- Split a module when clients need an independently useful layer or a separate linkage, framework, or host dependency
+- Publish client-facing libraries and plugins as products. Keep macro implementations, plugin executables, and private native targets as dependencies
+- Keep one target for Swift and native implementation of one API when SwiftPM supports mixed sources
+- Give independently consumed native layouts their own module
 
 | [INDEX] | [SMELL]                                              | [REBUILD]                                                             |
 | :-----: | :--------------------------------------------------- | :-------------------------------------------------------------------- |
@@ -31,15 +31,15 @@ SwiftPM compiles each target into one module, one namespace behind one `import`,
 ## [03]-[ENTRY_FILES]
 
 Modules have no entry file: the compiler reads every source of a target folder into one namespace, `import <Module>` exposes its `public` declarations, and no file lists, gathers, or forwards that API:
-- Engine and client modules enter through one root type named for their concern, and modules of independent concepts through each concept's type
-- Variants of one concept are constrained static members of its protocol (`.bordered`) passed to one generic `init` or modifier
+- Give each operation one entry point on its owning type. Platform adapters call that operation directly and own the host lifecycle
+- Use typed options for variants of one operation. Use a protocol when clients can supply an implementation through its public requirements
 - Modules are the namespace and nested types state ownership, so type names carry no family prefix
 - Caseless `enum` types hold members an attribute requires (`@resultBuilder`) or none (a phantom stage type)
 - Modules expose their own `public` declarations alone, as `@_exported import` turns a module into a barrel of another's API
 - Executable and plugin targets hold one `@main` type in a file of its name, as `main.swift` runs top-level statements in file order
 - Macro targets hold one `@main` `CompilerPlugin` listing every macro type, and each `public macro` sits beside the type its expansion serves
 - Multi-file apps exclude `@main` into the app project for test imports; single-file headless apps keep `@main` in their library target
-- Library UI and engines expose dimensions, timings, and limits via typed tokens or `@Entry` values with HIG defaults, leaving styling to apps
+- Expose independent dimensions, timings, and limits as typed inputs with usable defaults. Resolve inherited view styling through environment values
 
 | [INDEX] | [SMELL]                                                 | [REBUILD]                                                        |
 | :-----: | :------------------------------------------------------ | :--------------------------------------------------------------- |
@@ -47,7 +47,7 @@ Modules have no entry file: the compiler reads every source of a target folder i
 |  [02]   | Caseless `enum` of static functions (`enum Geometry`)   | Methods of their receiver type, or a struct of shared parameters |
 |  [03]   | Family prefix as a namespace (`ImageCrop`, `ImageBlur`) | Nested types of the type owning the family                       |
 |  [04]   | Role-named entry file (`plugin.swift`, `main.swift`)    | `@main` type in a file of its name                               |
-|  [05]   | Type, overload, or factory per variant of one concept   | Constrained static member per variant on one generic entry       |
+|  [05]   | Type, overload, or factory per variant of one concept   | One operation with typed options or a shared protocol            |
 |  [06]   | `@_exported import` of a dependency                     | Clients import that module themselves                            |
 
 ## [04]-[VISIBILITY]
@@ -55,40 +55,40 @@ Modules have no entry file: the compiler reads every source of a target folder i
 Access levels draw each module's API at the narrowest level reaching its readers:
 - `internal` is the default and takes no keyword
 - `private` marks members their declaring type and its extensions in one file read, as one file holds one concept
-- `package` marks declarations sibling modules read, reaching every target `Package.swift` declares and no outside package
+- `package` marks declarations used by sibling modules with the same package identity
 - App library targets read libraries through `public` API alone, as an outside app reaches nothing more
 - `public` marks the SDK contract, each public type declaring the `init` clients call, as memberwise ones stay `internal`
 - `open` marks a class whose contract is subclassing by clients
 - Suites reach `internal` members through `@testable import`, so no declaration widens for a test
-- Imports stay `internal`, widening to `package import` or `public import` where a signature of that level names the imported module's types
-- C and private framework modules stay behind an `internal` import, Swift values wrapping their types out of every public interface
+- Import each module where its declarations are used. Match import access to the widest signature that names its types
+- Keep native implementation details and private frameworks internal. Expose SDK types directly when their semantics belong in the client contract
 
-| [INDEX] | [SMELL]                                                   | [REBUILD]                                               |
-| :-----: | :-------------------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | `@_spi`, `@_implementationOnly`                           | `package`, `internal` import                            |
-|  [02]   | `fileprivate` member a sibling type of its file reads     | `private`, the reading type nested in its owner         |
-|  [03]   | `public` member outside the client contract (step, cache) | `internal`, or `package` when a sibling module reads it |
-|  [04]   | `public import` of a C module                             | `internal` import, Swift values wrapping its types      |
-|  [05]   | Declaration widened to `package` for a suite              | `@testable import` in the suite                         |
-|  [06]   | App target reading a library's `package` member           | `public` API an outside app calls alike                 |
+| [INDEX] | [SMELL]                                                   | [REBUILD]                                                |
+| :-----: | :-------------------------------------------------------- | :------------------------------------------------------- |
+|  [01]   | `@_spi`, `@_implementationOnly`                           | `package`, `internal` import                             |
+|  [02]   | `fileprivate` member a sibling type of its file reads     | `private`, the reading type nested in its owner          |
+|  [03]   | `public` member outside the client contract (step, cache) | `internal`, or `package` when a sibling module reads it  |
+|  [04]   | ABI record exposed through a Swift convenience API        | Internal layout with a domain value at the call boundary |
+|  [05]   | Declaration widened to `package` for a suite              | `@testable import` in the suite                          |
+|  [06]   | App target reading a library's `package` member           | `public` API an outside app calls alike                  |
 
 ## [05]-[FILES]
 
-Files hold one primary type, named for it, with its extensions, conformances, and nested types:
-- Conformances and extensions of a module's own type sit in that type's file
+Name files for the types or domain operations they own. Keep shared invariants and their implementation together.
+- Keep a type's conformances and extensions with its declaration. Split independent behavior where it owns a lifetime, resource, or operation
 - Extensions of another module's type sit in the file of the concept reading them, `private` where that file alone reads them
 - Extensions forming the module's own public API on another module's type sit in one file named for that type
 
-| [INDEX] | [SMELL]                                                                 | [REBUILD]                                           |
-| :-----: | :---------------------------------------------------------------------- | :-------------------------------------------------- |
-|  [01]   | Conformance or helper file (`Comparable.swift`, `<Type>+Codable.swift`) | Members move to the file of their type              |
-|  [02]   | File named for none of its public types (`Shapes.swift`)                | File per public type, or one generic type over them |
-|  [03]   | Foreign-type file holding members one other file reads                  | Members move into that file as `private`            |
+| [INDEX] | [SMELL]                                                                 | [REBUILD]                                    |
+| :-----: | :---------------------------------------------------------------------- | :------------------------------------------- |
+|  [01]   | Conformance or helper file (`Comparable.swift`, `<Type>+Codable.swift`) | Members move to the file of their type       |
+|  [02]   | File gathering unrelated public types (`Shapes.swift`)                  | Files named for their independent operations |
+|  [03]   | Foreign-type file holding members one other file reads                  | Members move into that file as `private`     |
 
 ## [06]-[FOLDERS]
 
 Folders inside a target change no name, access level, or import, as every file joins one module namespace, so folders serve readers alone:
-- Target root holds the error file and the root type
+- Place the library entry type at target root and its independent domains in subfolders
 - File names stay unique across a module's folders, as SwiftPM refuses 2 sources of one name in a module
 - `include/` and `Metal/` are the folders SwiftPM and the shader build read, and targets hold no `Sources/` folder
 - Doubles a client's tests use are module types named for what they are (`InMemory<Concept>`)
@@ -107,7 +107,7 @@ Metal sources sit in the `Metal/` folder of the module whose Swift encodes their
 - `Metal/` subfolders take the `snake_case` form of the Swift domain folder dispatching their sources (`Viewport/`, `viewport/`)
 - Structures Swift and MSL share sit once in a C header module with `static_assert` size, alignment, and offset checks on both sides
 - Shaders and headers a C++ package owns stay at its path, reached through a C or `.systemLibrary` target checked by that CMake project alone
-- Metallibs link every source of their module and of its direct C dependencies, so entry point names stay unique across them
+- Exported shader symbols stay unique within each metallib. Keep dispatch and shared layout declarations with the operation using those symbols
 
 | [INDEX] | [SMELL]                                                      | [REBUILD]                                              |
 | :-----: | :----------------------------------------------------------- | :----------------------------------------------------- |
@@ -142,10 +142,8 @@ Targets SwiftPM declares by kind serve library modules and sit in the category o
 
 ## [09]-[ERRORS]
 
-Each module with a failure of its own declares one error type in a file of its name at target root, over a reason enum of typed cases:
-- Error shapes every module shares (a protocol, `public macro` lines) form a domain of the lowest module all import for its own concern
-- Modules with no such shared import declare their error whole, as a module made to hold error shapes is a drawer
-- Use `swift:coding` for reason cases and host failure conversion
+Put typed failures with their owning operation. Reuse a failure type when callers have the same recovery choices, and declare common context once.
+- Use `swift:coding` for typed failure design and host error conversion
 
 ## [10]-[NAMES]
 

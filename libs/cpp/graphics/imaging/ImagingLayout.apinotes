@@ -15,6 +15,15 @@ Tags:
   - {Name: star_colors, SwiftName: starColorCount}
   - {Name: nebula_density, SwiftName: nebulaDensity}
   - {Name: nebula_gain, SwiftName: nebulaGain}
+  - {Name: dust_noise, SwiftName: dustNoise}
+  - {Name: nebula_mask, SwiftName: nebulaMask}
+  - {Name: dust_mask, SwiftName: dustMask}
+  - {Name: dust_band, SwiftName: dustBand}
+  - {Name: nebula_power, SwiftName: nebulaPower}
+  - {Name: nebula_alignment, SwiftName: nebulaAlignment}
+  - {Name: dust_alignment, SwiftName: dustAlignment}
+  - {Name: spike_rotation, SwiftName: spikeRotation}
+  - {Name: spike_width, SwiftName: spikeWidth}
 - {Name: Separation_code, SwiftName: HalftoneSeparation, EnumKind: CFClosedEnum}
 - {Name: Glyph_coloring_code, SwiftName: GlyphColoring, EnumKind: CFClosedEnum}
 - {Name: Mosaic_finish, SwiftName: MosaicFinish}

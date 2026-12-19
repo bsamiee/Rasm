@@ -461,7 +461,7 @@ struct MetalPipelineUnitTests {
             try graph.computePass(label: "VectorPass", usages: [PassResourceUsage(resource: targetTexture, access: .write(stages: .dispatch))]) { pass in
                 pass.setComputePipelineState(vectorPipeline)
                 pass.setArgumentTable(table)
-                pass.dispatchThreads(MTLSize(width: 64, height: 64, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                pass.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: 64, height: 64, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
                 pass.writeTimestamp(counterHeap: counterHeap, index: 1)
             }
         }
@@ -519,7 +519,7 @@ struct MetalPipelineUnitTests {
             try graph.computePass { pass in
                 pass.setComputePipelineState(pipeline)
                 pass.setArgumentTable(table)
-                pass.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                pass.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
             }
         }
         let completion = try await ring.awaitCompletion(ticket)
@@ -542,14 +542,14 @@ struct MetalPipelineUnitTests {
             let readback: Comment = "\(pass) readback"
             try #require(fullImage, readback)
             let mismatch = pixels.indices.first { pixels[$0].maximumDifference(from: expected[$0]) > 2 }
-            if let mismatch { #expect(pixels[mismatch] == expected[mismatch], "\(pass) first out-of-tolerance texel at (\(mismatch % width), \(mismatch / width))") }
+            mismatch.map { mismatch in #expect(pixels[mismatch] == expected[mismatch], "\(pass) first out-of-tolerance texel at (\(mismatch % width), \(mismatch / width))") }
         }
     }
 
     @Test(.temporaryDirectory) func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {
         let device = try MetalDevice.current
         let library = try PipelineLibrary.loadEffectsLibrary(device: device)
-        let pipelineLibrary = try PipelineLibrary(device: device, library: library, captureBinariesForArchive: true)
+        let pipelineLibrary = try PipelineLibrary(device: device, library: library, capture: .captureBinaries)
 
         let concurrentCompute: [any MTLComputePipelineState] = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
             (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute") } }

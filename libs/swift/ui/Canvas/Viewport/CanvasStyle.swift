@@ -21,18 +21,20 @@ public struct CanvasGridPolicy: Equatable, Sendable {
     public let minimumSpacing: CGFloat
     public let diameter: CGFloat
     public let strokeWidth: CGFloat
+    public let maximumVisibleIntervals: Int
     public let color: Color?
     public let opacity: CGFloat
 
     public init(
         pattern: FieldEffect.GridPattern = .dots, spacing: CGFloat = Self.defaultSpacing, minimumSpacing: CGFloat = Self.defaultMinimumSpacing, diameter: CGFloat = Self.defaultDiameter,
-        strokeWidth: CGFloat = Self.defaultStrokeWidth, color: Color? = nil, opacity: CGFloat = Self.defaultOpacity
+        strokeWidth: CGFloat = Self.defaultStrokeWidth, color: Color? = nil, opacity: CGFloat = Self.defaultOpacity, maximumVisibleIntervals: Int = 512
     ) {
         self.pattern = pattern
         self.spacing = spacing.isFinite ? max(Self.minimumAllowedSpacing, spacing) : Self.defaultSpacing
         self.minimumSpacing = minimumSpacing.isFinite ? max(Self.minimumAllowedSpacing, minimumSpacing) : Self.defaultMinimumSpacing
         self.diameter = diameter.isFinite ? max(0, diameter) : Self.defaultDiameter
         self.strokeWidth = strokeWidth.isFinite ? max(0, strokeWidth) : Self.defaultStrokeWidth
+        self.maximumVisibleIntervals = max(1, maximumVisibleIntervals)
         self.color = color
         self.opacity = opacity.isFinite ? min(max(0, opacity), 1) : Self.defaultOpacity
     }

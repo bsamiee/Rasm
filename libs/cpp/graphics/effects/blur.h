@@ -15,6 +15,8 @@
 
 enum { shader_blur_tap_limit = 24 };
 
+enum { shader_diffraction_tile_size = 256, shader_diffraction_samples_per_lane = 16, shader_diffraction_lines_per_group = 512 / shader_diffraction_tile_size };
+
 typedef enum shader_blur_edge : uint32_t { shader_blur_edge_transparent = 0U, shader_blur_edge_clamp = 1U, shader_blur_edge_normalize = 2U } shader_blur_edge;
 
 typedef enum shader_smear : uint32_t { shader_smear_straight = 0U, shader_smear_zoom = 1U, shader_smear_spin = 2U } shader_smear;
@@ -59,11 +61,13 @@ typedef struct shader_directional_blur {
     float taper;
     shader_smear smear;
     float taps;
+    shader_blur_edge edge;
 } shader_directional_blur;
 
 typedef struct shader_spectral_blur {
     simd_float2 axis;
     float taps;
+    shader_blur_edge edge;
 } shader_spectral_blur;
 
 // --- [OPTICS]
@@ -101,6 +105,13 @@ typedef struct shader_diffraction {
     uint32_t taps;
     float threshold;
 } shader_diffraction;
+
+typedef struct shader_diffraction_tile {
+    uint32_t first;
+    uint32_t support;
+    float threshold;
+    float intensity;
+} shader_diffraction_tile;
 
 typedef struct shader_chromatic_fringe {
     simd_float2 axis;

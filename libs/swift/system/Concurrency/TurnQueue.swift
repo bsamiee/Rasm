@@ -1,16 +1,14 @@
 private import DequeModule
 private import Synchronization
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum CancellationPolicy: Sendable {
-    case propagate
-    case shield
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class TurnQueue<Key: Hashable & Sendable>: Sendable {
+    public enum CancellationPolicy: Sendable {
+        case propagate
+        case shield
+    }
+
     // --- [STATE]
 
     private let state = Mutex<[Key: Deque<ContinuationSlot<Void, CancellationError>>]>([:])

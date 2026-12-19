@@ -240,29 +240,6 @@ private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
     }
 }
 
-public struct PanelSections<Primary: View, Results: View>: View {
-    @Environment(\.theme) private var theme
-    private let containerSpacing: CGFloat?
-    private let sectionSpacing: CGFloat?
-    private let primary: Primary
-    private let results: Results?
-
-    public init(containerSpacing: CGFloat? = nil, sectionSpacing: CGFloat? = nil, showsResults: Bool = true, @ContentBuilder primary: () -> Primary, @ContentBuilder results: () -> Results) {
-        self.containerSpacing = containerSpacing
-        self.sectionSpacing = sectionSpacing
-        self.primary = primary()
-        self.results = showsResults ? results() : nil
-    }
-
-    public var body: some View {
-        let spacing = containerSpacing ?? theme.spacing.contentPadding
-        VStack(alignment: .leading, spacing: sectionSpacing ?? theme.spacing.item) {
-            GlassEffectContainer(spacing: spacing) { primary }
-            results.map { results in GlassEffectContainer(spacing: spacing) { results } }
-        }
-    }
-}
-
 extension View {
     public func surface(_ tier: SurfaceTier, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {
         modifier(SurfaceTierModifier(tier: tier, outline: outline, level: elevation))

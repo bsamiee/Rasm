@@ -84,9 +84,10 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bezier_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const metal::float3x2 curve = metal::float3x2(float2(curves[4U * index]), float2(curves[4U * index + 1U]), float2(curves[4U * index + 2U]));
-    const float2 p = float2(curves[4U * index + 3U]);
-    output[index] = packed_float2(float(sq_bezier_winding(curve, p)), sq_bezier_distance_sq(curve, p));
+    const device packed_float2* const sample = curves + 4U * index;
+    const metal::float3x2 curve{float2(sample[0]), float2(sample[1]), float2(sample[2])};
+    const float2 point = float2(sample[3]);
+    output[index] = packed_float2(float(sq_bezier_winding(curve, point)), sq_bezier_distance_sq(curve, point));
 }
 
 [[kernel]] void primitive_probe(device packed_float2* output [[buffer(0)]],
@@ -168,29 +169,23 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
     const float2 pixel = float2(points[index]);
-    const auto traced = [&] {
-        const float3 direction = ray(lens, window_of(lens), pixel).direction;
-        return float4(direction, float(present(direction)));
-    };
-    const auto placed = [&] {
-        const auto onto = projected(lens, window_of(lens), projection_point(lens, pixel, 2.5F));
-        return float4(onto.point, onto.depth, float(present(onto.point)));
-    };
-    const auto lit = [&] {
-        const float light = illumination(lens, pixel);
-        return float4(light, float(present(light)), 0.0F, 0.0F);
-    };
-    const float4 read = [&]() -> float4 {
+    const float4 measured = [&]() -> float4 {
         switch (shading_projection_case(probe_case)) {
-        case shading_projection_case_traced:
-            return traced();
-        case shading_projection_case_placed:
-            return placed();
-        case shading_projection_case_lit:
-            return lit();
+        case shading_projection_case_traced: {
+            const float3 direction = ray(lens, window_of(lens), pixel).direction;
+            return float4(direction, float(present(direction)));
+        }
+        case shading_projection_case_placed: {
+            const auto onto = projected(lens, window_of(lens), projection_point(lens, pixel, 2.5F));
+            return float4(onto.point, onto.depth, float(present(onto.point)));
+        }
+        case shading_projection_case_lit: {
+            const float light = illumination(lens, pixel);
+            return float4(light, float(present(light)), 0.0F, 0.0F);
+        }
         }
     }();
-    output[index] = packed_float4(read);
+    output[index] = packed_float4(measured);
 }
 
 [[kernel]] void projected_probe(
@@ -243,8 +238,9 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 
 [[kernel]] void blend_alpha_probe(
     device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], const device uint* modes [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const half4 back = half4(float4(colors[index * 2U]));
-    const half4 front = half4(float4(colors[index * 2U + 1U]));
+    const device packed_float4* const pair = colors + 2U * index;
+    const half4 back = half4(float4(pair[0]));
+    const half4 front = half4(float4(pair[1]));
     output[index] = packed_float4(float4(blend_premultiplied(back, front, static_cast<Blending_mode_code>(modes[0]))));
 }
 
@@ -288,14 +284,15 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 [[kernel]] void lens_probe(
     device packed_float4* output [[buffer(0)]], const device shading_lens_input* inputs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const auto item = inputs[index];
+    const float2 point(item.point);
     const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
     const auto height = [&](const float2 at) {
         const float distance = sdf_shape_distance(at, lens.half_size, float4(item.corner_radius), lens.continuous);
         const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
         return lens.thickness * metal::sqrt(1.0F - radial * radial);
     };
-    const auto fall = [&](const float2 step) { return (height(float2(item.point) - step) - height(float2(item.point) + step)) / (2.0F * reach); };
-    const float3 normal = convex_lens_surface(lens, lens.contour(float2(item.point)), 1.0F).normal;
+    const auto fall = [&](const float2 step) { return (height(point - step) - height(point + step)) / (2.0F * reach); };
+    const float3 normal = convex_lens_surface(lens, lens.contour(point), 1.0F).normal;
     output[index] = packed_float4(float4(normal.xy / normal.z, fall(float2(reach, 0.0F)), fall(float2(0.0F, reach))));
 }
 

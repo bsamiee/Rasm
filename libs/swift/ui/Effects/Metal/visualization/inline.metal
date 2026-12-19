@@ -11,10 +11,11 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto reveal_slot(const device float* const slots, const int columns, const int2 limits, const float axis) -> int {
+template <int Fields>
+static inline auto reveal_slot(const device float* const slots, const int2 limits, const float axis) -> int {
     const auto find = [&](const auto& self, const int2 span) -> int {
         const int middle = span.x + (span.y - span.x) / 2;
-        return span.x == span.y ? span.x : self(self, axis < slots[columns * middle + 1] ? int2(span.x, middle) : int2(middle + 1, span.y));
+        return span.x == span.y ? span.x : self(self, axis < slots[Fields * middle + 1] ? int2(span.x, middle) : int2(middle + 1, span.y));
     };
     return find(find, limits);
 }
@@ -32,11 +33,13 @@ static inline auto reveal_slot(const device float* const slots, const int column
     const bool vertical = styling.z > 0.5F;
     const float2 axes = vertical ? local.yx : local;
     const float2 transverse = vertical ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-    const int row = reveal_slot(lines, 4, int2(0, line_count / 4), axes.y);
+    const int line_total = line_count / 4;
+    const int row = reveal_slot<4>(lines, int2(0, line_total), axes.y);
     const auto line = [&]() {
-        const float2 span = float2(lines[4 * row], lines[4 * row + 1]);
-        const int2 limits = metal::min(int2(float2(lines[4 * row + 2], lines[4 * row + 3])), count / 3);
-        const int index = reveal_slot(slots, 3, limits, axes.x);
+        const device float* const record = lines + 4 * row;
+        const float2 span(record[0], record[1]);
+        const int2 limits = metal::min(int2(float2(record[2], record[3])), count / 3);
+        const int index = reveal_slot<3>(slots, limits, axes.x);
         const auto shade = [&]() {
             const float rank = slots[3 * index + 2];
             const float t = metal::saturate((timing.x - timing.y * rank) / timing.z);
@@ -52,7 +55,7 @@ static inline auto reveal_slot(const device float* const slots, const int column
         };
         return index < limits.y && axes.x >= slots[3 * index] ? shade() : layer.sample(position);
     };
-    return row < line_count / 4 && axes.y >= lines[4 * row] ? line() : layer.sample(position);
+    return row < line_total && axes.y >= lines[4 * row] ? line() : layer.sample(position);
 }
 
 [[stitchable]] auto glyph_reveal_group(const float2 position, const SwiftUI::Layer layer, const float4 controls, const float softness) -> half4 {
@@ -126,8 +129,6 @@ INSTANTIATE_KERNEL("image_radial_gauge", image_effect, Gauge);
     const float2 extent = metal::max(bounds.zw, float2(geometry.z));
     const float2 at = (position - bounds.xy) / extent;
     const float2 other = float2(metal::dot(alignment.xy, at), metal::dot(alignment.zw, at)) + geometry.xy;
-    const half4 a = layer.sample(position);
-    const half4 b = reference.sample(lookup, other);
     const uint traits = uint(geometry.w);
     const auto mode = static_cast<shader_comparison_mode>(traits & 3U);
     const auto difference = [&]() {
@@ -143,9 +144,9 @@ INSTANTIATE_KERNEL("image_radial_gauge", image_effect, Gauge);
     const float band = geometry.z / (vertical ? extent.y : extent.x);
     switch (mode) {
     case shader_comparison_mode_split:
-        return metal::mix(a, b, half(metal::smoothstep(-0.5F * band, 0.5F * band, distance)));
+        return metal::mix(layer.sample(position), reference.sample(lookup, other), half(metal::smoothstep(-0.5F * band, 0.5F * band, distance)));
     case shader_comparison_mode_blink:
-        return style.y < 0.5F ? a : b;
+        return style.y < 0.5F ? layer.sample(position) : reference.sample(lookup, other);
     case shader_comparison_mode_perceptual:
     case shader_comparison_mode_signed_lightness:
         return difference();

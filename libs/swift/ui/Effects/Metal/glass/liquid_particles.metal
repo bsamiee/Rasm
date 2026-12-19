@@ -3,8 +3,12 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
+#include "simulation/packs.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr constant float liquid_mass_units = 512.0F;
+constexpr constant uint liquid_grid_channels = sizeof(packed_int3) / sizeof(int);
 
 static inline auto limit_speed(const float2 v, const float limit) -> float2 { return v * metal::min(1.0F, limit / metal::max(metal::fast::length(v), FLT_MIN)); }
 
@@ -36,28 +40,28 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     const float2 sample = metal::clamp(point.xy / scale.x - 0.5F, 0.0F, float2(size.x - 1U, size.y - 1U));
     const uint2 first = uint2(sample);
     const float2 fraction = sample - float2(first);
-    const auto deposit = [&](const auto corner) {
-        const uint2 next = metal::min(first + uint2(corner % 2U, corner / 2U), size - 1U);
-        const float2 blend = metal::select(1.0F - fraction, fraction, bool2(corner % 2U, corner / 2U));
-        const int mass = int(metal::round(512.0F * blend.x * blend.y));
+    const auto deposit = [&](const uint corner) {
+        const uint2 offset(corner % 2U, corner / 2U);
+        const uint2 next = metal::min(first + offset, size - 1U);
+        const float2 blend = metal::select(1.0F - fraction, fraction, bool2(offset));
+        const int mass = int(metal::round(liquid_mass_units * blend.x * blend.y));
         const int2 momentum = int2(metal::round(float(mass) * metal::clamp(point.zw / scale.y, -1.0F, 1.0F)));
-        device metal::atomic_int* const target = grid + 3U * (next.y * size.x + next.x);
-        metal::atomic_fetch_add_explicit(target, mass, metal::memory_order_relaxed);
-        metal::atomic_fetch_add_explicit(target + 1U, momentum.x, metal::memory_order_relaxed);
-        metal::atomic_fetch_add_explicit(target + 2U, momentum.y, metal::memory_order_relaxed);
+        device metal::atomic_int* const target = grid + liquid_grid_channels * (next.y * size.x + next.x);
+        const int3 quantities(mass, momentum);
+        each([&](const uint channel) { metal::atomic_fetch_add_explicit(target + channel, quantities[channel], metal::memory_order_relaxed); },
+            metal::make_integer_sequence<uint, liquid_grid_channels>{});
     };
-    const auto splat = [&](const auto... corners) { (deposit(corners), ...); };
-    splat(0U, 1U, 2U, 3U);
+    each(deposit, metal::make_integer_sequence<uint, 4U>{});
 }
 
 [[kernel]] void liquid_grid_density(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const device int* const grid [[buffer(0)]],
+    const device packed_int3* const grid [[buffer(0)]],
     constant float2& scale [[buffer(1)]],
     constant float& rest_density [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const device int* const cell = grid + 3U * (gid.y * output.get_width() + gid.x);
-    const float mass = float(cell[0]) * (1.0F / 512.0F);
-    const float2 velocity = float2(cell[1], cell[2]) * (scale.y / float(metal::max(1, cell[0])));
+    const int3 cell(grid[gid.y * output.get_width() + gid.x]);
+    const float mass = float(cell.x) / liquid_mass_units;
+    const float2 velocity = float2(cell.yz) * (scale.y / float(metal::max(1, cell.x)));
     output.write(float4(velocity, mass, metal::max(mass - rest_density, 0.0F)), gid);
 }
 
@@ -80,10 +84,9 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     const float2 clipped = metal::clamp(proposed, 0.5F, extent - 0.5F);
     const float clearance = container.sample(linear, clipped).r;
     const float2 gradient = safe_normalize(central_difference([&](const float2 at) { return container.sample(linear, at).r; }, clipped, 1.0F));
-    const float2 normal = metal::select(float2(0.0F), metal::sign(proposed - clipped), proposed != clipped);
-    const float2 wall = clearance > 0.0F ? gradient : normal;
     const float2 resolved = clearance > 0.0F ? metal::clamp(clipped - clearance * gradient, 0.5F, extent - 0.5F) : clipped;
-    const float2 bounce = velocity - (1.0F + solver.w) * metal::max(0.0F, metal::dot(velocity, wall)) * wall;
+    const float2 bounce = clearance > 0.0F ? velocity - (1.0F + solver.w) * metal::max(0.0F, metal::dot(velocity, gradient)) * gradient
+                                           : metal::select(velocity, -solver.w * velocity, (proposed - clipped) * velocity > 0.0F);
     points[index] = float4(resolved, bounce);
 }
 

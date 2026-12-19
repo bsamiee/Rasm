@@ -1,7 +1,6 @@
-#include "graphics/imaging/finish/dither.h"
 #include "graphics/imaging/finish/jpeg.h"
+#include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -56,13 +55,12 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Jpeg_parameters& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 pixels[jpeg_samples];
     threadgroup float planes[jpeg_coded_samples];
     threadgroup float spectra[jpeg_coded_samples];
-    const uint2 position = grid_position(within, origin);
+    const uint2 position = grid_position(origin);
     const uint2 group = position - local;
     const uint2 frame = texture_extent(output);
     const uint2 coded = metal::select(frame, uint2(parameters.width, parameters.height), bool2(parameters.has_coded));
@@ -72,6 +70,7 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
     const uint2 order = jpeg_order + layout.xy;
     const uint luma_blocks = 1U << (layout.x + layout.y);
     const uint items = (luma_blocks + layout.z - 1U) * jpeg_block_samples;
+    const int quality_scale = jpeg_quality_scale(parameters.quality);
     const float2 narrow = float2(texture_extent(input)) / float2(coded);
     const float2 widen = float2(coded) / float2(frame);
     const float2 reach = metal::max(widen, 1.0F);
@@ -109,7 +108,7 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
         pass(items, [&](const uint item) {
             const uint component = component_at(item);
             const uint table = layout.w & uint(component == 1U || component == 2U);
-            const float step = jpeg_step(parameters.quality, table, item % jpeg_block_samples);
+            const float step = jpeg_step(quality_scale, table, item % jpeg_block_samples);
             planes[item] = metal::rint(jpeg_transform<jpeg_side, true>(item, spectrum, taps_axis) / step) * step;
         });
         pass(items, [&](const uint item) { spectra[item] = jpeg_transform<jpeg_side, false>(item, plane, taps_axis); });

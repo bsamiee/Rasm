@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/optics/convolution.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,11 +13,19 @@ constexpr constant uint convolution_tile_capacity = 16384U / sizeof(float4);
 
 namespace {
 
+inline auto next_tap(const uint2 at, const uint width) -> uint2 { return at.x + 1U == width ? uint2(0U, at.y + 1U) : at + uint2(1U, 0U); }
+
 template <typename Effect>
 inline auto gathered(const metal::texture2d<float, metal::access::read> input, const Convolution parameters, const int2 first, const uint2 span, const Effect effect) {
-    const auto direct = [&](const uint y) { return [&, y](const uint x) { return input.read(uint2(first) + uint2(x, y)); }; };
-    const auto wrapped = [&](const uint y) { return [&, y](const uint x) { return texel(input, first + int2(uint2(x, y)), parameters.across, parameters.down); }; };
-    return metal::simd_all(metal::all(first >= 0) && metal::all(first + int2(span) <= int2(texture_extent(input)))) ? effect(direct) : effect(wrapped);
+    const bool clamp = parameters.across == metal_wrap_mode_code_clamp && parameters.down == metal_wrap_mode_code_clamp;
+    const auto inside = [&] { return metal::simd_all(metal::all(first >= 0) && metal::all(first + int2(span) <= int2(texture_extent(input)))); };
+    const auto direct = [&](const uint2 tap) { return input.read(uint2(first) + tap); };
+    const auto clamped = [&](const uint2 tap) {
+        constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
+        return input.read(edge, first + int2(tap));
+    };
+    const auto wrapped = [&](const uint2 tap) { return texel(input, first + int2(tap), parameters.across, parameters.down); };
+    return clamp ? effect(clamped) : inside() ? effect(direct) : effect(wrapped);
 }
 
 template <typename Read, typename Sum, typename Add>
@@ -25,8 +33,8 @@ inline auto swept(const Read read, const uint2 extent, const Sum initial, const 
     const uint area = extent.x * extent.y;
     const auto fold = [&](const auto& self, const Sum held, const uint2 at) -> Sum {
         const uint tap = at.y * extent.x + at.x;
-        const Sum next = add(held, read(at.y)(at.x), tap);
-        return tap + 1U < area ? self(self, next, metal::select(at + uint2(1U, 0U), uint2(0U, at.y + 1U), bool2(at.x + 1U == extent.x))) : next;
+        const Sum next = add(held, read(at), tap);
+        return tap + 1U < area ? self(self, next, next_tap(at, extent.x)) : next;
     };
     return fold(fold, initial, uint2(0U));
 }
@@ -46,10 +54,10 @@ inline auto convolved_pair(const Read read, const uint2 extent, const device flo
     const uint area = extent.x * extent.y;
     const auto fold = [&](const auto& self, const uint2 at, const float3 x, const float3 y) -> decltype(finish(x, y)) {
         const uint tap = at.y * extent.x + at.x;
-        const float3 color = read(at.y)(at.x).rgb;
+        const float3 color = read(at).rgb;
         const float3 across = metal::fma(color, float3(weights[tap]), x);
         const float3 down = metal::fma(color, float3(weights[tap + area]), y);
-        return tap + 1U < area ? self(self, metal::select(at + uint2(1U, 0U), uint2(0U, at.y + 1U), bool2(at.x + 1U == extent.x)), across, down) : finish(across, down);
+        return tap + 1U < area ? self(self, next_tap(at, extent.x), across, down) : finish(across, down);
     };
     return fold(fold, uint2(0U), float3(0.0F), float3(0.0F));
 }
@@ -66,14 +74,14 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     const uint2 span = size + extent - 1U;
     gathered(input, parameters, int2(position - local) + int2(parameters.origin_x, parameters.origin_y), span, [&](const auto read) {
         const auto filled = [&](const auto& self, const uint2 at) -> uint2 {
-            tile[at.y * span.x + at.x] = read(at.y)(at.x);
+            tile[at.y * span.x + at.x] = read(at);
             const uint2 next = metal::select(at + uint2(size.x, 0U), uint2(local.x, at.y + size.y), bool2(at.x + size.x >= span.x));
             return next.y < span.y ? self(self, next) : next;
         };
         filled(filled, local);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    return evaluate([&](const uint y) { return [tile, base = (local.y + y) * span.x + local.x](const uint x) { return tile[base + x]; }; }, extent);
+    return evaluate([&](const uint2 tap) { return tile[(local.y + tap.y) * span.x + local.x + tap.x]; }, extent);
 }
 
 }
@@ -82,8 +90,8 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
 
 [[kernel]] void adaptive_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],
-    constant Adaptive_sharpen_parameters& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Adaptive_sharpen_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 at = float2(position) + 0.5F;
     output.write(adaptively_sharpened(input.read(position), parameters, [&](const float2 offset) { return input.sample(linear, at + offset); }), position);
@@ -94,11 +102,10 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     constant Convolution& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
     const device float* weights [[buffer(2)]],
-    const uint2 within [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 tile[convolution_tile_capacity];
-    const uint2 position = grid_position(within, origin);
+    const uint2 position = grid_position(origin);
     output.write(convolve_tiled(input, parameters, position, local, size, tile, [&](const auto read, const uint2 extent) { return convolved(read, extent, weights); }), position);
 }
 
@@ -107,11 +114,10 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     constant Convolution& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
     const device float* weights [[buffer(2)]],
-    const uint2 within [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 tile[convolution_tile_capacity];
-    const uint2 position = grid_position(within, origin);
+    const uint2 position = grid_position(origin);
     const auto tensor = [&](const auto read, const uint2 extent) {
         return convolved_pair(read, extent, weights, [](const float3 x, const float3 y) { return float4(metal::dot(x, x), metal::dot(x, y), metal::dot(y, y), 0.0F); });
     };
@@ -123,11 +129,10 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     constant Convolution_edges& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
     const device float* weights [[buffer(2)]],
-    const uint2 within [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 tile[convolution_tile_capacity];
-    const uint2 position = grid_position(within, origin);
+    const uint2 position = grid_position(origin);
     const auto response = [&](const auto read, const uint2 extent) {
         const auto folded = [&](const float3 held, const uint index) {
             const device float* const kernel_weights = weights + ulong(index) * (extent.x * extent.y);
@@ -146,9 +151,8 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Convolution& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
-    const device float* weights [[buffer(2)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
+    const device float* weights [[buffer(2)]]) {
+    const uint2 position = grid_position(origin);
     const uint2 extent = uint2(parameters.width, parameters.height);
     output.write(gathered(input, parameters, int2(position) + int2(parameters.origin_x, parameters.origin_y), extent, [&](const auto read) { return convolved(read, extent, weights); }), position);
 }
@@ -158,9 +162,8 @@ template <int Stride>
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::sample> reference [[texture(2)]],
     metal::texture2d<float, metal::access::sample> estimate [[texture(3)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 position = grid_position(origin);
     const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
     const float4 pixel = source.read(position);
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -182,8 +185,8 @@ template <int Stride>
 INSTANTIATE_KERNEL("apply_residual", reconstruct, 0);
 INSTANTIATE_KERNEL("denoise_residual", reconstruct, 1);
 
-[[kernel]] void cubic_upsample(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
+    const uint2 position = grid_position();
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 source = texture_extent(input);
     const uint2 target = texture_extent(output);

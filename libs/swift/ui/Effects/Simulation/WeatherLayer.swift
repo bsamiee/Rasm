@@ -11,6 +11,24 @@ public enum WeatherLayer: Sendable {
         case snow
     }
 
+    public struct PrecipitationAppearance: Equatable, Sendable {
+        public var trailLengthInCells: Float
+        public var tailWidth: Float
+        public var tailOpacity: Float
+        public var headOpacity: Float
+        public var opacityFalloff: Float
+        public var edgeSoftness: Float
+
+        public init(trailLengthInCells: Float = 1, tailWidth: Float = 0.42, tailOpacity: Float = 0.18, headOpacity: Float = 0.92, opacityFalloff: Float = 1.25, edgeSoftness: Float = 0.65) {
+            self.trailLengthInCells = trailLengthInCells
+            self.tailWidth = tailWidth
+            self.tailOpacity = tailOpacity
+            self.headOpacity = headOpacity
+            self.opacityFalloff = opacityFalloff
+            self.edgeSoftness = edgeSoftness
+        }
+    }
+
     public struct SnowAppearance: Equatable, Sendable {
         public var lightDirection: SIMD3<Float>
         public var directLight: SIMD3<Float>
@@ -44,17 +62,22 @@ public enum WeatherLayer: Sendable {
         _ kind: Kind, source: any MTLTexture, worldPosition: any MTLTexture, rayDirections: any MTLTexture, destination: any MTLTexture, camera: SIMD3<Float>, distance: ClosedRange<Float>,
         time: Float, into graph: inout PassGraph, flakeSpacing: Float = 0.3, amount: Varying = 0.35, wind: SIMD3<Float> = .zero, shutter: Float = 1.0 / 60, haze: Float = 0,
         tint: SIMD4<Float> = SIMD4(repeating: 1), seed: UInt32 = 0, millimetersPerHour: Float? = nil, fallSpeed: Float? = nil, radius: Varying? = nil, gusts: Float = 0.2, sway: Float? = nil,
-        backlightEV: Float = 1, layers: Int = 6
+        backlightEV: Float = 1, layers: Int = 6, gustFrequency: Float? = nil, appearance: PrecipitationAppearance = PrecipitationAppearance()
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source, worldPosition, rayDirections], device: graph.commandQueue.device)
         let rain = kind == .rain
         let rate = millimetersPerHour ?? (rain ? 8 : 2)
         let speed = fallSpeed ?? (rain ? 9 : 1)
         let sway = sway ?? (rain ? 0 : 0.035)
-        let scalar = [camera.x, camera.y, camera.z, wind.x, wind.y, wind.z, distance.lowerBound, distance.upperBound, time, shutter, flakeSpacing, haze, rate, speed, gusts, sway, backlightEV]
-        let valid =
-            scalar.allSatisfy(\.isFinite) && amount.value.isFinite && (radius?.value.isFinite ?? true) && distance.lowerBound >= 0 && distance.upperBound > distance.lowerBound && flakeSpacing > 0
-            && shutter >= 0 && rate >= 0 && speed >= 0 && gusts >= 0 && sway >= 0 && 1...8 ~= layers
+        let scalar = [camera.x, camera.y, camera.z, wind.x, wind.y, wind.z, distance.lowerBound, distance.upperBound, time, shutter, flakeSpacing, haze, rate, speed, gusts, sway]
+        let unit = [appearance.tailWidth, appearance.tailOpacity, appearance.headOpacity, appearance.edgeSoftness]
+        let light = exp2(backlightEV)
+        let validDistance = distance.lowerBound >= 0 && distance.upperBound > distance.lowerBound
+        let validMotion = [shutter, rate, speed, gusts, sway].allSatisfy { $0 >= 0 } && (gustFrequency.map { $0.isFinite && $0 >= 0 } ?? true)
+        let validAppearance = unit.allSatisfy((Float.zero...1).contains) && [appearance.trailLengthInCells, appearance.opacityFalloff].allSatisfy(\.isFinite)
+        let validScatter = flakeSpacing > 0 && amount.value.isFinite && (radius?.value.isFinite ?? true) && (1...Int(shader_weather_maximum_layers)).contains(layers)
+        let validTrail = appearance.trailLengthInCells >= 0 && appearance.opacityFalloff > 0
+        let valid = [validDistance, validMotion, validAppearance, validScatter, validTrail, scalar.allSatisfy(\.isFinite), light.isFinite].allSatisfy(\.self)
         try RenderingError.require(valid, .parameters)
         let slope = Double(4.1) * pow(Double(max(rate, .leastNormalMagnitude)), -0.21)
         let reference = Double(4.1) * pow(8.0, -0.21)
@@ -62,11 +85,14 @@ public enum WeatherLayer: Sendable {
         let size = radius ?? Varying(rain ? (0.7 + log(2.0) / slope) / 2000 : 0.004)
         let scatter = Scatter(
             spacing: Double(flakeSpacing), size: size, density: Varying(concentration * amount.value, follows: amount.follows, least: amount.least), levels: 3, growth: rain ? 0.65 : 0.85, seed: seed)
-        try RenderingError.require(scatter.picture == nil, .parameters)
-        let light = exp2(backlightEV)
+        try RenderingError.require(scatter.pictures.isEmpty, .parameters)
+        let tintColor = SIMD4<Float>(tint.x * light, tint.y * light, tint.z * light, min(max(0, tint.w), 1))
+        let velocity = wind - SIMD3<Float>(0, speed, 0)
+        let boundedHaze = max(0, haze)
         let record = WeatherRecord(
-            scatter: scatter.record(at: Double(time)), tint: SIMD4(tint.x * light, tint.y * light, tint.z * light, min(max(0, tint.w), 1)), camera: camera, wind: wind - SIMD3(0, speed, 0),
-            view: SIMD2(distance.lowerBound, distance.upperBound), shutter: shutter, gusts: gusts, sway: sway, haze: max(0, haze), layers: UInt32(layers))
+            scatter: scatter.record(at: Double(time)), tint: tintColor, camera: camera, wind: velocity, view: SIMD2(distance.lowerBound, distance.upperBound), shutter: shutter, gusts: gusts,
+            sway: sway, haze: boundedHaze, layers: UInt32(layers), gust_rate: gustFrequency ?? -1, trail_cells: appearance.trailLengthInCells, tail_width: appearance.tailWidth,
+            tail_opacity: appearance.tailOpacity, head_opacity: appearance.headOpacity, trail_falloff: appearance.opacityFalloff, edge_softness: appearance.edgeSoftness)
         let effect = EffectLibrary.pass("weather_layer", textures: [destination, source, worldPosition, rayDirections], buffers: [.value(record)])
         try EffectLibrary.encode([effect], into: &graph)
     }
@@ -84,10 +110,11 @@ public enum WeatherLayer: Sendable {
         let magnitudes = [appearance.relief, appearance.sparkle, appearance.sparkleScale]
         let direction = appearance.lightDirection
         let directionSquared = simd_length_squared(direction)
-        try RenderingError.require(
-            [amount, height, feather, grain].allSatisfy(\.isFinite) && feather > 0 && grain > 0 && unit.allSatisfy { 0...1 ~= $0 } && magnitudes.allSatisfy { $0.isFinite && $0 >= 0 }
-                && directionSquared.isFinite && directionSquared > 0 && colors.allSatisfy { [$0.x, $0.y, $0.z].allSatisfy { $0.isFinite && $0 >= 0 } } && slopeDegrees.lowerBound >= 0
-                && slopeDegrees.lowerBound < slopeDegrees.upperBound && slopeDegrees.upperBound < 90, .parameters)
+        let validTerrain = [amount, height, feather, grain].allSatisfy(\.isFinite) && feather > 0 && grain > 0
+        let validAppearance = unit.allSatisfy((Float.zero...1).contains) && magnitudes.allSatisfy { $0.isFinite && $0 >= 0 }
+        let validLight = directionSquared.isFinite && directionSquared > 0 && colors.allSatisfy { [$0.x, $0.y, $0.z].allSatisfy { $0.isFinite && $0 >= 0 } }
+        let validSlope = slopeDegrees.lowerBound >= 0 && slopeDegrees.lowerBound < slopeDegrees.upperBound && slopeDegrees.upperBound < 90
+        try RenderingError.require(validTerrain && validAppearance && validLight && validSlope, .parameters)
         let slope = SIMD2(cos(slopeDegrees.upperBound * .pi / 180), cos(slopeDegrees.lowerBound * .pi / 180))
         let record = SnowCoverRecord(
             tint: tint, sun: appearance.directLight, sky: appearance.diffuseLight, light: direction / directionSquared.squareRoot(), slope: slope, amount: min(max(0, amount), 1), grain: grain,

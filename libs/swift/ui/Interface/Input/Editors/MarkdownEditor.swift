@@ -76,27 +76,13 @@ struct MarkdownSourceRendering: Sendable {
     }
 
     let runs: [Run]
-    let syntax: CodeSyntaxSnapshot?
-
-    func shifted(replacing range: NSRange, delta: Int, documentLength: Int) -> Self {
-        let oldUpper = range.upperBound
-        let shiftedRuns: [Run] = runs.compactMap { run in
-            switch (run.range.upperBound <= range.location, run.range.location >= oldUpper) {
-            case (true, _): return run.range.upperBound <= documentLength ? run : nil
-            case (_, true):
-                let next = NSRange(location: run.range.location + delta, length: run.range.length)
-                return next.location >= 0 && next.upperBound <= documentLength ? Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role) : nil
-            default: return nil
-            }
-        }
-        return Self(runs: shiftedRuns, syntax: syntax.map { CodeSyntaxSnapshot(source: $0.source, spans: $0.renderingSpans.shifted(replacing: range, delta: delta, documentLength: documentLength)) })
-    }
+    let spans: [CodeSyntaxSpan]
 
     func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
         let shiftedRuns: [Run] = runs.compactMap { run in
             edit.shiftedUntouchedRange(run.range, documentLength: documentLength).map { next in Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role) }
         }
-        return Self(runs: shiftedRuns, syntax: syntax.map { CodeSyntaxSnapshot(source: $0.source, spans: $0.renderingSpans.shifted(by: edit, documentLength: documentLength)) })
+        return Self(runs: shiftedRuns, spans: spans.shifted(by: edit, documentLength: documentLength))
     }
 
     @concurrent static func render(_ source: String, configuration: MarkdownEditingConfiguration) async -> Self {
@@ -164,8 +150,7 @@ struct MarkdownSourceRendering: Sendable {
             let blocks = await group.reduce(into: [(Int, [CodeSyntaxSpan])]()) { blocks, block in blocks.append(block) }
             return blocks.sorted { first, next in first.0 < next.0 }.flatMap(\.1)
         }
-        let syntax = spans.isEmpty ? nil : CodeSyntaxSnapshot(source: source, spans: spans)
-        return Self(runs: runs, syntax: syntax)
+        return Self(runs: runs, spans: spans.isEmpty ? [] : CodeSyntaxSnapshot(source: source, spans: spans).renderingSpans)
     }
 }
 

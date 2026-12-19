@@ -147,6 +147,7 @@ static inline auto cubic_winding(const metal::float4x2 curve, const float2 pixel
 
 template <typename Axis>
 static inline auto glyph_winding(const device float4* const curves, const device uint* const indices, const uint2 span, const float2 at, const Axis axis) -> int {
+#pragma METAL fp math_mode(safe)
     const float2 point = axis(at);
     const auto walk = [&](const auto& self, const uint index, const int winding) -> int {
         const auto crossed = [&]() __attribute__((always_inline)) {
@@ -325,7 +326,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const uint vertex_index [[vertex_id]],
     const uint instance [[instance_id]]) -> Glyph_vertex {
     const device Glyph_instance& glyph = glyphs[instance];
-    const float2 uv = float2(vertex_index & 1U, vertex_index >> 1U);
+    const float2 uv = strip_corner(vertex_index);
     const float2 at = glyph.extent.xy + uv * glyph.extent.zw;
     const float4 clip = glyph.transform * float4(at, 0.0F, 1.0F);
     const float2 rise = clip_step * (clip.w * colors[2U * instance + 1U].y);
@@ -342,6 +343,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const constant float2& styling [[buffer(6)]],
     const constant float2& clip_step [[buffer(7)]],
     const device uchar4* const pixels [[buffer(8)]]) -> float4 {
+#pragma METAL fp math_mode(safe)
     const float3 local = float3(input.local * input.position.w, input.position.w);
     const float3 dx = metal::dfdx(local);
     const float3 dy = metal::dfdy(local);
@@ -349,14 +351,20 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const float4 extent = glyph.extent;
     const uint3 bitmap = glyph.bitmap.xyz;
     const uint count = config.x;
-    const auto coverage = [&](const float2 offset) {
+    const auto projected = [&](const float2 offset) {
         const float3 at = local + dx * offset.x + dy * offset.y;
-        const float2 position = at.xy / at.z;
+        return at.xy / at.z;
+    };
+    const auto winding = [&](const float2 position) {
         const uint2 lane = metal::min(uint2(metal::saturate((position - extent.xy) / extent.zw) * float(count)), count - 1U);
         const uint base = input.glyph * 2U * count;
         const int horizontal = glyph_winding(curves, indices, bands[base + lane.y], position, [](const float2 point) { return point; });
         const int vertical = glyph_winding(curves, indices, bands[base + count + lane.x], position, [](const float2 point) { return point.yx; });
         return 0.5F * float(int(horizontal != 0) + int(vertical != 0));
+    };
+    const auto coverage = [&](const float2 offset) {
+        const float2 position = projected(offset);
+        return metal::all(metal::isfinite(position)) ? winding(position) : 0.0F;
     };
     const float4 reveal = colors[2U * input.glyph + 1U];
     const float2 transverse = clip_step.x != 0.0F ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
@@ -367,8 +375,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
         const Glyph_bitmap tile{pixels + bitmap.x, bitmap.yz};
         const float4 bounds = glyph.bitmap_bounds;
         const auto sample = [&](const float2 offset) {
-            const float3 point = local + dx * offset.x + dy * offset.y;
-            const float2 uv = (point.xy / point.z - bounds.xy) / bounds.zw;
+            const float2 uv = (projected(offset) - bounds.xy) / bounds.zw;
             const float2 at = float2(uv.x, 1.0F - uv.y) * float2(tile.size);
             return metal::all(uv >= 0.0F) && metal::all(uv <= 1.0F) ? bilinear(tile, at, metal_wrap_mode_code_black, metal_wrap_mode_code_black) : float4(0.0F);
         };
@@ -403,7 +410,7 @@ template <auto& Style>
     const device float4* const cuts [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) -> void {
     const float4 crop = uniforms.crop;
-    const float2 scale = crop.zw / float2(output.get_width(), output.get_height());
+    const float2 scale = crop.zw / float2(texture_extent(output));
     const float2 at = crop.xy + (float2(gid) + 0.5F) * scale;
     const Glyph_field source{crop, field, uniforms.geometry.x};
     output.write(Style(Glyph_surface{source, uniforms, cuts, at, metal::max(scale.x, scale.y), source.sample(at), traits.x, traits.y}), gid);
@@ -424,11 +431,14 @@ INSTANTIATE_KERNEL("glyph_shade_ink", glyph_shade, glyph_ink);
     const uint2 gid [[thread_position_in_grid]]) -> void {
     constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 position = float2(gid) + 0.5F;
-    const float2 uv = position / float2(output.get_width(), output.get_height());
+    const float2 uv = position / float2(texture_extent(output));
     const float4 input = stroke.sample(lookup, uv);
-    const float2 page = position + uniforms.paper.xy;
-    const float tooth = has_dry_substrate ? dry_tooth(page, substrate, substrate_bounds, substrate_height) : 0.0F;
-    const float threshold = dry_threshold(page, input.zw, uniforms.grain, uniforms.paper, seed, tooth);
-    const float coverage = metal::saturate(input.x) * dry_contact(input.y, threshold, uniforms.grain, uniforms.paper.w);
-    output.write(premultiply(uniforms.color, coverage), gid);
+    const float coverage = metal::saturate(input.x);
+    const auto deposited = [&] {
+        const float2 page = position + uniforms.paper.xy;
+        const float tooth = has_dry_substrate ? dry_tooth(page, substrate, substrate_bounds, substrate_height) : 0.0F;
+        const float threshold = dry_threshold(page, input.zw, uniforms.grain, uniforms.paper, seed, tooth);
+        return premultiply(uniforms.color, coverage * dry_contact(input.y, threshold, uniforms.grain, uniforms.paper.w));
+    };
+    output.write(coverage > 0.0F ? deposited() : float4(0.0F), gid);
 }

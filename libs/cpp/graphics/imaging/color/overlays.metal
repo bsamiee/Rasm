@@ -21,8 +21,14 @@ auto stripe(const float2 point, const float pitch, const Hatch_geometry geometry
         const float2 normal = rotation(geometry.turn) * float2(1.0F);
         const float phase = metal::fract(metal::dot(point, normal) / pitch + geometry.phase);
         const float width = geometry.filter_width * (metal::abs(normal.x) + metal::abs(normal.y)) / pitch;
-        const auto integral = [&](const float at) { return metal::floor(at) * geometry.duty + metal::min(metal::fract(at), geometry.duty); };
-        return width > 1e-4F ? metal::saturate((integral(phase + width * 0.5F) - integral(phase - width * 0.5F)) / width) : float(phase < geometry.duty);
+        const auto filtered = [&] {
+            const float span = metal::fract(width);
+            const float start = metal::fract(phase - metal::fract(width * 0.5F));
+            const float before_wrap = metal::min(span, 1.0F - start);
+            const float tail = metal::clamp(geometry.duty - start, 0.0F, before_wrap) + metal::min(span - before_wrap, geometry.duty);
+            return metal::saturate(geometry.duty + (tail - span * geometry.duty) / width);
+        };
+        return width <= 1e-4F ? float(phase < geometry.duty) : metal::isfinite(width) ? filtered() : geometry.duty;
     };
     return pitch > 0.0F ? covered() : 0.0F;
 }
@@ -51,7 +57,8 @@ auto stripe(const float2 point, const float pitch, const Hatch_geometry geometry
         return inked(base, above ? parameters.above : parameters.below, line * (above ? parameters.line_opacity.x : parameters.line_opacity.y));
     };
     const float4 marked = metal::any(float2(parameters.line_opacity) > 0.0F) && parameters.step > 0.0F ? lined() : base;
-    return value > parameters.burn_stops ? inked(marked, parameters.burn, parameters.burn_opacity * stripe(point, parameters.hatch_pitch, parameters.hatch_geometry)) : marked;
+    return value > parameters.burn_stops && parameters.burn_opacity > 0.0F ? inked(marked, parameters.burn, parameters.burn_opacity * stripe(point, parameters.hatch_pitch, parameters.hatch_geometry))
+                                                                           : marked;
 }
 
 [[stitchable]] auto isolation(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {

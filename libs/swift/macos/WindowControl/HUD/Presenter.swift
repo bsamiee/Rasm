@@ -7,6 +7,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Encoding
 internal import Interface
+internal import OverlayLayout
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer
@@ -133,8 +134,16 @@ final class ActiveGlassPanel: GlassVariantPanel {
             case (.combined, false): .hybrid(connection)
             }
         let items = captures.isEmpty ? items : proxyPaintOrder(items, on: connection)
-        let canvas = items.reduce(CGRect.null) { bounds, item in bounds.union(item.proxy.bounds).union(item.proxy.targetBounds) }
-        let animation = ProxyAnimatorController(strategy: strategy, style: settings.proxy, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
+        let style = settings.proxy
+        let bleed = 2 / (NSScreen.screens.map(\.backingScaleFactor).min() ?? 1)
+        let shadowExtent = CGFloat(max(style.shadowFeather, 0.5)) * CGFloat(overlay_standard_falloff_extent) + bleed
+        let canvas = items.reduce(CGRect.null) { bounds, item in
+            let frame = item.proxy.bounds.union(item.proxy.targetBounds)
+            let pad = CGFloat(item.proxy.shadowPad) + bleed
+            let shadow = style.shadowColor.w > 0 ? frame.insetBy(dx: -shadowExtent, dy: -shadowExtent).offsetBy(dx: CGFloat(style.shadowOffset.x), dy: -CGFloat(style.shadowOffset.y)) : .null
+            return bounds.union(frame.insetBy(dx: -pad, dy: -pad)).union(shadow)
+        }
+        let animation = ProxyAnimatorController(strategy: strategy, style: style, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
         let animationResult = await Result { () async throws(WindowServerError) in
             try await WindowServerError.catching {
                 try await policy.timings(clock: self.clock).prefix(while: { !items.isEmpty && !$0.isFinal }).forEach { timing in

@@ -1,14 +1,13 @@
 #include "graphics/imaging/analysis/sorting.h"
+#include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
-#include "graphics/shading/primitives.h"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void spans(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant Spans_parameters& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void spans(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], constant Spans_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float4 stored = input.read(position);
     const float3 axis = float3(parameters.axis);
     const float3 weights = float3(parameters.luminance);
@@ -42,17 +41,19 @@
     const uint2 dimensions [[threads_per_threadgroup]]) {
     const uint threads = dimensions.x;
     const uint width = input.get_width();
-    const uint levels = 32U - metal::clz(metal::max(1U, width - 1U));
+    constexpr uint word = 8U * sizeof(uint);
+    const uint levels = word - metal::clz(metal::max(1U, width - 1U));
     const uint size = 1U << levels;
     const uint mask = size - 1U;
-    const uint carried = (4U << levels) - 1U;
+    const ulong carried = (4UL << (word + levels)) - 1UL;
     each(lane, size, threads, [&](const uint x) {
         const float4 value = x < width ? keys.read(uint2(x, group.y)) : float4(0.0F);
         const float4 key = x >= width || channel == 0 ? value : float4(metal::sign(float(channel)) * value[metal::abs(channel) - 1], 1.0F, 0.0F, 0.0F);
         const bool member = key.y != 0.0F;
         const uint bits = key.x == 0.0F ? 0U : as_type<uint>(key.x);
-        const uint order = (metal::select(2U * x + 1U, 0U, member) << (levels + 2U)) | (uint(member) << (levels + 1U)) | (uint(key.z != 0.0F) << levels) | x;
-        row[x] = uint2(order, bits ^ (key.x < 0.0F ? ~0U : 1U << 31U));
+        const uint order = (metal::select(2U * x + 1U, 0U, member) << 2U) | (uint(member) << 1U) | uint(key.z != 0.0F);
+        const uint ranked = bits ^ (key.x < 0.0F ? ~0U : 1U << (word - 1U));
+        row[x] = as_type<uint2>((ulong(order) << (word + levels)) | (ulong(ranked) << levels) | ulong(x));
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(0U, channel == 0 ? levels : 0U, 1U, [&](const uint level) {
@@ -60,7 +61,9 @@
         each(lane, size / 2U, threads, [&](const uint k) {
             const uint mid = 2U * (k & ~(offset - 1U)) + offset;
             const uint x = mid + (k & (offset - 1U));
-            row[x].x = metal::max(row[mid - 1U].x & ~carried, row[x].x & ~carried) | (row[x].x & carried);
+            const ulong key = as_type<ulong>(row[x]);
+            const ulong prefix = as_type<ulong>(row[mid - 1U]);
+            row[x] = as_type<uint2>(metal::max(prefix & ~carried, key & ~carried) | (key & carried));
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
@@ -71,21 +74,53 @@
                 const uint x = k + (k & ~(gap - 1U));
                 const uint2 a = row[x];
                 const uint2 b = row[x + gap];
-                const bool different = ((a.x ^ b.x) & ~mask) != 0U;
-                const bool greater = different || a.y == b.y ? a.x > b.x : a.y > b.y;
-                const bool swap = greater != ((x & (1U << level)) != 0U);
+                const bool swap = (as_type<ulong>(a) > as_type<ulong>(b)) != ((x & (1U << level)) != 0U);
                 row[x] = swap ? b : a;
                 row[x + gap] = swap ? a : b;
             });
             metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         });
     });
-    each(lane, width, threads, [&](const uint x) { output.write(input.read(uint2(row[x].x & mask, group.y)), uint2(x, group.y)); });
+    each(lane, width, threads, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & mask, group.y)), uint2(x, group.y)); });
 }
 
-[[kernel]] void normal_scores(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void normal_scores(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]]) {
+    const uint2 position = grid_position();
     const float4 tails = ranks.read(position);
     const auto ranked = [&](const auto... channel) { return float4(normal_quantile_from_tail(tails[channel])...); };
     output.write(ranked(0U, 1U, 2U, 3U), position);
+}
+
+[[kernel, max_total_threads_per_threadgroup(256)]] void image_row_sort(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant Row_sort_stage& stage [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]],
+    const uint index [[thread_index_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint lanes [[threads_per_simdgroup]]) {
+    threadgroup float4 held[2][256];
+    const auto stored = [&](const uint column) { return column < input.get_width() ? input.read(uint2(column, position.y)) : float4(-INFINITY, 0.0F, 0.0F, 0.0F); };
+    const auto key = [](const float4 value) __attribute__((always_inline)) { return metal::select(float4(-INFINITY), value.xwzy, metal::isfinite(value.xwzy)); };
+    const auto chosen = [&](const float4 own, const float4 other, const uint block, const uint step) __attribute__((always_inline)) {
+        const bool first = (position.x & step) == 0U;
+        const float4 left = key(own);
+        const float4 right = key(other);
+        const float order = metal::dot(float4(8.0F, 4.0F, 2.0F, 1.0F), float4(left > right) - float4(left < right));
+        const bool high = ((position.x & block) == 0U) == first;
+        return high == (order == 0.0F ? first : order > 0.0F) ? own : other;
+    };
+    const auto network = [&](const auto& self, const float4 own, const uint3 at) -> float4 {
+        const auto shared = [&]() __attribute__((always_inline)) {
+            held[at.z][index] = own;
+            metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+            return held[at.z][index ^ at.y];
+        };
+        const bool crosses_simdgroup = at.y >= lanes;
+        const float4 other = crosses_simdgroup ? shared() : metal::simd_shuffle_xor(own, ushort(at.y));
+        const float4 kept = chosen(own, other, at.x, at.y);
+        const uint3 next = uint3(at.y > 1U ? uint2(at.x, at.y >> 1U) : uint2(at.x << 1U, at.x), at.z ^ uint(crosses_simdgroup));
+        return next.x <= stage.last ? self(self, kept, next) : kept;
+    };
+    const float4 own = stored(position.x);
+    output.write(stage.step < size.x ? network(network, own, uint3(stage.block, stage.step, 0U)) : chosen(own, stored(position.x ^ stage.step), stage.block, stage.step), position);
 }

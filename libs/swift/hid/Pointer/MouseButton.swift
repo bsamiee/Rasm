@@ -62,16 +62,12 @@ public struct MouseButton: RawRepresentable, Codable, Hashable, Sendable {
         public init?(_ event: NSEvent) {
             switch event.type {
             case .mouseCancelled: self = .cancelled
-            case .leftMouseDown: self = .down(.left)
-            case .rightMouseDown: self = .down(.right)
-            case .leftMouseDragged: self = .dragged(.left)
-            case .rightMouseDragged: self = .dragged(.right)
-            case .leftMouseUp: self = .up(.left)
-            case .rightMouseUp: self = .up(.right)
-            case .otherMouseDown: self.init(.otherMouseDown, buttonNumber: Int64(event.buttonNumber))
-            case .otherMouseDragged: self.init(.otherMouseDragged, buttonNumber: Int64(event.buttonNumber))
-            case .otherMouseUp: self.init(.otherMouseUp, buttonNumber: Int64(event.buttonNumber))
-            default: return nil
+            default:
+                switch UInt32(exactly: event.type.rawValue).flatMap(CGEventType.init(rawValue:)) {
+                case let type? where type == .otherMouseDown || type == .otherMouseDragged || type == .otherMouseUp: self.init(type, buttonNumber: Int64(event.buttonNumber))
+                case let type?: self.init(type, buttonNumber: 0)
+                case nil: return nil
+                }
             }
         }
 

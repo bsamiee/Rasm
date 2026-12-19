@@ -91,14 +91,18 @@ public enum ColorGradeEffect: DrawnEffect {
     case clarity(
         radius: CGFloat = 8, clarity: CGFloat = 0.4, spatialSigma: Float = 0.55, rangeSigmaStops: Float = 0.75, shadows: ClosedRange<Float>? = -6 ... -2.5, highlights: ClosedRange<Float>? = 0.5...3)
     case blend(color: Color? = nil, opacity: CGFloat = 0.5, mode: ShaderBlendMode = .normal, seed: UInt32 = 1)
-    case gradientMapping(GradientRamp, mixAmount: CGFloat = 1)
-    case chromaKey(keyColor: Color? = nil, tolerance: CGFloat = 0.22, softness: CGFloat = 0.12, chroma: ClosedRange<Float> = 0.005...0.2, spill: CGFloat = 0.5)
+    case gradientMapping(GradientRamp, mixAmount: CGFloat = 1, lightness: ClosedRange<Float> = 0...1)
+    case chromaKey(
+        keyColor: Color? = nil, tolerance: CGFloat = 0.22, softness: CGFloat = 0.12, chroma: ClosedRange<Float> = 0.005...0.2, spill: CGFloat = 0.5, spillWidth: CGFloat = 0.08,
+        spillSoftness: CGFloat = 0.12)
     case vignette(strength: CGFloat = 0.45, roundness: CGFloat = 1, center: UnitPoint = .center, reach: CGFloat = 2.2, color: Color = .black, highlights: CGFloat = 0)
-    case threshold(mode: ThresholdMode = .threshold, threshold: CGFloat = 0.5, softness: CGFloat = 0.05, foreground: Color? = nil, background: Color? = nil)
+    case threshold(mode: ThresholdMode = .threshold, threshold: CGFloat = 0.5, softness: CGFloat = 0.05, foreground: Color? = nil, background: Color? = nil, contourRadius: CGFloat = 1)
 
-    public static func falseColorThermal(mixAmount: CGFloat = 1) -> Self { .gradientMapping(thermal, mixAmount: mixAmount) }
+    public static func falseColorThermal(mixAmount: CGFloat = 1, lightness: ClosedRange<Float> = 0...1) -> Self { .gradientMapping(thermal, mixAmount: mixAmount, lightness: lightness) }
 
-    public static func gradientMapping(_ gradient: ColorGradient, mixAmount: CGFloat = 1) -> Self { .gradientMapping(GradientRamp(gradient), mixAmount: mixAmount) }
+    public static func gradientMapping(_ gradient: ColorGradient, mixAmount: CGFloat = 1, lightness: ClosedRange<Float> = 0...1) -> Self {
+        .gradientMapping(GradientRamp(gradient), mixAmount: mixAmount, lightness: lightness)
+    }
 
     public static func whiteBalance(neutral: PerceptualColor) -> Self {
         let bradford = simd_double3x3(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
@@ -121,9 +125,9 @@ public enum ColorGradeEffect: DrawnEffect {
         switch self {
         case .colorMixer(_, _, _, let tint, _, _, _, _, _): Set([tint].compactMap(\.self))
         case .blend(let color, _, _, _): Set([color].compactMap(\.self))
-        case .chromaKey(let key, _, _, _, _): [key ?? Self.greenScreen]
+        case .chromaKey(let key, _, _, _, _, _, _): [key ?? Self.greenScreen]
         case .vignette(_, _, _, _, let color, _): [color]
-        case .threshold(_, _, _, let foreground, let background): Set([foreground, background].compactMap(\.self))
+        case .threshold(_, _, _, let foreground, let background, _): Set([foreground, background].compactMap(\.self))
         case .exposure, .channelMixer, .wideGamut, .cdlGrade, .colorLUT, .parametricCurves, .rgbCurves, .toneMap, .film, .clarity, .gradientMapping: []
         }
     }
@@ -209,22 +213,29 @@ public enum ColorGradeEffect: DrawnEffect {
             return EffectDraw(ColorFunction.clarity, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
         case .blend(let color, let opacity, let mode, let seed):
             return EffectDraw(ColorFunction.blend, ColorBlendRecord(seed: seed, mode: mode), colors: [context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))])
-        case .gradientMapping(let ramp, let mixAmount):
-            return ramp.stops == 0 || mixAmount == 0 ? .unchanged : EffectDraw(ColorFunction.gradient, GradientGradeRecord(amount: held(mixAmount, 0...1), stops: ramp.stops), payload: ramp.payload)
-        case .chromaKey(let keyColor, let tolerance, let softness, let chroma, let spill):
-            let record = ChromaKeyRecord(tolerance: held(tolerance, 0...1), softness: held(softness, 0...1), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), spill: held(spill, 0...1))
+        case .gradientMapping(let ramp, let mixAmount, let lightness):
+            let span = lightness.upperBound - lightness.lowerBound
+            return ramp.stops > 0 && mixAmount > 0 && span.isNormal && span > 0
+                ? EffectDraw(
+                    ColorFunction.gradient, GradientGradeRecord(amount: held(mixAmount, 0...1), stops: ramp.stops, lightness: SIMD2(lightness.lowerBound, lightness.upperBound)), payload: ramp.payload)
+                : .unchanged
+        case .chromaKey(let keyColor, let tolerance, let softness, let chroma, let spill, let spillWidth, let spillSoftness):
+            let record = ChromaKeyRecord(
+                tolerance: held(tolerance, 0...1), softness: held(softness, 0...1), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), spill: held(spill, 0...1),
+                spill_width: held(spillWidth, 0...1), spill_softness: held(spillSoftness, 0...1))
             return EffectDraw(ColorFunction.chromaKey, record, colors: [context.resolveRGBA(keyColor ?? Self.greenScreen)])
         case .vignette(let strength, let roundness, let center, let reach, let color, let highlights):
             let record = VignetteRecord(
                 center: SIMD2(Float(center.x), Float(center.y)), strength: held(strength, 0...1), roundness: held(roundness, 0.25...2), reach: Float(max(0, reach)), highlights: held(highlights, 0...1)
             )
             return EffectDraw(ColorFunction.vignette, record, colors: [context.resolveRGBA(color)])
-        case .threshold(let mode, let threshold, let softness, let foreground, let background):
-            let record = MatteRecord(threshold: held(threshold, 0.01...0.99), softness: Float(max(0.01, softness)), hasBackground: background == nil ? 0 : 1)
-            let reach = mode == .edgeContour ? CGSize(width: context.pixelLength, height: context.pixelLength) : .zero
+        case .threshold(let mode, let threshold, let softness, let foreground, let background, let contourRadius):
+            let radius = mode == .edgeContour && contourRadius.isFinite && Float(contourRadius).isFinite ? Float(max(0, contourRadius)) : 0
+            let record = MatteRecord(threshold: held(threshold, 0...1), softness: held(softness, 0...1), hasBackground: background == nil ? 0 : 1, contour_radius: radius)
+            let support = CGFloat(radius) * context.pixelLength
             return EffectDraw(
                 mode == .threshold ? ColorFunction.threshold : .contour, record,
-                colors: [context.resolveColor(foreground, fallback: \.primaryInk), context.resolveColor(background, fallback: \.canvas)], reach: reach)
+                colors: [context.resolveColor(foreground, fallback: \.primaryInk), context.resolveColor(background, fallback: \.canvas)], reach: CGSize(width: support, height: support))
         }
     }
 }

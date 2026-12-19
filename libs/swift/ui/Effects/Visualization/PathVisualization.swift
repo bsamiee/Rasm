@@ -64,9 +64,13 @@ public struct PlotStroke: Sendable {
             return index + 1 < samples.count && arc[index + 1] == distance ? nil : SIMD4(position.x, position.y, radius(sample, distance / total), distance)
         }
         self.vertices = vertices
-        let low = vertices.reduce(SIMD2<Float>(repeating: .infinity)) { held, p in simd_min(held, p.lowHalf - p.z) }
-        let high = vertices.reduce(SIMD2<Float>(repeating: -.infinity)) { held, p in simd_max(held, p.lowHalf + p.z) }
-        bounds = vertices.isEmpty ? .zero : SIMD4(low.x, low.y, high.x - low.x, high.y - low.y)
+        bounds =
+            vertices.first.map { start in
+                let extent = vertices.dropFirst().reduce((low: start.lowHalf - start.z, high: start.lowHalf + start.z)) { held, point in
+                    (simd_min(held.low, point.lowHalf - point.z), simd_max(held.high, point.lowHalf + point.z))
+                }
+                return SIMD4(lowHalf: extent.low, highHalf: extent.high - extent.low)
+            } ?? .zero
     }
 }
 
@@ -74,7 +78,9 @@ public enum PathVisualization: Sendable {
     public enum Treatment: Sendable {
         case reveal(progress: Float, color: SIMD4<Float>)
         case pigment(medium: DryMedium, pressureRadius: Float, tilt: SIMD2<Float>, progress: Float = 1)
-        case link(color: SIMD4<Float>, highlight: SIMD4<Float>, spacing: Float, pulseLength: Float, speed: Float, time: Float, arrow: SIMD2<Float>, reducedMotion: Bool = false)
+        case link(
+            color: SIMD4<Float>, highlight: SIMD4<Float>, spacing: Float, pulseLength: Float, speed: Float, time: Float, arrow: SIMD2<Float>, reducedMotion: Bool = false, pulseFeather: Float = 1,
+            arrowApex: Float = 0.5)
     }
 
     public struct Track: Sendable {
@@ -96,15 +102,17 @@ public enum PathVisualization: Sendable {
                     bounds + SIMD4(-1, -1, 2, 2), SIMD4(load.x, load.y, 0, 0), SIMD4(RasterVisualization.unit(progress), -1, max(0.001, radius), Float(bitPattern: medium.seed)), medium.color,
                     SIMD4(tilt.x, tilt.y, 0, 0)
                 ] + [medium.uniforms.grain, medium.uniforms.paper]
-            case .link(let color, let highlight, let spacing, let pulseLength, let speed, let time, let arrow, let reduced):
+            case .link(let color, let highlight, let spacing, let pulseLength, let speed, let time, let arrow, let reduced, let feather, let apex):
                 let repeatLength = spacing.isFinite ? max(spacing, 1) : 1
                 let travel = Double(speed) * Double(time)
                 let phase = travel.isFinite ? Float(travel.truncatingRemainder(dividingBy: Double(repeatLength))) : 0
-                let extent = max(arrow.x, arrow.y, 0) + 1
+                let arrow = arrow.indices.allSatisfy { arrow[$0].isFinite } ? simd_max(arrow, .zero) : .zero
+                let apex = apex.isFinite ? min(max(apex, -1), 1) : 0
+                let extent = simd_length(SIMD2(2 * arrow.x, (1 + abs(apex)) * arrow.y)) + 1
                 let pulse = reduced ? 0 : min(max(pulseLength, 0), repeatLength)
                 return [
-                    bounds + SIMD4(-extent, -extent, 2 * extent, 2 * extent), SIMD4(load.x, load.y, max(0, arrow.x), max(0, arrow.y)), SIMD4(-1, repeatLength, pulse, phase), color, highlight, .zero,
-                    .zero
+                    bounds + SIMD4(-extent, -extent, 2 * extent, 2 * extent), SIMD4(load.x, load.y, arrow.x, arrow.y), SIMD4(-1, repeatLength, pulse, phase), color, highlight,
+                    SIMD4(feather.isFinite ? max(0, feather) : 1, apex, 0, 0), .zero
                 ]
             }
         }
@@ -113,6 +121,11 @@ public enum PathVisualization: Sendable {
     public static func draw(_ tracks: [Track], into target: any MTLTexture, substrate: DryMedium.Substrate? = nil, load: MTLLoadAction = .load) throws(RenderingError) -> Pass {
         try target.validateWrite(inputs: [substrate?.height].compactMap(\.self), matchingSize: false, usage: .renderTarget)
         let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
+        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
+        switch active.first {
+        case nil: return .render(descriptor: descriptor, label: "Strokes", [])
+        case .some: ()
+        }
         let points = active.map(\.geometry.vertices)
         let spans = try RasterVisualization.spans(points)
         let layout = zip(active, spans).flatMap { track, span in track.packed(with: span) }
@@ -125,7 +138,6 @@ public enum PathVisualization: Sendable {
         let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: target.width, height: target.height, mipmapped: false)
         marks.storageMode = .memoryless
         marks.usage = .renderTarget
-        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         descriptor.colorAttachments[1].texture = try target.device.texture(marks, label: "StrokeMarks")
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].storeAction = .dontCare
@@ -134,6 +146,6 @@ public enum PathVisualization: Sendable {
             .primitives(.triangleStrip, vertexCount: 4, instances: pieces.count),
             vertexBindings: [.buffer(1): .value(RasterVisualization.extent(target)), .buffer(3): .buffer(try target.device.buffer(copying: pieces.span, label: "StrokePieces"))],
             fragmentBindings: substrate.map { [.texture(0): .texture($0.height), .buffer(3): $0.bounds, .buffer(4): $0.scale] } ?? [:], sharedBindings: [.buffer(0): paths, .buffer(2): vertices])
-        return .render(descriptor: descriptor, label: "Strokes", active.isEmpty ? [] : [draw])
+        return .render(descriptor: descriptor, label: "Strokes", [draw])
     }
 }

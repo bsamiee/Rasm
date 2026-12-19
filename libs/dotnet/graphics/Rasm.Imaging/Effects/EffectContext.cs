@@ -105,7 +105,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from lifetime in Fault.Unless(scatter.Life.ForAll(life => life >= NodaTime.Duration.Zero && scatter.Onset is >= 0f and <= 1f),
                ImagingReason.Range, (scatter.Life, scatter.Onset))
            from size in Varied(input, scatter.Size.Map(static side => (float)side))
-           from density in Varied(input, scatter.Density)
+           from density in Varied(input, scatter.DensityAt(Extent))
            from gain in Varied(input, scatter.Brightness.Map(float.Exp2))
            let placed = new PointScatter(
                density, size, gain, scatter.Spacing, scatter.Evenness, scatter.Growth, scatter.Rise, scatter.Levels,
@@ -127,7 +127,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         PixelPass pass = finish?.Invoke(generated) ?? generated;
         return field switch {
             ProceduralField.Rays or ProceduralField.Flare or Finishing.Leak
-                or ProceduralField.Starfield { SkyExposure: 0f }
+                or ProceduralField.Starfield { Settings.SkyExposure: 0f }
                 or ProceduralField.Particles { Covering: false }
                 or ProceduralField.NoiseLayer { Glow.IsSome: true, Flame.IsNone: true } => new EffectResult.Light(pass),
             ProceduralField.RampGradient or ProceduralField.CornerColors or ProceduralField.ColorFieldLayer or ProceduralField.Stripes or ProceduralField.Grid

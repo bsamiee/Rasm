@@ -1,30 +1,41 @@
 public import CoreGraphics
 public import Foundation
-internal import ImageIO
 public import Vision
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private protocol RecognitionRequest: ImageProcessingRequest {
     associatedtype Parameters: Sendable
-    associatedtype Outcome: Encodable, Sendable
 
     var supportedRecognitionLanguages: [Locale.Language] { get }
 
-    init(_ parameters: Parameters, words: [String], correction: Bool?)
+    init(_ options: RecognitionOptions<Parameters>) throws(VisionRecognitionError)
     mutating func selectLanguages(_ languages: [Locale.Language], detectsLanguage: Bool?)
-    func outcome(of observations: Result, geometry: RecognitionGeometry) -> Outcome
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public enum VisionRecognizer: Sendable {
     public static func recognizeDocuments(in image: CGImage, options: RecognitionOptions<DocumentRecognitionParameters>) async throws(VisionRecognitionError) -> RecognizedDocument {
-        try await RecognizeDocumentsRequest.recognize(image, options: options)
+        let (documents, request) = try await observeDocuments(in: image, options: options)
+        let geometry = RecognitionGeometry(image, orientation: options.orientation, region: request.regionOfInterest)
+        let candidates = request.textRecognitionOptions.maximumCandidateCount
+        return RecognizedDocument(
+            documents: documents.map { observation in
+                RecognizedDocument.Container(observation.document, geometry: geometry) { text in RecognizedDocument.Text(text, candidates: candidates, geometry: geometry) }
+            })
     }
 
     public static func recognizeText(in image: CGImage, options: RecognitionOptions<TextRecognitionParameters>) async throws(VisionRecognitionError) -> [RecognizedLine] {
-        try await RecognizeTextRequest.recognize(image, options: options)
+        let (observations, request) = try await RecognizeTextRequest.recognize(image, options: options)
+        let geometry = RecognitionGeometry(image, orientation: options.orientation, region: request.regionOfInterest)
+        return observations.map { RecognizedLine($0, candidates: 1, geometry: geometry) }
+    }
+
+    public static func observeDocuments(
+        in image: CGImage, options: RecognitionOptions<DocumentRecognitionParameters>, allowingLanguageFallback: Bool = false
+    ) async throws(VisionRecognitionError) -> (documents: [DocumentObservation], request: RecognizeDocumentsRequest) {
+        try await RecognizeDocumentsRequest.recognize(image, options: options, allowingLanguageFallback: allowingLanguageFallback)
     }
 
     public static func matchLanguages(_ requested: [Locale.Language], against supported: [Locale.Language]) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
@@ -45,16 +56,21 @@ public enum VisionRecognizer: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RecognitionRequest {
-    fileprivate static func recognize(_ image: CGImage, options: RecognitionOptions<Parameters>) async throws(VisionRecognitionError) -> Outcome {
-        var request = Self(options.parameters, words: options.words, correction: options.usesLanguageCorrection)
+    fileprivate static func recognize(_ image: CGImage, options: RecognitionOptions<Parameters>, allowingLanguageFallback: Bool = false) async throws(VisionRecognitionError) -> (Result, Self) {
+        var request = try Self(options)
         let supported = request.supportedRecognitionLanguages
         let languages: [Locale.Language] =
             switch VisionRecognizer.matchLanguages(options.languages, against: supported) {
             case (let matched, []): matched
+            case (let matched, _) where allowingLanguageFallback: matched
             case (_, let unmatched): throw .init(.unsupportedLanguages(requested: unmatched, supported: supported))
             }
         request.selectLanguages(languages, detectsLanguage: options.automaticallyDetectsLanguage)
-        request.regionOfInterest = options.regionOfInterest ?? request.regionOfInterest
+        switch options.regionOfInterest {
+        case nil: break
+        case let region? where region.cgRect.isRecognitionRegion: request.regionOfInterest = region
+        case _?: throw .init(.vision(VisionError.invalidArgument("Region lies outside the unit square") as NSError))
+        }
         let classified = { (error: any Error) -> VisionRecognitionError.Reason in
             switch error {
             case is CancellationError, VisionError.requestCancelled: .cancelled
@@ -65,68 +81,51 @@ extension RecognitionRequest {
             try Task.checkCancellation()
             return try await request.perform(on: image, orientation: options.orientation)
         }
-        let size: CGSize =
-            switch options.orientation {
-            case .left, .leftMirrored, .right, .rightMirrored: CGSize(width: image.height, height: image.width)
-            default: CGSize(width: image.width, height: image.height)
-            }
-        return request.outcome(of: observations, geometry: RecognitionGeometry(size: size, region: request.regionOfInterest))
+        return (observations, request)
     }
 }
 
 extension RecognizeDocumentsRequest: RecognitionRequest {
-    public static func recognitionLanguages(for requested: [Locale.Language]) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
-        VisionRecognizer.matchLanguages(requested, against: Self().supportedRecognitionLanguages)
-    }
-
-    public init(languages: [Locale.Language], words: [String], candidates: Int, barcodes: Bool, minimumTextHeight: MinimumTextHeight) {
+    fileprivate init(_ options: RecognitionOptions<DocumentRecognitionParameters>) throws(VisionRecognitionError) {
         self.init()
-        selectLanguages(languages, detectsLanguage: nil)
-        textRecognitionOptions.customWords = words
-        textRecognitionOptions.maximumCandidateCount = candidates
-        barcodeDetectionOptions.enabled = barcodes
-        textRecognitionOptions.minimumTextHeightFraction = minimumTextHeight.fraction ?? textRecognitionOptions.minimumTextHeightFraction
-    }
-
-    fileprivate init(_ parameters: DocumentRecognitionParameters, words: [String], correction: Bool?) {
-        self.init()
-        textRecognitionOptions.customWords = words
-        textRecognitionOptions.useLanguageCorrection = correction ?? textRecognitionOptions.useLanguageCorrection
+        let parameters = options.parameters
+        textRecognitionOptions.customWords = options.words
+        textRecognitionOptions.useLanguageCorrection = options.usesLanguageCorrection ?? textRecognitionOptions.useLanguageCorrection
         barcodeDetectionOptions.enabled = parameters.detectsBarcodes ?? barcodeDetectionOptions.enabled
-        textRecognitionOptions.maximumCandidateCount = parameters.maximumCandidateCount ?? textRecognitionOptions.maximumCandidateCount
-        textRecognitionOptions.minimumTextHeightFraction = parameters.minimumTextHeight.fraction ?? textRecognitionOptions.minimumTextHeightFraction
+        textRecognitionOptions.maximumCandidateCount =
+            switch parameters.maximumCandidateCount {
+            case nil: textRecognitionOptions.maximumCandidateCount
+            case let count? where DocumentRecognitionParameters.candidateCountRange.contains(count): count
+            case _?: throw .init(.vision(VisionError.invalidArgument("Count lies outside \(DocumentRecognitionParameters.candidateCountRange)") as NSError))
+            }
+        textRecognitionOptions.minimumTextHeightFraction = try resolvedTextHeight(parameters.minimumTextHeight.fraction, default: textRecognitionOptions.minimumTextHeightFraction)
     }
 
     fileprivate mutating func selectLanguages(_ languages: [Locale.Language], detectsLanguage: Bool?) {
         textRecognitionOptions.recognitionLanguages = languages.isEmpty ? textRecognitionOptions.recognitionLanguages : languages
         textRecognitionOptions.automaticallyDetectLanguage = detectsLanguage ?? languages.isEmpty
     }
-
-    fileprivate func outcome(of observations: [DocumentObservation], geometry: RecognitionGeometry) -> RecognizedDocument {
-        RecognizedDocument(
-            documents: observations.map { observation in
-                RecognizedDocument.Container(observation.document, geometry: geometry) { text in
-                    RecognizedDocument.Text(text, candidates: textRecognitionOptions.maximumCandidateCount, geometry: geometry)
-                }
-            })
-    }
 }
 
 extension RecognizeTextRequest: RecognitionRequest {
-    fileprivate init(_ parameters: TextRecognitionParameters, words: [String], correction: Bool?) {
+    fileprivate init(_ options: RecognitionOptions<TextRecognitionParameters>) throws(VisionRecognitionError) {
         self.init()
-        recognitionLevel = parameters.level.visionLevel
-        customWords = words
-        usesLanguageCorrection = correction ?? usesLanguageCorrection
-        minimumTextHeightFraction = parameters.minimumTextHeightFraction ?? minimumTextHeightFraction
+        recognitionLevel = options.parameters.level
+        customWords = options.words
+        usesLanguageCorrection = options.usesLanguageCorrection ?? usesLanguageCorrection
+        minimumTextHeightFraction = try resolvedTextHeight(options.parameters.minimumTextHeightFraction, default: minimumTextHeightFraction)
     }
 
     fileprivate mutating func selectLanguages(_ languages: [Locale.Language], detectsLanguage: Bool?) {
         automaticallyDetectsLanguage = detectsLanguage ?? languages.isEmpty
         recognitionLanguages = languages.isEmpty ? recognitionLanguages : languages
     }
+}
 
-    fileprivate func outcome(of observations: [RecognizedTextObservation], geometry: RecognitionGeometry) -> [RecognizedLine] {
-        observations.map { RecognizedLine($0, candidates: 1, geometry: geometry) }
+private func resolvedTextHeight(_ fraction: Float?, default minimum: Float) throws(VisionRecognitionError) -> Float {
+    switch fraction {
+    case nil: minimum
+    case let value? where (0...1).contains(value): value
+    case _?: throw .init(.vision(VisionError.invalidArgument("Fraction lies outside 0...1") as NSError))
     }
 }

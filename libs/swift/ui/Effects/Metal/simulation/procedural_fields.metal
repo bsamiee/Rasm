@@ -22,8 +22,6 @@ static inline auto veiled(const half4 base, const float3 color, const float opac
 
 // --- [BACKDROPS]
 
-constexpr constant float starfield_coverage_margin = 0.125F;
-
 template <bool Sampled>
 struct Starfield {
     shader_starfield record;
@@ -32,7 +30,7 @@ struct Starfield {
     auto sample_sky(const Layer_site at, const metal_star_parameters stars, const float2 point, const float side, const Tint tint, const metal::false_type) const -> float4 {
         const Site site = at.site;
         const auto read = scatter_reader(record.stars, at.place(), [&](const float2 position) { return at.clamped(position); });
-        const float3 light = star_light(stars, point, site.pixel / side, read, tint);
+        const float3 light = star_light(stars, point, site.pixel / side, read, tint, record.jitter, record.variation, record.rotation, record.ray_width);
         const float density_cover = record.nebula > 0.0F || record.dust > 0.0F ? covered(record.stars.density, at.place(), [&] { return at.center(); }) : 0.0F;
         return float4(light, density_cover);
     }
@@ -40,8 +38,8 @@ struct Starfield {
     template <typename Tint>
     auto sample_sky(const Layer_site at, const metal_star_parameters stars, const float2 point, const float side, const Tint tint, const metal::true_type) const -> float4 {
         const Site site = at.site;
-        const Sampled_scatter_reader cached{site.image, site.extent(), side, starfield_coverage_margin};
-        const float3 light = star_light(stars, point, site.pixel / side, cached, tint);
+        const Sampled_scatter_reader cached{site.image, site.extent(), side, record.margin * side / site.extent()};
+        const float3 light = star_light(stars, point, site.pixel / side, cached, tint, record.jitter, record.variation, record.rotation, record.ray_width);
         const float density_cover = record.nebula > 0.0F || record.dust > 0.0F ? cached.sample(point).x : 0.0F;
         return float4(light, density_cover);
     }
@@ -51,19 +49,25 @@ struct Starfield {
         const float side = metal::min(site.extent().x, site.extent().y);
         const float2 point = site.centered() / side;
         const metal_star_parameters stars{record.stars.elements, packed_float2(record.streak), record.flight, record.halo, record.spikes, record.points, record.twinkle, record.rate};
-        const float3 cool = site.linear(site.colors[0U]).rgb;
-        const float3 warm = site.linear(site.colors[1U]).rgb;
-        const auto tint = [&](const float draw) {
+        const uint last = record.palette_count - 1U;
+        const auto color = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
+        const auto tint = [&](const float draw) __attribute__((always_inline)) {
             const float share = draw < record.warm ? 0.5F * (1.0F + safe_div(draw, record.warm)) : 0.5F * safe_div(draw - record.warm, 1.0F - record.warm);
-            return metal::mix(cool, warm, share);
+            const float position = metal::saturate(share) * float(last);
+            const uint left = metal::min(uint(position), last);
+            return metal::mix(color(left), color(metal::min(left + 1U, last)), metal::fract(position));
         };
         const float4 sampled = sample_sky(at, stars, point, side, tint, metal::bool_constant<Sampled>{});
         const auto sky = [&] {
             const auto cloud = [&](const uint lane) { return noise_sample(record.clouds, float4(point, 0.0F, 0.0F), branch(seeded(stars.elements.seed), lane)).value; };
-            const float body = varied(1.0F, stars.elements.density.least, sampled.w);
+            const float body = metal::saturate(varied(1.0F, stars.elements.density.least, sampled.w));
             const float glow = record.nebula > 0.0F && record.density > 0.0F ? smootherstep(1.0F - record.density, 1.0F, cloud(3U)) * record.nebula * body * body : 0.0F;
-            const float depth = record.dust > 0.0F ? record.dust * body * metal::smoothstep(0.42F, 0.68F, cloud(4U)) : 0.0F;
-            return (sampled.rgb + site.linear(site.colors[2U]).rgb * glow) * metal::fast::exp(-depth * float3(0.8F, 1.0F, 1.3F));
+            const auto dust = [&](const float value) {
+                const float2 range = record.dust_range;
+                return range.x < range.y ? metal::smoothstep(range.x, range.y, value) : metal::step(range.x, value);
+            };
+            const float depth = record.dust > 0.0F ? record.dust * body * dust(cloud(4U)) : 0.0F;
+            return (sampled.rgb + color(record.palette_count) * glow) * metal::fast::exp(-depth * record.extinction);
         };
         const float4 source = site.linear(at.center());
         return site.shown(float4(source.rgb + source.a * (record.nebula > 0.0F || record.dust > 0.0F ? sky() : sampled.rgb), source.a));
@@ -71,24 +75,29 @@ struct Starfield {
 };
 
 [[kernel]] void starfield_coverage(metal::texture2d<half, metal::access::write> output [[texture(0)]],
-    metal::texture2d<half, metal::access::read> source [[texture(1)]],
+    metal::texture2d<half> source [[texture(1)]],
+    metal::texture2d<half> density_image [[texture(2)]],
+    metal::texture2d<half> size_image [[texture(3)]],
+    metal::texture2d<half> gain_image [[texture(4)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     constant shader_starfield& record [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const float2 out_extent(output.get_width(), output.get_height());
     const float2 src_extent(source.get_width(), source.get_height());
     const float2 map_uv = (float2(pixel) + 0.5F) / out_extent;
-    const float2 uv = map_uv * (1.0F + 2.0F * starfield_coverage_margin) - starfield_coverage_margin;
+    const float2 margin = record.margin * metal::min(src_extent.x, src_extent.y) / src_extent;
+    const float2 uv = map_uv * (1.0F + 2.0F * margin) - margin;
     const float4 bounds(0.0F, 0.0F, src_extent * frame.pixel);
-    const Coverage_place place{bounds, uv * bounds.zw, frame.pixel, frame.encoding, {}};
-    const auto color = [&] {
-        const uint2 texel = uint2(metal::clamp(metal::floor(uv * src_extent), float2(0.0F), src_extent - 1.0F));
-        return source.read(texel);
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const auto color = [&] { return source.sample(linear, uv); };
+    const auto sample = [&](const metal_varying_parameters value, const shader_coverage field, const metal::texture2d<half> image) {
+        return value.least == 1.0F ? 1.0H : half(covered(field, Coverage_place{bounds, uv * bounds.zw, frame.pixel, frame.encoding, image}, color));
     };
-    const float density = record.stars.elements.density.least == 1.0F ? 1.0F : covered(record.stars.density, place, color);
-    const float size = record.stars.elements.size.least == 1.0F ? 1.0F : covered(record.stars.size, place, color);
-    const float gain = record.stars.elements.gain.least == 1.0F ? 1.0F : covered(record.stars.gain, place, color);
-    output.write(half4(half(density), half(size), half(gain), 1.0H), pixel);
+    output.write(half4(sample(record.stars.elements.density, record.stars.density, density_image),
+                     sample(record.stars.elements.size, record.stars.size, size_image),
+                     sample(record.stars.elements.gain, record.stars.gain, gain_image),
+                     1.0H),
+        pixel);
 }
 
 template <bool Sampled>

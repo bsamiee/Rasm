@@ -197,13 +197,15 @@ internal sealed class CommandStream : MPSCommandBuffer {
     internal static Fin<Seq<MTLRegion>> Regions(nuint width, nuint height, long workUnits, MTLSize group) {
         long texels = WatchdogBudget / long.Max(workUnits, 1L);
         nint minimumRows = nint.Min((nint)height, group.Height);
-        nint columns = nint.Min((nint)(texels / minimumRows), (nint)double.Sqrt(texels));
-        nint wide = nint.Min((nint)width, nint.Max(group.Width, columns / group.Width * group.Width));
-        nint tall = nint.Min((nint)height, nint.Max(group.Height, (nint)(texels / wide) / group.Height * group.Height));
+        nint wide = AlignedLength((nint)width, (nint)(texels / minimumRows), group.Width);
+        nint tall = AlignedLength((nint)height, (nint)(texels / wide), group.Height);
         return texels < (long)nint.Min((nint)width, group.Width) * minimumRows
             ? Fault.Of(MetalReason.Timeout, (workUnits, group.Width, group.Height))
             : toSeq(Range(0, (int)(((nint)height + tall - 1) / tall))).Bind(row => toSeq(Range(0, (int)(((nint)width + wide - 1) / wide))).Map(column =>
                 MTLRegion.Create2D(column * wide, row * tall, nint.Min(wide, (nint)width - column * wide), nint.Min(tall, (nint)height - row * tall))));
+
+        static nint AlignedLength(nint extent, nint available, nint alignment)
+            => available >= extent ? extent : nint.Max(alignment, available / alignment * alignment);
     }
 
     internal IO<Unit> Joined()

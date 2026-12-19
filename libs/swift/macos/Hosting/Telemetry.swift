@@ -57,8 +57,8 @@ enum Telemetry {
                 case _: nil
                 }
             }, uniquingKeysWith: { _, last in last })
-        let stated = preferred.merging(process.environment) { _, env in env }
-        var otelConfiguration = makeOTelConfiguration(from: stated, serviceName: identity.identifier, serviceVersion: identity.version, preferences: preferred, process: process)
+        let environment = process.environment
+        var otelConfiguration = makeOTelConfiguration(from: environment, serviceName: identity.identifier, serviceVersion: identity.version, preferences: preferred, process: process)
         let filter = LogFilter(roots: scopes, rules: rules(from: identity.settings, reportUnrecognized: identity.unrecognized.add(variable:value:accepted:)))
         let file = makeLogFile(identity: identity, processName: process.processName, logRetention: logRetention, logging: logging)
         let (records, provider) = makeRecordFactory(
@@ -74,14 +74,14 @@ enum Telemetry {
             case .notice, .warning: .warning
             case .error, .critical: .error
             }
-        let (logs, metrics, traces, failures) = makeOTelBackends(configuration: otelConfiguration, stated: stated, diagnostics: diagnostics)
+        let (logs, metrics, traces, failures) = makeOTelBackends(configuration: otelConfiguration, environment: environment, diagnostics: diagnostics)
         LoggingSystem.bootstrap({ [export = logs?.factory] label, metadata in records(label, export?(label), metadata) }, metadataProvider: provider)
         let installMetrics: (() -> Void)? = metrics.map { backend in { MetricsSystem.bootstrap(backend.factory) } }
         installMetrics?()
         InstrumentationSystem.bootstrap(SignpostTracer(signposter: OSSignposter(subsystem: identity.identifier, category: .pointsOfInterest), tracer: traces?.factory ?? NoOpTracer()))
         let logger = Logging.Logger(label: String(reflecting: Self.self))
         failures.forEach { logger.warning("OpenTelemetry signal start failed", error: $0) }
-        preferred.keys.filter { key in process.environment[key] == nil && !decodedPreferences.contains(key) }.sorted().forEach { key in
+        preferred.keys.filter { key in environment[key] == nil && !decodedPreferences.contains(key) }.sorted().forEach { key in
             logger.warning("OpenTelemetry setting in defaults takes effect from the environment alone", metadata: ["key": "\(key, privacy: .public)"])
         }
         identity.unrecognized.log(to: logger)
@@ -130,13 +130,13 @@ enum Telemetry {
     }
 
     private static func makeOTelBackends(
-        configuration: OTel.Configuration, stated: [String: String], diagnostics: Logging.Logger
+        configuration: OTel.Configuration, environment: [String: String], diagnostics: Logging.Logger
     ) -> (
         logs: (factory: @Sendable (String) -> any LogHandler, service: any Service)?, metrics: (factory: any MetricsFactory, service: any Service)?,
         traces: (factory: any Tracer, service: any Service)?, failures: [any Error],
     ) {
         let refused = unsupported.sorted { first, second in first.key < second.key }.compactMap { variable, blocked -> (variable: String, rejected: String)? in
-            stated[variable].flatMap { value in
+            environment[variable].flatMap { value in
                 let reachable = value.split(separator: ",").lazy.map { exporter in Substring(exporter.trimmingCharacters(in: .whitespaces)) }.prefix { $0 != "none" }
                 return blocked.isDisjoint(with: reachable) ? nil : (variable, value)
             }
@@ -166,28 +166,38 @@ enum Telemetry {
 
     // --- [CONFIGURATION]
 
-    private static var signals: [(enabled: WritableKeyPath<OTel.Configuration, Bool>, exporter: String, endpoint: WritableKeyPath<OTel.Configuration, String>, endpointKey: String)] {
-        [
-            (\.logs.enabled, "OTEL_LOGS_EXPORTER", \.logs.otlpExporter.endpoint, "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"),
-            (\.metrics.enabled, "OTEL_METRICS_EXPORTER", \.metrics.otlpExporter.endpoint, "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"),
-            (\.traces.enabled, "OTEL_TRACES_EXPORTER", \.traces.otlpExporter.endpoint, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-        ]
+    private static var signals: [(name: String, enabled: WritableKeyPath<OTel.Configuration, Bool>, endpoint: WritableKeyPath<OTel.Configuration, String>)] {
+        [("logs", \.logs.enabled, \.logs.otlpExporter.endpoint), ("metrics", \.metrics.enabled, \.metrics.otlpExporter.endpoint), ("traces", \.traces.enabled, \.traces.otlpExporter.endpoint)]
     }
 
     private static var decodedPreferences: Set<String> {
-        Set(signals.flatMap { signal in [signal.exporter, signal.endpointKey] } + ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SDK_DISABLED", "OTEL_METRIC_EXPORT_INTERVAL"])
+        Set(
+            signals.flatMap { signal in ["OTEL_\(signal.name.uppercased())_EXPORTER", "OTEL_EXPORTER_OTLP_\(signal.name.uppercased())_ENDPOINT"] } + [
+                "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SDK_DISABLED", "OTEL_METRIC_EXPORT_INTERVAL"
+            ])
     }
 
     static func makeOTelConfiguration(
-        from stated: [String: String], serviceName: String, serviceVersion: String?, preferences: [String: String] = [:], process: ProcessInfo = .processInfo
+        from environment: [String: String], serviceName: String, serviceVersion: String?, preferences: [String: String] = [:], process: ProcessInfo = .processInfo
     ) -> OTel.Configuration {
+        let stated = preferences.merging(environment) { _, value in value }
         let disabled = stated["OTEL_SDK_DISABLED"]?.lowercased() == "true"
-        var configuration = signals.reduce(into: OTel.Configuration.default) { gated, signal in
-            let named = stated[signal.exporter]?.split(separator: ",").map { name in name.trimmingCharacters(in: .whitespaces) } ?? []
-            gated[keyPath: signal.enabled] = !disabled && !named.isEmpty && !named.contains("none")
-            gated[keyPath: signal.endpoint] = preferences[signal.endpointKey] ?? preferences["OTEL_EXPORTER_OTLP_ENDPOINT"] ?? gated[keyPath: signal.endpoint]
+        let console = stated["OTEL_LOGS_EXPORTER"] == "console"
+        let sharedEndpoint = "OTEL_EXPORTER_OTLP_ENDPOINT"
+        var configuration = OTel.Configuration.default
+        signals.forEach { signal in
+            let exporter = stated["OTEL_\(signal.name.uppercased())_EXPORTER"]
+            configuration[keyPath: signal.enabled] = !disabled && (exporter == "otlp" || (signal.name == "logs" && console))
+            let endpointKey = "OTEL_EXPORTER_OTLP_\(signal.name.uppercased())_ENDPOINT"
+            let endpoint: String? =
+                switch (environment[endpointKey] ?? environment[sharedEndpoint], preferences[endpointKey], preferences[sharedEndpoint]) {
+                case (.some, _, _): nil
+                case (_, let endpoint?, _): endpoint
+                case (_, nil, let base?): URL(string: base)?.appending(components: "v1", signal.name).absoluteString ?? base
+                case (_, nil, nil): nil
+                }
+            endpoint.map { configuration[keyPath: signal.endpoint] = $0 }
         }
-        let console = preferences["OTEL_LOGS_EXPORTER"]?.split(separator: ",").contains { name in name.trimmingCharacters(in: .whitespaces) == "console" } == true
         configuration.logs.exporter = console ? .console : configuration.logs.exporter
         let milliseconds = stated["OTEL_METRIC_EXPORT_INTERVAL"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
         configuration.metrics.exportInterval = milliseconds.map { .milliseconds($0) } ?? configuration.metrics.exportInterval

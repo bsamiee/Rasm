@@ -27,14 +27,14 @@ constexpr constant uint group_capacity = 32U;
     uint lane [[thread_index_in_threadgroup]],
     uint lanes [[threads_per_threadgroup]],
     uint index [[thread_position_in_grid]]) {
-    threadgroup uint tagged[group_capacity];
+    threadgroup int tagged[group_capacity];
     const int value = source[index];
-    tagged[lane] = as_type<uint>(value) ^ index;
+    tagged[lane] = value ^ as_type<int>(index);
     reversed[lane] = value;
     rotated[lane] = int2(-value, int(index));
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const int2 next = rotated[(lane + 1U) % lanes];
-    output[index] = int4(reversed[lanes - 1U - lane], next, as_type<int>(tagged[0]));
+    output[index] = int4(reversed[lanes - 1U - lane], next, tagged[0]);
 }
 
 [[kernel]] void texture_probe(metal::texture2d<float, metal::access::read> source [[texture(1)]],

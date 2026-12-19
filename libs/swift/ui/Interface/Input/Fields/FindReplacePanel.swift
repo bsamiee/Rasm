@@ -298,7 +298,7 @@ public struct FindReplacePanel: View {
 
     public var body: some View {
         let input = searchInput
-        let revision = document.session?.document.revision
+        let version = document.session?.document.version
         let result = query.currentSearch.flatMap { $0.input == input ? $0 : nil }
         let ready = document.session?.document.hasActiveInput != true
         let canReplace = ready && result != nil && query.activeIndex != nil
@@ -316,8 +316,8 @@ public struct FindReplacePanel: View {
                                 onDismiss()
                                 return true
                             }))
-                        Button(LocalizedStringResource("Replace", bundle: .module)) { replace(.active, matching: input, revision: revision) }.disabled(!canReplace)
-                        Button(LocalizedStringResource("Replace All", bundle: .module)) { replace(.all, matching: input, revision: revision) }.disabled(!canReplaceAll)
+                        Button(LocalizedStringResource("Replace", bundle: .module)) { replace(.active, matching: input, version: version) }.disabled(!canReplace)
+                        Button(LocalizedStringResource("Replace All", bundle: .module)) { replace(.all, matching: input, version: version) }.disabled(!canReplaceAll)
                     }
                 } label: {
                     findRow(result)
@@ -345,15 +345,15 @@ public struct FindReplacePanel: View {
         return query.input(for: document.text, ranges: ranges)
     }
 
-    private func replace(_ scope: FindQuery.Replacement, matching input: FindQuery.SearchInput, revision: Int?) {
+    private func replace(_ scope: FindQuery.Replacement, matching input: FindQuery.SearchInput, version: EditorDocumentVersion?) {
         let plan = searchInput == input ? query.plan(for: input, replacing: scope) : nil
-        switch (plan, document, revision) {
+        switch (plan, document, version) {
         case (let plan?, .editable(let text), _):
             text.wrappedValue = plan.edit.applying(to: input.text)
             query.publish(query.resolve(searchInput), advancing: plan)
-        case (let plan?, .session(let session), let revision?):
+        case (let plan?, .session(let session), let version?):
             let action = scope == .all ? String(localized: "Replace All", bundle: .module) : String(localized: "Replace", bundle: .module)
-            switch session.replace(plan.edit, at: revision, selectionStart: input.ranges == nil ? .after : .before, actionName: action) {
+            switch session.replace(plan.edit, at: version, selectionStart: input.ranges == nil ? .after : .before, actionName: action) {
             case let content?:
                 let updated = query.input(for: content.string, ranges: input.ranges.map { _ in session.selectedRanges })
                 query.publish(query.resolve(updated), advancing: plan)

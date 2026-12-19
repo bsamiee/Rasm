@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import Effects
 internal import Foundation
+@unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
 internal import VectorLayout
@@ -184,15 +185,15 @@ internal enum VisualizationSuite {
             [16_384, 131_072].forEach { pointCount in
                 registerMetalWorkload("ChartVisualization.density", tags: ["points": "\(pointCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
-                    var lcgA = DeterministicLCG(seed: workloadSeed ^ 0x9100)
-                    var lcgB = DeterministicLCG(seed: workloadSeed ^ 0x9101)
-                    let bufA = try makeBuffer((0..<pointCount).map { _ in SIMD2<Float>(lcgA.nextUnit(), lcgA.nextUnit()) }, device: surfaces.device)
-                    let bufB = try makeBuffer((0..<pointCount).map { _ in SIMD2<Float>(lcgB.nextUnit(), lcgB.nextUnit()) }, device: surfaces.device)
+                    let points = try (0x9100...0x9101).map { salt throws(RenderingError) in
+                        var random = DeterministicLCG(seed: workloadSeed ^ UInt32(salt))
+                        return try makeBuffer((0..<pointCount).map { _ in SIMD2<Float>(random.nextUnit(), random.nextUnit()) }, device: surfaces.device)
+                    }
                     let grid = ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(128, 128), cellSize: 1 / 128)
                     let viewport = PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
-                    return WorkloadDescriptor(label: "Viz.density", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [bufA, bufB]) { frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Viz.density", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + points) { frame, graph throws(RenderingError) in
                         let passes = try ChartVisualization.density(
-                            frame == 0 ? bufA : bufB, count: pointCount, into: surfaces.output, grid: grid, viewport: viewport, ramp: ramp, referenceCount: 16, scale: .logarithmic)
+                            points[frame], count: pointCount, into: surfaces.output, grid: grid, viewport: viewport, ramp: ramp, referenceCount: 16, scale: .logarithmic)
                         try graph.encode(passes)
                     }
                 }

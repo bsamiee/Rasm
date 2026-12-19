@@ -10,13 +10,12 @@
 }
 
 inline auto ordered_lift(const Uniform_parameters parameters, const float3, const uint2 position) -> float3 {
-    return float3(parameters.amount * ordered_threshold(parameters.dither.thresholds, position + dither_origin(parameters.dither.period)));
+    return float3(parameters.amount * ordered_threshold(parameters.dither.thresholds, position, parameters.dither.period));
 }
 
 template <auto& Draw>
 inline auto noise_lift(const Uniform_parameters parameters, const float3 color, const uint2 position) -> float3 {
-    const float3 draw = Draw(parameters.dither.thresholds, position, parameters.dither.period);
-    return parameters.amount * triangular(draw, parameters.max_code * color, parameters.max_code);
+    return parameters.amount * noise_threshold<Draw>(parameters.dither, position, parameters.max_code * color, parameters.max_code);
 }
 
 template <auto& Lift>
@@ -48,7 +47,8 @@ INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, noise_lift<blue_draws
     const uint lane [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 weights[64];
+    const uint lanes = size.x * size.y;
     const float max_code = parameters.max_code;
-    const auto weight = cached_table(weights, parameters.dither.weights, lane, size.x * size.y);
-    diffused(output, input, parameters.dither, weight, parameters.amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, carry, group, lane, size.x * size.y);
+    const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes);
+    diffused(output, input, parameters.dither, weight, parameters.amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, carry, group, lane, lanes);
 }

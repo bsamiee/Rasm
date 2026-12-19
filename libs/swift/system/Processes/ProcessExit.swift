@@ -90,17 +90,16 @@ extension ProcessExit {
         case .living, .gone, .replaced: return nil
         case .zombie:
             var info = unsafe siginfo_t()
-            let waited: Int32 = unsafe waitid(P_PID, id_t(process.pid), &info, WEXITED | WNOHANG | WNOWAIT)
-            let error = Errno(rawValue: errno)
-            return switch (waited, unsafe info.si_pid, unsafe info.si_code) {
-            case (-1, _, _) where error == .interrupted: try status(of: process)
-            case (-1, _, _) where error == .noChildProcess: nil
-            case (-1, _, _): throw error
-            case (0, process.pid, CLD_EXITED) where try process.presence() == .zombie: .exited(unsafe info.si_status)
-            case (0, process.pid, CLD_KILLED), (0, process.pid, CLD_DUMPED): try process.presence() == .zombie ? .signaled(unsafe info.si_status) : nil
-            case (0, _, _): nil
-            default: throw .ioError
-            }
+            do throws(Errno) {
+                _ = try fileCall(retryingInterrupts: true) { unsafe waitid(P_PID, id_t(process.pid), &info, WEXITED | WNOHANG | WNOWAIT) }
+                let outcome: TerminationStatus? =
+                    switch (unsafe info.si_pid, unsafe info.si_code) {
+                    case (process.pid, CLD_EXITED): .exited(unsafe info.si_status)
+                    case (process.pid, CLD_KILLED), (process.pid, CLD_DUMPED): .signaled(unsafe info.si_status)
+                    default: nil
+                    }
+                return try outcome.flatMap { status throws(Errno) in try process.presence() == .zombie ? status : nil }
+            } catch where error == .noChildProcess { return nil }
         }
     }
 

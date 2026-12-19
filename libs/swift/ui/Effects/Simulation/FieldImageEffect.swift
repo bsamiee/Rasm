@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 internal import Interface
@@ -54,28 +55,31 @@ public enum FieldImageEffect: ComputeEffect {
         let reaches = sequence(first: interval) { reach in 4 * reach + interval }.prefix(max(0, min(atlasLevels, levelLimit, 8) - 1))
         let coverageLevels = reaches.prefix { $0 < diagonal }.count + 1
         let longest = interval * Float(1 << (2 * (coverageLevels - 1)))
-        let grid = longest >= 64 && coverageLevels > 1 ? SIMD2((scene.width + 255) / 256, (scene.height + 255) / 256) : SIMD2<Int>.zero
-        let (cascades, tiles) = try session.resources(of: Self.self, for: (baseProbes, coverageLevels, grid), in: graph) { allocator throws(RenderingError) in
-            let maps = grid == .zero ? nil : try allocator.pyramid(width: grid.x * 64, height: grid.y * 64, pixelFormat: .rgba8Unorm, levels: 7)
+        let reductionBits = 2
+        let occupancyTile = 1 << (4 * reductionBits)
+        let occupancyPage = occupancyTile >> reductionBits
+        let mipCount = occupancyPage.trailingZeroBitCount + 1
+        let grid = longest >= Float(occupancyPage) && coverageLevels > 1 ? SIMD2((scene.width - 1) / occupancyTile + 1, (scene.height - 1) / occupancyTile + 1) : SIMD2<Int>.zero
+        let wide = scene.device.supports32BitFloatFiltering && (scene.pixelFormat == .rgba32Float || output.pixelFormat == .rgba32Float)
+        let format: MTLPixelFormat = wide ? .rgba32Float : .rgba16Float
+        let (cascades, tiles) = try session.resources(of: Self.self, for: (baseProbes, coverageLevels, grid, format), in: graph) { allocator throws(RenderingError) in
+            let maps = grid == .zero ? nil : try allocator.pyramid(width: grid.x * occupancyPage, height: grid.y * occupancyPage, pixelFormat: .r8Unorm, levels: mipCount)
             let probes = try (0..<coverageLevels).reversed().map { level throws(RenderingError) in
                 let side = 2 << level
                 let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
-                return (level: UInt32(level), atlas: try allocator.texture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level)"))
+                return (level: UInt32(level), atlas: try allocator.texture(width: extent.x, height: extent.y, pixelFormat: format, label: "Radiance.\(level)"))
             }
             return (probes, maps)
         }
-        let maps: [any MTLTexture] =
-            tiles.map { pyramid -> [any MTLTexture] in
-                graph.residency.retain(pyramid.texture)
-                let levels = pyramid.levels
-                return [scene, levels[0], levels[2], levels[4], levels[6]]
-            } ?? []
-        let occupancy = zip(maps, maps.dropFirst()).map { input, output in EffectLibrary.pass("field_radiance_occupancy", textures: [output, input]) }
+        let maps = tiles.map { [scene] + $0.levels.striding(by: reductionBits) } ?? []
+        let occupancy = maps.adjacentPairs().enumerated().map { index, pair in
+            EffectLibrary.pass("field_radiance_occupancy", textures: [pair.1, pair.0], buffers: [.value(index == 0 ? TextureChannel.alpha : .red)])
+        }
         let passes = cascades.indices.map { index in
             let upper = cascades[..<index].last?.atlas
             return EffectLibrary.pass(
                 "field_radiance_trace", textures: [cascades[index].atlas, scene, upper, cascades[index].level > 0 ? tiles?.texture : nil],
-                buffers: [.value(cascades[index].level), .value(interval), .value(falloff)], constants: [0: .bool(upper != nil)])
+                buffers: [.value(cascades[index].level), .value(interval), .value(falloff)], constants: [0: .bool(upper != nil), 1: .bool(!wide)])
         }
         try EffectLibrary.encode(occupancy + passes + [EffectLibrary.pass("field_radiance_resolve", textures: [output, cascades[coverageLevels - 1].atlas])], into: &graph)
     }
@@ -99,7 +103,7 @@ public struct AlphaOutline: ComputeEffect, Equatable {
         func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = outline.record(at: context.time, range: range)
             let reach = min(CGFloat(record.reach), CGFloat(range)) + context.pixelLength
-            return EffectDraw(Function.outline, record, colors: [context.resolveColor(outline.color, fallback: \.accent)], image: distance, reach: CGSize(width: reach, height: reach))
+            return EffectDraw(Function.outline, record, colors: [context.resolveColor(outline.color, fallback: \.accent)], images: [distance], reach: CGSize(width: reach, height: reach))
         }
     }
 
@@ -140,7 +144,6 @@ public struct AlphaOutline: ComputeEffect, Equatable {
         try destination.validateWrite(inputs: [source, widthImage].compactMap(\.self), device: device, matchingSize: false)
         try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
         try RenderingError.require((width.follows?.picture == nil) == (widthImage == nil), .requiredInput)
-        try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
         try validate()
         let input = context.destination.stored(in: source.pixelFormat).displayEncoding
         let destinationSpace = context.destination.stored(in: destination.pixelFormat).linear

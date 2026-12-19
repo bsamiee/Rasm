@@ -91,6 +91,7 @@ struct Dispatch {
     std::vector<Function_constant> constants{};
     std::optional<Stitched_graph> stitched{};
     std::optional<MTLSize> threadgroups{};
+    bool simd_rows{};
     std::string pass_label{};
 };
 

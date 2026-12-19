@@ -1,20 +1,15 @@
 # [COMMAND_ENCODING]
 
-## [01]-[CREATION]
+## [01]-[BINDINGS]
 
-Create queues, command storage, and binding tables on the device that executes the work.
+Build the argument table and referenced resource list from the same typed binding data on the executing device.
 
-| [INDEX] | [OBJECT]               | [METHOD]                                |
-| :-----: | :--------------------- | :-------------------------------------- |
-|  [01]   | `MTL4CommandQueue`     | `newMTL4CommandQueue`                   |
-|  [02]   | `MTL4CommandAllocator` | `newCommandAllocator`                   |
-|  [03]   | `MTL4CommandBuffer`    | `newCommandBuffer`                      |
-|  [04]   | `MTL4Compiler`         | `newCompilerWithDescriptor:error:`      |
-|  [05]   | `MTL4ArgumentTable`    | `newArgumentTableWithDescriptor:error:` |
-|  [06]   | `MTLResidencySet`      | `newResidencySetWithDescriptor:error:`  |
-
-- Size each binding range to its highest used index plus one
-- Enable `initializeBindings` for initial nil entries. Clear stale bindings when reusing a table
+- Size each binding range to one past its highest occupied index, including the slots consumed by a reflected resource array
+- Enable `initializeBindings` for initial nil entries and clear stale bindings when reusing a table
+- Reuse a table after encoding its draw or dispatch, when Metal captures the binding values
+- Use independent tables for concurrent recording or render stages with different live bindings
+- Retain allocations referenced by GPU addresses or resource IDs until completion, including resources reachable through argument buffers
+- Declare indirect access ranges and stages with their bindings so residency and barriers cover the shader's actual reads and writes
 
 ## [02]-[RESIDENCY]
 
@@ -35,16 +30,24 @@ auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> all
 }
 ```
 
-- `[queue addResidencySet:layer.residencySet]` runs once per `CAMetalLayer` and keeps drawable textures resident
-- Batch membership changes by allocation lifetime. Defer removal until the last user completes because changes can take effect during GPU execution
-- `requestResidency` can prepare a set ahead of submission; balance explicit residency with `endResidency`
-- Queues cap attached residency sets at `32`, and committed sets retain their allocations
-- Memoryless textures exist as render attachments alone and take no residency entry
-- `beginCommandBufferWithAllocator:` clears sets a command buffer took through `useResidencySet:`
+- Attach `CAMetalLayer.residencySet` once per layer and queue pairing to keep drawable textures resident
+- Retain resource objects referenced by the recording, including texture views and heap members, through the last GPU use
+- Give shared allocations one set per owner or track owners in a shared set, since Metal ignores repeated membership in one set
+- Remove allocations after their last GPU use. Queue detachment affects later commits, while set membership changes reach active users
+- Balance `requestResidency` with `endResidency` when preparing a set ahead of submission
+- Keep within the 32-set attachment limits for queues and command buffers and reuse sets by allocation lifetime
+- Residency sets hold allocations. A heap entry makes the heap resident, and a memoryless attachment needs no entry
+- Reapply `useResidencySet:` after `beginCommandBufferWithAllocator:` clears the previous recording's attachments
 
 ## [03]-[HEAPS_AND_TBDR]
 
-For placement heaps, derive byte ranges with `heapBufferSizeAndAlignWithLength:options:` or `heapTextureSizeAndAlignWithDescriptor:` and use aligned offsets. With automatic heaps, `makeAliasable` allows subsequent allocations to reuse the old resource's storage. Order the old resource's final access before the new resource's first access and use `MTL4VisibilityOptionResourceAlias` for aliased virtual addresses. Barrier against `MTLStageResourceState` after a sparse mapping update.
+For placement heaps, derive byte ranges with `heapBufferSizeAndAlignWithLength:options:` or `heapTextureSizeAndAlignWithDescriptor:` and use aligned offsets. With automatic heaps, `makeAliasable` allows subsequent allocations to reuse the old resource's storage.
+
+- Resolve overlapping storage through texture parents, buffer-backed views, IOSurface planes, and placement heap ranges
+- Track distinct nonaliasable allocations in automatic heaps independently
+- Record byte and subresource ranges when the backing layout exposes them
+- Order an old allocation's final access before a new alias's first access with `MTL4VisibilityOptionResourceAlias`
+- Barrier against `MTLStageResourceState` after a sparse mapping update
 
 On tile-based deferred renderers, use a separate render pass and interpass synchronization when the whole fragment or tile stage must complete.
 
@@ -72,24 +75,28 @@ auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMe
 ```
 
 - Serialize submissions in ticket order and call `[queue signalEvent:finished value:ticket]` after each commit
-- One `MTL4CommandBuffer` begins again right after its commit, as its allocator holds the encoded commands
-- `MTL4CommandAllocator` serves one command buffer between `beginCommandBufferWithAllocator:` and `endCommandBuffer`
-- `CAMetalDisplayLink` supplies a drawable and `targetPresentationTimestamp` to `metalDisplayLink:needsUpdate:` for frame pacing
-- `addFeedbackHandler:` of `MTL4CommitOptions` receives the `error`, `GPUStartTime`, and `GPUEndTime` of a commit
-- Consecutive commits overlap on the GPU unless a queue barrier orders them, so one commit's interval includes time another commit ran
-- Encoders snapshot argument table bindings at dispatch or draw
+- Begin a command buffer again after its commit. Ending its previous recording released the allocator for further encoding
+- Reset the allocator only after every submission that uses its memory completes
+- Use `CAMetalDisplayLink`'s `targetTimestamp` for submission pacing and `targetPresentationTimestamp` for display timing
+- Present display-link drawables with `present` before the deadline. Pace a lower rate by choosing which updates to submit
+- Publish success-dependent results and signals only when `addFeedbackHandler:` reports success
+- Use one ordered publisher per shared event timeline. A Metal 4 queue wait can unblock on timeout
 - Bind per-submission constant storage with `setAddress:atIndex:` and keep it intact until GPU completion
 
 Choose synchronization by dependency scope. `barrierAfterEncoderStages:beforeEncoderStages:visibilityOptions:` orders commands within one pass. `barrierAfterQueueStages:beforeStages:visibilityOptions:` delays consumer stages in the current and later passes until producer stages from earlier passes complete. `barrierAfterStages:beforeQueueStages:visibilityOptions:` delays consumer stages in later passes until producer stages in the current and earlier passes complete.
 
-Use `updateFence:afterEncoderStages:` and `waitForFence:beforeEncoderStages:` to order a known pair of passes. Use `MTL4VisibilityOptionDevice` to flush writes to the device coherence point. `MTL4VisibilityOptionNone` orders execution without a cache flush.
+Use `updateFence:afterEncoderStages:` and `waitForFence:beforeEncoderStages:` for a known producer and consumer on the same queue. Use `MTL4VisibilityOptionDevice` to flush writes to the device coherence point. `MTL4VisibilityOptionNone` orders execution without a cache flush.
+
+- Order exact conflicting accesses by backing storage and stages. Residency and CPU order leave overlapping GPU accesses unsynchronized
+- Chain barriers through commands or fence operations in the intermediate stage. An empty stage supplies no dependency
+- When an external encoder supplies a fence, bridge alias visibility with a fence wait in a supported stage followed by a resource-alias barrier
 
 ## [05]-[INDIRECT_COMMANDS]
 
 Execute indirect commands with `executeCommandsInBuffer:withRange:` on an `MTL4ComputeCommandEncoder`. Make the ICB and its bound buffers and pipeline states resident.
 
 ```objcpp
-auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, MTLSize grid, id<MTLResidencySet> set)
+auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, MTLSize grid, MTLSize group, id<MTLResidencySet> set)
     -> std::optional<id<MTLIndirectCommandBuffer>> {
     MTLIndirectCommandBufferDescriptor* const descriptor = [MTLIndirectCommandBufferDescriptor new];
     descriptor.commandTypes = MTLIndirectCommandTypeConcurrentDispatchThreads;
@@ -103,7 +110,7 @@ auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, M
         const id<MTLIndirectComputeCommand> command = [created indirectComputeCommandAtIndex:0];
         [command setComputePipelineState:pipeline];
         [command setKernelBuffer:output offset:0 atIndex:0];
-        [command concurrentDispatchThreads:grid threadsPerThreadgroup:MTLSizeMake(pipeline.threadExecutionWidth, 1, 1)];
+        [command concurrentDispatchThreads:grid threadsPerThreadgroup:group];
         const std::array<id<MTLAllocation>, 3> allocations{created, pipeline, output};
         [set addAllocations:allocations.data() count:allocations.size()];
         [set commit];
@@ -117,6 +124,7 @@ auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, M
 - Group count uses `MTLIndirectCommandTypeConcurrentDispatch` and `concurrentDispatchThreadgroups:threadsPerThreadgroup:`
 - `dispatchThreadsWithIndirectBuffer:` reads grid and group shape from `MTLDispatchThreadsIndirectArguments` at a 4-byte aligned address
 - `dispatchThreadgroupsWithIndirectBuffer:threadsPerThreadgroup:` reads `MTLDispatchThreadgroupsIndirectArguments` under a host group shape
+- Derive indirect group geometry from its consumer pipeline. Exact-thread grid dimensions are multiples of required threadgroup dimensions
 - Synchronize the stages of the commands inside an ICB. `executeCommandsInBuffer:withRange:` has no pipeline stage of its own
 
 ## [06]-[METAL_CPP_AND_COUNTERS]
@@ -134,16 +142,16 @@ inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Err
 
 - Write compute timestamps with `writeTimestampWithGranularity:intoHeap:atIndex:`
 - Write render timestamps with `writeTimestampWithGranularity:afterStage:intoHeap:atIndex:`
-- Write command buffer timestamps with `writeTimestampIntoHeap:atIndex:`, which ends the open encoder
+- Write `writeTimestampIntoHeap:atIndex:` between passes to sample after prior work completes without implying when later work starts
 - Resolve with `resolveCounterRange:` on the CPU or `resolveCounterHeap:withRange:intoBuffer:waitFence:updateFence:` on the GPU
 - Pool counter slots, and before a CPU resolve or `invalidateCounterRange:` wait on an `MTLSharedEvent` signalled after the writing commit
 - Metal limits performance counter heaps to 32 per process
-- Request precise granularity for intervals within a pass, which splits the encoder at each dispatch and lengthens its GPU time
+- Request precise granularity for intervals within a pass. Sampling can split dispatches and change overlap
 - Relaxed timestamps keep the encoder whole and may be grouped at pass boundaries, later entries resolving to 0
 - Bracket each timed dispatch in one encoder. Writes with no dispatch between them share one tick, four at most per encoder, and blits count as none
 - `kernelStartTime` and `kernelEndTime` of an `MTLCommandBuffer` time driver scheduling on the CPU, never kernel execution
 
-`counterSets` lists `timestamp` alone on `Apple9` GPUs, so occupancy, limiter, and cache counters come from a trace:
+Pipeline timing and hardware counters answer different questions. Use commit feedback's GPU interval for scheduling, and a trace for overlap, occupancy, cache activity, and bandwidth.
 
 ```bash
 xcrun xctrace record --template 'Metal System Trace' --instrument 'Metal GPU Counters' --output "$trace" --launch -- "$program"
@@ -152,3 +160,5 @@ xcrun xctrace record --template 'Metal System Trace' --instrument 'Metal GPU Cou
 - `gpu-performance-state-intervals` rows show clock changes, which alter timings with no change of code
 - `graphics-compiler-activity-intervals` rows inside a measured window mark a pipeline compiled too late
 - `graphics-compiler-spill-events` rows name kernels whose registers spilled to memory
+- Inspect per-pass timings alongside the GPU timeline. Command-buffer intervals overlap and isolated counter collection can serialize passes
+- Correlate low occupancy with launch size, stage overlap, register spills, and threadgroup or imageblock memory

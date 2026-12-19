@@ -3,6 +3,7 @@ internal import Darwin
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -83,7 +84,7 @@ public struct FinishingGainMap: Equatable, Sendable {
             case .rgb: .gainMap
             case .luminance: .luminanceGainMap
             }
-        return EffectDraw(function, record(weight: weight(at: displayHeadroom)), image: image)
+        return EffectDraw(function, record(weight: weight(at: displayHeadroom)), images: [image])
     }
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
@@ -114,18 +115,34 @@ public struct FinishingLightLeak: Equatable, Sendable {
     public let strength: Float
     public let seed: UInt32
     public let cutProgress: Float?
+    public let falloff: Float
+    public let spread: Float
+    public let drift: Float
+    public let rate: Double
+    public let lobes: UInt8
 
-    public init(color: Color, angle: Angle = .zero, strength: Float = 1, seed: UInt32 = 0, cutProgress: Float? = nil) {
+    public init(
+        color: Color, angle: Angle = .zero, strength: Float = 1, seed: UInt32 = 0, cutProgress: Float? = nil, falloff: Float = 1, spread: Float = 1, drift: Float = 0.2, rate: Double = 1,
+        lobes: UInt8 = 3
+    ) {
         self.color = color
         self.angle = angle
         self.strength = strength.isFinite ? max(0, strength) : 0
         self.seed = seed
         self.cutProgress = cutProgress.flatMap { progress in progress.isFinite ? simd_clamp(progress, 0, 1) : nil }
+        self.falloff = falloff.isFinite ? max(0, falloff) : 1
+        self.spread = spread.isFinite ? max(0, spread) : 1
+        self.drift = drift.isFinite ? max(0, drift) : 0.2
+        self.rate = rate.isFinite ? max(0, rate) : 0
+        self.lobes = lobes
     }
 
     fileprivate func draw(context: EffectContext) -> EffectDraw {
         let envelope = cutProgress.map { progress in sin(.pi * progress) } ?? 1
-        return EffectDraw(FinishingFunction.lightLeak, LightLeakRecord(angle: angle.turned, time: Float(context.time), exposure: strength * envelope, seed: seed), colors: [context.resolveRGBA(color)])
+        let time = Float(context.time * rate)
+        let record = LightLeakParameters(
+            angle: angle.turned, time: time.isFinite ? time : 0, exposure: strength * envelope, seed: seed, falloff: falloff, spread: spread, drift: drift, lobes: UInt32(lobes))
+        return EffectDraw(FinishingFunction.lightLeak, record, colors: [context.resolveRGBA(color)])
     }
 }
 
@@ -141,7 +158,7 @@ public struct FinishingAntialiasing: Equatable, Sendable {
     fileprivate func draw(function: FinishingFunction, protection: Image?, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let record = EdgeAntialiasRecord(threshold: threshold, search: UInt32(max(1, Double(searchLength) * budget.sampleScale)))
         let reach = CGFloat(record.search) * context.pixelLength
-        return EffectDraw(function, record, image: protection, reach: CGSize(width: reach, height: reach))
+        return EffectDraw(function, record, images: [protection], reach: CGSize(width: reach, height: reach))
     }
 
     public func encode(source: any MTLTexture, protection: any MTLTexture, to output: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
@@ -186,7 +203,7 @@ public struct FinishingEngraving: Equatable, Sendable {
     fileprivate func draw(function: FinishingFunction, relief: Image?, context: EffectContext) -> EffectDraw {
         EffectDraw(
             function, EngravingRecord(angles: SIMD2(primaryAngle.turned, crossAngle.turned), spacing: spacing, bend: bend), colors: [context.resolveRGBA(ink), context.resolveRGBA(paper)],
-            image: relief)
+            images: [relief])
     }
 
     public func encode(source: any MTLTexture, relief: FinishingRelief<any MTLTexture>, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
@@ -223,7 +240,7 @@ public enum FinishingEffect: DrawnEffect {
 
     public var drivers: EffectDriver {
         switch self {
-        case .lightLeak: .clock
+        case .lightLeak(let effect): effect.rate > 0 && effect.drift > 0 && effect.strength > 0 && effect.lobes > 0 ? .clock : []
         case .gainMap, .deband, .edgeAntialias, .lineEngraving: []
         }
     }

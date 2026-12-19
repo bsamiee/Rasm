@@ -44,9 +44,9 @@ extension HostInfo.PerformanceLevel {
             }
         }
         try self.init(
-            name: Sysctl.string("hw.perflevel\(level).name"), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"),
-            logicalCPUMax: count("logicalcpu_max"), l1ICacheSize: cache("l1icachesize"), l1DCacheSize: cache("l1dcachesize"), l2CacheSize: cache("l2cachesize"), l3CacheSize: cache("l3cachesize"),
-            cpusPerL2: cache("cpusperl2"), cpusPerL3: cache("cpusperl3"))
+            name: Sysctl.string(prefix + "name"), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"), logicalCPUMax: count("logicalcpu_max"),
+            l1ICacheSize: cache("l1icachesize"), l1DCacheSize: cache("l1dcachesize"), l2CacheSize: cache("l2cachesize"), l3CacheSize: cache("l3cachesize"), cpusPerL2: cache("cpusperl2"),
+            cpusPerL3: cache("cpusperl3"))
     }
 }
 

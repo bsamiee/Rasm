@@ -98,10 +98,7 @@ struct EffectsOracleTests {
 
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
         EffectChain(BlurEffect.backdrop(radius: 14), id: "background")
-        switch withRelief {
-        case true: WarpEffect.embossRelief()
-        case false: EffectChain.buildBlock()
-        }
+        withRelief ? EffectChain.buildExpression(WarpEffect.embossRelief()) : EffectChain.buildBlock()
         EffectChain(BlurEffect.backdrop(radius: 14), id: "foreground")
     }
 

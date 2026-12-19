@@ -5,8 +5,10 @@
 - Track `MPSImage` wrappers by pointer identity and storage by texture identity. Remove individual wrappers with `removeObjectIdenticalTo:`
 - `MPSCommandBuffer` can replace its underlying buffer during encoding. Read `rootCommandBuffer` to identify the active buffer
 - Commit the active buffer before waiting. To wait on the submission from `commitAndContinue`, capture its root before the call
-- Encode `MPSNDArrayUnaryKernel` with `encodeWithMTL4CommandEncoder:sourceArray:destinationArray:` and make its backing buffers resident
-- Synchronize dependent work against `MTLStageDispatch` for Metal Performance Shaders array kernels
+- Use the native Metal 4 encoding methods for unary and multiary array kernels and order dependencies against `MTLStageDispatch`
+- Follow an array's `parent` to its buffer-backed ancestor. `userBuffer` is nil for storage MPS allocated internally
+- Keep each array and kernel alive through completion. Declare the enclosing buffer range when an array view exposes no exact byte interval
+- Keep `MPSTemporaryNDArray` within its originating command buffer and match `readCount` to its consuming encodes
 
 ## [02]-[MPSGRAPH]
 
@@ -14,6 +16,7 @@
 - Where periodic padding is unavailable, concatenate wrapped slices with `concatTensors:dimension:name:`
 - Submit a whole graph or executable through the `runAsyncWithMTL4CommandQueue:` selector family
 - Pass an existing `MPSCommandBuffer` to `encodeToCommandBuffer:` to integrate graph work into a legacy submission
+- Treat queue-based graph execution as a separate submission. Order its inputs and exported results by GPU events or completion
 
 ## [03]-[METALFX]
 
@@ -26,14 +29,19 @@ Create each MetalFX effect with an `MTL4Compiler` to encode it into an `MTL4Comm
 |  [03]   | `MTL4FXTemporalDenoisedScaler` | `newTemporalDenoisedScalerWithDevice:compiler:` | Joint ray-traced denoising and upscaling  |
 |  [04]   | `MTL4FXFrameInterpolator`      | `newFrameInterpolatorWithDevice:compiler:`      | Optical-flow intermediate frame synthesis |
 
-Configure temporal inputs from the renderer's coordinate conventions.
+Keep texture allocation extents and formats in the scaler descriptor. Derive per-frame input content extents and offsets from the active viewport. Use the descriptor's support and content-scale queries before selecting a scaler, and derive usage flags from the constructed scaler's requirements.
 
-- Check `supportsMetal4FX:` on the descriptor class. For temporal scaling, check its supported input content scale range on the device
-- Use motion vector scale `1` for pixel displacements from the current sample to its previous position
-- Match `depthReversed` to the depth buffer's near and far convention
-- Supply the projection's per-frame jitter in pixels through `jitterOffsetX` and `jitterOffsetY`
-- Enable `jitteredMotionVectorsEnabled` on the temporal scaler descriptor when its motion vectors include jitter
-- Set `reset` when temporal history becomes invalid, such as after a camera cut
+- Enable `inputContentPropertiesEnabled` for dynamic resolution and set `inputContentWidth` and `inputContentHeight` for each frame
+- Set content offsets independently for color, depth, motion, and reactive mask when they occupy different texture regions
+- Use motion vector scale `1` for pixel displacement from each current sample to its previous position in the active region's coordinate system
+- Select `outputResolutionMotionVectorsEnabled` when vectors are produced at output resolution
+- Match `depthReversed` to the depth convention and pass projection jitter in pixels through `jitterOffsetX` and `jitterOffsetY`
+- Enable `jitteredMotionVectorsEnabled` when the vectors include projection jitter
+- Bind a reactive mask in `0...1` to reduce history at pixels with unreliable motion, and provide exposure when the descriptor requires it
+- Keep scaler history with its ordered queue. Reset after a camera cut, dropped history, or a change in the coordinate or depth convention
+- Publish history on submission and invalidate it on a failed submission before recording dependent frames
+- Use `requiresSynchronousInitialization` during preparation when an initial frame needs the final scaler's performance
+- Treat MetalFX's internal work as a distinct stage boundary. Connect its `fence` to the input producers and output consumers of untracked resources
 
 ## [04]-[CORE_IMAGE]
 
@@ -55,6 +63,8 @@ auto render(CIContext* context, CIImage* image, id<MTLTexture> target, id<MTLCom
 - Consumers wait on the output-ready event at the same ticket. Use distinct events so later input signals cannot satisfy earlier output waits
 - With a nil destination command buffer, Core Image submits its own work outside waits encoded on the application's buffer
 - `kCIContextCacheIntermediates: @NO` disables caching intermediate results, and `kCIContextCVMetalTextureCache` shares a host's texture cache
+- Set output color space and alpha mode on `CIRenderDestination` so a texture consumer receives its declared color and coverage representation
+- Interpret `CIImage.contentHeadroom` of zero as unknown. Carry headroom only across operations that preserve its meaning
 
 ## [05]-[SWIFTUI]
 
@@ -62,4 +72,4 @@ SwiftUI color effects use `[[stitchable]] half4 effect(float2 position, half4 co
 
 SwiftUI color effects take and return premultiplied color in the destination color space. Apply nonlinear transforms to straight RGB, handle zero alpha, then premultiply. Preserve extended-range values when the effect supports them.
 
-`layerEffect` and `distortionEffect` take a `maxSampleOffset` covering the largest displacement any sample reads across every animation phase.
+`layerEffect` and `distortionEffect` take a `maxSampleOffset` bounding the largest source displacement on each axis over the animation. Add a displaced sample's stencil radius. Treat independent image arguments as separate textures outside the layer footprint.

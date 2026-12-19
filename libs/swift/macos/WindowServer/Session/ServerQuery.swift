@@ -280,10 +280,16 @@ extension ServerConnection {
     }
 
     public func windows(matching policy: WindowFilterPolicy, on spaceID: UInt64? = nil, reading fields: WindowRecord.Fields = []) -> [WindowRecord] {
-        let records = windows(reading: fields.union(spaceID == nil ? [] : .spaces)).filter { record in spaceID.map(record.spaceIDs.contains) ?? true }
-        let owners: Set<pid_t> = policy.excludedProcessNames.isEmpty ? [] : Set(records.map(\.ownerPID))
-        let names = Dictionary(uniqueKeysWithValues: owners.compactMap { pid in processDisplayName(of: pid).map { name in (pid, name) } })
-        return records.filter { record in policy.matches(record, processName: names[record.ownerPID]) }
+        observedWindows(matching: policy, on: spaceID, reading: fields) ?? []
+    }
+
+    package func observedWindows(matching policy: WindowFilterPolicy, on spaceID: UInt64? = nil, reading fields: WindowRecord.Fields = []) -> [WindowRecord]? {
+        observedWindows(reading: fields.union(spaceID == nil ? [] : .spaces)).map { observed in
+            let records = observed.filter { record in spaceID.map(record.spaceIDs.contains) ?? true }
+            let owners: Set<pid_t> = policy.excludedProcessNames.isEmpty ? [] : Set(records.map(\.ownerPID))
+            let names = Dictionary(uniqueKeysWithValues: owners.compactMap { pid in processDisplayName(of: pid).map { name in (pid, name) } })
+            return records.filter { record in policy.matches(record, processName: names[record.ownerPID]) }
+        }
     }
 
     public func window(at point: CGPoint, excluding excludedID: CGWindowID? = nil) -> WindowRecord? {

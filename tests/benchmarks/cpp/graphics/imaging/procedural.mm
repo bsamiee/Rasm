@@ -208,7 +208,18 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .nebula_gain = 0.45F,
             .dust = 0.6F,
             .dimming = 0.97F,
-            .reserved = 0U
+            .jitter = -1.0F,
+            .dust_noise = default_noise(),
+            .nebula_mask = {},
+            .dust_mask = {},
+            .dust_band = {0.42F, 0.68F},
+            .extinction = {0.8F, 1.0F, 1.3F},
+            .nebula_power = 2.0F,
+            .nebula_alignment = 1.0F,
+            .dust_alignment = 1.0F,
+            .variation = {},
+            .spike_rotation = 0.0F,
+            .spike_width = 1.0F
         };
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
@@ -364,11 +375,19 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                 },
                 default_noise(row.basis)),
             .frame = {.rows = {{1.0F / 128.0F, 0.0F}, {0.0F, 1.0F / 128.0F}, {0.75F * static_cast<float>(frame), -0.5F * static_cast<float>(frame)}}},
-            .seed = default_seed(frame)
+            .seed = default_seed(frame),
+            .fourth_coordinate = 0.0F
         };
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return generator_of(harness, extent, {.entry = "noise"}, harness.upload(std::views::single(settings(0U))), harness.upload(std::views::single(settings(1U))), octaves);
+        return harness.upload(std::views::single(metal_grid_origin{})).and_then([&](id<MTLBuffer> origin) {
+            return generator_of(harness,
+                extent,
+                {.entry = "noise", .buffers = {{.index = 1, .buffer = origin}}},
+                harness.upload(std::views::single(settings(0U))),
+                harness.upload(std::views::single(settings(1U))),
+                octaves);
+        });
     });
 }
 

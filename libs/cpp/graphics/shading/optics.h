@@ -16,6 +16,18 @@ typedef enum metal_optical_material : uint32_t {
     metal_optical_material_water = 4U
 } metal_optical_material;
 
+typedef struct metal_light_leak_parameters {
+    float angle;
+    float time;
+    float exposure;
+    uint32_t seed;
+    float falloff;
+    float spread;
+    float drift;
+    uint32_t lobes;
+} metal_light_leak_parameters;
+
+static_assert(sizeof(metal_light_leak_parameters) == 32U && alignof(metal_light_leak_parameters) == 4U);
 static_assert(sizeof(metal_optical_material) == 4U && alignof(metal_optical_material) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -27,8 +39,9 @@ static_assert(sizeof(metal_optical_material) == 4U && alignof(metal_optical_mate
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float optical_reference_wavelength_um = 0.550F;
-constexpr constant float optical_cie_d65_lambdas[5] = {0.440F, 0.495F, optical_reference_wavelength_um, 0.605F, 0.660F};
-constexpr constant float3 optical_cie_d65_weights[5] = {
+constexpr constant float optical_cie_d65_lambdas[] = {0.440F, 0.495F, optical_reference_wavelength_um, 0.605F, 0.660F};
+constexpr constant uint optical_band_count = sizeof(optical_cie_d65_lambdas) / sizeof(optical_cie_d65_lambdas[0]);
+constexpr constant float3 optical_cie_d65_weights[optical_band_count] = {
     float3(0.05F, 0.08F, 0.65F), float3(0.08F, 0.35F, 0.30F), float3(0.25F, 0.45F, 0.05F), float3(0.38F, 0.12F, 0.00F), float3(0.24F, 0.00F, 0.00F)
 };
 
@@ -74,10 +87,11 @@ static inline auto relative_illumination(const float axial_squared, const float 
     return cosine_squared * cosine_squared;
 }
 
-static inline auto fresnel_schlick(const float cos_theta, const float f0) -> float {
+template <typename T>
+static inline auto fresnel_schlick(const float cos_theta, const T f0) -> T {
     const float one_minus = metal::saturate(1.0F - cos_theta);
     const float sq = one_minus * one_minus;
-    return metal::mix(f0, 1.0F, sq * sq * one_minus);
+    return metal::mix(f0, T(1.0F), sq * sq * one_minus);
 }
 
 static inline auto dielectric_fresnel(const float cos_theta, const float refractive_index) -> float {
@@ -125,11 +139,16 @@ static inline auto optical_refraction_position(const float2 position, const Opti
     return ior > 1.0F ? position + metal::refract(float3(0.0F, 0.0F, -1.0F), float3(optics.normal), 1.0F / ior).xy * optics.depth : position;
 }
 
+template <typename Sample, uint... Band>
+static inline auto integrate_bands(const Sample sample, metal::integer_sequence<uint, Band...>) {
+    return (... + sample(Band));
+}
+
 template <typename Ray>
 static inline auto spectral_refraction(const Ray ray, const Optical_spectrum spectrum) -> float4 {
-    const auto dispersed = [&](const auto... index) {
+    const auto dispersed = [&] {
         const float reference = optical_reference_ior(spectrum.material);
-        constexpr float share = 1.0F / float(sizeof...(index));
+        constexpr float share = 1.0F / float(optical_band_count);
         const auto tap = [&](const uint band) __attribute__((always_inline)) {
             const float3 weight = optical_cie_d65_weights[band];
             const float ior = metal::fma(spectrum.dispersion, sellmeier_ior(spectrum.material, optical_cie_d65_lambdas[band]) - reference, spectrum.base_ior);
@@ -138,13 +157,13 @@ static inline auto spectral_refraction(const Ray ray, const Optical_spectrum spe
             const bool additive = color.a == 0.0F;
             return metal::float3x4(float4(additive ? float3(0.0F) : light, color.a * share), float4(color.a * weight, 0.0F), float4(additive ? light : float3(0.0F), 0.0F));
         };
-        const metal::float3x4 integrated = (... + tap(index));
+        const metal::float3x4 integrated = integrate_bands(tap, metal::make_integer_sequence<uint, optical_band_count>{});
         const float4 weighted = integrated[0];
         const float3 emission = integrated[2].rgb;
         const float3 scale = safe_div(float3(weighted.a), integrated[1].rgb);
         return float4(metal::fma(weighted.rgb, scale, emission), weighted.a);
     };
-    return spectrum.dispersion != 0.0F ? dispersed(0U, 1U, 2U, 3U, 4U) : ray(spectrum.base_ior);
+    return spectrum.dispersion != 0.0F ? dispersed() : ray(spectrum.base_ior);
 }
 
 template <typename Sampler>

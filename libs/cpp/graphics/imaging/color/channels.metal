@@ -1,4 +1,5 @@
 #include "graphics/imaging/color/channels.h"
+#include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,6 +27,12 @@
 
 [[stitchable]] auto matte(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     const auto table = parameters_of<Matte_parameters>(step).table;
-    const bool valid = color.r >= 0.0F && color.r < float(table_size(table)) && color.r == metal::floor(color.r);
-    return valid ? table_entry(table, uint(color.r)) : float4(0.0F);
+    const auto indexed = [&](const uint index) { return index < table_size(table) ? table_entry(table, index) : float4(0.0F); };
+    const float end = float(ulong(metal::numeric_limits<uint>::max()) + 1UL);
+    return color.r >= 0.0F && color.r < end && color.r == metal::floor(color.r) ? indexed(uint(color.r)) : float4(0.0F);
+}
+
+[[kernel]] void image_first_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
+    const uint2 position = grid_position();
+    output.write(float4(float3(input.read(position).r), 1.0F), position);
 }

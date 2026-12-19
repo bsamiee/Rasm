@@ -281,7 +281,6 @@ public final class FilePromise: NSFilePromiseProvider {
 
     private func receiveFilePromises(_ receivers: [NSFilePromiseReceiver]) -> Bool {
         let importPolicy = policy
-        let importer = importFiles
         let destination = importPolicy.promiseDestination ?? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let temporaryDestination = importPolicy.promiseDestination == nil ? destination : nil
         switch Result(catching: { try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true) }) {
@@ -327,7 +326,9 @@ public final class FilePromise: NSFilePromiseProvider {
                 let received = await stream.reduce(into: [(index: Int, url: URL)]()) { @Sendable files, file in files.append(file) }
                 let files = Array(received.sorted { left, right in (left.index, left.url.lastPathComponent) < (right.index, right.url.lastPathComponent) }.map(\.url).uniqued())
                 let active = self?.activeReceives.remove(id) != nil && self?.policy == importPolicy
-                let handedOff: Set<URL> = active ? importPolicy.withAcceptedFiles(files, url: \.self) { accepted in !accepted.isEmpty && importer?(accepted) == true ? Set(accepted) : [] } : []
+                let handedOff: Set<URL> =
+                    (active ? self?.importFiles : nil).map { accept in importPolicy.withAcceptedFiles(files, url: \.self) { accepted in !accepted.isEmpty && accept(accepted) ? Set(accepted) : [] } }
+                    ?? []
                 switch (temporaryDestination, handedOff.first) {
                 case (let temporary?, nil): _ = Result(catching: { try FileManager.default.removeItem(at: temporary) })
                 case (let temporary?, .some):

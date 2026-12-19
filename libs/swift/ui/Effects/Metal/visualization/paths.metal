@@ -24,12 +24,12 @@ struct Stroke_coverage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto path_tip(const float2 at, const float2 end, const float2 prior, const float2 shape) -> float {
+static inline auto path_tip(const float2 at, const float2 end, const float2 prior, const float2 shape, const float apex) -> float {
     const float2 delta = end - prior;
     const float2 tangent = delta * metal::fast::rsqrt(metal::length_squared(delta) + FLT_MIN);
-    const float2 local = at - end + tangent * shape.x;
+    const float2 local = at - end;
     const float2 across = float2(-tangent.y, tangent.x);
-    return field_triangle(float2(metal::dot(local, across), -metal::dot(local, tangent)), shape, 0.5F, 0.0F).distance;
+    return field_triangle(float2(metal::dot(local, across) + shape.x * apex, metal::dot(local, tangent) + shape.y), shape, apex, 0.0F).distance;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -87,7 +87,9 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
         const auto flowing = [&]() {
             const float along = metal::mix(input.span.y, input.span.w, t);
             const float pulse = metal::abs(metal::fract((along - style.w) / metal::max(style.y, FLT_MIN) + 0.5F) - 0.5F) * style.y;
-            return sdf_aa_fill(metal::max(distance, pulse - style.z * 0.5F), 1.0F);
+            const float pulse_distance = pulse - style.z * 0.5F;
+            const float feather = path[5].x;
+            return metal::min(coverage, feather > 0.0F ? sdf_aa_fill(pulse_distance, feather) : float(pulse_distance < 0.0F));
         };
         const auto deposit = [&]() {
             const float2 page = input.local + path[6].xy;
@@ -100,7 +102,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     };
     const auto resolve = [&]() {
         const uint2 limits = as_type<uint2>(path[1].xy);
-        const auto arrow = [&]() { return sdf_aa_fill(path_tip(input.local, vertices[limits.y - 1U].xy, vertices[limits.y - 2U].xy, path[1].wz), 1.0F); };
+        const auto arrow = [&]() { return sdf_aa_fill(path_tip(input.local, vertices[limits.y - 1U].xy, vertices[limits.y - 2U].xy, path[1].wz, path[5].y), 1.0F); };
         const float tip = link && limits.y > limits.x + 1U && path[1].z > 0.0F && path[1].w > 0.0F ? arrow() : 0.0F;
         const float4 base = premultiply(path[3], metal::max(float(held.marks.x), tip));
         return Stroke_coverage{blend_normal_premul(held.color, blend_normal_premul(base, premultiply(highlight, link ? float(held.marks.y) : 0.0F))), half4(0.0H)};

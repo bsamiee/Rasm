@@ -78,8 +78,9 @@ inline auto jpeg_rgb(const float3 ycbcr) -> float3 {
     return metal::rint(float3(ycbcr.x + 1.402F * chroma.y, ycbcr.x - 0.3441363F * chroma.x - 0.7141363F * chroma.y, ycbcr.x + 1.772F * chroma.x));
 }
 
-inline auto jpeg_step(const int quality, const uint table, const uint coefficient) -> float {
-    const int scale = quality < 50 ? 5000 / metal::max(quality, 1) : 200 - 2 * quality;
+inline auto jpeg_quality_scale(const int quality) -> int { return quality < 50 ? 5000 / metal::max(quality, 1) : 200 - 2 * quality; }
+
+inline auto jpeg_step(const int scale, const uint table, const uint coefficient) -> float {
     const int weight = jpeg_quantization[table][coefficient / jpeg_side][coefficient % jpeg_side];
     return float(metal::clamp((weight * scale + 50) / 100, 1, 255));
 }
@@ -97,8 +98,9 @@ template <typename T, typename Sample, uint... Index, uint... Tap>
     const metal::array<T, sizeof...(Index)> samples = {sample(uint2(Index % jpeg_side, Index / jpeg_side))...};
     const auto across = [&](const uint index) { return jpeg_transform<1U, true>(index, [&](const uint at) { return samples[at]; }, axis); };
     const metal::array<T, sizeof...(Index)> rows = {across(Index)...};
+    const int scale = jpeg_quality_scale(quality);
     const auto quantized = [&](const uint index) {
-        const float step = jpeg_step(quality, table, index);
+        const float step = jpeg_step(scale, table, index);
         return metal::rint(jpeg_transform<jpeg_side, true>(index, [&](const uint at) { return rows[at]; }, axis) / step) * step;
     };
     return (... + (quantized(Index) * (jpeg_basis[Index / jpeg_side][local.y] * jpeg_basis[Index % jpeg_side][local.x])));

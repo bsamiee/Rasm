@@ -1,0 +1,127 @@
+internal import AppKit
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import CoreGraphics
+internal import Desktop
+internal import Foundation
+internal import Tagged
+internal import WindowServer
+
+// --- [OBSERVATION] ---------------------------------------------------------------------
+
+extension WindowServerSession {
+    @MainActor static func workspaceEvents(excluding process: pid_t) -> some AsyncSequence<DesktopEvent, Never> & Sendable {
+        func observe<Value: Sendable>(_ key: any KeyPath<NSWorkspace, Value> & Sendable, project: @escaping @Sendable (Value) -> DesktopEvent?) -> AsyncStream<DesktopEvent> {
+            let (events, observed) = AsyncStream<DesktopEvent>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let observation = NSWorkspace.shared.observe(key, options: [.initial, .new]) { workspace, change in _ = project(change.newValue ?? workspace[keyPath: key]).map { observed.yield($0) } }
+            observed.onTermination = { _ in observation.invalidate() }
+            return events
+        }
+        let applications = observe(\.runningApplications) { running in
+            let available = running.compactMap { application -> SwitcherApplication? in
+                let pid = application.processIdentifier
+                return application.activationPolicy == .regular && pid != process
+                    ? SwitcherApplication(
+                        pid: pid, name: application.localizedName ?? "", bundleID: application.bundleIdentifier ?? "", isHidden: application.isHidden, launchDate: application.launchDate) : nil
+            }.sorted { lhs, rhs in lhs.pid < rhs.pid }
+            return .applicationsObserved(available)
+        }
+        let frontmost = observe(\.frontmostApplication) { application in
+            let pid = application?.processIdentifier
+            return pid == process ? nil : .frontmostChanged(pid)
+        }
+        return merge(applications, frontmost)
+    }
+
+    func observations(in state: DesktopState, pending: WorkspacePlacementPlan? = nil) async -> [DesktopEvent] {
+        let pid = state.frontmostPID
+        let process = ProcessInfo.processInfo.processIdentifier
+        switch connection.observedWindows(matching: state.settings.input.windows, reading: .all) {
+        case let rows?:
+            let records = rows.filter { record in
+                record.ownerPID != process && pending?.expectsWindow(bundleID: NSRunningApplication(processIdentifier: record.ownerPID)?.bundleIdentifier, pid: record.ownerPID) != false
+            }
+            async let observed = windowObservations(records, in: state, ranked: pending == nil)
+            switch (pending, pid) {
+            case (nil, let pid?):
+                switch await focusCandidate(of: pid, visibleSpaces: state.activeSpaceByDisplay.values.map(\.rawValue), fallingBackTo: records) {
+                case .success(let focused):
+                    let candidate = records.first { $0.id == focused && $0.ownerPID == pid }
+                    return await observed + [.focusObserved(candidate.map { WindowSnapshot.ID(rawValue: $0.id) })]
+                case .failure: return await observed
+                }
+            case (nil, nil): return await observed + [.focusObserved(nil)]
+            case (.some, _): return await observed
+            }
+        case nil: return []
+        }
+    }
+
+    func windowObservations(_ records: [WindowRecord], in state: DesktopState, ranked: Bool = false) async -> [DesktopEvent] {
+        let identities = await identities(for: records, retaining: state.windows)
+        let observed = records.enumerated().compactMap { rank, record in snapshot(of: record, in: state, rank: ranked ? rank : nil, identity: identities[record.id]) }
+        let seen = Set(records.map(\.id))
+        let peers = identities.keys.filter { !seen.contains($0) }.sorted().compactMap { id -> WindowSnapshot? in
+            switch (state.windows[.init(rawValue: id)], identities[id]) {
+            case (let prior?, let identity?) where prior.process == nil || identity.process == nil || prior.process == identity.process:
+                let refreshed = prior.with { window in
+                    window.process = identity.process ?? prior.process
+                    window.tabGroupID = identity.tabGroupID
+                    window.documentURL = identity.documentURL
+                    window.role = identity.role ?? prior.role
+                    window.subrole = identity.subrole ?? prior.subrole
+                    window.title = identity.title ?? prior.title
+                }
+                return refreshed != prior ? refreshed : nil
+            default: return nil
+            }
+        }
+        return observed.isEmpty && peers.isEmpty ? [] : [.windowsObserved(observed + peers)]
+    }
+
+    func focusCandidate(of pid: pid_t, visibleSpaces spaces: some Collection<UInt64>, fallingBackTo records: @autoclosure () -> [WindowRecord]?) async -> Result<CGWindowID?, WindowServerError> {
+        switch await Result(catching: { () async throws(WindowServerError) in try await focusedWindow(of: pid) }) {
+        case .success(let id): .success(id)
+        case .failure(let failure) where failure.reason.is(\.cancelled): .failure(failure)
+        case .failure(let failure):
+            switch records() {
+            case let fallback?: .success(fallback.first { record in record.ownerPID == pid && record.tags.isDisjoint(with: [.minimized, .hidden]) && record.matches(visibleSpaces: spaces) }?.id)
+            case nil: .failure(failure)
+            }
+        }
+    }
+
+    func windowObservations(_ id: CGWindowID, in state: DesktopState) async -> [DesktopEvent] {
+        switch connection.window(id: id) {
+        case let record?: await windowObservations([record], in: state)
+        case nil: []
+        }
+    }
+
+    func snapshot(of record: WindowRecord, in state: DesktopState, rank: Int? = nil, identity: WindowIdentity? = nil) -> WindowSnapshot? {
+        let application = NSRunningApplication(processIdentifier: record.ownerPID)
+        let filter = state.settings.input.windows
+        let processName = filter.excludedProcessNames.isEmpty ? nil : application?.localizedName ?? ServerConnection.processDisplayName(of: record.ownerPID)
+        let managed = record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: processName)
+        let display = managed ? DisplayFrame.greatestOverlap(for: record.bounds, in: state.displays) ?? state.activeDisplay : nil
+        return display.map { display in
+            let id = WindowSnapshot.ID(rawValue: record.id)
+            let prior = state.windows[id].flatMap { known in known.pid == record.ownerPID && (known.process == nil || identity?.process == nil || known.process == identity?.process) ? known : nil }
+            let spaceID = record.spaceIDs.first.map(Tagged<Space, UInt64>.init(rawValue:)) ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0
+            return WindowSnapshot(
+                id: id, pid: record.ownerPID, bundleID: application?.bundleIdentifier ?? prior?.bundleID ?? "", appName: application?.localizedName ?? prior?.appName ?? "",
+                title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id, spaceID: spaceID, nativeMembershipConfirmed: !record.spaceIDs.isEmpty,
+                role: identity?.role ?? prior?.role, subrole: identity?.subrole ?? prior?.subrole, cornerRadii: record.resolvedCornerRadii, isMinimized: record.tags.contains(.minimized),
+                isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.tags.contains(.fullscreen), isSticky: record.tags.contains(.sticky),
+                opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
+                creationRank: prior?.creationRank ?? state.nextCreationRank, tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID, process: identity?.process ?? prior?.process,
+                documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
+        }
+    }
+}
+
+extension WindowRecord {
+    func matches(visibleSpaces spaces: some Collection<UInt64>) -> Bool {
+        spaces.isEmpty || spaceIDs.isEmpty || spaceIDs.contains(where: spaces.contains) || !tags.isDisjoint(with: [.sticky, .superSticky])
+    }
+}

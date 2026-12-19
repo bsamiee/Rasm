@@ -55,19 +55,6 @@ struct CodeLineEdit: Equatable, Sendable {
 }
 
 extension Array where Element == CodeSyntaxSpan {
-    func shifted(replacing range: NSRange, delta: Int, documentLength: Int) -> Self {
-        let oldUpper = range.upperBound
-        return compactMap { span -> CodeSyntaxSpan? in
-            switch (span.range.upperBound <= range.location, span.range.location >= oldUpper) {
-            case (true, _): return span.range.upperBound <= documentLength ? span : nil
-            case (_, true):
-                let next = NSRange(location: span.range.location + delta, length: span.range.length)
-                return next.location >= 0 && next.upperBound <= documentLength ? CodeSyntaxSpan(range: next, role: span.role) : nil
-            default: return nil
-            }
-        }
-    }
-
     func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
         switch edit.isEmpty {
         case true: return self
@@ -223,22 +210,18 @@ struct CodeLineIndex: Equatable, Sendable {
 
     @discardableResult mutating func apply(_ edit: EditorSourceEdit, to text: NSString) -> CodeLineEdit {
         let groups = edit.localizedGroups(in: self)
-        switch groups.isEmpty {
-        case true: return .empty
-        case false:
-            let results = groups.map { group in update(text: text, editedRange: NSRange(location: group.newRange.lowerBound, length: group.newRange.count), changeInLength: group.delta) }
-            return results.first.flatMap { first in
-                results.last.map { last in
-                    let priorLineDelta = results.dropLast().reduce(0) { sum, item in sum + item.lineDelta }
-                    let oldUpper = max(first.oldLines.lowerBound, last.oldLines.upperBound - priorLineDelta)
-                    let newUpper = max(first.newLines.lowerBound, last.newLines.upperBound)
-                    return CodeLineEdit(
-                        oldLines: first.oldLines.lowerBound..<oldUpper, newLines: first.newLines.lowerBound..<newUpper,
-                        affectedUTF16Range: first.affectedUTF16Range.lowerBound..<max(first.affectedUTF16Range.lowerBound, last.affectedUTF16Range.upperBound),
-                        utf16Delta: results.reduce(0) { total, item in total + item.utf16Delta })
-                }
-            } ?? .empty
-        }
+        let results = groups.map { group in update(text: text, editedRange: NSRange(location: group.newRange.lowerBound, length: group.newRange.count), changeInLength: group.delta) }
+        return results.first.flatMap { first in
+            results.last.map { last in
+                let priorLineDelta = results.dropLast().reduce(0) { sum, item in sum + item.lineDelta }
+                let oldUpper = max(first.oldLines.lowerBound, last.oldLines.upperBound - priorLineDelta)
+                let newUpper = max(first.newLines.lowerBound, last.newLines.upperBound)
+                return CodeLineEdit(
+                    oldLines: first.oldLines.lowerBound..<oldUpper, newLines: first.newLines.lowerBound..<newUpper,
+                    affectedUTF16Range: first.affectedUTF16Range.lowerBound..<max(first.affectedUTF16Range.lowerBound, last.affectedUTF16Range.upperBound),
+                    utf16Delta: results.reduce(0) { total, item in total + item.utf16Delta })
+            }
+        } ?? .empty
     }
 
     private static func scanLineLengths(in text: NSString, from start: Int, to end: Int, includeTrailingEmptyLine: Bool) -> [Int] {
@@ -330,9 +313,7 @@ extension CodeLineIndex {
         let hasTrailingEmptyLine = lineCount > 1 && lineStart(forLine: lineCount - 1) == utf16Length
         let lastLine = lineCount - (hasTrailingEmptyLine ? 2 : 1)
         let blocks = selected.ranges.filter { block in down ? block.upperBound <= lastLine : block.lowerBound > 0 && block.lowerBound <= lastLine }
-        switch blocks.isEmpty {
-        case true: return (text, selections, folds, EditorSourceEdit([]))
-        case false:
+        return blocks.first.map { _ in
             let moved = blocks.map { block -> (replacement: EditorSourceEdit.Replacement, mapping: [(Int, Int)]) in
                 let neighbor = down ? block.upperBound : block.lowerBound - 1
                 let slots = min(neighbor, block.lowerBound)..<min(lastLine + 1, max(neighbor + 1, block.upperBound))
@@ -373,31 +354,6 @@ extension CodeLineIndex {
                     return mapped.adjacentPairs().allSatisfy { first, next in next == first + 1 } && start < end ? start..<end : nil
                 })
             return (next, movedSelections, movedFolds, edit)
-        }
-    }
-
-    static func utf8Offset(forUTF16Offset offset: Int, in text: String) -> Int {
-        let clamped = min(max(0, offset), text.utf16.count)
-        let index = String.Index(utf16Offset: clamped, in: text)
-        return index.samePosition(in: text.utf8).map { text.utf8.distance(from: text.utf8.startIndex, to: $0) }
-            ?? text.utf8.distance(from: text.utf8.startIndex, to: text.unicodeScalars.index(before: index))
-    }
-
-    static func utf16Offset(forUTF8Offset offset: Int, in text: String) -> Int {
-        let clamped = min(max(0, offset), text.utf8.count)
-        let index = text.utf8.index(text.utf8.startIndex, offsetBy: clamped)
-        return index.samePosition(in: text.utf16).map { text.utf16.distance(from: text.utf16.startIndex, to: $0) }
-            ?? text.utf16.distance(from: text.utf16.startIndex, to: text.unicodeScalars.index(before: index))
-    }
-
-    static func utf8Range(forUTF16Range range: NSRange, in text: String) -> Range<Int>? {
-        let length = text.utf16.count
-        return range.location >= 0 && range.length >= 0 && range.upperBound <= length
-            ? utf8Offset(forUTF16Offset: range.location, in: text)..<utf8Offset(forUTF16Offset: range.upperBound, in: text) : nil
-    }
-
-    static func utf16Range(forUTF8Range range: Range<Int>, in text: String) -> NSRange? {
-        let length = text.utf8.count
-        return range.lowerBound >= 0 && range.upperBound <= length ? NSRange(utf16Offset(forUTF8Offset: range.lowerBound, in: text)..<utf16Offset(forUTF8Offset: range.upperBound, in: text)) : nil
+        } ?? (text, selections, folds, EditorSourceEdit([]))
     }
 }

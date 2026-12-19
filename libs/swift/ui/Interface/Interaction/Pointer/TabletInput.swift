@@ -282,11 +282,9 @@ public struct TabletSample: Equatable, Sendable {
     // --- [LIFECYCLE]
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch newWindow !== (unsafe window) {
-        case true:
-            teardownWatches()
-            resetProximity()
-        case false: break
+        (newWindow === (unsafe window) ? nil : self).map { view in
+            view.teardownWatches()
+            view.resetProximity()
         }
         super.viewWillMove(toWindow: newWindow)
     }

@@ -332,10 +332,10 @@ public enum InterfaceEffect: DrawnEffect {
         }
         switch self {
         case .controlMerge(let regions, let radius, let fill, let rim, let width, let light, let share):
-            let records = regions.filter(\.shape.isDrawable).prefix(16).map { region in MergeRegionRecord(region: resolved(region.shape), fill: color(region.fill ?? fill)) }
+            let records = regions.compactMap { region in region.shape.isDrawable ? MergeRegionRecord(region: resolved(region.shape), fill: color(region.fill ?? fill)) : nil }
             return merged(records, function: .controlMerge, radius: radius, rim: rim, width: width, light: light, share: share)
         case .mergedContent(let regions, let radius, let rim, let width, let light, let share):
-            let records = regions.filter(\.isDrawable).prefix(16).map { region in MergeRegionRecord(region: resolved(region), fill: .zero) }
+            let records = regions.compactMap { region in region.isDrawable ? MergeRegionRecord(region: resolved(region), fill: .zero) : nil }
             return merged(records, function: .contentMerge, radius: radius, rim: rim, width: width, light: light, share: share)
         case .pointerLight(let light, let radius, let tint, let borderWidth, let cornerRadius, let intensity, let falloff):
             let record = PointerLightRecord(
@@ -353,7 +353,7 @@ public enum InterfaceEffect: DrawnEffect {
             let light = text * ratio - offset
             let pole: Float = text * text >= offset * (1 + offset) ? 0 : 1
             let record = ContrastVeilRecord(dark: dark, light: light, pole: pole, limit: unit(limit), softness: positive(softness), blur: Float(reach), history: unit(history), center: unit(center))
-            return EffectDraw(luminance == nil ? InterfaceFunction.contrastVeil : .mappedContrastVeil, record, image: luminance, reach: CGSize(width: reach, height: reach))
+            return EffectDraw(luminance == nil ? InterfaceFunction.contrastVeil : .mappedContrastVeil, record, images: [luminance], reach: CGSize(width: reach, height: reach))
         case .spotlight(let regions, let dim, let feather, let rim, let width, let desaturation, let source, let falloff, let pointer):
             let offset = pointer?.position ?? .zero
             let lit = regions.filter(\.isDrawable).map { region in region.record(isRTL: context.isRTL, offset: offset) }
@@ -369,7 +369,7 @@ public enum InterfaceEffect: DrawnEffect {
                 }
             return EffectDraw(function, record, payload: Data(elements: lit))
         case .selectionAnts(let distance, let range, let style, let phase):
-            return EffectDraw(InterfaceFunction.selectionAnts, style.record(phase: phase, pixel: pixel, distance: .normalized(range: range), context: context), image: distance)
+            return EffectDraw(InterfaceFunction.selectionAnts, style.record(phase: phase, pixel: pixel, distance: .normalized(range: range), context: context), images: [distance])
         case .voiceOrb(let state, let listening, let thinking, let speaking, let rim, let frequency, let turbulence, let emission, let seed, let appearance):
             let mix = SIMD3<Float>(state.mix)
             let origin = appearance.highlightPosition
@@ -413,7 +413,7 @@ public enum InterfaceEffect: DrawnEffect {
             let record = ScanRevealRecord(
                 color: color(ink), tint: SIMD4(region.x, region.y, region.z, region.w * unit(opacity)), axis: bearing(angle), progress: unit(progress), width: Float(max(pixel, width)),
                 grid: Float(max(pixel, grid)), decay: Float(max(pixel, decay)), feather: unit(feather), guides: unit(guides))
-            return EffectDraw(InterfaceFunction.scanReveal, record, image: analysis)
+            return EffectDraw(InterfaceFunction.scanReveal, record, images: [analysis])
         }
     }
 }

@@ -39,10 +39,11 @@ struct Organic_glass {
                 const float3 optical = sampled.rgb * metal::mix(float3(1.0F), float3(0.88F, 0.93F, 0.98F), 0.14F + 0.36F * rim * rim);
                 const float4 refracted = blend_normal_premul(float4(optical, sampled.a), at.site.linear(at.site.colors[0]));
                 const float edge = sdf_aa_stroke(merge.x, 1.5F * at.site.pixel, at.site.pixel);
-                const float align = metal::dot(gradient, safe_normalize(record.reflection.xy));
-                const float4 rimmed = blend_normal_premul(blend_normal_premul(refracted, float4(0.0F, 0.0F, 0.0F, edge * (0.12F + 0.24F * metal::saturate(-align)))),
-                    float4(at.site.linear(at.site.colors[2]).rgb, 1.0F) * (edge * (0.3F + 0.55F * metal::saturate(align))));
-                return glass_reflected(rimmed, normal, record.reflection, at.site.linear(at.site.colors[2]).rgb, 0.2F + 0.8F * dielectric_fresnel(normal.z, 1.42F));
+                const float align = metal::dot(gradient, record.lighting.edge);
+                const float3 key = record.lighting.count > 0U ? at.site.items<shader_finish_light>()[0].color.rgb : float3(0.0F);
+                const float4 rimmed = blend_normal_premul(
+                    blend_normal_premul(refracted, float4(0.0F, 0.0F, 0.0F, edge * (0.12F + 0.24F * metal::saturate(-align)))), float4(key, 1.0F) * (edge * (0.3F + 0.55F * metal::saturate(align))));
+                return glass_reflected(at.site, rimmed, normal, record.lighting, 0.2F + 0.8F * dielectric_fresnel(normal.z, 1.42F));
             };
             return at.site.shown(fill > 0.0F ? metal::mix(behind, lit(), fill) : behind);
         };
@@ -92,7 +93,7 @@ struct Liquid_drops {
             const float edge = sdf_aa_stroke(drops.z, at.site.pixel, at.site.pixel);
             const float4 edged = blend_normal_premul(refracted, at.site.linear(at.site.colors[0]) * edge);
             const float fresnel = dielectric_fresnel(normal.z, 1.333F);
-            return at.site.shown(metal::mix(original, glass_reflected(edged, normal, record.reflection, at.site.linear(at.site.colors[1]).rgb, fresnel), fill));
+            return at.site.shown(metal::mix(original, glass_reflected(at.site, edged, normal, record.lighting, fresnel), fill));
         };
         return fill > 0.0F && record.radius > 0.0F ? lit() : base;
     }
@@ -134,8 +135,7 @@ struct Jelly {
             const float subsurface = metal::saturate(0.18F + 0.42F * rim * rim) * tint.a;
             const float3 body = metal::mix(transmitted, tint.rgb * (0.45F + 0.55F * dome), subsurface * 0.65F);
             const float fresnel = dielectric_fresnel(normal.z, 1.44F);
-            const float3 spec_light = at.site.linear(at.site.colors[1]).rgb;
-            const float4 glossy = glass_reflected(float4(body, metal::max(center_ref.a, tint.a)), normal, record.reflection, spec_light, 0.18F + 0.82F * fresnel);
+            const float4 glossy = glass_reflected(at.site, float4(body, metal::max(center_ref.a, tint.a)), normal, record.lighting, 0.18F + 0.82F * fresnel);
             const float3 inner_glow = tint.rgb * (0.28F * rim * rim * (1.0F - 0.5F * rim) * tint.a);
             const float4 original = at.site.linear(base);
             const float4 cast = blend_normal_premul(original, float4(0.0F, 0.0F, 0.0F, shadow * 0.22F * (1.0F - fill)));
@@ -174,8 +174,7 @@ struct Glass_drops {
             const float edge = sdf_aa_stroke(distance, record.rim * site.pixel, site.pixel);
             const float4 rim = blend_normal_premul(refracted, site.linear(site.colors[0]) * edge);
             const float fresnel = dielectric_fresnel(dome, record.index);
-            const float3 light = site.linear(site.colors[1]).rgb * selected.gain;
-            return site.shown(metal::mix(site.linear(base), glass_reflected(rim, normal, record.reflection, light, fresnel), selected.cover));
+            return site.shown(metal::mix(site.linear(base), glass_reflected(site, rim, normal, record.lighting, fresnel, selected.gain), selected.cover));
         };
         const auto shown = [&](const Drop_hit selected) __attribute__((always_inline)) { return selected.cover > 0.0F ? bent(selected) : base; };
         return scatter_fold(placement, point, reach, pixel, read, Drop_hit{}, nearest, shown);
@@ -189,10 +188,12 @@ struct Caustics {
         const float2 raw = at.site.centered();
         const float freq = metal::max(metal::fast::length(record.across), 1e-4F);
         const float2 warp_uv = raw * (freq * 0.45F) + float2(record.phase.x * 0.25F, -record.phase.y * 0.25F);
-        const float2 warp = float2(gradient_noise(warp_uv, 17U), gradient_noise(warp_uv + float2(7.3F, 11.9F), 31U)) * (0.42F / freq);
-        const float2 point = raw + warp;
+        const auto warped = [&] {
+            const float2 noise(gradient_noise(warp_uv, 17U), gradient_noise(warp_uv + float2(7.3F, 11.9F), 31U));
+            return raw + noise * (record.turbulence / freq);
+        };
         const auto lit = [&] {
-            constexpr float dispersion_phase = 0.055F;
+            const float2 point = record.turbulence > 0.0F ? warped() : raw;
             const float4 phase = record.across * point.x + record.down * point.y + record.phase;
             const float4 sine = metal::fast::sinpi(phase);
             const float4 cosine = metal::fast::cospi(phase);
@@ -208,9 +209,13 @@ struct Caustics {
                 const float cross = metal::dot(cross_axis, curvature);
                 return metal::clamp(1.0F / metal::max(diagonal.x * diagonal.y - cross * cross, 0.22F), 0.65F, 2.35F);
             };
-            const float shift_cos = metal::fast::cospi(dispersion_phase);
-            const float shift_sin = metal::fast::sinpi(dispersion_phase);
-            const float3 focus(focus_of(cosine * shift_cos + sine * shift_sin), focus_of(cosine), focus_of(cosine * shift_cos - sine * shift_sin));
+            const float center = focus_of(cosine);
+            const auto dispersed = [&] {
+                const float shift_cos = metal::fast::cospi(record.dispersion);
+                const float shift_sin = metal::fast::sinpi(record.dispersion);
+                return float3(focus_of(cosine * shift_cos + sine * shift_sin), center, focus_of(cosine * shift_cos - sine * shift_sin));
+            };
+            const float3 focus = record.dispersion != 0.0F ? dispersed() : float3(center);
             const float4 refracted = glass_sampler(at)(at.site.position + shift);
             const float3 tint = metal::saturate(at.site.linear(at.site.colors[0]).rgb);
             const float3 bright = metal::max(focus - 1.0F, 0.0F);

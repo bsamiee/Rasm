@@ -1,8 +1,8 @@
 #pragma once
 
 #include "graphics/effects/finishing.h"
-#include "graphics/effects/lighting.h"
 #include "graphics/effects/viewport_operations.h"
+#include "graphics/shading/brdf.h"
 #include "graphics/shading/flow.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
@@ -47,7 +47,7 @@ struct Relight_frame {
         return trail > 0.0F && (blocked(1U) || blocked(2U) || blocked(3U) || blocked(4U) || blocked(5U) || blocked(6U) || blocked(7U) || blocked(8U));
     }
 
-    [[gnu::always_inline]] auto lit(const Surface_lobes& surface, const shader_relight_source light) const -> float3 {
+    [[gnu::always_inline]] auto lit(const shading::Brdf_lobes& surface, const shader_relight_source light) const -> float3 {
         const float range = light.location.w;
         const bool positioned = range > 0.0F;
         const float3 towards = positioned ? light.location.xyz - point : light.location.xyz;
@@ -57,7 +57,7 @@ struct Relight_frame {
         const float window = metal::saturate(1.0F - square / (range * range));
         const float reach = positioned ? window * window / metal::max(1.0F, square) : 1.0F;
         const float trail = positioned ? metal::min(distance, light.shadow_distance) : light.shadow_distance;
-        const float3 lobe = reach > 0.0F ? lit_lobe(surface, float4(direction, light.angular_radius)) : float3(0.0F);
+        const float3 lobe = reach > 0.0F ? shading::evaluate_brdf_lobe(surface, float4(direction, light.angular_radius)) : float3(0.0F);
         const float rim = metal::mix(1.0F, (1.0F - facing) * (1.0F - facing), light.rim);
         return metal::any(lobe > 0.0F) && !shadowed(direction, trail) ? reach * rim * light.radiance * lobe : float3(0.0F);
     }
@@ -93,8 +93,10 @@ static inline auto relight(
             const float3 axis = safe_normalize(normal_at(derived));
             const float3 normal = metal::dot(axis, facing_view) < 0.0F ? -axis : axis;
             const float3 base = albedo_at();
-            const Surface_lobes surface =
-                surface_lobes({normal, shading::across(normal), metal::saturate(base), facing_view, record.roughness, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, float4(0.0F, 1.0F, 1.0F, 0.0F)});
+            const auto surface = shading::make_brdf_lobes(normal,
+                shading::across(normal),
+                facing_view,
+                {.base_color = packed_float3(metal::saturate(base)), .roughness = record.roughness, .coat_roughness = 1.0F, .film_ior = 1.0F, .substrate_ior = 1.0F});
             const Relight_frame<Depth, Camera> frame{point, at, depth, record.shadow_bias, metal::saturate(metal::dot(normal, facing_view)), camera};
             const auto gathered = [&](const auto& self, const uint index, const float4 sum) -> float4 {
                 return index < record.lights ? self(self, index + 1U, sum + float4(frame.lit(surface, light_at(index)), 0.0F)) : sum;

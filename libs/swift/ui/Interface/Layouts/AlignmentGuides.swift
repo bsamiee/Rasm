@@ -11,11 +11,6 @@ enum VerticalTextMetrics: Sendable {
         return height.isFinite && height > 0 ? height : 0
     }
 
-    static func capHeight(of font: Font, in context: Font.Context) -> CGFloat {
-        let height = Typography.capHeight(of: font, in: context)
-        return height.isFinite && height > 0 ? height : 0
-    }
-
     static func snappedToPixel(_ value: CGFloat, pixelLength: CGFloat) -> CGFloat {
         let units = value / pixelLength
         return units.isFinite && pixelLength > 0 && pixelLength.isFinite ? units.rounded() * pixelLength : value
@@ -63,9 +58,9 @@ private struct FirstTextMidlineGuideModifier: ViewModifier {
     func body(content: Content) -> some View {
         let capHeight =
             switch reference {
-            case .inherited: font.map { VerticalTextMetrics.capHeight(of: $0, in: fontResolutionContext) } ?? theme.typography.opticalCapHeight(for: .body, in: fontResolutionContext)
+            case .inherited: font.map { Typography.capHeight(of: $0, in: fontResolutionContext) } ?? theme.typography.opticalCapHeight(for: .body, in: fontResolutionContext)
             case .capHeight(let height): height
-            case .font(let explicitFont): VerticalTextMetrics.capHeight(of: explicitFont, in: fontResolutionContext)
+            case .font(let explicitFont): Typography.capHeight(of: explicitFont, in: fontResolutionContext)
             case .role(let role): theme.typography.opticalCapHeight(for: role, in: fontResolutionContext)
             }
         let pixel = pixelLength

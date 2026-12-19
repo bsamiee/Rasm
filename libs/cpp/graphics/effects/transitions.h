@@ -161,9 +161,15 @@ typedef struct shader_depth_push {
 typedef struct shader_shard_break {
     simd_float4 edge;
     simd_float2 extent;
+    simd_float2 fade;
     float spin;
     float gravity;
     float spread;
+    float tilt;
+    float rim_width;
+    float glint;
+    float reveal;
+    float ambient;
     shader_transition_frame frame;
 } shader_shard_break;
 
@@ -199,11 +205,15 @@ typedef struct shader_crosswarp {
     float direction;
     float compression;
     float curvature;
+    float feather;
+    float pixel;
 } shader_crosswarp;
 
 typedef struct shader_swirl {
+    simd_float2 center;
     float radius;
     float angle;
+    float falloff;
 } shader_swirl;
 
 typedef struct shader_pixelate {
@@ -211,6 +221,9 @@ typedef struct shader_pixelate {
 } shader_pixelate;
 
 typedef struct shader_radial_sweep {
+    simd_float2 center;
+    float start;
+    float direction;
     float feather;
 } shader_radial_sweep;
 
@@ -256,14 +269,14 @@ static_assert(sizeof(shader_panel_fold) == 64U && alignof(shader_panel_fold) == 
 static_assert(sizeof(shader_bokeh_dissolve) == 44U && alignof(shader_bokeh_dissolve) == 4U);
 static_assert(sizeof(shader_flow_morph) == 12U && alignof(shader_flow_morph) == 4U);
 static_assert(sizeof(shader_depth_push) == 12U && alignof(shader_depth_push) == 4U);
-static_assert(sizeof(shader_shard_break) == 64U && alignof(shader_shard_break) == 16U);
+static_assert(sizeof(shader_shard_break) == 96U && alignof(shader_shard_break) == 16U);
 static_assert(sizeof(shader_transition_shard) == 48U && alignof(shader_transition_shard) == 8U);
 static_assert(sizeof(shader_liquid_wipe) == 32U && alignof(shader_liquid_wipe) == 8U);
 static_assert(sizeof(shader_genie_warp) == 12U && alignof(shader_genie_warp) == 4U);
-static_assert(sizeof(shader_crosswarp) == 12U && alignof(shader_crosswarp) == 4U);
-static_assert(sizeof(shader_swirl) == 8U && alignof(shader_swirl) == 4U);
+static_assert(sizeof(shader_crosswarp) == 20U && alignof(shader_crosswarp) == 4U);
+static_assert(sizeof(shader_swirl) == 24U && alignof(shader_swirl) == 8U);
 static_assert(sizeof(shader_pixelate) == 4U && alignof(shader_pixelate) == 4U);
-static_assert(sizeof(shader_radial_sweep) == 4U && alignof(shader_radial_sweep) == 4U);
+static_assert(sizeof(shader_radial_sweep) == 24U && alignof(shader_radial_sweep) == 8U);
 static_assert(sizeof(shader_wind_dissolve) == 24U && alignof(shader_wind_dissolve) == 4U);
 static_assert(sizeof(shader_geometric_grid) == 96U && alignof(shader_geometric_grid) == 16U);
 static_assert(sizeof(shader_fluid_dust) == 20U && alignof(shader_fluid_dust) == 4U);

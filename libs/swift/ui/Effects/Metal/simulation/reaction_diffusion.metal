@@ -5,10 +5,15 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <int... D>
-static inline auto stencil_sum(const metal::texture2d<float, metal::access::read> field, const int2 p, metal::integer_sequence<int, D...>) -> float2 {
+static inline auto laplacian_at(const metal::texture2d<float, metal::access::read> field, const int2 at, const float2 center) -> float2 {
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-    return (... + field.read(edge, p, int2(D % 3 - 1, D / 3 - 1)).xy);
+    const auto [northwest, north] = field.block_read<2, 1>(edge, at, int2(-1, -1));
+    const auto [southwest, south] = field.block_read<2, 1>(edge, at, int2(-1, 1));
+    const float2 west = field.read(edge, at, int2(-1, 0)).xy;
+    const auto right = [&](const int row) { return field.read(edge, at + int2(1, row)).xy - center; };
+    const float2 axial = (west - center) + right(0) + (north.xy - center) + (south.xy - center);
+    const float2 corners = (northwest.xy - center) + right(-1) + (southwest.xy - center) + right(1);
+    return metal::fma(axial, 4.0F, corners) * 0.05F;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -29,16 +34,20 @@ static inline auto stencil_sum(const metal::texture2d<float, metal::access::read
     constant shader_reaction_diffusion_uniforms& uniforms [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const float2 center = input.read(gid).xy;
-    const float2 laplacian =
-        0.2F * stencil_sum(input, int2(gid), metal::integer_sequence<int, 3, 5, 1, 7>{}) + 0.05F * stencil_sum(input, int2(gid), metal::integer_sequence<int, 0, 2, 6, 8>{}) - center;
-    const float2 extent(output.get_width(), output.get_height());
-    const Coverage_place at{float4(0.0F, 0.0F, extent), float2(gid) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}};
-    const auto concentration = [&] { return float4(float3(center.y), 1.0F); };
-    const auto [feed, kill] = metal::max(float2(varied(uniforms.feed_rate, at, concentration), varied(uniforms.kill_rate, at, concentration)), 0.0F);
-    const float2 diffusion(uniforms.diffusion_a, uniforms.diffusion_b);
-    const float uvv = center.x * center.y * center.y;
-    const float2 rate = diffusion * laplacian + float2(-uvv, uvv) + float2(feed, -(feed + kill)) * float2(1.0F - center.x, center.y);
-    output.write(float4(metal::saturate(center + rate * uniforms.delta_time), 0.0F, 1.0F), gid);
+    const auto integrated = [&] {
+        const float2 extent(output.get_width(), output.get_height());
+        const Coverage_place at{float4(0.0F, 0.0F, extent), float2(gid) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}};
+        const auto concentration = [&] { return float4(float3(center.y), 1.0F); };
+        const auto [feed, kill] = metal::max(float2(varied(uniforms.feed_rate, at, concentration), varied(uniforms.kill_rate, at, concentration)), 0.0F);
+        const float2 diffusion(uniforms.diffusion_a, uniforms.diffusion_b);
+        const float reaction = center.y * center.y;
+        const float2 loss = diffusion + float2(feed + reaction, feed + kill);
+        const float step = metal::min(uniforms.delta_time, 1.0F / metal::max(1.0F, metal::max(loss.x, loss.y)));
+        const float exchanged = center.x * reaction;
+        const float2 rate = diffusion * laplacian_at(input, int2(gid), center) + float2(-exchanged, exchanged) + float2(feed, -(feed + kill)) * float2(1.0F - center.x, center.y);
+        return metal::fma(rate, step, center);
+    };
+    output.write(float4(metal::saturate(uniforms.delta_time > 0.0F ? integrated() : center), 0.0F, 1.0F), gid);
 }
 
 [[kernel]] void field_reaction_diffusion_display(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -5,14 +5,15 @@ public import SwiftUI
 public struct LayoutThatFits: Layout {
     // --- [CACHE]
 
-    fileprivate enum ConfigurationSignature: Equatable {
-        case typed(axes: Axis.Set, types: [ObjectIdentifier])
-        case erased(axes: Axis.Set, count: Int)
+    fileprivate final class Candidates: Sendable {
+        let layouts: [AnyLayout]
+
+        init(_ layouts: [AnyLayout]) { self.layouts = layouts }
     }
 
     public struct CacheData: ~Sendable {
-        fileprivate let signature: ConfigurationSignature
-        var layoutCaches: [AnyLayout.Cache]
+        fileprivate let candidates: Candidates
+        fileprivate var layoutCaches: [AnyLayout.Cache]
         fileprivate var selection: Selection?
     }
 
@@ -25,34 +26,29 @@ public struct LayoutThatFits: Layout {
     // --- [CANDIDATES]
 
     private let axes: Axis.Set
-    private let layouts: [AnyLayout]
-    private let signature: ConfigurationSignature
+    private let candidates: Candidates
+    private var layouts: [AnyLayout] { candidates.layouts }
 
     public init(_ layouts: [AnyLayout], in axes: Axis.Set = [.horizontal, .vertical]) {
         self.axes = axes
-        self.layouts = layouts
-        self.signature = .erased(axes: axes, count: layouts.count)
+        candidates = Candidates(layouts)
     }
 
     public init<each L: Layout>(_ layout: repeat each L) { self.init(in: [.horizontal, .vertical], repeat each layout) }
 
     public init<each L: Layout>(in axes: Axis.Set, _ layout: repeat each L) {
-        self.axes = axes
         var collected: [AnyLayout] = []
-        var types: [ObjectIdentifier] = []
         _ = (repeat collected.append(AnyLayout(each layout)))
-        _ = (repeat types.append(ObjectIdentifier(type(of: each layout))))
-        layouts = collected
-        signature = .typed(axes: axes, types: types)
+        self.init(collected, in: axes)
     }
 
     // --- [LAYOUT]
 
-    public func makeCache(subviews: Subviews) -> CacheData { CacheData(signature: signature, layoutCaches: layouts.map { layout in layout.makeCache(subviews: subviews) }) }
+    public func makeCache(subviews: Subviews) -> CacheData { CacheData(candidates: candidates, layoutCaches: layouts.map { layout in layout.makeCache(subviews: subviews) }) }
 
     public func updateCache(_ cache: inout CacheData, subviews: Subviews) {
-        switch (cache.signature, signature) {
-        case (.typed, .typed) where cache.signature == signature && cache.layoutCaches.count == layouts.count:
+        switch cache.candidates {
+        case let cached where cached === candidates:
             layouts.indices.forEach { index in layouts[index].updateCache(&cache.layoutCaches[index], subviews: subviews) }
             cache.selection = nil
         default: cache = makeCache(subviews: subviews)
@@ -80,13 +76,11 @@ public struct LayoutThatFits: Layout {
     }
 
     public func spacing(subviews: Subviews, cache: inout CacheData) -> ViewSpacing {
-        cache = isCompatibleCache(cache) ? cache : makeCache(subviews: subviews)
+        cache = cache.candidates === candidates ? cache : makeCache(subviews: subviews)
         return layouts.indices.reduce(.zero) { spacing, index in spacing.union(layouts[index].spacing(subviews: subviews, cache: &cache.layoutCaches[index])) }
     }
 
     // --- [SELECTION]
-
-    private func isCompatibleCache(_ cache: CacheData) -> Bool { cache.signature == signature && cache.layoutCaches.count == layouts.count }
 
     private func withSelectedLayout<Result>(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData, fallback: Result, body: (AnyLayout, inout AnyLayout.Cache) -> Result) -> Result
     {
@@ -97,7 +91,7 @@ public struct LayoutThatFits: Layout {
     }
 
     private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> Selection? {
-        cache = isCompatibleCache(cache) ? cache : makeCache(subviews: subviews)
+        cache = cache.candidates === candidates ? cache : makeCache(subviews: subviews)
         switch (cache.selection, layouts.indices.last) {
         case (let selection?, _) where selection.proposal == proposal: return selection
         case (_, nil): return nil

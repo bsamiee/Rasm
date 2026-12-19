@@ -58,26 +58,28 @@ public struct EffectDraw: Sendable {
     internal let function: any EffectFunction
     internal let record: Data
     private let colors: [SIMD4<Float>]
-    private let image: Image?
+    private let images: [Image]
     private let reach: CGSize
     private let limit: (record: LimitRecord, image: Image?)?
 
-    internal init(_ function: some EffectFunction, _ record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], image: Image? = nil, reach: CGSize = .zero) {
+    internal init(_ function: some EffectFunction, _ record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image?] = [], reach: CGSize = .zero) {
         let bytes = Data(elements: [record])
-        self.init(function: function, record: payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload, colors: colors, image: image, reach: reach, limit: nil)
+        self.init(
+            function: function, record: payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload, colors: colors, images: images.compactMap(\.self), reach: reach,
+            limit: nil)
     }
 
-    private init(function: any EffectFunction, record: Data, colors: [SIMD4<Float>], image: Image?, reach: CGSize, limit: (record: LimitRecord, image: Image?)?) {
+    private init(function: any EffectFunction, record: Data, colors: [SIMD4<Float>], images: [Image], reach: CGSize, limit: (record: LimitRecord, image: Image?)?) {
         self.function = function
         self.record = record
         self.colors = colors
-        self.image = image
+        self.images = images
         self.reach = reach
         self.limit = limit
     }
 
     internal func limited(by limit: EffectLimit, at time: Double) -> Self {
-        Self(function: function, record: record, colors: colors, image: image, reach: reach, limit: (limit.record(at: time), limit.coverage.picture?.image))
+        Self(function: function, record: record, colors: colors, images: images, reach: reach, limit: (limit.record(at: time), limit.coverage.picture?.image))
     }
 
     // --- [VIEWS]
@@ -91,13 +93,15 @@ public struct EffectDraw: Sendable {
             }
         var shader = Shader(
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: stitched.name),
-            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(image ?? limit?.image ?? Self.blank)] + stitched.limit)
+            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(images.first ?? limit?.image ?? Self.blank)] + stitched.limit)
         shader.dithersColor = function.dithersColor
         return shader
     }
 
+    private var shareImage: Bool { images.dropFirst().allSatisfy { $0 == images.first } }
+
     public var inline: InlinePass {
-        switch (function.usage, reach.width.isFinite && reach.height.isFinite && (image == nil || limit?.image == nil)) {
+        switch (function.usage, reach.width.isFinite && reach.height.isFinite && shareImage && (images.isEmpty || limit?.image == nil || images.first == limit?.image)) {
         case (_, false): .disabled
         case (.layerEffect, true): .layer(shader, maxSampleOffset: reach)
         default: .color(shader)
@@ -117,9 +121,7 @@ public struct EffectDraw: Sendable {
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source, texture, coverage].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
-        try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
-        try RenderingError.require(source.storageMode != .memoryless && destination.storageMode != .memoryless, .storageMode(.memoryless))
-        try RenderingError.require((image == nil || texture != nil) && (limit?.image == nil || coverage != nil), .requiredInput)
+        try RenderingError.require((images.isEmpty || texture != nil) && (limit?.image == nil || coverage != nil) && shareImage, .requiredInput)
         let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: record.count)
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
         let pass = EffectLibrary.pass(

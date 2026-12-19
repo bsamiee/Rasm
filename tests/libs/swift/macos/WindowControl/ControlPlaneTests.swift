@@ -196,9 +196,8 @@ private struct SocketReply<Result: Decodable>: Decodable {
                 .executed(summary: CommandExecutionSummary(command: .tileBalance, target: .focused, modifiers: [], resolvedWindowID: nil, frames: [], spaceSwitch: nil, focusedWindowID: nil)))
             let queries = [#"{"jsonrpc":"2.0","id":2,"method":"query"}"#, #"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"#]
             try await peer.write(Data(queries.lazy.flatMap { ($0 + "\n").utf8 }))
-            var replies: [SocketReply<WindowControlReply>] = []
-            for _ in queries { replies.append(try decoder.decode(SocketReply<WindowControlReply>.self, from: #require(try await peer.readLine()))) }
-            let ordered = replies.sorted { left, right in left.id < right.id }
+            let replies = try await [peer.readLine(), peer.readLine()]
+            let ordered = try replies.map { line in try decoder.decode(SocketReply<WindowControlReply>.self, from: #require(line)) }.sorted { left, right in left.id < right.id }
             let snapshot = await controller.snapshot
             expectNoDifference(ordered.map(\.id), [2, 3])
             expectNoDifference(ordered.map(\.result), [.desktop(snapshot: snapshot), .windows(items: snapshot.windows, projected: snapshot.projectedWindowIDs)])

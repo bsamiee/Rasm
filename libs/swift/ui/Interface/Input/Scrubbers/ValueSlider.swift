@@ -12,6 +12,19 @@ public enum NumericHapticPolicy: Hashable, Sendable {
     case disabled
     case endpoints
     case detents
+
+    func mark(for value: Double, on scale: NumericScale, detent: @autoclosure () -> Double?) -> Double? {
+        switch self {
+        case .disabled: nil
+        case .endpoints:
+            switch (scale.boundedRange, scale.neutralDetent) {
+            case (let limits?, _) where value == limits.lowerBound || value == limits.upperBound: value
+            case (_, let stop?) where value == stop.value: stop.value
+            default: nil
+            }
+        case .detents: detent()
+        }
+    }
 }
 
 enum ValueSliderMode: ~Sendable {
@@ -443,19 +456,18 @@ struct TrackSlider<Track: View>: View {
             switch (isEnabled, active == nil, press.key, press.modifiers.isDisjoint(with: [.command, .control])) {
             case (true, true, .home, true), (true, true, .end, true):
                 let increasing = press.key == .end
-                let limits = inputScale(for: handle)?.boundedRange
-                let bound = increasing ? limits?.upperBound : limits?.lowerBound
-                switch bound {
-                case let target?:
-                    edit(handle, to: target)
-                    emitHaptic(for: target, previous: value)
-                case nil: ()
+                let target = inputScale(for: handle).flatMap { input in
+                    let bound = increasing ? input.boundedRange?.upperBound : input.boundedRange?.lowerBound
+                    return bound.flatMap { input.project($0, within: nil, moving: increasing ? .plus : .minus) }
                 }
-                return .handled
+                return target.map { value in
+                    edit(handle, to: value, snapping: false)
+                    return .handled
+                } ?? .ignored
             case (true, true, _, _):
                 switch ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: sensitivity, layoutDirection: layoutDirection) {
                 case let delta?:
-                    let signed = (axis == .horizontal ? delta.x + delta.y : delta.y + delta.x) * (reversed ? -1 : 1)
+                    let signed = (delta.x + delta.y) * (reversed ? -1 : 1)
                     adjust(handle, by: signed)
                     return .handled
                 case nil: return .ignored
@@ -482,10 +494,7 @@ struct TrackSlider<Track: View>: View {
     private func adjust(_ handle: RangeBoundHandle, by offset: Double) {
         let value = handle == .lower ? bounds.lowerBound : bounds.upperBound
         switch inputScale(for: handle) {
-        case let input?:
-            let next = input.advance(value, steps: 1, scaleMultiplier: offset)
-            edit(handle, to: next, snapping: false)
-            emitHaptic(for: next, previous: value)
+        case let input?: edit(handle, to: input.advance(value, steps: 1, scaleMultiplier: offset), snapping: false)
         case nil: ()
         }
     }
@@ -504,49 +513,33 @@ struct TrackSlider<Track: View>: View {
 
     private func write(_ next: Values) {
         switch mode {
-        case .single(let value, _):
-            switch next.lower.bitPattern == value.wrappedValue.bitPattern {
-            case false: value.wrappedValue = next.lower
-            case true: ()
-            }
-        case .range(let range, _):
-            let closed = next.lower...next.upper
-            switch closed == range.wrappedValue {
-            case false: range.wrappedValue = closed
-            case true: ()
-            }
+        case .single(let value, _): (next.lower.bitPattern == value.wrappedValue.bitPattern ? nil : value)?.wrappedValue = next.lower
+        case .range(let range, _): range.commit(next.lower...next.upper)
         }
     }
 
     private func edit(_ handle: RangeBoundHandle, to candidate: Double, snapping: Bool = true) {
         let current = values
         let updated = resolveEdit(handle, in: current, to: candidate, snapping: snapping)
-        switch updated == current {
-        case false: performEdit { write(updated) }
-        case true: ()
+        (updated == current ? nil : updated).map { next in
+            let notify = active == nil ? onEditingChanged : nil
+            notify?(true)
+            (values == current ? next : nil).map { proposal in
+                write(proposal)
+                let accepted = values
+                let before = handle == .lower ? current.lower : current.upper
+                let after = handle == .lower ? accepted.lower : accepted.upper
+                (after.bitPattern == before.bitPattern ? nil : after).map { emitHaptic(for: $0, previous: before) }
+            }
+            notify?(false)
         }
-    }
-
-    private func performEdit(_ commit: () -> Void) {
-        let notify = active == nil ? onEditingChanged : nil
-        notify?(true)
-        commit()
-        notify?(false)
     }
 
     private func hapticMark(for value: Double) -> Double? {
-        switch hapticPolicy {
-        case .disabled: nil
-        case .endpoints:
-            switch (scale.boundedRange, scale.neutralDetent) {
-            case (let limits?, _) where value == limits.lowerBound || value == limits.upperBound: value
-            case (_, let detent?) where value == detent.value: detent.value
-            default: nil
-            }
-        case .detents:
-            scale.neutralDetent.flatMap { abs($0.value - value) <= scale.increment * 0.25 ? $0.value : nil } ?? scale.nearestTick(to: value)
-                ?? scale.boundedRange.flatMap { value == $0.lowerBound || value == $0.upperBound ? value : nil }
-        }
+        hapticPolicy.mark(
+            for: value, on: scale,
+            detent: scale.neutralDetent.flatMap { abs($0.value - value) <= scale.increment * 0.25 ? $0.value : nil } ?? scale.nearestTick(to: value)
+                ?? scale.boundedRange.flatMap { value == $0.lowerBound || value == $0.upperBound ? value : nil })
     }
 
     private func emitHaptic(for value: Double, previous: Double) {

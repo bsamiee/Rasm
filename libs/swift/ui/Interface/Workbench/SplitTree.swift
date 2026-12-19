@@ -227,23 +227,10 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public func removing(_ pane: PaneID) -> Self { retaining { $0 != pane } }
 
-    func retaining(_ predicate: (PaneID) -> Bool) -> Self {
-        Self(admitted: root.fold(empty: .empty, leaf: { predicate($0) ? .leaf($0) : .empty }, split: { split, first, second in split.joining(first, second) }), zoomedPane: zoomedPane)
-    }
-
-    public func resizing(splitID: UUID, ratio: Double, collapsedBranch: Branch? = nil) -> Self {
+    func retaining(_ predicate: (PaneID) -> Bool, allowingCollapse canCollapse: (PaneID) -> Bool = { _ in true }) -> Self {
         Self(
             admitted: root.fold(
-                empty: .empty, leaf: Node.leaf,
-                split: { split, first, second in
-                    split.id == splitID ? split.joining(first, second, collapse: collapsedBranch, ratio: collapsedBranch == nil ? ratio : nil) : split.joining(first, second)
-                }), zoomedPane: zoomedPane)
-    }
-
-    func admittingCollapse(where canCollapse: (PaneID) -> Bool) -> Self {
-        Self(
-            admitted: root.fold(
-                empty: .empty, leaf: Node.leaf,
+                empty: .empty, leaf: { predicate($0) ? .leaf($0) : .empty },
                 split: { split, first, second in
                     let collapsed = split.collapsedBranch.flatMap { branch in
                         switch branch == .first ? first : second {
@@ -252,6 +239,15 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
                         }
                     }
                     return split.joining(first, second, collapse: collapsed)
+                }), zoomedPane: zoomedPane)
+    }
+
+    public func resizing(splitID: UUID, ratio: Double, collapsedBranch: Branch? = nil) -> Self {
+        Self(
+            admitted: root.fold(
+                empty: .empty, leaf: Node.leaf,
+                split: { split, first, second in
+                    split.id == splitID ? split.joining(first, second, collapse: collapsedBranch, ratio: collapsedBranch == nil ? ratio : nil) : split.joining(first, second)
                 }), zoomedPane: zoomedPane)
     }
 

@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import Foundation
 public import Interface
@@ -159,7 +160,7 @@ public enum GraphPortLayout: Sendable {
     public static func resolve<ID: Hashable & Sendable, Kind: Hashable & Sendable>(
         ports: [GraphPortDescriptor<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, overrides: [ID: GraphPortPlacement] = [:]
     ) -> [ID: GraphPortGeometry] {
-        let byEdge = Dictionary(grouping: ports) { port in port.edge.physical(in: layoutDirection) }
+        let byEdge = Dictionary(grouping: ports.uniqued(on: \.id)) { port in port.edge.physical(in: layoutDirection) }
         let entries: [(ID, GraphPortGeometry)] = byEdge.flatMap { physicalEdge, group in
             let count = group.count
             return group.enumerated().map { index, descriptor in
@@ -195,7 +196,7 @@ private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct GraphPortView<ID: Hashable & Sendable>: View {
+public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProtocol>: View {
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -207,6 +208,7 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
     private let port: GraphPort<ID>
     private let requestedDiameter: CGFloat?
     private let isHighlighted: Bool
+    private let coordinateSpace: Space
     private let onDrag: (@MainActor (Drag.Transition) -> Void)?
     private let pendingConnection: Binding<GraphPort<ID>?>?
     private let onConnect: (@MainActor (ID, ID) -> Void)?
@@ -214,12 +216,14 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
     private let onAction: (() -> Void)?
 
     public init(
-        _ port: GraphPort<ID>, diameter: CGFloat? = nil, isHighlighted: Bool = false, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil, pendingConnection: Binding<GraphPort<ID>?>? = nil,
-        onConnect: (@MainActor (_ source: ID, _ destination: ID) -> Void)? = nil, onDetach: (@MainActor () -> Void)? = nil, onAction: (() -> Void)? = nil
+        _ port: GraphPort<ID>, diameter: CGFloat? = nil, isHighlighted: Bool = false, coordinateSpace: Space = .local, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil,
+        pendingConnection: Binding<GraphPort<ID>?>? = nil, onConnect: (@MainActor (_ source: ID, _ destination: ID) -> Void)? = nil, onDetach: (@MainActor () -> Void)? = nil,
+        onAction: (() -> Void)? = nil
     ) {
         self.port = port
         requestedDiameter = diameter
         self.isHighlighted = isHighlighted
+        self.coordinateSpace = coordinateSpace
         self.onDrag = onDrag
         self.pendingConnection = pendingConnection
         self.onConnect = onConnect
@@ -247,20 +251,19 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
         ).scaleEffect((isHovered || isDragging) && isEnabled ? portStyle.hoverScaleFactor : 1.0).contentShape(Circle().inset(by: -portStyle.hitTargetOutset)).onHoverIntent { admitted in
             isHovered = admitted
         }.pointerDrag(
-            Drag.Configuration(minimumDistance: portStyle.dragMinimumDistance, cancelsOnEscape: true), isEnabled: isEnabled && onDrag != nil,
+            Drag.Configuration(minimumDistance: portStyle.dragMinimumDistance, cancelsOnEscape: true), coordinateSpace: coordinateSpace, isEnabled: isEnabled && onDrag != nil,
             onTransition: { transition in
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
         ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }.onKeyPress(
             keys: [.escape, .delete, .deleteForward]) { press in
-                switch press.key {
-                case .escape where pendingConnection?.wrappedValue != nil:
+                switch (press.key, port.isConnected, onDetach) {
+                case (.escape, _, _) where pendingConnection?.wrappedValue != nil:
                     pendingConnection?.wrappedValue = nil
                     return .handled
-                case .delete,
-                    .deleteForward where port.isConnected && onDetach != nil:
-                    onDetach?()
+                case (.delete, true, let detach?), (.deleteForward, true, let detach?):
+                    detach()
                     return .handled
                 default: return .ignored
                 }

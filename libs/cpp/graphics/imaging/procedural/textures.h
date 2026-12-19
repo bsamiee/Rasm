@@ -50,19 +50,24 @@ static_assert(__builtin_offsetof(Noise_layer, sparks) == 352U && __builtin_offse
 
 template <typename Read, typename Tint>
 [[gnu::always_inline]] static inline auto light_leak(const metal_scatter_parameters leaks, const float2 point, const float2 half_frame, const float pixel, const Read read, const Tint tint) -> float4 {
-    const auto reach = [](const float size, const float, const Scatter_lattice) { return 4.5F * size; };
-    const float limit = metal::max(pixel, 1.4F * leaks.size.value * metal::fast::exp2(metal::max(leaks.growth, 0.0F) * float(leaks.levels)));
+    constexpr float bloom_edge = 1.35F;
+    constexpr float2 stretch_range(0.32F, 0.68F);
+    constexpr float inset_scale = 0.7F;
+    const auto reach = [=](const float size, const float, const Scatter_lattice) { return bloom_edge * size / metal::min(stretch_range.x, inset_scale); };
+    const int largest = leaks.growth >= 0.0F ? int(leaks.levels) - 1 : scatter_start(leaks);
+    const auto bound = [&] { return bloom_edge * metal::max(pixel, scatter_attribute_bound(leaks, scatter_lattice(leaks, largest)).x); };
+    const float limit = leaks.levels > 0U && leaks.spacing > 0.0F && leaks.density.value > 0.0F ? bound() : 0.0F;
     const auto edge = [&](const float2 axis) __attribute__((always_inline)) {
         const float2 rim = axis * half_frame;
         const float distance = metal::dot(axis, rim - point);
         const float2 along = point + distance * axis;
         const auto paint = [&](const float3 sum, const Scattered spot, const float2 delta, const Scatter_lattice) __attribute__((always_inline)) {
             const float inset = metal::abs(metal::dot(delta, axis));
-            const float stretch = 0.32F + 0.36F * spot.draw.z;
-            const float2 offset = float2(wedge(axis, delta) * stretch, distance + 0.7F * inset);
+            const float stretch = metal::mix(stretch_range.x, stretch_range.y, spot.draw.z);
+            const float2 offset = float2(wedge(axis, delta) * stretch, distance + inset_scale * inset);
             const float radius = metal::fast::length(offset) / spot.size;
             const float fade = 1.0F - metal::smoothstep(0.0F, 1.0F, radius);
-            const float bloom = metal::fast::exp(-2.2F * radius) * (1.0F - metal::smoothstep(0.65F, 1.35F, radius));
+            const float bloom = metal::fast::exp(-2.2F * radius) * (1.0F - metal::smoothstep(0.65F, bloom_edge, radius));
             const float profile = 0.65F * fade * fade + 0.55F * bloom;
             return sum + tint(metal::saturate(0.85F * radius + 0.35F * (spot.draw.x - 0.5F))) * (profile * spot.gain * spot.share);
         };
@@ -115,18 +120,24 @@ template <typename Color, typename Glow, typename Read>
         return float4(burned.rgb * modulation, burned.a * modulation);
     };
     const auto embers = [&]() -> float4 {
-        const auto reach = [](const float size, const float, const Scatter_lattice) { return 3.2F * size; };
+        constexpr float halo_edge = 3.1F;
+        constexpr float2 stretch(1.15F, 0.72F);
+        constexpr float tilt_variation = 0.25F;
+        const float maximum_tilt = metal::abs(parameters.lean) + tilt_variation * 0.5F;
+        const float2 inverse = 1.0F / stretch;
+        const float reach_per_radius = halo_edge * metal::max(metal::length(float2(inverse.x, maximum_tilt * inverse.y)), inverse.y);
+        const auto reach = [=](const float size, const float, const Scatter_lattice) { return size * reach_per_radius; };
         const float width = parameters.flame.x * (0.52F + 0.78F * metal::max(rise, 0.0F));
         const float column_fade = burning ? metal::smoothstep(-0.04F, 0.12F, rise) * (1.0F - metal::smoothstep(1.15F, 1.85F, rise)) : 1.0F;
         return scatter_fold(parameters.sparks, local, reach, pixel, read, float4(0.0F), [&](const float4 held, const Scattered spark, const float2 offset, const Scatter_lattice) {
-            const float lean_tilt = parameters.lean + 0.25F * (spark.draw.x - 0.5F);
+            const float lean_tilt = parameters.lean + tilt_variation * (spark.draw.x - 0.5F);
             const float2 tilted = float2(offset.x - lean_tilt * offset.y, offset.y);
-            const float2 stretched = float2(tilted.x * 1.15F, tilted.y * 0.72F);
+            const float2 stretched = tilted * stretch;
             const float dist = metal::fast::length(stretched);
             const float core = scatter_disc(spark, stretched, 0.40F, pixel);
             const float radial = dist / metal::max(spark.size, pixel);
             const float heart = core * (1.0F - metal::smoothstep(0.42F, 0.96F, radial));
-            const float halo = metal::fast::exp(-1.7F * radial * radial) * (1.0F - metal::smoothstep(1.8F, 3.1F, radial));
+            const float halo = metal::fast::exp(-1.7F * radial * radial) * (1.0F - metal::smoothstep(1.8F, halo_edge, radial));
             const float spine_at = burning ? parameters.lean * spark.site.y * (0.65F + 0.55F * metal::max(spark.site.y / parameters.flame.y, 0.0F)) : 0.0F;
             const float column = burning ? (1.0F - metal::smoothstep(0.22F * width, width, metal::abs(spark.site.x - spine_at))) * column_fade : 1.0F;
             const float weight = column * spark.share;

@@ -25,24 +25,20 @@ struct Surface_location {
     auto footprint() const -> float { return metal::max(metal::fast::length(dx), metal::fast::length(dy)); }
 };
 
-struct Surface_frame {
-    float3 normal;
-    float3 tangent;
-    float3 bitangent;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto surface_frame(const Surface_location location) -> Surface_frame {
+static inline auto surface_frame(const Surface_location location) -> metal::float3x3 {
     const float3 tangent = safe_normalize(location.dx);
     const float3 normal = safe_normalize(metal::cross(location.dx, location.dy));
-    return metal::length_squared(normal) > 0.0F ? Surface_frame{normal, tangent, metal::cross(normal, tangent)}
-                                                : Surface_frame{float3(0.0F, 0.0F, 1.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)};
+    return metal::length_squared(normal) > 0.0F ? metal::float3x3(tangent, metal::cross(normal, tangent), normal) : metal::float3x3(1.0F);
 }
 
 static inline auto surface_seed(const float2 words) -> uint { return uint(words.x) | (uint(words.y) << 16U); }
 
-static inline auto height_normal(const float2 slope, const float2 span) -> float3 { return safe_normalize(float3(-slope / metal::max(span, float2(1e-6F)), 1.0F)); }
+static inline auto height_differential(const float2 slope, const float2 span) -> float4 {
+    const float2 gradient = slope / metal::max(span, 1e-6F);
+    return float4(safe_normalize(float3(-gradient, 1.0F)), metal::length_squared(gradient));
+}
 
 static inline auto sky_coordinate(const float3 heading, const float3 sun) -> float2 {
     const float azimuth = metal::acos(metal::clamp(metal::dot(safe_normalize(heading.xz), safe_normalize(sun.xz)), -1.0F, 1.0F)) * M_1_PI_F;

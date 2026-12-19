@@ -106,11 +106,10 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
 
     public var body: some View {
         HUDCanvasLayout(referenceSize: displayFrame.size, minimumTileEdge: theme.spacing.md) {
-            if windows.isEmpty {
-                Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.canvas])).frame(
+            windows.isEmpty
+                ? Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.canvas])).frame(
                     maxWidth: .infinity, maxHeight: .infinity
-                ).environment(\.layoutDirection, layoutDirection)
-            }
+                ).environment(\.layoutDirection, layoutDirection) : nil
             ForEach(windows) { item in windowTile(for: item).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: item.normalizedRect(within: displayFrame)) }
         }.environment(\.layoutDirection, .leftToRight).padding(theme.spacing.sm).surface(.panel)
     }
@@ -118,11 +117,12 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     private func windowTile(for item: WindowArrangementItem<WindowID>) -> some View {
         let isSelected = selectedID == item.id
         let isHovered = hoveredID == item.id
-        let surfaceTier: SurfaceTier =
-            switch (isSelected, isHovered || item.isFocused) {
-            case (true, _): .accent(item.tint)
-            case (false, true): .control(interactivity: .interactive)
-            case (false, false): .clearPanel
+        let surfaceTier: SurfaceTier? =
+            switch (item.isMinimized, isSelected, isHovered || item.isFocused) {
+            case (true, _, _): nil
+            case (false, true, _): .accent(item.tint)
+            case (false, false, true): .control(interactivity: .interactive)
+            case (false, false, false): .clearPanel
             }
 
         return Button {
@@ -132,12 +132,12 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
             let outline = theme.surfaceShape(.control)
             let tile = Text(item.title).font(theme.typography.caption).lineLimit(1).truncationMode(.tail).padding(.horizontal, theme.spacing.xs).frame(
                 minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-            if item.isMinimized {
+            switch surfaceTier {
+            case nil:
                 tile.foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.disabledSurface])).background(theme.colors[.disabledSurface], in: outline).hairlineBorder(
                     theme.colors[isSelected ? .accent : .border], in: outline
                 ).contentShape([.interaction, .focusEffect], outline)
-            } else {
-                tile.surface(surfaceTier, in: outline)
+            case let tier?: tile.surface(tier, in: outline)
             }
         }.buttonStyle(.plain).onHover { hovering in hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID) }.accessibilityLabel(Text(item.title)).accessibilityValue(
             Text(item.accessibilityDimensionsLabel(within: displayFrame))

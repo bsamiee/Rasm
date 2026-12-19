@@ -97,19 +97,21 @@ static inline auto blur_direction(const shader_directional_blur blur, const floa
 
 template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_spectral(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taps) -> float4 {
-    const float3 integral = 0.5F * (optical_cie_d65_weights[0] + optical_cie_d65_weights[4]) + optical_cie_d65_weights[1] + optical_cie_d65_weights[2] + optical_cie_d65_weights[3];
-    const float bands = float(sizeof(optical_cie_d65_weights) / sizeof(optical_cie_d65_weights[0]) - 1U);
+    constexpr uint last_band = optical_band_count - 2U;
+    constexpr float bands = float(last_band + 1U);
     const float steps = metal::clamp(metal::ceil(metal::fast::length(axis) / (0.5F * bands * metal::max(pixel, FLT_MIN))), 1.0F, metal::max(1.0F, metal::floor(taps / bands)));
     const float inverse = 1.0F / steps;
-    const float4 normalization(inverse / integral, inverse / bands);
-    const auto integrated = [&](const auto& self, const float index, const float4 sum) __attribute__((always_inline)) -> float4 {
+    const auto integrated = [&](const auto& self, const float index, const float4 radiance, const float4 weights) __attribute__((always_inline)) -> float4 {
         const float lambda = (index + 0.5F) * inverse;
-        const uint band = metal::min(uint(lambda), 3U);
+        const uint band = metal::min(uint(lambda), last_band);
         const float3 weight = metal::mix(optical_cie_d65_weights[band], optical_cie_d65_weights[band + 1U], lambda - float(band));
-        const float4 next = metal::fma(tap(position + axis * (2.0F * lambda / bands - 1.0F)), float4(weight, 1.0F) * normalization, sum);
-        return index + 1.0F < bands * steps ? self(self, index + 1.0F, next) : next;
+        const metal::float2x4 sample = tap(position + axis * (2.0F * lambda / bands - 1.0F), 1.0F);
+        const float4 spectral(weight, 1.0F);
+        const float4 color = metal::fma(sample[0], spectral, radiance);
+        const float4 coverage = metal::fma(sample[1], spectral, weights);
+        return index + 1.0F < bands * steps ? self(self, index + 1.0F, color, coverage) : color / metal::max(coverage, float4(FLT_MIN));
     };
-    const float4 color = integrated(integrated, 0.0F, float4(0.0F));
+    const float4 color = integrated(integrated, 0.0F, float4(0.0F), float4(0.0F));
     return float4(color.rgb, metal::saturate(color.a));
 }
 

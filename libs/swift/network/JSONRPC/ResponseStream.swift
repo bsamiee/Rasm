@@ -12,50 +12,46 @@ enum StreamReply: Sendable {
 
 final class StreamInbox: Sendable {
     private enum Phase {
-        case waiting
-        case delivered
-        case finished
+        case waiting(Deferred<StreamReply>)
+        case delivered(Deferred<StreamReply>, following: StreamReply?)
+        case finished(Deferred<StreamReply>)
     }
 
-    private let state = Mutex<(reply: Deferred<StreamReply>, phase: Phase, following: StreamReply?)>((Deferred(), .waiting, nil))
+    private let state = Mutex<Phase>(.waiting(Deferred()))
 
     func deliver(_ frame: StreamReply) {
         let reply = state.withLock { held -> Deferred<StreamReply>? in
-            switch (held.phase, frame) {
-            case (.waiting, .chunk):
-                held.phase = .delivered
-                return held.reply
-            case (.waiting, .terminal), (.waiting, .failure):
-                held.phase = .finished
-                return held.reply
-            case (.delivered, .chunk):
-                held.following = held.following ?? .failure(JSONRPCError(.unexpected(.chunk)))
+            switch (held, frame) {
+            case (.waiting(let reply), .chunk):
+                held = .delivered(reply, following: nil)
+                return reply
+            case (.waiting(let reply), _):
+                held = .finished(reply)
+                return reply
+            case (.delivered(let reply, nil), .chunk):
+                held = .delivered(reply, following: .failure(JSONRPCError(.unexpected(.chunk))))
                 return nil
-            case (.delivered, .terminal), (.delivered, .failure):
-                held.following = held.following ?? frame
+            case (.delivered(let reply, nil), _):
+                held = .delivered(reply, following: frame)
                 return nil
-            case (.finished, _): return nil
+            case (.delivered, _), (.finished, _): return nil
             }
         }
         reply?.resolve(frame)
     }
 
     func next(acknowledging previous: Bool) -> (reply: Deferred<StreamReply>, acknowledging: Bool) {
-        let (reply, terminal, acknowledging) = state.withLock { held -> (Deferred<StreamReply>, StreamReply?, Bool) in
-            switch held.phase {
-            case .delivered where previous:
-                let terminal = held.following.take()
-                held.reply = Deferred()
-                held.phase = terminal == nil ? .waiting : .finished
-                return (held.reply, terminal, terminal == nil)
-            case .waiting, .delivered, .finished: return (held.reply, nil, false)
+        let (reply, terminal, acknowledge) = state.withLock { held -> (Deferred<StreamReply>, StreamReply?, Bool) in
+            switch held {
+            case .delivered(_, let following) where previous:
+                let reply = Deferred<StreamReply>()
+                held = following == nil ? .waiting(reply) : .finished(reply)
+                return (reply, following, following == nil)
+            case .waiting(let reply), .delivered(let reply, _), .finished(let reply): return (reply, nil, false)
             }
         }
-        switch terminal {
-        case let ready?: reply.resolve(ready)
-        case nil: ()
-        }
-        return (reply, acknowledging)
+        _ = terminal.map(reply.resolve)
+        return (reply, acknowledge)
     }
 }
 
@@ -84,8 +80,7 @@ public struct ResponseStream<Item: Decodable & Sendable, Failure: Error>: AsyncS
     fileprivate final class Reader: Sendable {
         private enum Phase {
             case unclaimed
-            case first
-            case following
+            case ready(acknowledging: Bool)
             case reading
             case finished
         }
@@ -99,37 +94,39 @@ public struct ResponseStream<Item: Decodable & Sendable, Failure: Error>: AsyncS
             phase.withLock { held in
                 switch held {
                 case .unclaimed:
-                    held = .first
+                    held = .ready(acknowledging: false)
                     return self
-                case .first, .following, .reading, .finished: return nil
+                case .ready, .reading, .finished: return nil
                 }
             }
         }
 
         func next() async throws(Failure) -> [Item]? {
-            let position = phase.withLock { held in
+            let previous = phase.withLock { held -> Bool? in
                 switch held {
-                case .first, .following: exchange(&held, with: .reading)
-                case .unclaimed, .reading, .finished: held
+                case .ready(let acknowledging):
+                    held = .reading
+                    return acknowledging
+                case .unclaimed, .reading, .finished: return nil
                 }
             }
-            switch position {
-            case .first, .following:
-                do throws(Failure) {
-                    let value = try await read(position == .following)
-                    return phase.withLock { held in
-                        switch held {
-                        case .reading:
-                            held = value == nil ? .finished : .following
-                            return value
-                        case .unclaimed, .first, .following, .finished: return nil
-                        }
+            switch previous {
+            case let acknowledging?:
+                let result = await Result(catching: { () async throws(Failure) in try await read(acknowledging) })
+                return try phase.withLock { held throws(Failure) in
+                    switch (held, result) {
+                    case (.reading, .success(let value?)):
+                        held = .ready(acknowledging: true)
+                        return value
+                    case (_, .success):
+                        held = .finished
+                        return nil
+                    case (_, .failure(let error)):
+                        held = .finished
+                        throw error
                     }
-                } catch {
-                    finish()
-                    throw error
                 }
-            case .unclaimed, .reading, .finished: return nil
+            case nil: return nil
             }
         }
 

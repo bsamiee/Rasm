@@ -1,9 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
-public import Foundation
-public import Interface
+internal import Foundation
 @unsafe @preconcurrency public import Metal
-@unsafe @preconcurrency internal import QuartzCore
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
@@ -87,10 +85,10 @@ public enum ImageTransition: Equatable, Sendable {
         edge: SwiftUI.Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0), frequency: CGFloat = 6,
         seed: UInt32 = 71)
     case genie(targetX: CGFloat = 0.5, pinch: CGFloat = 0.92, lift: CGFloat = 0.85)
-    case crosswarp(compression: CGFloat = 0.35, curvature: CGFloat = 0.15)
-    case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8))
+    case crosswarp(compression: CGFloat = 0.35, curvature: CGFloat = 0.15, feather: WipeWidth = .fraction(0.09))
+    case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8), center: UnitPoint = .center, falloff: Float = 2)
     case pixelate(maxBlockSize: CGFloat = 42)
-    case radialSweep(feather: CGFloat = 0.06)
+    case radialSweep(feather: CGFloat = 0.06, center: UnitPoint = .center, start: Angle = .degrees(-180), clockwise: Bool = true)
     case windDissolve(distance: CGFloat = 18, grain: CGFloat = 2, feather: CGFloat = 0.08, seed: UInt32 = 37, edgeNoise: CGFloat = 0.3)
     case geometricGrid(cellSize: CGFloat = 24, stagger: CGFloat = 0.4, feather: CGFloat = 0.04, order: Map = .direction(.degrees(45)))
     case fluidDust(drift: CGFloat = 32, frequency: CGFloat = 5, seed: UInt32 = 91, edgeNoise: CGFloat = 0.85, feather: CGFloat = 0.1)
@@ -220,10 +218,10 @@ public enum ImageTransition: Equatable, Sendable {
     }
 
     internal func pass(in size: CGSize, progress: CGFloat, destination: Image?, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let transition = budget.prefersTransitionCrossfade ? Self.linearCrossfade() : self
+        let transition = budget.prefersTransitionCrossfade || (destination != nil && maskImage != nil) ? Self.linearCrossfade() : self
         let resolved = transition.resolve(at: progress, size: size, context: context, budget: budget)
         let grid = resolved.grid.map { grid in Shader.Argument.float2(Float(grid.columns), Float(grid.rows)) } ?? .float2(0, 0)
-        let mask = transition.order?.picture?.image
+        let mask = transition.maskImage
         let image = (destination ?? mask).map { image in [Shader.Argument.image(image)] } ?? []
         let variant = destination != nil ? "image" : mask != nil ? "mask" : "clear"
         func shader(_ record: some TransitionRecord & BitwiseCopyable) -> Shader {
@@ -232,7 +230,7 @@ public enum ImageTransition: Equatable, Sendable {
                 arguments: [.boundingRect, .data(withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }), .float(transitionProgress(progress)), .floatArray(resolved.grid?.values ?? []), grid]
                     + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + image)
         }
-        return destination == nil || mask == nil ? .layer(shader(resolved.record), maxSampleOffset: CGSize(width: resolved.reach.x, height: resolved.reach.y)) : .disabled
+        return .layer(shader(resolved.record), maxSampleOffset: CGSize(width: resolved.reach.x, height: resolved.reach.y))
     }
 
     public func encode(
@@ -260,6 +258,8 @@ public enum ImageTransition: Equatable, Sendable {
         default: nil
         }
     }
+
+    internal var maskImage: Image? { order?.picture?.image }
 
     private var readsField: Bool {
         switch self {
@@ -315,15 +315,29 @@ public enum ImageTransition: Equatable, Sendable {
             }()
         case .genie(let target, let pinch, let lift):
             Resolved(GenieWarp(target: transitionProgress(target), pinch: min(transitionProgress(pinch), Float(1).nextDown), lift: min(transitionProgress(lift), Float(1).nextDown)), reach: extent)
-        case .crosswarp(let compression, let curvature):
-            Resolved(Crosswarp(direction: direction, compression: min(transitionProgress(compression), Float(1).nextDown), curvature: positive(curvature)), reach: SIMD2(extent.x, 0))
-        case .swirl(let radius, let angle): Resolved(Swirl(radius: max(Float.ulpOfOne, positive(radius)), angle: Float(angle.radians).isFinite ? Float(angle.radians) : 0), reach: extent)
+        case .crosswarp(let compression, let curvature, let feather):
+            Resolved(
+                Crosswarp(
+                    direction: direction, compression: min(transitionProgress(compression), Float(1).nextDown), curvature: positive(curvature), feather: feather.fraction(of: size.width),
+                    pixel: max(Float.ulpOfOne, Float(1.5 * context.pixelLength / extent.x))), reach: SIMD2(extent.x, 0))
+        case .swirl(let radius, let angle, let center, let falloff):
+            {
+                let radius = max(Float.ulpOfOne, positive(radius))
+                let turn = Float(angle.radians)
+                let record = Swirl(center: center.normalized, radius: radius, angle: turn.isFinite ? turn : 0, falloff: falloff.isFinite ? max(falloff, Float.ulpOfOne) : 2)
+                let support = min(extent.x, extent.y) * Double(radius)
+                return Resolved(record, reach: SIMD2(min(extent.x, 2 * support), min(extent.y, 2 * support)))
+            }()
         case .pixelate(let block):
             {
                 let width = 1 + (max(1, positive(block)) - 1) * Float(sin(.pi * p))
                 return Resolved(Pixelate(block: width), reach: SIMD2(repeating: Double(width) / 2))
             }()
-        case .radialSweep(let feather): Resolved(RadialSweep(feather: positive(feather)))
+        case .radialSweep(let feather, let center, let start, let clockwise):
+            Resolved(
+                RadialSweep(
+                    center: center.normalized, start: start.radians.isFinite ? Float(start.radians.truncatingRemainder(dividingBy: 2 * .pi)) : -.pi, direction: clockwise ? 1 : -1,
+                    feather: positive(feather)))
         case .windDissolve(let distance, let grain, let feather, let seed, let noise):
             Resolved(
                 WindDissolve(
@@ -525,7 +539,9 @@ private func encodePaired(
     let from = try filterable(source, frame.source, &graph)
     let to = try destination.map { image throws(RenderingError) in try filterable(image, frame.destination, &graph) }
     let filtered = TransitionFrame(progress: frame.progress, source: from.pixels, destination: to?.pixels ?? frame.destination, output: frame.output)
-    let pass = EffectLibrary.pass("pair_\(type(of: record).name)_kernel", textures: [output, from.texture, to?.texture, maps.0, maps.1, maps.2], buffers: [.value(filtered), .value(record)])
+    let pass = EffectLibrary.pass(
+        "pair_\(type(of: record).name)_kernel", textures: [output, from.texture, to?.texture, maps.0, maps.1, maps.2], buffers: [.value(filtered), .value(record)],
+        constants: [0: .bool(!output.device.supports32BitFloatFiltering)])
     try EffectLibrary.encode([pass], into: &graph)
 }
 
@@ -536,7 +552,8 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
     case .type2D where source.device === graph.commandQueue.device && !source.isFramebufferOnly: ()
     default: throw .init(.unmet(.textureType(source.textureType)))
     }
-    let linearize = !pixels.filtersLinearly
+    let needsFilterableFormat = !source.device.supports32BitFloatFiltering && [.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
+    let linearize = !pixels.filtersLinearly || needsFilterableFormat
     switch (levels, linearize) {
     case (...source.mipmapLevelCount, false): return (source, pixels)
     default:
@@ -567,241 +584,5 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
             }
         }
         return (pyramid, linearize ? PixelEncoding() : pixels)
-    }
-}
-
-// --- [STATE] ---------------------------------------------------------------------------
-
-public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: Sendable {
-    public struct Active: Sendable {
-        public let fromKey: Key
-        public let fromSource: Source
-        public let toKey: Key
-        public let toSource: Source
-        public let transition: ImageTransition
-        public let startedAt: TimeInterval
-        public let duration: TimeInterval
-        public let startProgress: Double
-
-        public func progress(at timestamp: TimeInterval) -> Double {
-            let validStart = startProgress.isFinite ? min(max(startProgress, 0), 1) : 0
-            switch duration.isFinite && duration > 0 {
-            case false: return 1
-            case true:
-                let elapsed = max(0, timestamp - startedAt)
-                return min(max(validStart + (1 - validStart) * (elapsed / duration), 0), 1)
-            }
-        }
-    }
-
-    public private(set) var presentedKey: Key
-    public private(set) var presentedSource: Source
-    public private(set) var active: Active?
-    public private(set) var viewportSize: CGSize
-
-    public init(key: Key, source: Source, viewportSize: CGSize = .zero) {
-        presentedKey = key
-        presentedSource = source
-        active = nil
-        self.viewportSize = viewportSize
-    }
-
-    public var isTransitioning: Bool { active != nil }
-
-    public var latestKey: Key { active?.toKey ?? presentedKey }
-
-    public var latestSource: Source { active?.toSource ?? presentedSource }
-
-    public mutating func resize(to size: CGSize) {
-        switch size.width.isFinite && size.height.isFinite && size.width >= 0 && size.height >= 0 {
-        case true: viewportSize = size
-        case false: ()
-        }
-    }
-
-    public mutating func update(key: Key, source: Source, transition: ImageTransition, at timestamp: TimeInterval, duration: TimeInterval, motionPolicy: MotionPolicy) {
-        let effectiveDuration = duration.isFinite ? max(0, duration) : 0
-        switch active {
-        case nil where key == presentedKey: presentedSource = source
-        case nil where motionPolicy == .disabled || effectiveDuration <= 0:
-            presentedKey = key
-            presentedSource = source
-        case nil:
-            active = Active(
-                fromKey: presentedKey, fromSource: presentedSource, toKey: key, toSource: source, transition: transition, startedAt: timestamp, duration: effectiveDuration, startProgress: 0)
-        case let flight? where key == flight.toKey:
-            active = Active(
-                fromKey: flight.fromKey, fromSource: flight.fromSource, toKey: key, toSource: source, transition: flight.transition, startedAt: flight.startedAt, duration: flight.duration,
-                startProgress: flight.startProgress)
-        case .some where motionPolicy == .disabled || effectiveDuration <= 0:
-            presentedKey = key
-            presentedSource = source
-            active = nil
-        case let flight? where key == flight.fromKey:
-            let current = flight.progress(at: timestamp)
-            let reversedStart = 1 - current
-            let remainingDuration = max(effectiveDuration * current, 1.0 / 120.0)
-            presentedKey = flight.toKey
-            presentedSource = flight.toSource
-            active = Active(
-                fromKey: flight.toKey, fromSource: flight.toSource, toKey: key, toSource: source, transition: transition, startedAt: timestamp, duration: remainingDuration,
-                startProgress: reversedStart)
-        case let flight?:
-            let current = flight.progress(at: timestamp)
-            let anchor = current >= 0.5 ? (key: flight.toKey, source: flight.toSource) : (key: flight.fromKey, source: flight.fromSource)
-            presentedKey = anchor.key
-            presentedSource = anchor.source
-            active = Active(fromKey: anchor.key, fromSource: anchor.source, toKey: key, toSource: source, transition: transition, startedAt: timestamp, duration: effectiveDuration, startProgress: 0)
-        }
-    }
-
-    @discardableResult public mutating func settle(at timestamp: TimeInterval) -> Bool {
-        switch active {
-        case let flight? where flight.progress(at: timestamp) >= 1:
-            presentedKey = flight.toKey
-            presentedSource = flight.toSource
-            active = nil
-            return true
-        default: return false
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Content: View>: View {
-    private var policy = EffectPolicy()
-    @Environment(\.surfaceEffectContext) private var context
-    @State private var state: ImageTransitionState<Key, Source>?
-    @State private var appeared = false
-
-    private let key: Key
-    private let source: Source
-    private let transition: ImageTransition
-    private let duration: TimeInterval?
-    private let destinationImage: (@Sendable (Source) -> Image?)?
-    private let content: (Source) -> Content
-
-    public init(
-        key: Key, source: Source, transition: ImageTransition = .linearCrossfade(), duration: TimeInterval? = nil, destinationImage: (@Sendable (Source) -> Image?)? = nil,
-        @ViewBuilder content: @escaping (Source) -> Content
-    ) {
-        self.key = key
-        self.source = source
-        self.transition = transition
-        self.duration = duration
-        self.destinationImage = destinationImage
-        self.content = content
-    }
-
-    public var body: some View {
-        let visible = appeared && policy.scenePhase != .background && policy.isWindowVisible
-        let budget = policy.budget(isVisible: visible)
-        let currentState = state ?? ImageTransitionState(key: key, source: source)
-        let activeTransition = currentState.active
-        let usesShader = policy.motion.permitsSpatialMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade
-        let resolvedDuration = duration.flatMap { value in value.isFinite ? max(0, value) : nil } ?? budget.transitionDuration
-        let animates = activeTransition != nil && visible && policy.motion != .disabled && resolvedDuration > 0
-        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !animates)) { _ in
-            let now = CACurrentMediaTime()
-            let progress = activeTransition.map { $0.progress(at: now) } ?? 1
-            GeometryReader { proxy in
-                let size = proxy.size
-                ZStack {
-                    switch activeTransition {
-                    case nil: content(key == currentState.presentedKey ? source : currentState.presentedSource).frame(width: size.width, height: size.height)
-                    case let flight? where policy.motion == .disabled || resolvedDuration <= 0: content(key == flight.toKey ? source : flight.toSource).frame(width: size.width, height: size.height)
-                    case let flight? where usesShader:
-                        let incoming = key == flight.toKey ? source : flight.toSource
-                        let targetImage = destinationImage?(incoming)
-                        switch targetImage {
-                        case let destination?:
-                            content(flight.fromSource).frame(width: size.width, height: size.height).compositingGroup().visualEffect { [context] view, layerProxy in
-                                let pass = flight.transition.pass(in: layerProxy.size, progress: CGFloat(progress), destination: destination, context: context, budget: budget)
-                                return view.applying(pass, isEnabled: progress > 0)
-                            }
-                        case nil:
-                            content(incoming).frame(width: size.width, height: size.height)
-                            content(flight.fromSource).frame(width: size.width, height: size.height).compositingGroup().visualEffect { [context] view, layerProxy in
-                                let pass = flight.transition.pass(in: layerProxy.size, progress: CGFloat(progress), destination: nil, context: context, budget: budget)
-                                return view.applying(pass, isEnabled: progress > 0)
-                            }
-                        }
-                    case let flight?:
-                        let incoming = key == flight.toKey ? source : flight.toSource
-                        content(flight.fromSource).frame(width: size.width, height: size.height).compositingGroup().opacity(1 - progress)
-                        content(incoming).frame(width: size.width, height: size.height).compositingGroup().opacity(progress)
-                    }
-                }.frame(width: size.width, height: size.height).clipped()
-            }.onChange(of: progress >= 1) { _, finished in
-                switch finished {
-                case true: _ = state?.settle(at: CACurrentMediaTime())
-                case false: ()
-                }
-            }
-        }.environment(\.surfaceEffectColors, transition.authoredColors).onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            var next = state ?? ImageTransitionState(key: key, source: source)
-            next.resize(to: size)
-            state = next
-        }.onChange(of: key) { _, nextKey in
-            let now = CACurrentMediaTime()
-            let activeDuration = policy.motion == .disabled ? 0 : resolvedDuration
-            var next = state ?? ImageTransitionState(key: nextKey, source: source)
-            next.update(key: nextKey, source: source, transition: transition, at: now, duration: activeDuration, motionPolicy: policy.motion)
-            state = next
-        }.onChange(of: policy.motion == .disabled) { _, disabled in
-            switch disabled {
-            case true:
-                var next = state ?? ImageTransitionState(key: key, source: source)
-                next.update(key: key, source: source, transition: transition, at: CACurrentMediaTime(), duration: 0, motionPolicy: .disabled)
-                state = next
-            case false: ()
-            }
-        }.onAppear {
-            appeared = true
-            let now = CACurrentMediaTime()
-            var next = state ?? ImageTransitionState(key: key, source: source)
-            let activeDuration = key == next.latestKey ? 0 : resolvedDuration
-            next.update(key: key, source: source, transition: transition, at: now, duration: activeDuration, motionPolicy: policy.motion)
-            state = next
-        }.onDisappear { appeared = false }
-    }
-}
-
-extension ImageTransitionView where Source == Image, Content == Image {
-    public init(key: Key, image: Image, transition: ImageTransition = .linearCrossfade(), duration: TimeInterval? = nil) {
-        self.init(key: key, source: image, transition: transition, duration: duration, destinationImage: { $0 }, content: { $0.resizable() })
-    }
-}
-
-extension ImageTransition: Transition {
-    @MainActor public func body(content: Content, phase: TransitionPhase) -> some View {
-        content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1)).environment(\.surfaceEffectColors, authoredColors)
-    }
-}
-
-private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
-    @Environment(\.surfaceEffectContext) private var context
-    var policy = EffectPolicy()
-    let transition: ImageTransition
-    var animatableData: Double
-
-    @MainActor func body(content: Content) -> some View {
-        let progress = transitionProgress(animatableData)
-        let budget = policy.budget
-        let spatial = policy.motion.permitsSpatialMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade
-        let enabled = spatial && progress > 0
-        let crossfadeOpacity: Double =
-            switch (spatial, policy.motion == .disabled) {
-            case (true, _): 1
-            case (false, true): progress < 0.5 ? 1 : 0
-            case (false, false): 1 - Double(progress)
-            }
-        return content.compositingGroup().opacity(crossfadeOpacity).visualEffect { [transition, context] view, proxy in
-            let pass = enabled ? transition.pass(in: proxy.size, progress: CGFloat(progress), destination: nil, context: context, budget: budget) : .disabled
-            return view.applying(pass, isEnabled: enabled)
-        }
     }
 }

@@ -71,15 +71,17 @@ struct RefreshCatalogIntent: AppIntent {
 
 ```swift
 @MainActor final class ReleaseChannel: NSObject, SPUUpdaterDelegate {
-    func allowedChannels(for updater: SPUUpdater) -> Set<String> { ["release"] }
+    let names: Set<String>
+    init(_ names: Set<String>) { self.names = names }
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> { names }
 }
 
 @MainActor func startedUpdater(channel: ReleaseChannel) -> SPUStandardUpdaterController {
     SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: channel, userDriverDelegate: nil)
 }
 
-func diagnosticEvents<Event>(of domains: Set<StateReportingDomain>, as event: @escaping @Sendable (DiagnosticReport) -> Event) -> some AsyncSequence<Event, Never> {
-    MetricManager(enabledStateReportingDomains: domains).diagnosticReports.map(event)
+func diagnosticEvents<Event>(from manager: MetricManager, as event: @escaping @Sendable (DiagnosticReport) -> Event) -> some AsyncSequence<Event, Never> {
+    manager.diagnosticReports.map(event)
 }
 ```
 
@@ -89,3 +91,14 @@ func diagnosticEvents<Event>(of domains: Set<StateReportingDomain>, as event: @e
 - `SUVerifyUpdateBeforeExtraction` validates an archive before it unpacks, and `SURequireSignedFeed` fails updater start without it
 - Increment `CFBundleVersion` monotonically per `<sparkle:version>` entry; Sparkle sorts updates by build number
 - `SPUUpdater` takes any `SPUUserDriver`, so a headless or custom interface replaces the standard driver and keeps update checks
+- Hold the updater and its delegates at the same app service. Sparkle references the delegates weakly
+- Use one `MetricManager` for metric and diagnostic subscriptions. Aggregate app-wide metrics separately from signpost interval entries
+
+## [04]-[CAPTURE]
+
+`SCStream` delivers screen samples backed by a `CVPixelBuffer`. Bound the time the consumer holds the capture surface. Copy pixels into a consumer-owned pool when asynchronous work or history would hold the capture queue's surfaces.
+
+- Carry the buffer owner through every deferred image render or GPU use that reads its pixels
+- Convert `contentRect` from surface points with `scaleFactor`. Map `dirtyRects` from surface pixels through the same pixel-to-destination transform
+- Apply `contentScale` when relating original content to the captured surface. It describes a separate conversion from point-to-pixel scaling
+- Keep display time in its Mach host timebase for ordering. Project to wall time through one captured anchor when a timestamp needs a calendar date

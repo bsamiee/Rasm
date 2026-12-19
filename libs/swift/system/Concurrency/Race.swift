@@ -34,7 +34,12 @@ extension Task where Success == Never, Failure == Never {
     public static func withDeadline<Value: Sendable, E: Error, C: Clock>(_ deadline: C.Instant, clock: C, _ work: @escaping @Sendable () async throws(E) -> Value) async throws(E) -> Value? {
         clock.now < deadline
             ? try await race(
-                { () async throws(E) -> Value? in clock.now < deadline ? try await work() : nil },
+                { () async throws(E) -> Value? in
+                    switch clock.now < deadline {
+                    case true: return try await Result(catching: work).map { clock.now < deadline ? $0 : nil }.get()
+                    case false: return nil
+                    }
+                },
                 until: {
                     do {
                         try await clock.sleep(until: deadline, tolerance: nil)

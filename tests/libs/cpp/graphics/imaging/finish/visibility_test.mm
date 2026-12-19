@@ -83,7 +83,7 @@ TEST_CASE("A sun shadow covers the floor a raised block hides at the host's larg
     constexpr std::array color{0.25F, 0.5F, 0.75F, 1.0F};
     constexpr float half = std::numbers::sqrt2_v<float> / 2;
     const Render_shadow settings{
-        .camera = surface.camera(), .sun = {half, 0, half, 0.99998917F}, .up = {0, 0, 1, 0}, .tracing = {4, 0.45F, 0.02F, 1}, .steps = 128, .samples = 16, .has_normals = 1, .reserved = 0
+        .camera = surface.camera(), .sun = {half, 0, half, 0.99998917F}, .up = {0, 0, 1, 0}, .tracing = {4, 0.45F, 0.02F, 1}, .steps = 128, .samples = 16, .has_normals = 1, .seed = 0
     };
     const auto flat = [&](std::array<float, 4> value) { return image.plane(surface.texels([=](float, float) { return value; }), surface.extent.width); };
     const auto actual = test::metal::rgba32f_pass(image.gpu,

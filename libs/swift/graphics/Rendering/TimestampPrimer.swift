@@ -43,7 +43,7 @@ struct PassMeasurements: Sendable {
     let frequency: UInt64
 
     init(labels: [String], device: any MTLDevice, reusing recycled: (any MTL4CounterHeap)?) throws(RenderingError) {
-        let count = labels.count * 2
+        let count = labels.count + 1
         let mapError: (NSError) -> RenderingError.Reason = { error in .creationFailed(.counterHeap, error) }
         self.labels = labels
         self.heap =
@@ -63,14 +63,14 @@ struct PassMeasurements: Sendable {
 
     func resolve() -> [PassTiming] {
         let stride = MemoryLayout<MTL4TimestampHeapEntry>.stride
-        let range = 0..<(labels.count * 2)
+        let range = 0..<(labels.count + 1)
         return switch Result(catching: { try heap.resolveCounterRange(range) }) {
         case .success(let data?) where data.count >= range.count * stride:
             {
                 let bytes = data.bytes
                 return labels.enumerated().compactMap { index, label in
-                    let start = unsafe bytes.unsafeLoadUnaligned(fromByteOffset: index * 2 * stride, as: MTL4TimestampHeapEntry.self).timestamp
-                    let end = unsafe bytes.unsafeLoadUnaligned(fromByteOffset: (index * 2 + 1) * stride, as: MTL4TimestampHeapEntry.self).timestamp
+                    let start = unsafe bytes.unsafeLoadUnaligned(fromByteOffset: index * stride, as: MTL4TimestampHeapEntry.self).timestamp
+                    let end = unsafe bytes.unsafeLoadUnaligned(fromByteOffset: (index + 1) * stride, as: MTL4TimestampHeapEntry.self).timestamp
                     return start > 0 && end >= start ? PassTiming(label: label, sample: TimestampSample(startTicks: start, endTicks: end), timestampFrequency: frequency) : nil
                 }
             }()

@@ -79,12 +79,11 @@ struct SegmentTable: ~Copyable {
 
 - `borrow` accessors return read-only projections of stored properties directly without coroutine frame allocation
 - `borrow` and `mutate` serve properties and subscripts, returning a stored property or another accessor's projection (`&rows[i]` over `UniqueArray`)
-- `Array` and `InlineArray` elements fail as `invalid return value from a borrow accessor` at compile time, which `-typecheck` misses
-- Key paths to a `borrow`-accessor property (`\Root.value`, `map(\.value)`, `@dynamicMemberLookup`) crash the compiler; read it in a closure
+- Lend array elements through `span` when the subscript provides a copying getter. Read borrowed properties through the accessor inside a closure
 - `BorrowingIteratorProtocol.nextSpan(maxCount:)` hands a batch kernel contiguous chunks, and an empty chunk ends iteration
 - Iterators over `rows.span` fail as `lifetime-dependent variable escapes its scope`, so `let span = rows.span` comes first
 - `extension Container: Copyable where Element: Copyable {}` restores copyability conditionally on generic `~Copyable` containers
-- Unbound method references on a `~Copyable` type (`Handle.read`) fail to compile; pass a closure (`{ $0.read() }`)
+- Call `values.map { scope.read($0) }` to borrow `scope` for the call. Passing `scope.read` forms an escaping capture of borrowed `self`
 - Subscript parameters take `borrowing`, `consuming`, and `inout` as function parameters do, and a `~Copyable` key states one of them
 - `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` hold `~Copyable` values, which `Array`, `Dictionary`, and tuples refuse
 - `AsyncStream` elements refuse them too, so a handle crosses one in a `final class` over `Mutex<Handle?>` that its reader empties by `take()`
@@ -97,9 +96,7 @@ Noncopyable owners holding trivial scalar descriptors (`Int32`, `FileDescriptor`
 struct OwnedFileDescriptor: ~Copyable, Sendable {
     private let descriptor: FileDescriptor
 
-    init(path: FilePath) throws(Errno) {
-        self.descriptor = try Result { try FileDescriptor.open(path, .readOnly) }.mapError { $0 as? Errno ?? .ioError }.get()
-    }
+    init(owning descriptor: FileDescriptor) { self.descriptor = descriptor }
 
     consuming func intoRaw() -> FileDescriptor {
         let raw = descriptor
@@ -112,11 +109,12 @@ struct OwnedFileDescriptor: ~Copyable, Sendable {
 ```
 
 - `discard self` requires all stored properties to be trivially destroyed (`BitwiseCopyable` scalars or non-managed handles)
+- Transfer close responsibility when adopting a descriptor. Copying its numeric value still names the same descriptor
 - `MutateAndConsumeInDeinit` lets `deinit` mutate and `consume` stored fields, where an `Optional` field stood only for `deinit` to `take()`
 - `deinit` still never consumes `self` whole, so a transfer out of an owner stays a `consuming` method
 - `take()` and `exchange(_:with:)` move a `~Copyable` value out of a stored property, which a plain read refuses, and neither is atomic
 - Keep an owner alive through suspension with `defer { extendLifetime(owner) }` in the async scope
-- SIL ownership verification (`swiftc -O -emit-sil`) catches move-after-consume and partial-move violations missed by `-typecheck`
+- Ownership diagnostics for borrowed captures and partial moves can first appear during SIL lowering
 
 ## [05]-[DARWIN_MACH_PORTS_AND_LINEAR_RIGHTS]
 

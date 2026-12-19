@@ -170,7 +170,7 @@ extension BlurEffect {
         }
     }
 
-    private static func levelCount(width: Int, height: Int) -> Int { Int.bitWidth - max(width, height).leadingZeroBitCount }
+    internal static func levelCount(width: Int, height: Int) -> Int { Int.bitWidth - max(width, height).leadingZeroBitCount }
 
     internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, levels: [any MTLTexture]) -> [Pass] {
         let prepare = EffectLibrary.pass("blur_import_source", textures: [levels[0], source], buffers: [.value(BlurImportRecord(origin: origin, encoding: encoding))])
@@ -238,12 +238,12 @@ extension BlurEffect {
             return SurfaceBlurRecipe(
                 passes: neutral ? .copy : .single(.init(.backdrop, record), support: record.radius * record.falloff), scalars: [record.radius, record.saturation, record.falloff, record.brightness],
                 tint: color)
-        case .directional(let mode, let strength, let angle, let center, let taper):
-            let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, taper: taper, budget: budget)
+        case .directional(let mode, let strength, let angle, let center, let taper, let edge):
+            let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, taper: taper, edge: edge, budget: budget)
             return SurfaceBlurRecipe(
                 passes: record.radius < 0.25 ? .copy : .single(.init(.directional, record)), scalars: [record.radius, record.center.x, record.center.y, record.angle, record.taper])
-        case .spectralRainbow(let spread, let angle):
-            let record = Self.spectral(spread: spread, angle: angle, budget: budget)
+        case .spectralRainbow(let spread, let angle, let edge):
+            let record = Self.spectral(spread: spread, angle: angle, edge: edge, budget: budget)
             return SurfaceBlurRecipe(passes: Self.reach(spread, budget) < 0.1 ? .copy : .single(.init(.spectral, record)), scalars: [record.axis.x, record.axis.y])
         case .gaussian(let radius, let sigma, let axis, let edge):
             let records = axis.spatialOrder.map { axis in Self.gaussianRecord(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget) }

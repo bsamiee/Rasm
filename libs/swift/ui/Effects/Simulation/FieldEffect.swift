@@ -61,15 +61,11 @@ public enum FieldEffect: DrawnEffect {
     case themeBackdrop(
         speed: CGFloat = 0.35, accentStrength: CGFloat = 0.45, center: UnitPoint = UnitPoint(x: 0.5, y: 0.35), falloff: CGFloat = 3.2, cloudSize: CGFloat = 0.43, opacity: CGFloat = 0.65,
         seed: UInt32 = 1)
-    case starfield(
-        stars: Scatter = Scatter(spacing: 1.0 / 130, size: 0.0009, brightness: -5.8, levels: 8, growth: 0.12, rise: 4.0 / 3, seed: 0), drift: SIMD2<Float> = .zero, flight: Double = 0,
-        shutter: Double = 0, twinkle: Double = 0, rate: Double = 3, halo: Double = 0.02, spikes: Double = 0, points: Int = 4, cool: Color = Color(red: 0.75, green: 0.86, blue: 1),
-        warm: Color = Color(red: 1, green: 0.76, blue: 0.52), warmShare: Double = 0.25, nebula: Double? = nil, cloudSize: CGFloat = 0.3, cloudCover: Double = 0.7, dust: Double = 0,
-        nebulaColor: Color? = nil)
+    case starfield(Starfield = .init())
 
     public static let starCluster = Self.starfield(
-        stars: Scatter(spacing: 1.0 / 165, size: 0.001, density: Varying(1, follows: .clusters(), least: 0.05), brightness: -5.5, levels: 7, growth: 0.12, rise: 1.3))
-    public static let flight = Self.starfield(flight: 0.7, shutter: 0.08)
+        .init(stars: Scatter(spacing: 1.0 / 165, size: 0.001, density: Varying(1, follows: .clusters(), least: 0.05), brightness: -5.5, levels: 7, growth: 0.12, rise: 1.3)))
+    public static let flight = Self.starfield(.init(flight: 0.7, shutter: 0.08))
     case mist(
         density: CGFloat = 0.68, cloudSize: CGFloat = 0.6 * 16 / 9, speed: CGFloat = 0.12, tint: Color = Color(.sRGBLinear, red: 0.88, green: 0.92, blue: 0.97), bank: Coverage = .whole,
         octaves: Double = 5, seed: UInt32 = 0)
@@ -100,8 +96,7 @@ public enum FieldEffect: DrawnEffect {
         case .themeBackdrop(let speed, _, _, _, _, _, _): speed != 0 ? .clock : []
         case .noiseField(let noise, _, _, _, _, _, _): noise.drift != .zero || noise.evolution != 0 ? .clock : []
         case .mist(_, _, let speed, _, let bank, _, _): bank.drivers.union(speed != 0 ? .clock : [])
-        case .starfield(let stars, let drift, let flight, _, let twinkle, let rate, _, _, _, _, _, _, _, _, _, _, _):
-            stars.drivers.union(drift != .zero || flight != 0 || (twinkle != 0 && rate != 0) ? .clock : [])
+        case .starfield(let sky): sky.drivers
         case .plasma(_, let speed, _, _, _, _, _), .plasmaBands(_, _, _, _, let speed, _, _, _, _, _): speed != 0 ? .clock : []
         case .lightning(let bolt): bolt.flashesPerSecond > 0 ? .clock : []
         case .reactionDiffusion: .clock
@@ -114,7 +109,7 @@ public enum FieldEffect: DrawnEffect {
         switch self {
         case .lightning(let bolt): Set([bolt.coreColor, bolt.glowColor].compactMap(\.self))
         case .mist(_, _, _, let tint, _, _, _): [tint]
-        case .starfield(_, _, _, _, _, _, _, _, _, let cool, let warm, _, _, _, _, _, let nebula): Set([cool, warm, nebula].compactMap(\.self))
+        case .starfield(let sky): Set(sky.palette + [sky.nebulaColor].compactMap(\.self))
         case .noiseField(_, _, _, let palette, _, _, _): Set(palette)
         case .patternGrid(_, _, _, _, let ink, _, let cell, let alternate, _, _, _, _, _, _, _): Set([ink, cell, alternate].compactMap(\.self))
         case .sdfComposer(_, _, _, _, _, let first, let second, _, _, _, _, _, _, _, _, _): Set([first, second].compactMap(\.self))
@@ -155,18 +150,7 @@ public enum FieldEffect: DrawnEffect {
                 seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.noiseTexture.rawValue), axis: SIMD2(1, 0), center: SIMD2(Float(center.x), Float(center.y)), contrast: 1,
                 opacity: Float(min(max(opacity, 0), 1)), depth: 0, falloff: Float(max(falloff, 0)), colors: 2)
             return EffectDraw(ProceduralFunction.noiseField, record, colors: [canvas, glow])
-        case .starfield(
-            let stars, let drift, let flight, let shutter, let twinkle, let rate, let halo, let spikes, let points, let cool, let warm, let warmShare, let nebula, let cloudSize, let cloudCover,
-            let dust, let nebulaColor):
-            let exposure = Float(max(0, shutter))
-            let record = StarfieldRecord(
-                stars: stars.record(at: context.time, travel: drift * Float(context.time), zoom: flight == 0 ? nil : flight * context.time, stream: .starfield),
-                clouds: .field(octaves: 5, scale: cloudSize), streak: drift * exposure, flight: Float(flight) * exposure, halo: Float(max(0, halo)), spikes: Float(max(0, spikes)),
-                points: Float(max(0, points)), twinkle: Float(twinkle), rate: Float(rate), nebula: nebula.map { Float(exp2($0)) } ?? 0, density: Float(min(max(cloudCover, 0), 1)),
-                dust: Float(max(0, dust)), warm: Float(min(max(warmShare, 0), 1)))
-            return EffectDraw(
-                ProceduralFunction.starfield, record, colors: [context.resolveRGBA(cool), context.resolveRGBA(warm), context.resolveColor(nebulaColor, fallback: \.accent)], image: stars.picture,
-                reach: stars.needsLight ? size : .zero)
+        case .starfield(let sky): return sky.draw(in: size, context: context)
         case .mist(let density, let cloudSize, let speed, let tint, let bank, let octaves, let seed):
             let width = max(cloudSize, .leastNormalMagnitude)
             let noise = WarpEffect.Noise(octaves: .init(detail: Float(octaves - 1), roughness: 0.52, lacunarity: 2.05), distortion: 0.15, drift: CGSize(width: width / 24, height: 0), evolution: speed)
@@ -174,7 +158,7 @@ public enum FieldEffect: DrawnEffect {
                 coverage: bank.record(at: context.time), source: noise.layout(cell: CGSize(width: width, height: width * 19 / 60), rise: 0, evolution: 0, time: context.time),
                 seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.noiseTexture.rawValue), axis: SIMD2(1, 0), center: SIMD2(0.5, 1), contrast: 1.2, opacity: density > 0 ? 1 : 0,
                 depth: Float(max(density, 0)), falloff: 0, colors: 1)
-            return EffectDraw(ProceduralFunction.noiseField, record, colors: [context.resolveRGBA(tint)], image: bank.picture?.image)
+            return EffectDraw(ProceduralFunction.noiseField, record, colors: [context.resolveRGBA(tint)], images: [bank.picture?.image])
         case .noiseField(let noise, let cell, let opacity, let colors, let contrast, let angle, let seed):
             let palette = colors.isEmpty ? [.zero, context.theme.primaryInk] : colors.map(context.resolveRGBA)
             let record = NoiseFieldRecord(
@@ -210,14 +194,28 @@ public enum FieldEffect: DrawnEffect {
                 spread: Float(min(max(spread, 0), 1)), edgeSeed: seed)
             let reach = copies == nil ? .zero : size
             return EffectDraw(
-                ProceduralFunction.shapeComposer, record, colors: [context.resolveColor(first, fallback: \.accent), context.resolveColor(second, fallback: \.selection)], image: copies?.picture,
-                reach: reach)
+                ProceduralFunction.shapeComposer, record, colors: [context.resolveColor(first, fallback: \.accent), context.resolveColor(second, fallback: \.selection)],
+                images: copies?.pictures ?? [], reach: reach)
         case .plasmaBands(let scale, let frequency, let warp, let phase, let drift, let threshold, let opacity, let primaryColor, let secondaryColor, let seed):
             let record = PlasmaBandsRecord(
                 scale: Float(max(2, scale)), frequency: Float(max(0, frequency)), warp: Float(max(0, warp)), phase: phase, drift: Float(context.time * drift),
                 threshold: Float(min(max(threshold, 0), 1)), opacity: Float(min(max(opacity, 0), 1)), seed: seed)
             return EffectDraw(ProceduralFunction.plasmaBands, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.canvas)])
         case .reactionDiffusion: return .unchanged
+        }
+    }
+
+    public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
+    {
+        switch self {
+        case .starfield(let sky):
+            let pictures = sky.stars.pictures
+            try RenderingError.require(pictures.dropFirst().allSatisfy { $0 == pictures.first }, .requiredInput)
+            let session = ComputeEffectSession(device: graph.commandQueue.device)
+            try sky.encode(
+                source: source, destination: destination, context: context, session: session, into: &graph, densityCoverage: sky.stars.density.follows?.picture != nil ? image : nil,
+                sizeCoverage: sky.stars.size.follows?.picture != nil ? image : nil, brightnessCoverage: sky.stars.brightness.follows?.picture != nil ? image : nil)
+        default: try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
         }
     }
 
@@ -244,38 +242,19 @@ public enum FieldEffect: DrawnEffect {
             let cycles = bandwidth * Double(max(contrast, 1) / min(cell.width, cell.height))
             let exposure = draw(in: context.size(of: destination), context: context, budget: budget)
             let light: (any MTLTexture)? =
-                if noise.distortion == 0, cycles > 0, colors.count <= 3, width * 2 == destination.width, height * 2 == destination.height, Double(min(width, height)) >= 16 * cycles {
+                switch (noise.distortion, cycles, colors.count, destination.width, destination.height) {
+                case (0, 0..., ...3, width * 2, height * 2) where cycles > 0 && Double(min(width, height)) >= 16 * cycles:
                     try session.resources(of: NoiseFieldRecord.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                         try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Effects.Noise")
                     }
-                } else { nil }
+                default: nil
+                }
             try light.map { samples throws(RenderingError) in
                 let field = EffectLibrary.pass("noise_exposure", textures: [samples], buffers: [.bytes(Array(exposure.record), accesses: [])])
                 try EffectLibrary.encode([field], into: &graph, label: "Effects.Noise")
             }
             try exposure.encode(source: source, destination: destination, context: context, into: &graph, image: light, constants: [0: .bool(light != nil)])
-        case .starfield(let stars, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _):
-            let draw = draw(in: context.size(of: destination), context: context, budget: budget)
-            let varies = [stars.density, stars.size, stars.brightness].contains { field in
-                switch field.follows {
-                case nil, .constant?: false
-                case .some: true
-                }
-            }
-            let width = max(1, destination.width / 4)
-            let height = max(1, destination.height / 4)
-            let map: (any MTLTexture)? =
-                if varies, stars.picture == nil {
-                    try session.resources(of: StarfieldRecord.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-                        try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.StarfieldCoverage")
-                    }
-                } else { nil }
-            try map.map { baked throws(RenderingError) in
-                let frame = EffectFrameRecord(context, in: source.pixelFormat, size: draw.record.count)
-                let pass = EffectLibrary.pass("starfield_coverage", textures: [baked, source], buffers: [.value(frame), .bytes(Array(draw.record), accesses: [])])
-                try EffectLibrary.encode([pass], into: &graph, label: "Effects.StarfieldCoverage")
-            }
-            try draw.encode(source: source, destination: destination, context: context, into: &graph, image: map, constants: [0: .bool(map != nil)])
+        case .starfield(let sky): try sky.encode(source: source, destination: destination, context: context, session: session, into: &graph)
         case .themeBackdrop, .mist, .patternGrid, .sdfComposer, .plasma, .plasmaBands: try encode(source: source, image: nil, destination: destination, context: context, budget: budget, into: &graph)
         }
     }
@@ -292,7 +271,7 @@ public enum FieldEffect: DrawnEffect {
             try EffectLibrary.encode([pass], into: &graph)
             return output
         case .reactionDiffusion(let spots, _, _, _, _, _, _, _, _, _) where [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat):
-            try RenderingError.require(spots.picture == nil, .requiredInput)
+            try RenderingError.require(spots.pictures.isEmpty, .requiredInput)
             let shape = (width, height, pixelFormat, Data(elements: [spots.record(at: 0)]))
             let field = try session.resources(of: Self.self, for: shape, in: graph) { allocator throws(RenderingError) in
                 let current = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: label)
@@ -444,7 +423,7 @@ extension FieldEffect {
 }
 
 extension NoiseSourceParameters {
-    fileprivate static func field(octaves: Double, scale: CGFloat = 1, evolution: Double = 0, roughness: Float = 0.5) -> Self {
+    static func field(octaves: Double, scale: CGFloat = 1, evolution: Double = 0, roughness: Float = 0.5) -> Self {
         let size = max(scale, 0.001)
         let noise = WarpEffect.Noise(octaves: .init(detail: Float(octaves - 1), roughness: roughness))
         return noise.layout(cell: CGSize(width: size, height: size), rise: 0, evolution: evolution, time: 1)

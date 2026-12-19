@@ -1,7 +1,6 @@
 public import AppKit
 private import Concurrency
 internal import Desktop
-internal import Keyboard
 internal import QuartzCore
 public import SwiftUI
 
@@ -51,336 +50,6 @@ public enum PanelDismissReason: Hashable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor final class SurfaceGlassView: NSGlassEffectView {
-    var cornerPolicy: SurfaceCornerPolicy {
-        didSet {
-            switch cornerPolicy == oldValue ? nil : cornerPolicy {
-            case .some: refreshCornerGeometry()
-            case nil: break
-            }
-        }
-    }
-
-    var perCornerRadii: SurfaceCornerRadii? {
-        didSet {
-            switch perCornerRadii == oldValue ? nil : perCornerRadii {
-            case .some: refreshCornerGeometry()
-            case nil: break
-            }
-        }
-    }
-
-    var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
-    var onEffectiveCornerRadiiChange: (@MainActor (RectangleCornerRadii?) -> Void)?
-    var acceptsFirstMouseClick = true
-
-    private let outlineMask = CAShapeLayer()
-    private var resolvedCapsuleSize: CGSize?
-    private var shadowInvalidationTask: Task<Void, Never>?
-
-    override var style: NSGlassEffectView.Style {
-        didSet {
-            switch style == oldValue ? nil : style {
-            case .some: invalidateShadowOnNextTurn()
-            case nil: break
-            }
-        }
-    }
-
-    override var cornerConfiguration: NSViewCornerConfiguration? { resolvedCornerConfiguration() }
-
-    init(chrome: PanelChromeConfiguration, tintColor: NSColor? = nil, frame: NSRect = .zero) {
-        self.cornerPolicy = chrome.cornerPolicy
-        super.init(frame: frame)
-        apply(chrome, tintColor: tintColor)
-    }
-
-    convenience init(chrome: PanelChromeConfiguration, hosting content: NSView, tintColor: NSColor? = nil) {
-        self.init(chrome: chrome, tintColor: tintColor, frame: content.bounds)
-        content.translatesAutoresizingMaskIntoConstraints = true
-        contentView = content
-        autoresizingMask = [.width, .height]
-    }
-
-    required init?(coder _: NSCoder) { nil }
-
-    isolated deinit { shadowInvalidationTask?.cancel() }
-
-    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { acceptsFirstMouseClick }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let localPoint = unsafe convert(point, from: superview)
-        return (hitRegion?(topLeftPoint(localPoint), CGRect(origin: .zero, size: bounds.size)) ?? true) ? super.hitTest(point) : nil
-    }
-
-    func apply(_ chrome: PanelChromeConfiguration, tintColor: NSColor? = nil) {
-        cornerPolicy = chrome.cornerPolicy
-        perCornerRadii = chrome.cornerRadii
-        style = chrome.glassStyle ?? .regular
-        cornerRadius =
-            switch chrome.cornerPolicy {
-            case .fixed(let radius), .concentricMinimum(let radius): max(0, radius)
-            case .themed, .concentric, .capsule: 0
-            }
-        effectIsInteractive = chrome.interaction == .interactive
-        self.tintColor = tintColor ?? chrome.tint.map { NSColor($0) }
-        refreshCornerGeometry()
-    }
-
-    override func layout() {
-        super.layout()
-        switch (cornerPolicy, perCornerRadii) {
-        case (.capsule, .some) where bounds.size != resolvedCapsuleSize:
-            resolvedCapsuleSize = bounds.size
-            invalidateCornerConfiguration()
-        default: break
-        }
-        updateOutlineMask()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        refreshCornerGeometry()
-    }
-
-    override func viewDidChangeEffectiveCornerRadii() {
-        super.viewDidChangeEffectiveCornerRadii()
-        updateOutlineMask()
-        onEffectiveCornerRadiiChange?(logicalCornerRadii())
-        invalidateShadowOnNextTurn()
-    }
-
-    func logicalCornerRadii() -> RectangleCornerRadii? {
-        effectiveCornerRadii.map { radii in
-            let rightToLeft = userInterfaceLayoutDirection == .rightToLeft
-            return RectangleCornerRadii(
-                topLeading: max(0, rightToLeft ? radii.topRight : radii.topLeft), bottomLeading: max(0, rightToLeft ? radii.bottomRight : radii.bottomLeft),
-                bottomTrailing: max(0, rightToLeft ? radii.bottomLeft : radii.bottomRight), topTrailing: max(0, rightToLeft ? radii.topLeft : radii.topRight))
-        }
-    }
-
-    func resolvedCornerConfiguration() -> NSViewCornerConfiguration {
-        let uniform: NSViewCornerRadius =
-            switch cornerPolicy {
-            case .themed, .concentric: .containerConcentric
-            case .concentricMinimum(let minimum): .containerConcentric(max(0, minimum))
-            case .fixed(let radius): .fixed(max(0, radius))
-            case .capsule(let maximum): .fixed(min(max(0, maximum ?? .infinity), min(bounds.width, bounds.height) * 0.5))
-            }
-        func corner(_ radius: CGFloat?) -> NSViewCornerRadius { radius.map { .fixed(max(0, $0)) } ?? uniform }
-        return switch (cornerPolicy, perCornerRadii) {
-        case (.capsule(let maximum), nil): maximum.map { NSViewCornerConfiguration.capsule(maximumRadius: max(0, $0)) } ?? .capsule
-        case (_, nil): .uniformCorners(radius: uniform)
-        case (_, let radii?):
-            .corners(topLeftRadius: corner(radii.topLeft), topRightRadius: corner(radii.topRight), bottomLeftRadius: corner(radii.bottomLeft), bottomRightRadius: corner(radii.bottomRight))
-        }
-    }
-
-    func detachContent() {
-        onEffectiveCornerRadiiChange = nil
-        contentView = nil
-    }
-
-    private func updateOutlineMask() {
-        switch effectiveCornerRadii {
-        case let radii?:
-            let radius = max(0, min(radii.topLeft, radii.topRight, radii.bottomLeft, radii.bottomRight))
-            switch cornerRadius == radius ? nil : radius {
-            case let next?: cornerRadius = next
-            case nil: break
-            }
-            let corners = RectangleCornerRadii(
-                topLeading: isFlipped ? radii.topLeft : radii.bottomLeft, bottomLeading: isFlipped ? radii.bottomLeft : radii.topLeft, bottomTrailing: isFlipped ? radii.bottomRight : radii.topRight,
-                topTrailing: isFlipped ? radii.topRight : radii.bottomRight)
-            let bounds = CGRect(origin: .zero, size: bounds.size)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            outlineMask.frame = bounds
-            outlineMask.path = UnevenRoundedRectangle(cornerRadii: corners).path(in: bounds).cgPath
-            layer?.mask = outlineMask
-            CATransaction.commit()
-        case nil where layer?.mask === outlineMask: layer?.mask = nil
-        case nil: break
-        }
-    }
-
-    private func refreshCornerGeometry() {
-        invalidateCornerConfiguration()
-        needsLayout = true
-        invalidateShadowOnNextTurn()
-    }
-
-    private func invalidateShadowOnNextTurn() {
-        shadowInvalidationTask =
-            shadowInvalidationTask
-            ?? Task { @MainActor [weak self] in
-                self?.shadowInvalidationTask = nil
-                (unsafe self?.window)?.invalidateShadow()
-            }
-    }
-}
-
-open class SurfacePanelWindow: NSPanel {
-    private enum CancellationDisposition { case handled, forward }
-
-    public var allowsKeyFocus = true
-    public var allowsMainFocus = false
-    public var constrainsToVisibleFrame = true
-    public var onEscapeKey: (@MainActor () -> Bool)?
-    public var onClickOutsideTextInput: (@MainActor () -> Void)?
-    var inheritActivation: (@MainActor (NSRunningApplication) -> Void)?
-    var onLayout: (@MainActor () -> Void)?
-
-    public override var canBecomeKey: Bool { allowsKeyFocus }
-
-    public override var canBecomeMain: Bool { allowsMainFocus }
-
-    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { constrainsToVisibleFrame ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
-
-    public override func layoutIfNeeded() {
-        onLayout?()
-        super.layoutIfNeeded()
-    }
-
-    public override func keyDown(with event: NSEvent) {
-        switch CGKeyCode(event.keyCode) {
-        case Key.Special.escape.codes.key where cancellationDisposition() == .handled: break
-        default: super.keyDown(with: event)
-        }
-    }
-
-    public override func cancelOperation(_ sender: Any?) {
-        switch cancellationDisposition() {
-        case .handled: break
-        case .forward: super.cancelOperation(sender)
-        }
-    }
-
-    public override func sendEvent(_ event: NSEvent) {
-        switch (event.type, firstResponder, contentView) {
-        case (.leftMouseDown, let editor as NSTextView, let content?) where editor.isEditable && (unsafe editor.window) === self:
-            let location = (unsafe content.superview)?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
-            let textInput = content.hitTest(location).flatMap { hit in
-                sequence(first: hit) { view in unsafe view.superview }.first { view in view is any NSTextInputClient || (view as? NSTextField)?.isEditable == true }
-            }
-            switch textInput {
-            case nil where makeFirstResponder(nil): onClickOutsideTextInput?()
-            default: break
-            }
-        default: break
-        }
-        super.sendEvent(event)
-    }
-
-    private func cancellationDisposition() -> CancellationDisposition {
-        attachedSheet == nil && (firstResponder as? any NSTextInputClient)?.hasMarkedText() != true && onEscapeKey?() == true ? .handled : .forward
-    }
-
-    func owns(_ candidate: NSWindow) -> Bool { sequence(first: candidate) { $0.sheetParent ?? $0.parent }.contains { $0 === self } }
-
-    func handleEscape() -> Bool { cancellationDisposition() == .handled }
-}
-
-@MainActor final class RegionHostingView<Content: View>: NSHostingView<Content> {
-    var acceptsFirstMouseClick = true
-    var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
-
-    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { acceptsFirstMouseClick }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let localPoint = unsafe convert(point, from: superview)
-        return (hitRegion?(topLeftPoint(localPoint), CGRect(origin: .zero, size: bounds.size)) ?? true) ? super.hitTest(point) : nil
-    }
-}
-
-@MainActor final class SurfaceContentView: NSView {
-    init(hosting content: NSView) {
-        super.init(frame: content.frame)
-        addSubview(content)
-        content.translatesAutoresizingMaskIntoConstraints = false
-        [NSLayoutConstraint.Orientation.horizontal, .vertical].forEach { axis in
-            content.setContentHuggingPriority(.fittingSizeCompression, for: axis)
-            content.setContentCompressionResistancePriority(.fittingSizeCompression, for: axis)
-        }
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor), content.topAnchor.constraint(equalTo: topAnchor),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
-    }
-
-    required init?(coder _: NSCoder) { nil }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point).flatMap { hit in hit === self ? nil : hit } }
-}
-
-extension NSView { fileprivate func topLeftPoint(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - bounds.minX, y: isFlipped ? point.y - bounds.minY : bounds.maxY - point.y) } }
-
-@MainActor public final class DragInterceptingView: NSView {
-    public var acceptsDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
-    public var updatesDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
-    public var performsDrop: (@MainActor (any NSDraggingInfo) -> Bool)?
-    public var onDragEnded: (@MainActor (Int, Bool) -> Void)?
-    fileprivate var holdOpen: (@MainActor () -> NotchSurfacePin?)?
-    fileprivate var refreshPointer: (@MainActor () -> Void)?
-    private var drag: (sequence: Int, pin: NotchSurfacePin?)?
-
-    public override func hitTest(_: NSPoint) -> NSView? { nil }
-
-    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let sequence = sender.draggingSequenceNumber
-        switch drag {
-        case let previous? where previous.sequence != sequence: finishDrag(sequence: previous.sequence)
-        default: break
-        }
-        return admit(sender, operation: acceptsDrop?(sender) ?? [])
-    }
-
-    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        switch drag?.sequence {
-        case sender.draggingSequenceNumber: admit(sender, operation: (updatesDrop ?? acceptsDrop)?(sender) ?? [])
-        default: []
-        }
-    }
-
-    public override func draggingExited(_ sender: (any NSDraggingInfo)?) { finishDrag(sequence: sender?.draggingSequenceNumber ?? drag?.sequence) }
-
-    public override func draggingEnded(_ sender: any NSDraggingInfo) { finishDrag(sequence: sender.draggingSequenceNumber) }
-
-    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        switch drag?.sequence {
-        case sender.draggingSequenceNumber:
-            let accepted = performsDrop?(sender) ?? false
-            finishDrag(sequence: sender.draggingSequenceNumber, accepted: accepted)
-            return accepted
-        default: return false
-        }
-    }
-
-    private func admit(_ sender: any NSDraggingInfo, operation: NSDragOperation) -> NSDragOperation {
-        let previous = drag?.pin
-        let pin = operation.isEmpty ? nil : previous ?? holdOpen?()
-        drag = (sender.draggingSequenceNumber, pin)
-        switch pin {
-        case nil: previous?.invalidate()
-        case .some: break
-        }
-        return operation
-    }
-
-    fileprivate func finishDrag(sequence: Int? = nil, accepted: Bool = false) {
-        switch drag {
-        case let current? where sequence == nil || current.sequence == sequence:
-            drag = nil
-            refreshPointer?()
-            current.pin?.invalidate()
-            onDragEnded?(current.sequence, accepted)
-        default: break
-        }
-    }
-}
-
 @MainActor @Observable private final class SurfacePanelContentBox<Content: View> {
     var content: Content
     var windowScope: WindowScope?
@@ -402,10 +71,10 @@ extension NSView { fileprivate func topLeftPoint(_ point: CGPoint) -> CGPoint { 
         self.profile = profile
     }
 
-    func nativeChrome(reduceTransparency: Bool) -> PanelChromeConfiguration? {
+    func chrome(reduceTransparency: Bool) -> (resolved: PanelChromeConfiguration, native: PanelChromeConfiguration?) {
         let theme = panelTheme
         let chrome = profile.chrome.resolved(in: theme)
-        return notchOutline == nil && chrome.usesNativeGlass(in: theme, reduceTransparency: reduceTransparency) ? chrome : nil
+        return (chrome, notchOutline == nil && chrome.usesNativeGlass(in: theme, reduceTransparency: reduceTransparency) ? chrome : nil)
     }
 }
 
@@ -426,10 +95,9 @@ private struct SurfacePanelRootView<Content: View>: View {
         let scope = box.windowScope
         let direction = scope?.layoutDirection ?? layoutDirection
         let theme = box.panelTheme
-        let chrome = box.profile.chrome.resolved(in: theme)
+        let (chrome, native) = box.chrome(reduceTransparency: reduceTransparency)
         let allowsGlass = theme.surface.usesGlass(reduceTransparency: reduceTransparency)
         let notch = box.notchOutline
-        let native = box.nativeChrome(reduceTransparency: reduceTransparency)
         let drawsSurface = native == nil && chrome.glassStyle != nil
         let customGlass = allowsGlass ? theme.surface[chrome.role] : nil
         let resolvedRadii = box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
@@ -561,7 +229,6 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     public var frame: CGRect? { panelWindow?.frame ?? offscreenFrame }
     private var offscreenFrame: CGRect?
     private var glassView: SurfaceGlassView?
-    private var appliedChrome: PanelChromeConfiguration?
     let sleepGate: SurfaceSleepGate
     public private(set) var notchBehavior: NotchBehavior?
 
@@ -961,7 +628,6 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         panelWindow = nil
         offscreenFrame = nil
         glassView = nil
-        appliedChrome = nil
         hostingView = nil
         dragOverlayView = nil
     }
@@ -992,6 +658,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                     panel.backgroundColor = .clear
                     panel.animationBehavior = .none
                     panel.constrainsToVisibleFrame = false
+                    installWindowCallbacks(on: panel)
                     configure(panel)
 
                     let windowObserver = WindowObserver.observing(panel)
@@ -1009,7 +676,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                     host.autoresizingMask = [.width, .height]
                     panelWindow = panel
                     hostingView = host
-                    mount(host, in: panel, chrome: contentBox.nativeChrome(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency))
+                    mount(host, in: panel, chrome: contentBox.chrome(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency).native)
                     windowObserver.synchronize()
                     panel.onLayout = { [weak self] in self?.fitContent() }
                     return panel
@@ -1035,7 +702,9 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         panel.hasShadow = profile.chrome.hasShadow
         hostingView?.acceptsFirstMouseClick = profile.usesFirstMouse
         glassView?.acceptsFirstMouseClick = profile.usesFirstMouse
+    }
 
+    private func installWindowCallbacks(on panel: SurfacePanelWindow) {
         panel.onClickOutsideTextInput = { [weak self] in self?.onClickOutsideTextInput?() }
         panel.inheritActivation = { [weak self] application in self?.previousActiveApplication = self?.previousActiveApplication ?? application }
         panel.onEscapeKey = { [weak self, weak panel] in
@@ -1068,10 +737,9 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 
     private func applyChrome(_ chrome: PanelChromeConfiguration?) {
         switch (panelWindow, hostingView) {
-        case (let window?, let host?) where chrome != appliedChrome:
+        case (let window?, let host?) where chrome != glassView?.chrome:
             switch (glassView, chrome) {
             case (let glass?, let chrome?):
-                appliedChrome = chrome
                 glass.apply(chrome)
                 contentBox.effectiveCornerRadii = glass.logicalCornerRadii()
             default:
@@ -1089,14 +757,13 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    private func mount(_ host: NSView, in window: SurfacePanelWindow, chrome: PanelChromeConfiguration?) {
+    private func mount(_ host: RegionHostingView<SurfacePanelRootView<Content>>, in window: SurfacePanelWindow, chrome: PanelChromeConfiguration?) {
         glassView?.detachContent()
         let glass = chrome.map { chrome in SurfaceGlassView(chrome: chrome, hosting: host) }
-        glass?.hitRegion = { [weak self] point, bounds in self?.allowsPointer(at: point, in: bounds) ?? false }
+        glass?.hitRegion = host.hitRegion
         glass?.onEffectiveCornerRadiiChange = { [weak self] radii in self?.contentBox.effectiveCornerRadii = radii }
-        glass?.acceptsFirstMouseClick = profile.usesFirstMouse
+        glass?.acceptsFirstMouseClick = host.acceptsFirstMouseClick
         glassView = glass
-        appliedChrome = chrome
         let root = glass ?? SurfaceContentView(hosting: host)
         window.contentView = root
         contentBox.effectiveCornerRadii = glass?.logicalCornerRadii()
@@ -1392,22 +1059,6 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     }
 
     private var resolvedTransition: SurfaceTransitionConfiguration { .resolved(for: motionPolicy, scale: contentBox.panelTheme.motion, configuration: transitionConfiguration) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-@MainActor package enum SurfaceChrome {
-    public static func makeGlassHost(chrome: PanelChromeConfiguration, contentView: NSView, tintColor: NSColor? = nil) -> NSView {
-        chrome.glassStyle.map { _ in SurfaceGlassView(chrome: chrome, hosting: contentView, tintColor: tintColor) } ?? contentView
-    }
-
-    public static func makeGlassContainer(contentView: NSView, spacing: CGFloat = 0) -> NSGlassEffectContainerView {
-        let container = NSGlassEffectContainerView(frame: contentView.bounds)
-        container.spacing = spacing
-        container.contentView = contentView
-        container.autoresizingMask = [.width, .height]
-        return container
-    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

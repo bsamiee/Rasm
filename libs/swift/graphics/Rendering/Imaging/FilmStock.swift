@@ -1,5 +1,4 @@
 public import Color
-internal import Foundation
 public import ImagingLayout
 internal import ShadingLayout
 public import simd

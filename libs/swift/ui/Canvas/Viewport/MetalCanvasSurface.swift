@@ -50,7 +50,13 @@ public struct CanvasFrame<Content: Equatable & Sendable>: Sendable {
     public var viewport: CanvasViewport { presentation.viewport }
     public var content: Content { presentation.content }
 
-    public var worldToDrawable: CGAffineTransform { viewport.worldToViewport.concatenating(.init(scaleX: viewport.backingScale, y: viewport.backingScale)) }
+    public var worldToDrawable: CGAffineTransform {
+        let target = frame.size
+        let source = viewport.viewportSize
+        let x = source.width > 0 ? CGFloat(target.width) / source.width : viewport.backingScale
+        let y = source.height > 0 ? CGFloat(target.height) / source.height : viewport.backingScale
+        return viewport.worldToViewport.concatenating(.init(scaleX: x, y: y))
+    }
 
     public var contentDamagePixels: CGRect {
         let size = frame.size
@@ -179,7 +185,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
                     case .synchronizedWithOverlays: .onDemandPasses(state: requested, bundle: bundle, revision: requested.revision, passes: build)
                     case .dedicatedRenderThread(let stackSize, let cadence):
                         .dedicatedPasses(
-                            stackSize: stackSize ?? MetalSurfaceRenderThread.defaultStackSize, state: requested, bundle: bundle, cadence: cadence, revision: requested.revision, passes: build)
+                            stackSize: stackSize ?? MetalSurfaceExecutionPolicy.defaultStackSize, state: requested, bundle: bundle, cadence: cadence, revision: requested.revision, passes: build)
                     }
                 MetalSurface(
                     scheduling: scheduling, configuration: configuration, authoredColors: authoredColors, pipelines: pipelines,

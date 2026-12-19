@@ -155,13 +155,8 @@ public struct CanvasViewport: Equatable, Sendable {
     public func visibleWorldBounds(in bounds: CGRect? = nil, margin: CGFloat = 0) -> CGRect {
         let viewportRect = bounds ?? self.bounds
         let padding = margin.isFinite ? max(0, margin) : 0
-        switch viewportRect.isFiniteNonEmpty {
-        case false: return .null
-        case true:
-            let expanded = viewportRect.insetBy(dx: -padding, dy: -padding)
-            let projected = expanded.applying(viewportToWorld)
-            return projected.origin.isFinite && projected.size.isFinite && projected.maxX.isFinite && projected.maxY.isFinite ? projected.standardized : .null
-        }
+        let projected = viewportRect.insetBy(dx: -padding, dy: -padding).applying(viewportToWorld)
+        return viewportRect.isFiniteNonEmpty && projected.origin.isFinite && projected.size.isFinite && projected.maxX.isFinite && projected.maxY.isFinite ? projected.standardized : .null
     }
 
     public func queryVisible<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, bounds: CGRect? = nil, viewportMargin: CGFloat = 0) -> [ID] {
@@ -325,11 +320,6 @@ struct CanvasCoast: Equatable, Sendable {
     func displacement(at elapsed: TimeInterval) -> CGSize {
         let time = elapsed.isNaN ? 0 : min(duration, max(0, elapsed))
         return CGSize(width: curve.displacement(initialVelocity.dx, at: time), height: curve.displacement(initialVelocity.dy, at: time))
-    }
-
-    func velocity(at elapsed: TimeInterval) -> CGVector {
-        let time = elapsed.isNaN ? 0 : min(duration, max(0, elapsed))
-        return CGVector(dx: curve.velocity(initialVelocity.dx, at: time), dy: curve.velocity(initialVelocity.dy, at: time))
     }
 
     func arrival(at displacement: CGFloat, along axis: Axis) -> (time: TimeInterval, velocity: CGFloat)? {

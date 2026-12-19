@@ -25,7 +25,10 @@ struct Focus_border_ramp {
 
 static inline auto focus_border_reach(const float thickness, const overlay_border_alignment alignment) -> float { return 0.5F * thickness * float(alignment); }
 
-static inline auto focus_border_glows(const float glow_radius) -> bool { return is_function_constant_defined(focus_border_glow_enabled) ? focus_border_glow_enabled : glow_radius > 0.0F; }
+static inline auto focus_glow_extent(const float radius, constant overlay_focus_border_uniforms& uniforms) -> float {
+    const bool enabled = is_function_constant_defined(focus_border_glow_enabled) ? focus_border_glow_enabled : radius > 0.0F;
+    return metal::select(0.0F, radius * uniforms.glow_extent_multiplier, enabled);
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,14 +39,16 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     const overlay_focus_border_instance inst = instances[instance_id];
     const float2 half_size = 0.5F * inst.bounds.zw;
     const float reach = focus_border_reach(inst.thickness, inst.alignment);
-    const float glow_pad = metal::select(0.0F, inst.glow_radius * overlay_glow_sigma_extent, focus_border_glows(inst.glow_radius));
-    const float aa_pad = 2.0F * uniforms.viewport.inv_pixel_scale + 2.0F;
+    const float glow_pad = focus_glow_extent(inst.glow_radius, uniforms);
+    const float aa_pad = 2.0F * uniforms.viewport.inv_pixel_scale;
     const float max_corner = metal::max(metal::max(inst.corner_radii.x, inst.corner_radii.y), metal::max(inst.corner_radii.z, inst.corner_radii.w));
-    const float has_rail = metal::select(0.0F, uniforms.rail_width, (inst.flags & (overlay_border_flags_tabbed_rail | overlay_border_flags_stacked_rail)) != 0U);
-    const float corner_cutout = max_corner * (1.0F - M_SQRT1_2_F) + has_rail + aa_pad;
+    const uint rails = (inst.flags | uniforms.flags) & (overlay_border_flags_tabbed_rail | overlay_border_flags_stacked_rail);
+    const float rail_width = metal::select(0.0F, uniforms.rail_width, rails != 0U && inst.rail_span > 0.0F);
+    const float corner_cutout = overlay_corner_inset(max_corner, metal::min(half_size.x, half_size.y)) + aa_pad;
 
     const float2 outer_half = half_size + reach + glow_pad + aa_pad;
-    const float2 inner_half = metal::max(half_size - (inst.thickness - reach) - corner_cutout - glow_pad, float2(0.0F));
+    const float inset = metal::max(inst.thickness, rail_width + 0.5F * inst.thickness) - reach;
+    const float2 inner_half = metal::max(half_size - inset - corner_cutout - glow_pad, 0.0F);
     const uint2 corner = uint2((vertex_id >> 1U) ^ (vertex_id >> 2U), vertex_id >> 2U) & 1U;
     const float2 extent = metal::select(outer_half, inner_half, bool2(vertex_id & 1U));
     const float2 pixel = inst.bounds.xy + half_size + metal::select(-extent, extent, bool2(corner));
@@ -56,12 +61,12 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     const constant float4* const colors [[buffer(2)]]) -> half4 {
     const overlay_focus_border_instance inst = instances[in.instance_index];
     const float2 half_size = 0.5F * inst.bounds.zw;
-    const float2 local = in.pixel - (inst.bounds.xy + half_size);
+    const float2 local = in.point - (inst.bounds.xy + half_size);
 
     const float d_center = sdf_shape_distance(local, half_size, inst.corner_radii, true) + (0.5F * inst.thickness - focus_border_reach(inst.thickness, inst.alignment));
-    const float aa = overlay_aa_width(d_center, in.inv_pixel_scale);
+    const float aa = overlay_aa_width(d_center, in.points_per_pixel);
     const half stroke = half(sdf_aa_stroke(d_center, inst.thickness, aa));
-    const half glow = focus_border_glows(inst.glow_radius) ? overlay_compact_glow(metal::abs(d_center) - 0.5F * inst.thickness, inst.glow_radius) : 0.0H;
+    const half glow = overlay_compact_glow(metal::abs(d_center) - 0.5F * inst.thickness, focus_glow_extent(inst.glow_radius, uniforms));
 
     const uint flags = inst.flags | uniforms.flags;
     const bool reduce_transparency = (flags & overlay_border_flags_reduce_transparency) != 0U;
@@ -102,11 +107,12 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
             4.0F * half_size.x + 3.0F * half_size.y - edge.y,
             2.0F * half_size.x + half_size.y + edge.y)[2U * uint(across) + uint(metal::select(local.y, local.x, across) > 0.0F)];
         const float perimeter = metal::max(4.0F * (half_size.x + half_size.y), aa);
-        const float period = metal::max(uniforms.dash.x * metal::max(inst.thickness, aa), aa);
+        const float period = metal::max(uniforms.dash.x * inst.thickness, in.points_per_pixel);
         const float spacing = perimeter / metal::max(metal::round(perimeter / period), 1.0F);
         const float dash = metal::abs(metal::fract(arc / spacing + 0.5F) - 0.5F) * spacing;
         const float duty = uniforms.dash.y;
-        const half coverage = duty <= 0.0F ? 0.0H : duty >= 1.0F ? 1.0H : half(sdf_aa_fill(dash - spacing * (0.5F * duty), aa));
+        const float dash_aa = overlay_aa_width(dash, in.points_per_pixel);
+        const half coverage = duty >= 1.0F ? 1.0H : half(sdf_aa_stroke(dash, spacing * duty, dash_aa));
         return half4(primary, coverage);
     };
     const auto throbbing = [&](const half3 peak, const half level, const half rest) {
@@ -162,10 +168,10 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     }();
 
     const auto rail_coverage = [&] {
-        const float2 along = in.pixel - inst.bounds.xy;
+        const float2 along = in.point - inst.bounds.xy;
         const float2 edge_distance = half_size - metal::abs(local);
         const bool2 on_edge = (local.yx < 0.0F) && (edge_distance.yx <= edge_distance);
-        const bool2 rails = (uint2(inst.flags) & uint2(overlay_border_flags_tabbed_rail, overlay_border_flags_stacked_rail)) != 0U;
+        const bool2 rails = (uint2(flags) & uint2(overlay_border_flags_tabbed_rail, overlay_border_flags_stacked_rail)) != 0U;
         const float2 span_distance = metal::max(inst.rail_offset * inst.bounds.zw - along, along - (inst.rail_offset + inst.rail_span) * inst.bounds.zw);
         const float2 clipped = metal::select(float2(aa), span_distance, rails && on_edge);
         return half(sdf_aa_fill(metal::min(clipped.x, clipped.y), aa) * sdf_aa_stroke(d_center + 0.5F * uniforms.rail_width, uniforms.rail_width, aa));
@@ -174,7 +180,7 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
 
     const half hdr = half(1.0F + uniforms.hdr_boost);
     const half fade = half(metal::saturate(inst.progress));
-    const half3 stroke_rgb = metal::max(metal::mix(style.rgb, secondary, rail_mask) * hdr + dither_8bit_offset(in.pixel), half3(0.0H));
+    const half3 stroke_rgb = metal::max(metal::mix(style.rgb, secondary, rail_mask) * hdr + dither_8bit_offset(in.position.xy), half3(0.0H));
 
     const half base_alpha = overlay_effective_alpha(half(inst.primary_color.a), reduce_transparency);
     const half4 stroke_premul = premultiply(half4(stroke_rgb, base_alpha), metal::saturate(stroke * style.a + rail_mask));

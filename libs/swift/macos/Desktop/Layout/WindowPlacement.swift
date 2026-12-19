@@ -370,17 +370,20 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
         let clipped = obstacles.filter(\.isFiniteNonEmpty).map { obstacle in obstacle.insetBy(dx: -gap, dy: -gap).intersection(bounds) }.filter(\.isFiniteNonEmpty)
         let xs = Set([bounds.minX, bounds.maxX] + clipped.flatMap { rect in [rect.minX, rect.maxX] }).sorted()
         let ys = Set([bounds.minY, bounds.maxY] + clipped.flatMap { rect in [rect.minY, rect.maxY] }).sorted()
-        let spans = clipped.map { rect in (start: xs.partitioningIndex { x in x >= rect.minX }, end: xs.partitioningIndex { x in x >= rect.maxX }, top: rect.minY, bottom: rect.maxY) }
+        let events = Dictionary(
+            grouping: clipped.flatMap { rect in
+                let start = xs.partitioningIndex { x in x >= rect.minX }
+                let end = xs.partitioningIndex { x in x >= rect.maxX }
+                return [(y: rect.minY, start: start, end: end, change: 1), (y: rect.maxY, start: start, end: end, change: -1)]
+            }, by: \.y)
         let rank = { (rect: CGRect) in (rect.width * rect.height, -rect.minX, -rect.maxX, -rect.minY, -rect.maxY) }
-        return ys.adjacentPairs().reduce(into: (tops: Array(repeating: bounds.minY, count: xs.count - 1), best: CGRect?.none)) {
-            (state: inout (tops: [CGFloat], best: CGRect?), row: (CGFloat, CGFloat)) in
+        return ys.adjacentPairs().reduce(into: (coverage: Array(repeating: 0, count: xs.count), tops: Array(repeating: bounds.minY, count: xs.count - 1), best: CGRect?.none)) { state, row in
             let (top, bottom) = row
-            let changes = spans.lazy.filter { span in span.top < bottom && span.bottom > top }.reduce(into: Array(repeating: 0, count: xs.count)) {
-                (changes: inout [Int], span: (start: Int, end: Int, top: CGFloat, bottom: CGFloat)) in
-                changes[span.start] += 1
-                changes[span.end] -= 1
+            events[top]?.forEach { event in
+                state.coverage[event.start] += event.change
+                state.coverage[event.end] -= event.change
             }
-            state.tops = zip(state.tops, changes.dropLast().reductions(+)).map { previous, covering in covering == 0 ? previous : bottom }
+            state.tops = zip(state.tops, state.coverage.dropLast().reductions(+)).map { previous, covering in covering == 0 ? previous : bottom }
             state.best =
                 chain(state.tops, CollectionOfOne(bottom)).enumerated().reduce(into: (stack: [(start: Int, top: CGFloat)](), best: state.best)) {
                     (sweep: inout (stack: [(start: Int, top: CGFloat)], best: CGRect?), bar: (offset: Int, element: CGFloat)) in

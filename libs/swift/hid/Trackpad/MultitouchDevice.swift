@@ -135,13 +135,22 @@ public enum MultitouchDevice: Sendable {
         let registration = frames.register(handler)
         let registered: Result<Void, TrackpadError> = unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(.registrationFailed))
         try registered.get()
+        let stopped = Mutex(false)
         let close = { @Sendable in
-            let status = stop(device)
-            switch (status, isRunning(device)) {
-            case (KERN_SUCCESS, _), (kIOReturnNotOpen, false):
-                _ = unsafe unregister(device, frameCallback)
-                return true
-            default: return false
+            let readyToUnregister: Bool =
+                switch stopped.withLock({ $0 }) {
+                case true: true
+                case false:
+                    {
+                        let status = stop(device)
+                        let didStop = status == KERN_SUCCESS || (status == kIOReturnNotOpen && !isRunning(device))
+                        stopped.withLock { $0 = didStop }
+                        return didStop
+                    }()
+                }
+            return switch readyToUnregister {
+            case true: unsafe unregister(device, frameCallback)
+            case false: false
             }
         }
         let stream = StreamLease {

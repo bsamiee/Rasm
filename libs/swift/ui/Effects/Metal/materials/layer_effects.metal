@@ -64,9 +64,9 @@ struct Edt_line {
             const uint held = row < uniforms.height && slot + 1U < count && uint(site(slot + 1U).y) <= row ? slot + 1U : slot;
             const auto placed = [&]() {
                 const uint from = uint(site(held).x);
-                return count == 0U ? int2(INT_MAX) : int2(offset(from), int(row) - int(from));
+                return int2(offset(from), int(row) - int(from));
             };
-            const uint written = row < uniforms.height && offset(row) != 0 ? write(row, placed()) : row;
+            const uint written = row < uniforms.height && offset(row) != 0 ? write(row, count == 0U ? int2(INT_MAX) : placed()) : row;
             return row < uniforms.height ? self(self, written + 1U, held) : row;
         };
         return emit(emit, 0U, 0U);
@@ -96,11 +96,10 @@ static inline auto stroke_coverage(const float distance, const float width, cons
     constant shader_edt& uniforms [[buffer(0)]],
     device ushort* offsets [[buffer(1)]],
     const uint2 line [[thread_position_in_grid]]) {
-    const auto inside = [&](const uint step) {
-        return (float(source.read(uint2(line.y == 0U ? step : uniforms.width - 1U - step, line.x)).a) >= uniforms.alpha_threshold) != (uniforms.invert_mask != 0U);
-    };
+    const auto column = [&](const uint step) { return line.y == 0U ? step : uniforms.width - 1U - step; };
+    const auto inside = [&](const uint step) { return (float(source.read(uint2(column(step), line.x)).a) >= uniforms.alpha_threshold) != (uniforms.invert_mask != 0U); };
     const auto written = [&](const uint step, const ushort entry) {
-        offsets[2U * (line.x * uniforms.width + (line.y == 0U ? step : uniforms.width - 1U - step)) + line.y] = entry;
+        offsets[2U * (line.x * uniforms.width + column(step)) + line.y] = entry;
         return entry;
     };
     const auto walk = [&](const auto& self, const uint step, const ushort previous) -> ushort {
@@ -147,17 +146,26 @@ static inline auto stroke_coverage(const float distance, const float width, cons
     };
     const auto enabled = [&](const shader_layer_effect_flags flag) { return (styles.flags & flag) != 0U; };
     const auto layer = [&](const shader_layer_effect_flags flag, const float4 color, const auto coverage) { return enabled(flag) ? premultiply(color, coverage()) : float4(0.0F); };
-    const float4 shadow = layer(shader_layer_effect_flags_drop_shadow, float4(colors[0]), [&] { return shadow_coverage(shifted(styles.drop_shadow_offset), styles.drop_shadow_radius); });
-    const float4 glow = layer(shader_layer_effect_flags_outer_glow, float4(colors[2]), [&] { return (1.0F - inside) * glow_coverage(distance, styles.outer_glow_radius); });
+    const float4 shadow = layer(shader_layer_effect_flags_drop_shadow, float4(colors[0]), [&] {
+        return layer_coverage_falloff(shadow_coverage(shifted(styles.drop_shadow_offset), styles.drop_shadow_radius), styles.drop_shadow_falloff);
+    });
+    const float4 glow = layer(shader_layer_effect_flags_outer_glow, float4(colors[2]), [&] {
+        return (1.0F - inside) * layer_coverage_falloff(glow_coverage(distance, styles.outer_glow_radius), styles.outer_glow_falloff);
+    });
     const float4 backdrop = blend_normal_premul(shadow, glow);
     const float inner_shifted =
         enabled(shader_layer_effect_flags_inner_shadow) || enabled(shader_layer_effect_flags_satin) ? shadow_coverage(shifted(styles.inner_shadow_offset), styles.inner_shadow_radius) : 0.0F;
-    const float4 inner_shadow = layer(shader_layer_effect_flags_inner_shadow, float4(colors[1]), [&] { return inside * (1.0F - inner_shifted); });
-    const float4 inner_glow = layer(shader_layer_effect_flags_inner_glow, float4(colors[3]), [&] { return inside * glow_coverage(-distance, styles.inner_glow_radius); });
-    const float4 satin = layer(
-        shader_layer_effect_flags_satin, float4(colors[1]), [&] { return inside * metal::abs(inner_shifted - shadow_coverage(shifted(-styles.inner_shadow_offset), styles.inner_shadow_radius)); });
+    const float4 inner_shadow = layer(shader_layer_effect_flags_inner_shadow, float4(colors[1]), [&] { return inside * layer_coverage_falloff(1.0F - inner_shifted, styles.inner_shadow_falloff); });
+    const float4 inner_glow =
+        layer(shader_layer_effect_flags_inner_glow, float4(colors[3]), [&] { return inside * layer_coverage_falloff(glow_coverage(-distance, styles.inner_glow_radius), styles.inner_glow_falloff); });
+    const float4 satin = layer(shader_layer_effect_flags_satin, float4(colors[1]), [&] {
+        const float contrast = metal::abs(inner_shifted - shadow_coverage(shifted(-styles.inner_shadow_offset), styles.inner_shadow_radius));
+        return inside * layer_coverage_falloff(contrast, styles.inner_shadow_falloff);
+    });
     const float lighting = metal::dot(sample.yz, styles.facing);
-    const float4 bevel = layer(shader_layer_effect_flags_bevel, float4(colors[lighting >= 0.0F ? 5 : 6]), [&] { return inside * metal::abs(lighting) * glow_coverage(-distance, styles.bevel_depth); });
+    const float4 bevel = layer(shader_layer_effect_flags_bevel, float4(colors[lighting >= 0.0F ? 5 : 6]), [&] {
+        return inside * metal::abs(lighting) * layer_coverage_falloff(glow_coverage(-distance, styles.bevel_depth), styles.bevel_falloff);
+    });
     const float4 interior = blend_normal_premul(blend_normal_premul(blend_normal_premul(inner_shadow, inner_glow), satin), bevel);
     const float3 tinted = blend_normal_premul(base, float4(interior.rgb * base.a, interior.a)).rgb;
     const float4 styled = blend_normal_premul(backdrop, float4(tinted, base.a));

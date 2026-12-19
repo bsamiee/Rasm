@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/optics/warping.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
@@ -15,37 +15,41 @@ namespace {
 // --- [MAPS]
 
 inline auto traced(const device uchar* const record, const Map_parameters map, const float3 at, const float2 output, const float2 source) -> float3 {
-    const float side = metal::min(source.x, source.y);
     const auto plane_sample = [&](const metal_table_texture plane, const float2 point)
                                   __attribute__((always_inline)) { return sampled(plane, point, map.sampling, map.reach, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp); };
-    const auto st_map = [&] {
+    switch (map.kind) {
+    case coordinate_map_code_st_map: {
         const metal_table_texture coordinates = parameters_of<St_map_map_parameters>(record).coordinates;
         const float4 read = bilinear(coordinates, at.xy * float2(texture_extent(coordinates)) / output, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
         return float3(float2(read.x, 1.0F - read.y) * source, at.z * read.w);
-    };
-    const auto offsets = [&] {
+    }
+    case coordinate_map_code_offsets: {
         const Offsets_map_parameters parameters = parameters_of<Offsets_map_parameters>(record);
         const float4 shift = transform(parameters.gain) * plane_sample(parameters.plane, at.xy);
         return float3(at.xy + shift.xy, at.z * shift.w);
-    };
-    const auto gradient = [&] {
+    }
+    case coordinate_map_code_gradient: {
         const Gradient_map_parameters parameters = parameters_of<Gradient_map_parameters>(record);
         const auto height = [&](const float2 point) __attribute__((always_inline)) { return plane_sample(parameters.height, point).z; };
         const float2 slope = relief_slope(height, at.xy, 1.0F);
         const float4 plane = metal::is_null_texture(parameters.plane) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : plane_sample(parameters.plane, at.xy);
         return float3(at.xy + parameters.refraction * (plane.xy + transform(parameters.gain) * float3(slope, 1.0F)), at.z * plane.w);
-    };
-    const auto planar = [&] { return planar_point(transform(parameters_of<Planar_map_parameters>(record).homography), at.xy) * float3(1.0F, 1.0F, at.z); };
-    const auto reprojection = [&] {
+    }
+    case coordinate_map_code_composed:
+        return at;
+    case coordinate_map_code_planar:
+        return planar_point(transform(parameters_of<Planar_map_parameters>(record).homography), at.xy) * float3(1.0F, 1.0F, at.z);
+    case coordinate_map_code_reprojection: {
         const Reprojection_map_parameters parameters = parameters_of<Reprojection_map_parameters>(record);
         const Window from = lens_window(parameters.output, parameters.output_window);
         const Window into = lens_window(parameters.input, parameters.input_window);
         const float2 moved = reprojected(parameters.output, from, parameters.input, into, parameters.turn, at.xy);
         return present(moved) ? float3(moved, at.z) : float3(at.xy, 0.0F);
-    };
-    const auto displacement = [&] {
+    }
+    case coordinate_map_code_displacement: {
         const Displacement_map_parameters parameters = parameters_of<Displacement_map_parameters>(record);
         const device uchar* const field = payload_after<Displacement_map_parameters>(record);
+        const float side = metal::min(source.x, source.y);
         const float2 center = float2(parameters.center) * source;
         const float2 offset = (at.xy - center) / side;
         const auto move = [&]() -> float2 {
@@ -63,35 +67,16 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
             }
         };
         return float3(metal::fma(move() - offset, float2(side), at.xy), at.z);
-    };
-    const auto polar = [&] {
+    }
+    case coordinate_map_code_polar: {
         const Polar_map_parameters parameters = parameters_of<Polar_map_parameters>(record);
         return float3(polar_point(at.xy, source, parameters.center, parameters.inverse != 0U), at.z);
-    };
-    const auto shaken = [&] {
+    }
+    case coordinate_map_code_shaken: {
         const Shaken_map_parameters parameters = parameters_of<Shaken_map_parameters>(record);
         const float2 moved = transform(parameters.motion) * float3(at.xy, 1.0F);
         return float3(transform(parameters.placed) * float3(shaken_point(moved, source, parameters.shake, parameters.time), 1.0F), at.z);
-    };
-    switch (map.kind) {
-    case coordinate_map_code_st_map:
-        return st_map();
-    case coordinate_map_code_offsets:
-        return offsets();
-    case coordinate_map_code_gradient:
-        return gradient();
-    case coordinate_map_code_composed:
-        return at;
-    case coordinate_map_code_planar:
-        return planar();
-    case coordinate_map_code_reprojection:
-        return reprojection();
-    case coordinate_map_code_displacement:
-        return displacement();
-    case coordinate_map_code_polar:
-        return polar();
-    case coordinate_map_code_shaken:
-        return shaken();
+    }
     }
 }
 
@@ -148,11 +133,10 @@ auto warped_sample(const metal::texture2d<float, metal::access::sample> texture,
 [[kernel]] void warped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],
     const device uchar* const buffer [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
+    constant metal_grid_origin& origin [[buffer(1)]]) {
     constexpr metal::sampler linear_mirror(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
     const Warped_parameters parameters = *reinterpret_cast<const device Warped_parameters*>(buffer);
-    const uint2 position = grid_position(within, origin);
+    const uint2 position = grid_position(origin);
     const float2 pixel = float2(position) + 0.5F;
     const float2 destination = float2(texture_extent(output));
     const float2 source = float2(texture_extent(input));
@@ -216,19 +200,17 @@ auto warped_sample(const metal::texture2d<float, metal::access::sample> texture,
     output.write(gathered(gathered, float4(0.0F), float4(0.0F), step_after<Warped_parameters>(buffer), parameters.samples), position);
 }
 
-[[kernel]] void st_map(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const device uchar* const buffer [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
+[[kernel]] void st_map(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
     const St_map_parameters parameters = *reinterpret_cast<const device St_map_parameters*>(buffer);
-    const uint2 position = grid_position(within, origin);
+    const uint2 position = grid_position(origin);
     const float2 source = float2(parameters.width, parameters.height);
     const device uchar* const maps = step_after<St_map_parameters>(buffer);
     const auto encode = [source](const device uchar*, const Map_parameters, const float3 at) __attribute__((always_inline)) { return float4(at.x / source.x, 1.0F - at.y / source.y, at.zz); };
     output.write(mapped(maps + sizeof(metal_step_header), next_record(maps), float2(position) + 0.5F, float2(texture_extent(output)), source, 1.0F, encode), position);
 }
 
-[[kernel]] void fitted_edges(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Fitted_edges& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void fitted_edges(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Fitted_edges& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const metal_projection_parameters lens = parameters.lens;
     const float2 extent = extent_of(lens);
     const float along = float(position.x);

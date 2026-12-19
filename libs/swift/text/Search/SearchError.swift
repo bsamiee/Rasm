@@ -6,8 +6,8 @@ public import Foundation
 
 public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedError {
     public struct Limits: Equatable, Sendable {
-        public var nearest: Int
-        public var candidates: Int
+        public let nearest: Int
+        public let candidates: Int
 
         public init(nearest: Int = 8, candidates: Int = 100) {
             self.nearest = max(0, nearest)

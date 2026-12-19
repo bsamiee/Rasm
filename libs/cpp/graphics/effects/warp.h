@@ -82,7 +82,8 @@ typedef struct shader_mesh_warp {
 
 typedef struct shader_displacement {
     shader_coverage map;
-    float strength;
+    simd_float2 strength;
+    float radius;
     uint32_t photographic;
 } shader_displacement;
 
@@ -90,6 +91,8 @@ typedef struct shader_emboss {
     simd_float2 facing;
     float strength;
     float gray;
+    float radius;
+    float midpoint;
 } shader_emboss;
 
 typedef struct shader_pixel_sort {
@@ -113,5 +116,5 @@ static_assert(sizeof(shader_edge_curl) == 12U && alignof(shader_edge_curl) == 4U
 static_assert(sizeof(shader_liquify) == 32U && alignof(shader_liquify) == 8U);
 static_assert(sizeof(shader_mesh_warp) == 16U && alignof(shader_mesh_warp) == 8U);
 static_assert(sizeof(shader_displacement) == 64U && alignof(shader_displacement) == 16U);
-static_assert(sizeof(shader_emboss) == 16U && alignof(shader_emboss) == 8U);
+static_assert(sizeof(shader_emboss) == 24U && alignof(shader_emboss) == 8U);
 static_assert(sizeof(shader_pixel_sort) == 40U && alignof(shader_pixel_sort) == 4U);

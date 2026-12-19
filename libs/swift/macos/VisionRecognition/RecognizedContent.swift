@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import Foundation
+internal import ImageIO
 internal import NaturalLanguage
 internal import Vision
 
@@ -16,9 +17,24 @@ struct RecognitionGeometry: Sendable {
     let size: CGSize
     let region: NormalizedRect
 
+    init(_ image: CGImage, orientation: CGImagePropertyOrientation?, region: NormalizedRect) {
+        self.region = region
+        size =
+            switch orientation {
+            case .left, .leftMirrored, .right, .rightMirrored: CGSize(width: image.height, height: image.width)
+            default: CGSize(width: image.width, height: image.height)
+            }
+    }
+
     func quad(_ box: some QuadrilateralProviding) -> RecognitionQuad? {
-        let points = [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight].map { corner in corner.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft) }
-        return points.allSatisfy { $0.x.isFinite && $0.y.isFinite } ? RecognitionQuad(upperLeft: points[0], upperRight: points[1], lowerLeft: points[2], lowerRight: points[3]) : nil
+        func point(_ corner: NormalizedPoint) -> CGPoint? {
+            let point = corner.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft)
+            return point.x.isFinite && point.y.isFinite ? point : nil
+        }
+        return switch (point(box.topLeft), point(box.topRight), point(box.bottomLeft), point(box.bottomRight)) {
+        case (let upperLeft?, let upperRight?, let lowerLeft?, let lowerRight?): RecognitionQuad(upperLeft: upperLeft, upperRight: upperRight, lowerLeft: lowerLeft, lowerRight: lowerRight)
+        default: nil
+        }
     }
 
     func bounds(_ region: NormalizedRegion) -> CGRect? {

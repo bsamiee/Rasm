@@ -7,7 +7,6 @@ internal import Interface
 internal import OverlayLayout
 internal import QuartzCore
 internal import SwiftUI
-internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 

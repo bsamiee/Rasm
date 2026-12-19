@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/blend.h"
+#include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
@@ -10,7 +11,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
-#include "lighting.h"
 #include "transitions.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -207,14 +207,13 @@ static inline auto paired(const shader_whip_pan pan, const Pair_location locatio
     });
 }
 
-static inline auto folded_material(const shader_transition_material material,
-    const float4 pixel, const float2 axis, const float tilt, const float facing, const float crease) -> float4 {
+static inline auto folded_material(const shader_transition_material material, const float4 pixel, const float2 axis, const float tilt, const float facing, const float crease) -> float4 {
     const auto lit = [&] {
         const float3 normal(axis * tilt, facing);
         const float3 tangent(-axis.y, axis.x, 0.0F);
         const float3 straight = unpremultiply_translucent(pixel).rgb;
-        const Surface_lobes lobes = surface_lobes({normal, tangent, straight, float3(0.0F, 0.0F, 1.0F), material.roughness, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, float4(0.0F)});
-        const float3 direct = lit_lobe(lobes, material.light.direction) * material.light.color.rgb;
+        const auto lobes = shading::make_brdf_lobes(normal, tangent, float3(0.0F, 0.0F, 1.0F), {.base_color = packed_float3(straight), .roughness = material.roughness});
+        const float3 direct = shading::evaluate_brdf_lobe(lobes, material.light.direction) * material.light.color.rgb;
         const float visibility = 1.0F - material.occlusion * crease;
         const float3 shaded = visibility * metal::mix(direct * pixel.a, pixel.rgb, material.ambient);
         return float4(metal::mix(pixel.rgb, shaded, metal::abs(tilt)), pixel.a);
@@ -330,22 +329,24 @@ static inline auto paired(const shader_genie_warp warp, const Pair_location at, 
 template <typename Sources>
 static inline auto paired(const shader_crosswarp warp, const Pair_location at, const float p, const Sources sources) -> float4 {
     const float along = 0.5F + warp.direction * (at.uv.x - 0.5F);
-    const float bend = metal::sinpi(p) * warp.curvature * (at.uv.y - 0.5F);
-    const float edge = p + bend;
+    const float envelope = metal::sinpi(p);
+    const float bend = envelope * warp.curvature * (at.uv.y - 0.5F);
+    const float feather = metal::max(warp.feather * envelope, warp.pixel);
+    const float edge = metal::mix(-feather, 1.0F + feather, p) + bend;
     const float2 offset(warp.direction * (p - warp.compression * along + bend), 0.0F);
     const float2 from = at.uv - offset * p / (1.0F - warp.compression * p);
     const float2 to = at.uv + offset * (1.0F - p) / (1.0F - warp.compression * (1.0F - p));
-    const float feather = metal::max(0.09F * metal::sinpi(p), 1.5F / metal::max(at.extent.x, 1.0F));
     return pair_mix(sources, from, to, metal::smoothstep(-feather, feather, edge - along));
 }
 
 template <typename Sources>
 static inline auto paired(const shader_swirl swirl, const Pair_location at, const float p, const Sources sources) -> float4 {
-    const float2 point = (at.uv - 0.5F) * at.extent;
+    const float2 point = (at.uv - swirl.center) * at.extent;
     const float radius = swirl.radius * metal::min(at.extent.x, at.extent.y);
     const float factor = metal::saturate(1.0F - metal::fast::length(point) / radius);
-    const float angle = factor * factor * swirl.angle;
-    return pair_mix(sources, 0.5F + rotation(angle * p) * point / at.extent, 0.5F + rotation(angle * (p - 1.0F)) * point / at.extent, p);
+    const float angle = swirl.angle * metal::fast::powr(factor, swirl.falloff);
+    const auto rotated = [&](const float weight) { return swirl.center + rotation(angle * weight) * point / at.extent; };
+    return angle == 0.0F ? pair_mix(sources, at.uv, at.uv, p) : pair_mix(sources, rotated(p), rotated(p - 1.0F), p);
 }
 
 template <typename Sources>
@@ -356,8 +357,8 @@ static inline auto paired(const shader_pixelate pixel, const Pair_location at, c
 
 template <typename Sources>
 static inline auto paired(const shader_radial_sweep sweep, const Pair_location at, const float p, const Sources sources) -> float4 {
-    const float2 point = (at.uv - 0.5F) * at.extent;
-    const float angle = metal::fma(metal::precise::atan2(point.y, point.x), 1.0F / math_tau, 0.5F);
+    const float2 point = (at.uv - sweep.center) * at.extent;
+    const float angle = metal::all(point == 0.0F) ? 0.0F : metal::fract(sweep.direction * (metal::precise::atan2(point.y, point.x) - sweep.start) / math_tau);
     return pair_mix(sources, at.uv, at.uv, revealed(p, sweep.feather, angle));
 }
 

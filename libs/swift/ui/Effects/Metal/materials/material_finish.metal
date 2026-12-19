@@ -30,43 +30,42 @@ template <typename Pattern>
 static inline auto material_channels_at(
     const Pattern pattern, const Material_field field, const metal_display_encoding encoding, const Traced_location place, const Surface_material surface, const float2 ahead) -> float4 {
     const float opacity = surface.color.a * field.finish.opacity * place.coverage;
-    const float2 slope = ahead - surface.height;
+    const float2 slope = field.finish.relief_strength * (ahead - surface.height);
     const float2 span = float2(metal::fast::length(place.at.dx), metal::fast::length(place.at.dy));
-    const float3 normal = height_normal(slope, span);
-    const auto oriented = [&] {
-        const auto [axis, tangent, bitangent] = surface_frame(place.at);
-        return metal::float3x3(tangent, bitangent, axis) * normal;
-    };
-    const auto shaded = [&] {
-        const float variance = metal::length_squared(slope / metal::max(span, 1e-6F));
-        return pattern_color(pattern, surface, normal, variance, field, place.source);
-    };
+    const float4 relief = height_differential(slope, span);
     switch (shader_material_channels(material_channels)) {
     case shader_material_channels_lit:
-        return float4(shaded(), opacity);
+        return float4(pattern_color(pattern, surface, relief.xyz, relief.w, field, place.source), opacity);
     case shader_material_channels_properties:
         return float4(surface.height, surface.roughness, surface.metalness, opacity);
     case shader_material_channels_normal:
-        return float4(oriented(), opacity);
+        return float4(surface_frame(place.at) * relief.xyz, opacity);
     case shader_material_channels_base:
         return float4(display_encoded(surface.color.rgb, encoding), opacity);
     }
 }
 
-static inline auto traced(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel) -> Traced_location {
+static inline auto traced(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel, const shader_surface_finish finish) -> Traced_location {
     const uint2 last = texture_extent(positions) - 1U;
     const float4 p = positions.read(pixel);
     const auto step = [&](const uint2 axis) {
         const float4 next = metal::all(pixel + axis <= last) ? positions.read(pixel + axis) : float4(0.0F);
         const auto retraced = [&] {
             const float4 back = positions.read(pixel - metal::min(pixel, axis));
-            return back.w > 0.0F ? p.xyz - back.xyz : float3(0.0F);
+            return back.w > 0.0F && present(back.xyz) ? p.xyz - back.xyz : float3(0.0F);
         };
-        return float4(next.w > 0.0F ? next.xyz - p.xyz : retraced(), next.w);
+        const bool joined = next.w > 0.0F && present(next.xyz);
+        return float4(joined ? next.xyz - p.xyz : retraced(), float(joined));
     };
     const float4 right = step(uint2(1U, 0U));
     const float4 below = step(uint2(0U, 1U));
-    return {{p.xyz, right.xyz, below.xyz}, float4(0.0F, 0.0F, 0.0F, 1.0F), p.w, float2(right.w, below.w) > 0.0F};
+    const float coverage = present(p) ? p.w : 0.0F;
+    return {
+        {p.xyz * finish.projected_scale + finish.origin.xyz, right.xyz * finish.projected_scale, below.xyz * finish.projected_scale},
+        float4(0.0F, 0.0F, 0.0F, 1.0F),
+        coverage,
+        float2(right.w, below.w) > 0.0F
+    };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -93,7 +92,7 @@ template <typename Pattern, Placement Mode>
         const float4 under = Mode == Placement::layered ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);
         return {{field.finish.origin.xyz + float3((float2(at) + 0.5F) * scale, 0.0F), float3(scale, 0.0F, 0.0F), float3(0.0F, scale, 0.0F)}, under, 1.0F, bool2(true)};
     };
-    const auto located = [&](const uint2 at) -> Traced_location { return Mode == Placement::projected ? traced(positions, metal::min(at, texture_extent(positions) - 1U)) : planar(at); };
+    const auto located = [&](const uint2 at) -> Traced_location { return Mode == Placement::projected ? traced(positions, metal::min(at, texture_extent(positions) - 1U), field.finish) : planar(at); };
     const auto surfaced = [&](const Traced_location place) {
         return place.coverage > 0.0F ? pattern(field, place.at, place.source) : field.built(float4(0.0F), 0.0F, float2(1.0F, 0.0F), field.finish.roughness);
     };
@@ -189,15 +188,12 @@ INSTANTIATE_KERNEL("layered_thin_film", material, Thin_film, Placement::layered)
     const float4 height = geometry.read(pixel);
     const float4 ahead = clamped(geometry, int2(pixel) + int2(1, 0));
     const float4 top = clamped(geometry, int2(pixel) + int2(0, 1));
-    const float2 difference = float2(ahead.x - height.x, top.x - height.x) * record.height;
-    const bool oriented = record.normals != 0U;
-    const float scale = field.finish.scale;
-    const float3 normal = oriented ? safe_normalize(height.xyz) : height_normal(difference, float2(scale));
-    const float variance = oriented ? 0.5F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)) : metal::length_squared(difference / scale);
+    const float4 relief = record.normals != 0U ? float4(safe_normalize(height.xyz), 0.5F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)))
+                                               : height_differential(float2(ahead.x - height.x, top.x - height.x) * record.height * field.finish.relief_strength, float2(field.finish.scale));
     const float4 source = unpremultiply(base.read(pixel));
     const float4 color = float4(display_decoded(source.rgb, record.source), source.a);
     const Surface_material surface = field.built(color, height.x, float2(1.0F, 0.0F), field.finish.roughness);
-    const float3 lit = metal::mix(color.rgb, finish_color(surface, normal, variance, field), field.finish.opacity);
+    const float3 lit = metal::mix(color.rgb, finish_color(surface, relief.xyz, relief.w, field), field.finish.opacity);
     output.write(premultiply(float4(display_encoded(lit, record.destination), color.a)), pixel);
 }
 

@@ -74,7 +74,8 @@ internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBindi
 }
 
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
-    internal long WorkUnits { get; init; } = 1L;
+    internal long WorkUnits { get; init => field = long.Max(1, value); } = 1L;
+    internal bool SupportsRegions { get; init; } = true;
     internal Option<MTLSize> Tile { get; init; }
     internal Option<nuint> ThreadgroupMemory { get; init; }
     internal (int Width, int Height) Block { get; init; } = (1, 1);

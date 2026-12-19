@@ -147,7 +147,7 @@ public enum ParticleLayers: Sendable {
 
         init(count: UInt64, device: any MTLDevice, options: MTLResourceOptions) throws(RenderingError) {
             try RenderingError.require(1...(UInt64(1) << (UInt32.bitWidth - 2)) ~= count, .parameters)
-            halfSlots = max(DescendingKeySort.minimumLength, 1 << (Int.bitWidth - (Int(count) - 1).leadingZeroBitCount))
+            halfSlots = DescendingKeySort.paddedLength(for: Int(count))
             drawOffset = 2 * halfSlots * MemoryLayout<SIMD2<UInt32>>.stride
             countsOffset = drawOffset + MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride
             dispatchOffset = countsOffset + MemoryLayout<SIMD2<UInt32>>.stride
@@ -206,14 +206,16 @@ public enum ParticleLayers: Sendable {
 
     public static func imageMorph(
         from source: any MTLTexture, to target: any MTLTexture, destination: any MTLTexture, spacing: Float, radius: Float, progress: Float, turbulence: Float, into graph: inout PassGraph,
-        shrink: Float = 0.3, seed: UInt32 = 0, correspondence: ImageCorrespondence = .aligned
+        shrink: Float = 0.3, seed: UInt32 = 0, correspondence: ImageCorrespondence = .aligned, turbulenceScale: Float = 0.12
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let images = [source, target]
         try destination.validateField(inputs: images, device: device, matchingSize: false)
         try validateImageTextures(images, device: device)
         try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
-        try RenderingError.require(0...1 ~= spacing && spacing > 0 && 0...1 ~= radius && radius > 0 && progress.isFinite && turbulence.isFinite && 0...1 ~= shrink, .parameters)
+        try RenderingError.require(
+            0...1 ~= spacing && spacing > 0 && 0...1 ~= radius && radius > 0 && progress.isFinite && turbulence.isFinite && 0...1 ~= shrink && turbulenceScale.isFinite && turbulenceScale > 0,
+            .parameters)
         let extent = SIMD2(destination.width, destination.height)
         let side = Float(min(extent.x, extent.y))
         let spacing = max(1, Int((spacing * side).rounded()))
@@ -265,8 +267,8 @@ public enum ParticleLayers: Sendable {
         case 0: try draw(functions, destination: destination, vertices: imageParticleVertices, instances: 0, buffers: [], into: &graph)
         default:
             let particles = try device.buffer(of: SIMD4<Float>.self, count: 2 * pairing.count, label: "ImageParticles.Points")
-            let parameters = SIMD2(pairing.halfSlots, seed)
-            let motion = SIMD4(min(max(0, progress), 1), turbulence * side, radius * side, shrink)
+            let motion = ImageParticleMotionRecord(
+                progress: min(max(0, progress), 1), excursion: turbulence * side, radius: radius * side, shrink: shrink, turbulenceScale: turbulenceScale, slots: pairing.halfSlots, seed: seed)
             let viewport = try graph.scratch.allocate(layout.pixels).binding
             let function = "image_particles"
             let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .uint32(pairing.mode.rawValue)])
@@ -275,8 +277,7 @@ public enum ParticleLayers: Sendable {
             let sortPasses = pairing.dynamic.map { sortImagePoints(images, keys: $0.keys, order: $0.order, minimumAlpha: $0.minimumAlpha, layout: layout, groupWidth: UInt32(group.width)) } ?? []
             let dispatchGrid: Pass.Grid = pairing.dynamic.map { .indirect(arguments: $0.keys.buffer, offset: $0.keys.dispatchOffset) } ?? .threads(grid)
             let evaluate = Pass(
-                pipeline: pipeline, bindings: Pass.bindings(images, buffers: [.buffer(particles), .value(layout.grids), .value(layout.bounds), .value(motion), .value(parameters), pairing.argument]),
-                grid: dispatchGrid)
+                pipeline: pipeline, bindings: Pass.bindings(images, buffers: [.buffer(particles), .value(layout.grids), .value(layout.bounds), .value(motion), pairing.argument]), grid: dispatchGrid)
             try EffectLibrary.encode(sortPasses + [evaluate], into: &graph, label: function)
             try draw(
                 functions, destination: destination, vertices: imageParticleVertices, instances: pairing.count, buffers: [.buffer(particles), viewport], into: &graph,
@@ -477,7 +478,7 @@ public enum ParticleLayers: Sendable {
                 scope.setArgumentTable(table, atStages: .vertex)
                 switch indirect {
                 case let arguments?: try scope.drawPrimitives(primitiveType: primitive, indirectBuffer: arguments.buffer, indirectOffset: arguments.offset)
-                case nil: scope.drawPrimitives(primitiveType: primitive, vertexStart: 0, vertexCount: vertices, instanceCount: instances)
+                case nil: scope.encoder.drawPrimitives(primitiveType: primitive, vertexStart: 0, vertexCount: vertices, instanceCount: instances)
                 }
             }
         }

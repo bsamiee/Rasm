@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/optics/diffraction.h"
 #include "graphics/shading/aperture.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -44,8 +44,8 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void diffraction_iris(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Diffraction_iris_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void diffraction_iris(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Diffraction_iris_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const int side = int(output.get_width());
     const float2 corner = float2(int2(position) - side / 2);
     const float sign = 1.0F - 2.0F * float((position.x + position.y) % 2U);
@@ -55,9 +55,8 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
 [[kernel]] void diffraction_lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> spectrum [[texture(1)]],
     constant Diffraction_lines& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 position = grid_position(origin);
     const int2 size = int2(parameters.block.width, parameters.block.height);
     const int2 center = (size - 1) / 2;
     const float scale = parameters.matching.read(uint2(position.x, 0)).w;
@@ -75,9 +74,8 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
     metal::texture2d<float, metal::access::read> spectrum [[texture(1)]],
     metal::texture2d<float, metal::access::read> sums [[texture(2)]],
     constant Diffraction_lines& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 position = grid_position(origin);
     const int2 at = int2(position) + int2(parameters.block.left, parameters.block.top);
     const int2 size = int2(parameters.block.width, parameters.block.height);
     const int2 offset = at - (size - 1) / 2;
@@ -89,16 +87,20 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
         const float4 matching = parameters.matching.read(uint2(row, 0));
         return normalization > 0.0F ? matching.rgb * (diffract(axis(matching.w, offset.x), axis(matching.w, offset.y)) / normalization) : float3(0.0F);
     };
-    const auto light = [&](const thread auto& self, const uint row, const float3 sum) -> float3 { return row < rows ? self(self, row + 1U, sum + line(row)) : sum; };
-    output.write(float4(light(light, 0U, float3(0.0F)), float(metal::all(offset == 0))), position);
+    const float3 light = fold(0U, rows, 1U, float3(0.0F), [&](const uint row, const float3 sum) { return sum + line(row); });
+    output.write(float4(light, float(metal::all(offset == 0))), position);
 }
 
-[[kernel]] void spectral_gain(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Spectral_gain& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const int2 size = int2(parameters.width, int(output.get_height()));
+[[kernel]] void spectral_gain(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Spectral_gain& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const int2 at = int2(position);
-    const float2 frequency = float2(metal::select(at, at - size, at > size / 2)) / float2(size);
-    const float ratio = metal::length_squared(float3(frequency, parameters.knee)) / metal::length_squared(float2(1.0F / float(metal::max(size.x, size.y)), parameters.knee));
-    output.write(float4(metal::all(at == 0) ? 0.0F : metal::fast::powr(ratio, -parameters.exponent / 4.0F), parameters.coverage, 0.0F, 0.0F), position);
+    const auto response = [&] {
+        const int2 size = int2(parameters.width, int(output.get_height()));
+        const float2 frequency = float2(metal::select(at, at - size, at > size / 2)) / float2(size);
+        const float ratio = metal::length_squared(float3(frequency, parameters.knee)) / metal::length_squared(float2(1.0F / float(metal::max(size.x, size.y)), parameters.knee));
+        return metal::fast::powr(ratio, -parameters.exponent / 4.0F);
+    };
+    output.write(float4(metal::all(at == 0) ? 0.0F : response(), parameters.coverage, 0.0F, 0.0F), position);
 }
 
 [[kernel]] void spread_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -106,8 +108,8 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
     metal::texture2d<float, metal::access::sample> coarse_input [[texture(2)]],
     metal::texture2d<float, metal::access::sample> coarse_convolved [[texture(3)]],
     metal::texture2d<float, metal::access::read> spread [[texture(4)]],
-    metal::texture2d<float, metal::access::read> mean [[texture(5)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> mean [[texture(5)]]) {
+    const uint2 position = grid_position();
     const uint2 spread_size(spread.get_width(), spread.get_height());
     const float4 center = spread.read((spread_size - 1U) / 2U);
     const float area = float(spread_size.x) * float(spread_size.y);

@@ -24,8 +24,11 @@
 
 [[kernel]] void field_jump_flood_resolve(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<short, metal::access::read> labels [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {
-    const int2 distances = seed_distances_squared(int2(gid), labels.read(gid));
-    const float diagonal_squared = metal::length_squared(float2(texture_extent(labels)));
-    const float2 distance = metal::fast::sqrt(metal::select(float2(distances), float2(diagonal_squared), distances == INT_MAX));
-    output.write(float4(distance.x - distance.y, distance, 1.0F), gid);
+    const int4 nearest = int4(labels.read(gid));
+    const bool inside = metal::all(nearest.xy == int2(gid));
+    const int2 opposite = inside ? nearest.zw : nearest.xy;
+    const int2 delta = int2(gid) - opposite;
+    const float squared = opposite.x >= 0 ? float(delta.x * delta.x + delta.y * delta.y) : metal::length_squared(float2(texture_extent(labels)));
+    const float distance = metal::fast::sqrt(squared);
+    output.write(float4(inside ? float3(-distance, 0.0F, distance) : float3(distance, distance, 0.0F), 1.0F), gid);
 }

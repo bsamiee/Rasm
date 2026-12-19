@@ -116,8 +116,8 @@ struct CommandInventory: Sendable {
                         let built = Dictionary(
                             uniqueKeysWithValues: commands.map { command in
                                 let display = command.presentation
-                                let title = CommandInventory.localized(display.title, in: locale)
-                                let subtitle = display.subtitle.map { CommandInventory.localized($0, in: locale) }
+                                let title = display.title.resolved(in: locale)
+                                let subtitle = display.subtitle?.resolved(in: locale)
                                 return (command.id, SearchableCandidate(title: title, keywords: display.keywords, subtitle: subtitle))
                             })
                         cache[locale] = built
@@ -197,7 +197,7 @@ struct CommandInventory: Sendable {
                 candidates[command.id]
                     ?? {
                         let display = command.presentation
-                        return SearchableCandidate(title: Self.localized(display.title, in: locale), keywords: display.keywords, subtitle: display.subtitle.map { Self.localized($0, in: locale) })
+                        return SearchableCandidate(title: display.title.resolved(in: locale), keywords: display.keywords, subtitle: display.subtitle?.resolved(in: locale))
                     }()
             }
         }
@@ -205,12 +205,6 @@ struct CommandInventory: Sendable {
 
     func recording(_ id: CommandID, in recent: [CommandID], limit: Int) -> [CommandID] {
         Array(chain(CollectionOfOne(id), recent).lazy.filter { self[$0]?.presentation.recordsRecent == true }.uniqued().prefix(max(0, limit)))
-    }
-
-    private static func localized(_ text: LocalizedStringResource, in locale: Locale) -> String {
-        var text = text
-        text.locale = locale
-        return String(localized: text)
     }
 }
 
