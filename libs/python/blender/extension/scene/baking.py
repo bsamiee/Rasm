@@ -14,7 +14,7 @@ import msgspec.structs
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ..commands.native import called, Setting
-from ..data.ids.ownership import copied_block, kept_block
+from ..data.ids.ownership import copied_block, kept_block, retained
 from ..data.lifecycle.identity import Identity
 from ..data.rna.paths import id_data, id_path, struct_at
 from ..data.rna.restoration import temporary
@@ -22,7 +22,7 @@ from ..errors import attempt
 from ..nodes.graph import RESULT
 from ..nodes.groups import built
 from ..nodes.interface import Interface, Socket
-from ..nodes.reconcile import reconciled
+from ..nodes.reconcile import NodeGroup, reconciled
 from ..nodes.sockets import new_group, socket_at
 from ..nodes.terms import broadcast_term, Expr, Term
 from ..nodes.trees import created, group_set, linked_sockets, tree_of
@@ -70,13 +70,10 @@ def baked(
     normal_space: "rna_enums.NormalSpaceItems" = "TANGENT",
     clear: bool = False,
 ) -> Outcome[bpy.types.Image]:
-    """Bakes into an initialized image, including UDIM tiles, using the receiver's named UV.
+    """Bakes a native pass or emitted field into an image using the named receiver UV.
 
-    A native pass samples the existing material. A Field or material-to-output
-    map routes the sampled material through emission. Use a float Non-Color image
-    for numeric fields with an encoding for signed values. Cycles reads scene
-    sampling, margin and normal swizzle. Clear applies to the entire destination
-    when the native operator starts.
+    Cycles reads scene sampling, margins, and normal swizzle. Clearing applies
+    to all destination tiles. Use float Non-Color and encode signed fields.
 
     Returns:
         The destination image, or the setup or bake failure.
@@ -131,19 +128,19 @@ def baked(
 
 
 def _mounted(scope: ExitStack, receiver: bpy.types.Object, image: bpy.types.Image, donors: tuple[bpy.types.Object, ...] | None, route: bpy.types.ShaderNodeTree | _Sockets | None, /) -> Outcome[None]:
-    objects = (receiver, *(donors or ())) if route is not None else (receiver,)
+    placements = ((receiver, image), *((donor, None) for donor in donors or () if route is not None))
 
     def prepare(groups: tuple[tuple[bpy.types.MaterialSlot, ...], ...], /) -> Outcome[None]:
-        jobs = tuple((slot, (slot.material, destination)) for slots, destination in zip(groups, (image, *(None for _ in groups[1:])), strict=True) for slot in slots)
-        materials = tuple(dict.fromkeys(key for _, key in jobs))
+        rows = tuple((slot, (slot.material, target)) for slots, (_, target) in zip(groups, placements, strict=True) for slot in slots)
+        materials = tuple(dict.fromkeys(key for _, key in rows))
 
         def mount(copies: tuple[bpy.types.Material, ...], /) -> None:
             replacements = dict(zip(materials, copies, strict=True))
-            seq.iter(lambda job: temporary(scope, job[0], link="OBJECT", material=replacements[job[1]]))(jobs)
+            seq.iter(lambda row: temporary(scope, row[0], link="OBJECT", material=replacements[row[1]]))(rows)
 
-        return accumulated(_material(scope, original, route if destination is None or donors is None else None, destination) for original, destination in materials).map(mount)
+        return accumulated(_material(scope, original, route if target is None or donors is None else None, target) for original, target in materials).map(mount)
 
-    return accumulated(_slots(scope, obj) for obj in objects).bind(prepare)
+    return accumulated(_slots(scope, obj) for obj, _ in placements).bind(prepare)
 
 
 def _slots(scope: ExitStack, owner: bpy.types.Object, /) -> Outcome[tuple[bpy.types.MaterialSlot, ...]]:
@@ -163,15 +160,16 @@ def _shader(scope: ExitStack, field: Field, /) -> Outcome[bpy.types.ShaderNodeTr
     kind = bpy.types.ShaderNodeTree
     shader = Expr.of(bpy.types.ShaderNodeEmission, broadcast_term(field.value, bpy.types.NodeSocketColor), 1.0, socket_type=bpy.types.NodeSocketShader)
 
-    def emitted(tree: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.ShaderNodeTree]:
-        isolated = msgspec.structs.replace(field.identity, manifest=msgspec.structs.replace(field.identity.manifest, id=f"_bake_{tree.session_uid}"))
-        return reconciled(group, tree, isolated, scope=Some(scope)).map(lambda _: tree)
+    def held(group: NodeGroup) -> Outcome[bpy.types.ShaderNodeTree]:
+        with ExitStack() as edits:
 
-    match built("bake_field", Interface(outputs=(Socket(key=RESULT, kind=shader.socket_type),)), {RESULT: shader}, kind):
-        case Ok(group):
-            return kept_block(new_group(kind, group.name), emitted, Some(scope))
-        case Error(fault):
-            return Error(fault)
+            def emitted(tree: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.ShaderNodeTree]:
+                isolated = msgspec.structs.replace(field.identity, manifest=msgspec.structs.replace(field.identity.manifest, id=f"_bake_{tree.session_uid}"))
+                return reconciled(group, tree, isolated, scope=Some(edits)).map(lambda _: tree)
+
+            return retained(kept_block(new_group(kind, group.name), Ok, Some(edits)).bind(emitted), edits, Some(scope))
+
+    return built("bake_field", Interface(outputs=(Socket(key=RESULT, kind=shader.socket_type),)), {RESULT: shader}, kind).bind(held)
 
 
 def _material(scope: ExitStack, original: bpy.types.Material | None, route: bpy.types.ShaderNodeTree | _Sockets | None, image: bpy.types.Image | None, /) -> Outcome[bpy.types.Material]:

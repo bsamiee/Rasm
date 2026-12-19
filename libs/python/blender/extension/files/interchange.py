@@ -3,9 +3,8 @@
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from enum import auto, Enum
-from functools import partial
+from functools import partial, reduce
 from importlib import import_module
-from itertools import starmap
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, Self, TYPE_CHECKING
@@ -21,7 +20,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.fields import label
 from rasm.records.stores import files_copied
 
-from ..commands.native import called, dotted, Operation, Setting
+from ..commands.native import called, dotted, Operation, operator_type, Setting
 from ..commands.operators import Operator
 from ..data.ids.ownership import retained
 from ..data.lifecycle.identity import Identity, Key
@@ -34,10 +33,6 @@ from .sessions import edited, restored
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_USD_PREVIEW = MappingProxyType({"export_materials": True, "generate_preview_surface": True, "generate_materialx_network": False})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -220,13 +215,11 @@ def importer_configured(
             return configure(collection)
 
 
-def _with_preview[T](subject: object, run: Callable[[], Outcome[T]], /, *, enabled: bool, renamed_uv: bool | None = None) -> Outcome[T]:
-    if not enabled:
-        return run()
-    projections: list[Outcome[bool]] = []
+def _with_preview[T](subject: object, run: Callable[[], Outcome[T]], /, *, retain_materialx: bool, renamed_uv: bool) -> Outcome[T]:
+    projections: list[Outcome[None]] = []
     with ExitStack() as scope:
         return (
-            attempt(subject, lambda: import_module(".materialx", __package__).export_hook(renamed_uv=renamed_uv, report=projections.append))
+            attempt(subject, lambda: import_module(".preview", __package__).export_hook(renamed_uv=renamed_uv, retain_materialx=retain_materialx, report=projections.append))
             .bind(partial(registered_class, scope))
             .bind(lambda _: paired(run(), accumulated(projections)).map(lambda results: results[0]))
         )
@@ -234,9 +227,23 @@ def _with_preview[T](subject: object, run: Callable[[], Outcome[T]], /, *, enabl
 
 def exported(operator: Operation, collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, **params: Setting) -> Outcome[Path]:
     """Exports a collection using the native operator and completes the requested OpenPBR preview."""
-    run = partial(called, operator, {"filepath": str(path), "collection": collection.name, **params}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer)))
-    preview = dotted(operator) == dotted(bpy.ops.wm.usd_export) and all(starmap(params.get, _USD_PREVIEW.items()))
-    return _with_preview(path, run, enabled=preview, renamed_uv=bool(params.get("rename_uvmaps", True))).map(lambda _: path)
+    override = Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))
+    values: dict[str, Setting] = {"filepath": str(path), "collection": "" if collection == scene.collection else collection.name, **params}
+    run = partial(called, operator, values, override=override)
+    if dotted(operator) != dotted(bpy.ops.wm.usd_export):
+        return run().map(lambda _: path)
+
+    def projected(definition: bpy.types.Struct, /) -> Outcome[Path]:
+        def enabled(name: str, /) -> bool:
+            prop = definition.properties[name]
+            return bool(values.get(name, prop.default)) if isinstance(prop, bpy.types.BoolProperty) else False
+
+        if enabled("export_materials") and enabled("generate_preview_surface"):
+            export = partial(called, operator, {**values, "generate_materialx_network": True}, override=override)
+            return _with_preview(path, export, retain_materialx=enabled("generate_materialx_network"), renamed_uv=enabled("rename_uvmaps")).map(lambda _: path)
+        return run().map(lambda _: path)
+
+    return operator_type(operator).bind(projected)
 
 
 def usd_exported(
@@ -259,24 +266,35 @@ def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, v
 
 
 def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, exporter: Option[str] = NOTHING) -> Outcome[None]:
-    """Runs the collection's configured exporters through `collection.export_all`, or one named exporter."""
+    """Runs the collection's configured exporters in order, or runs one by name."""
     override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
+    operator = bpy.ops.collection.exporter_export
 
-    def includes_preview(items: tuple[bpy.types.CollectionExport, ...], /) -> bool:
-        return any(
-            operator_id(settings) == dotted(bpy.ops.wm.usd_export) and all(getattr(settings, member) for member in _USD_PREVIEW) for item in items if (settings := item.export_properties) is not None
-        )
+    def settings(index: int, /) -> Struct | None:
+        props = collection.exporters[index].export_properties
+        if props is not None and operator_id(props) == dotted(bpy.ops.wm.usd_export) and all(getattr(props, name) for name in ("export_materials", "generate_preview_surface")):
+            return props
+        return None
 
-    def run(operator: Operation, items: tuple[bpy.types.CollectionExport, ...], /, **params: Setting) -> Outcome[None]:
-        return _with_preview(collection, partial(called, operator, params, override=override), enabled=includes_preview(items)).map(lambda _: None)
+    def export(index: int, /) -> Outcome[None]:
+        run = partial(called, operator, {"index": index}, override=override)
+        props = settings(index)
+        if props is None:
+            return run().map(lambda _: None)
+        retain, renamed = (bool(getattr(props, name)) for name in ("generate_materialx_network", "rename_uvmaps"))
+        with ExitStack() as temporary:
+            changed = Ok(None) if retain else edited(temporary, props, {"generate_materialx_network": True})
+            return changed.bind(lambda _: _with_preview(collection, run, retain_materialx=retain, renamed_uv=renamed)).map(lambda _: None)
+
+    def export_all() -> Outcome[None]:
+        indices = range(len(collection.exporters))
+        if all(settings(index) is None for index in indices):
+            return called(bpy.ops.collection.export_all, {}, override=override).map(lambda _: None)
+        return reduce(lambda result, index: result.bind(lambda _: export(index)), indices, Ok(None))
 
     return exporter.map(
-        lambda name: (
-            Ok(collection.exporters.find(name))
-            .filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name))
-            .bind(lambda index: run(bpy.ops.collection.exporter_export, (collection.exporters[index],), index=index))
-        )
-    ).default_with(lambda: run(bpy.ops.collection.export_all, tuple(collection.exporters)))
+        lambda name: Ok(collection.exporters.find(name)).filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name)).bind(export)
+    ).default_with(export_all)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""RNA property definitions, their kinds, stored values, native writes, and Blender 5.4 host write ordering."""
+"""RNA property definitions, their kinds, stored values, native writes, and host write ordering."""
 
 from base64 import b64encode
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -379,12 +379,7 @@ class Descriptor(msgspec.Struct, Generic[P_co], frozen=True, kw_only=True):  # r
         def prepared() -> Outcome[object]:
             match self.prop, value:
                 case bpy.types.FloatProperty() as real, _:
-                    bounds = (getattr(owner, "min_value", None), getattr(owner, "max_value", None)) if isinstance(owner, bpy.types.NodeTreeInterfaceSocket) and name == "default_value" else ()
-                    match bounds:
-                        case float(low), float(high):
-                            limits = (low, high)
-                        case _:
-                            limits = None
+                    limits = self.float_bounds(owner, real)
                     return converted_value(value, float | tuple[float, ...], real).bind(partial(self.quantized, real, limits=limits)).map(lambda target: target if target.ndim else float(target))
                 case bpy.types.IntProperty() as integer, _:
                     bounded = Annotated[int, self.meta]
@@ -417,6 +412,25 @@ class Descriptor(msgspec.Struct, Generic[P_co], frozen=True, kw_only=True):  # r
             return assign(owner, name, native).map_error(refused)
 
         return prepared().bind(placed).map(lambda _: Some(prior))
+
+    @staticmethod
+    def float_bounds(owner: Native, prop: bpy.types.FloatProperty, /) -> tuple[float, float]:
+        """Resolve live socket limits before using the static RNA range.
+
+        A standard scalar socket can store a full float even when its factor
+        slider spans zero to one. Group interfaces carry their own bounds.
+
+        Returns:
+            The minimum and maximum values available for this member.
+        """
+        match owner, prop.identifier:
+            case bpy.types.NodeSocketStandard(type="VALUE"), "default_value":
+                full = float(numpy.finfo(numpy.float32).max)
+                return (0.0 if prop.subtype == "UNSIGNED" else -full, full)
+            case bpy.types.NodeTreeInterfaceSocket(), "default_value":
+                return getattr(owner, "min_value", prop.hard_min), getattr(owner, "max_value", prop.hard_max)
+            case _:
+                return prop.hard_min, prop.hard_max
 
     @staticmethod
     @numpy.errstate(over="ignore")
@@ -550,7 +564,7 @@ def scalar_value(value: object, /) -> Scalar:
 
 
 def publish_rna(key: MessageKey | Descriptor, /) -> None:
-    """Publishes a Blender 5.4 RNA message-bus notification for a descriptor or typed RNA key."""
+    """Publishes a RNA message-bus notification for a descriptor or typed RNA key."""
     target: bpy.types.Property | bpy.types.Struct | tuple[bpy.types.Struct, str]
     match key:
         case Descriptor():

@@ -82,7 +82,7 @@ class ExpressionNamespace:
 
 
 def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
-    """Lowers root expressions via iterative topological DAG ordering with O(V) structural-hash memoization and 5.4 zone-pair extraction."""
+    """Lowers expressions into one graph, sharing value nodes and preserving private occurrences."""
 
     @cache
     def child_exprs(expr: Expr) -> tuple[Expr, ...]:

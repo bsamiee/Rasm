@@ -1,7 +1,8 @@
 """Owned node groups built from expressions and callable bodies."""
 
 from collections.abc import Callable, Mapping
-from functools import cached_property, partial
+from contextlib import ExitStack
+from functools import partial
 import inspect
 from types import MappingProxyType
 from typing import get_args, get_origin, get_type_hints, Protocol, TYPE_CHECKING, TypeIs
@@ -12,16 +13,18 @@ from expression.extra.result import catch
 import msgspec
 from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
-from rasm.records.faults import accumulated, Fault, Outcome
+from rasm.records.faults import accumulated, Fault, Outcome, typed
 
 from ..commands.native import called
+from ..data.ids.ownership import retained
 from ..data.lifecycle.identity import Identity, Key
+from ..data.rna.descriptors import Scalar, Value, written
 from ..errors import HostReason
-from .addressing import InterfaceKeys
+from .addressing import InterfaceKeys, runtime_socket
 from .expressions import lowered
-from .graph import End, Graph, GraphTree, INPUTS, Node, OUTPUTS, RESULT
+from .graph import End, Graph, GraphTree, INPUTS, Members, Node, OUTPUTS, RESULT
 from .interface import Interface, InterfacePanel, item_key, Socket
-from .reconcile import NodeGroup
+from .reconcile import made, NodeGroup
 from .stock import StockInput, StockSpec
 from .terms import Expr, group_input, menu, Term, widest
 
@@ -41,15 +44,12 @@ class Body[**P](Protocol):
         """Builds the group outputs over its input expressions."""
 
 
-class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Owned group `grouped` declares from one body, placed by calling it like the body."""
 
     body: Body[P]
+    __signature__: inspect.Signature
     group: NodeGroup
-
-    @cached_property
-    def _signature(self) -> inspect.Signature:
-        return inspect.signature(self.body)
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Expr:
         """Places the group node over arguments bound like the body, read at its first output."""
@@ -57,17 +57,25 @@ class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
     def output(self, key: Key, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
         """Places the group node over arguments bound like the body, read at the output of `key`."""
-        return placed(self.group, self._signature.bind(*args, **kwargs).arguments, key)
+        return placed(self.group, self.__signature__.bind(*args, **kwargs).arguments, key)
 
 
 # --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
 def built(
-    key: Key, interface: Interface, outputs: Mapping[Key, Term], kind: type[GraphTree], /, *, name: Option[str] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None
+    key: Key,
+    interface: Interface,
+    outputs: Mapping[Key, Term],
+    kind: type[GraphTree],
+    /,
+    *,
+    name: Option[str] = NOTHING,
+    stocks: dict[StockInput, StockSpec] | None = None,
+    members: Members = MappingProxyType({}),
 ) -> Outcome[NodeGroup]:
     """Builds group outputs and anchors otherwise unused native menus."""
-    entered = (Graph(kind=kind, nodes={INPUTS: Node(kind=bpy.types.NodeGroupInput)}),) if interface.inputs or interface.panels else ()
+    entered = Graph(kind=kind, members=members, nodes={INPUTS: Node(kind=bpy.types.NodeGroupInput)} if interface.inputs or interface.panels else {})
     output = Expr(kind=bpy.types.NodeGroupOutput, inputs=tuple(outputs.items()), members={"is_active_output": True}, key=Some(OUTPUTS))
 
     def assemble(resolved: Interface, body: Graph, /) -> Outcome[NodeGroup]:
@@ -87,7 +95,7 @@ def built(
 
         return (
             lowered(kind, *(item for socket in unread for item in anchor(socket)))
-            .bind(lambda selected: Graph.merged(kind, (*entered, body, selected)))
+            .bind(lambda selected: Graph.merged(kind, (entered, body, selected)))
             .map(lambda graph: NodeGroup(key=key, name=name.default_with(lambda: bpy.path.display_name(key)), interface=resolved, graph=graph))
         )
 
@@ -100,24 +108,53 @@ def placed(group: NodeGroup, inputs: Mapping[Key, Term], output: Key) -> Expr:
     return Expr(kind=bpy.types.ShaderNodeGroup, inputs=tuple(inputs.items()), content=Some(group), socket=output, socket_type=socket.refined, structure_type=socket.structure_type or "AUTO")
 
 
+def _inputs[V](tree: bpy.types.NodeTree, identity: Identity, values: Mapping[Key, V], /) -> Outcome[tuple[tuple[str, V], ...]]:
+    interface = InterfaceKeys.of(tree, identity)
+    return accumulated(interface.socket(key).map(lambda socket: (socket.identifier, value)) for key, value in values.items())
+
+
+def modified(
+    group: NodeGroup, owner: bpy.types.Object, identity: Identity, inputs: Mapping[Key, Value | bpy.types.ID] = MappingProxyType({}), /, *, name: str | None = None, scope: Option[ExitStack] = NOTHING
+) -> Outcome[bpy.types.NodesModifier]:
+    """Adds a Geometry Nodes modifier with per-object values addressed by declared input key."""
+    with ExitStack() as rollback:
+
+        def attached(tree: bpy.types.GeometryNodeTree, values: tuple[tuple[str, Value | bpy.types.ID], ...], /) -> Outcome[bpy.types.NodesModifier]:
+            def bound(modifier: bpy.types.NodesModifier, /) -> Outcome[bpy.types.NodesModifier]:
+                rollback.callback(owner.modifiers.remove, modifier)
+                return (
+                    written(modifier, ("node_group",), tree)
+                    .bind(lambda _: accumulated(runtime_socket(modifier, key).bind(lambda socket: written(socket, ("value",), value)) for key, value in values))
+                    .map(lambda _: modifier)
+                )
+
+            created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, HostReason.REFUSED, owner))
+            return created.bind(partial(typed, bpy.types.NodesModifier, owner)).bind(bound)
+
+        result = (
+            made(group, identity, scope=Some(rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, group.key)).bind(lambda tree: _inputs(tree, identity, inputs).bind(partial(attached, tree)))
+        )
+        return retained(result, rollback, scope)
+
+
 def executed(
-    tree: bpy.types.GeometryNodeTree,
-    identity: Identity,
-    inputs: Mapping[Key, bool | int | float | str | tuple[bool | int | float | str, ...] | bpy.types.ID],
-    /,
-    *,
-    override: Option[bpy.types.ContextTempOverride] = NOTHING,
+    tree: bpy.types.GeometryNodeTree, identity: Identity, inputs: Mapping[Key, Scalar | tuple[Scalar, ...] | bpy.types.ID], /, *, override: Option[bpy.types.ContextTempOverride] = NOTHING
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Executes a native Geometry Nodes tool using its declared or native input identifiers."""
-    interface = InterfaceKeys.of(tree, identity)
     identifier = tree.node_tool_idname
     register = catch(bpy.types.WindowManager.register_node_group_operators, exception=RuntimeError)
-    return accumulated(interface.socket(key).map(lambda socket: (socket.identifier, {"value": value.name if isinstance(value, bpy.types.ID) else value})) for key, value in inputs.items()).bind(
-        lambda rows: register().map_error(partial(Fault.of, HostReason.REFUSED, tree, member=identifier)).bind(lambda _: called(identifier, {"inputs": dict(rows)}, override=override))
+    return _inputs(tree, identity, inputs).bind(
+        lambda values: (
+            register()
+            .map_error(partial(Fault.of, HostReason.REFUSED, tree, member=identifier))
+            .bind(lambda _: called(identifier, {"inputs": {key: {"value": value.name if isinstance(value, bpy.types.ID) else value} for key, value in values}}, override=override))
+        )
     )
 
 
-def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING, panels: Mapping[Key, tuple[Key, ...]] = MappingProxyType({})) -> Callable[[Body[P]], Group[P]]:
+def grouped[**P](
+    *, kind: type[GraphTree], key: Option[Key] = NOTHING, panels: Mapping[Key, tuple[Key, ...]] = MappingProxyType({}), members: Members = MappingProxyType({})
+) -> Callable[[Body[P]], Group[P]]:
     """Declares an owned group from a callable, with optional panels grouping its named inputs."""
     grouped_inputs = frozenset(socket for keys in panels.values() for socket in keys)
 
@@ -153,11 +190,11 @@ def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING, panels: M
                 Socket(key=item, kind=refined or widest(term), structure_type=term.structure_type if isinstance(term, Expr) and term.structure_type != "AUTO" else None)
                 for item, term in outputs.items()
             ),
-            panels=tuple(InterfacePanel(key=panel, inputs=tuple(map(declared_inputs.__getitem__, members))) for panel, members in panels.items()),
+            panels=tuple(InterfacePanel(key=panel, inputs=tuple(map(declared_inputs.__getitem__, keys))) for panel, keys in panels.items()),
         )
-        match built(owned_key, interface, outputs, kind, name=Some(bpy.path.display_name(key.default_value(name)))):
+        match built(owned_key, interface, outputs, kind, name=Some(bpy.path.display_name(key.default_value(name))), members=members):
             case Ok(group):
-                return Group(body=body, group=group)
+                return Group(body=body, __signature__=signature, group=group)
             case Error(faults):
                 raise LookupError(owned_key, faults)
 
@@ -166,4 +203,4 @@ def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING, panels: M
 
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
-__all__ = ["Group", "built", "executed", "grouped", "placed"]
+__all__ = ["Group", "built", "executed", "grouped", "modified", "placed"]

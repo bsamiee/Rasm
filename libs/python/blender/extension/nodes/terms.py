@@ -16,6 +16,7 @@ from .content import Content
 from .graph import End, INPUTS, Membered, Members
 from .interface import Interface, Socket
 from .items import MenuItem, MenuItems
+from .reconcile import NodeGroup
 from .sockets import base_socket, DATA_TYPES, StructureType
 from .zones import SocketItem, ZONE_INPUTS, ZoneItems, ZoneSection
 
@@ -52,9 +53,9 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
     region: Hashable | None = None
 
     def __post_init__(self) -> None:
-        """Uses a base socket class and preserves one zone input occurrence across projections."""
+        """Uses a base socket class and preserves region and private group occurrences across projections."""
         msgspec.structs.force_setattr(self, "socket_type", base_socket(self.socket_type))
-        if self.region is None and self.kind in ZONE_INPUTS:
+        if self.region is None and (self.kind in ZONE_INPUTS or self.content.filter(lambda content: isinstance(content, NodeGroup) and not content.single).is_some()):
             msgspec.structs.force_setattr(self, "region", object())
 
     @classmethod

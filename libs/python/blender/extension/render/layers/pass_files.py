@@ -23,14 +23,14 @@ from ...data.rna.paths import PropertyRows, RnaPath
 from ...nodes.reconcile import NodeGroup
 from ...nodes.sockets import base_socket, DATA_TYPES
 from ...nodes.terms import Expr, rgba, xyz
-from ...scene.materials import DataPass
+from ...scene.shading import DataPass
 from ...settings.attachments import Attachment
 from ..compositor.color_ops import with_alpha
 from ..outputs.file_nodes import FileItem, FileItems, FileLabels
 from ..outputs.formats import OutputFormat
 from ..outputs.paths import NodePaths, OutputPath, Pathed
 from .mattes import named_entities
-from .passes import CryptomatteKind, Derived, Family, PassFlags
+from .passes import CryptomatteKind, DEPTH, Derived, Family, PassFlags
 from .recombination import lobed
 from .view_layers import Role
 
@@ -52,10 +52,10 @@ class FileSplit(Enum):
     PASSES = auto()
 
 
-NUKE_LAYERS: Final = MappingProxyType({"Image": "rgba", "Position": "Pworld", "Depth": "z"})
+NUKE_LAYERS: Final = MappingProxyType({"Image": "rgba", "Position": "Pworld", DEPTH.prop.name: "z"})
 
 
-NUKE_CHANNELS: Final = MappingProxyType({"Depth": "Z"})
+NUKE_CHANNELS: Final = MappingProxyType({DEPTH.prop.name: "Z"})
 
 
 NUKE_AXES: Final[Mapping[VectorSpace, tuple[Axis, Axis, Axis]]] = MappingProxyType({VectorSpace.WORLD: (1, 3, -2), VectorSpace.CAMERA: (1, 2, -3)})
@@ -188,8 +188,8 @@ def sources(
             case Derived.DEPTH_MAP | Derived.INVERSE_DEPTH:
                 return (
                     option
-                    .of_optional(outputs.get("Depth"))
-                    .to_result_with(lambda: missing("Depth"))
+                    .of_optional(outputs.get(DEPTH.prop.name))
+                    .to_result_with(functools.partial(missing, DEPTH.prop.name))
                     .map(lambda read: Expr(kind=bpy.types.CompositorNodeNormalize, inputs=(("Value", read),)) if kind is Derived.DEPTH_MAP else 1.0 / read)
                     .map(lambda term: sourced(term, key(Derived, kind.name), kind.label, bpy.types.NodeSocketFloat, Output.DATA))
                 )

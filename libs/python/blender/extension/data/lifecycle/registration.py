@@ -521,15 +521,15 @@ def _registered_class(identity: Identity, stack: ExitStack, groups: dict[type[bp
     scoped = scoped_group_name(identity, cls) if issubclass(cls, bpy.types.PropertyGroup) and not name.startswith(f"{identity.manifest.id.upper()}_") else name
     remapped = any(groups.get(pointed, pointed) is not pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) is not None)
     target = subclass(cls, scoped, hosted_annotations(cls, remap=groups)) if scoped != name or remapped or (not issubclass(cls, bpy.types.PropertyGroup) and needs_hosting(cls)) else cls
-    result = registered_class(stack, target)
+    result = registered_class(stack, target, declaration=cls)
     if result.is_ok() and issubclass(cls, bpy.types.PropertyGroup) and issubclass(target, bpy.types.PropertyGroup):
         groups.update({cls: target, target: target})
     return result
 
 
-def registered_class(stack: ExitStack, target: type, /) -> Outcome[None]:
+def registered_class(stack: ExitStack, target: type, /, *, declaration: type | None = None) -> Outcome[None]:
     """Registers a prepared Blender class and releases it with the owning scope."""
-    name = target.__name__
+    name = (declaration or target).__name__
     if not _registrable(target):
         return Error(Fault.of(HostReason.UNREGISTERED, name, member="registrable class"))
 

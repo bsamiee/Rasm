@@ -431,14 +431,14 @@ def sampled(owner: Struct, path: RnaPath, frames: Iterable[float], proposed: Opt
     held = tuple(frames)
     absent = partial(Fault.of, Reason.ABSENT, owner, member=rna(path))
 
-    def projected(prop: bpy.types.Property, values: NDArray[numpy.float32]) -> Outcome[tuple[float, ...]]:
+    def projected(struct: Native, prop: bpy.types.Property, values: NDArray[numpy.float32]) -> Outcome[tuple[float, ...]]:
         match prop:
             case bpy.types.BoolProperty():
                 samples = values > (numpy.float32(1) - numpy.spacing(numpy.float32(1)))
             case bpy.types.IntProperty():
                 samples = numpy.trunc(values.astype(numpy.float64)).clip(prop.hard_min, prop.hard_max)
             case bpy.types.FloatProperty():
-                samples = values.clip(prop.hard_min, prop.hard_max)
+                samples = values.clip(*Descriptor.float_bounds(struct, prop))
             case bpy.types.EnumProperty():
                 samples = numpy.trunc(values)
             case _:
@@ -453,7 +453,7 @@ def sampled(owner: Struct, path: RnaPath, frames: Iterable[float], proposed: Opt
         return (
             _addressed(struct, descriptor)
             .bind(lambda found: option.of_optional(curve(*found)))
-            .map(lambda found: projected(descriptor.prop, numpy.fromiter(map(found.evaluate, held), dtype=numpy.float32, count=len(held))))
+            .map(lambda found: projected(struct, descriptor.prop, numpy.fromiter(map(found.evaluate, held), dtype=numpy.float32, count=len(held))))
             .default_with(lambda: proposed.or_else_with(lambda: _numeric(struct, descriptor)).to_result_with(absent).map(lambda value: (value,) * len(held)))
         )
 

@@ -9,13 +9,12 @@ import pytest
 from rasm.blender.data.ids.evaluation import attribute_values, meshed
 from rasm.blender.data.ids.images import pixels
 from rasm.blender.data.ids.ownership import Ownership, Saved
-from rasm.blender.data.ids.references import IdName
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender.nodes.addressing import InterfaceKeys, owned
 from rasm.blender.nodes.content import CurvePoints, Ramp, Stop
 from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
-from rasm.blender.nodes.groups import executed
+from rasm.blender.nodes.groups import executed, modified
 from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
@@ -275,7 +274,7 @@ def test_unlit_fields_keep_per_material_images_and_native_openpbr(identity: Iden
     def authored(material: bpy.types.Material, color: bpy.types.Image) -> bpy.types.ShaderNodeTree:
         fields = SurfaceFields.sampled(color, properties, direction=direction, film=film, uv_map="Weave")
         normal, _ = relief(scene.unit_settings.scale_length, bump_m=fields.height_m)
-        return settled(tree_of(settled(surface(material, fields.shader(normal=normal), identity))))
+        return settled(tree_of(settled(surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), identity))))
 
     first = bpy.data.materials.new("First")
     second = bpy.data.materials.new("Second")
@@ -288,6 +287,8 @@ def test_unlit_fields_keep_per_material_images_and_native_openpbr(identity: Iden
         output = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeOutputMaterial) and node.is_active_output)
         shader = next(link.from_node for link in tree.links if link.to_node == output)
         assert isinstance(shader, bpy.types.ShaderNodeBsdfOpenPBR)
+        assert shader.inputs is not None
+        assert shader.inputs["Specular IOR"].default_value == pytest.approx(1.58)
         assert any(isinstance(link.from_node, bpy.types.ShaderNodeBump) and link.to_node == shader for link in tree.links)
 
 
@@ -332,26 +333,16 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, scene: bpy.types.S
     source = panel("Source", -2.0, 2.0, 1.0)
     shield = panel("Shield", -2.0, 0.0, 0.5)
     settled(made(porous.group, identity))
-    tree = settled(made(deposition.group, identity))
-    assert isinstance(tree, bpy.types.GeometryNodeTree)
-    modifier = wall.modifiers.new("Live", "NODES")
-    assert isinstance(modifier, bpy.types.NodesModifier)
-    modifier.node_group = tree
-    inputs = InterfaceKeys.of(tree, identity).sockets
     setup: dict[str, bpy.types.Object | tuple[float, ...] | float | str] = {"source": source, "blocker": shield, "reach": (0.0, 0.0, -2.0), "falloff": 1.0}
-    settled(
-        assigned(
-            modifier, {("properties", "inputs", inputs[key], "value"): IdName.of(value) if isinstance(value, bpy.types.Object) else value for key, value in (setup | {"attribute": "exposure"}).items()}
-        )
-    )
+    modifier = settled(modified(deposition.group, wall, identity, setup | {"attribute": "exposure"}))
+    tree = modifier.node_group
+    assert isinstance(tree, bpy.types.GeometryNodeTree)
 
     def samples() -> tuple[float, ...]:
         with meshed(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
             return tuple(attribute_values(settled(held).attributes["exposure"]))
 
     assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
-    tree.is_tool = tree.is_type_mesh = tree.is_mode_object = True
-    tree.node_tool_idname = "geometry.deposit"
     with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
         settled(executed(tree, identity, setup | {"attribute": "deposit"}))
     shield.location.z = 1.0

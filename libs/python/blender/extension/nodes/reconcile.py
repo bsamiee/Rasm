@@ -66,8 +66,8 @@ class NodeGroup(ItemContent, frozen=True, kw_only=True):
     def _attached(self, live: bpy.types.Node, identity: Identity, /) -> Option[tuple[bpy.types.NodeTree, Mark]]:
         return (
             group_tree(live)
-            .filter(lambda tree: type(tree) is self.graph.kind)
             .filter(lambda tree: tree.library is None)
+            .filter(lambda tree: type(tree) is self.graph.kind)
             .bind(lambda tree: Mark.read(identity, tree).filter(lambda mark: mark == Mark(key=self.key, slot=mark.slot)).map(lambda mark: (tree, mark)))
         )
 
@@ -137,7 +137,12 @@ def valued(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mappin
 
 
 def _groups(identity: Identity, /) -> GroupIndex:
-    return {(type(tree), mark): tree for tree in sorted(bpy.data.node_groups, key=lambda tree: -tree.session_uid) if tree.library is None for mark in Mark.read(identity, tree).to_list()}
+    return {
+        (type(tree), mark): tree
+        for tree in sorted(bpy.data.node_groups, key=lambda tree: -tree.session_uid)
+        if tree.library is None
+        for mark in Mark.read(identity, tree).filter(lambda held: held.slot.is_none()).to_list()
+    }
 
 
 def _make(group: NodeGroup, identity: Identity, groups: Callable[[], GroupIndex], scope: ExitStack, of: Option[bpy.types.ID], /) -> Outcome[bpy.types.NodeTree]:
@@ -200,15 +205,7 @@ def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, ident
     keys = items.keys
     retained_nodes = frozenset(key for key, node in keyed.nodes.items() if key in graph.nodes and isinstance(node, graph.nodes[key].kind))
 
-    detached = tuple(
-        dict.fromkeys(
-            group
-            for key, live in keyed.nodes.items()
-            if key not in retained_nodes or isinstance(contents.get(key), NodeGroup)
-            for group in group_tree(live).to_list()
-            if group.library is None and Mark.read(identity, group).bind(lambda mark: mark.slot).is_some()
-        )
-    )
+    detached = frozenset(group for key, live in keyed.nodes.items() if key not in retained_nodes or isinstance(contents.get(key), NodeGroup) for group in group_tree(live).to_list())
 
     def add(key: Key, node: Node, /) -> Outcome[None]:
         return created(tree, node.kind).bind(lambda live: Mark(key=key).write(identity, live))
@@ -310,9 +307,15 @@ def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, ident
 
     yield Ok(tuple(write for key, entry, _, _ in walked for write in interface_writes(key, entry)))
 
-    unused = tuple(group for group in detached if group.users == 0)
-    if unused:
-        yield Ok((lambda: released(unused).map(lambda _: None),))
+    def unused(groups: Iterable[bpy.types.NodeTree], /) -> tuple[bpy.types.NodeTree, ...]:
+        return tuple(group for group in dict.fromkeys(groups) if group.users == 0 and group.library is None and Mark.read(identity, group).bind(lambda mark: mark.slot).is_some())
+
+    def discard(groups: tuple[bpy.types.NodeTree, ...], /) -> Outcome[None]:
+        nested = tuple(child for group in groups for node in group.nodes for child in group_tree(node).to_list() if child not in groups)
+        return released(groups).bind(lambda _: discard(children) if (children := unused(nested)) else Ok(None))
+
+    if unreferenced := unused(detached):
+        yield Ok((partial(discard, unreferenced),))
 
 
 def _pair(pair: ZonePair, keyed: OwnedNodes, /) -> Outcome[None]:

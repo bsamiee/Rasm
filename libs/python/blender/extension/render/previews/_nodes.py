@@ -24,7 +24,7 @@ from ...nodes.reconcile import reconciled
 from ...nodes.sockets import socket_at
 from ...nodes.terms import Expr
 from ...nodes.trees import active_output, created, endpoints, group_set, group_tree, linked_sockets, tree_of
-from ...scene.materials import Clay, shaded
+from ...scene.shading import Clay, shaded
 from ..outputs.results import intermediate
 from ._targets import PreviewTarget, RenderKind
 from .capture import Readback

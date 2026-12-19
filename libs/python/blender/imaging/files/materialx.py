@@ -102,7 +102,8 @@ def baked(
         generator.setColorManagementSystem(conversion)
         registry = UnitConverterRegistry.create()
         units = UnitSystem.create(generator.getTarget())
-        seq.iter(lambda definition: registry.addUnitConverter(definition, LinearUnitConverter.create(definition)))(library.getUnitTypeDefs())
+        for definition in library.getUnitTypeDefs():
+            registry.addUnitConverter(definition, LinearUnitConverter.create(definition))
         units.loadLibrary(library)
         units.setUnitConverterRegistry(registry)
         generator.setUnitSystem(units)

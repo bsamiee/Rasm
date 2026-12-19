@@ -15,18 +15,16 @@ import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
-from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ..data.ids.evaluation import attribute_values, evaluated_depsgraph
 from ..data.ids.ownership import Saved
 from ..data.lifecycle.identity import Identity
-from ..data.rna.descriptors import written
 from ..data.rna.paths import Struct, struct_at
 from ..errors import HostReason
 from .graph import RESULT
-from .groups import built
+from .groups import built, modified
 from .interface import Interface, Socket
-from .reconcile import made
 from .sockets import base_socket
 from .terms import Expr, group_input, Term
 
@@ -143,11 +141,9 @@ def sampled(
                 .map(lambda values: values if native else values.astype(numpy.float32, copy=False))
             )
 
-        def geometry_read(tree: bpy.types.NodeTree) -> Outcome[tuple[Samples, ...]]:
+        def geometry_read(_: bpy.types.NodesModifier, /) -> Outcome[tuple[Samples, ...]]:
             return (
-                typed(bpy.types.NodesModifier, holder.modifiers, holder.modifiers.new("Field", "NODES"))
-                .bind(lambda modifier: written(modifier, ("node_group",), tree))
-                .bind(lambda _: evaluated_depsgraph(scene.view_layers[0]))
+                evaluated_depsgraph(scene.view_layers[0])
                 .bind(lambda depsgraph: catch(holder.evaluated_get(depsgraph).evaluated_geometry, exception=TypeError)().map_error(partial(Fault.of, HostReason.REFUSED, holder)))
                 .bind(
                     lambda geometry: (
@@ -163,7 +159,7 @@ def sampled(
         return (
             accumulated(starmap(attributed, held.items()))
             .bind(lambda _: built(label, interface, {RESULT: geometry}, bpy.types.GeometryNodeTree, name=Some(label)))
-            .bind(lambda group: made(msgspec.structs.replace(group, saved=Saved.NEVER, single=False), identity, scope=Some(scratch)))
+            .bind(lambda group: modified(msgspec.structs.replace(group, saved=Saved.NEVER, single=False), holder, identity, scope=Some(scratch)))
             .bind(geometry_read)
         )
 

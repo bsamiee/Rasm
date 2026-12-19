@@ -10,7 +10,7 @@ from ..nodes.sampling import column, stored
 from ..nodes.terms import Expr, math, mixed, Scalar, switched, Term, vector
 
 
-@grouped(kind=bpy.types.GeometryNodeTree)
+@grouped(kind=bpy.types.GeometryNodeTree, members={"is_tool": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.deposit"})
 def deposition(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     source: Annotated[Term, bpy.types.NodeSocketObject],

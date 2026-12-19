@@ -15,7 +15,8 @@ from rasm.imaging.color.processors import REC709_SCENE
 from ..data.ids.images import Tag
 from ..data.rna.descriptors import Value
 from ..nodes.terms import Expr, math, Scalar, Term, vector, xyz
-from .materials import Bsdf, bsdf, bump, displacement, image_fields, image_texture, ImageSource, ior_input, shading_vector, tangent_normal, ThinFilm, uv_frame
+from .materials import Bsdf, bsdf, bump, displacement, ior_input, tangent_normal, ThinFilm, uv_frame
+from .textures import image_fields, image_texture, ImageSource
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -29,15 +30,7 @@ class Orientation(msgspec.Struct, frozen=True):
     rotation_turns: Scalar = 0.0
 
     def inputs(self, uv_map: str, /, *, roughness: Scalar | None = None, normal: Term | None = None, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, coat: bool = False) -> dict[str, Term]:
-        """Maps signed GGX stretch to native roughness and a handed UV tangent.
-
-        Rotation is in chart turns. Negative stretch exchanges the rough and
-        smooth directions in that chart. OpenPBR preserves the two GGX widths
-        within its roughness bounds when roughness is supplied.
-
-        Returns:
-            Native roughness, anisotropy and tangent inputs for the selected lobe.
-        """
+        """Maps signed GGX stretch and chart turns to a lobe's roughness and tangent."""
         openpbr = kind is bpy.types.ShaderNodeBsdfOpenPBR
         if coat and not openpbr:
             return {}
@@ -64,12 +57,9 @@ class Orientation(msgspec.Struct, frozen=True):
         if amount == 0.0:
             return {name: value for name, value in zip(names[:2], (roughness, amount), strict=True) if value is not None}
 
-        geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
-        local_normal = shading_vector(geometry, vector_type="NORMAL", to="OBJECT")
-        local_axis = shading_vector(tangent_normal(axis, uv_map=uv_map), vector_type="NORMAL", to="OBJECT")
-        planar_axis = vector("CROSS_PRODUCT", local_normal, vector("CROSS_PRODUCT", local_axis, local_normal))
-        tangent = shading_vector(planar_axis, vector_type="VECTOR", to="WORLD")
-        tangent = vector("CROSS_PRODUCT", normal, vector("CROSS_PRODUCT", tangent, normal)) if normal is not None else tangent
+        axis_world = tangent_normal(axis, uv_map=uv_map)
+        shading_normal = normal if normal is not None else Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
+        tangent = vector("CROSS_PRODUCT", shading_normal, vector("CROSS_PRODUCT", axis_world, shading_normal))
         if openpbr:
             amount *= 0.9
             ratio = 1.0 - amount
@@ -115,17 +105,16 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         substrate_ior: Scalar | None = None,
         members: Mapping[str, Value] = MappingProxyType({}),
     ) -> Self:
-        """Reads straight working RGB and opacity, metric height and chart coverage.
+        """Samples packed surface fields in a named UV chart.
 
-        Properties carry height, perceptual roughness, metalness and chart coverage.
-        Direction carries double-angle cosine and sine in increasing U and V,
-        signed GGX stretch and fuzz. Film carries thickness in micrometers, its
-        index, substrate index and coverage. Control textures bind caller-named
-        fields to zero-based RGBA channels independently of the optical film.
-        Base paths default to linear Rec.709 with independent alpha.
+        Base paths use straight scene-linear Rec.709 RGBA. Properties carry
+        height in meters, perceptual roughness, metalness, and chart coverage.
+        Direction carries double-angle cosine and sine in UV axes, signed GGX
+        stretch, and fuzz. Film carries micrometers, film IOR, substrate IOR,
+        and coverage. Control textures expose caller-named RGBA components.
 
         Returns:
-            Material expressions sampled in one named Blender UV chart.
+            The surface and its independent material controls.
         """
         coordinates, _ = uv_frame(uv_map)
         tag = base_tag or Tag()
@@ -155,14 +144,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     def inputs(self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term | None = None) -> dict[str, Term]:
-        """Projects fields to native BSDF inputs for composition with artist controls.
-
-        Signed height, chart coverage, optical film, and named controls retain
-        their semantic fields for explicit use.
-
-        Returns:
-            Generated terms by native input identifier in its socket's units.
-        """
+        """Projects surface terms to native BSDF sockets and units."""
         openpbr = kind is bpy.types.ShaderNodeBsdfOpenPBR
         names = (
             ("Base Color", "Geometry Opacity", "Specular Roughness", "Base Metalness", "Fuzz Weight", "Geometry Normal")
@@ -174,16 +156,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         return {name: value for name, value in (*fields, (ior_input(kind), self.substrate_ior)) if value is not None} | orientation
 
     def shader(self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term | None = None, inputs: Mapping[str, Term] = MappingProxyType({}), coverage: Term | None = None) -> Expr:
-        """Builds the editable BSDF with an optional cutout factor.
-
-        Surface opacity comes from the base image independently of atlas coverage.
-        OpenPBR applies film coverage on its native substrate. An explicit IOR
-        takes precedence over the sampled substrate IOR. Principled can blend
-        the coated and bare closures when given fractional film coverage.
-
-        Returns:
-            Native shader output with the supplied inputs and optional cutout.
-        """
+        """Builds a BSDF with caller overrides and optional cutout coverage."""
         return bsdf({**self.inputs(kind=kind, normal=normal), **inputs}, kind=kind, coverage=coverage, film=self.film)
 
 
