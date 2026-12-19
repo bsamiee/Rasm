@@ -540,6 +540,9 @@ catalogs:
     '@swc/wasm':
       specifier: 1.16.30
       version: 1.16.30
+    '@testcontainers/azurite':
+      specifier: 12.2.3
+      version: 12.2.3
     '@testcontainers/clickhouse':
       specifier: 12.2.3
       version: 12.2.3
@@ -5241,6 +5244,9 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing
+      '@testcontainers/azurite':
+        specifier: 'catalog:'
+        version: 12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -11908,6 +11914,9 @@ packages:
   '@techstark/opencv-js@5.0.0-release.1':
     resolution: {integrity: sha512-PIm+eB0MFtieXoNC2GRao0dv/02sehG+Nv2nSW5D6pQm6J/4WqvDHm0RyoqOmGYQm67jdGiaOdIeTShCY3PIUg==}
 
+  '@testcontainers/azurite@12.2.3':
+    resolution: {integrity: sha512-DUs22GDKFcplj7R3aNiw9aVrKFhCT2rRB4PxPJIR13wC51OsFuvh/LS8CMCHTV0CH90LsnQBcFljmCBfO+IzlQ==}
+
   '@testcontainers/clickhouse@12.2.3':
     resolution: {integrity: sha512-ZBzadkbAwqsQ7I/2WluQUGF7wcIaJLuFlrc77kQ9kxDlR74DHaoT957oVV3/x1cKmoSUsgZpWtTB0Ij55X3qeA==}
 
@@ -15054,7 +15063,7 @@ packages:
     resolution: {integrity: sha512-Ywn4OnzGukp7CDMrp08RQ50YKmuwG47brZgIVPTvBaaAfQlRlygrRqSrxdCiL9M+LlzLBiJ68IR1QqvzHyjC7g==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
-      '@types/node': 26.6.12
+      '@types/node': '*'
     peerDependenciesMeta:
       '@types/node':
         optional: true
@@ -15063,7 +15072,7 @@ packages:
     resolution: {integrity: sha512-6MTx2/BiKtKIqmYG49Rovjaw9pSk/CM8w4Dy6gMCPFKw+ZpK/icwIJQnEGlkIzCR+HS4arUBzxNM6sE9CgNyeA==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
-      '@types/node': 26.6.12
+      '@types/node': '*'
     peerDependenciesMeta:
       '@types/node':
         optional: true
@@ -20796,6 +20805,15 @@ snapshots:
   '@swc/wasm@1.16.30': {}
 
   '@techstark/opencv-js@5.0.0-release.1': {}
+
+  '@testcontainers/azurite@12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)':
+    dependencies:
+      testcontainers: 12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)
+    transitivePeerDependencies:
+      - bare-abort-controller
+      - bare-buffer
+      - react-native-b4a
+      - supports-color
 
   '@testcontainers/clickhouse@12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)':
     dependencies:

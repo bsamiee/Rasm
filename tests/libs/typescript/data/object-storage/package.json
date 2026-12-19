@@ -18,6 +18,7 @@
         "@google-cloud/storage": "catalog:",
         "@rasm/object-storage": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@testcontainers/azurite": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "google-auth-library": "catalog:",

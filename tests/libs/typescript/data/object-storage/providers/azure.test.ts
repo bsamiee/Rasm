@@ -1,20 +1,18 @@
-import { Buffer } from 'node:buffer';
 import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
 import { assert, layer } from '@effect/vitest';
 import { Presigned } from '@rasm/object-storage/presigned';
 import { Azure } from '@rasm/object-storage/providers/azure.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Context, Effect, Layer } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
-import { GenericContainer } from 'testcontainers';
+import { AzuriteContainer } from '@testcontainers/azurite';
+import { Array, Context, Effect, Layer } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientRequest, Url } from 'effect/http';
+import { getContainerRuntimeClient } from 'testcontainers';
 import manifest from '#/package.json' with { type: 'json' };
 import { storageCases } from '#/storage-cases';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { CreateMultipartUpload, GetObject, PutObject } = Presigned.Request.cases;
-const ACCOUNT = { name: 'storageaccount', key: Buffer.from('storage-account-key').toString('base64') };
-const PORT = 10_000;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -30,16 +28,10 @@ const send = (method: 'GET' | 'PUT', { url, headers }: Presigned, body?: string)
 const azurite = Layer.effect(
     BlobService,
     Effect.gen(function* () {
-        const container = yield* Effect.acquireDisposable(
-            Effect.promise(() =>
-                new GenericContainer(manifest.nx.metadata.docker.images.azurite)
-                    .withEnvironment({ AZURITE_ACCOUNTS: `${ACCOUNT.name}:${ACCOUNT.key}` })
-                    .withCommand(['azurite-blob', '--blobHost', '0.0.0.0', '--inMemoryPersistence', '--skipApiVersionCheck'])
-                    .withExposedPorts(PORT)
-                    .start(),
-            ),
-        );
-        return new BlobServiceClient(`http://${container.getHost()}:${container.getMappedPort(PORT)}/${ACCOUNT.name}`, new StorageSharedKeyCredential(ACCOUNT.name, ACCOUNT.key));
+        const container = yield* Effect.acquireDisposable(Effect.promise(() => new AzuriteContainer(manifest.nx.metadata.docker.images.azurite).withInMemoryPersistence().withSkipApiVersionCheck().start()));
+        const runtime = yield* Effect.promise(getContainerRuntimeClient);
+        const { address } = yield* Effect.fromOption(Array.findFirst(runtime.info.containerRuntime.hostIps, ({ family }) => family === 4));
+        return new BlobServiceClient(Url.setHostname(new URL(container.getBlobEndpoint()), address).href, new StorageSharedKeyCredential(container.getAccountName(), container.getAccountKey()));
     }),
 );
 const azure = Layer.unwrap(
