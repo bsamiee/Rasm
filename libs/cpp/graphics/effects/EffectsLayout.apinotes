@@ -230,10 +230,22 @@ Tags:
   - {Name: fiber_distortion, SwiftName: fiberDistortion}
   - {Name: pore_depth, SwiftName: poreDepth}
   - {Name: ray_visibility, SwiftName: rayVisibility}
+  - {Name: growth_variation, SwiftName: growthVariation}
+  - {Name: continuous_stock, SwiftName: continuousStock}
 - Name: shader_stone
   SwiftName: StoneRecord
   Fields:
   - {Name: vein_scale, SwiftName: veinScale}
+  - {Name: cut_angles, SwiftName: cutAngles}
+  - {Name: vein_angles, SwiftName: veinAngles}
+  - {Name: cut_spacing, SwiftName: cutSpacing}
+  - {Name: vein_width, SwiftName: veinWidth}
+  - {Name: vein_bend, SwiftName: veinBend}
+  - {Name: vein_relief, SwiftName: veinRelief}
+  - {Name: mineral_scale, SwiftName: mineralScale}
+  - {Name: mineral_contrast, SwiftName: mineralContrast}
+  - {Name: mineral_relief, SwiftName: mineralRelief}
+  - {Name: vein_roughness, SwiftName: veinRoughness}
 - Name: shader_concrete
   SwiftName: ConcreteRecord
   Fields:
@@ -245,6 +257,17 @@ Tags:
   - {Name: pore_density, SwiftName: poreDensity}
   - {Name: stain_angle, SwiftName: stainAngle}
   - {Name: stain_strength, SwiftName: stainStrength}
+  - {Name: pore_sizes, SwiftName: poreSizes}
+  - {Name: aggregate_sizes, SwiftName: aggregateSizes}
+  - {Name: pore_depth, SwiftName: poreDepth}
+  - {Name: aggregate_pitch, SwiftName: aggregatePitch}
+  - {Name: aggregate_relief, SwiftName: aggregateRelief}
+  - {Name: aggregate_exposure, SwiftName: aggregateExposure}
+  - {Name: aggregate_roughness, SwiftName: aggregateRoughness}
+  - {Name: joint_depth, SwiftName: jointDepth}
+  - {Name: tie_depth, SwiftName: tieDepth}
+  - {Name: board_angle, SwiftName: boardAngle}
+  - {Name: stain_scale, SwiftName: stainScale}
 - Name: shader_masonry_course
   SwiftName: MasonryCourseRecord
   Fields:
@@ -253,12 +276,15 @@ Tags:
   SwiftName: MasonryRecord
   Fields:
   - {Name: mortar_width, SwiftName: mortarWidth}
+  - {Name: mortar_crown, SwiftName: mortarCrown}
+  - {Name: mortar_roughness, SwiftName: mortarRoughness}
 - Name: shader_fabric
   SwiftName: FabricRecord
   Fields:
   - {Name: thread_height, SwiftName: threadHeight}
   - {Name: warp_share, SwiftName: warpShare}
   - {Name: warp_on_top, SwiftName: warpOnTop}
+  - {Name: yarn_widths, SwiftName: yarnWidths}
 - Name: shader_liquid_metal
   SwiftName: LiquidMetalRecord
   Fields:
@@ -269,22 +295,34 @@ Tags:
   Fields:
   - {Name: flake_radius, SwiftName: flakeRadius}
   - {Name: flake_roughness, SwiftName: flakeRoughness}
+  - {Name: slope_range, SwiftName: slopeRange}
+  - {Name: tint_range, SwiftName: tintRange}
+  - {Name: embed_depth, SwiftName: embedDepth}
+  - {Name: center_jitter, SwiftName: centerJitter}
+  - {Name: radius_variation, SwiftName: radiusVariation}
 - Name: shader_ceramic
   SwiftName: CeramicRecord
   Fields:
   - {Name: crackle_scale, SwiftName: crackleScale}
   - {Name: crackle_width, SwiftName: crackleWidth}
+  - {Name: glaze_thickness, SwiftName: glazeThickness}
+  - {Name: pool_reach, SwiftName: poolReach}
+  - {Name: crackle_depth, SwiftName: crackleDepth}
+  - {Name: mortar_roughness, SwiftName: mortarRoughness}
 - Name: shader_terrazzo
   SwiftName: TerrazzoRecord
   Fields:
   - {Name: smallest_chip, SwiftName: smallestChip}
   - {Name: largest_chip, SwiftName: largestChip}
   - {Name: chip_relief, SwiftName: chipRelief}
+  - {Name: chip_roughness, SwiftName: chipRoughness}
 - Name: shader_machined
   SwiftName: MachinedRecord
   Fields:
   - {Name: groove_spacing, SwiftName: grooveSpacing}
   - {Name: groove_depth, SwiftName: grooveDepth}
+  - {Name: jitter_scale, SwiftName: jitterScale}
+  - {Name: cross_frequencies, SwiftName: crossFrequencies}
 - {Name: shader_lit, SwiftName: LitRecord}
 - {Name: shader_thin_film, SwiftName: ThinFilmRecord}
 - {Name: shader_relief_map, SwiftName: ReliefMapRecord}
@@ -323,6 +361,7 @@ Tags:
 - {Name: shader_truchet, SwiftName: TruchetRecord}
 - {Name: shader_ridges, SwiftName: RidgesRecord}
 - {Name: shader_sky_camera, SwiftName: SkyCameraRecord}
+- {Name: shader_sky_medium, SwiftName: SkyMediumRecord}
 - {Name: shader_sky_air, SwiftName: SkyAirRecord}
 - {Name: shader_clear_sky, SwiftName: ClearSkyRecord}
 - {Name: shader_clouds, SwiftName: CloudsRecord}

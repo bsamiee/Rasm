@@ -111,6 +111,7 @@ ASPECT_SOCKET: Final = Socket(key="aspect", kind=bpy.types.NodeSocketFloat)
 SCALE_SOCKET: Final = Socket(key="scale", kind=bpy.types.NodeSocketFloat)
 FRAMED_SOCKETS: Final = (COLOR_INPUT, ASPECT_SOCKET, SCALE_SOCKET)
 RUNNING_SOCKET: Final = Socket(key="running", kind=bpy.types.NodeSocketFloat)
+FIRST_SOCKET: Final = Socket(key="first_mask", kind=bpy.types.NodeSocketBool, description="Starts a new coverage chain")
 BLEND: Final[Key] = "blend"
 MASKS_KEY: Final[Key] = "masks"
 FORMULAS: Final = Descriptor.of(bpy.types.ShaderNodeMix, ("blend_type",), bpy.types.EnumProperty).prop
@@ -279,7 +280,7 @@ def matte(luminance_node_group: NodeGroup) -> Outcome[NodeGroup]:
 
 def mask(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
     """Returns the group joining one mask's key onto the running coverage of the masks before it."""
-    heads = (*FRAMED_SOCKETS, RUNNING_SOCKET)
+    heads = (*FRAMED_SOCKETS, RUNNING_SOCKET, FIRST_SOCKET)
     shared = frozenset(socket.key for socket in heads)
 
     def placed_mask(item: MenuItem, group: NodeGroup) -> Expr:
@@ -287,7 +288,9 @@ def mask(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
 
     def keyed(groups: tuple[NodeGroup, ...]) -> Expr:
         key = abs(input_socket(INVERT_SOCKET) - menu(input_socket(CHOICE_SOCKET), {item: placed_mask(item, group) for item, group in zip(CHOICE_SOCKET.items, groups, strict=True)}))
-        joins = {MenuItem.of(operation): math(operation.value, input_socket(RUNNING_SOCKET), key, clamp=True) for operation in MaskOperation}
+        running = input_socket(RUNNING_SOCKET)
+        remaining = switched(input_socket(FIRST_SOCKET), running, 1.0)
+        joins = {MenuItem.of(operation): math(operation.value, running if operation is MaskOperation.ADD else remaining, key, clamp=True) for operation in MaskOperation}
         return menu(input_socket(OPERATION_SOCKET), joins)
 
     interface = msgspec.structs.replace(MASK, inputs=(*heads, *MASK.inputs), outputs=(COVERAGE_SOCKET,))
@@ -309,13 +312,12 @@ def mask_coverage(count: int, image: Term, aspect: Term, scale: Term, outer: Cal
 
     def chained(group: NodeGroup) -> Expr:
         frame = {COLOR_INPUT.key: image, ASPECT_SOCKET.key: aspect, SCALE_SOCKET.key: scale}
-        first = menu(outer(item_key(1, OPERATION_SOCKET.key)), {MenuItem.of(operation): 0.0 if operation is MaskOperation.ADD else 1.0 for operation in MaskOperation})
 
-        def step(running: Expr, index: int) -> Expr:
-            operands = frame | {RUNNING_SOCKET.key: running}
+        def step(running: Term, index: int) -> Expr:
+            operands = frame | {RUNNING_SOCKET.key: running, FIRST_SOCKET.key: index == 1}
             return placed(group, relayed(lambda key: operands[key] if key in operands else outer(item_key(index, key)), group.interface), COVERAGE_SOCKET.key)
 
-        return functools.reduce(step, range(1, count + 1), first)
+        return functools.reduce(step, range(2, count + 1), step(0.0, 1))
 
     return mask(config).map(lambda group: Some(chained(group))) if count else Ok(NOTHING)
 

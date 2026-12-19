@@ -18,13 +18,13 @@ from ...data.lifecycle.identity import Identity
 from ...data.rna.descriptors import Descriptor, written
 from ...data.rna.snapshots import assigned
 from ...errors import HostReason
+from ...materials.shading import Clay, shaded
 from ...nodes import expressions
 from ...nodes.graph import Graph, Members
 from ...nodes.reconcile import reconciled
 from ...nodes.sockets import socket_at
 from ...nodes.terms import Expr
 from ...nodes.trees import active_output, created, endpoints, group_set, group_tree, linked_sockets, tree_of
-from ...scene.shading import Clay, shaded
 from ..outputs.results import intermediate
 from ._targets import PreviewTarget, RenderKind
 from .capture import Readback

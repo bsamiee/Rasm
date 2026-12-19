@@ -173,37 +173,46 @@ typedef struct shader_sky_camera {
     float spread;
 } shader_sky_camera;
 
-typedef struct shader_sky_air {
+typedef struct shader_sky_medium {
     simd_float3 ground;
-    float altitude;
-    float turbidity;
-    float sun;
-    uint32_t samples;
+    simd_float3 rayleigh;
+    simd_float3 ozone;
     simd_float2 scale_heights;
+    simd_float2 ozone_layer;
+    simd_float2 aerosol;
     float planet_radius;
     float atmosphere_height;
     float aerosol_asymmetry;
+} shader_sky_medium;
+
+typedef struct shader_sky_air {
+    shader_sky_medium medium;
+    simd_float3 irradiance;
+    simd_float3 sun;
+    float altitude;
+    float solar_radius;
+    uint32_t samples;
 } shader_sky_air;
 
 typedef struct shader_clear_sky {
     shader_sky_camera camera;
     simd_float3 sun;
+    simd_float3 solar_radiance;
     float exposure;
     metal_display_encoding encoding;
     float solar_radius;
-    simd_float3 solar_radiance;
+    float limb_darkening;
+    float observer_radius;
+    float output_limit;
 } shader_clear_sky;
 
 typedef struct shader_clouds {
     shader_sky_camera camera;
-    simd_float3 sun;
     simd_float2 base;
     simd_float2 travel;
     float coverage;
     float density;
     float turbulence;
-    float sunlight;
-    float altitude;
     float reach;
     float history;
     uint32_t steps;
@@ -212,8 +221,10 @@ typedef struct shader_clouds {
     float jitter;
     simd_float4 profile;
     simd_float2 history_offset;
-    float planet_radius;
     float history_rejection;
+    float scattering_albedo;
+    simd_float3 phase;
+    uint32_t shadow_steps;
 } shader_clouds;
 
 enum { shader_ground_cover_capacity = 32 };
@@ -353,9 +364,10 @@ static_assert(sizeof(shader_hex_pulse) == 64U && alignof(shader_hex_pulse) == 16
 static_assert(sizeof(shader_truchet) == 80U && alignof(shader_truchet) == 16U);
 static_assert(sizeof(shader_ridges) == 96U && alignof(shader_ridges) == 16U);
 static_assert(sizeof(shader_sky_camera) == 32U && alignof(shader_sky_camera) == 16U);
-static_assert(sizeof(shader_sky_air) == 64U && alignof(shader_sky_air) == 16U);
-static_assert(sizeof(shader_clear_sky) == 80U && alignof(shader_clear_sky) == 16U);
-static_assert(sizeof(shader_clouds) == 144U && alignof(shader_clouds) == 16U);
+static_assert(sizeof(shader_sky_medium) == 96U && alignof(shader_sky_medium) == 16U);
+static_assert(sizeof(shader_sky_air) == 144U && alignof(shader_sky_air) == 16U);
+static_assert(sizeof(shader_clear_sky) == 96U && alignof(shader_clear_sky) == 16U);
+static_assert(sizeof(shader_clouds) == 160U && alignof(shader_clouds) == 16U);
 static_assert(sizeof(shader_ground_species) == 80U && alignof(shader_ground_species) == 16U);
 static_assert(sizeof(shader_ground_cover) == 240U && alignof(shader_ground_cover) == 16U);
 static_assert(sizeof(shader_weather) == 384U && alignof(shader_weather) == 16U);

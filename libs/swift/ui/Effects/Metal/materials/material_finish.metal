@@ -70,15 +70,17 @@ template <typename Pattern, Placement Mode>
         const float opacity = here.color.a * field.finish.opacity * place.coverage * material_source_coverage(pattern, place.source);
         switch (shader_material_channels(material_channels)) {
         case shader_material_channels_lit: {
-            const float2 orientation = Mode == Placement::projected ? chart_moment(here.orientation, axes) : here.orientation;
-            const float3 lit = pattern_color(pattern, here, relief, field, orientation);
+            const float3 lit = pattern_color(pattern, here, relief, field, Mode == Placement::projected ? axes : metal::float3x3(1.0F));
             return Mode == Placement::layered ? display_encoded_premultiplied(layered_material(place.source, lit, here.color.a, field.finish.opacity), encoding)
                                               : premultiply(float4(display_encoded(lit, encoding), opacity));
         }
         case shader_material_channels_properties:
             return float4(here.height, here.roughness, here.metalness, opacity);
-        case shader_material_channels_normal:
-            return float4(metric ? axes * relief.xyz : relief.xyz, opacity);
+        case shader_material_channels_normal: {
+            const float4 inverse = safe_normalize(field.finish.projection) * float4(-1.0F, -1.0F, -1.0F, 1.0F);
+            const float3 chart = metric ? axes * relief.xyz : relief.xyz;
+            return float4(Mode == Placement::projected ? rotated(metal_packed_quaternion(inverse), chart) : chart, opacity);
+        }
         case shader_material_channels_base:
             return float4(display_encoded(here.color.rgb, encoding), opacity);
         }

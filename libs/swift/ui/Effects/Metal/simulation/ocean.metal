@@ -5,6 +5,7 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
+#include "materials/atmosphere_transport.h"
 #include "materials/finish_lighting.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -147,18 +148,21 @@ template <bool Sky>
     metal::texture2d_array<float, metal::access::sample> wave [[texture(1)]],
     metal::texture2d<float, metal::access::sample> sky [[texture(2)]],
     metal::texture2d_array<float, metal::access::sample> foam_map [[texture(3)]],
+    metal::texture2d<float> depth [[texture(4)]],
     constant shader_ocean_surface& sea [[buffer(0)]],
+    constant shader_sky_air& air [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
     constexpr metal::make_integer_sequence<uint, shader_ocean_bands> bands{};
-    const float3 sun = safe_normalize(sea.sun);
+    const float3 sun = Sky ? air.sun : safe_normalize(sea.sun);
+    const float horizon = Sky ? horizon_angle(air.medium.planet_radius + air.altitude, air.medium.planet_radius) : 0.0F;
     const float2 size = float2(output.get_width(), output.get_height());
     const float2 uv = (float2(pixel) + 0.5F) / size;
     const float aspect = size.x / size.y;
     const auto direction = [&](const float2 offset) { return view_ray(uv + offset / size, aspect, float4(sea.camera.direction, sea.camera.spread)); };
     const float3 ray = direction(float2(0.0F));
-    const auto environment = [&](const float3 heading) { return Sky ? sky.sample(smooth, sky_coordinate(heading, sun)).rgb : studio_environment(heading, float2(sea.roughness, 1.0F)); };
+    const auto environment = [&](const float3 heading) { return Sky ? sky.sample(smooth, sky_coordinate(heading, sun, horizon)).rgb : studio_environment(heading, float2(sea.roughness, 1.0F)); };
     const auto water = [&] {
         const auto intersection = [&](const float3 bearing) { return sea.observer.xy + bearing.xz * (sea.observer.z / metal::max(-bearing.y, 0.0001F)); };
         const float2 point = intersection(ray);
@@ -180,17 +184,15 @@ template <bool Sky>
         const float3 reflection = metal::reflect(ray, normal);
         const float fresnel = dielectric_fresnel(metal::saturate(-metal::dot(ray, normal)), sea.refractive_index);
         const float roughness = metal::saturate(metal::fast::sqrt(sea.roughness * sea.roughness + displaced.w));
-        const auto scattered = [&] {
-            const float3 helper = metal::abs(reflection.y) < M_SQRT1_2_F ? float3(0.0F, 1.0F, 0.0F) : float3(1.0F, 0.0F, 0.0F);
-            const float3 across = safe_normalize(metal::cross(reflection, helper)) * (roughness * roughness);
-            const float3 upright = metal::cross(across, reflection);
-            const auto pair = [&](const float3 offset) { return environment(safe_normalize(reflection + offset)) + environment(safe_normalize(reflection - offset)); };
-            return 0.25F * (pair(across) + pair(upright));
+        const float3 tangent = safe_normalize(metal::cross(normal, float3(0.0F, 0.0F, 1.0F)));
+        const auto lobes = shading::make_brdf_lobes(normal, tangent, -ray, {.roughness = roughness}, dielectric_fresnel(1.0F, sea.refractive_index));
+        const float3 reflected = Sky ? shading::environment_brdf_lobe(lobes, environment) : fresnel * studio_environment(reflection, float2(roughness, 1.0F));
+        const auto sun_at_surface = [&] {
+            const float3 air_origin(0.0F, air.medium.planet_radius, 0.0F);
+            return air.irradiance * solar_transport(air_origin, sun, air.medium, depth, air.solar_radius);
         };
-        const float3 reflected = Sky ? scattered() : studio_environment(reflection, float2(roughness, 1.0F));
-        const float3 half_vector = safe_normalize(sun - ray);
-        const float azimuth = metal::saturate(metal::dot(normal, half_vector));
-        const float sunlight = metal::fast::powr(azimuth, 2.0F / metal::max(0.0004F, roughness * roughness)) * sea.sunlight;
+        const float3 irradiance = Sky ? sun_at_surface() : float3(sea.sunlight);
+        const float3 sunlight = irradiance * shading::evaluate_brdf_lobe(lobes, float4(sun, Sky ? metal::fast::sin(air.solar_radius) : 0.0F));
         const float cap = metal::smoothstep(sea.breaking.x, sea.breaking.y, -displaced.z);
         const auto crest = [&](const uint band) { return foam_map.sample(tiled, origin / sea.sizes[band], band).r * close[band]; };
         const float foam = sea.foam_coverage * (metal::is_null_texture(foam_map) ? cap : metal::max(cap, metal::max3(crest(0U), crest(1U), crest(2U))));
@@ -200,7 +202,7 @@ template <bool Sky>
             return sea.water * metal::fast::exp(-sea.absorption * distance);
         };
         const float3 body = metal::any(sea.absorption > 0.0F) ? attenuated() : sea.water;
-        const float3 liquid = metal::mix(body * (0.5F + 0.5F * normal.y), reflected, fresnel) + sunlight * fresnel;
+        const float3 liquid = (1.0F - fresnel) * body * (0.5F + 0.5F * normal.y) + reflected + sunlight;
         const float fade = metal::smoothstep(0.0F, metal::max(sea.horizon, sea.camera.spread / size.y), -ray.y);
         const float3 color = metal::mix(liquid, sea.foam * (0.5F + 0.5F * metal::saturate(metal::dot(normal, sun))), foam);
         return fade >= 1.0F ? color : metal::mix(environment(ray), color, fade);

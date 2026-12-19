@@ -46,6 +46,16 @@ class Content(msgspec.Struct, frozen=True, kw_only=True):
     def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         """Writes live content, assigning any new data-blocks to the supplied scope."""
 
+    def reconcile(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack], rollback: ExitStack) -> Outcome[bool]:
+        """Applies a changed declaration, preserving content already in place."""
+
+        def changed() -> Outcome[bool]:
+            for mark in Mark.read(identity, live).to_list():
+                rollback.callback(mark.write, identity, live)
+            return self.write(live, identity, scope=scope).map(lambda _: True)
+
+        return self.holds(live, identity).bind(lambda held: Ok(False) if held else changed())
+
 
 class ItemContent(Content, frozen=True, kw_only=True):
     """Content with semantic addresses for native sockets."""
@@ -67,6 +77,11 @@ class Edited(Content, frozen=True, kw_only=True):
     def applied_to(self, live: bpy.types.Node, /) -> Outcome[None]:
         """Applies the declaration to the native editor."""
 
+    @classmethod
+    @abstractmethod
+    def read(cls, live: bpy.types.Node, /) -> Outcome[Self]:
+        """Captures the editor's native content."""
+
     @override
     def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
         return Ok(Mark.read(identity, live).bind(lambda mark: mark.content) == Some(content_hash(type(self), self)))
@@ -74,6 +89,19 @@ class Edited(Content, frozen=True, kw_only=True):
     @override
     def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         return self.applied_to(live).bind(lambda _: stamped_mark(identity, live, Some(content_hash(type(self), self))))
+
+    @override
+    def reconcile(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack], rollback: ExitStack) -> Outcome[bool]:
+        stamp = Some(content_hash(type(self), self))
+        mark = Mark.read(identity, live)
+
+        def edit(prior: Self) -> Outcome[bool]:
+            rollback.callback(prior.applied_to, live)
+            for current in mark.to_list():
+                rollback.callback(current.write, identity, live)
+            return self.applied_to(live).bind(lambda _: stamped_mark(identity, live, stamp)).map(lambda _: True)
+
+        return Ok(False) if mark.bind(lambda current: current.content) == stamp else self.read(live).bind(edit)
 
 
 class Stop(msgspec.Struct, frozen=True, kw_only=True):
@@ -93,6 +121,7 @@ class Ramp(Edited, frozen=True, kw_only=True):
     hue_interpolation: Literal["NEAR", "FAR", "CW", "CCW"] = "NEAR"
 
     @classmethod
+    @override
     def read(cls, live: bpy.types.Node | bpy.types.Texture, /) -> Outcome[Self]:
         """Captures native stops and interpolation from a node or texture."""
 
@@ -159,6 +188,7 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
     white_level: tuple[float, ...] | None = None
 
     @classmethod
+    @override
     def read(cls, live: bpy.types.Node, /) -> Outcome[Self]:
         """Captures native interpolation and point coordinates for each channel."""
 

@@ -1,10 +1,12 @@
 """File handlers, collection import and export, and external file references."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from enum import auto, Enum
 from functools import partial, reduce
+from hashlib import file_digest
 from importlib import import_module
+from os.path import relpath
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, Self, TYPE_CHECKING
@@ -18,7 +20,7 @@ import msgspec
 
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.records.fields import label
-from rasm.records.stores import committed, files_copied
+from rasm.records.stores import committed, content_hash, files_copied, no_clobber_move
 
 from ..commands.native import called, dotted, Operation, operator_type, Setting
 from ..commands.operators import Operator
@@ -223,37 +225,103 @@ def importer_configured(
             return configure(collection)
 
 
+def _asset_digest(directory: Path, files: Iterable[Path], /) -> str:
+    def entry(path: Path, /) -> tuple[str, bytes]:
+        with path.open("rb") as stream:
+            return path.relative_to(directory).as_posix(), file_digest(stream, "sha256").digest()
+
+    return content_hash(Path, tuple(map(entry, sorted(files)))).hex()
+
+
+def _usd_dependencies(staged: Path, destination: Path, /, *, relative: bool) -> Outcome[None]:
+    bpy.utils.expose_bundled_modules()
+    ar, sdf, shade, utilities = map(import_module, ("pxr.Ar", "pxr.Sdf", "pxr.UsdShade", "pxr.UsdUtils"))
+    resolver = ar.GetResolver()
+    directory = staged.parent
+    repository = destination.with_name(f"{destination.name}.assets")
+    entries = tuple(path for path in directory.iterdir() if path != staged)
+    names = frozenset(path.name for path in entries)
+    files = tuple(path for path in directory.rglob("*") if path != staged and path.is_file())
+
+    def relocate(layer: object, target: Path, bundle: Path, /, *, relative_paths: bool) -> None:
+        def rewrite(asset: str, /) -> str:
+            identifier, arguments = sdf.Layer.SplitIdentifier(asset)
+            original, _ = ar.SplitPackageRelativePathOuter(identifier)
+            if not identifier or sdf.VariableExpression.IsExpression(identifier):
+                return asset
+            anchored = (shade.UdimUtils.ResolveUdimPath(identifier, layer) if shade.UdimUtils.IsUdimIdentifier(identifier) else "") or sdf.ComputeAssetPathRelativeToLayer(layer, identifier)
+            outer, member = ar.SplitPackageRelativePathOuter(anchored)
+            path = Path(outer)
+            if not path.is_absolute():
+                return asset
+            local = path.is_relative_to(directory)
+            if not local and Path(original).is_absolute():
+                return asset
+            published = path
+            if local:
+                sibling = path.relative_to(directory)
+                owner = bundle if next(iter(sibling.parts), "") in names else destination.parent
+                published = destination if path == staged else owner / sibling
+            name = published.as_posix()
+            if relative_paths and published.drive == target.drive:
+                reference = Path(relpath(published, target.parent)).as_posix()
+                name = reference if reference == ".." or reference.startswith("../") else f"./{reference}"
+            return str(sdf.Layer.CreateIdentifier(ar.JoinPackageRelativePath(name, member) if member else name, arguments))
+
+        utilities.ModifyAssetPaths(layer, rewrite, keepEmptyPathsInArrays=True)
+        if not sdf.Layer.Save(layer):
+            raise OSError(f"Cannot save relocated USD layer: {target}")
+
+    def place(bundle: Path) -> Outcome[Path]:
+        def write(folder: Path, /) -> Outcome[None]:
+            folder.mkdir()
+            seq.iter(lambda entry: entry.replace(folder / entry.name))(entries)
+            return Ok(None)
+
+        def reused(faults: Faults, /) -> Outcome[Path]:
+            match faults:
+                case (Fault(cause=FileExistsError()),) if bundle.is_dir(follow_symlinks=False):
+                    held = tuple(path for path in bundle.rglob("*") if path.is_file())
+                    return Ok(bundle) if held and _asset_digest(bundle, held) == bundle.name else Error(faults)
+                case _:
+                    return Error(faults)
+
+        return committed(bundle, write, place=no_clobber_move).or_else_with(reused)
+
+    with ar.ResolverContextBinder(resolver.CreateDefaultContextForAsset(str(staged))):
+        provisional = repository / staged.stem
+        for path in files:
+            if sdf.FileFormat.FormatSupportsEditing(str(path)):
+                relocate(sdf.Layer.FindOrOpen(str(path)), provisional / path.relative_to(directory), provisional, relative_paths=True)
+        assets = repository / _asset_digest(directory, files) if files else destination.parent
+        relocate(sdf.Layer.FindOrOpen(str(staged)), destination, assets, relative_paths=relative)
+
+    return place(assets).map(lambda _: None) if files else Ok(None)
+
+
 def _usd_writer[T](path: Path, read: Callable[[str], object], run: Callable[[Path, Mapping[str, bool]], Outcome[T]], /, *, engine: str) -> Outcome[Path]:
     preview, retain = bool(read("generate_preview_surface")), bool(read("generate_materialx_network"))
-    if not (read("export_materials") and (preview or retain)):
-        return run(path, {}).map(lambda _: path)
     destination = Path(bpy.path.abspath(str(path))).absolute()
-    overwrite = bool(read("overwrite_textures"))
+    destination = destination.parent.resolve() / destination.name
+    relative = bool(read("relative_paths"))
     projections: list[Outcome[None]] = []
 
     def hook() -> type[bpy.types.USDHook]:
         module = import_module(".preview", __package__)
-        registration: type[bpy.types.USDHook] = module.export_hook(
-            engine=engine, renamed_uv=bool(read("rename_uvmaps")), retain_materialx=retain, universal=preview, destination=destination, report=projections.append
-        )
+        registration: type[bpy.types.USDHook] = module.export_hook(engine=engine, renamed_uv=bool(read("rename_uvmaps")), retain_materialx=retain, universal=preview, report=projections.append)
         return registration
 
-    def publish(layer: Path) -> None:
-        for asset in layer.parent.rglob("*"):
-            output = destination.parent / asset.relative_to(layer.parent)
-            if asset != layer and asset.is_file() and (overwrite or not output.exists()):
-                output.parent.mkdir(parents=True, exist_ok=True)
-                asset.replace(output)
-
     def staged(layer: Path) -> Outcome[None]:
+        def publish() -> Outcome[None]:
+            return Ok(None) if layer.suffix.casefold() == ".usdz" else attempt(destination, _usd_dependencies, layer, destination, relative=relative).bind(lambda outcome: outcome)
+
         with ExitStack() as scope:
-            return (
-                attempt(path, hook)
-                .bind(partial(registered_class, scope))
-                .bind(lambda _: run(layer, {} if retain else {"generate_materialx_network": True}))
-                .bind(lambda _: accumulated(projections))
-                .map(lambda _: publish(layer))
+            changes = (
+                attempt(path, hook).bind(partial(registered_class, scope)).map(lambda _: {} if retain else {"generate_materialx_network": True})
+                if read("export_materials") and (preview or retain)
+                else Ok({})
             )
+            return changes.bind(lambda settings: run(layer, settings)).bind(lambda _: accumulated(projections)).bind(lambda _: publish())
 
     return committed(destination, staged).map(lambda _: path)
 
@@ -316,7 +384,7 @@ def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, v
         run = partial(called, operator, {"index": index}, override=override)
         item = collection.exporters[index]
         props = item.export_properties
-        if props is None or operator_id(props) != dotted(bpy.ops.wm.usd_export):
+        if props is None or not item.filepath or operator_id(props) != dotted(bpy.ops.wm.usd_export):
             return run().map(lambda _: None)
 
         def write(target: Path, changes: Mapping[str, bool], /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:

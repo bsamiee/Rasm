@@ -1384,6 +1384,7 @@ bench = [
 dev = [
     { name = "fake-bpy-module-latest" },
     { name = "imaging-stubs" },
+    { name = "materialx" },
     { name = "mypy" },
     { name = "pydantic" },
     { name = "refurb" },

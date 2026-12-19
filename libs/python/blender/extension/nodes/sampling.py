@@ -68,6 +68,16 @@ def column(name: Term, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeS
     )
 
 
+def at_index(value: Expr, domain: "rna_enums.AttributeDomainItems", index: Expr, /) -> Expr:
+    """Evaluates a field at an element of the current geometry on the given domain."""
+    return Expr(
+        kind=bpy.types.GeometryNodeFieldAtIndex,
+        inputs=(("Value", value), ("Index", index)),
+        members={"domain": domain, "data_type": STORED_ATTRIBUTES[base_socket(value.socket_type)][0]},
+        socket_type=value.socket_type,
+    )
+
+
 def stored(geometry: Term, name: Term, value: Expr, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT", selection: Term = True) -> Expr:
     """Stores a field as a named attribute on the selected elements of a geometry domain."""
     selected = () if selection is True else (("Selection", selection),)
@@ -178,4 +188,4 @@ W: Final = column("w")
 
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
-__all__ = ["POSITION", "W", "column", "sampled", "stored"]
+__all__ = ["POSITION", "W", "at_index", "column", "sampled", "stored"]

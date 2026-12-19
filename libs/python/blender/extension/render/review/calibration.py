@@ -28,7 +28,7 @@ from ...data.rna.enums import choices, enum_choices
 from ...data.rna.paths import rooted
 from ...data.rna.properties import Callbacks
 from ...data.rna.snapshots import Snapshot
-from ...scene.materials import color_matrix
+from ...materials.closures import color_matrix
 from ...settings.attachments import Attachment
 from ...ui.layout.members import Member
 from ...ui.layout.rows import grouped, Layout, OperatorButton, Property, RowContent

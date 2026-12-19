@@ -96,8 +96,9 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
     def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         def written_switch(switch: bpy.types.GeometryNodeMenuSwitch) -> Outcome[None]:
             bindings, inventory, inputs, outputs = self.bound(switch, identity)
-            entries = tuple((identifier, item.name) for identifier, item in inventory.items())
-            matched = matched_items(((bindings[identifier]["request"], index) for index, (identifier, _) in enumerate(entries) if identifier in bindings), (item.name for item in self.items))
+            entries = tuple(inventory)
+            matched = matched_items(((bindings[identifier]["request"], index) for index, identifier in enumerate(entries) if identifier in bindings), (item.name for item in self.items))
+            retained_positions = {old: current for current, old in enumerate(sorted(position for position in matched if position is not None))}
             refused = partial(Fault.of, HostReason.REFUSED, switch)
 
             def place(index: int, retained: int | None, /) -> tuple[str, dict[str, str], Outcome[object]]:
@@ -107,9 +108,9 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
                         item = switch.enum_items.new(wanted.name)
                         identifier = outputs[len(switch.enum_items)].identifier
                     case position:
-                        identifier, name = entries[position]
-                        item = switch.enum_items[name]
-                        if name != bindings[identifier]["name"]:
+                        identifier = entries[position]
+                        item = switch.enum_items[retained_positions[position]]
+                        if item.name != bindings[identifier]["name"]:
                             item.name = wanted.name
                 return identifier, {"request": wanted.name, "name": item.name}, written(item, ("description",), wanted.description)
 
@@ -144,21 +145,23 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
 
     @override
     def sockets(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[str, str]:
+        sides = self.directed_sockets(live, identity)
+        return {**sides[True], **sides[False]}
+
+    @override
+    def directed_sockets(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[bool, Mapping[str, str]]:
         match live:
             case bpy.types.GeometryNodeMenuSwitch() as switch:
                 bindings, inventory, inputs, outputs = self.bound(switch, identity)
             case _:
-                return dict[str, str]()
-        fixed = {socket.identifier for socket in chain(inputs, outputs)}
-        rows = tuple(
-            (name, identifier)
-            for name, identifier in chain(
-                ((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), ((item.name, identifier) for identifier, item in inventory.items())
-            )
-            if name not in fixed
-        )
-        first = dict(reversed(rows))
-        return {name: first[name] for name, _ in rows}
+                return {False: {}, True: {}}
+        names = tuple(chain(((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), ((item.name, identifier) for identifier, item in inventory.items())))
+        aliases = dict(reversed(names))
+        return {
+            output: {name: identifier for name, identifier in aliases.items() if name not in fixed}
+            for output, sockets in ((False, inputs), (True, outputs))
+            for fixed in ({socket.identifier for socket in sockets},)
+        }
 
 
 # --- [OPERATIONS] ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-extension"
 version           = "0.1.0"
-description       = "Blender's bpy API behind one boundary: data, nodes, render, scene, settings, interface, and commands"
+description       = "Blender's bpy API behind one boundary: data, nodes, render, scene, materials, settings, interface, and commands"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.blender"]
 import-namespaces = ["rasm"]

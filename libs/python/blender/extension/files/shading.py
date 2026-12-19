@@ -45,8 +45,9 @@ def operation(registry: object, attr: object, /) -> tuple[object, object, str]:
     if not definition:
         raise GraphError(usd.Attribute.GetPath(attr), "unregistered MaterialX operation", identifier)
     output = shade.Output(attr).GetBaseName()
-    if output == shade.Tokens.surface and definition.GetFunction() == SURFACE:
-        (output,) = definition.GetShaderOutputNames()
+    outputs = tuple(definition.GetShaderOutputNames())
+    if output in {shade.Tokens.surface, shade.Tokens.displacement} and output not in outputs and len(outputs) == 1:
+        (output,) = outputs
     port = definition.GetShaderOutput(output)
     if not port or port.GetTypeAsSdfType().GetSdfType() != usd.Attribute.GetTypeName(attr):
         raise GraphError(usd.Attribute.GetPath(attr), "incompatible MaterialX output", identifier, output)
@@ -85,14 +86,21 @@ def component(operation: str, name: str, width: int, /, *, index: object = None)
 def authored_layer(attr: object, /) -> object:
     """Finds the contributing layer for a static value or a relative asset path."""
     root = usd.Attribute.GetPrim(attr).GetStage().GetRootLayer()
-    layer: object = next((spec.layer for spec in usd.Attribute.GetPropertyStack(attr) if spec.HasDefaultValue()), root)
+    specs = tuple(usd.Attribute.GetPropertyStack(attr))
+    layer: object = next((spec.layer for spec in specs if spec.HasDefaultValue()), specs[0].layer if specs else root)
     return layer
 
 
-def color_space(attr: object, /, *, explicit: str = "") -> str:
+def blender_layer(layer: object, /) -> bool:
+    """Identifies a layer written by Blender."""
+    return str(sdf.Layer.documentation.__get__(layer)).startswith("Blender v")
+
+
+def color_space(attr: object, /, *, explicit: str = "", inherit: bool = True) -> str:
     """Resolves an attribute's color space, including inherited and legacy layer metadata."""
     opinion = explicit if explicit.lower() not in {"auto", "none"} else ""
-    space: object = opinion or usd.ColorSpaceAPI.ComputeColorSpaceName(attr, None) or getattr(authored_layer(attr), "customLayerData", {}).get("colorSpace", "")
+    inherited = (usd.ColorSpaceAPI.ComputeColorSpaceName(attr, None) or sdf.Layer.customLayerData.__get__(authored_layer(attr)).get("colorSpace", "")) if inherit else ""
+    space: object = opinion or usd.Attribute.GetColorSpace(attr) or inherited
     match space:
         case str() if space.lower() in {"raw", "data"}:
             return PyOpenColorIO.ROLE_DATA

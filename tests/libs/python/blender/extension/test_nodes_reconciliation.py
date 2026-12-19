@@ -1,6 +1,4 @@
-"""Node-graph reconciliation: modifier input stability across reorder, bystander preservation, nested panels, multi-input sort order, >63-byte `InterfaceKeys`, `MenuItems`, hash-guarded `Edited` (`Ramp`/`CurvePoints`), and `Generated` image reuse."""
-
-from pathlib import Path
+"""Preserve editable nodes and interface values across graph revisions."""
 
 import bpy
 from expression import Ok, Some
@@ -8,29 +6,18 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data.ids.evaluation import attribute_values, meshed
-from rasm.blender.data.ids.images import pixels
+from rasm.blender.data.ids.evaluation import meshed
 from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender.nodes.addressing import InterfaceKeys, owned
 from rasm.blender.nodes.content import CurvePoints, Ramp, Stop
 from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
-from rasm.blender.nodes.groups import executed, modified
 from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.reconcile import made, NodeGroup
-from rasm.blender.nodes.trees import tree_of
-from rasm.blender.scene import shading
-from rasm.blender.scene.baking import baked, Field
-from rasm.blender.scene.deposition import deposition
-from rasm.blender.scene.materials import surface, uv_frame
-from rasm.blender.scene.surfaces import relief, SurfaceFields
-from rasm.blender.scene.textures import Textured
-from rasm.blender.scene.weathering import porous
-from rasm.blender_host.bench.scenes import digest_node_tree, emission_plane
-from rasm.blender_host.pixels import write_exr
+from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.records.stores import content_hash
 from rasm.testing.outcomes import settled
 
@@ -270,104 +257,3 @@ def test_generated_image_reuses_same_datablock_across_reconciles(identity: Ident
     assert isinstance(reconciled_node, bpy.types.CompositorNodeImage)
     assert reconciled_node.image == first_img
     assert calls == 1
-
-
-def test_unlit_fields_keep_per_material_images_and_native_openpbr(identity: Identity, scene: bpy.types.Scene) -> None:
-    """Rebuilding one material must preserve another material's texture bindings and the independent film and relief controls."""
-    base, properties, direction, film, replacement = (bpy.data.images.new(label, 2, 2, float_buffer=True) for label in ("Color", "Surface", "Axis", "Film", "Alternate"))
-
-    def authored(material: bpy.types.Material, color: bpy.types.Image) -> bpy.types.ShaderNodeTree:
-        fields = SurfaceFields.sampled(color, properties, direction=direction, film=film, uv_map="Weave")
-        normal, _ = relief(scene.unit_settings.scale_length, bump_m=fields.height_m)
-        return settled(tree_of(settled(surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), identity))))
-
-    first = bpy.data.materials.new("First")
-    second = bpy.data.materials.new("Second")
-    authored(first, base)
-    untouched = authored(second, base)
-    edited = authored(first, replacement)
-    for tree, color in ((untouched, base), (edited, replacement)):
-        assert {node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage)} == {color, properties, direction, film}
-        assert {node.uv_map for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeUVMap | bpy.types.ShaderNodeNormalMap)} == {"Weave"}
-        output = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeOutputMaterial) and node.is_active_output)
-        shader = next(link.from_node for link in tree.links if link.to_node == output)
-        assert isinstance(shader, bpy.types.ShaderNodeBsdfOpenPBR)
-        assert shader.inputs is not None
-        assert shader.inputs["Specular IOR"].default_value == pytest.approx(1.58)
-        assert any(isinstance(link.from_node, bpy.types.ShaderNodeBump) and link.to_node == shader for link in tree.links)
-
-
-def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity: Identity, tmp_path: Path) -> None:
-    """Selecting both tiles of a roughness map must bind one data image and round-trip the setup."""
-    paths = tuple(tmp_path / f"Stone_Roughness.{tile}.exr" for tile in (1001, 1002))
-    for path, roughness in zip(paths, (0.25, 0.65), strict=True):
-        write_exr(path, numpy.full((4, 4, 3), roughness, dtype=numpy.float32))
-    setup, _ = settled(Textured.from_paths(paths))
-    tree = settled(tree_of(settled(shading.material(setup, identity))))
-    assert settled(shading.stored(identity).read(tree)) == Some(setup)
-    (image,) = (node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage))
-    assert image is not None
-    assert image.colorspace_settings.is_data
-    assert {tile.number for tile in image.tiles} == {1001, 1002}
-    assert any(isinstance(link.to_node, bpy.types.ShaderNodeBsdfOpenPBR) and link.to_socket is not None and link.to_socket.name == "Specular Roughness" for link in tree.links)
-
-
-def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, scene: bpy.types.Scene) -> None:
-    """A bake on a nonactive UV must leave the artist's shared mesh, material and render engine intact."""
-    receiver, _ = emission_plane(scene, size=2.0, name="Receiver")
-    mesh = receiver.data
-    assert isinstance(mesh, bpy.types.Mesh)
-    original = mesh.uv_layers.new(do_init=False)
-    uv = mesh.uv_layers.new(do_init=False)
-    assert uv is not None
-    assert original is not None
-    uv.uv.foreach_set("vector", (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0))
-    mesh.uv_layers.active = original
-    material = receiver.active_material
-    assert material is not None
-    before = digest_node_tree(settled(tree_of(material))), scene.render.engine
-    target = bpy.data.images.new("Coordinates", 16, 16, float_buffer=True, is_data=True)
-    coordinates, _ = uv_frame(uv.name)
-    result = settled(baked(bpy.context, receiver, target, uv_map=uv.name, source=Field(identity=identity, value=coordinates)))
-    plane = settled(pixels(result))
-    extent = numpy.asarray(target.size)
-    numpy.testing.assert_array_equal(numpy.floor(plane[..., :2] * extent), numpy.indices(plane.shape[:2])[::-1].transpose(1, 2, 0))
-    assert receiver.material_slots[0].link == "DATA"
-    assert receiver.active_material == material
-    assert mesh.uv_layers.active == original
-    assert (digest_node_tree(settled(tree_of(material))), scene.render.engine) == before
-
-
-def test_deposited_mask_stays_on_receiver(identity: Identity, scene: bpy.types.Scene) -> None:
-    """Moving a blocker changes live coverage, while committed coverage follows its receiver."""
-
-    def panel(label: str, left: float, right: float, height: float) -> bpy.types.Object:
-        mesh = bpy.data.meshes.new(label)
-        mesh.from_pydata([(left, -1, height), (right, -1, height), (right, 1, height), (left, 1, height)], [], [(0, 1, 2, 3)])
-        obj = bpy.data.objects.new(label, mesh)
-        scene.collection.objects.link(obj)
-        return obj
-
-    wall = panel("Receiver", -1.0, 1.0, 0.0)
-    wall.scale.z = 2.0
-    source = panel("Source", -2.0, 2.0, 1.0)
-    shield = panel("Shield", -2.0, 0.0, 0.5)
-    settled(made(porous.group, identity))
-    setup: dict[str, bpy.types.Object | tuple[float, ...] | float | str] = {"source": source, "blocker": shield, "reach": (0.0, 0.0, -2.0), "falloff": 1.0}
-    modifier = settled(modified(deposition.group, wall, identity, setup | {"attribute": "exposure"}))
-    tree = modifier.node_group
-    assert isinstance(tree, bpy.types.GeometryNodeTree)
-
-    def samples() -> tuple[float, ...]:
-        with meshed(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
-            return tuple(attribute_values(settled(held).attributes["exposure"]))
-
-    assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
-    with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
-        settled(executed(tree, identity, setup | {"attribute": "deposit"}))
-    shield.location.z = 1.0
-    assert samples() == pytest.approx((0.5,) * 4)
-    wall.location.x = 8.0
-    assert samples() == pytest.approx((0.0,) * 4)
-    assert isinstance(wall.data, bpy.types.Mesh)
-    assert tuple(attribute_values(wall.data.attributes["deposit"])) == pytest.approx((0.0, 0.5, 0.5, 0.0))

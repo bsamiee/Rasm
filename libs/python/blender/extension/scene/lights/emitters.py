@@ -6,11 +6,10 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import option
 
 from rasm.records.trees import reached
 
-from ...nodes.trees import active_output, feeds
+from ...nodes.trees import SocketOccurrence, upstream
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -29,44 +28,25 @@ def strengths(material: bpy.types.Material, /, *, target: Literal["ALL", "EEVEE"
     tree = material.node_tree
     if not isinstance(tree, bpy.types.ShaderNodeTree) or (output := tree.get_output_node(target)) is None:
         return ()
-    group_output = cache(active_output)
+    followed = upstream()
+
+    def expanded(occurrence: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
+        edges = followed(occurrence)
+        return occurrence.inputs() if edges is None else edges
 
     @cache
-    def incoming(owner: bpy.types.ID | None, /) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
-        return feeds((owner,)) if isinstance(owner, bpy.types.NodeTree) else {}
-
-    def expanded(
-        state: tuple[bpy.types.Node, bpy.types.NodeSocket, tuple[bpy.types.ShaderNodeGroup, ...]],
-    ) -> Iterable[tuple[bpy.types.Node, bpy.types.NodeSocket, tuple[bpy.types.ShaderNodeGroup, ...]]]:
-        node, socket, path = state
-        match socket.is_output, node:
-            case False, _:
-                return ((source, output, path) for source, output in incoming(node.id_data).get(socket, ()))
-            case True, _ if node.mute:
-                return ((node, output, path) for link in node.internal_links if link.to_socket == socket for output in option.of_optional(link.from_socket).to_list())
-            case True, bpy.types.ShaderNodeGroup(node_tree=child) if isinstance(child, bpy.types.ShaderNodeTree):
-                return ((output, inner, (*path, node)) for output in group_output(child).to_option().to_list() for inner in output.inputs if inner.identifier == socket.identifier)
-            case True, bpy.types.NodeGroupInput() if path:
-                return ((path[-1], outer, path[:-1]) for outer in path[-1].inputs if outer.identifier == socket.identifier)
-            case _:
-                return ((node, inner, path) for inner in node.inputs if inner.enabled and not inner.is_unavailable)
-
-    @cache
-    def emitted(node: bpy.types.Node, /) -> tuple[tuple[bpy.types.NodeSocketFloat, bool], ...]:
-        names = EMISSION_INPUTS.get(type(node), ())
-        if not names:
-            return ()
-        sockets, fed = {socket.identifier: socket for socket in node.inputs}, incoming(node.id_data)
+    def emitted(occurrence: SocketOccurrence, /) -> tuple[tuple[bpy.types.NodeSocketFloat, bool], ...]:
+        sockets = {inlet.socket.identifier: inlet for inlet in occurrence.inputs()}
         return tuple(
             (strength, linked)
-            for name, color in names
-            if isinstance(strength := sockets.get(name), bpy.types.NodeSocketFloat)
-            if (linked := strength in fed) or strength.default_value > 0.0
-            if not isinstance(tint := sockets.get(color), bpy.types.NodeSocketColor) or tint in fed or any(tint.default_value[:3])
+            for name, color in EMISSION_INPUTS.get(type(occurrence.socket.node), ())
+            if (level := sockets.get(name)) is not None and isinstance(strength := level.socket, bpy.types.NodeSocketFloat)
+            if (linked := bool(followed(level))) or strength.default_value > 0.0
+            if (tint := sockets.get(color)) is None or bool(followed(tint)) or not isinstance(tint.socket, bpy.types.NodeSocketColor) or any(tint.socket.default_value[:3])
         )
 
-    states = reached(((output, socket, ()) for socket in output.inputs if isinstance(socket, bpy.types.NodeSocketShader) and socket.enabled and not socket.is_unavailable), expanded)
-    return tuple(dict.fromkeys(pair for node, socket, _ in states if socket.is_output and not node.mute for pair in emitted(node)))
+    roots = (SocketOccurrence(socket) for socket in output.inputs if isinstance(socket, bpy.types.NodeSocketShader) and socket.enabled and not socket.is_unavailable)
+    return tuple(dict.fromkeys(pair for occurrence in reached(roots, expanded) if followed(occurrence) is None for pair in emitted(occurrence)))
 
 
 def emitting(item: bpy.types.Object) -> bool:

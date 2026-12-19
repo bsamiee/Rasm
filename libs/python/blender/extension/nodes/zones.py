@@ -46,6 +46,7 @@ class ZoneSection(Enum):
     MAIN = "main_items"
     GENERATION = "generation_items"
     LIST = "list_items"
+    CAPTURE = "capture_items"
 
     def address(self, item: "SocketItem", /) -> str:
         """Names a semantic address within this native item collection."""
@@ -69,6 +70,7 @@ _PORTS: Final[Mapping[type[bpy.types.Node], tuple[tuple[tuple[ZoneSection, str],
     ),
     bpy.types.GeometryNodeClosureToList: ((), ((ZoneSection.LIST, "List_"),)),
     bpy.types.GeometryNodeFieldToList: (((ZoneSection.LIST, "Field_"),), ((ZoneSection.LIST, "List_"),)),
+    bpy.types.GeometryNodeCaptureAttribute: (((ZoneSection.CAPTURE, "Value"),), ((ZoneSection.CAPTURE, "Attribute"),)),
 }
 
 
@@ -127,7 +129,8 @@ class ZoneItems(ItemContent, frozen=True, kw_only=True):
                         len(collection) == len(expected)
                         and stored == _keys(addresses, expected)
                         and (not keyed or len(addresses) == len(expected))
-                        and all(item.socket_type == wanted.socket_type and not differing(item, _members(item, section, wanted)) for item, wanted in zip(collection, expected))
+                        and _types(live, section) == tuple(item.socket_type for item in expected)
+                        and all(not differing(item, _members(item, section, wanted)) for item, wanted in zip(collection, expected))
                     )
 
         return accumulated(starmap(matches, self.sections)).map(all)
@@ -143,7 +146,8 @@ class ZoneItems(ItemContent, frozen=True, kw_only=True):
                     try:
                         addresses = _identifiers(live, section) if stored else ()
                         declarations = tuple((item.key, item.name, item.socket_type) for item in expected)
-                        held = tuple((stored.get(identifier), item.name, item.socket_type) for identifier, item in zip(chain(addresses, repeat("")), collection))
+                        kinds = _types(live, section)
+                        held = tuple((stored.get(identifier), item.name, kind) for identifier, item, kind in zip(chain(addresses, repeat("")), collection, kinds))
                         claimed = matched_items((((key, kind), index) for index, (key, _, kind) in enumerate(held) if key is not None), ((key, kind) for key, _, kind in declarations))
                         fallback = iter(
                             matched_items(
@@ -220,6 +224,15 @@ def _identifiers(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ..
             return ()
         case _:
             return _ports(live, output=True).get(section, ()) or _ports(live, output=False).get(section, ())
+
+
+def _types(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ...]:
+    match section:
+        case ZoneSection.CAPTURE:
+            addresses = frozenset(_identifiers(live, section))
+            return tuple(DATA_TYPES[base_socket(type(socket))] for socket in live.outputs or () if socket.identifier in addresses)
+        case _:
+            return tuple(item.socket_type for item in getattr(live, section.value))
 
 
 def _members(item: Struct, section: ZoneSection, wanted: SocketItem, /) -> dict[RnaPath, Value]:

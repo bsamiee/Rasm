@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from functools import partial
+from functools import cached_property, partial
 import inspect
 from types import MappingProxyType
 from typing import get_args, get_origin, get_type_hints, Protocol, TYPE_CHECKING, TypeIs
@@ -44,12 +44,17 @@ class Body[**P](Protocol):
         """Builds the group outputs over its input expressions."""
 
 
-class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Owned group `grouped` declares from one body, placed by calling it like the body."""
 
     body: Body[P]
     __signature__: inspect.Signature
-    group: NodeGroup
+    _build: Callable[[], NodeGroup]
+
+    @cached_property
+    def group(self) -> NodeGroup:
+        """Resolves native sockets and lowers the body once on first use."""
+        return self._build()
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Expr:
         """Places the group node over arguments bound like the body, read at its first output."""
@@ -163,10 +168,9 @@ def grouped[**P](
     """Declares an owned group from a callable, with optional panels grouping its named inputs."""
     grouped_inputs = frozenset(socket for keys in panels.values() for socket in keys)
 
-    def declared(body: Body[P]) -> Group[P]:
+    def compile_group(body: Body[P], signature: inspect.Signature) -> NodeGroup:
         name = body.__name__.lstrip("_")
         owned_key = key.default_with(lambda: item_key(body.__module__.rpartition(".")[2].lstrip("_"), name))
-        signature = inspect.signature(body)
         hints = {param: inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager") for param, annotation in get_type_hints(body, include_extras=True).items()}
 
         def parameter(held: inspect.Parameter) -> Socket:
@@ -199,9 +203,13 @@ def grouped[**P](
         )
         match built(owned_key, interface, outputs, kind, name=Some(bpy.path.display_name(key.default_value(name))), members=members):
             case Ok(group):
-                return Group(body=body, __signature__=signature, group=group)
+                return group
             case Error(faults):
                 raise LookupError(owned_key, faults)
+
+    def declared(body: Body[P]) -> Group[P]:
+        signature = inspect.signature(body)
+        return Group(body=body, __signature__=signature, _build=partial(compile_group, body, signature))
 
     return declared
 

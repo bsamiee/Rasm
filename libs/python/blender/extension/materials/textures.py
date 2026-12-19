@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from enum import IntEnum, StrEnum
 from functools import cache, partial, reduce
-from itertools import batched, groupby, starmap
+from itertools import batched, groupby
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -17,8 +17,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.imaging.files.buffers import checked, pixels
-from rasm.imaging.files.images import opened, read_pixels
+from rasm.imaging.color.processors import REC709_SCENE
 from rasm.imaging.files.multilayer import Layer, Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Case, Finite, Unit, words
@@ -32,7 +31,7 @@ from ..errors import HostReason
 from ..nodes.content import Content
 from ..nodes.images import Generated, Loaded
 from ..nodes.terms import Expr, math, mixed, Term, vector, xyz
-from .materials import bsdf, bump, displacement, shading_vector, tangent_normal, uv_frame
+from .closures import bsdf, bsdf_inputs, bump, displacement, shading_vector, tangent_normal, uv_frame
 
 type ImageSource = Path | bpy.types.Image | Content
 
@@ -44,25 +43,25 @@ class MapKind(IntEnum):
     """A texture channel with filename aliases and its direct shader input, if any."""
 
     BASE_COLOR = 1, ("basecolor", "base_color", "albedo", "diffuse", "diff", "colour", "color", "col"), "Base Color"
-    METALLIC = 2, ("metallic", "metalness", "metal"), "Metallic", "Base Metalness"
-    SPECULAR = 3, ("specular", "spec"), "Specular IOR Level", "Specular Weight"
+    METALLIC = 2, ("metallic", "metalness", "metal"), "Base Metalness"
+    SPECULAR = 3, ("specular", "spec"), "Specular Weight"
     GLOSS = 4, ("glossiness", "gloss", "smoothness")
-    ROUGHNESS = 5, ("roughness", "rough"), "Roughness", "Specular Roughness"
+    ROUGHNESS = 5, ("roughness", "rough"), "Specular Roughness"
     NORMAL_DX = 6, ("normal_dx", "normaldx", "nor_dx", "nrm_dx")
     NORMAL = 7, ("normal_gl", "normal", "nor", "nrm", "norm")
     BUMP = 8, ("bump",)
     DISPLACEMENT = 9, ("displacement", "disp", "height")
     TRANSMISSION = 10, ("transmission", "transmissive"), "Transmission Weight"
     EMISSION = 11, ("emission", "emissive", "emit"), "Emission Color"
-    ALPHA = 12, ("alpha", "opacity"), "Alpha", "Geometry Opacity"
+    ALPHA = 12, ("alpha", "opacity"), "Geometry Opacity"
 
     aliases: tuple[str, ...]
-    sockets: tuple[str | None, str | None]
+    socket: str | None
 
-    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None, openpbr: str | None = None) -> Self:
-        """Associate a texture with its file aliases and destination input."""
+    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None) -> Self:
+        """Associate a texture with its file aliases and OpenPBR input role."""
         member = int.__new__(cls, value)
-        member._value_, member.aliases, member.sockets = value, aliases, (socket, openpbr or socket)
+        member._value_, member.aliases, member.socket = value, aliases, socket
         return member
 
     @property
@@ -116,12 +115,12 @@ class Textured(Case, frozen=True, kw_only=True):
         height, gloss, displaced = (maps.get(member) for member in (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
         kind = bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled
         defaults = (
-            (MapKind.ROUGHNESS.sockets[self.openpbr], 1.0 - gloss if gloss is not None else None),
-            ("Emission Luminance" if self.openpbr else "Emission Strength", 1.0 if MapKind.EMISSION in maps else None),
-            ("Geometry Normal" if self.openpbr else "Normal", bump(height, normal=normal) if height is not None else normal),
+            (MapKind.ROUGHNESS.socket, 1.0 - gloss if gloss is not None else None),
+            ("Emission Luminance", 1.0 if MapKind.EMISSION in maps else None),
+            ("Geometry Normal", bump(height, normal=normal) if height is not None else normal),
         )
-        mapped = ((member.sockets[self.openpbr], value) for member, value in maps.items())
-        inputs = {name: value for name, value in (*defaults, *mapped) if name is not None and value is not None}
+        mapped = ((member.socket, value) for member, value in maps.items())
+        inputs = bsdf_inputs(kind, (*defaults, *mapped))
         relief = self.displacement
         return bsdf(inputs, kind=kind), displacement(displaced, scale=relief.scale, midlevel=relief.midlevel) if displaced is not None and relief is not None else None
 
@@ -190,71 +189,55 @@ def image_fields(source: ImageSource, /, *, coordinates: Term | None = None, mem
 
 
 def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *, coordinates: Term | None = None) -> Outcome[dict[str, Expr]]:
-    """Samples named floating-point channels in one EXR display window.
+    """Samples independent named float channels in one EXR display window."""
+    keys = {key: (layer.part, layer.qualified(channel)) for key, (layer, channel) in bindings.items()}
+    packs = tuple(batched(dict.fromkeys(keys.values()), 4))
 
-    Data windows retain their offsets and uncovered pixels read as zero.
+    def sampled(planes: tuple[NDArray[numpy.float32], ...], /) -> dict[str, Expr]:
+        fields = {
+            channel: term
+            for pack, plane in zip(packs, planes, strict=True)
+            for source in (_generated(file.path, " / ".join(name for _, name in pack), plane, DATA_TAG),)
+            for channel, term in zip(pack, image_fields(source, coordinates=coordinates))
+        }
+        return {key: fields[channel] for key, channel in keys.items()}
 
-    Returns:
-        The requested scalar fields or the file or channel error.
-    """
-    keys = {key: (layer.part, f"{layer.name}.{channel}" if layer.name else channel) for key, (layer, channel) in bindings.items()}
-    selections = tuple((part, tuple(channel for _, channel in entries)) for part, entries in groupby(sorted(set(keys.values())), lambda entry: entry[0]))
+    return file.display_planes(packs).map(sampled)
 
-    def positioned(spec: OpenImageIO.ImageSpec, plane: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
-        display = spec.roi_full
-        if (spec.x, spec.y, spec.width, spec.height) == (display.xbegin, display.ybegin, display.width, display.height):
-            return Ok(plane)
-        image = OpenImageIO.ImageBuf(plane)
-        image.set_origin(spec.x, spec.y, spec.z)
-        return checked(OpenImageIO.ImageBufAlgo.cut(image, roi=display)).bind(pixels)
 
-    def sampled(names: tuple[str, ...], plane: NDArray[numpy.float32], /) -> Iterable[tuple[str, Expr]]:
-        for batch, channels in enumerate(batched(names, 4)):
-            first = batch * 4
-            packed = numpy.ascontiguousarray(plane[..., first : first + len(channels)])
-            source = Generated(ownership=FIELDS, content=content_hash(Generated, arrays=(packed,)), name=" ".join((file.path.stem, *channels)), plane=partial(Ok, Some(packed)), tag=DATA_TAG)
-            yield from zip(channels, image_fields(source, coordinates=coordinates))
+def material_exr(path: Path, /) -> Outcome[tuple[Generated, Generated, Generated, Generated]]:
+    """Reads straight Rec.709 RGB with material opacity and the raw Properties, Direction and Features packs."""
+    base = "BaseColor"
+    color = msgspec.structs.replace(DATA_TAG, space=Some(REC709_SCENE))
+    layout = ((base, ("R", "G", "B", "opacity"), color), *((group, tuple("XYZW"), DATA_TAG) for group in ("Properties", "Direction", "Features")))
 
-    def decoded(image: OpenImageIO.ImageInput, /) -> Outcome[dict[str, Expr]]:
-        def read(part: int, names: tuple[str, ...], /) -> Outcome[tuple[int, dict[str, Expr]]]:
-            spec = file.parts[part]
+    def read(file: Multilayer, /) -> Outcome[tuple[Generated, Generated, Generated, Generated]]:
+        layers = file.layers
+        part_names = {part: spec.get_string_attribute("oiio:subimagename") for part, spec in file.parts.items()}
 
-            def channel(name: str) -> Outcome[int]:
-                index = spec.channelindex(name)
-                match index:
-                    case -1:
-                        return Error(Fault.of(Reason.ABSENT, file.path, part, member=name))
-                    case _ if spec.channelformat(index).basetype not in {OpenImageIO.HALF, OpenImageIO.FLOAT}:
-                        return Error(Fault.of(Reason.OUTSIDE, file.path, name, member="floating-point material channels"))
-                    case _:
-                        return Ok(index)
+        def locate(group: str, name: str, /) -> Outcome[tuple[int, str]]:
+            candidates = tuple(layer for layer in layers if name in layer.channels)
+            named = tuple(layer for layer in candidates if layer.name == group or (not layer.name and part_names[layer.part] == group))
+            roots = tuple(layer for layer in candidates if not layer.name and group == base)
+            match named or roots:
+                case (layer,):
+                    return Ok((layer.part, layer.qualified(name)))
+                case ():
+                    return Error(Fault.of(Reason.ABSENT, path, member=f"{group}.{name}"))
+                case competing:
+                    return Error(Fault.of(HostReason.TAKEN, path, tuple(layer.part for layer in competing), member=f"{group}.{name}"))
 
-            return (
-                accumulated(map(channel, names))
-                .bind(lambda indices: read_pixels(file.path, image, spec, subimage=part, channels=Some(indices)))
-                .bind(partial(positioned, spec))
-                .map(lambda plane: (part, dict(sampled(names, plane))))
-            )
+        def generated(planes: tuple[NDArray[numpy.float32], ...], /) -> tuple[Generated, Generated, Generated, Generated]:
+            base, properties, direction, features = (_generated(path, name, plane, tag) for (name, _, tag), plane in zip(layout, planes, strict=True))
+            return base, properties, direction, features
 
-        def bound(rows: tuple[tuple[int, dict[str, Expr]], ...], /) -> dict[str, Expr]:
-            parts = dict(rows)
-            return {key: parts[part][channel] for key, (part, channel) in keys.items()}
+        return accumulated(accumulated(locate(group, name) for name in names) for group, names, _ in layout).bind(file.display_planes).map(generated)
 
-        return accumulated(starmap(read, selections)).map(bound)
+    return Multilayer.read(path).bind(read)
 
-    specs = tuple(file.parts[part] for part, _ in selections if part in file.parts)
-    windows = {(spec.full_x, spec.full_y, spec.full_width, spec.full_height) for spec in specs}
-    match selections:
-        case ():
-            return Ok({})
-        case _ if missing := tuple(part for part, _ in selections if part not in file.parts):
-            return Error(Fault.of(Reason.ABSENT, file.path, missing, member="EXR parts"))
-        case _ if len(windows) != 1 or any(spec.depth != 1 or spec.full_width <= 0 or spec.full_height <= 0 for spec in specs):
-            return Error(Fault.of(Reason.OUTSIDE, file.path, tuple(sorted(windows)), member="one shared two-dimensional display window"))
-        case _:
-            options = OpenImageIO.ImageSpec()
-            options.attribute("oiio:UnassociatedAlpha", 1)
-            return opened(file.path, decoded, options=Some(options))
+
+def _generated(path: Path, name: str, plane: NDArray[numpy.float32], tag: Tag, /) -> Generated:
+    return Generated(ownership=FIELDS, content=content_hash(Generated, arrays=(plane,)), name=f"{path.stem} {name}", plane=partial(Ok, Some(plane)), tag=tag)
 
 
 def _placed(setup: Textured, /) -> Callable[[MapKind, str], Expr]:
@@ -318,4 +301,4 @@ def _placed(setup: Textured, /) -> Callable[[MapKind, str], Expr]:
     return box
 
 
-__all__ = ["DisplacementMap", "ImageSource", "MapKind", "TextureProjection", "Textured", "exr_fields", "image_fields", "image_texture", "map_kind"]
+__all__ = ["DisplacementMap", "ImageSource", "MapKind", "TextureProjection", "Textured", "exr_fields", "image_fields", "image_texture", "map_kind", "material_exr"]

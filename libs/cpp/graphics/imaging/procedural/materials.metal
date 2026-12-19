@@ -1,4 +1,7 @@
-#include "graphics/effects/material_field.h"
+#include "graphics/effects/materials/fibers.h"
+#include "graphics/effects/materials/masonry.h"
+#include "graphics/effects/materials/metals.h"
+#include "graphics/effects/materials/stone.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/instantiation.h"
 
@@ -22,7 +25,7 @@ template <typename Pattern>
     const auto surface = covered ? pattern(field, place.at, under) : Surface_material{};
     base.write(float4(surface.color.rgb, surface.color.a * field.finish.opacity * material_source_coverage(pattern, under)), pixel);
     properties.write(float4(surface.height, surface.roughness, surface.metalness, metal::max(place.coverage, 0.0F)), pixel);
-    const float2 orientation = projected ? chart_moment(surface.orientation, surface_axes(place.at)) : surface.orientation;
+    const float2 orientation = projected ? material_orientation(pattern, surface.orientation, surface_axes(place.at)) : surface.orientation;
     direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy_weight * field.finish.anisotropy, surface.sheen), pixel);
     features.write(surface.features, pixel);
 }

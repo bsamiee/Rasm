@@ -20,10 +20,10 @@ from ...data.lifecycle.identity import Key
 from ...data.rna.descriptors import Descriptor, Value
 from ...data.rna.enums import choices, enum_choices, flagged
 from ...data.rna.paths import PropertyRows, RnaPath
+from ...materials.shading import DataPass
 from ...nodes.reconcile import NodeGroup
 from ...nodes.sockets import base_socket, DATA_TYPES
 from ...nodes.terms import Expr, rgba, xyz
-from ...scene.shading import DataPass
 from ...settings.attachments import Attachment
 from ..compositor.color_ops import with_alpha
 from ..outputs.file_nodes import FileItem, FileItems, FileLabels

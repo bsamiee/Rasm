@@ -27,7 +27,7 @@ from rasm.records.stores import committed, content_hash, ContentHash
 
 from ..errors import ImagingReason
 from .formats import Deflate, Format, Storage
-from .images import encode_subimages, headers, ImageFile, opened, read_file, read_pixels, Subimage
+from .images import display_pixels, encode_subimages, headers, ImageFile, opened, read_file, read_pixels, Subimage
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -68,6 +68,10 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True):
     part: int
     name: str
     channels: tuple[str, ...]
+
+    def qualified(self, channel: str, /) -> str:
+        """Returns the channel's native name in this part."""
+        return f"{self.name}.{channel}" if self.name else channel
 
 
 class ChannelGroupManifest(msgspec.Struct, frozen=True, kw_only=True):
@@ -174,6 +178,60 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         """Reads multiple named planes in request order through one native file reader."""
         return opened(self.path, lambda image: accumulated(self._plane(image, layer, channels) for layer, channels in selections))
 
+    def display_planes(self, selections: Iterable[tuple[tuple[int, str], ...]], /) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
+        """Reads float channels into ordered planes on one shared two-dimensional display window.
+
+        Each nonempty selection holds part indices and native channel names. Each
+        selected part reads once, retaining signed samples independent of alpha.
+
+        Returns:
+            Float32 planes in selection order, or channel, window, or read faults.
+        """
+        packs = tuple(pack for pack in selections if pack)
+        channels = tuple(dict.fromkeys(itertools.chain.from_iterable(packs)))
+
+        def locate(channel: tuple[int, str], /) -> Outcome[tuple[int, int]]:
+            part, name = channel
+            spec = self.parts.get(part)
+            match spec:
+                case None:
+                    return Error(Fault.of(Reason.ABSENT, self.path, part, member="EXR part"))
+                case _ if (index := spec.channelindex(name)) < 0:
+                    return Error(Fault.of(Reason.ABSENT, self.path, part, member=name))
+                case _ if spec.channelformat(index).basetype not in {OpenImageIO.HALF, OpenImageIO.FLOAT}:
+                    return Error(Fault.of(Reason.OUTSIDE, self.path, name, member="floating-point channels"))
+                case _:
+                    return Ok((part, index))
+
+        def read(addresses: tuple[tuple[int, int], ...], /) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
+            selected = {part: tuple(index for _, index in entries) for part, entries in itertools.groupby(sorted(addresses, key=lambda address: address[0]), key=lambda address: address[0])}
+            specs = tuple(self.parts[part] for part in selected)
+            windows = {(spec.full_x, spec.full_y, spec.full_width, spec.full_height) for spec in specs}
+            if len(windows) != 1 or any(spec.deep or spec.depth != 1 or min(spec.full_width, spec.full_height) <= 0 for spec in specs):
+                return Error(Fault.of(Reason.OUTSIDE, self.path, tuple(sorted(windows)), member="one shared two-dimensional display window"))
+            slots = {channel: (part, selected[part].index(index)) for channel, (part, index) in zip(channels, addresses, strict=True)}
+
+            def assembled(planes: dict[int, NDArray[numpy.float32]], /) -> tuple[NDArray[numpy.float32], ...]:
+                def gather(pack: tuple[tuple[int, str], ...], /) -> NDArray[numpy.float32]:
+                    positions = tuple(slots[channel] for channel in pack)
+                    part, first = positions[0]
+                    if positions == tuple((part, index) for index in range(first, first + len(pack))):
+                        return planes[part][..., first : first + len(pack)]
+                    return numpy.stack(tuple(planes[index][..., offset] for index, offset in positions), axis=-1)
+
+                return tuple(map(gather, packs))
+
+            def decoded(image: OpenImageIO.ImageInput, /) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
+                return accumulated(
+                    read_pixels(self.path, image, spec, subimage=part, channels=Some(indices)).bind(partial(display_pixels, spec)) for part, indices in selected.items() for spec in (self.parts[part],)
+                ).map(lambda planes: assembled(dict(zip(selected, planes, strict=True))))
+
+            options = OpenImageIO.ImageSpec()
+            options.attribute("oiio:UnassociatedAlpha", 1)
+            return opened(self.path, decoded, options=Some(options))
+
+        return accumulated(map(locate, channels)).bind(read) if packs else Ok(())
+
     def _plane(self, image: OpenImageIO.ImageInput, layer: Layer, channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
         return self._indices(layer, channels).bind(lambda indices: read_pixels(self.path, image, self.parts[layer.part], subimage=layer.part, channels=Some(indices)))
 
@@ -210,7 +268,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
 
     def _indices(self, layer: Layer, channels: tuple[str, ...]) -> Outcome[tuple[int, ...]]:
         return accumulated(
-            Some(self.parts[layer.part].channelindex(f"{layer.name}.{name}" if layer.name else name))
+            Some(self.parts[layer.part].channelindex(layer.qualified(name)))
             .filter(lambda index: index >= 0)
             .to_result_with(partial(Fault.of, Reason.ABSENT, f"{self.path}:{layer.name}", member=f"{name} channel"))
             for name in channels

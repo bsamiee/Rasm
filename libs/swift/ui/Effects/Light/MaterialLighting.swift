@@ -107,8 +107,8 @@ public struct MaterialLighting: Equatable, Sendable {
     internal func lights(in context: EffectContext) -> [FinishLightRecord] { lights.prefix(Self.lightCapacity).map { $0.record(in: context) } }
 
     internal func record(
-        film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, reliefStrength: Float, projectedScale: Float, lightCount: UInt32, illuminated: Bool,
-        context: EffectContext
+        film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, reliefStrength: Float, projectedScale: Float, projection: SIMD4<Float>, lightCount: UInt32,
+        illuminated: Bool, context: EffectContext
     ) -> SurfaceFinishRecord {
         let index = Double(refractiveIndex.isFinite ? max(refractiveIndex, 1) : 1.5)
         let reflectance = (index - 1) / (index + 1)
@@ -119,6 +119,6 @@ public struct MaterialLighting: Equatable, Sendable {
             anisotropy: min(max(anisotropy, -0.99), 0.99), clearCoat: min(max(clearCoat, 0), 1), coatRoughness: min(max(coatRoughness, 0.05), 1), sheen: min(max(sheen, 0), 1),
             environment: max(environment, 0), roughnessFromSlope: max(roughnessFromSlope, 0), lights: lightCount, seed: seed, time: Float(context.time),
             dielectric_f0: Float(reflectance * reflectance), relief_strength: reliefStrength.isFinite ? max(reliefStrength, 0) : 1,
-            projected_scale: projectedScale.isFinite && projectedScale > 0 ? projectedScale : 1)
+            projected_scale: projectedScale.isFinite && projectedScale > 0 ? projectedScale : 1, projection: projection)
     }
 }

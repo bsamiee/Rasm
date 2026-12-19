@@ -1,4 +1,4 @@
-"""Native library and compositor fixtures for extension cases."""
+"""Native library, geometry and compositor fixtures for extension cases."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -15,6 +15,18 @@ from rasm.blender.render.compositor.effects import CompositorRecord, Mix
 from rasm.blender.render.compositor.inputs import GraphInputs
 from rasm.blender_host.plugin import BlendFile
 from rasm.records.faults import Outcome
+
+
+@pytest.fixture
+def linked(scene: bpy.types.Scene) -> Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]:
+    """Link a geometric data-block to the current scene under its own name."""
+
+    def place(data: bpy.types.Mesh | bpy.types.Curve) -> bpy.types.Object:
+        obj = bpy.data.objects.new(data.name, data)
+        scene.collection.objects.link(obj)
+        return obj
+
+    return place
 
 
 @pytest.fixture

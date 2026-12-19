@@ -24,11 +24,12 @@ from rasm.blender.data.rna.descriptors import Descriptor, Scalar
 from rasm.blender.data.rna.enums import enum_choices
 from rasm.blender.data.rna.paths import rna_definition, root_in, rooted, Struct
 from rasm.blender.data.rna.snapshots import assigned
+from rasm.blender.materials.shading import Materials, texture_setup
 from rasm.blender.render.compositor.effects import Entry
 from rasm.blender.render.compositor.entries import Enabled
 from rasm.blender.render.outputs.framing import camera_border, Framed, FrameSize, selection_border
 from rasm.blender.render.outputs.paths import ScenePaths
-from rasm.blender.scene.shading import Materials, texture_setup
+from rasm.blender.scene.lights.sun import SceneSun
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.elements.menus import Append
 from rasm.blender.ui.elements.panels import Panel, PanelCopy, Sidebar
@@ -86,6 +87,7 @@ VIEW_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("ty
 COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
 BORDER_ENABLED: Final = Setting(descriptor=Descriptor.of(bpy.types.Scene, ("render", "use_border"), bpy.types.BoolProperty))
 EFFECT_MENU: Final = effect_chain.rows.menu
+daylight: Final = SceneSun()
 SIDEBAR_TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",): CATEGORY}, Some("UI"))
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -275,6 +277,7 @@ def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) ->
         ),
         StripMode.VIEWS: (
             Layout(rows=(camera_controls, *extensions.get(WorkflowSlot.CAMERA_PLAN, ())), visible=Some(VIEW_SPACE)),
+            Layout(rows=(daylight.environment.section(), daylight.section()), visible=Some(VIEW_SPACE), prerequisites=(daylight,)),
             Layout(builder=Some(lambda identity: FrameSize().bound(identity).map(lambda framed: (Label(text=partial(framing_pixels, framed)),))), prerequisites=FrameSize.prerequisites),
             render_property("resolution_percentage", text="Scale", slider=True),
             Layout(rows=(render_property("resolution_x", text="Width"), render_property("resolution_y", text="Height")), container=Some(aligned)),

@@ -1,23 +1,23 @@
 """Expression namespaces and dependency-ordered graph lowering."""
 
+from collections import defaultdict
 from functools import cache, partial
 from graphlib import CycleError, TopologicalSorter
+from itertools import count
 from math import e
-from pathlib import Path
 from typing import Final
 
 import bpy
 from expression import Error, Some
 from expression.extra.result import catch
-import msgspec
-import numpy
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.stores import content_hash
 from rasm.records.trees import reached
 
 from ..data.lifecycle.identity import Key
-from .graph import End, Graph, GraphTree, Link, Node
+from .graph import encode, End, Graph, GraphTree, Link, Node, ordered_members
+from .reconcile import NodeGroup
 from .terms import Expr, math, Term, vector, where, xyz
 from .trees import native
 from .zones import ZonePair
@@ -83,31 +83,37 @@ class ExpressionNamespace:
 
 def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
     """Lowers expressions into one graph, sharing value nodes and preserving private occurrences."""
+    shader = tree is bpy.types.ShaderNodeTree
 
     @cache
-    def child_exprs(expr: Expr) -> tuple[Expr, ...]:
-        return (*(term for _, term in expr.inputs if isinstance(term, Expr)), *expr.kept, *expr.paired.to_list())
+    def operands(expr: Expr) -> tuple[tuple[str | int, Term], ...]:
+        return tuple((address, value) for address, value in expr.inputs if address not in {"Alpha", 3}) if shader and expr.kind is bpy.types.ShaderNodeCombineColor else expr.inputs
 
-    def encode_term(obj: object) -> object:
-        match obj:
-            case bpy.types.ID():
-                library = obj.library.filepath if obj.library is not None else ""
-                return ("bpy.types.ID", type(obj).__name__, obj.name, library)
-            case Path():
-                return ("Path", str(obj))
-            case numpy.generic():
-                return obj.item()
-            case _:
-                raise TypeError(f"Unsupported expression value for structural hashing: {type(obj).__name__}")
+    @cache
+    def dependencies(expr: Expr) -> tuple[Expr, ...]:
+        return (*(term for _, term in operands(expr) if isinstance(term, Expr)), *expr.paired.to_list())
+
+    views = tuple(reached(roots, lambda expr: dependencies(expr.occurrence) + expr.kept))
+    declarations = {expr.occurrence: tuple(term.occurrence for term in dependencies(expr.occurrence)) for expr in views}
+    missing = tuple(dict.fromkeys(expr.socket for expr in views if shader and expr.kind is bpy.types.ShaderNodeSeparateColor and expr.socket in {"Alpha", 3}))
 
     def collected(order: tuple[Expr, ...]) -> Outcome[Graph]:
-        regions = dict.fromkeys(expr.region for expr in order if expr.region is not None and expr.key.is_none())
-        ordinal = {region: index for index, region in enumerate(regions)}
+        @cache
+        def claimed_group(expr: Expr) -> NodeGroup | None:
+            content = expr.content.to_optional()
+            return content if isinstance(content, NodeGroup) else None
+
+        def group_key(expr: Expr) -> Key | None:
+            held = claimed_group(expr)
+            return held.key if held is not None else None
+
+        indices: defaultdict[tuple[type[bpy.types.Node], Key | None], count[int]] = defaultdict(count)
+        regions = {region: next(indices[expr.kind, group_key(expr)]) for region, expr in {expr.region: expr for expr in order if expr.region is not None and expr.key.is_none()}.items()}
 
         def term_form(term: Term) -> tuple[object, ...]:
             match term:
                 case Expr():
-                    return ("key", keyed(term), term.socket)
+                    return ("key", keyed(term.occurrence), term.socket)
                 case End(node=node, socket=socket):
                     return ("end", node, socket)
                 case _:
@@ -115,12 +121,13 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 
         @cache
         def declaration(expr: Expr) -> tuple[object, ...]:
+            group = claimed_group(expr)
             return (
                 expr.kind.__name__,
-                tuple(sorted(expr.paths.items(), key=lambda row: msgspec.msgpack.encode(row[0]))),
-                tuple((address, term_form(term)) for address, term in expr.inputs),
-                expr.content.map(lambda content: content.digest_form).to_optional(),
-                expr.paired.map(keyed).to_optional(),
+                ordered_members(expr.paths),
+                tuple((address, term_form(term)) for address, term in operands(expr)),
+                (group.key, group.graph.kind.__name__, group.single) if group is not None else expr.content.map(lambda content: content.digest_form).to_optional(),
+                expr.paired.map(lambda partner: keyed(partner.occurrence)).to_optional(),
             )
 
         @cache
@@ -129,40 +136,45 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
                 case Some(key):
                     return key
                 case _:
-                    parts = (*declaration(expr), *(() if expr.region is None else (ordinal[expr.region],)))
-                    return f"n{content_hash(Expr, msgspec.msgpack.encode(parts, order='deterministic', enc_hook=encode_term)).hex()}"
+                    parts = (*declaration(expr), *(() if expr.region is None else (regions[expr.region],)))
+                    return f"n{content_hash(Expr, encode(parts)).hex()}"
 
         by_key = {keyed(expr): expr for expr in order}
-        collisions = tuple(
-            dict.fromkeys(
-                keyed(expr)
-                for expr in order
-                if (held := by_key[keyed(expr)]) is not expr and (expr.key.is_some() or held.key.is_some()) and (held.region != expr.region or declaration(held) != declaration(expr))
+
+        def differs(held: Expr, expr: Expr) -> bool:
+            first, second = claimed_group(held), claimed_group(expr)
+            return ((expr.key.is_some() or held.key.is_some()) and (held.region != expr.region or declaration(held) != declaration(expr))) or (
+                first is not second and first is not None and second is not None and first.digest_form != second.digest_form
             )
-        )
+
+        collisions = tuple(dict.fromkeys(keyed(expr) for expr in order if (held := by_key[keyed(expr)]) is not expr and differs(held, expr)))
         if collisions:
             return Error(Fault.of(Reason.OUTSIDE, tree, collisions, member="distinct expression declarations"))
         emitted = by_key.values()
         resolve_kind = cache(partial(native, tree))
 
         def claimed(expr: Expr) -> Outcome[tuple[Key, Node]]:
-            literals = {address: term for address, term in expr.inputs if not isinstance(term, Expr | End)}
+            literals = {address: term for address, term in operands(expr) if not isinstance(term, Expr | End)}
             return resolve_kind(expr.kind).map(lambda kind: (keyed(expr), Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content)))
 
         links = (
-            Link(source=End(node=keyed(term), socket=term.socket) if isinstance(term, Expr) else term, target=End(node=keyed(expr), socket=address))
+            Link(source=End(node=keyed(term.occurrence), socket=term.socket) if isinstance(term, Expr) else term, target=End(node=keyed(expr), socket=address))
             for expr in emitted
-            for address, term in expr.inputs
+            for address, term in operands(expr)
             if isinstance(term, Expr | End)
         )
-        zones = (ZonePair(input_key=keyed(partner), output_key=keyed(expr)) for expr in emitted for partner in expr.paired.to_list())
+        zones = (ZonePair(input_key=keyed(partner.occurrence), output_key=keyed(expr)) for expr in emitted for partner in expr.paired.to_list())
         return accumulated(map(claimed, emitted)).bind(lambda nodes: Graph.merged(tree, nodes=nodes, links=links, zones=zones))
 
     @catch(exception=CycleError)
     def ordered() -> tuple[Expr, ...]:
-        return tuple(TopologicalSorter({expr: child_exprs(expr) for expr in reached(roots, child_exprs)}).static_order())
+        return tuple(TopologicalSorter(declarations).static_order())
 
-    return ordered().map_error(partial(Fault.of, Reason.INVALID, tree, member="acyclic expression graph")).bind(collected)
+    return (
+        Error(Fault.of(Reason.ABSENT, bpy.types.ShaderNodeSeparateColor, member=missing[0]))
+        if missing
+        else ordered().map_error(partial(Fault.of, Reason.INVALID, tree, member="acyclic expression graph")).bind(collected)
+    )
 
 
 # --- [COMPOSITION] --------------------------------------------------------------------------

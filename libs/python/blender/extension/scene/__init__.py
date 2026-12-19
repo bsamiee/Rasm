@@ -1,1 +1,1 @@
-"""Scene primitives: cameras, collections, objects, materials, worlds, and lights."""
+"""Scene primitives: cameras, collections, objects, worlds, and lights."""

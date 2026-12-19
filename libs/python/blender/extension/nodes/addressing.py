@@ -16,8 +16,9 @@ from ..data.lifecycle.identity import Identity, Key
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import RnaPath, Struct, struct_at
 from .content import Content, ItemContent
-from .interface import DesiredItem, Interface, InterfacePanel, Socket
+from .interface import DesiredItem, InterfacePanel, Socket
 from .sockets import interface_of, socket_at, SocketIndex
+from .trees import group_tree
 from .zones import ZoneItems
 
 # --- [TYPES] --------------------------------------------------------------------------------
@@ -28,7 +29,7 @@ type RuntimeNodeOwner = bpy.types.NodesModifier | bpy.types.SceneCompositorEffec
 # --- [MODELS] -------------------------------------------------------------------------------
 
 
-class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True):
+class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Stored item keys of one group, under the ID property name the extension holds them in, read once against its live interface items."""
 
     tree: bpy.types.NodeTree
@@ -52,20 +53,42 @@ class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True):
         """Reads the group interface used by a modifier, effect, or compositor strip."""
         return option.of_optional(owner.node_group).to_result_with(partial(Fault.of, Reason.ABSENT, owner, member="node_group")).map(lambda tree: cls.of(tree, identity))
 
-    @property
+    @classmethod
+    def of_node(cls, node: bpy.types.Node, identity: Identity, /) -> Outcome[Self]:
+        """Reads the interface of the definition a group node uses."""
+        return group_tree(node).to_result_with(partial(Fault.of, Reason.ABSENT, node, member="node_tree")).map(lambda tree: cls.of(tree, identity))
+
+    @cached_property
     def resolved(self) -> dict[Key, InterfaceItem]:
         """Live items by stored key, removed items left out."""
         return {key: self.live[identifier] for key, identifier in self.stored.items() if identifier in self.live}
 
-    @property
+    @cached_property
     def keys(self) -> dict[str | int, Key]:
         """Stored keys by item identifier."""
         return {identifier: key for key, identifier in self.stored.items()}
 
-    @property
+    @cached_property
     def sockets(self) -> dict[Key, str]:
         """Live socket identifiers by stored key, panel keys mapping to their toggle sockets."""
-        return {key: socket.identifier for key, item in self.resolved.items() for socket in (Some(item) if isinstance(item, bpy.types.NodeTreeInterfaceSocket) else self.toggle(item)).to_list()}
+        return {key: socket.identifier for key, socket in self._bound_sockets.items()}
+
+    @cached_property
+    def input_sockets(self) -> dict[Key, str]:
+        """Input socket identifiers, including keyed panel toggles."""
+        return self._sockets("INPUT")
+
+    @cached_property
+    def output_sockets(self) -> dict[Key, str]:
+        """Output socket identifiers by stored key."""
+        return self._sockets("OUTPUT")
+
+    def _sockets(self, side: Literal["INPUT", "OUTPUT"], /) -> dict[Key, str]:
+        return {key: socket.identifier for key, socket in self._bound_sockets.items() if socket.in_out == side}
+
+    @cached_property
+    def _bound_sockets(self) -> dict[Key, bpy.types.NodeTreeInterfaceSocket]:
+        return {key: socket for key, item in self.resolved.items() for socket in self._socket(item).to_list()}
 
     @staticmethod
     def toggle(item: bpy.types.NodeTreeInterfaceItem) -> Option[bpy.types.NodeTreeInterfaceSocket]:
@@ -76,36 +99,47 @@ class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return NOTHING
 
-    def kept(self, interface: Interface) -> dict[Key, InterfaceItem]:
-        """Live items matching item key, side, and toggle presence of `interface`."""
+    def kept(self, entries: Mapping[Key, DesiredItem], /) -> dict[Key, InterfaceItem]:
+        """Live items matching the requested key, direction and item kind."""
         resolved = self.resolved
 
         def matched(entry: DesiredItem, item: InterfaceItem) -> bool:
             match entry, item:
                 case (Socket(), side), bpy.types.NodeTreeInterfaceSocket():
                     return item.in_out == side
-                case InterfacePanel(toggle=toggle), bpy.types.NodeTreeInterfacePanel():
-                    return toggle.is_some() == self.toggle(item).is_some()
+                case InterfacePanel(), bpy.types.NodeTreeInterfacePanel():
+                    return True
                 case _:
                     return False
 
-        return {key: item for key, entry, _, _ in interface.walked() for item in (resolved.get(key),) if item is not None and matched(entry, item)}
+        return {key: item for key, entry in entries.items() for item in (resolved.get(key),) if item is not None and matched(entry, item)}
 
     def item[T: bpy.types.NodeTreeInterfaceItem](self, key: Key, kind: type[T], /) -> Outcome[T]:
         """Live item at stored key as `kind`, `absent` fault naming the key otherwise."""
         return (
             option
-            .of_optional(self.stored.get(key))
-            .bind(lambda identifier: option.of_optional(self.live.get(identifier)))
+            .of_optional(self.resolved.get(key))
             .bind(lambda each: Some(each) if isinstance(each, kind) else NOTHING)
             .to_result_with(lambda: Fault.of(Reason.ABSENT, interface_of(self.tree), member=key))
         )
 
     def socket(self, key: Key, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
         """Resolves a declared key, panel toggle, or native identifier on the requested side."""
-        item = self.live.get(self.stored.get(key, key))
-        socket = Some(item) if isinstance(item, bpy.types.NodeTreeInterfaceSocket) else self.toggle(item) if item is not None else NOTHING
-        return socket.filter(lambda found: found.in_out == side).to_result_with(partial(Fault.of, Reason.ABSENT, self.tree, member=key))
+        return self._socket(self.live.get(self.stored.get(key, key))).filter(lambda found: found.in_out == side).to_result_with(partial(Fault.of, Reason.ABSENT, self.tree, member=key))
+
+    @staticmethod
+    def _socket(item: InterfaceItem | None, /) -> Option[bpy.types.NodeTreeInterfaceSocket]:
+        match item:
+            case bpy.types.NodeTreeInterfaceSocket():
+                return Some(item)
+            case bpy.types.NodeTreeInterfacePanel():
+                return InterfaceKeys.toggle(item)
+            case _:
+                return NOTHING
+
+    def node_socket(self, node: bpy.types.Node, key: Key, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[bpy.types.NodeSocket]:
+        """Resolves a group node's live socket by declared key or native interface identifier."""
+        return self.socket(key, side=side).bind(lambda socket: socket_at(node.inputs if side == "INPUT" else node.outputs, socket.identifier))
 
     def bound(self, owner: RuntimeNodeOwner, key: Key, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[Struct]:
         """Resolves the current generated property for the owner from which this interface was read."""
@@ -135,14 +169,19 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         zones = {nodes[key]: content for key, content in contents.items() if key in nodes and isinstance(content, ZoneItems)}
 
         @cache
-        def group_sockets() -> Mapping[str, str]:
-            return interface.sockets
+        def group_sockets(tree: bpy.types.NodeTree) -> Mapping[bool, Mapping[str, str]]:
+            keys = InterfaceKeys.of(tree, identity)
+            return {False: keys.input_sockets, True: keys.output_sockets}
 
         @cache
         def addressed(key: Key, node: bpy.types.Node) -> Mapping[bool, Mapping[str, str]]:
             match node, contents.get(key):
-                case (bpy.types.NodeGroupInput() | bpy.types.NodeGroupOutput(), _):
-                    return dict.fromkeys((False, True), group_sockets())
+                case bpy.types.NodeGroupInput(), _:
+                    return {False: {}, True: interface.input_sockets}
+                case bpy.types.NodeGroupOutput(), _:
+                    return {False: interface.output_sockets, True: {}}
+                case bpy.types.ShaderNodeGroup() | bpy.types.GeometryNodeGroup() | bpy.types.CompositorNodeGroup(), _:
+                    return group_tree(node).map(group_sockets).default_value({False: {}, True: {}})
                 case (_, ItemContent() as content):
                     return content.directed_sockets(node, identity)
                 case (
@@ -195,13 +234,7 @@ def owned(tree: bpy.types.NodeTree, identity: Identity) -> dict[Key, bpy.types.N
 
 def grouped_value(identity: Identity, tree: bpy.types.NodeTree, node: bpy.types.Node, key: Key) -> Outcome[Value]:
     """Reads a group node input value by its group's interface item key."""
-    return (
-        InterfaceKeys
-        .of(tree, identity)
-        .socket(key)
-        .bind(lambda found: socket_at(node.inputs, found.identifier))
-        .bind(lambda held: Descriptor.resolve(held, ("default_value",), bpy.types.Property).map(lambda descriptor: descriptor.read(held)))
-    )
+    return InterfaceKeys.of(tree, identity).node_socket(node, key).bind(lambda held: Descriptor.resolve(held, ("default_value",), bpy.types.Property).map(lambda descriptor: descriptor.read(held)))
 
 
 def interface_sockets(tree: bpy.types.NodeTree, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Iterator[bpy.types.NodeTreeInterfaceSocket]:

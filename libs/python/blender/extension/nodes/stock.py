@@ -1,6 +1,6 @@
 """Stock node inputs resolved from Blender's socket declarations."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack, nullcontext
 from functools import cache, partial
 from itertools import chain, count, groupby, starmap, takewhile
@@ -144,15 +144,8 @@ def read_spec(item: bpy.types.NodeTreeInterfaceSocket, kind: type[bpy.types.Node
 @cache
 def template_kind(stock: StockInput, /) -> type[bpy.types.NodeSocket]:
     """Reads a static declaration when available, otherwise resolves the configured native socket."""
-    template = getattr(stock.node, "input_template", None)
-    templates = takewhile(lambda item: item is not None, map(template, count())) if not stock.members and callable(template) else ()
-    matching = tuple(
-        SOCKET_BY_TEMPLATE[item.type]
-        for item in templates
-        if isinstance(item, bpy.types.NodeInternalSocketTemplate) and item.type in SOCKET_BY_TEMPLATE and stock.input in {item.identifier, item.name}
-    )
-    match matching:
-        case (kind,):
+    match static_kind(stock.node, stock.input, output=False) if not stock.members else None:
+        case type() as kind:
             return kind
         case _:
             match resolve_stocks((stock,)):
@@ -162,6 +155,24 @@ def template_kind(stock: StockInput, /) -> type[bpy.types.NodeSocket]:
                     raise LookupError(stock, faults)
 
 
+@cache
+def static_kind(node: type[bpy.types.Node], address: str | int, /, *, output: bool) -> type[bpy.types.NodeSocket] | None:
+    """Reads a static socket template when the native node exposes one."""
+    template: Callable[[int], bpy.types.NodeInternalSocketTemplate | None] | None = getattr(node, "output_template" if output else "input_template", None)
+    if template is None:
+        return None
+    if isinstance(address, int):
+        held = template(address)
+        return SOCKET_BY_TEMPLATE.get(held.type) if held is not None else None
+    templates = tuple(item for item in takewhile(lambda item: item is not None, map(template, count())) if item is not None and item.type in SOCKET_BY_TEMPLATE)
+    exact = next((item for item in templates if item.identifier == address), None)
+    match exact or next((item for item in templates if item.name == address), None):
+        case bpy.types.NodeInternalSocketTemplate(type=kind):
+            return SOCKET_BY_TEMPLATE[kind]
+        case _:
+            return None
+
+
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
-__all__ = ["STOCK_INPUTS", "StockInput", "StockSpec", "resolve_stocks", "template_kind"]
+__all__ = ["STOCK_INPUTS", "StockInput", "StockSpec", "resolve_stocks", "static_kind", "template_kind"]

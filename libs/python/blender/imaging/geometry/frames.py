@@ -234,14 +234,16 @@ def _projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) 
     return numpy.concatenate((numpy.where(covered, planar, 0.0), numpy.where(covered, samples[..., 2:], 0.0)), axis=-1)
 
 
-def softened(plane: NDArray[numpy.float64], raster: Raster, radius: float) -> NDArray[numpy.float64]:
-    """Returns `plane` over `raster` blurred by a Gaussian of `radius` global units, edges extended."""
-    return gaussian_filter(plane, radius / raster.step[::-1], axes=(0, 1), mode="nearest")
+def softened(plane: NDArray[numpy.float64], raster: Raster, radius: float, *, periodic: bool = False) -> NDArray[numpy.float64]:
+    """Returns `plane` over `raster` blurred by a Gaussian of `radius` global units, with optional periodic neighbors."""
+    return gaussian_filter(plane, radius / raster.step[::-1], axes=(0, 1), mode="wrap" if periodic else "nearest")
 
 
-def slope(plane: NDArray[numpy.float64], raster: Raster) -> NDArray[numpy.float64]:
-    """Returns the Sobel gradient of a scalar `plane` over `raster` per global unit, rightward and upward, as `(rows, columns, 2)`."""
-    return numpy.stack((sobel(plane, axis=1, mode="nearest") / (8.0 * raster.step[0]), -sobel(plane, axis=0, mode="nearest") / (8.0 * raster.step[1])), axis=-1)
+def slope(plane: NDArray[numpy.float64], raster: Raster, *, periodic: bool = False) -> NDArray[numpy.float64]:
+    """Returns the XY Sobel gradient of a scalar plane per global unit, with optional periodic neighbors."""
+    dx, dy = raster.step
+    mode = "wrap" if periodic else "nearest"
+    return numpy.stack((sobel(plane, axis=1, mode=mode) / (8.0 * dx), -sobel(plane, axis=0, mode=mode) / (8.0 * dy)), axis=-1)
 
 
 def tapped(plane: NDArray[numpy.float64], raster: Raster, points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:

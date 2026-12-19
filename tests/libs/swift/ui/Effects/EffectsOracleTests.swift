@@ -72,6 +72,25 @@ struct EffectsOracleTests {
         expectNoDifference(SIMD2(pigment.w, surface.w), SIMD2(opacity, 1))
     }
 
+    @Test(.tags(.metal), .metal4) func vanishingGroovesPreserveTheFinishAtDistance() async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        func plane() throws -> any MTLTexture { try device.makeTexture(width: 1, height: 1, pixelFormat: .rgba32Float) }
+        let pitch: Float = 0.0001
+        let finish = MaterialLighting(roughness: 0.24, metalness: 1)
+        func sample(depth: Float) async throws -> SIMD4<Float> {
+            let face = try plane()
+            let grooves = MaterialEffect(pattern: .machined(direction: .linear, center: .zero, angle: 0, grooveSpacing: pitch, grooveDepth: depth, tint: .white), lighting: finish)
+            let pass = try grooves.bake(metersPerTexel: pitch, into: (plane(), face, plane(), plane()))
+            _ = try await renderer.run([pass])
+            return try face.texel(0, 0, as: SIMD4<Float>.self)
+        }
+        let smooth = try await sample(depth: 0)
+        let cut = try await sample(depth: pitch / 20)
+        expectNoDifference(smooth.y, finish.roughness)
+        #expect(cut.y > smooth.y)
+    }
+
     @Test(.tags(.metal), .metal4) func drawsWithStageLocalAndSharedBufferSlots() async throws {
         let device = try MetalDevice.current
         let renderer = try Renderer.shared(for: device)

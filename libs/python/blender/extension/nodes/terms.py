@@ -1,7 +1,7 @@
 """Algebraic terms that compile to Blender nodes."""
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
-from functools import reduce
+from functools import cached_property, reduce
 from itertools import starmap
 from types import MappingProxyType
 from typing import Final, Literal, TYPE_CHECKING
@@ -18,6 +18,7 @@ from .interface import Interface, Socket
 from .items import MenuItem, MenuItems
 from .reconcile import NodeGroup
 from .sockets import base_socket, DATA_TYPES, StructureType
+from .stock import static_kind
 from .zones import SocketItem, ZONE_INPUTS, ZoneItems, ZoneSection
 
 if TYPE_CHECKING:
@@ -38,7 +39,7 @@ SCALAR_SOCKETS: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSock
 # --- [MODELS] -------------------------------------------------------------------------------
 
 
-class Expr(Membered, frozen=True, kw_only=True, eq=False):
+class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
     """Output socket of one desired node over term inputs, supporting arithmetic, vector/color components, kept roots, and zone pairing."""
 
     kind: type[bpy.types.Node]
@@ -51,12 +52,31 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
     kept: tuple["Expr", ...] = ()
     paired: Option["Expr"] = NOTHING
     region: Hashable | None = None
+    _origin: "Expr | None" = None
 
     def __post_init__(self) -> None:
         """Uses a base socket class and preserves region and private group occurrences across projections."""
-        msgspec.structs.force_setattr(self, "socket_type", base_socket(self.socket_type))
+        if self.socket_type not in DATA_TYPES:
+            msgspec.structs.force_setattr(self, "socket_type", base_socket(self.socket_type))
         if self.region is None and (self.kind in ZONE_INPUTS or self.content.filter(lambda content: isinstance(content, NodeGroup) and not content.single).is_some()):
             msgspec.structs.force_setattr(self, "region", object())
+
+    @cached_property
+    def occurrence(self) -> "Expr":
+        """Declaration shared by sibling outputs."""
+        origin = self._origin
+        return (
+            origin
+            if origin is not None
+            and self.kind is origin.kind
+            and self.inputs is origin.inputs
+            and self.members is origin.members
+            and self.content is origin.content
+            and self.paired is origin.paired
+            and self.key == origin.key
+            and self.region == origin.region
+            else self
+        )
 
     @classmethod
     def of(
@@ -65,12 +85,13 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
         /,
         *operands: Term,
         socket: str | int = 0,
-        socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat,
+        socket_type: type[bpy.types.NodeSocket] | None = None,
         structure_type: StructureType = "AUTO",
         members: Members = MappingProxyType({}),
     ) -> "Expr":
         """Builds a native node over its enabled inputs in order and selects an output."""
-        return cls(kind=kind, inputs=tuple(enumerate(operands)), socket=socket, socket_type=socket_type, structure_type=structure_type, members=members)
+        shape = socket_type or (static_kind(kind, socket, output=True) if not members else None) or bpy.types.NodeSocketFloat
+        return cls(kind=kind, inputs=tuple(enumerate(operands)), socket=socket, socket_type=shape, structure_type=structure_type, members=members)
 
     def __add__(self, other: Term, /) -> "Expr":
         """Builds the sum node."""
@@ -146,23 +167,40 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
         """Reads one vector or color component."""
         match component:
             case "X" | "Y" | "Z":
-                return Expr(kind=bpy.types.ShaderNodeSeparateXYZ, inputs=(("Vector", self),), socket=component)
-            case "Red" | "Green" | "Blue" | "Alpha":
-                return Expr(kind=bpy.types.ShaderNodeSeparateColor, inputs=((0, self),), members={"mode": "RGB"}, socket=component)
+                return self._vector_components.at(component, bpy.types.NodeSocketFloat)
+            case "Alpha" if self.kind is bpy.types.ShaderNodeCombineColor:
+                alpha = next((value for address, value in self.inputs if address in {"Alpha", 3}), 1.0)
+                return alpha if isinstance(alpha, Expr) else math("MULTIPLY", alpha, 1.0)
+            case "Alpha" if self.kind in {bpy.types.ShaderNodeTexImage, bpy.types.ShaderNodeVertexColor, bpy.types.ShaderNodeAttribute}:
+                return self.at("Alpha", bpy.types.NodeSocketFloat)
+            case _:
+                return self._color_components.at(component, bpy.types.NodeSocketFloat)
+
+    @cached_property
+    def _color_components(self) -> "Expr":
+        return Expr.of(bpy.types.ShaderNodeSeparateColor, self, members={"mode": "RGB"})
+
+    @cached_property
+    def _vector_components(self) -> "Expr":
+        return Expr.of(bpy.types.ShaderNodeSeparateXYZ, self)
 
     def at(self, socket: str | int, socket_type: type[bpy.types.NodeSocket] | None = None, /, *, structure_type: StructureType | None = None) -> "Expr":
-        """Reads another output of this node, inferring its type and structure from a group interface."""
-        match self.content:
-            case Some(NodeGroup(interface=interface)):
-                declared = next((port for index, port in enumerate(interface.socket_items("OUTPUT")) if socket in {port.key, index}), None)
+        """Reads an output of this declaration, preserving any known native type and structure."""
+        origin = self.occurrence
+        match self.content, socket:
+            case _, address if address == self.socket:
+                shape, structure = self.socket_type, self.structure_type
+            case Some(NodeGroup(interface=interface)), _:
+                ports = interface.socket_items("OUTPUT")
+                declared = next((port for index, port in enumerate(ports) if socket in {port.key, index}), None)
+                shape, structure = (declared.refined, declared.structure_type or "AUTO") if declared is not None else (bpy.types.NodeSocketFloat, "AUTO")
+            case Some(MenuItems()), 0 | "Output" if self.kind is bpy.types.GeometryNodeMenuSwitch:
+                shape, structure = origin.socket_type, origin.structure_type
+            case Some(MenuItems()), _ if self.kind is bpy.types.GeometryNodeMenuSwitch:
+                shape, structure = bpy.types.NodeSocketBool, "AUTO"
             case _:
-                declared = None
-        return msgspec.structs.replace(
-            self,
-            socket=socket,
-            socket_type=socket_type or (declared.refined if declared is not None else bpy.types.NodeSocketFloat),
-            structure_type=structure_type or (declared.structure_type if declared is not None else None) or "AUTO",
-        )
+                shape, structure = socket_type or static_kind(self.kind, socket, output=True) or bpy.types.NodeSocketFloat, "AUTO"
+        return msgspec.structs.replace(self, socket=socket, socket_type=socket_type or shape, structure_type=structure_type or structure, _origin=origin)
 
     def outputs(self, sockets: Iterable[tuple[str, type[bpy.types.NodeSocket]]], /) -> Mapping[str, "Expr"]:
         """Selects named outputs of one native node with their socket types."""
@@ -221,8 +259,9 @@ def math(operation: "rna_enums.NodeMathItems", /, *operands: Term, clamp: bool =
 
 def vector(operation: "rna_enums.NodeVecMathItems", /, *operands: Term) -> Expr:
     """Builds Vector Math node of one operation over its enabled inputs in order."""
-    scalar, scaled = operation in {"DOT_PRODUCT", "DISTANCE", "LENGTH"}, operation in {"SCALE", "REFRACT"}
-    broadcast = tuple(operand if scaled and index == len(operands) - 1 else broadcast_term(operand, bpy.types.NodeSocketVector) for index, operand in enumerate(operands))
+    scalar = operation in {"DOT_PRODUCT", "DISTANCE", "LENGTH"}
+    scale = {"SCALE": 1, "REFRACT": 2}.get(operation)
+    broadcast = tuple(operand if index == scale else broadcast_term(operand, bpy.types.NodeSocketVector) for index, operand in enumerate(operands))
     return Expr.of(
         bpy.types.ShaderNodeVectorMath,
         *broadcast,
@@ -238,9 +277,15 @@ def mixed(factor: Scalar, a: Term, b: Term, /, *, blend: "rna_enums.RampBlendIte
 
 
 def switched(gate: Scalar, off: Term, on: Term, /) -> Expr:
-    """Builds lazy Switch node of the branches' shape over a single-value gate."""
+    """Builds a native Switch with lazy evaluation for a single-value gate."""
     shape = widest(off, on)
-    return Expr(kind=bpy.types.GeometryNodeSwitch, inputs=(("Switch", gate), ("False", off), ("True", on)), members={"input_type": DATA_TYPES[shape]}, socket="Output", socket_type=shape)
+    return Expr(
+        kind=bpy.types.GeometryNodeSwitch,
+        inputs=(("Switch", gate), ("False", broadcast_term(off, shape)), ("True", broadcast_term(on, shape))),
+        members={"input_type": DATA_TYPES[shape]},
+        socket="Output",
+        socket_type=shape,
+    )
 
 
 def enable_output(enable: Term, value: Term, /, *, socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
@@ -251,11 +296,11 @@ def enable_output(enable: Term, value: Term, /, *, socket_type: Option[type[bpy.
 
 def menu(selector: Term | MenuItem, cases: Mapping[MenuItem, Term], /, *, socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
     """Builds Menu Switch over items in case order."""
-    kind = socket_type.default_with(lambda: widest(*cases.values()))
+    kind = socket_type.map(base_socket).default_with(lambda: widest(*cases.values()))
     chosen, selected = (None, selector) if isinstance(selector, MenuItem) else (selector, None)
     return Expr(
         kind=bpy.types.GeometryNodeMenuSwitch,
-        inputs=(*(() if chosen is None else (("Menu", chosen),)), *enumerate(cases.values(), 1)),
+        inputs=(*(() if chosen is None else (("Menu", chosen),)), *enumerate((broadcast_term(value, kind) for value in cases.values()), 1)),
         members={"data_type": DATA_TYPES[kind]},
         content=Some(MenuItems(items=tuple(cases), selected=selected)),
         socket="Output",
@@ -264,13 +309,14 @@ def menu(selector: Term | MenuItem, cases: Mapping[MenuItem, Term], /, *, socket
 
 
 def menus(selector: Term | MenuItem, cases: Mapping[MenuItem, tuple[Term, ...]], /) -> tuple[Expr, *tuple[Expr, ...]]:
-    """Selects outputs by one menu through one Menu Switch."""
+    """Selects each column using the same native menu's choice outputs."""
     head, *rest = zip(*cases.values(), strict=True)
     switch = menu(selector, dict(zip(cases, head, strict=True)))
+    gates = tuple(switch.at(index, bpy.types.NodeSocketBool) for index in range(1, len(cases) + 1))
 
     def chosen(column: tuple[Term, ...]) -> Expr:
         initial = menu(None, {}, socket_type=Some(widest(*column)))
-        return reduce(lambda held, case: switched(switch.at(case[0]), held, case[1]), enumerate(column, 1), initial)
+        return reduce(lambda held, case: switched(case[0], held, case[1]), zip(gates, column, strict=True), initial)
 
     return (switch, *map(chosen, rest))
 
@@ -306,13 +352,13 @@ def xyz(x: Scalar = 0.0, y: Scalar = 0.0, z: Scalar = 0.0) -> Expr:
 
 
 def rgba(red: Scalar, green: Scalar, blue: Scalar, alpha: Scalar = 1.0) -> Expr:
-    """Builds Combine Color of RGB channels, an opaque alpha left to the node's default."""
-    opacity = () if isinstance(alpha, float) and alpha == 1.0 else (("Alpha", alpha),)
+    """Combines RGB channels and carries opacity as a separate term for shader trees."""
+    opacity = () if alpha == 1.0 else (("Alpha", alpha),)
     return Expr(kind=bpy.types.ShaderNodeCombineColor, inputs=(("Red", red), ("Green", green), ("Blue", blue), *opacity), members={"mode": "RGB"}, socket=0, socket_type=bpy.types.NodeSocketColor)
 
 
 def widest(*terms: Term) -> type[bpy.types.NodeSocket]:
-    """Returns the first socket class holding more than a scalar among terms, else the first non-float scalar class."""
+    """Returns the first non-scalar carrier, or the widest numeric carrier among the terms."""
 
     def of(term: Term) -> type[bpy.types.NodeSocket]:
         match term:
@@ -320,6 +366,8 @@ def widest(*terms: Term) -> type[bpy.types.NodeSocket]:
                 return shape
             case bool():
                 return bpy.types.NodeSocketBool
+            case int():
+                return bpy.types.NodeSocketInt
             case str():
                 return bpy.types.NodeSocketString
             case (_, _, _):
@@ -330,13 +378,16 @@ def widest(*terms: Term) -> type[bpy.types.NodeSocket]:
                 return bpy.types.NodeSocketFloat
 
     shapes = tuple(map(of, terms))
-    return next((shape for shape in shapes if shape not in SCALAR_SOCKETS), next((shape for shape in shapes if shape is not bpy.types.NodeSocketFloat), bpy.types.NodeSocketFloat))
+    return next(
+        (shape for shape in shapes if shape not in SCALAR_SOCKETS),
+        next((shape for shape in (bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool) if shape in shapes), bpy.types.NodeSocketFloat),
+    )
 
 
 def typed_mix(socket_type: type[bpy.types.NodeSocket], factor: Term, a: Term, b: Term, *, blend: str) -> Expr:
     """Builds typed `ShaderNodeMix` over `factor`, `a`, and `b`."""
     shape = bpy.types.NodeSocketFloat if socket_type in SCALAR_SOCKETS else socket_type
-    return Expr.of(bpy.types.ShaderNodeMix, factor, a, b, members={"data_type": DATA_TYPES[shape], "blend_type": blend}, socket_type=shape)
+    return Expr.of(bpy.types.ShaderNodeMix, factor, broadcast_term(a, shape), broadcast_term(b, shape), members={"data_type": DATA_TYPES[shape], "blend_type": blend}, socket_type=shape)
 
 
 def combined_op(operation: str, a: Term, b: Term) -> Expr:
@@ -344,19 +395,15 @@ def combined_op(operation: str, a: Term, b: Term) -> Expr:
     shape = widest(a, b)
     match shape:
         case bpy.types.NodeSocketVector if operation in BROADCAST_OPS:
-            return Expr(
-                kind=bpy.types.ShaderNodeVectorMath,
-                inputs=((0, broadcast_term(a, shape)), (1, broadcast_term(b, shape))),
-                members={"operation": operation},
-                socket="Vector",
-                socket_type=bpy.types.NodeSocketVector,
+            return Expr.of(
+                bpy.types.ShaderNodeVectorMath, broadcast_term(a, shape), broadcast_term(b, shape), members={"operation": operation}, socket="Vector", socket_type=bpy.types.NodeSocketVector
             )
         case bpy.types.NodeSocketVector:
             raise TypeError(f"Vector operands hold no component-wise {operation}")
         case bpy.types.NodeSocketColor if operation in {"POWER", "FLOORED_MODULO"}:
             raise TypeError(f"Mix nodes hold no {operation} blend")
         case bpy.types.NodeSocketColor if operation in BROADCAST_OPS:
-            return typed_mix(shape, 1.0, broadcast_term(a, shape), broadcast_term(b, shape), blend=operation)
+            return typed_mix(shape, 1.0, a, b, blend=operation)
         case _:
             return Expr(kind=bpy.types.ShaderNodeMath, inputs=((0, a), (1, b)), members={"operation": operation, "use_clamp": False})
 
@@ -364,6 +411,10 @@ def combined_op(operation: str, a: Term, b: Term) -> Expr:
 def broadcast_term(term: Term, socket_type: type[bpy.types.NodeSocket]) -> Term:
     """Broadcasts numeric literals into 3D vectors or opaque RGBA colors when combined with vector/color expressions."""
     match term, socket_type:
+        case bool(value), bpy.types.NodeSocketInt:
+            return int(value)
+        case (float() | int() as red, float() | int() as green, float() | int() as blue, _), bpy.types.NodeSocketVector:
+            return (red, green, blue)
         case (int() | float()) as value, bpy.types.NodeSocketVector if not isinstance(value, bool):
             return (value, value, value)
         case (int() | float()) as value, bpy.types.NodeSocketColor if not isinstance(value, bool):
@@ -397,13 +448,34 @@ def compare(
     mode: CompareMode = "ELEMENT",
     epsilon: Scalar | None = None,
     angle: Scalar | None = None,
+    dot: Scalar | None = None,
 ) -> Expr:
-    """Compare two operands using their declared socket types."""
-    shape = base_socket(data_type) if data_type is not None else widest(a, b)
-    extras = tuple((name, value) for name, value in (("Epsilon", epsilon), ("Angle", angle)) if value is not None)
+    """Compares native operands with optional tolerance, angle, or dot-product threshold."""
+    carrier = base_socket(data_type) if data_type is not None else widest(a, b)
+    exact = operation in {"EQUAL", "NOT_EQUAL"}
+    shape: type[bpy.types.NodeSocket]
+    match carrier, operation:
+        case _, "BRIGHTER" | "DARKER":
+            shape = bpy.types.NodeSocketColor
+        case bpy.types.NodeSocketBool, _:
+            shape = bpy.types.NodeSocketInt
+        case bpy.types.NodeSocketColor, _ if not exact:
+            shape = bpy.types.NodeSocketVector
+        case _:
+            shape = carrier
+    vector_mode = shape is bpy.types.NodeSocketVector
+    extras = tuple(
+        (address, value)
+        for address, value, enabled in (
+            ("Epsilon", epsilon, exact and shape in {bpy.types.NodeSocketFloat, bpy.types.NodeSocketVector, bpy.types.NodeSocketColor}),
+            ("Angle", angle, vector_mode and mode == "DIRECTION"),
+            ("C", dot, vector_mode and mode == "DOT_PRODUCT"),
+        )
+        if value is not None and enabled
+    )
     return Expr(
         kind=bpy.types.FunctionNodeCompare,
-        inputs=((0, a), (1, b), *extras),
+        inputs=(("A", broadcast_term(a, shape)), ("B", broadcast_term(b, shape)), *extras),
         members={"data_type": DATA_TYPES[shape], "mode": mode, "operation": operation},
         socket="Result",
         socket_type=bpy.types.NodeSocketBool,
@@ -453,6 +525,20 @@ def store_bundle_item(bundle: Expr, path: Term, item: Term, socket_type: type[bp
         socket="Bundle",
         socket_type=bpy.types.NodeSocketBundle,
     )
+
+
+def capture(geometry: Term, domain: "rna_enums.AttributeDomainItems", fields: Mapping[str, Expr], /, *, selection: Term = True) -> tuple[Expr, Mapping[str, Expr]]:
+    """Evaluates fields on a geometry domain and returns the geometry and anonymous attributes."""
+    ports = tuple(SocketItem.of(name, field.socket_type) for name, field in fields.items())
+    node = Expr(
+        kind=bpy.types.GeometryNodeCaptureAttribute,
+        inputs=(("Geometry", geometry), ("Selection", selection), *_bind(ZoneSection.CAPTURE, ports, fields)),
+        content=Some(ZoneItems.of(ZoneSection.CAPTURE, ports)),
+        members={"domain": domain},
+        socket="Geometry",
+        socket_type=bpy.types.NodeSocketGeometry,
+    )
+    return node, _project(node, ZoneSection.CAPTURE, ports, structure_type="FIELD")
 
 
 def repeat_zone(
@@ -610,6 +696,7 @@ __all__ = [
     "Scalar",
     "Term",
     "boolean_math",
+    "capture",
     "closure_zone",
     "combine_bundle",
     "compare",

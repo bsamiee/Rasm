@@ -1,8 +1,8 @@
 """Native Blender node-tree operations and link traversal."""
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
-from functools import partial, reduce
+from collections.abc import Callable, Iterable, Mapping
+from functools import cache, partial, reduce
 from types import MappingProxyType
 from typing import Final, overload
 
@@ -10,6 +10,7 @@ import bpy
 from expression import Error, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
+from msgspec import Struct
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.trees import reached
@@ -18,12 +19,34 @@ from ..data.ids.references import embedded_tree
 from ..data.rna.descriptors import written
 from ..data.rna.paths import id_data, rna_definition, struct_at
 from ..errors import HostReason
+from .sockets import socket_at
 
 # --- [TYPES] --------------------------------------------------------------------------------
 
 type Holder = bpy.types.NodeTree | bpy.types.Material | bpy.types.World | bpy.types.Light
 
+
+class SocketOccurrence(Struct, frozen=True):
+    """A native socket reached through a particular stack of group instances."""
+
+    socket: bpy.types.NodeSocket
+    groups: tuple[bpy.types.Node, ...] = ()
+
+    @property
+    def node(self) -> bpy.types.Node:
+        """The live owner of this socket."""
+        owner = self.socket.node
+        if owner is None:
+            raise ReferenceError(self.socket)
+        return owner
+
+    def inputs(self) -> tuple["SocketOccurrence", ...]:
+        """Returns the enabled inputs of the operation at this occurrence."""
+        return tuple(SocketOccurrence(inlet, self.groups) for inlet in self.node.inputs if inlet.enabled and not inlet.is_unavailable)
+
+
 # --- [CONSTANTS] ----------------------------------------------------------------------------
+
 
 NATIVE_NODES: Final[Mapping[type[bpy.types.NodeTree], Mapping[type[bpy.types.Node], type[bpy.types.Node]]]] = MappingProxyType({
     bpy.types.ShaderNodeTree: MappingProxyType(dict[type[bpy.types.Node], type[bpy.types.Node]]()),
@@ -184,11 +207,47 @@ def feeds(trees: Iterable[bpy.types.NodeTree], /) -> Mapping[bpy.types.NodeSocke
     return MappingProxyType({inlet: tuple(sources) for inlet, sources in fed.items()})
 
 
+def upstream() -> Callable[[SocketOccurrence], tuple[SocketOccurrence, ...] | None]:
+    """Follows links, reroutes, mute bypasses and group instances, stopping at operation outputs or unlinked values."""
+    group_output = cache(active_output)
+
+    @cache
+    def incoming(owner: bpy.types.ID | None, /) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
+        return feeds((owner,)) if isinstance(owner, bpy.types.NodeTree) else {}
+
+    @cache
+    def followed(occurrence: SocketOccurrence, /) -> tuple[SocketOccurrence, ...] | None:
+        socket, groups = occurrence.socket, occurrence.groups
+        node = occurrence.node
+        match socket.is_output, node:
+            case False, _:
+                return tuple(SocketOccurrence(outlet, groups) for _, outlet in incoming(socket.id_data).get(socket, ()))
+            case _, bpy.types.NodeReroute():
+                return occurrence.inputs()
+            case _, bpy.types.Node(mute=True):
+                return tuple(SocketOccurrence(link.from_socket, groups) for link in node.internal_links if link.to_socket == socket and link.from_socket is not None)
+            case _, bpy.types.NodeGroupInput() if groups:
+                return tuple(SocketOccurrence(inlet, groups[:-1]) for inlet in socket_at(groups[-1].inputs, socket.identifier).to_option().to_list())
+            case _:
+                return (
+                    group_tree(node)
+                    .map(
+                        lambda child: tuple(
+                            SocketOccurrence(inlet, (*groups, node)) for inlet in group_output(child).bind(lambda output: socket_at(output.inputs, socket.identifier)).to_option().to_list()
+                        )
+                    )
+                    .to_optional()
+                )
+
+    return followed
+
+
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
 __all__ = [
     "OUTPUT_NODES",
     "Holder",
+    "SocketOccurrence",
     "active_output",
     "created",
     "emptied",
@@ -203,4 +262,5 @@ __all__ = [
     "ordered",
     "removed",
     "tree_of",
+    "upstream",
 ]

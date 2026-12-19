@@ -71,6 +71,7 @@ typedef struct shader_surface_finish {
     float dielectric_f0;
     float relief_strength;
     float projected_scale;
+    MATERIAL_FLOAT4 projection;
 } shader_surface_finish;
 
 // --- [PATTERNS]
@@ -106,6 +107,9 @@ typedef struct shader_timber {
     float ray_visibility;
     float contrast;
     float age;
+    MATERIAL_FLOAT4 stock;
+    float growth_variation;
+    uint32_t continuous_stock;
 } shader_timber;
 
 typedef struct shader_stone {
@@ -117,6 +121,16 @@ typedef struct shader_stone {
     float vein_scale;
     float sharpness;
     uint32_t bookmatched;
+    MATERIAL_FLOAT2 cut_angles;
+    MATERIAL_FLOAT2 vein_angles;
+    float cut_spacing;
+    float vein_width;
+    float vein_bend;
+    float vein_relief;
+    float mineral_scale;
+    float mineral_contrast;
+    float mineral_relief;
+    float vein_roughness;
 } shader_stone;
 
 typedef struct shader_concrete {
@@ -134,6 +148,17 @@ typedef struct shader_concrete {
     float pore_density;
     float stain_angle;
     float stain_strength;
+    MATERIAL_FLOAT2 pore_sizes;
+    MATERIAL_FLOAT2 aggregate_sizes;
+    float pore_depth;
+    float aggregate_pitch;
+    float aggregate_relief;
+    float aggregate_exposure;
+    float aggregate_roughness;
+    float joint_depth;
+    float tie_depth;
+    float board_angle;
+    float stain_scale;
 } shader_concrete;
 
 typedef struct shader_masonry_course {
@@ -152,6 +177,10 @@ typedef struct shader_masonry {
     float mortar_width;
     float depth;
     uint32_t courses;
+    float arris;
+    float spall;
+    float mortar_crown;
+    float mortar_roughness;
 } shader_masonry;
 
 typedef struct shader_fabric {
@@ -165,6 +194,8 @@ typedef struct shader_fabric {
     uint32_t columns;
     uint32_t rows;
     uint32_t warp_on_top[shader_weave_words];
+    MATERIAL_FLOAT2 yarn_widths;
+    float crimp;
 } shader_fabric;
 
 typedef struct shader_liquid_metal {
@@ -188,6 +219,11 @@ typedef struct shader_metal_flake {
     float density;
     float flake_radius;
     float flake_roughness;
+    MATERIAL_FLOAT2 slope_range;
+    MATERIAL_FLOAT2 tint_range;
+    float embed_depth;
+    float center_jitter;
+    float radius_variation;
 } shader_metal_flake;
 
 typedef struct shader_ceramic {
@@ -202,6 +238,10 @@ typedef struct shader_ceramic {
     float crackle_width;
     float pooling;
     float crackle;
+    float glaze_thickness;
+    float pool_reach;
+    float crackle_depth;
+    float mortar_roughness;
 } shader_ceramic;
 
 typedef struct shader_terrazzo {
@@ -212,6 +252,10 @@ typedef struct shader_terrazzo {
     float density;
     float chip_relief;
     uint32_t chips;
+    float grading;
+    float angularity;
+    float chip_roughness;
+    float wear;
 } shader_terrazzo;
 
 typedef struct shader_machined {
@@ -221,6 +265,9 @@ typedef struct shader_machined {
     float angle;
     float groove_spacing;
     float groove_depth;
+    float jitter;
+    MATERIAL_FLOAT2 jitter_scale;
+    MATERIAL_FLOAT2 cross_frequencies;
 } shader_machined;
 
 typedef struct shader_lit {
@@ -272,22 +319,22 @@ typedef struct shader_world_texture {
 static_assert(sizeof(shader_material_channels) == 4U && alignof(shader_material_channels) == 4U);
 static_assert(sizeof(shader_finish_light) == 32U && alignof(shader_finish_light) == 16U);
 static_assert(sizeof(shader_finish_film) == 16U && alignof(shader_finish_film) == 4U);
-static_assert(sizeof(shader_surface_finish) == 144U && alignof(shader_surface_finish) == 16U);
+static_assert(sizeof(shader_surface_finish) == 160U && alignof(shader_surface_finish) == 16U);
 static_assert(sizeof(shader_paper_fold) == 16U && alignof(shader_paper_fold) == 8U);
-static_assert(sizeof(shader_paper) == 192U && alignof(shader_paper) == 16U);
-static_assert(sizeof(shader_timber) == 240U && alignof(shader_timber) == 16U);
-static_assert(sizeof(shader_stone) == 224U && alignof(shader_stone) == 16U);
-static_assert(sizeof(shader_concrete) == 240U && alignof(shader_concrete) == 16U);
+static_assert(sizeof(shader_paper) == 208U && alignof(shader_paper) == 16U);
+static_assert(sizeof(shader_timber) == 288U && alignof(shader_timber) == 16U);
+static_assert(sizeof(shader_stone) == 288U && alignof(shader_stone) == 16U);
+static_assert(sizeof(shader_concrete) == 320U && alignof(shader_concrete) == 16U);
 static_assert(sizeof(shader_masonry_course) == 8U && alignof(shader_masonry_course) == 4U);
-static_assert(sizeof(shader_masonry) == 224U && alignof(shader_masonry) == 16U);
-static_assert(sizeof(shader_fabric) == 240U && alignof(shader_fabric) == 16U);
-static_assert(sizeof(shader_liquid_metal) == 208U && alignof(shader_liquid_metal) == 16U);
-static_assert(sizeof(shader_metal_flake) == 208U && alignof(shader_metal_flake) == 16U);
-static_assert(sizeof(shader_ceramic) == 224U && alignof(shader_ceramic) == 16U);
-static_assert(sizeof(shader_terrazzo) == 192U && alignof(shader_terrazzo) == 16U);
-static_assert(sizeof(shader_machined) == 192U && alignof(shader_machined) == 16U);
-static_assert(sizeof(shader_lit) == 176U && alignof(shader_lit) == 16U);
-static_assert(sizeof(shader_thin_film) == 176U && alignof(shader_thin_film) == 16U);
-static_assert(sizeof(shader_relief_map) == 160U && alignof(shader_relief_map) == 16U);
+static_assert(sizeof(shader_masonry) == 256U && alignof(shader_masonry) == 16U);
+static_assert(sizeof(shader_fabric) == 272U && alignof(shader_fabric) == 16U);
+static_assert(sizeof(shader_liquid_metal) == 224U && alignof(shader_liquid_metal) == 16U);
+static_assert(sizeof(shader_metal_flake) == 256U && alignof(shader_metal_flake) == 16U);
+static_assert(sizeof(shader_ceramic) == 256U && alignof(shader_ceramic) == 16U);
+static_assert(sizeof(shader_terrazzo) == 224U && alignof(shader_terrazzo) == 16U);
+static_assert(sizeof(shader_machined) == 224U && alignof(shader_machined) == 16U);
+static_assert(sizeof(shader_lit) == 192U && alignof(shader_lit) == 16U);
+static_assert(sizeof(shader_thin_film) == 192U && alignof(shader_thin_film) == 16U);
+static_assert(sizeof(shader_relief_map) == 176U && alignof(shader_relief_map) == 16U);
 static_assert(sizeof(shader_film_map) == 24U && alignof(shader_film_map) == 4U);
 static_assert(sizeof(shader_world_texture) == 48U && alignof(shader_world_texture) == 16U);

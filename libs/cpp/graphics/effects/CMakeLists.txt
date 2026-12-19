@@ -16,6 +16,20 @@ target_sources(
         FILE_SET msl_headers
             TYPE HEADERS
             BASE_DIRS ../..
-            FILES color_match.h enhancement.h finishing_operations.h image_pair.h lighting.h material_field.h reprojection.h surface.h viewport_operations.h
+            FILES
+                color_match.h
+                enhancement.h
+                finishing_operations.h
+                image_pair.h
+                lighting.h
+                reprojection.h
+                surface.h
+                viewport_operations.h
+                materials/fibers.h
+                materials/field.h
+                materials/grains.h
+                materials/masonry.h
+                materials/metals.h
+                materials/stone.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )

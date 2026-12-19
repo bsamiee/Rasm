@@ -21,7 +21,7 @@ struct Material_view {
             const float2 slope = field.finish.relief_strength * float2(metal::dfdx(surface.height), metal::dfdy(surface.height));
             const auto axes = surface_axes(place);
             const float4 relief = height_relief(height_gradient(place, axes, slope));
-            const float3 lit = pattern_color(pattern, surface, relief, field, chart_moment(surface.orientation, axes));
+            const float3 lit = pattern_color(pattern, surface, relief, field, axes);
             return straight.a > 0.0F ? at.shown(layered_material(straight, lit, surface.color.a, field.finish.opacity)) : at.color;
         };
         return metal::quad_any(straight.a > 0.0F) ? finished() : at.color;

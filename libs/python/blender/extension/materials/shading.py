@@ -28,9 +28,9 @@ from ..data.rna.snapshots import Applied, Snapshot
 from ..errors import HostReason
 from ..nodes.terms import Expr, Term
 from ..nodes.trees import emptied, tree_of
+from ..scene.objects import ObjectState, targets
 from ..settings.storage import Stored
-from .materials import bsdf, color_matrix, surface
-from .objects import ObjectState, targets
+from .closures import bsdf, color_matrix, surface
 from .textures import DisplacementMap, FIELDS, image_texture, Textured, TextureProjection
 
 type ShadingSetup = Textured | Clay | Emissive | Utility

@@ -3,7 +3,11 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/lighting.h"
-#include "graphics/effects/material_field.h"
+#include "graphics/effects/materials/fibers.h"
+#include "graphics/effects/materials/masonry.h"
+#include "graphics/effects/materials/metals.h"
+#include "graphics/effects/materials/stone.h"
+#include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "materials/surface_words.h"
 
@@ -60,29 +64,68 @@ static inline auto finish_color(const Surface_material sample, const float4 reli
             .roughness = roughness,
             .metalness = sample.metalness,
             .anisotropy = finish.anisotropy * sample.anisotropy_weight * coherence,
-            .clear_coat = finish.clear_coat,
-            .coat_roughness = finish.coat_roughness,
+            .clear_coat = sample.coat_weight,
+            .coat_roughness = sample.coat_roughness,
             .sheen = sample.sheen,
             .film_thickness = finish.film.thickness,
             .film_ior = finish.film.refractive_index,
             .substrate_ior = finish.film.substrate_index,
             .film_strength = finish.film.strength},
         finish.dielectric_f0);
-    const float fresnel = fresnel_schlick(metal::saturate(metal::dot(view, normal)), finish.dielectric_f0);
-    const float3 specular = metal::mix(float3(fresnel), base, sample.metalness);
     const metal::float3x3 colors(finish.sky.rgb * finish.sky.a, finish.horizon.rgb * finish.horizon.a, finish.strip.rgb * finish.strip.a);
-    const float3 environment = studio_environment(metal::reflect(-view, normal), float2(roughness, finish.environment), colors);
-    const float3 ambient = base * ((1.0F - sample.metalness) * finish.environment) + environment * specular;
+    const auto incident = [&](const float3 direction) { return studio_environment(direction, float2(0.0F, finish.environment), colors); };
+    const float3 ambient = finish.environment > 0.0F ? shading::environment_brdf_lobe(lobes, incident) : float3(0.0F);
     const device shader_finish_light* const lights = field.lights();
     return fold(0U, finish.lights, 1U, ambient, [&](const uint index, const float3 sum) { return sum + shading::evaluate_brdf_lobe(lobes, lights[index].direction) * lights[index].color.rgb; });
 }
 
 template <typename Pattern>
-static inline auto pattern_color(const Pattern, const Surface_material surface, const float4 relief, const Illuminated_field field, const float2 orientation) -> float3 {
-    return finish_color(surface, relief, field, orientation);
+static inline auto pattern_color(const Pattern pattern, const Surface_material surface, const float4 relief, const Illuminated_field field, const metal::float3x3 axes) -> float3 {
+    return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, axes));
 }
 
-static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const float4, const Illuminated_field field, const float2) -> float3 {
+template <typename Illuminate>
+static inline auto mixture_color(const float2 coverage, const Illuminate illuminate) -> float3 {
+    const auto term = [&](const uint i) { return coverage[i] > 0.0F ? coverage[i] * illuminate(i) : float3(0.0F); };
+    return safe_div(term(0U) + term(1U), float3(coverage.x + coverage.y));
+}
+
+static inline auto pattern_color(const Metal_flake pattern, const Surface_material surface, const float4 relief, const Illuminated_field field, const metal::float3x3 axes) -> float3 {
+    const float coverage = surface.features.x;
+    const float4 particle = metal::mix(pattern.record.dark, pattern.record.light, surface.features.z);
+    const float4 binder_color = pattern.record.binder;
+    return mixture_color(float2((1.0F - coverage) * binder_color.a, coverage * particle.a), [&](const uint i) {
+        const auto binder = [&] {
+            const auto sample = field.material().built(binder_color, 0.0F, field.finish.roughness);
+            return finish_color(sample, float4(0.0F, 0.0F, 1.0F, 0.0F), field, chart_moment(sample.orientation, axes));
+        };
+        const auto flake = [&] {
+            const float variance = safe_div(surface.features.w, coverage);
+            const float roughness = variance_roughness(pattern.record.flake_roughness, variance);
+            const auto sample = field.material().built(particle, surface.height, roughness, surface.features, surface.orientation, surface.anisotropy_weight, 1.0F);
+            return finish_color(sample, relief, field, chart_moment(sample.orientation, axes));
+        };
+        return i == 0U ? binder() : flake();
+    });
+}
+
+static inline auto pattern_color(const Fabric pattern, const Surface_material surface, const float4 relief, const Illuminated_field field, const metal::float3x3 axes) -> float3 {
+    const float2 areas = surface.features.yz;
+    const float2 visible = areas * float2(pattern.record.warp.a, pattern.record.weft.a);
+    const float3 undyed = metal::mix(pattern.record.weft.rgb, pattern.record.warp.rgb, safe_div(visible.x, visible.x + visible.y));
+    const float3 dye = safe_div(surface.color.rgb, undyed, float3(1.0F));
+    const float2 twist = surface.orientation - float2(safe_div(areas.y - areas.x, areas.x + areas.y), 0.0F);
+    const auto yarn = [&](const uint i) {
+        const bool vertical = i == 0U;
+        const float4 color = vertical ? pattern.record.warp : pattern.record.weft;
+        const float2 tangent = safe_normalize(float2(vertical ? -1.0F : 1.0F, 0.0F) + twist);
+        const auto sample = field.material().built(float4(color.rgb * dye, color.a), surface.height, surface.roughness, surface.features, tangent, surface.anisotropy_weight);
+        return finish_color(sample, relief, field, chart_moment(tangent, axes));
+    };
+    return mixture_color(visible, yarn);
+}
+
+static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const float4, const Illuminated_field field, const metal::float3x3) -> float3 {
     const shader_finish_film film = field.finish.film;
     return film_color(surface.color.rgb, pattern.record.cosine, {surface.features.x, film.refractive_index, film.substrate_index, film.strength});
 }

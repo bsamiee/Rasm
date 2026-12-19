@@ -22,6 +22,7 @@ dev   = [
 
     "fake-bpy-module-latest",                               # Stubs for bpy, bmesh, mathutils, and gpu
     "imaging-stubs",
+    "materialx>=1.39.6",                                    # Host module for the generated MaterialX submodule stubs
     "scipy-stubs",
     "types-networkx",
     "types-psutil",
@@ -88,15 +89,15 @@ members = [
 ]
 
 [tool.uv.sources]
-imaging-stubs       = { path = "../stubs/imaging-stubs", editable = false }
-rasm-blender-host   = { workspace = true }
-rasm-extension      = { workspace = true }
-rasm-imaging        = { workspace = true }
-rasm-records        = { workspace = "../../.." }
-rasm-rendering      = { workspace = true }
-rasm-telemetry      = { workspace = "../../.." }
-rasm-testing        = { workspace = "../../.." }
-refurb-taraz        = { workspace = "../../.." }
+imaging-stubs     = { path = "../stubs/imaging-stubs", editable = false }
+rasm-blender-host = { workspace = true }
+rasm-extension    = { workspace = true }
+rasm-imaging      = { workspace = true }
+rasm-records      = { workspace = "../../.." }
+rasm-rendering    = { workspace = true }
+rasm-telemetry    = { workspace = "../../.." }
+rasm-testing      = { workspace = "../../.." }
+refurb-taraz      = { workspace = "../../.." }
 
 # --- [TY] -------------------------------------------------------------------------------
 

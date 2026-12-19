@@ -29,8 +29,8 @@ from ...data.rna.enums import choices, enum_choices
 from ...data.rna.paths import rooted
 from ...data.rna.snapshots import Applied, Snapshot
 from ...errors import HostReason
+from ...materials.shading import Clay, material, Utility
 from ...scene.collections import walked
-from ...scene.shading import Clay, material, Utility
 from ...settings.attachments import Attachment
 from ...ui.layout.lists import ItemList
 from ...ui.layout.members import Member

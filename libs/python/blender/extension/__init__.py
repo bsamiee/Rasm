@@ -1,1 +1,1 @@
-"""Blender extension APIs for data, commands, scenes, nodes, rendering and the user interface."""
+"""Blender extension APIs for data, commands, scenes, materials, nodes, rendering and the user interface."""

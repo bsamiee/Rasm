@@ -160,13 +160,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def display_pixels(self) -> Outcome[NDArray[numpy.float32]]:
         """Places the data window on the display canvas, filling uncovered pixels with zero."""
-        if not self._positioned or self.header.roi == self.header.roi_full:
-            return Ok(self.pixels)
-        image = OpenImageIO.ImageBuf(self.pixels)
-        image.set_origin(self.header.x, self.header.y, self.header.z)
-        canvas = self.header.roi_full
-        canvas.chend = self.pixels.shape[-1]
-        return checked(OpenImageIO.ImageBufAlgo.cut(image, roi=canvas)).bind(pixels)
+        return display_pixels(self.header, self.pixels) if self._positioned else Ok(self.pixels)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -175,6 +169,17 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 def aspect(width: int, height: int, header: OpenImageIO.ImageSpec) -> float:
     """Returns displayed width over height under the header's pixel aspect, square pixels when absent."""
     return width * header.get_float_attribute("PixelAspectRatio", 1.0) / height
+
+
+def display_pixels(spec: OpenImageIO.ImageSpec, plane: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
+    """Crops or pads a selected float plane to the file's display window."""
+    if spec.roi == spec.roi_full:
+        return Ok(plane)
+    image = OpenImageIO.ImageBuf(plane)
+    image.set_origin(spec.x, spec.y, spec.z)
+    canvas = spec.roi_full
+    canvas.chend = plane.shape[-1]
+    return checked(OpenImageIO.ImageBufAlgo.cut(image, roi=canvas)).bind(pixels)
 
 
 # --- [IO]
@@ -418,4 +423,4 @@ def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[byt
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ImageFile", "Subimage", "aspect", "emitted", "encode_subimages", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]
+__all__ = ["ImageFile", "Subimage", "aspect", "display_pixels", "emitted", "encode_subimages", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]

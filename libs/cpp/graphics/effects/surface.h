@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/material.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/projections.h"
 
 // --- [MODELS] ----------------------------------------------------------------------------
 
@@ -76,8 +76,9 @@ static inline auto same_chart(const metal::texture2d<uint, metal::access::read> 
 static inline auto traced(const metal::texture2d<float, metal::access::read> positions, const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel, const shader_surface_finish finish)
     -> Traced_location {
     const auto place = surface_steps(positions, pixel, positions.read(pixel), same_chart(charts, pixel));
-    const float scale = finish.projected_scale;
-    return {{place.at.point * scale + finish.origin.xyz, place.at.dx * scale, place.at.dy * scale}, place.source, place.coverage, place.joined};
+    const auto turn = metal_packed_quaternion(safe_normalize(finish.projection));
+    const auto local = [&](const float3 value) { return rotated(turn, value) * finish.projected_scale; };
+    return {{local(place.at.point) + finish.origin.xyz, local(place.at.dx), local(place.at.dy)}, place.source, place.coverage, place.joined};
 }
 
 static inline auto material_plane(const float3 origin, const float scale, const uint2 pixel, const float4 source) -> Traced_location {
