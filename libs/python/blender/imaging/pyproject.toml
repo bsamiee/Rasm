@@ -34,7 +34,12 @@ dependencies = [
 
 [project.optional-dependencies]
 denoise = ["mitsuba-oidn"]
-metal   = ["materialx>=1.39.6; sys_platform == 'darwin'", "pyobjc-framework-Metal>=13.1; sys_platform == 'darwin'"]
+metal   = [
+    "materialx>=1.39.6; sys_platform == 'darwin'",
+    "pyobjc-core>=13.1; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=13.1; sys_platform == 'darwin'",
+    "pyobjc-framework-Metal>=13.1; sys_platform == 'darwin'",
+]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

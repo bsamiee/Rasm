@@ -1,8 +1,4 @@
-#include "graphics/effects/materials/concrete.h"
-#include "graphics/effects/materials/fibers.h"
-#include "graphics/effects/materials/masonry.h"
-#include "graphics/effects/materials/metals.h"
-#include "graphics/effects/materials/stone.h"
+#include "graphics/effects/materials/patterns.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/instantiation.h"
 
@@ -25,31 +21,18 @@ template <typename Pattern>
     const bool covered = place.coverage > 0.0F;
     const float4 under = metal::is_null_texture(source) ? place.source : source.read(pixel);
     const auto surface = covered ? pattern(field, place.at, under) : Surface_material{};
-    base.write(float4(surface.color.rgb, surface.color.a * field.finish.opacity * material_source_coverage(pattern, under)), pixel);
-    properties.write(float4(surface.height, surface.roughness, surface.metalness, metal::max(place.coverage, 0.0F)), pixel);
     const float2 orientation = projected ? material_orientation(pattern, surface.orientation, surface_axes(place.at)) : surface.orientation;
-    direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy_weight * field.finish.anisotropy, surface.sheen), pixel);
-    features.write(surface.features, pixel);
-    each(0U, uint(!metal::is_null_texture(coating)), 1U, [&](const uint) {
-        coating.write(float4(surface.coat_weight, surface.coat_roughness, surface.coat_height, field.finish.dielectric_f0), pixel);
-    });
+    const metal::array<metal::texture2d<float, metal::access::write>, 5> outputs{base, properties, direction, features, coating};
+    const metal::array<float4, outputs.size()> planes{
+        float4(surface.color.rgb, surface.color.a * field.finish.opacity * material_source_coverage(pattern, under)),
+        float4(surface.height, surface.roughness, surface.metalness, metal::max(place.coverage, 0.0F)),
+        float4(orientation * float2(1.0F, -1.0F), surface.anisotropy_weight * field.finish.anisotropy, surface.sheen),
+        surface.features,
+        float4(surface.coat_weight, surface.coat_roughness, surface.coat_height, field.finish.dielectric_f0)
+    };
+    each(0U, uint(outputs.size()) - uint(metal::is_null_texture(coating)), 1U, [&](const uint i) { outputs[i].write(planes[i], pixel); });
 }
 
-INSTANTIATE_KERNEL("bake_paper", bake, Paper);
-INSTANTIATE_KERNEL("bake_timber", bake, Timber);
-INSTANTIATE_KERNEL("bake_stone", bake, Stone);
-INSTANTIATE_KERNEL("bake_concrete", bake, Concrete);
-INSTANTIATE_KERNEL("bake_masonry_running", bake, Masonry<Bond::running>);
-INSTANTIATE_KERNEL("bake_masonry_flemish", bake, Masonry<Bond::flemish>);
-INSTANTIATE_KERNEL("bake_masonry_herringbone", bake, Masonry<Bond::herringbone>);
-INSTANTIATE_KERNEL("bake_masonry_patterned", bake, Masonry<Bond::patterned>);
-INSTANTIATE_KERNEL("bake_fabric", bake, Fabric);
-INSTANTIATE_KERNEL("bake_liquid_metal", bake, Liquid_metal);
-INSTANTIATE_KERNEL("bake_metal_flake", bake, Metal_flake);
-INSTANTIATE_KERNEL("bake_ceramic", bake, Ceramic);
-INSTANTIATE_KERNEL("bake_terrazzo", bake, Terrazzo);
-INSTANTIATE_KERNEL("bake_machined_linear", bake, Machined<Machining::linear>);
-INSTANTIATE_KERNEL("bake_machined_circular", bake, Machined<Machining::circular>);
-INSTANTIATE_KERNEL("bake_machined_crossed", bake, Machined<Machining::crossed>);
-INSTANTIATE_KERNEL("bake_lit", bake, Lit);
-INSTANTIATE_KERNEL("bake_thin_film", bake, Thin_film);
+#define INSTANTIATE_BAKE(name, pattern) INSTANTIATE_KERNEL("bake_" name, bake, pattern)
+
+INSTANTIATE_PATTERNS(INSTANTIATE_BAKE);

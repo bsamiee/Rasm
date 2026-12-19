@@ -25,12 +25,14 @@ target_sources(
                 reprojection.h
                 surface.h
                 viewport_operations.h
+                materials/aggregate.h
                 materials/concrete.h
                 materials/fibers.h
                 materials/field.h
                 materials/grains.h
                 materials/masonry.h
                 materials/metals.h
+                materials/patterns.h
                 materials/profiles.h
                 materials/stone.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes

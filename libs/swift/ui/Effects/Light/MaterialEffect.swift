@@ -42,7 +42,7 @@ public struct MaterialEffect: DrawnEffect {
         }
     }
 
-    public var authoredColors: Set<Color> { pattern.shader.colors.union(lighting.lights.prefix(MaterialLighting.lightCapacity).map(\.color)).union([lighting.sky, lighting.horizon, lighting.strip]) }
+    public var authoredColors: Set<Color> { pattern.shader.colors.union(lighting.lights.map(\.color)).union([lighting.sky, lighting.horizon, lighting.strip]) }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { material(scale: metersPerPoint, illuminated: true, hasSource: true, context: context) }
 
@@ -106,7 +106,7 @@ public struct MaterialEffect: DrawnEffect {
         let record = ReliefMapRecord(
             finish: finish.record, height: height, normals: normals, source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding,
             destination: context.destination.stored(in: output.pixelFormat).displayEncoding)
-        let pass = EffectLibrary.pass("relief_map", textures: [output, base, geometry], buffers: [.value(record), finish.lights.isEmpty ? .value(FinishLightRecord()) : .bytes(Array(finish.lights))])
+        let pass = EffectLibrary.pass("relief_map", textures: [output, base, geometry], buffers: [.value(record), .bytes(Array(finish.studio))])
         try EffectLibrary.encode([pass], into: &graph)
     }
 
@@ -136,16 +136,15 @@ public struct MaterialEffect: DrawnEffect {
     }
 
     private func material(scale: Float, illuminated: Bool, hasSource: Bool, context: EffectContext) -> EffectDraw {
-        let (record, lights) = finish(scale: scale, context: context, illuminated: illuminated)
-        return pattern.shader.draw(record, lights, hasSource, context)
+        let (record, studio) = finish(scale: scale, context: context, illuminated: illuminated)
+        return pattern.shader.draw(record, studio, hasSource, context)
     }
 
-    private func finish(scale: Float, context: EffectContext, illuminated: Bool = true) -> (record: SurfaceFinishRecord, lights: Data) {
-        let lights = illuminated ? lighting.lights(in: context) : []
+    private func finish(scale: Float, context: EffectContext, illuminated: Bool = true) -> (record: SurfaceFinishRecord, studio: Data) {
         let record = lighting.record(
             film: pattern.film, origin: origin, scale: scale, opacity: opacity, seed: seed, reliefStrength: reliefStrength, projectedScale: projectedScale, projection: projection.vector,
-            lightCount: UInt32(lights.count), illuminated: illuminated, context: context)
-        return (record, Data(elements: lights))
+            context: context)
+        return (record, illuminated ? lighting.studio(in: context) : Data())
     }
 }
 

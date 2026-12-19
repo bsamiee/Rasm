@@ -72,11 +72,11 @@ class ThinFilm(msgspec.Struct, frozen=True):
 
     def inputs(self, kind: Bsdf, /) -> dict[str, Term]:
         """Projects micrometers to the native closure's film thickness units."""
-        thickness = self.thickness_um if kind is bpy.types.ShaderNodeBsdfOpenPBR else product(self.thickness_um, 1000.0)
-        return ports(((FILM_THICKNESS, thickness), ("Thin Film IOR", self.ior), (FILM_WEIGHT, 1.0 if self.weight is None else self.weight)))
+        return bsdf_inputs(kind, ((FILM_THICKNESS, self.thickness_um), ("Thin Film IOR", self.ior), (FILM_WEIGHT, 1.0 if self.weight is None else self.weight)))
 
 
 def ports(terms: Iterable[tuple[str | None, Term]], /) -> dict[str, Term]:
+    """Collects supplied terms for available native sockets."""
     return {name: term for name, term in terms if name is not None and term is not None}
 
 
@@ -103,6 +103,7 @@ def bsdf_inputs(kind: Bsdf, roles: Iterable[tuple[str | None, Term]], /) -> dict
 
 @cache
 def stock_default(kind: Bsdf, name: str, /) -> Value:
+    """Reads the default of a native shader input."""
     stock = StockInput(node=kind, input=name)
     match resolve_stocks((stock,)):
         case Ok(specs):
@@ -121,11 +122,29 @@ def mix_shader(factor: Term, uncovered: Expr, covered: Expr, /) -> Expr:
 
 
 def product(first: Term, second: Term, /) -> Term:
+    """Multiplies scalar terms and folds literal identities."""
+    if first == 0.0 or second == 0.0:
+        return 0.0
+    if first == 1.0 or second == 1.0:
+        return first if second == 1.0 else second
     return first * second if isinstance(first, int | float) and isinstance(second, int | float) else math("MULTIPLY", first, second)
 
 
 def unit_factor(value: Term, /) -> Expr | float:
+    """Restricts a factor to its physical interval."""
     return min(1.0, max(0.0, value)) if isinstance(value, int | float) else math("MULTIPLY", value, 1.0, clamp=True)
+
+
+def _shader(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], native: Mapping[str, Term], /, **members: Value) -> Expr:
+    return Expr(kind=kind, inputs=tuple(native.items()), members=members, socket="BSDF", socket_type=bpy.types.NodeSocketShader)
+
+
+def _film_area(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], supplied: dict[str, Term], /, **members: Value) -> Expr:
+    weight = supplied.pop(FILM_WEIGHT, 1.0)
+    if weight == 0.0 or supplied.get(FILM_THICKNESS, 0.0) == 0.0:
+        return _shader(kind, supplied | {FILM_THICKNESS: 0.0}, **members)
+    film = _shader(kind, supplied, **members)
+    return film if weight == 1.0 else mix_shader(unit_factor(weight), _shader(kind, supplied | {FILM_THICKNESS: 0.0}, **members), film)
 
 
 def bsdf(inputs: Mapping[str, Term], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled, coverage: Term | None = None, film: ThinFilm | None = None) -> Expr:
@@ -133,24 +152,34 @@ def bsdf(inputs: Mapping[str, Term], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdf
     terms = (film.inputs(kind) if film is not None else {}) | ports(inputs.items())
     alpha = bsdf_socket(kind, "Geometry Opacity") or "Geometry Opacity"
     supplied = terms | ({} if coverage is None else {alpha: product(unit_factor(terms.get(alpha, 1.0)), unit_factor(coverage))})
-    thickness, weight = (supplied.get(name) for name in (FILM_THICKNESS, FILM_WEIGHT))
-
-    def shader(native: Mapping[str, Term], /) -> Expr:
-        return Expr(kind=kind, inputs=tuple(native.items()), socket="BSDF", socket_type=bpy.types.NodeSocketShader)
-
-    principal = kind is bpy.types.ShaderNodeBsdfPrincipled
-    native = {name: value for name, value in supplied.items() if not principal or name != FILM_WEIGHT}
-    return (
-        mix_shader(weight, shader(native | {FILM_THICKNESS: 0.0}), shader(native))
-        if principal and thickness is not None and thickness != 0.0 and weight is not None and weight != 1.0
-        else shader(native)
-    )
+    return _film_area(kind, supplied) if kind is bpy.types.ShaderNodeBsdfPrincipled and FILM_WEIGHT in supplied else _shader(kind, supplied)
 
 
-def bump(height: Term, /, *, distance: Term = None, strength: Term = None, normal: Term = None, filter_width: Term = None) -> Expr:
-    """Perturbs a shading normal at the given scene-unit distance and pixel filter width."""
+def conductor_bsdf(
+    ior: Term, extinction: Term, /, *, roughness: Term, anisotropy: Term = None, normal: Term = None, tangent: Term = None, opacity: Term = 1.0, film_nm: tuple[Term, Term, Term] = (None, None, None)
+) -> Expr:
+    """Builds multiscatter GGX with complex RGB IOR and a separately weighted optical film."""
+    thickness, film_ior, film_weight = film_nm
+    native = ports((
+        ("IOR", ior),
+        ("Extinction", extinction),
+        ("Roughness", roughness),
+        ("Anisotropy", anisotropy),
+        ("Normal", normal),
+        ("Tangent", tangent),
+        (FILM_THICKNESS, thickness),
+        ("Thin Film IOR", film_ior),
+        (FILM_WEIGHT, film_weight),
+    ))
+    kind = bpy.types.ShaderNodeBsdfMetallic
+    shader = _film_area(kind, native, fresnel_type="PHYSICAL_CONDUCTOR") if thickness is not None or film_weight is not None else _shader(kind, native, fresnel_type="PHYSICAL_CONDUCTOR")
+    return shader if opacity == 1.0 else mix_shader(opacity, Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader), shader)
+
+
+def bump(height: Term, /, *, distance: Term = None, strength: Term = None, normal: Term = None, filter_width: Term = None, invert: bool = False) -> Expr:
+    """Perturbs a normal using a scene-unit distance and a constant pixel filter width."""
     inputs = (("Height", height), ("Distance", distance), ("Strength", strength), ("Normal", normal), ("Filter Width", filter_width))
-    return Expr(kind=bpy.types.ShaderNodeBump, inputs=tuple(ports(inputs).items()), socket=0, socket_type=bpy.types.NodeSocketVector)
+    return Expr(kind=bpy.types.ShaderNodeBump, inputs=tuple(ports(inputs).items()), members={"invert": invert}, socket=0, socket_type=bpy.types.NodeSocketVector)
 
 
 def displacement(height: Term, /, *, scale: Term, midlevel: Term = 0.0, space: Literal["OBJECT", "WORLD"] = "OBJECT") -> Expr:
@@ -211,8 +240,9 @@ def surface(
         )
         for target, override in (("ALL", {}), *targets.items())
     )
-    displaced = displacement is not None or any(inputs.get("Displacement") is not None for inputs in targets.values())
-    mode = method or ("BOTH" if displaced else DISPLACEMENT_METHOD.prop.default)
+    heights = tuple(term for term in (displacement, *(inputs.get("Displacement") for inputs in targets.values())) if term is not None)
+    object_maps = heights and all(isinstance(term, Expr) and term.kind is bpy.types.ShaderNodeDisplacement and term.members.get("space") == "OBJECT" for term in heights)
+    mode = method or ("BOTH" if object_maps else "DISPLACEMENT" if heights else DISPLACEMENT_METHOD.prop.default)
     with ExitStack() as rollback:
         return retained(
             joined(lambda graph, tree: reconciled(graph, tree, identity, scope=Some(rollback)), lowered(bpy.types.ShaderNodeTree, *outputs, *aovs), tree_of(held))
@@ -230,4 +260,23 @@ def color_matrix(color: ColorExpr, red: VectorExpr, green: VectorExpr, blue: Vec
     return vector("SCALE", xyz(*(vector("DOT_PRODUCT", color, row) for row in (red, green, blue))), gain)
 
 
-__all__ = ["Bsdf", "ThinFilm", "bsdf", "bsdf_inputs", "bsdf_socket", "bump", "color_matrix", "displacement", "mix_shader", "shading_vector", "surface", "tangent_normal", "uv_frame"]
+__all__ = [
+    "Bsdf",
+    "ThinFilm",
+    "bsdf",
+    "bsdf_inputs",
+    "bsdf_socket",
+    "bump",
+    "color_matrix",
+    "conductor_bsdf",
+    "displacement",
+    "mix_shader",
+    "ports",
+    "product",
+    "shading_vector",
+    "stock_default",
+    "surface",
+    "tangent_normal",
+    "unit_factor",
+    "uv_frame",
+]

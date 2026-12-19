@@ -41,8 +41,7 @@ _SIGNATURE_TOKENS = re.compile(
 )
 _ANGLE_BRACKETS = re.compile(r"[<>]")
 _NULLABLE_RETURN = re.compile(
-    r"^Return [^\n]+\bif any\b|\bempty (?:shared pointer|\w+Ptr)\b|^Return the first [^\n]+ with the given name that belongs to this interface\b",
-    re.MULTILINE,
+    r"^Return [^\n]+\b(?:if any|element referenced by)\b|\bempty (?:shared pointer|\w+Ptr)\b|^Return the first [^\n]+ with the given name that belongs to this interface\b", re.MULTILINE
 )
 
 
@@ -105,9 +104,7 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
             match signature:
                 case Function(returns=None) if path[-2:] == ("ValueElement", "getValue"):
                     return replace(signature, returns=ResolvedType(name=self.handle_type(object)))
-                case Function(returns=ResolvedType(name=name, parameters=None) as result, doc=doc) if (
-                    doc and isinstance(getattr(self._module, name[-1], None), type) and _NULLABLE_RETURN.search(doc)
-                ):
+                case Function(returns=ResolvedType(name=name, parameters=None) as result, doc=doc) if doc and isinstance(getattr(self._module, name[-1], None), type) and _NULLABLE_RETURN.search(doc):
                     return replace(signature, returns=ResolvedType(name=QualifiedName.from_str("typing.Optional"), parameters=[result]))
                 case _:
                     return signature

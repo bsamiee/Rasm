@@ -69,13 +69,28 @@ extension MaterialEffect {
         public var fiberDistortion: Float
         public var poreDepth: Float
         public var rayVisibility: Float
+        public var rayCount: UInt32
+        public var rayWidth: Float
+        public var plateShare: Float
+        public var plateRise: Float
+        public var bendFrequency: Float
+        public var tissueRelief: Float
 
-        public init(ringSpacing: Float, latewoodFraction: Float, fiberDistortion: Float, poreDepth: Float, rayVisibility: Float) {
+        public init(
+            ringSpacing: Float, latewoodFraction: Float, fiberDistortion: Float, poreDepth: Float, rayVisibility: Float, rayCount: UInt32 = 96, rayWidth: Float = 0.055, plateShare: Float = 0.16,
+            plateRise: Float = 0.42, bendFrequency: Float = 0.08, tissueRelief: Float = 0.009
+        ) {
             self.ringSpacing = ringSpacing
             self.latewoodFraction = latewoodFraction
             self.fiberDistortion = fiberDistortion
             self.poreDepth = poreDepth
             self.rayVisibility = rayVisibility
+            self.rayCount = rayCount
+            self.rayWidth = rayWidth
+            self.plateShare = plateShare
+            self.plateRise = plateRise
+            self.bendFrequency = bendFrequency
+            self.tissueRelief = tissueRelief
         }
 
         public static let oak = Self(ringSpacing: 0.0028, latewoodFraction: 0.34, fiberDistortion: 0.9, poreDepth: 0.7, rayVisibility: 0.84)
@@ -140,7 +155,9 @@ extension MaterialEffect {
             stainStrength: Float, base: Color, stain: Color, recess: Color, poreRadii: ClosedRange<Float>? = nil, aggregateRadii: ClosedRange<Float>? = nil, poreDepth: Float? = nil,
             aggregatePitch: Float? = nil, aggregateRelief: Float? = nil, aggregateExposure: Float = 0.75, aggregateRoughness: Float? = nil, jointDepth: Float? = nil, tieDepth: Float? = nil,
             boardAngle: Float = 0, stainScale: Float? = nil, removalDepth: Float = 0, aggregateCover: Float = 0, pasteRelief: Float = 0, wash: Float = 0, fracture: Float = 0, poreAspect: Float = 1,
-            poreClustering: Float = 0, aggregateLight: Color? = nil, aggregateDark: Color? = nil)
+            poreClustering: Float = 0, aggregateLight: Color? = nil, aggregateDark: Color? = nil, pasteScale: Float = 0, matrixScale: Float = 0, boardLength: Float = 0, boardJointWidth: Float = 0,
+            boardLift: Float = 0, boardTransferDepth: Float = 0, sawSpacing: Float = 0, sawDepth: Float = 0, tieSeatRadius: Float = 0, tieFill: Float = 0, pasteContrast: Float = 0.58,
+            boardContact: Float = 0)
         case masonry(
             bond: MasonryBond, module: SIMD2<Float>, origin: SIMD2<Float>, stagger: Float, mortarWidth: Float, depth: Float, light: Color, dark: Color, mortar: Color, arris: Float? = nil,
             spall: Float = 0, mortarCrown: Float = 0, mortarRoughness: Float = 0.85, faceRelief: Float = 0, facePitch: Float? = nil, faceAngle: Float = 0, faceStretch: Float = 1)
@@ -183,10 +200,10 @@ internal struct MaterialShader {
         record: @escaping (SurfaceFinishRecord, (Color) -> SIMD4<Float>, (Color?) -> UInt32) -> Record
     ) {
         self.colors = colors
-        self.draw = { finish, lights, hasSource, context in
+        self.draw = { finish, studio, hasSource, context in
             let color = context.resolveLinearSRGB
             let uniforms = record(finish, color) { base in base == nil && hasSource ? 1 : 0 }
-            return EffectDraw(function, uniforms, payload: payload.map { lights + $0(color) } ?? lights)
+            return EffectDraw(function, uniforms, payload: payload.map { studio + $0(color) } ?? studio)
         }
     }
 }
@@ -218,7 +235,8 @@ extension MaterialEffect.Pattern {
                     finish: finish, earlywood: color(early), latewood: color(late), patina: color(patina), board: positive(size), joint: max(joint, 0), cutAngle: angle,
                     ringSpacing: max(species.ringSpacing, least), latewoodFraction: unit(species.latewoodFraction), fiberDistortion: max(species.fiberDistortion, 0),
                     poreDepth: max(species.poreDepth, 0), rayVisibility: max(species.rayVisibility, 0), contrast: max(contrast, 0), age: max(age, 0), stock: SIMD4(stockOrigin, stockPitch),
-                    growthVariation: max(0, growthVariation), continuousStock: continuousStock ? 1 : 0)
+                    growthVariation: max(0, growthVariation), continuousStock: continuousStock ? 1 : 0, rayCount: species.rayCount, rayWidth: max(species.rayWidth, 0),
+                    plateShare: unit(species.plateShare), plateRise: unit(species.plateRise), bendFrequency: max(species.bendFrequency, 0), tissueRelief: max(species.tissueRelief, 0))
             }
         case .stone(
             let scale, let sharpness, let slab, let mirrored, let ground, let cloud, let vein, let cutAngles, let veinAngles, let cutSpacing, let veinWidth, let veinBend, let veinRelief,
@@ -233,18 +251,20 @@ extension MaterialEffect.Pattern {
         case .concrete(
             let panel, let holes, let tie, let board, let relief, let joint, let pitch, let density, let angle, let strength, let base, let stain, let recess, let poreRadii, let aggregateRadii,
             let poreDepth, let aggregatePitch, let aggregateRelief, let aggregateExposure, let aggregateRoughness, let jointDepth, let tieDepth, let boardAngle, let stainScale, let removalDepth,
-            let aggregateCover, let pasteRelief, let wash, let fracture, let poreAspect, let poreClustering, let aggregateLight, let aggregateDark):
-            let aggregate = max(aggregatePitch ?? (0.45 * pitch), least)
+            let aggregateCover, let pasteRelief, let wash, let fracture, let poreAspect, let poreClustering, let aggregateLight, let aggregateDark, let pasteScale, let matrixScale, let boardLength,
+            let boardJointWidth, let boardLift, let boardTransferDepth, let sawSpacing, let sawDepth, let tieSeatRadius, let tieFill, let pasteContrast, let boardContact):
+            let aggregate = aggregatePitch ?? 0.0042
             return MaterialShader(.concrete, colors: Set([base, stain, recess, aggregateLight, aggregateDark].compactMap(\.self))) { finish, color, _ in
                 ConcreteRecord(
-                    finish: finish, base: color(base), stain: color(stain), recess: color(recess), panel: positive(panel), ties: SIMD2<Float>(holes), tieRadius: max(tie, 0),
-                    boardWidth: max(board, least), boardRelief: relief, jointWidth: max(joint, 0), porePitch: max(pitch, least), poreDensity: unit(density), stainAngle: angle,
-                    stainStrength: unit(strength), poreSizes: poreRadii.map(limits) ?? SIMD2(0.06, 0.19) * pitch, aggregateSizes: aggregateRadii.map(limits) ?? SIMD2(0.19, 0.43) * aggregate,
-                    poreDepth: max(poreDepth ?? (0.08 * pitch), 0), aggregatePitch: aggregate, aggregateRelief: aggregateRelief ?? (0.045 * aggregate), aggregateExposure: unit(aggregateExposure),
-                    aggregateRoughness: unit(aggregateRoughness ?? finish.roughness), jointDepth: jointDepth ?? (0.7 * joint), tieDepth: max(tieDepth ?? (0.35 * tie), 0), boardAngle: boardAngle,
-                    stainScale: max(stainScale ?? board, least), removalDepth: max(removalDepth, 0), aggregateCover: max(aggregateCover, 0), pasteRelief: pasteRelief, wash: unit(wash),
-                    fracture: unit(fracture), poreAspect: unit(poreAspect), poreClustering: unit(poreClustering), aggregateLight: aggregateLight.map(color) ?? .zero,
-                    aggregateDark: aggregateDark.map(color) ?? .zero)
+                    finish: finish, base: color(base), stain: color(stain), recess: color(recess), panel: positive(panel), ties: SIMD2<Float>(holes), tieRadius: max(tie, 0), boardWidth: board,
+                    boardRelief: relief, jointWidth: joint, porePitch: pitch, poreDensity: density, stainAngle: angle, stainStrength: strength, poreSizes: poreRadii.map(limits) ?? .zero,
+                    aggregateSizes: aggregateRadii.map(limits) ?? SIMD2(0.19, 0.43) * aggregate, poreDepth: max(poreDepth ?? (0.08 * pitch), 0), aggregatePitch: aggregate,
+                    aggregateRelief: aggregateRelief ?? (0.045 * aggregate), aggregateExposure: unit(aggregateExposure), aggregateRoughness: unit(aggregateRoughness ?? finish.roughness),
+                    jointDepth: jointDepth ?? (0.7 * joint), tieDepth: max(tieDepth ?? (0.35 * tie), 0), boardAngle: boardAngle, stainScale: stainScale ?? 0, removalDepth: removalDepth,
+                    aggregateCover: aggregateCover, pasteRelief: pasteRelief, wash: wash, fracture: unit(fracture), poreAspect: unit(poreAspect), poreClustering: unit(poreClustering),
+                    aggregateLight: aggregateLight.map(color) ?? .zero, aggregateDark: aggregateDark.map(color) ?? .zero, pasteScale: pasteScale, matrixScale: matrixScale, boardLength: boardLength,
+                    boardJointWidth: boardJointWidth, boardLift: boardLift, boardTransferDepth: boardTransferDepth, sawSpacing: sawSpacing, sawDepth: sawDepth, tieSeatRadius: tieSeatRadius,
+                    tieFill: tieFill, pasteContrast: pasteContrast, boardContact: boardContact)
             }
         case .masonry(
             let bond, let size, let origin, let stagger, let mortar, let depth, let light, let dark, let joints, let arris, let spall, let mortarCrown, let mortarRoughness, let faceRelief,

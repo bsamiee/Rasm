@@ -1,12 +1,13 @@
 #include "fft.h"
 #include "graphics/effects/background.h"
+#include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 #include "materials/atmosphere_transport.h"
-#include "materials/finish_lighting.h"
+#include "materials/surface_words.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -85,10 +85,8 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
             const float4 result =
                 hex_tiled<Map>([&](const float2 uv, const float2 du, const float2 dv) { return map.sample(mipmapped, uv, metal::gradient2d(du, dv)); }, at, record, branch(object ^ record.seed, axis));
             const auto transported = [&] {
-                const float3 detail = frame * result.rgb;
-                const float3 rotation_axis = metal::cross(frame[2], world_normal);
-                const float3 turned = metal::cross(rotation_axis, detail);
-                return float4(detail + turned + metal::cross(rotation_axis, turned) / (1.0F + metal::dot(frame[2], world_normal)), result.a);
+                const float3 detail = frame[0] * result.x + frame[1] * result.y;
+                return float4(detail + world_normal * (result.z - metal::dot(world_normal, detail)), result.a);
             };
             return (normal_map ? transported() : result) * weight[axis];
         };

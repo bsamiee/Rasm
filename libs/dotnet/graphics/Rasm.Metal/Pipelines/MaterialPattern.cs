@@ -44,7 +44,7 @@ public sealed class MaterialPattern {
         => Packed(pattern, pattern.finish, Positive(pattern.slab) && Positive(pattern.vein_scale) && Positive(pattern.sharpness));
 
     public static Fin<MaterialPattern> Concrete(shader_concrete pattern)
-        => Packed(pattern, pattern.finish, Positive(pattern.panel) && Positive(pattern.board_width) && Positive(pattern.pore_pitch) && pattern.pore_density is >= 0 and <= 1);
+        => Packed(pattern, pattern.finish, Positive(pattern.panel));
 
     public static Fin<MaterialPattern> Running(shader_masonry pattern) => Bond(pattern, []);
 

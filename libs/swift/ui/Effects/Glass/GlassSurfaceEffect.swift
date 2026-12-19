@@ -174,11 +174,11 @@ public enum GlassEffect: DrawnEffect {
 }
 
 extension MaterialLighting {
-    internal var glassLightColors: [Color] { lights.prefix(Self.lightCapacity).map(\.color) }
+    internal var glassLightColors: [Color] { lights.map(\.color) }
 
     internal func glassLighting(in context: EffectContext, overriding color: Color? = nil) -> (record: GlassLightingRecord, lights: Data) {
         let tint = color.map(context.resolveLinearSRGB)
-        let emitters = lights.prefix(Self.lightCapacity).compactMap { light -> FinishLightRecord? in
+        let emitters = lights.compactMap { light -> FinishLightRecord? in
             switch light.bearing() {
             case let direction where direction.z > 0 && light.intensity.isFinite && light.intensity > 0:
                 return tint.map { tint in FinishLightRecord(direction: direction, color: SIMD4(tint.x, tint.y, tint.z, 0) * (light.intensity * tint.w)) } ?? light.record(in: context)

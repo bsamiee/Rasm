@@ -10,26 +10,46 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol, Self
 
 import bpy
-from expression import Ok, Some
+from expression import NOTHING, Ok, Some
 from msgspec import Struct
 from msgspec.structs import replace
 import numpy
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 import PyOpenColorIO
 
+from rasm.blender.data.ids.images import ImageTag
+from rasm.blender.data.rna.properties import length_scale
+from rasm.blender.errors import attempt
+from rasm.blender.files.shading import (
+    authored_layer,
+    color_space,
+    COLORS,
+    component,
+    CONTEXT,
+    geom,
+    gf,
+    GraphError,
+    IMAGE_INPUTS,
+    input_value,
+    operation,
+    sdf,
+    sdr,
+    shade,
+    source,
+    SURFACE,
+    TYPES,
+    usd,
+    WIDTHS,
+)
+from rasm.blender.nodes.trees import SocketOccurrence, upstream
+from rasm.blender.render.color.spaces import working_space
 from rasm.imaging.color.processors import REC709_SCENE, space_processor
+from rasm.imaging.files.buffers import rgba
 from rasm.imaging.files.formats import Deflate, Storage
 from rasm.imaging.files.images import ImageFile, read_file
 from rasm.records.faults import Outcome
 from rasm.records.trees import reached
-
-from ..data.ids.images import ImageTag
-from ..data.rna.properties import length_scale
-from ..errors import attempt
-from ..nodes.trees import SocketOccurrence, upstream
-from ..render.color.spaces import working_space
-from .shading import authored_layer, color_space, COLORS, component, CONTEXT, geom, gf, GraphError, IMAGE_INPUTS, input_value, operation, sdf, sdr, shade, source, SURFACE, TYPES, usd, WIDTHS
 
 tf = import_module("pxr.Tf")
 mtlx = import_module("pxr.UsdMtlx")
@@ -55,7 +75,7 @@ class _MaterialExportContext(Protocol):
 class _Source(Struct, frozen=True):
     surface: bpy.types.Node | None
     openpbr: bool
-    fields: Mapping[str, bpy.types.Node]
+    fields: Mapping[str, SocketOccurrence]
     assets: Mapping[bpy.types.Image, str]
     spaces: Mapping[PurePosixPath, str]
     displacement: SocketOccurrence | None
@@ -67,19 +87,22 @@ def _sockets(state: SocketOccurrence, /) -> dict[str, SocketOccurrence]:
     return {inlet.socket.identifier: inlet for inlet in state.inputs()}
 
 
-def _material_source(context: _MaterialExportContext, material: bpy.types.Material, engine: str, /) -> _Source | None:
+def _material_source(
+    follow: Callable[[SocketOccurrence], tuple[SocketOccurrence, ...] | None],
+    origins: Callable[[SocketOccurrence], tuple[SocketOccurrence, ...]],
+    context: _MaterialExportContext,
+    material: bpy.types.Material,
+    engine: str,
+    /,
+) -> _Source | None:
     tree = material.node_tree
     if not isinstance(tree, bpy.types.ShaderNodeTree):
         return None
     targets: dict[str, Literal["CYCLES", "EEVEE"]] = {"CYCLES": "CYCLES", "BLENDER_EEVEE": "EEVEE"}
-    follow = upstream()
 
     def edges(state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
         linked = follow(state)
         return state.inputs() if linked is None else linked
-
-    def origins(state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
-        return tuple(held for held in reached((state,), lambda inlet: follow(inlet) or ()) if follow(held) is None)
 
     def terminals(node: bpy.types.Node | None, /) -> dict[str, SocketOccurrence]:
         return {inlet.identifier: held for inlet in node.inputs for held in origins(SocketOccurrence(inlet))} if node else {}
@@ -92,7 +115,7 @@ def _material_source(context: _MaterialExportContext, material: bpy.types.Materi
     openpbr = any(isinstance(node, bpy.types.ShaderNodeBsdfOpenPBR) for node in nodes)
     displacement = active.get("Displacement")
     fields = {
-        name.lower().replace(" ", "_"): producer.node
+        name.lower().replace(" ", "_"): producer
         for name, inlet in (_sockets(surface).items() if surface and isinstance(closure, bpy.types.ShaderNodeBsdfOpenPBR) else ())
         for producer in origins(inlet)
     }
@@ -103,7 +126,11 @@ def _material_source(context: _MaterialExportContext, material: bpy.types.Materi
     }
     unsupported = dict.fromkeys((
         *(name for name, state in active.items() if name == "Volume" or common.get(name) != state),
-        *(node.bl_idname for node in nodes if isinstance(node, bpy.types.ShaderNodeTexNoise | bpy.types.ShaderNodeTexVoronoi)),
+        *(
+            node.bl_idname
+            for node in nodes
+            if isinstance(node, bpy.types.ShaderNodeTexNoise | bpy.types.ShaderNodeTexVoronoi) or (isinstance(node, bpy.types.ShaderNodeTexImage) and node.projection != "FLAT")
+        ),
     ))
     return _Source(closure, openpbr, fields, assets, spaces, displacement, material.displacement_method, tuple(unsupported))
 
@@ -137,11 +164,10 @@ class _Coordinates(Struct, frozen=True):
 class _Texture(Struct, frozen=True):
     asset: str
     coordinates: _Coordinates
-    encoding: str
     source_space: str
     wrap: tuple[str, str]
     fallback: tuple[float, ...]
-    guard: tuple[tuple[float, float], ...] = ()
+    filter: str = "linear"
 
 
 class _Sample(Struct, frozen=True):
@@ -210,21 +236,29 @@ def _values(value: object, /) -> tuple[float, ...]:
     return tuple(map(float, numpy.asarray(value, dtype=numpy.float64).flat))
 
 
-def _linear(node: object, definition: object, function: str, /) -> tuple[object, tuple[float, ...], tuple[float, ...]]:
+def _coefficients(calculate: Callable[[ArrayLike, ArrayLike], object], fixed: float | tuple[float, ...], /, *, reverse: bool) -> tuple[float | tuple[float, ...], float | tuple[float, ...]]:
+    """Evaluates a real affine map at the imaginary unit to recover bias and scale without subtraction."""
+    if calculate is truediv and reverse:
+        raise GraphError("non-affine division")
+    value = numpy.asarray(fixed, dtype=numpy.float64)
+    operands = (value, 1j) if reverse else (1j, value)
+    with numpy.errstate(divide="raise", invalid="raise"):
+        image = numpy.asarray(calculate(*operands), dtype=numpy.complex128)
+
+    def component(part: NDArray[numpy.float64]) -> float | tuple[float, ...]:
+        return _values(part) if part.ndim else float(part)
+
+    return component(image.imag), component(image.real)
+
+
+def _linear(node: object, definition: object, function: str, /) -> tuple[object, float | tuple[float, ...], float | tuple[float, ...]]:
     left, right = (input_value(node, definition, name) for name in ("in1", "in2"))
-    forward = left[0] is None
-    varying, fixed = (left, right) if forward else (right, left)
-    if varying[0] is not None or fixed[0] is None or (not forward and function == "divide"):
+    reverse = right[0] is None
+    varying, fixed = (right, left) if reverse else (left, right)
+    if varying[0] is not None or fixed[0] is None:
         raise GraphError(shade.Shader.GetPath(node), "unsupported affine operands", function)
-    values = _values(fixed[0])
-    ones, zeros = (1.0,) * len(values), (0.0,) * len(values)
-    scale, bias = {
-        "add": lambda: (ones, values),
-        "subtract": lambda: (ones, tuple(-x for x in values)) if forward else ((-1.0,) * len(values), values),
-        "multiply": lambda: (values, zeros),
-        "divide": lambda: (tuple(1.0 / x for x in values), zeros),
-    }[function]()
-    return varying[1], scale, bias
+    value = fixed[0] if isinstance(fixed[0], float) else _values(fixed[0])
+    return varying[1], *_coefficients(_AFFINE[function], value, reverse=reverse)
 
 
 def _coordinates(registry: object, attr: object | None, charts: Mapping[str, str], primary: str, /) -> _Coordinates:
@@ -268,13 +302,158 @@ def _coordinates(registry: object, attr: object | None, charts: Mapping[str, str
         case _ if function in _AFFINE:
             upstream, scale, offset = _linear(shader, definition, function)
             uv = _coordinates(registry, upstream, charts, primary)
-            return uv.transformed(scale=(scale[0], scale[:2][-1]), offset=(offset[0], offset[:2][-1]))
+            return uv.transformed(
+                scale=(scale[0], scale[min(1, len(scale) - 1)]) if isinstance(scale, tuple) else (scale, scale),
+                offset=(offset[0], offset[min(1, len(offset) - 1)]) if isinstance(offset, tuple) else (offset, offset),
+            )
         case _:
             raise GraphError(usd.Attribute.GetPath(attr), "unresolved Preview chart")
 
 
-def _sampling(registry: object, charts: Mapping[str, str], primary: str, spaces: Mapping[PurePosixPath, str], /) -> Callable[[object], _Sample]:
-    def texture(node: object, definition: object, kind: object, /) -> _Texture:
+class _Expression(Struct, frozen=True):
+    calculate: Callable[[tuple[NDArray[numpy.float32], ...]], object]
+    operands: tuple["_Field", ...]
+
+
+type _Field = float | tuple[float, ...] | _Sample | _Expression
+
+
+def _textures(field: _Field, /) -> tuple[_Texture, ...]:
+    return tuple(dict.fromkeys(row.texture for row in reached((field,), lambda row: row.operands if isinstance(row, _Expression) else ()) if isinstance(row, _Sample)))
+
+
+def _derivative(values: NDArray[numpy.float32], axis: int, wrap: str, /) -> NDArray[numpy.float32]:
+    start, end = numpy.roll(values, 1, axis), numpy.roll(values, -1, axis)
+    if wrap != "repeat":
+        first, last = numpy.moveaxis(start, axis, 0), numpy.moveaxis(end, axis, 0)
+        edge = numpy.moveaxis(values, axis, 0)
+        first[0], last[-1] = (0.0, 0.0) if wrap == "black" else (edge[0], edge[-1])
+    return numpy.asarray((end - start) * (0.5 * values.shape[axis]), dtype=numpy.float32)
+
+
+def _height_normal(height: _Field, strength: _Field, reference: _Coordinates, /) -> _Field:
+    textures = _textures(height)
+    if not textures:
+        return (0.5, 0.5, 1.0)
+    first = textures[0]
+    chart = first.coordinates
+    if any(image.coordinates != chart for image in textures) or chart.chart != reference.chart:
+        raise GraphError(chart.chart, reference.chart, "height and normal use different charts")
+    jacobian = numpy.reshape(chart.matrix, (2, 2)) @ numpy.linalg.inv(numpy.reshape(reference.matrix, (2, 2)))
+
+    def encoded(operands: tuple[NDArray[numpy.float32], ...], /) -> NDArray[numpy.float32]:
+        values, gain = operands
+        if values.ndim < 3:
+            return numpy.array((0.5, 0.5, 1.0), dtype=numpy.float32)
+        u, v = (_derivative(values, axis, wrap) for axis, wrap in zip((1, 0), first.wrap, strict=True))
+        gradient = numpy.concatenate((u, -v), axis=-1) @ jacobian
+        normal = numpy.concatenate((-gradient * gain / 16.0, numpy.ones_like(values)), axis=-1)
+        return numpy.asarray(normal / (2.0 * numpy.linalg.norm(normal, axis=-1, keepdims=True)) + 0.5, dtype=numpy.float32)
+
+    return _expression(encoded, height, strength)
+
+
+def _channels(field: _Field, channels: tuple[int, ...], /) -> _Field:
+    match field:
+        case _Sample(components=components):
+            return replace(field, components=tuple(components[channel] for channel in channels))
+        case tuple():
+            return _values(numpy.take(numpy.asarray(field), channels))
+        case _:
+
+            def selected(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+                return numpy.take(operands[0], channels, axis=-1)
+
+            return _Expression(selected, (field,))
+
+
+def _expression(calculate: Callable[[tuple[NDArray[numpy.float32], ...]], object], /, *operands: _Field) -> _Field:
+    if all(isinstance(operand, float | tuple) for operand in operands):
+        result = _values(calculate(tuple(numpy.asarray(operand, dtype=numpy.float32).reshape(-1) for operand in operands)))
+        return result[0] if len(result) == 1 else result
+    return _Expression(calculate, operands)
+
+
+def _combine(*fields: _Field) -> _Field:
+    first = fields[0]
+    if isinstance(first, _Sample) and all(isinstance(field, _Sample) and field.texture == first.texture for field in fields):
+        rows = tuple((channel, field.scale[channel], field.bias[channel]) for field in fields if isinstance(field, _Sample) for channel in field.components)
+        components = tuple(row[0] for row in rows)
+        if len(set(components)) == len(components):
+            adjustments = {channel: (scale, bias) for channel, scale, bias in rows}
+            scale, bias = zip(*(adjustments.get(index, (1.0, 0.0)) for index in range(4)), strict=True)
+            return _Sample(first.texture, components, scale, bias)
+    return _expression(lambda pixels: numpy.concatenate(numpy.broadcast_arrays(*pixels), axis=-1), *fields)
+
+
+def _componentwise(calculate: Callable[[ArrayLike, ArrayLike], object], a: _Field, b: _Field, /) -> _Field:
+    if calculate is mul and a == 1.0:
+        return b
+    if (calculate is mul and b == 1.0) or (calculate in {add, sub} and b == 0.0):
+        return a
+    varying, fixed = (a, b) if isinstance(a, _Sample) else (b, a)
+    match varying, fixed:
+        case _Sample(), float() | tuple() if calculate is not truediv or varying is a:
+            literal = fixed if isinstance(fixed, float) else _values(fixed)
+            return varying.affine(*_coefficients(calculate, literal, reverse=varying is b))
+        case _:
+            return _expression(lambda values: calculate(values[0], values[1]), a, b)
+
+
+def _ufunc(operation: numpy.ufunc, operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+    return operation(*operands)
+
+
+def _select(compare: numpy.ufunc, operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+    a, b, yes, no = operands
+    return numpy.where(compare(a, b), yes, no)
+
+
+def _dot(operands: tuple[NDArray[numpy.float32], ...], /) -> NDArray[numpy.float32]:
+    left, right = operands
+    return numpy.asarray(numpy.sum(left * right, axis=-1, keepdims=True), dtype=numpy.float32)
+
+
+def _mix(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+    foreground, background, weight = operands
+    return background + weight * (foreground - background)
+
+
+def _clamp(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+    values, low, high = operands
+    return numpy.clip(values, low, high)
+
+
+_KERNELS: dict[str, tuple[Callable[[tuple[NDArray[numpy.float32], ...]], object], tuple[str, ...]]] = {
+    **{name: (partial(_select, op), ("value1", "value2", "in1", "in2")) for name, op in (("ifgreater", numpy.greater), ("ifgreatereq", numpy.greater_equal), ("ifequal", numpy.equal))},
+    **{name: (partial(_ufunc, op), ("in1", "in2")) for name, op in (("min", numpy.minimum), ("max", numpy.maximum), ("power", numpy.power))},
+    **{name: (partial(_ufunc, op), ("in",)) for name, op in (("sqrt", numpy.sqrt), ("absval", numpy.abs), ("sign", numpy.sign))},
+    "clamp": (_clamp, ("in", "low", "high")),
+    "dotproduct": (_dot, ("in1", "in2")),
+    "mix": (_mix, ("fg", "bg", "mix")),
+}
+
+
+def _calculate(name: str, operands: tuple[_Field, ...], /) -> _Field:
+    if name in _AFFINE:
+        a, b = operands
+        return _componentwise(_AFFINE[name], a, b)
+    if name.startswith("combine"):
+        return _combine(*operands)
+    return _expression(_KERNELS[name][0], *operands)
+
+
+_INPUTS = {
+    **dict.fromkeys(_AFFINE, ("in1", "in2")),
+    **{name: ports for name, (_, ports) in _KERNELS.items()},
+    **{f"combine{width}": tuple(f"in{index}" for index in range(1, width + 1)) for width in (2, 3, 4)},
+}
+
+
+def _sampling(registry: object, charts: Mapping[str, str], primary: str, spaces: Mapping[PurePosixPath, str], /) -> Callable[[object], _Field]:
+    coordinates = cache(lambda attr: _coordinates(registry, attr, charts, primary))
+
+    def texture(node: object, definition: object, kind: object, width: int, /) -> _Texture:
         read = partial(_constant, node, definition)
         unsupported = tuple(
             name
@@ -282,180 +461,256 @@ def _sampling(registry: object, charts: Mapping[str, str], primary: str, spaces:
             if name not in {*IMAGE_INPUTS, "default", "sourceColorSpace"} and read(name) != sdr.ShaderNode.GetShaderInput(definition, name).GetDefaultValue()
         )
         asset, attr = input_value(node, definition, "file")
-        uv = _coordinates(registry, source(shade.Shader.GetInput(node, "texcoord")), charts, primary)
-        if unsupported or read("filtertype") != "linear" or attr is None or not isinstance(asset, sdf.AssetPath) or not asset.path or not uv.chart:
+        uv = coordinates(source(shade.Shader.GetInput(node, "texcoord")))
+        if unsupported or attr is None or not isinstance(asset, sdf.AssetPath) or not asset.path or not uv.chart:
             raise GraphError(shade.Shader.GetPath(node), "unsupported image sampling", asset, uv.chart, unsupported)
         tag = read("sourceColorSpace") if sdr.ShaderNode.GetShaderInput(definition, "sourceColorSpace") else ""
         space = (spaces.get(PurePosixPath(asset.path)) or color_space(attr, explicit=str(tag))) if kind in COLORS else PyOpenColorIO.ROLE_DATA
         origin = authored_layer(attr)
         stage = usd.Attribute.GetPrim(attr).GetStage()
         path = sdf.ComputeAssetPathRelativeToLayer(origin, asset.path) if origin != stage.GetEditTarget().GetLayer() else asset.path
-        wrap = tuple(_ADDRESS[str(read(name))] for name in IMAGE_INPUTS[2:4])
         values = _values(read("default"))
-        if "black" in wrap and any(values):
+        u, v = (_ADDRESS[str(read(name))] for name in IMAGE_INPUTS[2:4])
+        if "black" in {u, v} and any(values):
             raise GraphError(shade.Shader.GetPath(node), "nonblack image border")
-        rgba = (values[0], 0.0, 0.0, values[1]) if len(values) == 2 else (*values, *((0.0,) * (3 - len(values))), 1.0)[:4]
-        u, v = wrap
-        return _Texture(path, uv, "raw", space, (u, v), rgba)
-
-    def operands(attr: object, function: str, /) -> Callable[[str], tuple[object, object | None]]:
-        if attr is None or not shade.Output(attr):
-            raise GraphError(function)
-        node, schema, _ = operation(registry, attr)
-        if sdr.ShaderNode.GetFunction(schema) != function:
-            raise GraphError(function)
-        return partial(input_value, node, schema)
-
-    def guarded(attr: object, /) -> _Sample | None:
-        try:
-            addends = operands(attr, "add")
-            neutral, _ = addends("in2")
-            if not isinstance(neutral, gf.Vec3f):
-                return None
-            product = operands(addends("in1")[1], "multiply")
-            relative = operands(product("in1")[1], "subtract")
-            gain = operands(product("in2")[1], "multiply")
-            weights, _ = gain("in1")
-            absolute = sampled(relative("in1")[1])
-            if relative("in2")[0] != neutral or not isinstance(weights, gf.Vec3f) or absolute.components != (0, 1, 2):
-                return None
-            comparison = operands(operands(gain("in2")[1], "convert")("in")[1], "ifgreater")
-            if tuple(comparison(port)[0] for port in ("value2", "in1", "in2")) != (0.0, 1.0, 0.0):
-                return None
-            dot = operands(comparison("value1")[1], "dotproduct")
-            if (
-                absolute.texture.guard
-                or any(sampled(dot(port)[1]) != absolute for port in ("in1", "in2"))
-                or absolute.texture.source_space != PyOpenColorIO.ROLE_DATA
-                or "black" in absolute.texture.wrap
-            ):
-                return None
-            guard = tuple((-bias / gain, (value - bias) / gain) for value, gain, bias in zip(neutral, absolute.scale[:3], absolute.bias[:3], strict=True))
-            bias = tuple(float(value * (1.0 - gain)) for value, gain in zip(neutral, weights, strict=True))
-            return replace(absolute, texture=replace(absolute.texture, guard=guard)).affine(tuple(map(float, weights)), bias)
-        except (ValueError, ZeroDivisionError):
-            return None
+        fallback = (*values, *((0.0,) * (3 - width)), 1.0)[:4]
+        return _Texture(path, uv, space, (u, v), fallback, str(read("filtertype")))
 
     @cache
-    def sampled(attr: object, /) -> _Sample:
-        if attr is None or not shade.Output(attr):
-            raise GraphError("linked texture sample required")
+    def sampled(attr: object, /) -> _Field:
         node, definition, output = operation(registry, attr)
-        function = sdr.ShaderNode.GetFunction(definition)
+        function: str = sdr.ShaderNode.GetFunction(definition)
         kind = usd.Attribute.GetTypeName(attr)
         width = 1 if kind == TYPES.Float else WIDTHS.get(kind, 0)
-        if function == "image" and width:
-            return _Sample(texture(node, definition, kind), (0, 3) if width == 2 else tuple(range(width)))
-        if function in _AFFINE:
-            if function == "add" and (normal := guarded(attr)) is not None:
-                return normal
-            upstream, scale, bias = _linear(node, definition, function)
-            return sampled(upstream).affine(scale[0], bias[0]) if len(scale) == 1 else sampled(upstream).affine(scale, bias)
-        if function in {"combine2", "combine3", "combine4"}:
-            rows = tuple(sampled(input_value(node, definition, f"in{index}")[1]) for index in range(1, width + 1))
-            if rows and all(len(part.components) == 1 and part.texture == rows[0].texture for part in rows):
-                components = tuple(part.components[0] for part in rows)
-                if len(set(components)) == len(components):
-                    scale, bias = (dict(zip(components, (getattr(row, field)[channel] for row, channel in zip(rows, components, strict=True)), strict=True)) for field in ("scale", "bias"))
-                    return _Sample(rows[0].texture, components, tuple(scale.get(i, 1.0) for i in range(4)), tuple(bias.get(i, 0.0) for i in range(4)))
-            raise GraphError(usd.Attribute.GetPath(attr), "sample combines distinct texture bindings")
-        _, origin = input_value(node, definition, "in")
-        if origin is not None and shade.Output(origin):
-            image = sampled(origin)
-            index = _constant(node, definition, "index") if function == "extract" else None
-            channel = component(function, output, len(image.components), index=index)
-            if function == "convert" and 2 <= width <= len(image.components):
-                return replace(image, components=image.components[:width])
-            if channel is not None:
-                return replace(image, components=(image.components[channel],))
+
+        def read(name: str) -> _Field:
+            value, linked = input_value(node, definition, name)
+            if linked is not None and shade.Output(linked):
+                return sampled(linked)
+            values = _values(value)
+            return values[0] if len(values) == 1 else values
+
+        match function:
+            case "image" if width:
+                return _Sample(texture(node, definition, kind, width), tuple(range(width)))
+            case "constant":
+                return read("value")
+            case "heighttonormal":
+                chart = coordinates(source(shade.Shader.GetInput(node, "texcoord")))
+                return _height_normal(read("in"), read("scale"), chart)
+            case "extract" | "separate2" | "separate3" | "separate4":
+                inlet = sdr.ShaderNode.GetShaderInput(definition, "in").GetTypeAsSdfType().GetSdfType()
+                index = _constant(node, definition, "index") if function == "extract" else None
+                channel = component(function, output, WIDTHS.get(inlet, 0), index=index)
+                if channel is not None:
+                    return _channels(read("in"), (channel,))
+            case "convert":
+                inlet = sdr.ShaderNode.GetShaderInput(definition, "in").GetTypeAsSdfType().GetSdfType()
+                data = read("in")
+                incoming = WIDTHS.get(inlet, 1)
+                if width <= incoming and width > 1:
+                    return data if width == incoming else _channels(data, tuple(range(width)))
+                if width > 1 and incoming == 1:
+                    return _combine(*(data,) * width)
+                if width == 1 and inlet in COLORS:
+                    rgb = _channels(data, (0, 1, 2))
+                    luma = _values(PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs())
+                    return _expression(_dot, rgb, luma)
+            case _ if function in _INPUTS:
+                return _calculate(function, tuple(map(read, _INPUTS[function])))
+            case _:
+                pass
         raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview sample", function)
 
     return sampled
 
 
-def _portable(stage: object, config: PyOpenColorIO.Config, /) -> Callable[[_Texture], _Texture]:
+def _encoding(space: str, /) -> str:
+    return {
+        "": "auto",
+        **dict.fromkeys(("srgb_texture", "srgb_rec709_scene", "srgb_rec709_display", "sRGB"), "sRGB"),
+        **dict.fromkeys(("lin_rec709", REC709_SCENE, PyOpenColorIO.ROLE_DATA), "raw"),
+    }.get(space, "")
+
+
+def _rasterizer(stage: object, config: PyOpenColorIO.Config, /) -> Callable[[_Field, int], _Field]:
     layer = usd.Stage.GetRootLayer(stage)
     storage = Storage(compression=Some(Deflate()))
     reader = OpenImageIO.ImageSpec()
     reader.attribute("oiio:UnassociatedAlpha", 1)
+    directory = Path(layer.realPath).parent
     names = count()
 
     @cache
-    def transfer(asset: str, source_space: str, guard: tuple[tuple[float, float], ...], /) -> tuple[str, str, str]:
-        encoding, space = {
-            "": ("auto", ""),
-            **dict.fromkeys(("srgb_texture", "srgb_rec709_scene", "srgb_rec709_display", "sRGB"), ("sRGB", "sRGB")),
-            PyOpenColorIO.ROLE_DATA: ("raw", PyOpenColorIO.ROLE_DATA),
-            **dict.fromkeys(("lin_rec709", REC709_SCENE), ("raw", "lin_rec709")),
-        }.get(source_space, ("", ""))
-        if encoding and not guard:
-            return asset, encoding, space
-        processor = space_processor(config, source_space, REC709_SCENE) if not guard else None
-        if processor is not None and not isinstance(processor, Ok):
-            raise GraphError(asset, source_space, processor)
-        if isinstance(processor, Ok) and processor.ok.isNoOp():
-            return asset, "raw", "lin_rec709"
+    def tiles(asset: str, /) -> Mapping[str, str]:
+        return {tile: path for path, tile in shade.UdimUtils.ResolveUdimTilePaths(asset, layer)} if shade.UdimUtils.IsUdimIdentifier(asset) else {"": sdf.ComputeAssetPathRelativeToLayer(layer, asset)}
 
-        def converted(image: ImageFile, /) -> ImageFile:
-            if isinstance(processor, Ok):
-                return image.transformed(processor.ok, REC709_SCENE, straight=True)
-            trigger, substitute = (numpy.asarray(channel, dtype=numpy.float32) for channel in zip(*guard, strict=True))
-            pixels = image.pixels.copy()
-            rgb = pixels[..., :3]
-            rgb[:] = numpy.where(numpy.all(rgb == trigger, axis=-1, keepdims=True), substitute, rgb)
-            return replace(image, pixels=pixels)
+    @cache
+    def pixels(path: str, space: str, /) -> NDArray[numpy.float32]:
+        decoded = read_file(Path(path), config, colorspace=Some(space) if space else NOTHING, options=Some(reader), subimage=None)
+        if not isinstance(decoded, Ok):
+            raise GraphError(path, space, decoded)
+        image = decoded.ok
+        if space != PyOpenColorIO.ROLE_DATA:
+            processor = space_processor(config, image.colorspace, REC709_SCENE)
+            if not isinstance(processor, Ok):
+                raise GraphError(path, space, processor)
+            image = image.transformed(processor.ok, REC709_SCENE, straight=True)
+        display = image.display_pixels()
+        if not isinstance(display, Ok):
+            raise GraphError(path, display)
+        return rgba(display.ok, alpha_channel=image.alpha_channel)
 
-        tiles = shade.UdimUtils.ResolveUdimTilePaths(asset, layer) if shade.UdimUtils.IsUdimIdentifier(asset) else ((sdf.ComputeAssetPathRelativeToLayer(layer, asset), None),)
-        if not tiles:
-            raise GraphError(asset)
-        relative = PurePosixPath("textures", f"preview_{next(names)}_{Path(asset).stem}.exr")
-        for source_path, tile in tiles:
-            path = Path(layer.realPath).parent / str(relative).replace("<UDIM>", tile or "")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            written = read_file(Path(source_path), config, colorspace=Some(source_space), options=Some(reader), subimage=None).bind(
-                lambda image: converted(image).written(path, storage, {}, config, straight=True)
-            )
+    def bounded(field: _Field, /) -> _Field:
+        match field:
+            case _Expression(calculate=calculate, operands=(_Sample(texture=image, components=(channel,), scale=scale, bias=bias) as original, float(low), float(high))) if (
+                calculate is _clamp and _encoding(image.source_space) == "raw"
+            ):
+                samples = (pixels(path, image.source_space)[..., channel] for path in tiles(image.asset).values())
+                gain, offset = scale[channel], bias[channel]
+                limits = (
+                    *((float(values.min()) * gain + offset, float(values.max()) * gain + offset) for values in samples),
+                    (image.fallback[channel] * gain + offset, offset if "black" in image.wrap else image.fallback[channel] * gain + offset),
+                )
+                return original if all(low <= endpoint <= high for pair in limits for endpoint in pair) else field
+            case _:
+                return field
+
+    def rasterize(field: _Field, width: int, /) -> _Field:
+        field = bounded(field)
+        if isinstance(field, float | tuple):
+            return field
+        textures = _textures(field)
+        if any(image.filter != "linear" for image in textures):
+            raise GraphError("Preview requires linear image sampling")
+        if isinstance(field, _Sample):
+            image = field.texture
+            native = (width == 1 and len(field.components) == 1) or (width == 3 and field.components == (0, 1, 2))
+            if native and _encoding(image.source_space):
+                return field
+        first = textures[0]
+        if any((image.coordinates, image.wrap) != (first.coordinates, first.wrap) for image in textures):
+            raise GraphError("Preview expression combines different texture coordinates or address modes")
+        inventory = tuple(tiles(image.asset) for image in textures)
+        tile_names = tuple(inventory[0])
+        if not tile_names or any(paths.keys() != inventory[0].keys() for paths in inventory):
+            raise GraphError("Preview expression combines different tile inventories")
+        filename = f"preview_{next(names)}" + (".<UDIM>.exr" if tile_names[0] else ".exr")
+        relative = PurePosixPath("textures", filename)
+        parts = tuple(range(width))
+        role = first.source_space if width == 3 and first.source_space == PyOpenColorIO.ROLE_DATA else REC709_SCENE if width == 3 else PyOpenColorIO.ROLE_DATA
+
+        def evaluated(values: Mapping[_Texture, NDArray[numpy.float32]], /) -> NDArray[numpy.float32]:
+            @cache
+            def visit(row: _Field, /) -> NDArray[numpy.float32]:
+                match row:
+                    case _Sample(texture=image, components=components, scale=scale, bias=bias):
+                        return numpy.asarray(numpy.take(values[image], components, axis=-1) * numpy.take(scale, components) + numpy.take(bias, components), dtype=numpy.float32)
+                    case _Expression(calculate=calculate, operands=operands):
+                        return numpy.asarray(calculate(tuple(map(visit, operands))), dtype=numpy.float32)
+                    case _:
+                        return numpy.asarray(row, dtype=numpy.float32).reshape(-1)
+
+            return visit(field)
+
+        for tile in tile_names:
+            values = {image: pixels(paths[tile], image.source_space) for image, paths in zip(textures, inventory, strict=True)}
+            if len({value.shape[:2] for value in values.values()}) != 1:
+                raise GraphError("Preview expression combines different texture resolutions")
+            with numpy.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                data = numpy.ascontiguousarray(evaluated(values), dtype=numpy.float32)
+            if not numpy.all(numpy.isfinite(data)):
+                raise GraphError("nonfinite Preview texture")
+            path = directory / str(relative).replace("<UDIM>", tile)
+            written = ImageFile(pixels=data, colorspace=role).written(path, storage, {}, config, straight=True)
             if not isinstance(written, Ok):
-                raise GraphError(asset, source_space, written)
-        return f"./{relative}", "raw", PyOpenColorIO.ROLE_DATA if guard else "lin_rec709"
+                raise GraphError(path, written)
+        fallback = _values(evaluated({image: numpy.asarray(image.fallback, dtype=numpy.float32) for image in textures}))
+        return _Sample(replace(first, asset=f"./{relative}", source_space=role, fallback=(*fallback, *((0.0,) * (3 - width)), 1.0)), parts)
 
-    def portable(image: _Texture, /) -> _Texture:
-        asset, encoding, space = transfer(image.asset, image.source_space, image.guard)
-        return replace(image, asset=asset, encoding=encoding, source_space=space)
-
-    return portable
+    return rasterize
 
 
-def _normal(registry: object, attr: object, sample: Callable[[object], _Sample], frame: str, /) -> object:
+def _normal(registry: object, attr: object, sample: Callable[[object], _Field], frame: str, /) -> _Field:
     node, definition, _ = operation(registry, attr)
-    if sdr.ShaderNode.GetFunction(definition) != "normalmap" or not frame or any(source(shade.Shader.GetInput(node, name)) is not None for name in ("normal", "tangent", "bitangent")):
+    if sdr.ShaderNode.GetFunction(definition) == "normal":
+        return (0.0, 0.0, 1.0)
+    if sdr.ShaderNode.GetFunction(definition) != "normalmap" or not frame or any(source(shade.Shader.GetInput(node, name)) is not None for name in ("tangent", "bitangent")):
         raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview normal frame", frame)
     (x, *rest) = _values(_constant(node, definition, "scale"))
     y = next(iter(rest), x)
-    value, upstream = input_value(node, definition, "in")
-    if upstream is None or not shade.Output(upstream):
-        encoded = gf.Vec3f(*_values(value))
-        if encoded == gf.Vec3f(0.0) or gf.CompMult(2.0 * encoded - gf.Vec3f(1.0), gf.Vec3f(x, y, 1.0)).GetNormalized() == gf.Vec3f(0.0, 0.0, 1.0):
-            return None
-        raise GraphError(usd.Attribute.GetPath(attr), "Preview requires a texture chart for a nonflat normal")
-    image = sample(upstream)
-    if image.texture.source_space != PyOpenColorIO.ROLE_DATA or "black" in image.texture.wrap or frame != image.texture.coordinates.chart:
-        raise GraphError(usd.Attribute.GetPath(attr), "normal frame or sampling", frame, image.texture.coordinates.chart)
-    a, b, c, d = image.texture.coordinates.matrix
-    if not a or not d or max(abs(b), abs(c)) > 1e-8 * max(abs(a), abs(d)):
-        raise GraphError(usd.Attribute.GetPath(attr), "Preview derivatives change the tangent frame")
-    x, y = x * copysign(1.0, a), y * copysign(1.0, d)
-    fallback = tuple((value - offset) / gain if gain else 0.0 for value, gain, offset in zip((0.5, 0.5, 1.0, 1.0), image.scale, image.bias, strict=True))
-    return replace(image, texture=replace(image.texture, fallback=fallback)).affine((2.0 * x, 2.0 * y, 2.0), (-x, -y, -1.0))
+    value, linked = input_value(node, definition, "in")
+    image = sample(linked) if linked is not None and shade.Output(linked) else _values(value)
+    textures = _textures(image)
+    for texture in textures:
+        if texture.source_space != PyOpenColorIO.ROLE_DATA or "black" in texture.wrap or frame != texture.coordinates.chart:
+            raise GraphError(usd.Attribute.GetPath(attr), "normal frame or sampling", frame, texture.coordinates.chart)
+        a, b, c, d = texture.coordinates.matrix
+        if not a or not d or max(abs(b), abs(c)) > 1e-8 * max(abs(a), abs(d)):
+            raise GraphError(usd.Attribute.GetPath(attr), "Preview derivatives change the tangent frame")
+    if textures:
+        a, _, _, d = textures[0].coordinates.matrix
+        x, y = x * copysign(1.0, a), y * copysign(1.0, d)
+    neutral = (0.5, 0.5, 1.0)
+    if isinstance(image, _Sample) and image.components == (0, 1, 2):
+        fallback = tuple((value - offset) / gain if gain else 0.0 for value, gain, offset in zip((*neutral, 1.0), image.scale, image.bias, strict=True))
+        image = replace(image, texture=replace(image.texture, fallback=fallback))
+    decoded = _componentwise(add, _componentwise(mul, image, (2.0 * x, 2.0 * y, 2.0)), (-x, -y, -1.0))
+    _, underlying = input_value(node, definition, "normal")
+    if underlying is None or not shade.Output(underlying):
+        return decoded
+    base = _normal(registry, underlying, sample, frame)
+
+    def reorient(operands: tuple[NDArray[numpy.float32], ...], /) -> NDArray[numpy.float32]:
+        surface, detail = operands
+        tangent = numpy.add(surface, (0.0, 0.0, 1.0))
+        detail = detail * (-1.0, -1.0, 1.0)
+        vector = tangent * numpy.sum(tangent * detail, axis=-1, keepdims=True) - detail * tangent[..., 2:3]
+        length = numpy.linalg.norm(vector, axis=-1, keepdims=True)
+        return numpy.asarray(numpy.divide(vector, length, out=numpy.zeros_like(vector), where=length > 0.0), dtype=numpy.float32)
+
+    return _expression(reorient, base, decoded)
+
+
+def _fresnel(ior: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+    return numpy.asarray(numpy.square((ior - 1.0) / (ior + 1.0)), dtype=numpy.float32)
+
+
+def _coat_gain(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+    weight, substrate, coat = operands
+    reflected = weight * _fresnel(coat)
+    response = _fresnel(substrate)
+    return numpy.clip(numpy.divide(reflected, response, out=(reflected > 0.0).astype(numpy.float32), where=response > 0.0), 0.0, 1.0)
 
 
 def _plan(
-    registry: object, material: object, definition: object, charts: Mapping[str, str], primary: str, native: _Source, portable: Callable[[_Texture], _Texture], /
+    registry: object, material: object, definition: object, charts: Mapping[str, str], primary: str, native: _Source, sample: Callable[[object], _Field], rasterize: Callable[[_Field, int], _Field], /
 ) -> tuple[dict[str, object], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    sample = _sampling(registry, charts, primary, native.spaces)
     config, working = PyOpenColorIO.GetCurrentConfig(), working_space()
     properties = {name: sdr.ShaderNode.GetShaderInput(definition, name) for name in sdr.ShaderNode.GetShaderInputNames(definition)}
     inputs = {name: input_value(material, definition, name) for name in properties}
+    failures: list[str] = []
+    approximated: list[str] = []
+
+    @cache
+    def read(name: str, /) -> _Field:
+        value, attr = inputs[name]
+        if attr is not None and shade.Output(attr):
+            if name in {"geometry_normal", "geometry_coat_normal"}:
+                occurrence = native.fields.get(name)
+                node = occurrence.node if occurrence else None
+                frame = charts.get(node.uv_map, "") if isinstance(node, bpy.types.ShaderNodeNormalMap) and node.uv_map else primary
+                return _normal(registry, attr, sample, frame)
+            return sample(attr)
+        if isinstance(value, gf.Vec3f) and _type(properties[name]) in COLORS:
+            space = color_space(attr) if attr is not None else ""
+            if space != PyOpenColorIO.ROLE_DATA:
+                processor = space_processor(config, space or working, REC709_SCENE)
+                if not isinstance(processor, Ok):
+                    raise GraphError(space, processor)
+                value = processor.ok.applyRGB(list(value))
+            return _values(value)
+        return value if isinstance(value, float) else _values(value)
 
     def active(name: str, /) -> bool:
         value, attr = inputs[name]
@@ -463,97 +718,73 @@ def _plan(
 
     def changed(name: str, /) -> bool:
         value, attr = inputs[name]
-        neutral = 0.0 if name == "coat_darkening" else properties[name].GetDefaultValue()
-        return bool(attr and shade.Output(attr)) or value != neutral
+        return bool(attr and shade.Output(attr)) or value != (0.0 if name == "coat_darkening" else properties[name].GetDefaultValue())
 
-    def scalar(name: str, /) -> float:
-        value, _ = inputs[name]
-        if not isinstance(value, float):
-            raise GraphError(name, "Preview response needs a constant")
-        return value
-
-    def fresnel(ior: float, /) -> float:
-        return ((ior - 1.0) / (ior + 1.0)) ** 2
-
-    @cache
-    def rec709(space: str, /) -> PyOpenColorIO.CPUProcessor:
-        processor = space_processor(config, space or working, REC709_SCENE)
-        if not isinstance(processor, Ok):
-            raise GraphError(space, processor)
-        return processor.ok
-
-    def projected(name: str, amount: float, /) -> object:
-        value, attr = inputs[name]
-        color = _type(properties[name]) in COLORS
-        if attr is None or not shade.Output(attr):
-            if color and isinstance(value, gf.Vec3f):
-                space = color_space(attr) if attr is not None else ""
-                rgb = list(value) if space == PyOpenColorIO.ROLE_DATA else rec709(space).applyRGB(list(value))
-                return gf.Vec3f(*rgb) * amount
-            return value * amount if isinstance(value, float) else None if name == "geometry_normal" else value
-        if name == "geometry_normal":
-            node = native.fields.get(name)
-            frame = charts.get(node.uv_map, "") if isinstance(node, bpy.types.ShaderNodeNormalMap) and node.uv_map else primary
-            result = _normal(registry, attr, sample, frame)
-        else:
-            result = sample(attr).affine(amount)
-        if not isinstance(result, _Sample):
-            return result
-        if ((color or name == "geometry_normal") and result.components != (0, 1, 2)) or (not (color or name == "geometry_normal") and len(result.components) != 1):
-            raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview channels", result.components)
-        return replace(result, texture=portable(result.texture))
-
-    def lower(read: Callable[[], object], /) -> tuple[object, str]:
+    def lower(name: str, resolve: Callable[[], _Field], width: int, /) -> object:
         try:
-            return read(), ""
-        except (ValueError, ZeroDivisionError) as cause:
-            return None, str(cause)
+            field = resolve()
+            baked = rasterize(field, width)
+            if isinstance(field, _Expression) and isinstance(baked, _Sample) and not any(baked.texture.asset == image.asset for image in _textures(field)):
+                approximated.append(name)
+            if isinstance(baked, tuple):
+                return gf.Vec3f(*baked) if width == 3 else baked[0]
+        except (ValueError, ArithmeticError, KeyError, TypeError) as cause:
+            failures.append(f"{name}: {cause}")
+            return None
+        return baked
+
+    def weighted(name: str, gain: str, /) -> _Field:
+        return _componentwise(mul, read(name), read(gain))
 
     coat = active("coat_weight")
-    base_ior, coat_ior = (inputs[name][0] for name in ("specular_ior", "coat_ior"))
     tint = tuple(name for name in ("specular_color", "specular_weight") if changed(name))
-    specular, failure = (
-        lower(lambda: projected("specular_color", scalar("specular_weight") * fresnel(scalar("specular_ior"))))
-        if (not active("base_metalness") and (tint or (coat and coat_ior != base_ior)))
-        else (None, "")
+    need_fit = coat and (changed("coat_ior") or changed("specular_ior"))
+    specular = (
+        lower("specularColor", lambda: _componentwise(mul, weighted("specular_color", "specular_weight"), _expression(lambda values: _fresnel(values[0]), read("specular_ior"))), 3)
+        if not active("base_metalness") and (tint or need_fit)
+        else None
     )
-    fitted_ior = specular is not None and coat and isinstance(coat_ior, float)
+    shared = "coat_ior" if specular is not None and coat else "specular_ior"
+    ior = lower("ior", lambda: read(shared), 1)
+    if ior is None and shared == "coat_ior":
+        shared = "specular_ior"
+        ior = lower("ior", lambda: read(shared), 1)
+    if specular is not None:
+        approximated.extend(tint)
 
-    def gain(name: str, /) -> float:
-        if name == "coat_weight" and not fitted_ior:
-            base, coating = map(scalar, ("specular_ior", "coat_ior"))
-            return 1.0 if base == coating else fresnel(coating) / fresnel(base)
-        merged = {"base_color": "base_weight", "emission_color": "emission_luminance"}.get(name)
-        return scalar(merged) if merged else 1.0
+    def clearcoat() -> _Field:
+        weight, base, top = map(read, ("coat_weight", shared, "coat_ior"))
+        if base == top:
+            return weight
+        approximated.append("coat_ior")
+        return _expression(_coat_gain, weight, base, top)
 
-    rows = {
-        target: lower(lambda: projected(name, gain(name)))
-        for name, target in _BINDINGS.items()
-        if (not name.startswith("coat_") or coat) and (name != "emission_color" or active("emission_luminance"))
+    coat_normal = coat and changed("geometry_coat_normal")
+    normal_name = "geometry_normal" if changed("geometry_normal") else "geometry_coat_normal" if coat_normal else ""
+    if normal_name == "geometry_coat_normal":
+        approximated.append(normal_name)
+
+    projections = {
+        "diffuseColor": (partial(weighted, "base_color", "base_weight"), 3),
+        **{target: (partial(read, name), 1) for name, target in _BINDINGS.items() if target in {"metallic", "roughness", "opacity"}},
+        **({"normal": (partial(read, normal_name), 3)} if normal_name else {}),
+        **({"emissiveColor": (partial(weighted, "emission_color", "emission_luminance"), 3)} if active("emission_luminance") else {}),
+        **({"clearcoat": (clearcoat, 1), "clearcoatRoughness": (partial(read, "coat_roughness"), 1)} if coat else {}),
     }
-    values = {name: value for name, (value, _) in rows.items() if value is not None}
+    values = {name: value for name, (resolve, width) in projections.items() if (value := lower(name, resolve, width)) is not None}
+    values |= {"ior": ior} if ior is not None else {}
     values |= {"specularColor": specular, "useSpecularWorkflow": 1} if specular is not None else {}
-    values |= {"ior": coat_ior} if fitted_ior else {}
-    clearcoat = values.get("clearcoat")
-    if isinstance(clearcoat, float):
-        values["clearcoat"] = min(1.0, clearcoat)
-
     consumed = set(_BINDINGS) | {"base_weight", "emission_luminance", "coat_ior"} | (set(tint) if specular is not None else set())
-    inactive = tuple(f"{kind}_" for name in inputs if name.endswith("_weight") and not active(name) for kind in (name.removesuffix("_weight"),))
+    inactive = tuple(f"{name.removesuffix('_weight')}_" for name in inputs if name.endswith("_weight") and not active(name))
     unsupported = tuple(
         name
         for name in inputs
-        if name not in consumed and changed(name) and not name.removeprefix("geometry_").startswith(inactive) and (name != "geometry_coat_normal" or inputs[name] != inputs["geometry_normal"])
+        if name not in consumed
+        and changed(name)
+        and not name.removeprefix("geometry_").startswith(inactive)
+        and (name != "geometry_coat_normal" or (coat_normal and name != normal_name and inputs[name] != inputs["geometry_normal"]))
     )
-    normal = values.get("normal")
-    approximated = (
-        *(tint if specular is not None else ()),
-        *(("coat_ior",) if coat and not fitted_ior and (coat_ior != base_ior or coat_ior is None) else ()),
-        *(("coat_weight",) if isinstance(clearcoat, float) and clearcoat > 1.0 else ()),
-        *(("geometry_normal",) if isinstance(normal, _Sample) and normal.texture.guard else ()),
-    )
-    failures = tuple(f"{name}: {error}" for name, (_, error) in rows.items() if error) + ((f"specularColor: {failure}",) if failure and tint else ())
-    return values, unsupported, approximated, failures
+    return values, unsupported, tuple(dict.fromkeys(approximated)), tuple(failures)
 
 
 def _publish(material: object, registry: object, values: Mapping[str, object], meshes: set[object], /) -> None:
@@ -592,7 +823,7 @@ def _publish(material: object, registry: object, values: Mapping[str, object], m
         built = node(
             "UsdUVTexture",
             file=sdf.AssetPath(image.asset),
-            sourceColorSpace=image.encoding,
+            sourceColorSpace=_encoding(image.source_space),
             wrapS=image.wrap[0],
             wrapT=image.wrap[1],
             st=placed(image.coordinates),
@@ -789,132 +1020,140 @@ def _extent(stage: object, meshes: set[object], material: object, /) -> float:
     raise GraphError(material, "bindings require different displacement scales")
 
 
-def _relief(registry: object, material: object, native: _Source, charts: Mapping[str, str], primary: str, meshes: set[object], scene_scale: float, /) -> tuple[object, object] | None:
-    root = native.displacement
-    if root is None:
+def _relief(
+    registry: object,
+    origins: Callable[[SocketOccurrence], tuple[SocketOccurrence, ...]],
+    material: object,
+    native: _Source,
+    charts: Mapping[str, str],
+    primary: str,
+    placement: Callable[[], float],
+    units: float,
+    /,
+    *,
+    universal: bool,
+) -> _Field | None:
+    if (root := native.displacement) is None:
         return None
-    node = root.node
-    owner = shade.Material.GetPrim(material)
-    path = shade.Material.GetPath(material)
+    owner, node = shade.Material.GetPrim(material), root.node
     if not isinstance(node, bpy.types.ShaderNodeDisplacement) or native.displacement_method == "BUMP":
-        raise GraphError(path, "unsupported displacement mode", node.bl_idname, native.displacement_method)
-    follow = upstream()
+        raise GraphError(owner.GetPath(), "unsupported displacement mode", node.bl_idname, native.displacement_method)
     build = partial(_materialx, registry, owner)
 
-    def origin(state: SocketOccurrence, /) -> SocketOccurrence:
-        (held,) = tuple(held for held in reached((state,), lambda inlet: follow(inlet) or ()) if not follow(held))
-        return held
-
-    def arithmetical(function: str, a: object, b: object, /) -> object:
-        if isinstance(a, float) and isinstance(b, float):
-            return _AFFINE[function](a, b)
-        return build(f"ND_{function}_float", in1=a, in2=b)
+    def scalar_operation(name: str, /, *operands: tuple[object, _Field]) -> tuple[object, _Field]:
+        rich, operands_fields = zip(*operands, strict=True)
+        field = _calculate(name, operands_fields)
+        return (field if isinstance(field, float) else build(f"ND_{name}_float", **dict(zip(_INPUTS[name], rich, strict=True)))), field
 
     @cache
-    def coordinates(state: SocketOccurrence, /) -> object:
-        held = origin(state)
+    def coordinates(state: SocketOccurrence, /) -> tuple[object, _Coordinates]:
+        (held,) = origins(state) or (state,)
         match held.node:
             case bpy.types.ShaderNodeMapping(vector_type="POINT" | "VECTOR" | "TEXTURE" as mode):
                 ports = _sockets(held)
-
-                def vector(name: str) -> tuple[float, ...]:
-                    socket = origin(ports[name]).socket
-                    if not isinstance(socket, bpy.types.NodeSocketVector) or socket.is_output:
-                        raise GraphError(path, "nonconstant displacement transform", name)
-                    return tuple(socket.default_value)
-
-                rx, ry, rz = vector("Rotation")
+                values = {}
+                for name in ("Rotation", "Scale", "Location"):
+                    if name in ports:
+                        (value,) = origins(ports[name]) or (ports[name],)
+                        if not isinstance(value.socket, bpy.types.NodeSocketVector) or value.socket.is_output:
+                            raise GraphError(owner.GetPath(), "nonconstant displacement transform", name)
+                        values[name] = tuple(value.socket.default_value)
+                rx, ry, rz = values["Rotation"]
                 if rx or ry:
-                    raise GraphError(path, "nonplanar displacement coordinates")
-                location = vector("Location")[:2] if "Location" in ports else (0.0, 0.0)
-                scale = vector("Scale")[:2]
+                    raise GraphError(owner.GetPath(), "nonplanar displacement coordinates")
+                tx, ty = values.get("Location", (0.0, 0.0))[:2]
+                sx, sy = values["Scale"][:2]
+                angle = degrees(rz)
+                source, uv = coordinates(ports["Vector"])
                 inverse = mode == "TEXTURE"
-                return build(
+                rich = build(
                     "ND_place2d_vector2",
-                    texcoord=coordinates(ports["Vector"]),
+                    texcoord=source,
                     operationorder=int(inverse),
-                    rotate=degrees(rz) if inverse else -degrees(rz),
-                    scale=gf.Vec2f(*(scale if inverse else tuple(1.0 / value for value in scale))),
-                    offset=gf.Vec2f(*(location if inverse else tuple(-value for value in location))),
+                    rotate=angle if inverse else -angle,
+                    scale=gf.Vec2f(sx, sy) if inverse else gf.Vec2f(1.0 / sx, 1.0 / sy),
+                    offset=gf.Vec2f(tx, ty) if inverse else gf.Vec2f(-tx, -ty),
                 )
+                resolved = (
+                    uv.transformed(offset=(-tx, -ty)).transformed(angle=-angle).transformed(scale=(1.0 / sx, 1.0 / sy)) if inverse else uv.transformed(scale=(sx, sy), angle=angle, offset=(tx, ty))
+                )
+                return rich, resolved
             case bpy.types.ShaderNodeUVMap(uv_map=chart) if chart:
-                resolved = charts.get(chart, "")
+                resolved_chart = charts.get(chart, "")
             case bpy.types.ShaderNodeUVMap() | bpy.types.ShaderNodeTexCoord() if held.socket.identifier == "UV":
-                resolved = primary
+                resolved_chart = primary
             case _ if not held.socket.is_output:
-                resolved = primary
+                resolved_chart = primary
             case _:
-                raise GraphError(path, "unsupported displacement coordinates", held.node.bl_idname, held.socket.identifier)
-        if not resolved:
-            raise GraphError(path, "unresolved displacement texture chart")
-        return build("ND_geompropvalue_vector2", geomprop=resolved)
+                raise GraphError(owner.GetPath(), "unsupported displacement coordinates", held.node.bl_idname, held.socket.identifier)
+        if not resolved_chart:
+            raise GraphError(owner.GetPath(), "unresolved displacement texture chart")
+        return build("ND_geompropvalue_vector2", geomprop=resolved_chart), _Coordinates(resolved_chart)
 
     @cache
-    def image(held: SocketOccurrence, /) -> tuple[object, str]:
+    def image(held: SocketOccurrence, /) -> tuple[object, _Texture, str]:
         texture = held.node
         if not isinstance(texture, bpy.types.ShaderNodeTexImage) or texture.projection != "FLAT" or texture.image not in native.assets:
-            raise GraphError(path, "unsupported displacement texture", texture.bl_idname)
+            raise GraphError(owner.GetPath(), "unsupported displacement texture", texture.bl_idname)
         asset = native.assets[texture.image]
         wrap = {"REPEAT": "periodic", "EXTEND": "clamp", "CLIP": "constant", "MIRROR": "mirror"}[texture.extension]
         filtering = {"Linear": "linear", "Closest": "closest", "Cubic": "cubic", "Smart": "cubic"}[texture.interpolation]
         space = native.spaces.get(PurePosixPath(asset), "")
         kind = "vector4" if space == PyOpenColorIO.ROLE_DATA else "color4"
-        result = build(f"ND_image_{kind}", file=sdf.AssetPath(asset), texcoord=coordinates(_sockets(held)["Vector"]), uaddressmode=wrap, vaddressmode=wrap, filtertype=filtering)
+        chart, uv = coordinates(_sockets(held)["Vector"])
+        output = build(f"ND_image_{kind}", file=sdf.AssetPath(asset), texcoord=chart, uaddressmode=wrap, vaddressmode=wrap, filtertype=filtering)
         if space:
-            shade.Shader(usd.Attribute.GetPrim(shade.Output.GetAttr(result))).GetInput("file").GetAttr().SetColorSpace(space)
-        return result, kind
+            shade.Shader(shade.Output.GetAttr(output).GetPrim()).GetInput("file").GetAttr().SetColorSpace(space)
+        sampler = _ADDRESS[wrap]
+        return output, _Texture(asset, uv, space, (sampler, sampler), (0.0, 0.0, 0.0, 0.0), filtering), kind
 
-    def channel(held: SocketOccurrence, index: int, /) -> object:
-        result, kind = image(held)
-        return build(f"ND_extract_{kind}", **{"in": result, "index": index})
+    def channel(held: SocketOccurrence, index: int | None, /) -> tuple[object, _Field]:
+        output, texture, kind = image(held)
+        if index is not None:
+            rich, field = build(f"ND_extract_{kind}", **{"in": output, "index": index}), _Sample(texture, (index,))
+        else:
+            coefs = _values(PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs())
+            rgb = build(f"ND_convert_{kind}_vector3", **{"in": output})
+            rich = build("ND_dotproduct_vector3", in1=rgb, in2=gf.Vec3f(*coefs))
+            field = _expression(_dot, _Sample(texture, (0, 1, 2)), coefs)
+        return rich, field
 
     @cache
-    def scalar(state: SocketOccurrence, /) -> object:
-        held = origin(state)
+    def scalar(state: SocketOccurrence, /) -> tuple[object, _Field]:
+        (held,) = origins(state) or (state,)
         socket, producer = held.socket, held.node
         match producer, socket:
             case _, bpy.types.NodeSocketFloat() if not socket.is_output or isinstance(producer, bpy.types.ShaderNodeValue):
-                return socket.default_value
-            case bpy.types.ShaderNodeTexImage(), _ if socket.identifier == "Alpha":
-                return channel(held, 3)
-            case bpy.types.ShaderNodeTexImage(), _ if socket.identifier == "Color":
-                result, kind = image(held)
-                rgb = build(f"ND_convert_{kind}_vector3", **{"in": result})
-                return build("ND_dotproduct_vector3", in1=rgb, in2=gf.Vec3f(*PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs()))
+                return socket.default_value, socket.default_value
+            case bpy.types.ShaderNodeTexImage(), _ if socket.identifier in {"Alpha", "Color"}:
+                return channel(held, 3 if socket.identifier == "Alpha" else None)
             case bpy.types.ShaderNodeSeparateColor(mode="RGB"), _:
-                return channel(origin(_sockets(held)["Color"]), ("Red", "Green", "Blue").index(socket.identifier))
-            case bpy.types.ShaderNodeMath(), _ if (function := producer.operation.lower()) in _AFFINE:
-                left, right, *_ = held.inputs()
-                result = arithmetical(function, scalar(left), scalar(right))
-                return build("ND_clamp_float", **{"in": result, "low": 0.0, "high": 1.0}) if producer.use_clamp else result
+                (source_node,) = origins(_sockets(held)["Color"])
+                return channel(source_node, ("Red", "Green", "Blue").index(socket.identifier))
+            case bpy.types.ShaderNodeMath(), _:
+                operation = {"MINIMUM": "min", "MAXIMUM": "max", "ABSOLUTE": "absval"}.get(producer.operation, producer.operation.lower())
+                if operation in _INPUTS:
+                    ports = _INPUTS[operation]
+                    result = scalar_operation(operation, *map(scalar, held.inputs()[: len(ports)]))
+                    return scalar_operation("clamp", result, (0.0, 0.0), (1.0, 1.0)) if producer.use_clamp else result
+                raise GraphError(owner.GetPath(), "unsupported displacement operation", producer.operation)
             case _:
-                raise GraphError(path, "unsupported displacement operand", producer.bl_idname, socket.identifier)
+                raise GraphError(owner.GetPath(), "unsupported displacement operand", producer.bl_idname, socket.identifier)
 
     ports = _sockets(root)
-    if origin(ports["Normal"]).socket.is_output:
-        raise GraphError(path, "displacement uses an explicit direction")
-    height = arithmetical("subtract", scalar(ports["Height"]), scalar(ports["Midlevel"]))
-    gain = scalar(ports["Scale"])
-    if node.space == "WORLD":
-        stage = usd.Prim.GetStage(owner)
-        local = scene_scale / (_extent(stage, meshes, path) * geom.GetStageMetersPerUnit(stage))
-        gain = arithmetical("multiply", gain, local)
-
+    if origins(ports["Normal"]):
+        raise GraphError(owner.GetPath(), "displacement uses an explicit direction")
+    height, field = scalar_operation("subtract", scalar(ports["Height"]), scalar(ports["Midlevel"]))
+    gain, factor = scalar(ports["Scale"])
+    world = node.space == "WORLD"
+    stage_scale = units / geom.GetStageMetersPerUnit(usd.Prim.GetStage(owner)) if world else 1.0
+    if world:
+        ratio = stage_scale / placement()
+        gain = scalar_operation("multiply", (gain, factor), (ratio, ratio))[0]
     _connected(shade.Material.CreateDisplacementOutput(material, CONTEXT), build("ND_displacement_float", displacement=height, scale=gain))
-    return height, gain
-
-
-def _preview_relief(displacement: tuple[object, object], extent: float, sample: Callable[[object], _Sample], portable: Callable[[_Texture], _Texture], /) -> object:
-    height, gain = displacement
-    if isinstance(height, float) and isinstance(gain, float):
-        return height * gain * extent
-    output, scale = (height, gain) if isinstance(gain, float) else (gain, height)
-    if not isinstance(scale, float):
-        raise GraphError("two linked displacement operands")
-    field = sample(shade.Output.GetAttr(output)).affine(scale * extent)
-    if len(field.components) != 1:
-        raise GraphError("displacement requires one scalar channel")
-    return replace(field, texture=portable(field.texture))
+    if not universal:
+        return None
+    return _componentwise(mul, field, _componentwise(mul, factor, stage_scale if world else placement()))
 
 
 def _transform(registry: object, shader: object, definition: object, name: str, function: str, operand: float | tuple[float, ...], /) -> None:
@@ -933,6 +1172,7 @@ def _appearance(
     shader: object,
     definition: object,
     native: _Source,
+    origins: Callable[[SocketOccurrence], tuple[SocketOccurrence, ...]],
     charts: Mapping[str, str],
     primary: str,
     meters_per_unit: float,
@@ -954,26 +1194,42 @@ def _appearance(
             if (resolved := charts.get(current)) is not None and resolved != current:
                 chart.Set(resolved)
 
-    normals_seen = {}
-    for name, producer in native.fields.items():
-        _, attr = input_value(shader, definition, name)
-        if attr is None or not shade.Output(attr):
-            if not isinstance(producer, bpy.types.ShaderNodeRGB | bpy.types.ShaderNodeValue):
-                raise GraphError(shade.Shader.GetPath(shader), name, "native MaterialX omitted a linked value", producer.bl_idname)
-        elif isinstance(producer, bpy.types.ShaderNodeNormalMap):
-            normal, schema, _ = operation(registry, attr)
-            normals_seen[shade.Shader.GetPath(normal)] = (normal, schema, producer)
+    @cache
+    def normal(attr: object, occurrence: SocketOccurrence, /) -> None:
+        node, schema, _ = operation(registry, attr)
+        producer = occurrence.node
+        prim = node.GetPrim()
+        match producer:
+            case bpy.types.ShaderNodeBump() if schema.GetFunction() == "normalmap":
+                ports = _sockets(occurrence)
+                width = ports["Filter Width"]
+                (width,) = origins(width) or (width,)
+                if isinstance(width.socket, bpy.types.NodeSocketFloatPixel | bpy.types.NodeSocketFloat) and (not width.socket.is_output or isinstance(width.node, bpy.types.ShaderNodeValue)):
+                    prim.SetCustomDataByKey("blender:bumpFilterWidth", width.socket.default_value)
+                prim.SetCustomDataByKey("blender:bumpInvert", producer.invert)
+                _, operand = input_value(node, schema, "normal")
+                for parent in origins(ports["Normal"]) if operand is not None and shade.Output(operand) else ():
+                    normal(operand, parent)
+            case bpy.types.ShaderNodeNormalMap():
+                chart = charts.get(producer.uv_map) if producer.uv_map else primary
+                if schema.GetFunction() != "normalmap" or producer.space != "TANGENT" or chart in {"", None}:
+                    raise GraphError(shade.Shader.GetPath(node), "unsupported normal basis", producer.space, producer.uv_map)
+                prim.SetCustomDataByKey("blender:normalChart", chart)
+                if chart != primary:
+                    (frame,) = {normals(mesh, chart) for mesh in meshes}
+                    _normal_frame(registry, node, frame)
+                if producer.convention == "DIRECTX":
+                    _transform(registry, node, schema, "in", "add", (0.0, 1.0, 0.0))
+            case _:
+                return
 
-    for path, (normal, schema, producer) in normals_seen.items():
-        chart = charts.get(producer.uv_map) if producer.uv_map else primary
-        if sdr.ShaderNode.GetFunction(schema) != "normalmap" or producer.space != "TANGENT" or not chart:
-            raise GraphError(path, "unsupported normal basis", producer.space, producer.uv_map)
-        shade.Shader.GetPrim(normal).SetCustomDataByKey("blender:normalChart", chart)
-        if chart != primary:
-            (frame,) = {normals(mesh, chart) for mesh in meshes}
-            _normal_frame(registry, normal, frame)
-        if producer.convention == "DIRECTX":
-            _transform(registry, normal, schema, "in", "add", (0.0, 1.0, 0.0))
+    for name, occurrence in native.fields.items():
+        _, attr = input_value(shader, definition, name)
+        if attr is not None and shade.Output(attr):
+            if isinstance(occurrence.node, bpy.types.ShaderNodeBump | bpy.types.ShaderNodeNormalMap):
+                normal(attr, occurrence)
+        elif not isinstance(occurrence.node, bpy.types.ShaderNodeRGB | bpy.types.ShaderNodeValue):
+            raise GraphError(shade.Shader.GetPath(shader), name, "native MaterialX omitted a linked value", occurrence.node.bl_idname)
 
     for name in ("transmission_depth", "subsurface_radius"):
         port = shade.Shader.GetInput(shader, name)
@@ -985,11 +1241,16 @@ def _appearance(
 def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, report: Callable[[Outcome[None]], None], engine: str = "CYCLES") -> type[bpy.types.USDHook]:
     """Complete the material's native and universal render contexts before publication."""
     registry = sdr.Registry()
+    follow = upstream()
     authored: dict[object, _Source] = {}
+
+    @cache
+    def origins(state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
+        return tuple(source for source in reached((state,), lambda inlet: follow(inlet) or ()) if follow(source) is None)
 
     def remember(context: _MaterialExportContext, material: bpy.types.Material, target: object, /) -> bool:
         path = shade.Material.GetPath(target)
-        match attempt(path, _material_source, context, material, engine):
+        match attempt(path, _material_source, follow, origins, context, material, engine):
             case Ok(ok=native) if native is not None:
                 authored[path] = native
                 return True
@@ -1002,7 +1263,7 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
     def project(context: _SceneExportContext, /) -> None:
         stage = context.get_stage()
         bindings = _charts(stage, context.get_prim_map(), renamed=renamed_uv)
-        portable = _portable(stage, PyOpenColorIO.GetCurrentConfig())
+        rasterize = _rasterizer(stage, PyOpenColorIO.GetCurrentConfig())
         scene = context.get_depsgraph().scene
         if scene is None:
             raise GraphError(stage, "missing export scene")
@@ -1023,23 +1284,23 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
             common, active, meshes = bindings.get(path, (set(), set(), set()))
             primary = next(iter(active)) if len(active) == 1 else ""
             charts = dict(common)
-            if not native.openpbr:
-                displacement = _relief(registry, material, native, charts, primary, meshes, meters_per_unit)
-                if displacement is not None and universal and not (basic and shade.Shader.GetInput(basic, "displacement")):
-                    raise GraphError(path, "native Preview omitted displacement")
+            placement = cache(partial(_extent, stage, meshes, path))
+            schema = None
+            if native.openpbr:
+                schema = sdr.Registry.GetShaderNodeByIdentifierAndType(registry, shade.Shader.GetIdAttr(rich).Get(), CONTEXT)
+                if not isinstance(native.surface, bpy.types.ShaderNodeBsdfOpenPBR) or not schema or schema.GetFunction() != SURFACE:
+                    raise GraphError(path, engine, "native USD cannot compose the active OpenPBR surface", type(native.surface).__name__)
+                _appearance(registry, rich, schema, native, origins, charts, primary, meters_per_unit, normals, meshes)
+            displacement = _relief(registry, origins, material, native, charts, primary, placement, meters_per_unit, universal=universal)
+            if schema is None and displacement is not None and not (basic and shade.Shader.GetInput(basic, "displacement")):
+                raise GraphError(path, "native Preview omitted displacement")
+            if schema is None or not universal:
                 return
-            schema = sdr.Registry.GetShaderNodeByIdentifierAndType(registry, shade.Shader.GetIdAttr(rich).Get(), CONTEXT)
-            if not isinstance(native.surface, bpy.types.ShaderNodeBsdfOpenPBR) or not schema or schema.GetFunction() != SURFACE:
-                raise GraphError(path, engine, "native USD cannot compose the active OpenPBR surface", type(native.surface).__name__)
-            _appearance(registry, rich, schema, native, charts, primary, meters_per_unit, normals, meshes)
-            displacement = _relief(registry, material, native, charts, primary, meshes, meters_per_unit)
-            if not universal:
-                return
-            values, unsupported, approximated, failed = _plan(registry, rich, schema, charts, primary, native, portable)
+            sample = _sampling(registry, charts, primary, native.spaces)
+            values, unsupported, approximated, failed = _plan(registry, rich, schema, charts, primary, native, sample, rasterize)
             if displacement is not None:
                 try:
-                    extent = _extent(stage, meshes, path)
-                    values["displacement"] = _preview_relief(displacement, extent, _sampling(registry, charts, primary, native.spaces), portable)
+                    values["displacement"] = rasterize(displacement, 1)
                 except (ValueError, ZeroDivisionError) as cause:
                     failed = (*failed, f"displacement: {cause}")
             if failed and not retain_materialx:
@@ -1051,10 +1312,9 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
                 if issues:
                     shade.Material.GetPrim(material).SetCustomDataByKey(name, ", ".join(issues))
 
-        for prim in tuple(prim for prim in usd.Stage.Traverse(stage) if prim.IsA(shade.Material) and not prim.IsInstanceProxy()):
-            material = shade.Material(prim)
-            if (native := authored.get(prim.GetPath())) is not None:
-                resolved(material, native)
+        for path, native in authored.items():
+            material = shade.Material.Get(stage, path)
+            resolved(material, native)
             if not retain_materialx and material.ComputeSurfaceSource()[0]:
                 _strip_materialx(stage, material)
 

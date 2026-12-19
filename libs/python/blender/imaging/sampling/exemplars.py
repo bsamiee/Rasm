@@ -2,64 +2,71 @@
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from functools import cache
 from heapq import nsmallest
-from itertools import pairwise, product
+from itertools import pairwise
 import math
-from typing import Annotated
 
 from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
 from scipy.fft import irfft, next_fast_len, rfft
-from scipy.ndimage import distance_transform_edt, gaussian_filter
+from scipy.ndimage import distance_transform_edt
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import lsmr
 
+from rasm.imaging.geometry.frames import Raster
+from rasm.imaging.sampling.tiles import rng, Seed
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Count, Frozen, NonNegative, Positive
+from rasm.records.fields import Count, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
 
-from ..geometry.frames import Raster
 from ._seams import cut
-from .tiles import rng, Seed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Real = numpy.float32 | numpy.float64
-type _Plane = NDArray[_Real]
+type _Plane = NDArray[numpy.float32 | numpy.float64]
 type _Category = numpy.bool | numpy.int8 | numpy.int16 | numpy.int32 | numpy.int64 | numpy.uint8 | numpy.uint16 | numpy.uint32 | numpy.uint64 | numpy.str_ | numpy.bytes_
-type _Pixels = tuple[NDArray[numpy.intp], NDArray[numpy.intp]]
+type _Indices = NDArray[numpy.intp]
+type _Mask = NDArray[numpy.bool]
+type _Phase = NDArray[numpy.int32]
+type _Pixels = tuple[_Indices, _Indices]
 type _Coordinates = tuple[NDArray[numpy.float64], NDArray[numpy.float64]]
 type _Transfer = Callable[[_Plane, Placement], _Plane]
-type _Proposal = Callable[[numpy.random.Generator, tuple[int, int]], Placement]
-type _Bands = tuple[_Plane, _Plane | None, _Plane | None]
+type _Seam = tuple[int, _Indices, NDArray[numpy.float32]]
+type _Match = tuple[Placement, _Mask, _Plane, _Plane, _Phase, tuple[int, float]]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Exemplar(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Metric capture with registered descriptors, signed meter relief, phase IDs and double-angle grain axes.
+    """Metric capture with comparable descriptors, signed meter relief, phase IDs and double-angle tangent axes.
 
-    Feature channels and phase IDs share meaning across captures. Negative phases and zero-length axes are unmeasured.
+    Validity describes common registered support. Negative phases and zero-length axes carry no classification.
     """
 
     raster: Raster
     features: _Plane
     height: _Plane | None = None
-    phase: NDArray[numpy.int32] | None = None
+    phase: _Phase | None = None
     axes: _Plane | None = None
-    valid: NDArray[numpy.bool] | None = None
-    excluded: NDArray[numpy.bool] | None = None
+    valid: _Mask | None = None
+    excluded: _Mask | None = None
     orientations: tuple[float, ...] = (0.0,)
+    weight: NonNegative = 1.0
 
 
 class Placement(msgspec.Struct, frozen=True, kw_only=True):
-    """Donor index, metric XY center, source-to-target rotation in radians, and top-first target origin."""
+    """Rigid correspondence centered on a metric donor point and a top-first target rectangle."""
 
     source: int
     source_center: tuple[float, float]
     origin: tuple[int, int]
     orientation: float = 0.0
     datum: float = 0.0
+    shape: tuple[Count, Count] | None = None
 
     @property
     def jacobian(self) -> NDArray[numpy.float64]:
@@ -68,98 +75,93 @@ class Placement(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.array(((cosine, sine), (-sine, cosine)))
 
 
-class PatchPlan(Frozen, frozen=True, kw_only=True, eq=False):
-    """Periodic donor ownership with shared seam weights for continuous maps."""
+class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Periodic correspondence with one owner and any number of compatible feather contributors per texel."""
 
     target: Raster
     sources: tuple[Raster, ...]
     patch_shape: tuple[int, int]
     placements: tuple[Placement, ...]
-    ownership: NDArray[numpy.int32]
-    previous: NDArray[numpy.int32] | None = None
-    weights: NDArray[numpy.float32] | None = None
+    ownership: _Phase
+    _primary: tuple[_Indices, ...] = ()
+    _seams: tuple[_Seam, ...] = ()
+    _normalization: NDArray[numpy.float32] | None = None
 
     def apply(self, planes: tuple[_Plane, ...], *, out: _Plane | None = None) -> _Plane:
-        """Renders registered continuous maps such as scene-linear reflectance or roughness."""
+        """Renders registered continuous maps such as linear reflectance or lobe widths."""
         return self._render(planes, lambda values, _: values, out)
 
     def heights(self, planes: tuple[_Plane, ...], *, out: _Plane | None = None) -> _Plane:
-        """Renders signed metric height with each donor's additive datum offset."""
+        """Renders signed metric height with the jointly aligned donor datums."""
         return self._render(planes, lambda values, placement: values + placement.datum, out)
 
+    def slopes(self, planes: tuple[_Plane, ...], *, out: _Plane | None = None) -> _Plane:
+        """Renders signed XY covectors such as residual slope in the target metric basis."""
+        return self._render(planes, _covectors, out)
+
     def normals(self, planes: tuple[_Plane, ...], *, out: _Plane | None = None) -> _Plane:
-        """Renders signed XYZ normals in the target chart basis and normalizes the blended directions."""
-        return self._render(planes, lambda values, place: numpy.concatenate((values[..., :2] @ place.jacobian.astype(values.dtype), values[..., 2:]), axis=-1), out, unit=True)
+        """Renders independent XYZ normals in the target chart basis as unit directions."""
+        return self._render(planes, lambda values, place: numpy.concatenate((_covectors(values[..., :2], place), values[..., 2:]), axis=-1), out, unit_axis=2)
 
     def axes(self, planes: tuple[_Plane, ...], *, out: _Plane | None = None) -> _Plane:
-        """Renders unit double-angle XY tangent axes in the target chart basis."""
-        return self._render(planes, _rotate_axes, out, unit=True)
+        """Renders unit double-angle XY tangent axes; unresolved axes retain zero length."""
+        return self._render(planes, _rotate_axes, out, unit_axis=0)
 
     def tensors(self, planes: tuple[_Plane, ...], *, out: _Plane | None = None) -> _Plane:
         """Renders symmetric metric XY tensors packed as XX, XY, YY."""
 
         def transport(values: _Plane, placement: Placement) -> _Plane:
             rotation = placement.jacobian.astype(values.dtype)
-            tensor = values[..., ((0, 1), (1, 2))]
-            moved = rotation.T @ tensor @ rotation
+            moved = rotation.T @ values[..., ((0, 1), (1, 2))] @ rotation
             return moved[..., (0, 0, 1), (0, 1, 1)]
 
         return self._render(planes, transport, out)
 
     def ids[T: _Category](self, planes: tuple[NDArray[T], ...], *, out: NDArray[T] | None = None) -> NDArray[T]:
-        """Renders categories from the winning donor's closest texel, preserving the supplied ID dtype."""
-        return self._map(planes, lambda plane, coordinates, _: plane[_nearest(coordinates)], out)
-
-    def _map[T: _Real | _Category](
-        self,
-        planes: tuple[NDArray[T], ...],
-        sample: Callable[[NDArray[T], _Coordinates, Placement], NDArray[T]],
-        out: NDArray[T] | None,
-        finish: Callable[[NDArray[T], "slice[int, int, None]", _Pixels], None] | None = None,
-        *,
-        dtype: numpy.dtype[T] | None = None,
-    ) -> NDArray[T]:
-        output = numpy.empty((*self.target.shape, *planes[0].shape[2:]), dtype=dtype or planes[0].dtype) if out is None else out
-        rows, columns = self.target.shape
-        height = max(1, 2**17 // columns)
-        for start in range(0, rows, height):
-            section = numpy.s_[start : min(start + height, rows)]
-            owner = self.ownership[section]
-            row, column = numpy.indices(owner.shape, dtype=numpy.intp)
-            pixels = row + start, column
-            block = output[section]
-            for selected, placement, coordinates in _groups(self, self.placements, owner, pixels):
-                block[selected] = sample(planes[placement.source], coordinates, placement)
-            if finish is not None:
-                finish(block, section, pixels)
+        """Renders dominant footprint categories from the owning donor, retaining the ID dtype."""
+        output = numpy.zeros((*self.target.shape, *planes[0].shape[2:]), dtype=planes[0].dtype) if out is None else out
+        for placement, indices in zip(self.placements, self._primary, strict=True):
+            offsets = _offsets(self, placement)
+            plane = planes[placement.source]
+            for pixels in _chunks(indices, self.target.shape, len(offsets)):
+                output[pixels] = _dominant(plane, _coordinates(self, placement, pixels), offsets)
         return output
 
-    def _render(self, planes: tuple[_Plane, ...], transfer: _Transfer, out: _Plane | None, *, unit: bool = False) -> _Plane:
-        def sample(plane: _Plane, coordinates: _Coordinates, placement: Placement) -> _Plane:
-            return transfer(_interpolate(plane, coordinates), placement)
+    def _render(self, planes: tuple[_Plane, ...], transfer: _Transfer, out: _Plane | None, *, unit_axis: int | None = None) -> _Plane:
+        dtype = numpy.result_type(*(plane.dtype for plane in planes))
+        output = numpy.full((*self.target.shape, *planes[0].shape[2:]), numpy.nan, dtype=dtype) if out is None else out
+        output[self.ownership < 0] = numpy.nan
+        dimensions = output.ndim - 2
+        normalization = self._normalization
 
-        def finish(block: _Plane, section: "slice[int, int, None]", pixels: _Pixels) -> None:
-            if self.previous is not None and self.weights is not None:
-                weights = self.weights[section]
-                for selected, placement, coordinates in _groups(self, self.placements, numpy.where(weights > 0.0, self.previous[section], -1), pixels):
-                    weight = _extend(weights[selected], block.ndim - 2)
-                    primary = block[selected]
-                    blended = primary + weight * (sample(planes[placement.source], coordinates, placement) - primary)
-                    block[selected] = numpy.where(numpy.linalg.norm(blended, axis=-1, keepdims=True) > numpy.spacing(block.dtype.type(1.0)), blended, primary) if unit else blended
-            if unit:
-                length = numpy.linalg.norm(block, axis=-1, keepdims=True)
-                fallback = numpy.eye(block.shape[-1], dtype=block.dtype)[int(block.shape[-1] == 3) * 2]
-                numpy.divide(block, length, out=block, where=length > 0.0)
-                numpy.copyto(block, fallback, where=length == 0.0)
+        def contributions(placement: Placement, indices: _Indices) -> Iterator[tuple[_Pixels, _Plane]]:
+            offsets = _offsets(self, placement)
+            for pixels in _chunks(indices, self.target.shape, len(offsets)):
+                yield pixels, transfer(_filtered(planes[placement.source], _coordinates(self, placement, pixels), offsets), placement)
 
-        return self._map(planes, sample, out, finish, dtype=numpy.result_type(*(plane.dtype for plane in planes)))
+        for placement, indices in zip(self.placements, self._primary, strict=True):
+            for pixels, values in contributions(placement, indices):
+                output[pixels] = values if normalization is None else values * _extend(normalization[pixels], dimensions)
+        for index, indices, weights in self._seams:
+            placement = self.placements[index]
+            start = 0
+            for pixels, values in contributions(placement, indices):
+                end = start + len(values)
+                output[pixels] += values * _extend(weights[start:end], dimensions)
+                start = end
+        if unit_axis is not None:
+            length = numpy.linalg.norm(output, axis=-1, keepdims=True)
+            numpy.divide(output, length, out=output, where=length > numpy.finfo(output.dtype).eps)
+            if unit_axis == 2:
+                numpy.copyto(output, numpy.array((0.0, 0.0, 1.0), dtype=output.dtype), where=length <= numpy.finfo(output.dtype).eps)
+        return output
 
 
 class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
     """Metric patch extents, deterministic donor proposals and feather width in meters."""
 
     patch: tuple[Positive, Positive] | None = None
-    overlap: Annotated[float, msgspec.Meta(gt=0.0, lt=1.0)] = 0.4
+    overlap: Unit = 0.4
     proposals: Count = 32
     reuse: NonNegative = 0.15
     guide_weight: NonNegative = 1.0
@@ -168,71 +170,38 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
     seed: Seed = 0
 
     def solve(
-        self, target: Raster, exemplars: tuple[Exemplar, ...], *, guide: _Plane | None = None, locks: Mapping[int, Placement] | None = None, protected: NDArray[numpy.bool] | None = None
+        self,
+        target: Raster,
+        exemplars: tuple[Exemplar, ...],
+        *,
+        guide: _Plane | None = None,
+        axes: _Plane | None = None,
+        phase: _Phase | None = None,
+        mask: _Mask | None = None,
+        anchors: Sequence[tuple[Placement, _Mask]] = (),
+        locks: Mapping[int, Placement] | None = None,
+        protected: _Mask | None = None,
     ) -> Outcome[PatchPlan]:
-        """Solves periodic ownership with optional guide channels, locked donor transforms and protected target pixels."""
-        return _solve(self, target, exemplars, guide, locks or {}, protected)
+        """Places authored anchors before filling, respecting target support, phases, descriptors and tangent flow."""
+        return _solve(self, target, exemplars, guide, axes, phase, mask, anchors, locks or {}, protected)
 
 
 class _Capture(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     source: Exemplar
-    valid: NDArray[numpy.bool]
+    features: _Plane
+    support: _Mask
+    missing: NDArray[numpy.int32] | None
 
-
-type _Match = tuple[Placement, NDArray[numpy.bool], NDArray[numpy.float32], NDArray[numpy.float32], NDArray[numpy.bool], tuple[int, float]]
 
 # --- [SAMPLING] -------------------------------------------------------------------------
 
 
-def _extend(values: _Plane, dimensions: int) -> _Plane:
+def _extend[T: numpy.intp | numpy.float32 | numpy.float64](values: NDArray[T], dimensions: int) -> NDArray[T]:
     return values.reshape((*values.shape, *((1,) * dimensions)))
 
 
-def _coordinates(grid: PatchPlan, placement: Placement, pixels: _Pixels) -> _Coordinates:
-    rows, columns = grid.target.shape
-    height, width = grid.patch_shape
-    row, column = pixels
-    y, x = placement.origin
-    offset = numpy.stack((numpy.mod(column - x, columns) - (width - 1) / 2, (height - 1) / 2 - numpy.mod(row - y, rows)), axis=-1) * grid.target.step
-    source = grid.sources[placement.source]
-    step = source.step * (1.0, -1.0)
-    center = (numpy.asarray(placement.source_center) - (source.bounds.left, source.bounds.top)) / step - 0.5
-    donor = offset @ placement.jacobian.T / step + center
-    integer = numpy.rint(donor)
-    donor = numpy.where(abs(donor - integer) <= 8 * numpy.spacing(float(max(source.shape))), integer, donor)
-    return donor[..., 1], donor[..., 0]
-
-
-def _nearest(coordinates: _Coordinates) -> _Pixels:
-    row, column = coordinates
-    return numpy.floor(row + 0.5).astype(numpy.intp), numpy.floor(column + 0.5).astype(numpy.intp)
-
-
-def _corners(coordinates: _Coordinates) -> tuple[_Pixels, _Pixels]:
-    row, column = coordinates
-    return (numpy.floor(row).astype(numpy.intp), numpy.floor(column).astype(numpy.intp)), (numpy.ceil(row).astype(numpy.intp), numpy.ceil(column).astype(numpy.intp))
-
-
-def _interpolate(plane: _Plane, coordinates: _Coordinates) -> _Plane:
-    row, column = coordinates
-    (top, left), (bottom, right) = _corners(coordinates)
-    if numpy.array_equal(left, right) and numpy.array_equal(top, bottom):
-        return plane[top, left]
-    u, v = (_extend((position - start).astype(plane.dtype), plane.ndim - 2) for position, start in ((column, left), (row, top)))
-    along_top = (1.0 - u) * plane[top, left] + u * plane[top, right]
-    along_bottom = (1.0 - u) * plane[bottom, left] + u * plane[bottom, right]
-    return (1.0 - v) * along_top + v * along_bottom
-
-
-def _groups(grid: PatchPlan, placements: Sequence[Placement], owners: NDArray[numpy.int32], pixels: _Pixels) -> Iterator[tuple[tuple[NDArray[numpy.intp], ...], Placement, _Coordinates]]:
-    flat = owners.ravel()
-    active = numpy.flatnonzero(flat >= 0)
-    order = active[numpy.argsort(flat[active], stable=True)]
-    owner = flat[order]
-    for start, end in pairwise(numpy.append(numpy.flatnonzero(numpy.diff(owner, prepend=-1)), len(owner))):
-        placement = placements[owner[start]]
-        selected = numpy.unravel_index(order[start:end], owners.shape)
-        yield selected, placement, _coordinates(grid, placement, (pixels[0][selected], pixels[1][selected]))
+def _covectors(values: _Plane, placement: Placement) -> _Plane:
+    return values @ placement.jacobian.astype(values.dtype)
 
 
 def _rotate_axes(values: _Plane, placement: Placement) -> _Plane:
@@ -240,84 +209,158 @@ def _rotate_axes(values: _Plane, placement: Placement) -> _Plane:
     return values @ (rotation @ rotation)
 
 
-def _bands(source: Exemplar) -> _Bands:
-    features = source.features[..., None] if source.features.ndim == 2 else source.features
-    return features, source.height, source.axes
+def _chunks(indices: _Indices, shape: tuple[int, int], taps: int) -> Iterator[_Pixels]:
+    capacity = max(1, 2**17 // taps)
+    for start in range(0, len(indices), capacity):
+        row, column = numpy.unravel_index(indices[start : start + capacity], shape)
+        yield row, column
+
+
+def _coordinates(grid: PatchPlan, placement: Placement, pixels: _Pixels) -> _Coordinates:
+    bounds = grid.sources[placement.source]
+    shape = numpy.asarray(grid.target.shape)
+    half = (numpy.asarray(placement.shape or grid.patch_shape) - 1) / 2
+    local = (numpy.stack(pixels, axis=-1) - placement.origin - half + shape / 2) % shape - shape / 2
+    metric = local[..., ::-1] * grid.target.step * (1.0, -1.0)
+    center = numpy.asarray(placement.source_center) - (bounds.bounds.left, bounds.bounds.top)
+    donor = (metric @ placement.jacobian.T + center) / (bounds.step * (1.0, -1.0)) - 0.5
+    integer = numpy.rint(donor)
+    donor = numpy.where(abs(donor - integer) <= 8 * numpy.spacing(float(max(bounds.shape))), integer, donor)
+    return donor[..., 1], donor[..., 0]
+
+
+def _offsets(grid: PatchPlan, placement: Placement) -> NDArray[numpy.float64]:
+    source = grid.sources[placement.source]
+    basis = placement.jacobian * (grid.target.step * (1.0, -1.0))
+    footprint = (basis / (source.step * (1.0, -1.0))[:, None])[::-1, ::-1]
+    count = numpy.maximum(1, numpy.ceil(numpy.linalg.norm(footprint, axis=0) - 8 * numpy.spacing(1.0)).astype(numpy.intp))
+    coverage = tuple((numpy.arange(length) + 0.5) / length - 0.5 for length in count)
+    return numpy.stack(numpy.meshgrid(*coverage, indexing="ij"), axis=-1).reshape(-1, 2) @ footprint.T
+
+
+def _nearest(row: NDArray[numpy.float64], column: NDArray[numpy.float64]) -> _Pixels:
+    return numpy.floor(row + 0.5).astype(numpy.intp), numpy.floor(column + 0.5).astype(numpy.intp)
+
+
+def _taps(coordinates: _Coordinates, offsets: NDArray[numpy.float64], shape: tuple[int, ...]) -> _Coordinates:
+    row, column = coordinates
+    y = numpy.clip(row + _extend(offsets[:, 0], row.ndim), 0, shape[0] - 1)
+    x = numpy.clip(column + _extend(offsets[:, 1], column.ndim), 0, shape[1] - 1)
+    return y, x
+
+
+def _dominant[T: _Category](plane: NDArray[T], coordinates: _Coordinates, offsets: NDArray[numpy.float64]) -> NDArray[T]:
+    row, column = coordinates
+    center = plane[_nearest(numpy.clip(row, 0, plane.shape[0] - 1), numpy.clip(column, 0, plane.shape[1] - 1))]
+    if len(offsets) == 1:
+        return center
+    values = plane[_nearest(*_taps(coordinates, offsets, plane.shape))]
+    values.sort(axis=0)
+    ordinal = _extend(numpy.arange(len(values)), values.ndim - 1)
+    changes = numpy.concatenate((numpy.ones_like(values[:1], dtype=numpy.bool), values[1:] != values[:-1]))
+    counts = ordinal - numpy.maximum.accumulate(numpy.where(changes, ordinal, 0), axis=0) + 1
+    mode = numpy.argmax(counts, axis=0, keepdims=True)
+    preferred = numpy.max(numpy.where(values == center, counts, 0), axis=0) == numpy.max(counts, axis=0)
+    return numpy.where(preferred, center, numpy.take_along_axis(values, mode, axis=0)[0])
+
+
+def _filtered(plane: _Plane, coordinates: _Coordinates, offsets: NDArray[numpy.float64]) -> _Plane:
+    row, column = coordinates
+
+    def translated(top: NDArray[numpy.float64], left: NDArray[numpy.float64]) -> _Plane:
+        a, b = numpy.floor(top).astype(numpy.intp), numpy.floor(left).astype(numpy.intp)
+        c, d = numpy.ceil(top).astype(numpy.intp), numpy.ceil(left).astype(numpy.intp)
+        u, v = (_extend((position - base).astype(plane.dtype), plane.ndim - 2) for position, base in ((left, b), (top, a)))
+        return ((1 - u) * plane[a, b] + u * plane[a, d]) * (1 - v) + ((1 - u) * plane[c, b] + u * plane[c, d]) * v
+
+    if len(offsets) == 1:
+        return translated(numpy.clip(row, 0, plane.shape[0] - 1), numpy.clip(column, 0, plane.shape[1] - 1))
+    capacity = max(1, 2**17 // max(1, row.size))
+    total = numpy.zeros((*row.shape, *plane.shape[2:]), dtype=plane.dtype)
+    for start in range(0, len(offsets), capacity):
+        total += translated(*_taps(coordinates, offsets[start : start + capacity], plane.shape)).sum(axis=0)
+    return numpy.divide(total, len(offsets), out=total)
 
 
 def _capture(source: Exemplar) -> _Capture:
-    features, height, _ = _bands(source)
-    support = numpy.isfinite(features).all(axis=-1) & (numpy.isfinite(height) if height is not None else True)
-    valid = support & (source.valid if source.valid is not None else True) & (~source.excluded if source.excluded is not None else True)
-    return _Capture(source=source, valid=numpy.asarray(valid, dtype=numpy.bool))
+    features = source.features.reshape((*source.raster.shape, -1))
+    valid = numpy.isfinite(features).all(axis=-1) & (source.valid if source.valid is not None else True) & (~source.excluded if source.excluded is not None else True)
+    missing = None if valid.all() else numpy.pad(~valid, ((1, 0), (1, 0))).cumsum(axis=0, dtype=numpy.int32).cumsum(axis=1, dtype=numpy.int32)
+    return _Capture(source=source, features=features, support=valid, missing=missing)
 
 
-def _reduced(capture: _Capture, pitch: _Plane, stride: int) -> tuple[_Bands, NDArray[numpy.intp]]:
-    features, height, axes = _bands(capture.source)
-    increments = numpy.maximum(1, numpy.floor(stride * (pitch / capture.source.raster.step)[::-1]).astype(numpy.intp))
-    rows, columns = increments
-    window = numpy.s_[::rows, ::columns]
-    sigma = tuple(increments * (increments > 1) / 2.0)
+def _support(capture: _Capture, positions: _Coordinates, offsets: NDArray[numpy.float64]) -> _Mask:
+    lower, upper = offsets.min(axis=0), offsets.max(axis=0)
+    height, width = capture.source.raster.shape
+    tolerance = 8 * numpy.spacing(float(max(height, width)))
+    row, column = positions
+    a, b = row + lower[0], column + lower[1]
+    c, d = row + upper[0], column + upper[1]
+    inside = numpy.asarray((a >= -tolerance) & (b >= -tolerance) & (c <= height - 1 + tolerance) & (d <= width - 1 + tolerance), dtype=numpy.bool)
+    if (area := capture.missing) is None:
+        return inside
+    top = numpy.floor(numpy.clip(a + tolerance, 0, height - 1)).astype(numpy.intp)
+    left = numpy.floor(numpy.clip(b + tolerance, 0, width - 1)).astype(numpy.intp)
+    bottom = numpy.ceil(numpy.clip(c - tolerance, 0, height - 1)).astype(numpy.intp) + 1
+    right = numpy.ceil(numpy.clip(d - tolerance, 0, width - 1)).astype(numpy.intp) + 1
+    inside &= area[bottom, right] + area[top, left] == area[bottom, left] + area[top, right]
+    return inside
 
-    def reduced(plane: _Plane | None) -> _Plane | None:
-        if plane is None or rows == columns == 1:
-            return plane
-        measured = numpy.isfinite(plane) & capture.valid.reshape((*capture.valid.shape, *((1,) * (plane.ndim - 2))))
-        values = gaussian_filter(numpy.where(measured, plane, 0.0), sigma, axes=(0, 1), mode="nearest")[window]
-        weight = gaussian_filter(measured, sigma, axes=(0, 1), mode="nearest", output=numpy.float32)[window]
-        return numpy.divide(values, weight, out=numpy.full_like(values, numpy.nan), where=weight > 0.0)
 
-    coarse_features = reduced(features)
-    return (features if coarse_features is None else coarse_features, reduced(height), reduced(axes)), increments
-
-
-def _read(capture: _Capture, placement: Placement, coordinates: _Coordinates, reduced: tuple[_Bands, NDArray[numpy.intp]] | None) -> tuple[_Plane, _Plane, _Plane, NDArray[numpy.int32], NDArray[numpy.bool]]:
-    row, column = coordinates
-    height, width = capture.valid.shape
-    safe = numpy.clip(row, 0.0, height - 1), numpy.clip(column, 0.0, width - 1)
-    (top, left), (bottom, right) = _corners(safe)
-    valid = (row == safe[0]) & (column == safe[1]) & capture.valid[top, left] & capture.valid[top, right] & capture.valid[bottom, left] & capture.valid[bottom, right]
-    (features, relief, axes), increments = reduced or (_bands(capture.source), (1, 1))
-    point = numpy.minimum(safe[0] / increments[0], features.shape[0] - 1), numpy.minimum(safe[1] / increments[1], features.shape[1] - 1)
-    phase = capture.source.phase
+def _observe(grid: PatchPlan, captures: tuple[_Capture, ...], placement: Placement, pixels: _Pixels) -> tuple[_Plane, _Plane, _Plane, _Phase, _Mask]:
+    capture = captures[placement.source]
+    source = capture.source
+    point = _coordinates(grid, placement, pixels)
+    offsets = _offsets(grid, placement)
+    valid = _support(capture, point, offsets)
+    phases = numpy.full(valid.shape, -1, dtype=numpy.int32) if source.phase is None else _dominant(source.phase, point, offsets)
     return (
-        _interpolate(features, point),
-        _interpolate(relief, point) + placement.datum if relief is not None else numpy.full(row.shape, numpy.nan, dtype=numpy.float32),
-        _rotate_axes(_interpolate(axes, point), placement) if axes is not None else numpy.zeros((*row.shape, 2), dtype=numpy.float32),
-        phase[_nearest(safe)] if phase is not None else numpy.full(row.shape, -1, dtype=numpy.int32),
+        _filtered(capture.features, point, offsets),
+        _filtered(source.height, point, offsets) + placement.datum if source.height is not None else numpy.full(valid.shape, numpy.nan, dtype=numpy.float32),
+        _rotate_axes(_filtered(source.axes, point, offsets), placement) if source.axes is not None else numpy.zeros((*valid.shape, 2), dtype=numpy.float32),
+        phases,
         valid,
     )
+
+
+def _groups(owners: _Phase) -> Iterator[tuple[int, _Indices]]:
+    flat = owners.ravel()
+    active = numpy.flatnonzero(flat >= 0)
+    order = active[numpy.argsort(flat[active], stable=True)]
+    owner = flat[order]
+    return ((int(owner[start]), order[start:end]) for start, end in pairwise(numpy.append(numpy.flatnonzero(numpy.diff(owner, prepend=-1)), len(owner))))
 
 
 # --- [PLACEMENT] ------------------------------------------------------------------------
 
 
 def _extent(capture: _Capture) -> NDArray[numpy.float64]:
-    source = capture.source
-    stride = numpy.asarray([max(1, extent // 128) for extent in source.raster.shape], dtype=numpy.intp)
-    window = numpy.s_[:: stride[0], :: stride[1]]
-    support = capture.valid[window]
-    cropped = support.nonzero()
-    if not cropped[0].size:
-        return source.raster.step
-    crop = tuple(numpy.s_[int(axis.min()) : int(axis.max()) + 1] for axis in cropped)
-    valid = support[crop]
-    features, height, _ = _bands(source)
-    bands = (features[window][crop],) if height is None else (features[window][crop], height[window][crop][..., None])
-    values = numpy.concatenate(bands, axis=-1)
-    center = numpy.mean(values[valid], axis=0, dtype=numpy.float64)
-    scaled = numpy.where(valid[..., None], (values - center) / numpy.maximum(numpy.std(values[valid], axis=0), numpy.finfo(numpy.float32).eps), 0.0)
+    raster = capture.source.raster
+    step = numpy.maximum(1, numpy.asarray(raster.shape) // 128)
+    sampled = numpy.s_[:: step[0], :: step[1]]
+    valid = capture.support[sampled]
+    values = capture.features[sampled]
+    if capture.source.height is not None:
+        relief = capture.source.height[sampled][..., None]
+        values = numpy.concatenate((values, relief), axis=-1)
+    finite = valid[..., None] & numpy.isfinite(values)
+    measured = numpy.where(finite, values, 0.0)
+    size = numpy.maximum(1, finite.sum(axis=(0, 1)))
+    centered = numpy.where(finite, measured - measured.sum(axis=(0, 1)) / size, 0.0)
+    normalized = centered / numpy.maximum(numpy.sqrt((centered**2).sum(axis=(0, 1)) / size), numpy.finfo(numpy.float32).eps)
 
     def length(axis: int) -> float:
-        size = scaled.shape[axis]
-        transform = next_fast_len(2 * size - 1, real=True)
-        pairs = irfft(numpy.sum(abs(rfft(valid, n=transform, axis=axis)) ** 2, axis=1 - axis), n=transform)[:size]
-        energy = irfft(numpy.sum(abs(rfft(scaled, n=transform, axis=axis)) ** 2, axis=(1 - axis, 2)), n=transform)[:size]
-        crossings = numpy.flatnonzero((energy[1:] * pairs[0] <= energy[0] * pairs[1:] / math.e) & (pairs[1:] >= pairs[0] / 4.0))
-        lag = next(iter(crossings), size // 4) + 1
-        return float(numpy.clip(4 * lag, max(1, size // 8), max(1, size // 2)))
+        count = valid.shape[axis]
+        supported = numpy.flatnonzero(numpy.any(valid, axis=1 - axis))
+        extent = int(numpy.ptp(supported)) + 1 if len(supported) else 1
+        transform = next_fast_len(2 * count - 1, real=True)
+        pairs = irfft(numpy.sum(abs(rfft(finite, n=transform, axis=axis)) ** 2, axis=(1 - axis, 2)), n=transform)[:count]
+        energy = irfft(numpy.sum(abs(rfft(normalized, n=transform, axis=axis)) ** 2, axis=(1 - axis, 2)), n=transform)[:count]
+        crossing = numpy.flatnonzero((energy[1:] * pairs[0] <= energy[0] * pairs[1:] / math.e) & (pairs[1:] >= pairs[0] / 4))
+        lag = next(iter(crossing), extent // 4) + 1
+        return float(numpy.clip(4 * lag, max(1, extent // 8), max(1, extent // 2)))
 
-    return source.raster.step * stride[::-1] * (length(1), length(0))
+    return numpy.asarray(raster.step * step[::-1] * (length(1), length(0)), dtype=numpy.float64)
 
 
 def _positions(grid: PatchPlan, overlap: float, generator: numpy.random.Generator) -> Iterator[tuple[int, int]]:
@@ -331,218 +374,409 @@ def _positions(grid: PatchPlan, overlap: float, generator: numpy.random.Generato
     return iter(dict.fromkeys((int(row), int(column)) for row, column in generator.permutation(origins)))
 
 
-def _donors(grid: PatchPlan, captures: tuple[_Capture, ...]) -> tuple[_Proposal, ...]:
-    half = (numpy.asarray(grid.patch_shape[::-1]) - 1) * grid.target.step / 2.0
+def _donors(grid: PatchPlan, captures: tuple[_Capture, ...]) -> tuple[tuple[Placement, _Indices, tuple[float, float], float], ...]:
+    box = (numpy.asarray(grid.patch_shape[::-1]) - 1) * grid.target.step / 2
 
-    def region(index: int, angle: float, capture: _Capture) -> _Proposal | None:
-        source = capture.source.raster
-        initial = Placement(source=index, orientation=angle, origin=(0, 0), source_center=(0.0, 0.0))
-        step = source.step * (1.0, -1.0)
-        margin = abs(initial.jacobian) @ half / source.step
-        phase = (initial.jacobian @ (half * (-1.0, 1.0)) / step) % 1.0
-        phase = numpy.where(numpy.isclose(phase, 1.0, rtol=0.0, atol=8 * numpy.spacing(float(max(source.shape)))), 0.0, phase)
-        first = numpy.ceil(margin + phase - 8 * numpy.spacing(float(max(source.shape)))).astype(numpy.intp)
-        last = numpy.floor(numpy.asarray(source.shape[::-1]) - 1 + phase - margin + 8 * numpy.spacing(float(max(source.shape)))).astype(numpy.intp)
-        left, top = first - (phase > 0.5)
-        right, bottom = last - (phase > 0.5) + 1
-        eligible = capture.valid[max(0, top) : max(0, bottom), max(0, left) : max(0, right)]
-        cumulative = numpy.append(0, numpy.cumsum(numpy.count_nonzero(eligible, axis=1)))
+    def region(index: int, angle: float, capture: _Capture) -> tuple[Placement, _Indices, tuple[float, float], float]:
+        raster = capture.source.raster
+        place = Placement(source=index, origin=(0, 0), source_center=(0.0, 0.0), orientation=angle)
+        signed_step = raster.step * (1.0, -1.0)
+        phase = -(place.jacobian @ (box * (-1.0, 1.0))) / signed_step
+        phase -= numpy.rint(phase)
+        radius = (abs(place.jacobian) @ box / raster.step)[::-1] + abs(_offsets(grid, place)).max(axis=0)
+        stride = numpy.maximum(1, numpy.asarray(raster.shape) // 256)
+        rows, columns = numpy.nonzero(capture.support[:: stride[0], :: stride[1]])
+        center = rows * stride[0], columns * stride[1]
+        candidates = numpy.ravel_multi_index(center, raster.shape)
+        coordinates = center[0] + phase[1], center[1] + phase[0]
+        complete = candidates[_support(capture, coordinates, numpy.stack((-radius, radius)))]
+        eligible = complete if len(complete) else candidates
+        weight = len(eligible) * float(numpy.prod(raster.step * stride[::-1])) * capture.source.weight / len(set(capture.source.orientations))
+        return place, eligible, (float(phase[0]), float(phase[1])), weight
 
-        def sampled(generator: numpy.random.Generator, origin: tuple[int, int]) -> Placement:
-            ordinal = generator.integers(cumulative[-1])
-            row = numpy.searchsorted(cumulative, ordinal, side="right") - 1
-            column = numpy.flatnonzero(eligible[row])[ordinal - cumulative[row]]
-            x, y = (numpy.asarray((column, row), dtype=numpy.float64) + first - phase + 0.5) * step
-            return msgspec.structs.replace(initial, origin=origin, source_center=(float(x) + source.bounds.left, float(y) + source.bounds.top))
-
-        return sampled if cumulative[-1] else None
-
-    return tuple(donor for index, capture in enumerate(captures) for angle in capture.source.orientations if (donor := region(index, angle, capture)) is not None)
+    return tuple(value for index, capture in enumerate(captures) for angle in dict.fromkeys(capture.source.orientations) if (value := region(index, angle, capture))[-1] > 0)
 
 
-def _pixels(grid: PatchPlan, origin: tuple[int, int], stride: int = 1, halo: tuple[int, int] = (0, 0)) -> _Pixels:
-    rows, columns = (numpy.mod(numpy.arange(start - rim, start + length + rim, stride), extent) for start, length, extent, rim in zip(origin, grid.patch_shape, grid.target.shape, halo, strict=True))
-    shape = (len(rows), len(columns))
-    return numpy.broadcast_to(rows[:, None], shape), numpy.broadcast_to(columns, shape)
+def _pixels(grid: PatchPlan, origin: tuple[int, int], shape: tuple[int, int], stride: int = 1, halo: tuple[int, int] = (0, 0)) -> _Pixels:
+    rows, columns = (numpy.mod(numpy.arange(start - rim, start + length + rim, stride), extent) for start, length, extent, rim in zip(origin, shape, grid.target.shape, halo, strict=True))
+    return numpy.broadcast_arrays(rows[:, None], columns)
 
 
-def _proposals(
-    grid: PatchPlan, origin: tuple[int, int], owners: NDArray[numpy.int32], placements: Sequence[Placement], donors: tuple[_Proposal, ...], generator: numpy.random.Generator, count: int
-) -> tuple[Placement, ...]:
-    def continued(placement: Placement) -> Placement:
-        shape = numpy.asarray(grid.target.shape)
-        delta = ((numpy.asarray(origin) - placement.origin + shape // 2) % shape - shape // 2)[::-1] * (1.0, -1.0) * grid.target.step
-        x, y = numpy.asarray(placement.source_center) + placement.jacobian @ delta
-        return msgspec.structs.replace(placement, origin=origin, source_center=(float(x), float(y)))
-
-    lottery = numpy.concatenate((generator.permutation(len(donors))[:count], generator.integers(len(donors), size=max(0, count - len(donors)))))
-    random = (donors[index](generator, origin) for index in lottery)
-    coherent = (continued(placements[index]) for index in numpy.unique(owners) if index >= 0)
-    return tuple(dict.fromkeys((*random, *coherent)))
+def _continue(grid: PatchPlan, placement: Placement, origin: tuple[int, int]) -> Placement:
+    shape = numpy.asarray(grid.target.shape)
+    displacement = numpy.asarray(origin) - placement.origin + (numpy.asarray(grid.patch_shape) - (placement.shape or grid.patch_shape)) / 2
+    detail = ((displacement + shape / 2) % shape - shape / 2)[::-1] * (1.0, -1.0) * grid.target.step
+    x, y = numpy.asarray(placement.source_center) + placement.jacobian @ detail
+    return msgspec.structs.replace(placement, origin=origin, source_center=(float(x), float(y)), shape=None)
 
 
-def _reuse(grid: PatchPlan, placement: Placement) -> Iterator[tuple[tuple[int, int, int], float]]:
-    x, y = numpy.asarray(placement.source_center) / (numpy.asarray(grid.patch_shape[::-1]) * grid.target.step / 2.0)
-    i, j = math.floor(x), math.floor(y)
-    return (((placement.source, i + a, j + b), float(u * v)) for (a, u), (b, v) in product(enumerate((1 - (x - i), x - i)), enumerate((1 - (y - j), y - j))))
+def _reuse(grid: PatchPlan, placement: Placement) -> tuple[int, int, int]:
+    x, y = numpy.floor(numpy.asarray(placement.source_center) / (numpy.asarray(grid.patch_shape[::-1]) * grid.target.step / 2))
+    return placement.source, int(x), int(y)
 
 
-# --- [SYNTHESIS] ------------------------------------------------------------------------
+def _angle(left: _Plane, right: _Plane) -> _Plane:
+    clean_left, clean_right = (numpy.where(numpy.isfinite(values), values, 0.0) for values in (left, right))
+    a, b = (numpy.linalg.norm(values, axis=-1, keepdims=True) for values in (clean_left, clean_right))
+    weight = numpy.maximum(numpy.maximum(a, b), numpy.finfo(numpy.float32).eps)
+    mismatch = numpy.asarray(numpy.linalg.vector_norm(clean_left * (b / weight) - clean_right * (a / weight), axis=-1), dtype=numpy.float64)
+    uncovered = numpy.not_equal(numpy.equal(a[..., 0], 0.0), numpy.equal(b[..., 0], 0.0))
+    mismatch += numpy.where(uncovered, 0.5 * weight[..., 0], 0.0)
+    return mismatch
 
 
 def _rank(
     settings: Synthesis,
     grid: PatchPlan,
     captures: tuple[_Capture, ...],
-    reduced: tuple[tuple[_Bands, NDArray[numpy.intp]] | None, ...],
     placements: Sequence[Placement],
     candidates: tuple[Placement, ...],
     scale: _Plane,
     usage: Mapping[tuple[int, int, int], float],
-    guide: _Plane | None,
+    guide: _Plane,
+    flow: _Plane,
+    phase: _Phase,
+    active: _Mask,
     stride: int,
     *,
-    locked: bool,
+    locked: bool = False,
 ) -> _Match:
-    spacing = grid.target.step[::-1]
-    channel_count = len(scale) - 1
-    normalization = math.sqrt(channel_count)
-
-    def shortlist(choices: tuple[Placement, ...], stride: int, count: int) -> list[_Match]:
-        pixels = _pixels(grid, choices[0].origin, stride)
+    def shortlist(choices: tuple[Placement, ...], pitch: int, count: int) -> list[_Match]:
+        pixels = _pixels(grid, choices[0].origin, choices[0].shape or grid.patch_shape, pitch)
         owners = grid.ownership[pixels]
-        feature = numpy.full((*owners.shape, channel_count), numpy.nan, dtype=numpy.float64)
-        height = numpy.full(owners.shape, numpy.nan, dtype=numpy.float64)
-        axes = numpy.zeros((*owners.shape, 2), dtype=numpy.float64)
-        phase = numpy.full(owners.shape, -1, dtype=numpy.int32)
-        for selected, placement, coordinates in _groups(grid, placements, owners, pixels):
-            source = placement.source
-            feature[selected], height[selected], axes[selected], phase[selected], _ = _read(captures[source], placement, coordinates, reduced[source] if stride > 1 else None)
         held = owners >= 0
-        desired = None if guide is None else (guide[..., None] if guide.ndim == 2 else guide)[pixels]
+        feature = numpy.zeros((*owners.shape, len(scale) - 1), dtype=numpy.float32)
+        height = numpy.full(owners.shape, numpy.nan)
+        axes = numpy.zeros((*owners.shape, 2), dtype=numpy.float32)
+        phases = numpy.full(owners.shape, -1, dtype=numpy.int32)
+        for index, indices in _groups(owners):
+            rows, columns = numpy.unravel_index(indices, owners.shape)
+            selected = rows, columns
+            feature[selected], height[selected], axes[selected], phases[selected], _ = _observe(grid, captures, placements[index], (pixels[0][selected], pixels[1][selected]))
+        want, direction, required, requested = guide[pixels], flow[pixels], phase[pixels], active[pixels]
+        measured = numpy.isfinite(want)
+        samples = numpy.sqrt(numpy.maximum(1, measured.sum(axis=-1)))
+        old = numpy.linalg.norm(numpy.where(measured & held[..., None], (feature - want) / scale[:-1], 0.0), axis=-1) / samples
+        old += _angle(axes, direction) * numpy.any(direction, axis=-1)
 
-        def proposed(placement: Placement) -> _Match:
-            source = placement.source
-            observed, relief, orientation, identities, valid = _read(captures[source], placement, _coordinates(grid, placement, pixels), reduced[source] if stride > 1 else None)
-            overlap = held & valid
-            measured = overlap & numpy.isfinite(height) & numpy.isfinite(relief)
+        def proposed(place: Placement) -> _Match:
+            observed, relief, orientation, identities, support = _observe(grid, captures, place, pixels)
+            compatible = (required < 0) | (required == identities)
+            same = (phases == identities) | (phases < 0) | (identities < 0)
+            valid = requested & support & compatible & same
+            shared = held & valid
+            known = shared & numpy.isfinite(height) & numpy.isfinite(relief)
             difference = height - relief
-            datum = placement.datum + (float(numpy.median(difference[measured])) if settings.align_heights and not locked and measured.any() else 0.0)
-            descriptor = numpy.where(overlap[..., None], (observed - feature) / scale[:-1], 0.0)
-            delta = numpy.where(measured, (difference - datum + placement.datum) / scale[-1], 0.0)
-            axis = numpy.where(numpy.isfinite(orientation).all(axis=-1, keepdims=True), orientation, 0.0)
-            reference_axis = numpy.where(numpy.isfinite(axes).all(axis=-1, keepdims=True), axes, 0.0)
-            length = numpy.linalg.norm(axis, axis=-1, keepdims=True)
-            confidence = numpy.linalg.norm(reference_axis, axis=-1, keepdims=True)
-            angular = (axis * confidence - reference_axis * length) / numpy.maximum(numpy.maximum(length, confidence), numpy.finfo(numpy.float32).eps)
-            directional = numpy.linalg.norm(angular, axis=-1)
-            compatible = (phase < 0) | (identities < 0) | (phase == identities)
-
-            def gradient_error(axis: int) -> _Plane:
-                covered, known = (numpy.moveaxis(mask, axis, 0) for mask in (overlap, measured))
-                gradient = numpy.linalg.norm(numpy.diff(numpy.moveaxis(descriptor, axis, 0), axis=0), axis=-1) / normalization
-                slope = abs(numpy.diff(numpy.moveaxis(delta, axis, 0), axis=0)) * (known[:-1] & known[1:])
-                edge = (gradient + slope) * (covered[:-1] & covered[1:]) * min(spacing) / (2.0 * stride * spacing[axis])
-                return numpy.moveaxis(numpy.pad(edge, ((1, 0), (0, 0))) + numpy.pad(edge, ((0, 1), (0, 0))), 0, axis)
-
-            error = numpy.linalg.norm(descriptor, axis=-1) / normalization + abs(delta) + numpy.where(overlap, directional + ~compatible, 0.0) + gradient_error(0) + gradient_error(1)
-            preference = numpy.zeros_like(error)
-            target_loss = 0.0
-            if desired is not None:
-                available = numpy.isfinite(desired)
-                denominator = numpy.sqrt(numpy.maximum(1, available.sum(axis=-1)))
-                new = numpy.linalg.norm(numpy.where(available & valid[..., None], (observed - desired) / scale[:-1], 0.0), axis=-1) / denominator
-                old = numpy.linalg.norm(numpy.where(available & held[..., None], (feature - desired) / scale[:-1], 0.0), axis=-1) / denominator
-                preference = (new - old) * settings.guide_weight
-                target_loss = float(new.sum()) * settings.guide_weight / max(1, int(numpy.count_nonzero(valid)))
-            repetitions = sum(usage.get(cell, 0.0) * weight for cell, weight in _reuse(grid, placement))
-            loss = float(error.sum()) / max(1, int(numpy.count_nonzero(overlap))) + target_loss + settings.reuse * math.log1p(repetitions) + 1.0 - float(valid.mean())
-            rank = int(numpy.count_nonzero(~held & ~valid)), loss
-            return msgspec.structs.replace(placement, datum=datum), valid, error.astype(numpy.float32), preference.astype(numpy.float32), compatible, rank
+            adjustment = float(numpy.median(difference[known])) if settings.align_heights and not locked and known.any() else 0.0
+            descriptor = numpy.where(shared[..., None], (observed - feature) / scale[:-1], 0.0)
+            delta = numpy.where(known, (difference - adjustment) / scale[-1], 0.0)
+            error = numpy.linalg.norm(descriptor, axis=-1) / math.sqrt(len(scale) - 1) + abs(delta)
+            error += numpy.where(shared, _angle(axes, orientation) + 0.25 * (phases != identities), 0.0)
+            for axis, spacing in enumerate(grid.target.step[::-1]):
+                covered, leveled = (numpy.moveaxis(mask, axis, 0) for mask in (shared, known))
+                texture = numpy.linalg.norm(numpy.diff(numpy.moveaxis(descriptor, axis, 0), axis=0), axis=-1) / math.sqrt(len(scale) - 1)
+                relief_slope = abs(numpy.diff(numpy.moveaxis(delta, axis, 0), axis=0)) * (leveled[:-1] & leveled[1:])
+                edge = (texture + relief_slope) * (covered[:-1] & covered[1:]) * min(grid.target.step) / (2 * pitch * spacing)
+                before, after = (numpy.moveaxis(error, axis, 0)[section] for section in (numpy.s_[:-1], numpy.s_[1:]))
+                before += edge
+                after += edge
+            new = numpy.linalg.norm(numpy.where(measured & valid[..., None], (observed - want) / scale[:-1], 0.0), axis=-1) / samples
+            new += _angle(orientation, direction) * numpy.any(direction, axis=-1) * valid
+            preference = (new - old) * settings.guide_weight
+            repeated = settings.reuse * math.log1p(usage.get(_reuse(grid, place), 0.0))
+            loss = float(error.sum()) / max(1, int(shared.sum())) + settings.guide_weight * float(new.sum()) / max(1, int(valid.sum())) + repeated
+            gaps = int(numpy.count_nonzero(requested & ~held & ~valid))
+            return msgspec.structs.replace(place, datum=place.datum + adjustment), valid, error, preference, identities, (gaps, loss)
 
         return nsmallest(count, map(proposed, choices), key=lambda entry: entry[-1])
 
-    choices = tuple(entry[0] for entry in shortlist(candidates, stride, 4)) if stride > 1 and not locked else candidates
+    choices = tuple(entry[0] for entry in shortlist(candidates, stride, 4)) if stride > 1 and len(candidates) > 4 else candidates
     return shortlist(choices, 1, 1)[0]
 
 
-def _solve(settings: Synthesis, target: Raster, exemplars: tuple[Exemplar, ...], guide: _Plane | None, locks: Mapping[int, Placement], protected: NDArray[numpy.bool] | None) -> Outcome[PatchPlan]:
+# --- [SYNTHESIS] ------------------------------------------------------------------------
+
+
+def _correspondence(grid: PatchPlan, captures: tuple[_Capture, ...], placements: list[Placement], identities: _Phase, pinned: _Mask, feather: float) -> PatchPlan:
+    grid.ownership.setflags(write=False)
+    indexed = dict(_groups(grid.ownership))
+    empty = numpy.empty(0, dtype=numpy.intp)
+    primary = tuple(indexed.get(index, empty) for index in range(len(placements)))
+    if feather == 0.0:
+        return msgspec.structs.replace(grid, placements=tuple(placements), _primary=primary)
+
+    def contributors() -> Iterator[_Seam]:
+        halo = tuple(map(int, numpy.ceil(feather / grid.target.step[::-1]) + 1))
+        for index, place in enumerate(placements):
+            if not len(primary[index]):
+                continue
+            shape = place.shape or grid.patch_shape
+            pixels = _pixels(grid, place.origin, shape, halo=halo)
+            nearest = grid.ownership[pixels]
+            distance = distance_transform_edt(nearest != index, sampling=grid.target.step[::-1])
+            ramp = numpy.clip(1 - (distance - min(grid.target.step) / 2) / feather, 0.0, 1.0)
+            candidate = (ramp > 0.0) & (nearest >= 0) & (nearest != index) & ~pinned[pixels]
+            selected = pixels[0][candidate], pixels[1][candidate]
+            capture = captures[place.source]
+            mapped = _coordinates(grid, place, selected)
+            offsets = _offsets(grid, place)
+            valid = _support(capture, mapped, offsets)
+            donor = capture.source.phase
+            wanted = identities[selected]
+            compatible = wanted < 0 if donor is None else wanted == _dominant(donor, mapped, offsets)
+            selected = selected[0][valid & compatible], selected[1][valid & compatible]
+            at = numpy.ravel_multi_index(selected, grid.target.shape)
+            weight = ramp[candidate][valid & compatible].astype(numpy.float32)
+            weight = weight**2 * (3 - 2 * weight)
+            if any(length > extent for length, extent in zip(nearest.shape, grid.target.shape, strict=True)):
+                at, inverse = numpy.unique(at, return_inverse=True)
+                merged = numpy.zeros(len(at), dtype=numpy.float32)
+                numpy.maximum.at(merged, inverse, weight)
+                weight = merged
+            if len(at):
+                yield index, at, weight
+
+    seams = tuple(contributors())
+    mass = numpy.ones(grid.ownership.size, dtype=numpy.float32)
+    for _, indices, weights in seams:
+        mass[indices] += weights
+    return msgspec.structs.replace(
+        grid,
+        placements=tuple(placements),
+        _primary=primary,
+        _seams=tuple((index, indices, weights / mass[indices]) for index, indices, weights in seams),
+        _normalization=numpy.reciprocal(mass).reshape(grid.target.shape),
+    )
+
+
+def _level(grid: PatchPlan, captures: tuple[_Capture, ...], placements: list[Placement], identities: _Phase, fixed: set[int]) -> list[Placement]:
+    owner = grid.ownership
+
+    def boundaries(axis: int) -> tuple[_Phase, _Phase, _Indices, _Indices]:
+        neighbor = numpy.roll(owner, -1, axis=axis)
+        compatible = identities == numpy.roll(identities, -1, axis=axis)
+        crossed = (owner >= 0) & (neighbor >= 0) & (owner != neighbor) & compatible
+        row, column = crossed.nonzero()
+        other = (row + (axis == 0)) % owner.shape[0], (column + (axis == 1)) % owner.shape[1]
+        positions = (row, column)
+        return owner[positions], neighbor[positions], numpy.ravel_multi_index(positions, owner.shape), numpy.ravel_multi_index(other, owner.shape)
+
+    left, right, first, second = (numpy.concatenate(parts) for parts in zip(*(boundaries(axis) for axis in (0, 1)), strict=True))
+    a, b = numpy.minimum(left, right), numpy.maximum(left, right)
+    order = numpy.lexsort((b, a))
+    a, b, first, second = (values[order] for values in (a, b, first, second))
+    splits = numpy.flatnonzero((numpy.diff(a, prepend=-1) != 0) | (numpy.diff(b, prepend=-1) != 0))
+
+    def equations() -> Iterator[tuple[int, int, float, float]]:
+        for start, end in pairwise(numpy.append(splits, len(a))):
+            pair = int(a[start]), int(b[start])
+            pixels = numpy.unravel_index(numpy.concatenate((first[start:end], second[start:end])), owner.shape)
+            places = tuple(placements[index] for index in pair)
+            if any(captures[place.source].source.height is None for place in places):
+                continue
+            observed = tuple(_observe(grid, captures, place, pixels) for place in places)
+            left, right = observed
+            known = left[-1] & right[-1] & (left[3] == right[3]) & numpy.isfinite(left[1]) & numpy.isfinite(right[1])
+            delta = (left[1] - right[1])[known]
+            if len(delta):
+                yield *pair, float(numpy.median(delta)), math.sqrt(len(delta))
+
+    pairs = tuple(equations())
+    if not pairs:
+        return placements
+    start, end, offset, weight = zip(*pairs, strict=True)
+    count = len(placements)
+    graph = coo_array((numpy.ones(len(pairs)), (start, end)), shape=(count, count)).tocsr()
+    components, labels = connected_components(graph, directed=False)
+    roots = numpy.full(components, count, dtype=numpy.intp)
+    numpy.minimum.at(roots, labels, numpy.arange(count))
+    rooted = numpy.isin(labels[roots], labels[list(fixed)])
+    anchored = numpy.ones(count, dtype=numpy.bool)
+    anchored[roots[~rooted]] = False
+    anchored[list(fixed)] = False
+    constraints = numpy.arange(len(pairs), dtype=numpy.intp)
+    matrix = coo_array((numpy.r_[-numpy.asarray(weight), weight], (numpy.tile(constraints, 2), numpy.r_[start, end])), shape=(len(pairs), count)).tocsr()
+    correction = numpy.zeros(count)
+    correction[anchored] = lsmr(matrix[:, anchored], numpy.asarray(offset) * weight, atol=1e-10, btol=1e-10)[0]
+    return [msgspec.structs.replace(place, datum=place.datum + float(delta)) for place, delta in zip(placements, correction, strict=True)]
+
+
+def _solve(
+    settings: Synthesis,
+    target: Raster,
+    exemplars: tuple[Exemplar, ...],
+    guide: _Plane | None,
+    axes: _Plane | None,
+    phase: _Phase | None,
+    mask: _Mask | None,
+    anchors: Sequence[tuple[Placement, _Mask]],
+    locks: Mapping[int, Placement],
+    protected: _Mask | None,
+) -> Outcome[PatchPlan]:
     if not exemplars:
         return Error(Fault.of(Reason.ABSENT, Synthesis, member="registered exemplar"))
     captures = tuple(map(_capture, exemplars))
     extent = numpy.median(tuple(map(_extent, captures)), axis=0) if settings.patch is None else numpy.asarray(settings.patch)
-    height, width = map(int, numpy.clip(numpy.rint((extent / target.step)[::-1]), 1, numpy.maximum(1, numpy.asarray(target.shape) - 1)))
+    shape = tuple(map(int, numpy.clip(numpy.rint((extent / target.step)[::-1]), 1, numpy.asarray(target.shape))))
+    height, width = shape
     ownership = numpy.full(target.shape, -1, dtype=numpy.int32)
     grid = PatchPlan(target=target, sources=tuple(source.raster for source in exemplars), patch_shape=(height, width), placements=(), ownership=ownership)
-    stride = max(1, min(height, width) // 16)
-    donors = _donors(grid, captures)
-    if not donors:
-        return Error(Fault.of(Reason.UNMET, Synthesis, member="exemplar coverage for the metric patch"))
-    reduced = tuple(_reduced(capture, target.step, stride) if stride > 1 else None for capture in captures)
+    active = numpy.broadcast_to(array=True, shape=target.shape) if mask is None else mask
+    requested = numpy.broadcast_to(-1, target.shape) if phase is None else phase
+    pinned = numpy.zeros(target.shape, dtype=numpy.bool)
+    protected = numpy.broadcast_to(array=False, shape=target.shape) if protected is None else protected
+    identities = numpy.full_like(ownership, -1)
+    channels = captures[0].features.shape[-1]
+    descriptors = numpy.broadcast_to(numpy.float32(numpy.nan), (*target.shape, channels)) if guide is None else guide.reshape((*target.shape, channels))
+    directions = numpy.broadcast_to(numpy.float32(0), (*target.shape, 2)) if axes is None else numpy.where(numpy.isfinite(axes), axes, 0.0)
+    stride = max(1, min(height, width) // 20)
+    donor_regions = _donors(grid, captures)
+    probabilities = numpy.asarray(tuple(region[-1] for region in donor_regions))
+    probabilities /= max(probabilities.sum(), numpy.finfo(numpy.float64).tiny)
+    stream = content_hash(Synthesis)
+    placements: list[Placement] = []
+    fixed_datums: set[int] = set()
+    usage: defaultdict[tuple[int, int, int], float] = defaultdict(float)
 
     def statistics(capture: _Capture) -> tuple[_Plane, float]:
-        rows, columns = numpy.maximum(1, numpy.asarray(capture.valid.shape) // 256)
+        rows, columns = numpy.maximum(1, numpy.asarray(capture.support.shape) // 128)
         window = numpy.s_[::rows, ::columns]
-        valid = capture.valid[window]
-        feature, relief, _ = _bands(capture.source)
-        sample = feature[window][valid]
-        noise = float(numpy.std(relief[window][valid], dtype=numpy.float64)) if relief is not None and valid.any() else 0.0
-        return sample, noise
+        valid = capture.support[window]
+        height = capture.source.height
+        measured = numpy.empty(0) if height is None else height[window][valid & numpy.isfinite(height[window])]
+        spread = numpy.percentile(measured, [16, 84]) if len(measured) else (0.0, 0.0)
+        return capture.features[window][valid], float(spread[1] - spread[0]) / 2
 
     features, heights = zip(*map(statistics, captures), strict=True)
     samples = numpy.concatenate(features, axis=0)
-    spread = numpy.std(samples, axis=0, dtype=numpy.float64) if len(samples) else numpy.ones(samples.shape[-1], dtype=numpy.float64)
-    epsilon = float(numpy.finfo(numpy.float32).eps)
-    scale = numpy.append(numpy.where(spread > epsilon, spread, 1.0), max(numpy.median(tuple(filter(None, heights)) or (0.0,)), epsilon))
-    previous = numpy.full_like(ownership, -1) if settings.feather > 0.0 else None
-    weights = numpy.zeros(target.shape, dtype=numpy.float32) if settings.feather > 0.0 else None
-    stream = content_hash(Synthesis)
-    usage: defaultdict[tuple[int, int, int], float] = defaultdict(float)
-    placements: list[Placement] = []
-    halo = int(target.shape[0] > 1), int(target.shape[1] > 1)
-    crop = tuple(numpy.s_[rim : -rim or None] for rim in halo)
-    pad = tuple((rim, rim) for rim in halo)
-    row, column = (numpy.arange(length) for length in grid.patch_shape)
-    center = tuple(numpy.minimum(axis, len(axis) - 1 - axis) >= min((len(axis) - 1) // 2, math.ceil(len(axis) * settings.overlap / 2)) for axis in (row, column))
-    core = center[0][:, None] & center[1]
+    spread = numpy.ptp(numpy.percentile(samples, [16, 84], axis=0), axis=0) / 2 if len(samples) else numpy.ones(channels)
+    epsilon = numpy.finfo(numpy.float32).eps
+    deviation = numpy.std(samples, axis=0) if len(samples) else numpy.ones(channels)
+    scale = numpy.append(numpy.where(spread > epsilon, spread, numpy.where(deviation > epsilon, deviation, 1.0)), max(numpy.median(tuple(filter(None, heights)) or (0.0,)), epsilon))
 
-    for index, origin in enumerate(_positions(grid, settings.overlap, rng(stream, settings.seed))):
-        lock = locks.get(index)
-        offers = (lock,) if lock is not None else _proposals(grid, origin, ownership[_pixels(grid, origin, stride)], placements, donors, rng(stream, settings.seed, index), settings.proposals)
-        placement, valid, error, preference, compatible, _ = _rank(settings, grid, captures, reduced, placements, offers, scale, usage, guide, stride, locked=lock is not None)
-        pixels = _pixels(grid, placement.origin)
-        holder = ownership[_pixels(grid, placement.origin, halo=halo)]
-        held = holder[crop]
-        old = held >= 0
-        pinned = protected[pixels] & old if protected is not None else numpy.zeros_like(old)
-        keep = old & (pinned | ~valid)
+    for anchor, region in anchors:
+        pixels = (region & active & ~pinned).nonzero()
+        if not len(pixels[0]):
+            continue
+        amount = tuple(int(numpy.max((axis - start) % extent)) + 1 for axis, start, extent in zip(pixels, anchor.origin, target.shape, strict=True))
+        place = msgspec.structs.replace(anchor, shape=anchor.shape or amount)
+        _, _, _, labels, valid = _observe(grid, captures, place, pixels)
+        wanted = requested[pixels]
+        if not (valid & ((wanted < 0) | (wanted == labels))).all():
+            return Error(Fault.of(Reason.UNMET, Synthesis, member="observed donor support for authored anchor"))
+        pinned[pixels] = True
+        identities[pixels] = labels
+        ownership[pixels] = len(placements)
+        fixed_datums.add(len(placements))
+        placements.append(place)
+
+    def sampled(region: tuple[Placement, _Indices, tuple[float, float], float], origin: tuple[int, int], generator: numpy.random.Generator) -> Placement:
+        place, eligible, fractional, _ = region
+        source = captures[place.source].source.raster
+        row, column = numpy.unravel_index(generator.choice(eligible), source.shape)
+        x, y = (numpy.asarray((column, row)) + fractional + 0.5) * source.step * (1.0, -1.0)
+        return msgspec.structs.replace(place, origin=origin, source_center=(float(x) + source.bounds.left, float(y) + source.bounds.top))
+
+    @cache
+    def sites(label: int) -> tuple[tuple[Placement, _Indices, tuple[float, float], float], ...]:
+        def eligible(index: int, capture: _Capture) -> Iterator[tuple[Placement, _Indices, tuple[float, float], float]]:
+            source = capture.source
+            measured = capture.support if label < 0 else capture.support & (source.phase == label)
+            sample = numpy.flatnonzero(measured)
+            angles = tuple(dict.fromkeys(source.orientations))
+            for angle in angles:
+                place = Placement(source=index, origin=(0, 0), source_center=(0.0, 0.0), orientation=angle)
+                offsets = _offsets(grid, place)
+                kept = []
+                for pixels in _chunks(sample, source.raster.shape, len(offsets)):
+                    coordinates = pixels[0].astype(numpy.float64), pixels[1].astype(numpy.float64)
+                    usable = _support(capture, coordinates, offsets)
+                    if len(offsets) > 1 and source.phase is not None and label >= 0:
+                        usable &= _dominant(source.phase, coordinates, offsets) == label
+                    kept.append(numpy.ravel_multi_index((pixels[0][usable], pixels[1][usable]), source.raster.shape))
+                available = numpy.concatenate(kept) if kept else sample
+                weight = len(available) * float(numpy.prod(source.raster.step)) * source.weight / len(angles)
+                if weight > 0.0:
+                    yield place, available, (0.0, 0.0), weight
+
+        return tuple(site for index, capture in enumerate(captures) if capture.source.weight > 0 for site in eligible(index, capture))
+
+    def focused(origin: tuple[int, int], pixel: tuple[int, int], generator: numpy.random.Generator) -> tuple[Placement, ...]:
+        available = sites(int(requested[pixel]))
+        if not available:
+            return ()
+        probabilities = numpy.asarray(tuple(region[-1] for region in available))
+        place = sampled(available[generator.choice(len(available), p=probabilities / probabilities.sum())], origin, generator)
+        local = (numpy.asarray(pixel) - origin) % target.shape - (numpy.asarray(grid.patch_shape) - 1) / 2
+        x, y = numpy.asarray(place.source_center) - place.jacobian @ (local[::-1] * target.step * (1.0, -1.0))
+        return (msgspec.structs.replace(place, source_center=(float(x), float(y))),)
+
+    def commit(match: _Match, *, locked: bool = False) -> None:
+        place, valid, error, preference, labels, _ = match
+        shape = place.shape or grid.patch_shape
+        halo = tuple(int(length < maximum) for length, maximum in zip(shape, target.shape, strict=True))
+        crop = tuple(numpy.s_[rim : -rim or None] for rim in halo)
+        pad = tuple((rim, rim) for rim in halo)
+        pixels = _pixels(grid, place.origin, shape)
+        holder = ownership[_pixels(grid, place.origin, shape, halo=halo)]
+        old = holder[crop] >= 0
+        core = tuple(numpy.minimum(axis, len(axis) - 1 - axis) >= min((len(axis) - 1) // 2, math.ceil(len(axis) * settings.overlap / 2)) for length in shape for axis in (numpy.arange(length),))
+        keep = old & (pinned[pixels] | protected[pixels] | ~valid)
+        force = valid & (~old | ((preference <= 0.0) & core[0][:, None] & core[1]))
         fixed = numpy.where(holder >= 0, -1, -2).astype(numpy.int8)
-        fixed[crop] = numpy.select((keep, valid & (core | ~old), valid), (-1, 1, 0), default=-2)
-        chosen = cut(fixed, numpy.pad(error, pad, mode="edge"), numpy.pad(preference, pad), target.step)
-        accepted = chosen[crop]
+        fixed[crop] = numpy.select((keep, force, valid), (-1, 1, 0), default=-2)
+        accepted = cut(fixed, numpy.pad(error, pad, mode="edge"), numpy.pad(preference, pad), target.step, periodic=(halo[0] == 0, halo[1] == 0))[crop]
+        if not accepted.any():
+            return
+        index = len(placements)
         selected = pixels[0][accepted], pixels[1][accepted]
-        if previous is not None and weights is not None:
-            previous[selected] = held[accepted]
-            weights[selected] = 0.0
-            retained = ~chosen & (holder >= 0)
-            blendable = old & valid & compatible & ~pinned
-            if retained.any() and accepted.any() and blendable.any():
-                distance = numpy.where(chosen, distance_transform_edt(~retained, sampling=target.step[::-1]), distance_transform_edt(~chosen, sampling=target.step[::-1]))[crop]
-                ramp = numpy.clip(1.0 - (distance - min(target.step) / 2.0) / settings.feather, 0.0, 1.0)
-                weight = 0.5 * ramp**2 * (3.0 - 2.0 * ramp)
-                blend = blendable & (weight > weights[pixels])
-                seam = pixels[0][blend], pixels[1][blend]
-                previous[seam] = numpy.where(accepted[blend], held[blend], index)
-                weights[seam] = weight[blend]
         ownership[selected] = index
-        placements.append(placement)
-        if accepted.any():
-            for cell, weight in _reuse(grid, placement):
-                usage[cell] += weight
-    gaps = int(numpy.count_nonzero(ownership < 0))
-    if gaps:
-        return Error(Fault.of(Reason.UNMET, Synthesis, gaps, member="observed donors for all target texels"))
-    return Ok(msgspec.structs.replace(grid, placements=tuple(placements), previous=previous, weights=weights))
+        identities[selected] = labels[accepted]
+        if locked:
+            fixed_datums.add(index)
+            pinned[selected] = True
+        placements.append(place)
+        usage[_reuse(grid, place)] += 1
+
+    for ordinal, origin in enumerate(_positions(grid, settings.overlap, rng(stream, settings.seed))):
+        lock = locks.get(ordinal)
+        if lock is None:
+            pixels = _pixels(grid, origin, grid.patch_shape)
+            if not donor_regions or not (active[pixels] & ~pinned[pixels]).any():
+                continue
+            generator = rng(stream, settings.seed, *origin)
+            draws = generator.choice(len(donor_regions), size=settings.proposals, p=probabilities)
+            held = ownership[pixels]
+            needs = (held < 0) & active[pixels] & (requested[pixels] >= 0)
+            needed = numpy.flatnonzero(needs)
+            extra = ()
+            if len(needed):
+                focus = int(generator.choice(needed))
+                extra = focused(origin, (int(pixels[0].flat[focus]), int(pixels[1].flat[focus])), generator)
+            known = numpy.unique(held[::stride, ::stride])
+            candidates = tuple(
+                dict.fromkeys((*extra, *(_continue(grid, placements[index], origin) for index in known if index >= 0), *(sampled(donor_regions[index], origin, generator) for index in draws)))
+            )
+        else:
+            candidates = (lock,)
+        commit(_rank(settings, grid, captures, placements, candidates, scale, usage, descriptors, directions, requested, active, stride, locked=lock is not None), locked=lock is not None)
+
+    gaps = numpy.flatnonzero(active & (ownership < 0))
+    labels = requested.flat[gaps]
+    repairable = [label for label in numpy.unique(labels) if sites(int(label))]
+    for flat in gaps[numpy.isin(labels, repairable)]:
+        pixel = tuple(map(int, numpy.unravel_index(flat, target.shape)))
+        if ownership[pixel] >= 0:
+            continue
+        origin = tuple((point - size // 2) % extent for point, size, extent in zip(pixel, grid.patch_shape, target.shape, strict=True))
+        candidates = focused(origin, pixel, rng(stream, settings.seed, *pixel))
+        if candidates:
+            commit(_rank(settings, grid, captures, placements, candidates, scale, usage, descriptors, directions, requested, active, stride))
+    missing = int(numpy.count_nonzero(active & (ownership < 0)))
+    if missing:
+        return Error(Fault.of(Reason.UNMET, Synthesis, missing, member="observed donors for target support and phases"))
+    resolved = _level(grid, captures, placements, identities, fixed_datums) if settings.align_heights and any(exemplar.height is not None for exemplar in exemplars) else placements
+    return Ok(_correspondence(grid, captures, resolved, identities, pinned | protected, settings.feather))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

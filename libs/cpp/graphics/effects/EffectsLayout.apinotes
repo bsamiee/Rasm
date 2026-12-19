@@ -213,12 +213,18 @@ Tags:
   Fields:
   - {Name: refractive_index, SwiftName: refractiveIndex}
   - {Name: substrate_index, SwiftName: substrateIndex}
+- Name: shader_finish_studio
+  SwiftName: FinishStudioRecord
+  Fields:
+  - {Name: roughness_from_slope, SwiftName: roughnessFromSlope}
 - Name: shader_surface_finish
   SwiftName: SurfaceFinishRecord
   Fields:
   - {Name: clear_coat, SwiftName: clearCoat}
   - {Name: coat_roughness, SwiftName: coatRoughness}
-  - {Name: roughness_from_slope, SwiftName: roughnessFromSlope}
+  - {Name: diffuse_roughness, SwiftName: diffuseRoughness}
+  - {Name: coat_ior, SwiftName: coatIOR}
+  - {Name: coat_darkening, SwiftName: coatDarkening}
 - {Name: shader_paper_fold, SwiftName: PaperFoldRecord}
 - {Name: shader_paper, SwiftName: PaperRecord}
 - Name: shader_timber
@@ -232,6 +238,12 @@ Tags:
   - {Name: ray_visibility, SwiftName: rayVisibility}
   - {Name: growth_variation, SwiftName: growthVariation}
   - {Name: continuous_stock, SwiftName: continuousStock}
+  - {Name: ray_count, SwiftName: rayCount}
+  - {Name: ray_width, SwiftName: rayWidth}
+  - {Name: plate_share, SwiftName: plateShare}
+  - {Name: plate_rise, SwiftName: plateRise}
+  - {Name: bend_frequency, SwiftName: bendFrequency}
+  - {Name: tissue_relief, SwiftName: tissueRelief}
 - Name: shader_stone
   SwiftName: StoneRecord
   Fields:
@@ -275,6 +287,18 @@ Tags:
   - {Name: pore_clustering, SwiftName: poreClustering}
   - {Name: aggregate_light, SwiftName: aggregateLight}
   - {Name: aggregate_dark, SwiftName: aggregateDark}
+  - {Name: paste_scale, SwiftName: pasteScale}
+  - {Name: matrix_scale, SwiftName: matrixScale}
+  - {Name: board_length, SwiftName: boardLength}
+  - {Name: board_joint_width, SwiftName: boardJointWidth}
+  - {Name: board_lift, SwiftName: boardLift}
+  - {Name: board_transfer_depth, SwiftName: boardTransferDepth}
+  - {Name: saw_spacing, SwiftName: sawSpacing}
+  - {Name: saw_depth, SwiftName: sawDepth}
+  - {Name: tie_seat_radius, SwiftName: tieSeatRadius}
+  - {Name: tie_fill, SwiftName: tieFill}
+  - {Name: paste_contrast, SwiftName: pasteContrast}
+  - {Name: board_contact, SwiftName: boardContact}
 - Name: shader_masonry_course
   SwiftName: MasonryCourseRecord
   Fields:

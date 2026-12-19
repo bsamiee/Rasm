@@ -2,8 +2,10 @@
 
 from contextlib import closing
 import itertools
+import math
 import pathlib
 import struct
+import sys
 import zlib
 
 from expression import NOTHING, Ok, option, Some
@@ -26,6 +28,9 @@ from rasm.imaging.files.multilayer import IdLifetime, IdManifest, Matte, Multila
 from rasm.imaging.geometry.lenses import Optics
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
+
+if sys.platform == "darwin":
+    from rasm.imaging.files.materialx import baked
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -257,6 +262,30 @@ def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_a
     rewritten = settled(Multilayer.read(path))
     assert any(layer.name == "Main" for layer in rewritten.layers)
     assert (rewritten.parts[0].full_width, rewritten.parts[0].full_height) == (6, 4)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="MaterialX Metal renderer")
+def test_materialx_composes_signed_texture_and_unspecified_image_default_in_texture_space(tmp_path: pathlib.Path) -> None:
+    """Signed channels and connected image defaults survive a multipart Metal bake."""
+    size = 13, 7
+    slopes = numpy.linspace(-1.2, 1.6, 2 * math.prod(size), dtype=numpy.float32).reshape(*reversed(size), 2)
+    field = Pass(layer="Slope", channels=("X", "Y"), role=PassRole.DATA)
+    settled(Multilayer.written(tmp_path / "cut.exr", ((field,),), Storage(), size, {}, lambda _: Ok(slopes)))
+    graph = tmp_path / "cut.mtlx"
+    graph.write_text(
+        """<materialx version="1.39"><nodegraph name="Cut">
+        <image name="relief" type="vector2"><input name="file" type="filename" value="cut.exr"/></image>
+        <image name="offset" type="vector2"><input name="default" type="vector2" value="-0.7, 0.2"/></image>
+        <add name="shift" type="vector2">
+          <input name="in1" type="vector2" nodename="relief"/>
+          <input name="in2" type="vector2" nodename="offset"/>
+        </add>
+        <output name="slope" type="vector2" nodename="shift"/>
+        </nodegraph></materialx>""",
+        encoding="utf-8",
+    )
+    file = settled(baked(graph, tmp_path / "result.exr", {field: "Cut/slope"}, size=size).bind(Multilayer.read))
+    numpy.testing.assert_allclose(settled(file.plane(file.layers[0], field.channels)), numpy.add(slopes, (-0.7, 0.2)), atol=1e-6)
 
 
 def test_rebasing_mixed_exr_keeps_exact_integer_ids_and_native_pixel_types(tmp_path: pathlib.Path) -> None:

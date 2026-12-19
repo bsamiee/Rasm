@@ -21,6 +21,7 @@ struct Surface_material {
     float coat_weight;
     float coat_roughness;
     float coat_height;
+    float4 height_gradient = float4(0.0F);
 };
 
 struct Material_field {
@@ -41,7 +42,8 @@ struct Material_field {
         const float2 orientation = float2(1.0F, 0.0F),
         const float anisotropy_weight = 1.0F,
         const float conductor_coverage = 0.0F,
-        const float coat_weight = 1.0F) const -> Surface_material {
+        const float coat_weight = 1.0F,
+        const float4 height_gradient = float4(0.0F)) const -> Surface_material {
         return {
             color,
             features,
@@ -53,7 +55,8 @@ struct Material_field {
             anisotropy_weight,
             finish.clear_coat * coat_weight,
             finish.coat_roughness,
-            height
+            height,
+            height_gradient
         };
     }
 };

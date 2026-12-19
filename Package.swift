@@ -220,7 +220,7 @@ let unexported: [(target: Target, suite: [String]?)] = [
     // --- [NATIVE]
 
     (.systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"), nil), (.systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"), nil),
-    (.systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"), nil),
+    (.systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects", pkgConfig: "openpbr-bsdf"), nil),
     (
         .target(
             name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", exclude: ["analysis", "color", "finish", "optics", "present", "procedural"],

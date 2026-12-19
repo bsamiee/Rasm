@@ -7,7 +7,7 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
-#include "materials/finish_lighting.h"
+#include "materials/surface_words.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

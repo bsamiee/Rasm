@@ -1556,6 +1556,8 @@ denoise = [
 ]
 metal = [
     { name = "materialx", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
 ]
 
@@ -1575,7 +1577,7 @@ dependencies = [
     { name = "openimageio" },
     { name = "psdtags" },
     { name = "pytest" },
-    { name = "rasm-imaging" },
+    { name = "rasm-imaging", extra = ["metal"] },
     { name = "rasm-records" },
     { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
     { name = "scipy" },
